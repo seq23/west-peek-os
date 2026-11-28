@@ -202,6 +202,31 @@ const onlyRequests = (payload: Record<string, unknown>, allowed: Set<string>) =>
   return Array.isArray(requests) && requests.length > 0 && requests.every((r) =>
     r && typeof r === "object" && !Array.isArray(r) && Object.keys(r).length === 1 && allowed.has(Object.keys(r)[0] ?? ""));
 };
+const CALENDAR_SHARING = "\u0000acl";
+const SHEET_SETTINGS = ["title", "locale", "timeZone", "autoRecalc"];
+function sheetSettingsOnly(payload: Record<string, unknown>) {
+  const requests = Array.isArray(payload.requests) ? payload.requests : [];
+  return requests.every((r) => {
+    const update = (r as { updateSpreadsheetProperties?: { properties?: unknown; fields?: unknown } }).updateSpreadsheetProperties;
+    if (!update) return true;
+    const props = update.properties;
+    return !!props && typeof props === "object" && !Array.isArray(props) && Object.keys(props).every((k) => SHEET_SETTINGS.includes(k)) &&
+      typeof update.fields === "string" && update.fields.split(",").every((f) => SHEET_SETTINGS.includes(f.trim()));
+  });
+}
+/** A draft's message is one plain-text part (RFC 822 in `raw`), with no HTML and no attachments. */
+function plainTextDraft(payload: Record<string, unknown>) {
+  const message = payload.message as { raw?: unknown; threadId?: unknown } | undefined;
+  if (Object.keys(payload).some((k) => k !== "message" && k !== "id") || !message || typeof message !== "object" ||
+    Object.keys(message).some((k) => k !== "raw" && k !== "threadId") || typeof message.raw !== "string") return false;
+  let text: string;
+  try { text = atob(message.raw.replace(/-/g, "+").replace(/_/g, "/")); } catch { return false; }
+  const end = text.search(/\r?\n\r?\n/);
+  const headers = (end < 0 ? text : text.slice(0, end)).replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/);
+  const type = headers.filter((h) => /^content-type\s*:/i.test(h));
+  if (type.length > 1) return false;
+  return type.length === 0 || /^content-type\s*:\s*text\/plain\s*(;|$)/i.test(type[0]!);
+}
 const strings = (value: unknown) => (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(String);
 
 /**
@@ -222,6 +247,10 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
     // A filter that bins or spams mail loses it unseen (Gmail empties Trash after 30 days): never a filter's to do.
     if (strings(action.addLabelIds).some((label) => NEVER_FILTER_TO.has(label.toUpperCase()))) return null;
   }
+  // A draft is plain text: an HTML draft can carry an image whose address holds data, fetched when it is opened.
+  if (tool === "gmail" && (path === "drafts" || path.startsWith("drafts/")) && !plainTextDraft(payload)) return null;
+  // Sheet settings: title, locale, time zone and recalculation only (never "let formulas fetch outside addresses").
+  if (tool === "sheets" && path.endsWith(":batchUpdate") && !path.includes("/values") && !sheetSettingsOnly(payload)) return null;
   if (tool === "drive") {
     if (Object.keys(payload).some((key) => !DRIVE_FIELDS.has(key))) return null;
     if (method === "PATCH") targets.push(path.slice("files/".length));
@@ -235,6 +264,8 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
       !firm.includes(String((g as { email?: unknown }).email ?? "").toLowerCase())))) return null;
     // An edit reaches every guest already on the event: each one, and its organiser, is checked before the write.
     if (method === "PATCH") events.push(path.slice("calendars/primary/events/".length));
+    // A new or changed event is seen by anyone her calendar is shared with: that sharing is checked too.
+    events.unshift(CALENDAR_SHARING);
   }
   // A new Doc or Sheet starts empty: a create carries a title and sheet tabs, never cells (a formula would fetch).
   if (tool === "docs" && path === "new" && Object.keys(payload).some((key) => key !== "title")) return null;
@@ -254,7 +285,7 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
     if (query?.valueInputOption !== undefined && query.valueInputOption !== "RAW") return null;
     if (path.endsWith("values:batchUpdate") && (payload as { valueInputOption?: unknown }).valueInputOption !== "RAW") return null;
   }
-  if ([...targets, ...events].some((id) => !new RegExp(`^${ID}$`).test(id))) return null;
+  if ([...targets, ...events.filter((id) => id !== CALENDAR_SHARING)].some((id) => !new RegExp(`^${ID}$`).test(id))) return null;
   const [origin, prefix] = WORKSPACE_APIS[tool];
   const created = (tool === "docs" || tool === "sheets") && path === "new";
   const url = new URL(created ? origin + prefix.slice(0, -1) : origin + prefix + path);
@@ -272,9 +303,23 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
  * Each file the write touches is the connected account's own and seen by no one outside the firm, read from Drive
  * right before the write. Anything unreadable is a no: an outage never lets a write through.
  */
+/** Her primary calendar is shared with no one outside the firm beyond free/busy; unreadable is a no. */
+async function calendarPrivate(access: string, firm: readonly string[]) {
+  const url = new URL("https://www.googleapis.com/calendar/v3/calendars/primary/acl");
+  url.searchParams.set("fields", "items(role,scope(type,value)),nextPageToken");
+  url.searchParams.set("maxResults", "250");
+  const response = await googleFetch(url, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } }).catch(() => null);
+  const text = response?.ok ? await boundedText(response.body, 262_144) : null;
+  let acl: { items?: { role?: string; scope?: { type?: string; value?: string } }[]; nextPageToken?: string } | null = null;
+  try { acl = text ? JSON.parse(text) : null; } catch { acl = null; }
+  if (!acl || !Array.isArray(acl.items) || acl.nextPageToken) return false;
+  return acl.items.every((rule) => rule.role === "none" || rule.role === "freeBusyReader" ||
+    (rule.scope?.type === "user" && firm.includes(String(rule.scope.value ?? "").toLowerCase())));
+}
 export async function confinedToFirm(targets: readonly string[], access: string, firm: readonly string[], events: readonly string[] = []) {
   const inFirm = (p: { email?: unknown; self?: unknown } | undefined) => !!p && (p.self === true || firm.includes(String(p.email ?? "").toLowerCase()));
   for (const id of events) {
+    if (id === CALENDAR_SHARING) { if (!(await calendarPrivate(access, firm))) return false; continue; }
     const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`);
     url.searchParams.set("fields", "organizer(email,self),attendees(email,self)");
     const response = await googleFetch(url, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } }).catch(() => null);
