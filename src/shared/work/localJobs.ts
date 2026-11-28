@@ -161,7 +161,7 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
     script: "scripts/duties/partner-session.mjs",
     promptFile: "scripts/duties/partner-session-prompt.md",
     phases: {
-      SESSION: { model: CLAUDE_SEAT_START, maxSeconds: 2 * 60 * 60, purpose: "Work the partner's email as one session: do every clear ask, ask about the unclear words with options, report each ask." },
+      SESSION: { model: CLAUDE_SEAT_START, maxSeconds: 2 * 60 * 60, purpose: "Work the partner request or scheduled wake in one session. Report what was completed and which decisions remain open." },
     },
     queueMaxSeconds: LOCAL_JOB_QUEUE_SECONDS,
   },
@@ -672,8 +672,12 @@ export interface PartnerSessionReport {
   reply?: string;
   /** "Remember …" lines the session wants kept on the partner's profile; filtered by the Worker before any is kept. */
   remember: string[];
+  /** A daily wake, hand-off or own recurring session asked for its reply to be emailed to the partner. */
+  email_partner?: boolean;
   /** A spent plan is a wait: seconds until the earlier reset. */
   waits_seconds?: number;
+  model_unavailable?: boolean;
+  routing?: string[];
 }
 
 /**
@@ -716,7 +720,10 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
     asks,
     ...(str(r.reply, 12000) ? { reply: str(r.reply, 12000) } : {}),
     remember: (Array.isArray(r.remember) ? r.remember : []).map((x) => str(x, 600)).filter(Boolean).slice(0, 10),
+    ...(r.email_partner === true ? { email_partner: true } : {}),
     ...(typeof r.waits_seconds === "number" && Number.isFinite(r.waits_seconds) && r.waits_seconds >= 60 ? { waits_seconds: Math.min(Math.round(r.waits_seconds), 7 * 24 * 60 * 60) } : {}),
+    ...(status === "failed" && r.model_unavailable === true ? { model_unavailable: true } : {}),
+    ...(Array.isArray(r.routing) ? { routing: r.routing.map((line) => str(line, 180)).filter(Boolean).slice(-12) } : {}),
   };
   if (status === "failed") return report.reason ? { report, problem: null } : { report: null, problem: "a failed report must say why" };
   if (asks.length === 0) return { report: null, problem: "an ok session report must account for every ask, and it named none" };

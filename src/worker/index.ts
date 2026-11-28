@@ -85,6 +85,10 @@ import {
   handleReopenApproval,
 } from "./services/approvals";
 import { handleDraftCard, handleWorkCard, handleWriteBrief } from "./services/employeeWork";
+import { handleOperatingControl } from "./services/chiefControls";
+import { handleChiefAccounts, handleChiefGoogleCallback } from "./services/chiefAccounts";
+import { handleChiefTool } from "./services/chiefTools";
+import { handleChiefMessages } from "./services/partnerSession";
 import { handleRetryStoppedCards, handleUnblockWorkCard } from "./services/blocks";
 import { handleHandOffWorkCard, handleTakeBackWorkCard } from "./services/handOff";
 import { handleWorkCardInstructions } from "./services/instruction";
@@ -706,6 +710,7 @@ const router = new Router()
   // mail permission as the price.
   .get("/api/connect/gmail-send/start", handleGoogleConnectStart)
   .get("/api/connections/google/callback", handleGoogleCallback)
+  .get("/api/chief-google/callback", handleChiefGoogleCallback)
   .post("/api/connections/google/disconnect", handleGoogleDisconnect)
   .get("/api/me/calendar/today", handleTodaysCalendar)
   .get("/api/companies/:id", handleGetCompany)
@@ -1442,7 +1447,13 @@ const router = new Router()
   // P15 — employee lounge / digital office / performance. Activation stays reserved (P4);
   // only the LOWERING lifecycle moves live here.
   .get("/api/workforce/lounge", handleLounge)
+  .get("/api/workforce/operating-control", handleOperatingControl)
+  .post("/api/workforce/operating-control", handleOperatingControl)
   .get("/api/workforce/employees/:id", handleEmployeeDetail)
+  .get("/api/workforce/employees/:id/messages", handleChiefMessages)
+  .post("/api/workforce/employees/:id/messages", handleChiefMessages)
+  .get("/api/workforce/employees/:id/google-accounts", handleChiefAccounts)
+  .post("/api/workforce/employees/:id/google-accounts", handleChiefAccounts)
   .patch("/api/workforce/employees/:id/profile", handleUpdateProfile)
   .post("/api/workforce/employees/:id/machines", handleAssignMachine)
   .post("/api/workforce/employees/:id/lifecycle", handleChangeLifecycle)
@@ -1515,6 +1526,7 @@ const router = new Router()
   .post("/api/subscription-seats/claim", handleSubscriptionSeatClaim)
   .post("/api/subscription-seats/report", handleSubscriptionSeatReport)
   .post("/api/subscription-seats/progress", handleSubscriptionSeatProgress)
+  .post("/api/subscription-seats/chief-tool", handleChiefTool)
   .get("/api/subscription-seats/attachment", handleSubscriptionSeatAttachment)
   .get("/api/subscription-seats/status", handleSubscriptionSeatStatus)
   // 0253: secrets a partner emailed, collected by the Mac's claimer into the vault; the claimer only.

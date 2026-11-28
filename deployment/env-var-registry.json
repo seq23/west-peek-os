@@ -39,6 +39,11 @@
       "required": false,
       "purpose": "Workers AI — the cheap tier, and the only free lane whose terms do not permit training."
     },
+    "WP_OS_CHIEF_WORKERS_AI_FREE_ONLY": {
+      "kind": "var",
+      "required": false,
+      "purpose": "Chief text drafts may use the Workers AI binding only when an operator has verified the account is subject to the platform's Workers Free cap. Unset on Workers Paid."
+    },
     "BROWSER": {
       "kind": "binding",
       "required": false,
@@ -138,6 +143,16 @@
       "kind": "secret",
       "required": false,
       "purpose": "The other half of the calendar client."
+    },
+    "WP_OS_CHIEF_GOOGLE_CLIENT_ID": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "The dedicated Google OAuth project for chief Workspace account consent. Unset keeps new connections unavailable."
+    },
+    "WP_OS_CHIEF_GOOGLE_CLIENT_SECRET": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "The server-side credential for chief Workspace OAuth exchange and refresh."
     },
     "WP_OS_NETWORK_OS_SESSION_SECRET": {
       "kind": "secret",

@@ -346,10 +346,13 @@ function accessHeaders() {
   return { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret, "content-type": "application/json" };
 }
 
-async function call(pathname, body) {
+async function call(pathname, body, signal) {
   const headers = accessHeaders();
   if (!headers) throw new Error("WP_OS_MAC_ACCESS_CLIENT_ID / WP_OS_MAC_ACCESS_CLIENT_SECRET are not in the environment");
-  const res = await fetch(`${BASE_URL}${pathname}`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+  const timeout = AbortSignal.timeout(30_000);
+  const res = await fetch(`${BASE_URL}${pathname}`, { method: "POST", headers, body: JSON.stringify(body),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout, ...(signal ? { redirect: "error" } : {}),
+  });
   const text = await res.text();
   let parsed = null;
   try {
@@ -408,6 +411,10 @@ async function runJob(run) {
   try {
     const mod = await import(dutyModuleUrl(duty.script));
     if (typeof mod.run !== "function") return { ok: false, error: `${duty.script} exports no run()` };
+    const workspace = duty.kind === "PARTNER_SESSION" && BASE_URL === "https://os.joinwestpeek.com" && process.env.WP_OS_CHIEF_WORKSPACE_ENABLED === "true"
+      ? async (tool, args, signal) => (await call("/api/subscription-seats/chief-tool", {
+        run_id: run.id, device_id: DEVICE_ID, attempt_count: run.attempt_count, tool, args,
+      }, signal)).body ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" } : undefined;
     const report = await mod.run(job, {
       repoRoot: REPO_ROOT,
       jobDir,
@@ -417,6 +424,7 @@ async function runJob(run) {
         console.log(`[${run.id}] ${lastNote}`);
       },
       env: process.env,
+      workspace,
     });
     if (!report || typeof report !== "object" || !report.phase || !report.status) {
       return { ok: false, error: `${duty.script} returned no report for ${job.phase} — a phase that says nothing has not run (Rule 0)` };
