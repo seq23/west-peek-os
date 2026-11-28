@@ -207,6 +207,7 @@ const SHEET_SETTINGS = ["title", "locale", "timeZone", "autoRecalc"];
 function sheetSettingsOnly(payload: Record<string, unknown>) {
   const requests = Array.isArray(payload.requests) ? payload.requests : [];
   return requests.every((r) => {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return false;
     const update = (r as { updateSpreadsheetProperties?: { properties?: unknown; fields?: unknown } }).updateSpreadsheetProperties;
     if (!update) return true;
     const props = update.properties;
@@ -221,6 +222,8 @@ function plainTextDraft(payload: Record<string, unknown>) {
     Object.keys(message).some((k) => k !== "raw" && k !== "threadId") || typeof message.raw !== "string") return false;
   let text: string;
   try { text = atob(message.raw.replace(/-/g, "+").replace(/_/g, "/")); } catch { return false; }
+  // A bare CR, or text that does not open with a header name (a space, a byte-order mark), can hide a second header block.
+  if (/\r(?!\n)/.test(text) || !/^[!-9;-~]/.test(text)) return false;
   const end = text.search(/\r?\n\r?\n/);
   const headers = (end < 0 ? text : text.slice(0, end)).replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/);
   const type = headers.filter((h) => /^content-type\s*:/i.test(h));

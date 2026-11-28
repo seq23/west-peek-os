@@ -17,7 +17,7 @@ const tokenEndpoint = "https://oauth2.googleapis.com/token";
 const access = "fixture.access.credential";
 const refresh = "fixture.refresh.credential";
 const device = "mac-fixture";
-const scopes = ["openid", "email", ...["gmail.modify", "gmail.settings.basic", "calendar.readonly", "calendar.events", "drive"].map((key) => "https://www.googleapis.com/auth/" + key)].join(" ");
+const scopes = ["openid", "email", ...["gmail.modify", "gmail.settings.basic", "calendar.readonly", "calendar.events", "calendar.acls.readonly", "drive"].map((key) => "https://www.googleapis.com/auth/" + key)].join(" ");
 let db: TestDb;
 let env: Env;
 let rows: Map<string, string>;
