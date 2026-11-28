@@ -82,14 +82,19 @@ Wren's additional mailbox permission defaults off. A new, verified owner email
 can include the structured command `{"operation":"cover_mailbox","mailbox":"<address>"}`
 as its full body. Use the owner's mailbox address. An `until` field accepts an ISO
 timestamp with an offset. Coverage lasts 72 hours by default and at most seven days.
-The coverage check applies to mail only. The account dispatcher will consume the
-check when it gains account tools.
+The account dispatcher applies coverage to mail. Firm mail requires Mac delegation
+and is still unavailable through the Workspace tool.
 
-The private chief runner enables only file tools and accepts attachment downloads
-from the exact OS origin and assigned card. Each attempt uses its own temporary
-files and reads its attachments by ID. The run's role, local deadline and CLI
-usage limits come from the runner. The US Central time zone is used for partner-facing
-reports.
+The private chief runner accepts attachment downloads from the exact OS origin and
+assigned card. Each attempt uses its own temporary files. The runner sets its
+role, deadline and CLI usage limits. Partner-facing reports use US Central time.
+
+Each partner can connect Google accounts on their chief's Employees page. A
+connection grants reads for Calendar, Drive, Docs, Sheets and personal Gmail.
+Each account can be turned off or disconnected. Scooter types `yes` for each
+account change. When the Mac Workspace broker is enabled, the Worker checks the
+chief's active lease and account grant again before releasing data. Review the
+installed seats on a fixture-only Mac before enabling the broker.
 
 The chief GitHub broker requires an owner-reviewed base repository, an isolated
 fork with Actions disabled and separate credentials for the fork and draft PR

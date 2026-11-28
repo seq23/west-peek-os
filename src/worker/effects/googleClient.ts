@@ -147,6 +147,7 @@ export async function exchangeCode(
   code: string,
   redirectUri: string,
   fetchImpl: typeof fetch = fetch,
+  verifier?: string,
 ): Promise<GoogleTokens> {
   const res = await postForm(
     TOKEN_ENDPOINT,
@@ -156,6 +157,7 @@ export async function exchangeCode(
       client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET!,
       redirect_uri: redirectUri,
       grant_type: "authorization_code",
+      ...(verifier ? { code_verifier: verifier } : {}),
     },
     fetchImpl,
   );

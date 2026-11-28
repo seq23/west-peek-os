@@ -1,0 +1,63 @@
+// Copied from: seq23/boss-os scripts/ops/lib/simone-tools.mjs @ bcd6d75929056b65f89d42b55be8a44162b2cf3b
+import { createServer } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const refusal = (code) => ({ ok: false, code });
+const MAX_CALLS = 40;
+
+export async function listenForChiefWorkspace(call, signal) {
+  const dir = await mkdtemp(join(tmpdir(), "wp-chief-"));
+  const socket = join(dir, "tools.sock");
+  const clients = new Set();
+  let calls = 0;
+  let stopped = false;
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    clients.add(client);
+    client.setEncoding("utf8");
+    client.setTimeout(35_000, () => client.destroy());
+    client.on("close", () => clients.delete(client));
+    client.on("error", () => client.destroy());
+    let request = "";
+    client.on("data", (chunk) => {
+      request += chunk;
+      if (Buffer.byteLength(request) > 8192) client.destroy();
+    });
+    client.on("end", async () => {
+      if (stopped || signal.aborted || ++calls > MAX_CALLS) {
+        client.end(JSON.stringify(refusal("CHIEF_TOOL_LIMIT")));
+        return;
+      }
+      let response;
+      try {
+        const { tool, args } = JSON.parse(request);
+        response = await call(tool, args);
+      } catch {
+        response = refusal("CHIEF_TOOL_UNAVAILABLE");
+      }
+      if (!stopped && !signal.aborted && !client.destroyed) client.end(JSON.stringify(response));
+    });
+  });
+  const abort = () => { for (const client of clients) client.destroy(); };
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socket, resolve);
+    });
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+  signal.addEventListener("abort", abort, { once: true });
+  return {
+    socket,
+    async close() {
+      stopped = true;
+      signal.removeEventListener("abort", abort);
+      abort();
+      await new Promise((resolve) => server.close(resolve));
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}

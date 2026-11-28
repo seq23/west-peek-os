@@ -118,6 +118,8 @@ export interface Env {
   WP_OS_OUTSIDE_EMAIL_BREAK_GLASS?: string;
   GOOGLE_OAUTH_CLIENT_ID?: string;
   GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  WP_OS_CHIEF_GOOGLE_CLIENT_ID?: string;
+  WP_OS_CHIEF_GOOGLE_CLIENT_SECRET?: string;
 
   // ── Google Workspace as the firm (Phase Meet) ──
   // The service account with domain-wide delegation over the ONE partner mailbox

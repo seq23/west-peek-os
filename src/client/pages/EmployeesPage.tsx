@@ -5,6 +5,7 @@ import { personaFor } from "@shared/registry/aiEmployeePersonas";
 import { chiefSessionFor } from "@shared/work/chiefOfStaff";
 import type { PartnerSessionReport } from "@shared/work/localJobs";
 import { portraitAlt, portraitFor } from "../lib/employeePortraits";
+import { ChiefGoogleAccounts } from "./ChiefGoogleAccounts";
 
 /**
  * Employee Lounge + Digital Office (P15; GAP-01, GAP-10, GAP-11).
@@ -333,7 +334,10 @@ function EmployeeDetailPanel({ id, me, onChanged }: { id: string; me: MeResponse
       </p>
 
       {isMp && chiefSessionFor(id)?.principal.firmUserId === me.id && (
-        <ChiefMessages key={id} id={id} name={d.employee.name} active={d.employee.status === "ACTIVE"} />
+        <>
+          <ChiefMessages key={id} id={id} name={d.employee.name} active={d.employee.status === "ACTIVE"} />
+          <ChiefGoogleAccounts key={`google-${id}`} id={id} name={d.employee.name} />
+        </>
       )}
 
       {/* CHANGING A TITLE.
@@ -770,7 +774,10 @@ function OperatingControl() {
 export function EmployeesPage({ me }: { me: MeResponse }) {
   const lounge = useApi<LoungeResponse>("/api/workforce/lounge");
   const [department, setDepartment] = useState<string>("ALL");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => {
+    const id = new URLSearchParams(window.location.search).get("chief");
+    return chiefSessionFor(id)?.principal.firmUserId === me.id ? id : null;
+  });
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "NOT_ACTIVE">("ALL");
   /**
    * FEEDBACK, because the operator's report was that "you press it and nothing happens".

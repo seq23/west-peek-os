@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
+import { PARTNERS } from "../src/shared/registry/partners";
+import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import type { Env } from "../src/worker/env";
+import { handleRequest } from "../src/worker/index";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+
+const owner = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
+const scooter = PARTNERS.find((partner) => partner.firstName === "Scooter")!;
+const personal = "chief-fixture@example.test";
+const other = "another-fixture@example.test";
+const os = "https://fixture.example";
+const accountUrl = (chief: string) => `/api/workforce/employees/${chief}/google-accounts`;
+const callback = "/api/chief-google/callback";
+const tokenEndpoint = "https://oauth2.googleapis.com/token";
+const access = "fixture.access.credential";
+const refresh = "fixture.refresh.credential";
+const device = "mac-fixture";
+const scopes = ["openid", "email", ...["gmail.readonly", "calendar.readonly", "drive.readonly"].map((key) => "https://www.googleapis.com/auth/" + key)].join(" ");
+let db: TestDb;
+let env: Env;
+let rows: Map<string, string>;
+let provider: ReturnType<typeof vi.fn<typeof fetch>>;
+let providerAddress: string;
+let onRefresh: (() => Promise<unknown>) | undefined;
+let onRead: (() => Promise<Response>) | undefined;
+let revokeStatus: number;
+
+function request(path: string, user: string, data?: unknown, cookie?: string) {
+  return handleRequest(new Request(os + path, {
+    method: data === undefined ? "GET" : "POST",
+    headers: { "x-wpos-dev-user": user, "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  }), env);
+}
+
+async function consent(chief = "aie_wren", user = owner.email) {
+  const start = await request(accountUrl(chief), user, { operation: "connect", consent: "yes" });
+  expect(start.status).toBe(200);
+  const { url } = await start.json() as { url: string };
+  const auth = new URL(url);
+  expect(auth.origin).toBe("https://accounts.google.com");
+  expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
+  const cookie = start.headers.get("set-cookie")!;
+  expect(cookie).toContain("Secure; HttpOnly; SameSite=Lax");
+  return { url: `${callback}?state=${auth.searchParams.get("state")}&code=fixture-code`, cookie };
+}
+
+async function connect(address: string, chief = "aie_wren", user = owner.email) {
+  providerAddress = address;
+  const flow = await consent(chief, user);
+  expect((await request(flow.url, user, undefined, flow.cookie)).headers.get("location")).toContain("chief-google=connected");
+}
+
+async function claimedChief(chief: string, user: string) {
+  const page = await request(`/api/workforce/employees/${chief}/messages`, user, { message: "Read my fixture calendar." });
+  expect(page.status).toBe(202);
+  const { id } = await page.json() as { id: string };
+  const runId = await parkRun(env, { seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session",
+    purpose: "Fixture session", prompt: "Fixture session", modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: chief,
+    workCardId: id, firmScope: "west-peek", maxSeconds: 600 });
+  await db.db.batch([
+    db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?, claimed_at = ?, attempt_count = 1 WHERE id = ?")
+      .bind(device, new Date().toISOString(), runId),
+    db.db.prepare("UPDATE partner_session SET current_run_id = ? WHERE work_card_id = ?").bind(runId, id),
+    db.db.prepare("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?").bind(id),
+  ]);
+  return runId;
+}
+
+function tool(runId: string, toolName: string, args?: unknown, settings: Record<string, unknown> = {}, user = SUBSCRIPTION_CLAIMER_EMAIL) {
+  return request("/api/subscription-seats/chief-tool", user, {
+    run_id: runId, attempt_count: 1, device_id: device, tool: toolName, args, ...settings,
+  });
+}
+
+beforeAll(async () => {
+  db = await createTestDb();
+  await db.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
+});
+
+beforeEach(async () => {
+  await db.db.batch([
+    db.db.prepare("DELETE FROM chief_google_account"),
+    db.db.prepare("DELETE FROM chief_google_consent"),
+    db.db.prepare("UPDATE owner_operating_control SET stopped = 0, wren_mail_until_ms = NULL WHERE id = 1"),
+  ]);
+  rows = new Map();
+  const kv: Pick<KVNamespace, "get" | "put" | "delete"> = {
+    get: (async (key: string) => rows.has(key) ? JSON.parse(rows.get(key)!) : null) as KVNamespace["get"],
+    put: async (key, value) => { rows.set(key, String(value)); },
+    delete: async (key) => { rows.delete(key); },
+  };
+  env = makeTestEnv(db.db, {
+    WP_OS_CHIEF_GOOGLE_CLIENT_ID: "fixture-isolated-project",
+    WP_OS_CHIEF_GOOGLE_CLIENT_SECRET: "fixture-oauth-credential",
+    WP_OS_SECRET_HANDOFF_KEY: btoa("f".repeat(32)),
+    WP_OS_KV: kv as KVNamespace,
+  });
+  providerAddress = personal;
+  onRefresh = onRead = undefined;
+  revokeStatus = 200;
+  provider = vi.fn(async (url, init) => {
+    const href = String(url);
+    if (href === tokenEndpoint) {
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get("grant_type") === "authorization_code") {
+        if (!form.get("code_verifier")) return Response.json({}, { status: 400 });
+      } else {
+        if (form.get("refresh_token") !== refresh) return Response.json({}, { status: 400 });
+        await onRefresh?.();
+      }
+      return Response.json({ access_token: access, refresh_token: refresh, scope: scopes });
+    }
+    if (href === "https://openidconnect.googleapis.com/v1/userinfo") return Response.json({ email: providerAddress, email_verified: true });
+    if (href === "https://oauth2.googleapis.com/revoke") return Response.json({ error: "fixture" }, { status: revokeStatus });
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
+    expect(init?.redirect).toBe("error");
+    expect(init?.method).toBe("GET");
+    if (onRead) return onRead();
+    const target = new URL(href);
+    if (!["gmail.googleapis.com", "www.googleapis.com", "docs.googleapis.com", "sheets.googleapis.com"].includes(target.hostname)) throw new Error("Unexpected test egress");
+    return Response.json({ fixture: target.pathname });
+  });
+  vi.stubGlobal("fetch", provider);
+});
+afterAll(async () => { vi.unstubAllGlobals(); if (db) await disposeTestDb(db); });
+
+it("allows multiple accounts with one confirmed Google grant each and keeps refresh credentials out of D1 and responses", async () => {
+  const flow = await consent();
+  expect((await request(flow.url, scooter.email, undefined, flow.cookie)).headers.get("location")).toContain("chief-google=failed");
+  expect((await request(flow.url, owner.email)).headers.get("location")).toContain("chief-google=failed");
+  expect((await request(flow.url, owner.email, undefined, `__Host-chief-google=${crypto.randomUUID()}`)).headers.get("location")).toContain("chief-google=failed");
+  expect(provider).not.toHaveBeenCalled();
+  expect((await request(flow.url, owner.email, undefined, flow.cookie)).headers.get("location")).toContain("chief-google=connected");
+  expect((await request(flow.url, owner.email, undefined, flow.cookie)).headers.get("location")).toContain("chief-google=failed");
+  expect(provider.mock.calls.filter(([url]) => String(url) === tokenEndpoint)).toHaveLength(1);
+  await connect(other);
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toMatchObject({ accounts: [{ address: other }, { address: personal }] });
+  expect((await request(accountUrl("aie_wren"), scooter.email)).status).toBe(404);
+  const data = await db.db.prepare("SELECT * FROM chief_google_account").all();
+  expect(JSON.stringify([data.results, ...rows.values()])).not.toContain(refresh);
+});
+
+it("requires Scooter's typed confirmation and keeps each chief's Google accounts private", async () => {
+  expect((await request(accountUrl("aie_walker"), scooter.email, { operation: "connect" })).status).toBe(403);
+  expect((await request(accountUrl("aie_walker"), owner.email, { operation: "connect", consent: "yes" })).status).toBe(404);
+  await connect(personal, "aie_walker", scooter.email);
+  const walker = await claimedChief("aie_walker", scooter.email);
+  const wren = await claimedChief("aie_wren", owner.email);
+  expect(await (await tool(walker, "list_accounts")).json()).toEqual({ ok: true, accounts: [personal] });
+  expect(await (await tool(wren, "list_accounts")).json()).toEqual({ ok: true, accounts: [] });
+  expect(await (await tool(wren, "gmail", { account: personal, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
+});
+
+it("uses the fixed five Workspace endpoints on the active chief lease and rejects host, write and lease changes", async () => {
+  const runId = await claimedChief("aie_wren", owner.email);
+  const first = { account: personal, path: "messages" };
+  expect((await tool(runId, "gmail", first)).status).toBe(403);
+  expect(provider).not.toHaveBeenCalled();
+  await connect(personal);
+  for (const [name, path] of [["gmail", "messages"], ["calendar", "calendars/primary/events"], ["drive", "files"], ["docs", "fixture-doc"], ["sheets", "fixture-sheet/values/A1:C4"]] as const) {
+    expect(await (await tool(runId, name, { account: personal, path })).json()).toMatchObject({ ok: true, source: name });
+  }
+  provider.mockClear();
+  expect((await tool(runId, "gmail", { ...first, method: "DELETE" })).status).toBe(400);
+  expect((await tool(runId, "docs", { account: personal, path: "https://outside.example/doc" })).status).toBe(400);
+  expect((await tool(runId, "gmail", { ...first, query: { access_token: "attempt" } })).status).toBe(400);
+  expect((await tool(runId, "gmail", first, { attempt_count: 2 })).status).toBe(409);
+  expect((await tool(runId, "gmail", first, {}, owner.email)).status).toBe(403);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("allows calendar and Drive from the firm's connected account while firm Gmail stays on its Mac-only path", async () => {
+  await connect(owner.email);
+  const runId = await claimedChief("aie_wren", owner.email);
+  expect((await tool(runId, "calendar", { account: owner.email, path: "calendars/primary/events" })).status).toBe(200);
+  expect((await tool(runId, "drive", { account: owner.email, path: "files" })).status).toBe(200);
+  provider.mockClear();
+  expect((await tool(runId, "gmail", { account: owner.email, path: "messages" })).status).toBe(403);
+  await db.db.prepare("UPDATE owner_operating_control SET wren_mail_until_ms = ? WHERE id = 1").bind(Date.now() + 60_000).run();
+  expect((await tool(runId, "gmail", { account: owner.email, path: "messages" })).status).toBe(403);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("drops data if the account or lease changes during a read and withholds credentials echoed by the provider", async () => {
+  await connect(personal);
+  const runId = await claimedChief("aie_wren", owner.email);
+  const args = { account: personal, path: "files" };
+  onRefresh = () => request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: false });
+  provider.mockClear();
+  expect(await (await tool(runId, "drive", args)).json()).toMatchObject({ code: "CHIEF_ACCESS_ENDED" });
+  expect(provider.mock.calls.map(([url]) => String(url))).toEqual([tokenEndpoint]);
+  onRefresh = undefined;
+  await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: true });
+  onRead = async () => Response.json({ text: refresh });
+  expect(await (await tool(runId, "drive", args)).json()).toEqual({ ok: false, code: "SECRET_OUTPUT" });
+  onRead = async () => {
+    await db.db.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED' WHERE id = ?").bind(runId).run();
+    return Response.json({ text: "Private fixture data" });
+  };
+  expect(await (await tool(runId, "drive", args)).json()).toEqual({ ok: false, code: "CHIEF_ACCESS_ENDED" });
+});
+
+it("leaves a failed revocation off and offers retry until Google accepts it", async () => {
+  await connect(personal);
+  const confirm = { operation: "disconnect", address: personal };
+  expect((await request(accountUrl("aie_wren"), owner.email, confirm)).status).toBe(400);
+  revokeStatus = 503;
+  expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(502);
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{ address: personal, enabled: false, disconnecting: true }] });
+  expect((await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: true })).status).toBe(409);
+  revokeStatus = 200;
+  expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(200);
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [] });
+  expect(rows.size).toBe(0);
+});

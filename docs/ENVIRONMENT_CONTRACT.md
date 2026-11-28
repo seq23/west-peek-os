@@ -19,6 +19,8 @@ PRESENT / MISSING / UNPROVEN (UNPROVEN = cannot be confirmed without credentials
 | `BRAVE_SEARCH_API_KEY` | yes (Worker secret) | $0 live research, route 2 (5 Nov 2026) | `providers/freeSearch.ts` (Brave Search API, free plan, 20 queries/day) | MISSING — set as a Worker secret |
 | `GOOGLE_OAUTH_CLIENT_ID` | no | P51 calendar + Gmail send | `effects/googleClient.ts` | SET |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | yes (vault) | P51 calendar + Gmail send | `effects/googleClient.ts` | SET |
+| `WP_OS_CHIEF_GOOGLE_CLIENT_ID`, `WP_OS_CHIEF_GOOGLE_CLIENT_SECRET` | Secret in vault | Chief account consent. Use a dedicated Google OAuth project so revoking a chief grant leaves the Home calendar project alone. Register `https://os.joinwestpeek.com/api/chief-google/callback`. | `services/chiefAccounts.ts` | Fixture-tested. Live consent requires the dedicated project and credentials. |
+| `WP_OS_CHIEF_WORKSPACE_ENABLED` | no (Mac environment) | Attach the Workspace tool server to each chief session | `scripts/claimer/local-job-claimer.mjs` | Set to `true` after testing the installed seats and their confinement on a fixture-only Mac. |
 | `WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON` | yes (vault, as `GSC_SERVICE_ACCOUNT_JSON`; aliased by `scripts/vault/cloudflare-mapping.json`) | Phase Meet calendar sync + Meet ingest, as the firm | `effects/googleWorkspaceClient.ts` | IN VAULT — sync with `npm run vault:sync:cloudflare` |
 | `WP_OS_CAL_ICS_WESTPEEK` | yes (vault, as `CAL_ICS_WESTPEEK`; aliased) | the iCal fallback door for the firm calendar | `services/calendarSync.ts` | IN VAULT — sync as above |
 | `WP_OS_NEVERBOUNCE_API_KEY` | yes (vault, as `NEVERBOUNCE_API_KEY`; aliased) | TLC sponsor volume (0277): each brand address checked before the first email | `effects/neverBounceClient.ts` via `services/tlcVolume.ts` | IN VAULT — sync as above |
@@ -70,9 +72,9 @@ The sending domain is verified with Resend. Its DNS records live on the `send` a
 `resend._domainkey` subdomains of `westpeek.ventures`, chosen so the root MX — Google Workspace,
 which carries the firm's inbound mail — is untouched.
 
-Google OAuth uses ONE client for the firm; each partner grants access to their own account
+The firm calendar uses its own Google OAuth client. Each partner grants access to their account
 separately, and the connection is stored per `firm_user`. Refresh tokens live in KV, never in D1:
 `partner_connection.credential_name` holds the KV key by NAME, so losing the database is not losing
 anybody's Google account. Two consents exist and are deliberately separate — connecting a calendar
 asks for `calendar.readonly` alone, and `gmail.send` is requested only when a partner turns on
-sending under their own name.
+sending under their own name. Chief account consent uses a separate project.

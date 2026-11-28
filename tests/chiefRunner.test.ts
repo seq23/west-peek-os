@@ -1,11 +1,54 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
 import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, readChiefRunBudget, run } from "../scripts/duties/partner-session.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
 describe("chief runner", () => {
+  it("exposes only Workspace MCP tools to a configured run and closes the socket when the run ends", async () => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } };
+    const workspace = vi.fn(async () => ({ ok: true, accounts: ["connected@example.test"] }));
+    try {
+      let socketAfterRun: string | undefined;
+      const result = await run(job, { jobDir, workspace }, {
+        runClaude: async ({ cwd, socket, resultPath }) => {
+          if (!socket) throw new Error("The fixture did not start the broker");
+          socketAfterRun = socket;
+          const args = chiefClaudeArgs({ model: "sonnet", cwd, job, socket });
+          expect(args).toContain("--restricted");
+          expect(args).toContain("--strict-mcp-config");
+          const config = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
+          expect(Object.keys(config.mcpServers)).toEqual(["chief"]);
+          expect(chiefCodexArgs(resultPath, socket).join(" ")).toContain("mcp_servers.chief.required=true");
+          const client = new Client({ name: "chief-test", version: "1.0.0" });
+          await client.connect(new StdioClientTransport({ command: process.execPath,
+            args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
+          try {
+            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace"]);
+            const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
+            expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
+          } finally {
+            await client.close();
+          }
+          await writeFile(resultPath, JSON.stringify({ status: "ok", asks: [{ words: "List accounts", status: "DONE" }] }));
+          return { code: 0, out: "", err: "" };
+        },
+      });
+      expect(result.status).toBe("ok");
+      expect(workspace).toHaveBeenCalledTimes(1);
+      expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));
+      expect(existsSync(socketAfterRun!)).toBe(false);
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
   it("limits the live runner to workspace files and drops ambient credentials", () => {
     const args = chiefClaudeArgs({ cwd: "/private/chief-fixture", job: { employee: { name: "Wren" } }, model: "sonnet" });
     expect(args[args.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Edit", "Read", "Write"]);

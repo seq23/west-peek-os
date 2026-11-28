@@ -11,9 +11,12 @@ on:
       - '.github/workflows/playwright.yml'
       - 'e2e/chief-messages.spec.ts'
       - 'src/client/pages/EmployeesPage.tsx'
+      - 'src/client/pages/ChiefGoogleAccounts.tsx'
       - 'src/worker/services/partnerSession.ts'
+      - 'src/worker/services/chiefAccounts.ts'
       - 'src/shared/work/chiefOfStaff.ts'
       - 'migrations/*chief_sessions.sql'
+      - 'migrations/*chief_google_accounts.sql'
 
 concurrency:
   group: playwright-${{ github.ref }}

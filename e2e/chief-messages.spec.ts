@@ -43,6 +43,23 @@ for (const partner of PARTNERS) {
       await expect(page.getByRole("button", { name: "Pause all agents" })).toHaveCount(0);
     }
     await page.getByTestId(`employee-open-${employeeId}`).click();
+    const accounts = page.getByRole("region", { name: `${chief}’s Google accounts` });
+    await expect(accounts).toBeVisible();
+    const fixtureAddress = `${chief.toLowerCase()}@example.test`;
+    provisionLocalD1(`INSERT INTO chief_google_account (principal_id, address, token_ref) VALUES ('${partner.firmUserId}', '${fixtureAddress}', 'no-provider-fixture-${employeeId}');`);
+    await page.getByTestId("employee-detail-close").click();
+    await page.reload();
+    await page.getByTestId(`employee-open-${employeeId}`).click();
+    const toggle = accounts.getByRole("switch", { name: `Access to ${fixtureAddress}` });
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    if (chief === "Walker") {
+      await expect(toggle).toBeDisabled();
+      await accounts.getByRole("textbox", { name: "Type yes for each account change" }).fill("yes");
+    }
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    if (chief === "Walker") await expect(toggle).toBeDisabled();
+    await accounts.screenshot({ path: testInfo.outputPath(`${chief.toLowerCase()}-accounts.png`) });
     const box = page.getByRole("textbox", { name: `Message ${chief}` });
     await box.fill(message);
     await page.getByRole("button", { name: "Send message" }).click();

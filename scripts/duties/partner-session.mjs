@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
+import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -96,6 +97,7 @@ const MAX_SECONDS = 2 * 60 * 60;
 const MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024;
 const MAX_REPORT_BYTES = 256 * 1024;
 const RESULT_FILE = "result-SESSION.json";
+const WORKSPACE_MCP = fileURLToPath(new URL("../chiefs/workspace-mcp.mjs", import.meta.url));
 
 export function attachmentUrl(origin, cardId, routePath) {
   if (new URL(origin).href !== `${OS_ORIGIN}/` || !/^[a-zA-Z0-9_-]+$/.test(cardId)) {
@@ -173,21 +175,24 @@ function readChiefResult(resultPath) {
 }
 
 // Copied from: seq23/boss-os scripts/ops/simone.mjs @ 6d62771ea6b2b60637295bd38eef335bad9f97fa
-export function chiefClaudeArgs({ model, cwd, job }) {
+export function chiefClaudeArgs({ model, cwd, job, socket }) {
   const root = `/${cwd}`;
   const result = `${root}/${RESULT_FILE}`;
   const settings = {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      allow: [`Read(${root}/**)`, `Edit(${result})`],
-      deny: ["Bash", "WebFetch", "WebSearch", "Agent", "mcp__*"],
+      allow: [`Read(${root}/**)`, `Edit(${result})`, ...(socket ? ["mcp__chief__list_google_accounts", "mcp__chief__read_workspace"] : [])],
+      deny: ["Bash", "WebFetch", "WebSearch", "Agent", ...(socket ? [] : ["mcp__*"])],
     },
   };
   return [
     "-p", "--name", job.employee.name, "--model", model,
     "--permission-mode", "dontAsk", "--setting-sources=", "--settings", JSON.stringify(settings),
-    "--safe-mode", "--strict-mcp-config", "--no-chrome", "--disallowedTools", "mcp__*",
+    "--strict-mcp-config", "--no-chrome",
+    ...(socket ? ["--restricted", "--disable-slash-commands", "--mcp-config", JSON.stringify({ mcpServers: {
+      chief: { command: process.execPath, args: [WORKSPACE_MCP, socket] },
+    } })] : ["--safe-mode", "--disallowedTools", "mcp__*"]),
     "--tools", "Read,Write,Edit",
     "--max-turns", String(MAX_TURNS), "--no-session-persistence", "--output-format", "stream-json", "--verbose",
   ];
@@ -231,10 +236,10 @@ export function readChiefRunBudget() {
   };
 }
 
-function spawnClaude({ prompt, model, cwd, signal, job }) {
+function spawnClaude({ prompt, model, cwd, signal, job, socket }) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ code: -1, out: "", err: "", stopped: "The session was stopped before it started." });
-    const args = chiefClaudeArgs({ model, cwd, job });
+    const args = chiefClaudeArgs({ model, cwd, job, socket });
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
       env: claudeChildEnv(chiefChildEnvironment(process.env)) });
     let out = "";
@@ -273,13 +278,15 @@ function spawnClaude({ prompt, model, cwd, signal, job }) {
 }
 
 // Copied from: seq23/boss-os scripts/ops/simone.mjs @ 6d62771ea6b2b60637295bd38eef335bad9f97fa
-// This seat returns a text report. The session has no brokered tools at this stage.
-export function chiefCodexArgs(output) {
+export function chiefCodexArgs(output, socket) {
   return [
     "--ask-for-approval", "never", "--disable", "shell_tool", "--disable", "apps",
     "-c", 'web_search="disabled"', "-c", 'default_permissions="chief"',
     "-c", 'permissions.chief.filesystem.":minimal"="read"',
     "-c", "permissions.chief.network.enabled=false",
+    ...(socket ? ["-c", `mcp_servers.chief.command=${JSON.stringify(process.execPath)}`,
+      "-c", `mcp_servers.chief.args=${JSON.stringify([WORKSPACE_MCP, socket])}`,
+      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=36"] : []),
     "exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
     "--json", "--output-last-message", output, "--", "-",
   ];
@@ -287,8 +294,8 @@ export function chiefCodexArgs(output) {
 
 const runFile = promisify(execFile);
 
-async function spawnCodex({ prompt, cwd, signal, resultPath }) {
-  const running = runFile("codex", chiefCodexArgs(resultPath), {
+async function spawnCodex({ prompt, cwd, signal, resultPath, socket }) {
+  const running = runFile("codex", chiefCodexArgs(resultPath, socket), {
     cwd, signal, killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024,
   });
   running.child.stdin.on("error", () => { /* The process can exit before reading stdin. */ });
@@ -319,7 +326,9 @@ export async function run(job, ctx, dependencies = {}) {
   const timeout = AbortSignal.timeout(seconds * 1000);
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
   const workDir = mkdtempSync(path.join(ctx.jobDir, "chief-attempt-"));
+  let broker;
   try {
+    if (ctx.workspace) broker = await listenForChiefWorkspace((tool, args) => ctx.workspace(tool, args, signal), signal);
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);
@@ -341,7 +350,7 @@ export async function run(job, ctx, dependencies = {}) {
       const resultPath = path.join(workDir, seat.result);
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath });
       progress(`${seat.label} started the session`);
-      const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath });
+      const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
       if (turn.stopped || signal.aborted) return { phase: PHASE, status: "failed", reason: turn.stopped ?? "The session was stopped.", routing };
       const limit = seat.spent(turn);
       if (limit || turn.code !== 0) {
@@ -357,7 +366,7 @@ export async function run(job, ctx, dependencies = {}) {
     return { phase: PHASE, status: "failed", reason: "Neither subscription seat could take the turn.", model_unavailable: true,
       waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    try { await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
   }
 }
 
