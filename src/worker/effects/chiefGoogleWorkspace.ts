@@ -192,7 +192,7 @@ const DOCS_REQUESTS = new Set(["insertText", "deleteContentRange", "replaceAllTe
   "createNamedRange", "deleteNamedRange", "updateDocumentStyle", "createHeader", "createFooter"]);
 const SHEETS_REQUESTS = new Set(["addSheet", "updateSheetProperties", "updateSpreadsheetProperties", "insertDimension",
   "appendDimension", "autoResizeDimensions", "updateDimensionProperties", "mergeCells", "unmergeCells", "updateBorders",
-  "addBanding", "sortRange", "setBasicFilter", "clearBasicFilter"]);
+  "addBanding", "sortRange", "clearBasicFilter"]);
 const EVENT_FIELDS = new Set(["summary", "description", "location", "start", "end", "attendees", "reminders", "colorId", "transparency", "status"]);
 const NEVER_FILTER_TO = new Set(["TRASH", "SPAM"]);
 export type WorkspaceWrite = { path: string; method: string; query?: Record<string, Scalar | Scalar[]>; body?: Record<string, unknown> };
