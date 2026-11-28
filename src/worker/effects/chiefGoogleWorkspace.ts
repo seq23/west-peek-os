@@ -219,12 +219,14 @@ function sheetSettingsOnly(payload: Record<string, unknown>) {
 function plainTextDraft(payload: Record<string, unknown>) {
   const message = payload.message as { raw?: unknown; threadId?: unknown } | undefined;
   if (Object.keys(payload).some((k) => k !== "message" && k !== "id") || !message || typeof message !== "object" ||
-    Object.keys(message).some((k) => k !== "raw" && k !== "threadId") || typeof message.raw !== "string") return false;
+    Object.keys(message).some((k) => k !== "raw" && k !== "threadId") || typeof message.raw !== "string" ||
+    (message.threadId !== undefined && typeof message.threadId !== "string")) return false;
   let text: string;
   try { text = atob(message.raw.replace(/-/g, "+").replace(/_/g, "/")); } catch { return false; }
   // A bare CR, or text that does not open with a header name (a space, a byte-order mark), can hide a second header block.
   if (/\r(?!\n)/.test(text) || !/^[!-9;-~]/.test(text)) return false;
   const end = text.search(/\r?\n\r?\n/);
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029]/.test(end < 0 ? text : text.slice(0, end))) return false;
   const headers = (end < 0 ? text : text.slice(0, end)).replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/);
   const type = headers.filter((h) => /^content-type\s*:/i.test(h));
   if (type.length > 1) return false;
