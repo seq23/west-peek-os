@@ -522,8 +522,8 @@ describe("the v1.0 bar: every built ask says when it is done, and a build that h
     ] });
     await tickFor(id);
     const desc = String((await card(id)).description);
-    expect(desc).toMatch(/BUILD REFUSED.*"the dashboard" is not finished \(a saved note is still there after a reload\)/);
-    expect(desc).toMatch(/"the notes editor" is not finished \(an edit saves\) and "too_big" is not something only the partner can supply/);
+    expect(desc).toMatch(/BUILD REFUSED.*"the dashboard" is not finished \(a saved note is still there after a reload \(the review ruled on it nowhere\)\)/);
+    expect(desc).toMatch(/"the notes editor" is not finished \(an edit saves \(the review ruled on it nowhere\)\) and "too_big" is not something only the partner can supply/);
     expect((await readWebPropertyChange(env, id))!.preview_url ?? null, "the refused build's preview is not recorded").toBeNull();
     expect((await card(id)).state, "a refusal is a failed attempt, never a question").not.toBe("BLOCKED");
     expect(noPreviewTo(from), "no preview reached him").toHaveLength(0);
@@ -597,10 +597,10 @@ describe("a placeholder is counted from the page, and filled in only when materi
   });
 });
 
-describe("a step the partner kept for himself is his, not unfinished work (14 Nov 2026)", () => {
+describe("a step the partner kept for himself is his when the fresh-eyes review rules so, not unfinished work (14 Nov 2026; 28 Nov 2026)", () => {
   beforeAll(ageEarlierCards);
   afterAll(ageEarlierCards);
-  it("a check he reserved in his own words goes to preview; the same shape with words he never wrote is refused", async () => {
+  it("a check the review rules his goes to preview; the same shape ruled not held is refused", async () => {
     /*
      * Scooter's brief: "We will walk the rules before any money view ships." The BUILD did every ask and reported
      * that one check as not met, quoting him; the bar refused it as unfinished and no preview reached him.
@@ -619,15 +619,42 @@ describe("a step the partner kept for himself is his, not unfinished work (14 No
     };
     const pr = (tag: string) => ({ pr_url: "https://github.com/seq23/join-west-peek-main/pull/92", pr_number: 92, branch: `work/wpc-${tag}`, check_state: "GREEN", preview_url: `https://${tag}.west-peek-ventures.pages.dev`, proof: "validate green" });
     const his = await atBuild("held1");
-    await macReports(his, { phase: "BUILD", status: "ok", ...pr("held1"), items: [{ item: "the dashboard", state: "partial", done_when: [{ check: checks[0], met: true }, { check: checks[1], met: false, note: "his own words: 'We will walk the rules before any money view ships'; nothing lands without his yes" }] }] });
+    await macReports(his, { phase: "BUILD", status: "ok", ...pr("held1"), items: [{ item: "the dashboard", state: "partial", done_when: [{ check: checks[0], met: true }, { check: checks[1], met: false, note: "his own words: 'We will walk the rules before any money view ships'; nothing lands without his yes" }] }], review_holds: [{ item: "the dashboard", check: checks[1], held: true, by: "partner", why: "You said you will walk the rules before any money view ships." }] });
     await tickFor(his);
     expect(String((await card(his)).description), "not refused as unfinished").not.toMatch(/BUILD REFUSED/);
     expect((await readWebPropertyChange(env, his))!.preview_url).toBe("https://held1.west-peek-ventures.pages.dev");
     const not = await atBuild("held2");
-    await macReports(not, { phase: "BUILD", status: "ok", ...pr("held2"), items: [{ item: "the dashboard", state: "partial", done_when: [{ check: checks[0], met: true }, { check: checks[1], met: false, note: "his words: 'We will do the money view next month'" }] }] });
+    await macReports(not, { phase: "BUILD", status: "ok", ...pr("held2"), items: [{ item: "the dashboard", state: "partial", done_when: [{ check: checks[0], met: true }, { check: checks[1], met: false, note: "his words: 'We will do the money view next month'" }] }], review_holds: [{ item: "the dashboard", check: checks[1], held: false, why: "he never wrote that; the rules walk-through is not his to hold here" }] });
     await tickFor(not);
-    expect(String((await card(not)).description), "words he never wrote hold nothing").toMatch(/BUILD REFUSED.*walk the cash rules/);
+    expect(String((await card(not)).description), "words he never wrote hold nothing").toMatch(/BUILD REFUSED.*walk the cash rules.*can finish it here/);
     expect((await readWebPropertyChange(env, not))!.preview_url ?? null).toBeNull();
+  });
+
+  it("work the review rules another open card's is named there and never filed twice; with no card named it is filed as its own job (28 Nov 2026, wc_9f7312e4)", async () => {
+    const BASE = { document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true };
+    const checks = ["Scooter signs in on the preview", "a Give and Take screen inside Network OS"];
+    const atBuild = async (tag: string): Promise<string> => {
+      const chiefId = await openAssignmentCard(env, { subject: `community split ${tag}`, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `Please build a dashboard on westpeek.ventures where I can sign in and see asks — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+      const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
+      await tickFor(id);
+      await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "the dashboard", how: "build", done_when: checks }], ...BASE });
+      await tickFor(id);
+      return id;
+    };
+    const pr = (tag: string) => ({ pr_url: "https://github.com/seq23/join-west-peek-main/pull/93", pr_number: 93, branch: `work/wpc-${tag}`, check_state: "GREEN", preview_url: `https://${tag}.west-peek-ventures.pages.dev`, proof: "validate green" });
+    const items = [{ item: "the dashboard", state: "partial", done_when: [{ check: checks[0], met: true }, { check: checks[1], met: false, note: "another repo" }] }];
+    const filedFrom = async (id: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE substr(description, 1, ?2) = ?1").bind(`Deferred from card ${id}`, `Deferred from card ${id}`.length).first<{ n: number }>())!.n;
+    const owner = await atBuild("split0");
+    const named = await atBuild("split1");
+    await macReports(named, { phase: "BUILD", status: "ok", ...pr("split1"), items, review_holds: [{ item: "the dashboard", check: checks[1], held: true, by: "another_job", why: "The screen lives in Network OS, on its own card.", on_card: owner }] });
+    await tickFor(named);
+    expect(String((await card(named)).description)).not.toMatch(/BUILD REFUSED/);
+    expect(await filedFrom(named), "already on an open card: nothing filed").toBe(0);
+    expect(String((await card(named)).description)).toContain(`is already on open card ${owner}`);
+    const bare = await atBuild("split2");
+    await macReports(bare, { phase: "BUILD", status: "ok", ...pr("split2"), items, review_holds: [{ item: "the dashboard", check: checks[1], held: true, by: "another_job", why: "The screen lives in Network OS." }] });
+    await tickFor(bare);
+    expect(await filedFrom(bare), "no card carries it: filed as its own job, never dropped").toBe(1);
   });
 });
 

@@ -656,16 +656,37 @@ export const REVIEW_ROUNDS = 2;
 export const FIRST_RUN_SCRIPT = "first-run";
 export const FIRST_RUN_SENTINEL = "FIRST_RUN OK";
 
-/** The reviewer's file: `{ findings: [{ lens, finding, blocking }] }`. Unreadable → null (the caller names the stop). */
+/**
+ * The reviewer's file: `{ findings: [{ lens, finding, blocking }], holds: [{ item, check, held, by, why }] }`. Unreadable
+ * → null (the caller names the stop). `holds` (28 Nov 2026, wc_9f7312e4) is the review's ruling on every unmet
+ * done-when check in the builder's result: the Worker's v1.0 bar reads it instead of keywords (`everyAsk.ts`).
+ */
+export const HOLD_BY = ["partner", "landing", "another_job", "runbook"];
 export function readReview(text) {
   try {
     const j = JSON.parse(String(text ?? ""));
     if (!j || typeof j !== "object" || !Array.isArray(j.findings)) return null;
     const findings = j.findings.filter((f) => f && typeof f === "object" && String(f.finding ?? "").trim()).map((f) => ({ lens: String(f.lens ?? "").slice(0, 20), finding: String(f.finding).slice(0, 600), blocking: f.blocking === true }));
-    return { findings, summary: String(j.summary ?? "").slice(0, 600) };
+    const holds = (Array.isArray(j.holds) ? j.holds : [])
+      .filter((h) => h && typeof h === "object" && String(h.item ?? "").trim() && String(h.check ?? "").trim())
+      .slice(0, 60)
+      .map((h) => {
+        const by = String(h.by ?? "").trim();
+        const why = String(h.why ?? "").trim().slice(0, 500);
+        // Held only with a known reason and a why the partner can read; anything else is a ruling of NOT held.
+        const held = h.held === true && HOLD_BY.includes(by) && Boolean(why);
+        const onCard = String(h.on_card ?? "").trim();
+        return { item: String(h.item).trim().slice(0, 200), check: String(h.check).trim().slice(0, 200), held, ...(held ? { by } : {}), ...(why ? { why } : {}), ...(held && by === "another_job" && /^wc_[A-Za-z0-9-]+$/.test(onCard) ? { on_card: onCard.slice(0, 64) } : {}) };
+      });
+    return { findings, holds, summary: String(j.summary ?? "").slice(0, 600) };
   } catch {
     return null;
   }
+}
+
+/** A ruling of NOT held is unfinished work the builder can do here: it goes back to the builder like any blocking finding. */
+export function notHeldFindings(holds) {
+  return (holds ?? []).filter((h) => h.held !== true).map((h) => ({ lens: "pm", finding: `Not finished, and nothing outside this job holds it: "${h.item}" — ${h.check}${h.why ? ` (${h.why})` : ""}`.slice(0, 600), blocking: true }));
 }
 
 /** One review turn: a fresh context, its own phase on the rule table (HARD; private stays private). */
@@ -688,15 +709,35 @@ export async function settleFixTurn(result, problem, settleRuns, note) {
   return settleRuns(result, note);
 }
 
+/**
+ * ONE RUNS LOOP FOR EVERY BUILD TURN (28 Nov 2026, wc_e1d13d5c). The one-repo BUILD ran the RUNBOOK runs a builder asked
+ * for; the several-repo BUILD had no loop at all, so its `needs_runs` came back as the whole report ("join-west-peek-main: ")
+ * and Porter "tried three times" on a job that only needed its runs run. Both paths now build their settler here.
+ * `apply(runs)` → the done records; `rerun(done, round, note)` → `{ result, problem }` of the model's next turn. Bounded.
+ */
+export function makeRunSettler({ apply, rerun, rounds = 3 }) {
+  return async (asked, withNote = null) => {
+    let res = asked;
+    let prob = null;
+    for (let round = 0; round < rounds && res?.status === "needs_runs"; round += 1) {
+      const done = await apply(res.runs);
+      ({ result: res, problem: prob } = await rerun(done, round, withNote));
+    }
+    if (res?.status === "needs_runs") res = { ...res, status: "failed", reason: `asked for runs ${rounds} times without finishing` };
+    return { result: res, problem: prob };
+  };
+}
+
 export async function reviewAndFix({ review, rebuild, rounds = REVIEW_ROUNDS, phase = "BUILD" }) {
   let fixed = 0;
   for (let round = 0; ; round += 1) {
     const r = await review(round);
     if (r.report) return { report: r.report };
     if (!r.verdict) return { report: { phase, status: "failed", reason: "NAMED STOP [REVIEW_UNREADABLE] the fresh-eyes review wrote no readable review file; the build is not shown to the partner unreviewed." } };
-    const blocking = r.verdict.findings.filter((f) => f.blocking);
-    const notes = r.verdict.findings.length - blocking.length;
-    if (blocking.length === 0) return { line: `reviewed with fresh eyes (engineer, UX, PM): ${fixed} fixed${notes ? `, ${notes} note${notes === 1 ? "" : "s"}` : ""}${r.verdict.summary ? ` — ${r.verdict.summary}` : ""}` };
+    const blocking = [...r.verdict.findings.filter((f) => f.blocking), ...notHeldFindings(r.verdict.holds)];
+    const notes = r.verdict.findings.length - r.verdict.findings.filter((f) => f.blocking).length;
+    // The holds of the review that PASSED, against the result it reviewed, are the ones the Worker reads.
+    if (blocking.length === 0) return { line: `reviewed with fresh eyes (engineer, UX, PM): ${fixed} fixed${notes ? `, ${notes} note${notes === 1 ? "" : "s"}` : ""}${r.verdict.summary ? ` — ${r.verdict.summary}` : ""}`, holds: r.verdict.holds ?? [] };
     if (round >= rounds) {
       return { report: { phase, status: "failed", reason: `NAMED STOP [REVIEW_NOT_MET] after ${rounds} fix round${rounds === 1 ? "" : "s"} the review still finds: ${blocking.map((f) => `${f.lens ? `${f.lens}: ` : ""}${f.finding}`).join("; ").slice(0, 1200)}` } };
     }
@@ -835,7 +876,8 @@ async function reviewBuild({ job, base, result, names, jobDir, packageDir, resul
       return {};
     },
   });
-  return out.report ? out : { line: out.line, result: latest };
+  // The review's rulings overwrite anything the builder wrote under that name: only the review rules on holds.
+  return out.report ? out : { line: out.line, result: { ...latest, review_holds: out.holds ?? [] } };
 }
 
 function appendRouteLog(opts, route) {
@@ -1694,23 +1736,22 @@ export async function run(job, ctx) {
   let { result, problem } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", phase);
   // 0253: THE SCRIPT RUNS THE REPO'S OWN SCRIPTS FOR THE MODEL — RUNBOOK-named only, recorded, bounded.
   // One loop for the build turn and (14 Nov 2026) for a fix turn after the review: `withNote` is that turn's own prompt.
-  const settleRuns = async (asked, withNote = null) => {
-    let res = asked;
-    let prob = null;
-    for (let round = 0; round < 3 && res?.status === "needs_runs"; round += 1) {
-      const done = await applyRuns(res.runs, { base: book.mayRun, job, phase }, names.worktree, ctx.env, secrets.allowed, progress);
+  const settleRuns = makeRunSettler({
+    apply: async (runs) => {
+      const done = await applyRuns(runs, { base: book.mayRun, job, phase }, names.worktree, ctx.env, secrets.allowed, progress);
       runsDone.push(...done);
+      return done;
+    },
+    rerun: async (done, round, withNote) => {
       rmSync(resultPath, { force: true });
       const again = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...repoLines(book, secrets, outDir, runsDone, job), ...stageLines] })}${withNote ? `\n${withNote}` : ""}\n\nRUNS DONE FOR YOU SINCE YOUR LAST TRY: ${done.map((d) => `${d.script} (${d.env}) → exit ${d.exit}: ${d.line}`).join("; ")}`;
       claude = await runModel({ job, prompt: again, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
       finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
       writeFileSync(path.join(jobDir, `claude-${phase}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
       cost = (cost ?? 0) + (costFrom(claude.out) ?? 0);
-      ({ result: res, problem: prob } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", phase));
-    }
-    if (res?.status === "needs_runs") res = { ...res, status: "failed", reason: "asked for runs three times without finishing" };
-    return { result: res, problem: prob };
-  };
+      return readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", phase);
+    },
+  });
   if (result?.status === "needs_runs") ({ result, problem } = await settleRuns(result));
   // A BUILD that needs another Drive asset names it; the script fetches it and runs the model ONCE more.
   const wanted = phase === "BUILD" && job.drive?.folder_id ? assetsRequested(result) : [];
@@ -1756,6 +1797,7 @@ export async function run(job, ctx) {
     result = reviewed.result;
     if (Array.isArray(result.items)) carried.items = itemsOf(result);
     if (Array.isArray(result.answers)) carried.answers = answersOf(result);
+    carried.review_holds = reviewHoldsOf(result);
     const configLines = await applyPagesEnv(result.pages_env, ctx.env, progress, registryAllowance(book, secrets), { branch: names.branch });
     // THE SCRIPT OBSERVES THE PR AND ITS CHECKS. The model's pr_url is a claim; gh is the fact.
     let pr;
@@ -2367,6 +2409,11 @@ export function itemsOf(result) {
  * The build answered all six, in `proof`, which no partner email shows; the preview marked each "Done" and he got no
  * answer. Each answer is its own `{ question, answer }` row; the preview leads "What you asked, answered" with them.
  */
+/** The review's rulings as the runner wrote them onto the reviewed result (`reviewBuild`); never the builder's own. */
+export function reviewHoldsOf(result) {
+  return (Array.isArray(result?.review_holds) ? result.review_holds : []).slice(0, 60).map((h) => ({ item: String(h?.item ?? "").slice(0, 200), check: String(h?.check ?? "").slice(0, 200), held: h?.held === true, ...(h?.by ? { by: String(h.by).slice(0, 20) } : {}), ...(h?.why ? { why: String(h.why).slice(0, 500) } : {}), ...(h?.on_card ? { on_card: String(h.on_card).slice(0, 64) } : {}) }));
+}
+
 export function answersOf(result) {
   return (Array.isArray(result?.answers) ? result.answers : [])
     .filter((a) => a && typeof a === "object" && String(a.question ?? "").trim() && String(a.answer ?? "").trim())
@@ -2536,6 +2583,7 @@ async function runSeveral(job, ctx) {
     const reports = [];
     const items = [];
     const answers = [];
+    const reviewHolds = [];
     const stillMissing = [];
     const filledNow = [];
     let anyRebuilt = false;
@@ -2546,13 +2594,33 @@ async function runSeveral(job, ctx) {
         const resultPath = path.join(jobDir, `result-BUILD-${p.repo}.json`);
         if (existsSync(resultPath)) rmSync(resultPath);
         const partJob = { ...job, target_repo: p.repo, property_host: p.property_host, sites: p.sites, request: `${job.request ?? job.ask ?? ""}\n\n(${p.repo}'s part: ${p.ask})` };
-        const prompt = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(partJob, { ...p.names, packageDir, jobDir, resultPath, planText: job.plan?.text ?? null, attachments: assets.attachments, thisPart: p.repo, extraLines: repoLines(p.book, p.secrets, path.join(jobDir, "out"), [], partJob) })}`;
+        const partOut = path.join(jobDir, "out");
+        const runsDone = [];
+        const contextFor = () => `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(partJob, { ...p.names, packageDir, jobDir, resultPath, planText: job.plan?.text ?? null, attachments: assets.attachments, thisPart: p.repo, extraLines: repoLines(p.book, p.secrets, partOut, runsDone, partJob) })}`;
+        const prompt = contextFor();
         writeFileSync(path.join(jobDir, `prompt-BUILD-${p.repo}.md`), prompt);
         progress(`model turn (${job.model} if Claude) for BUILD of ${p.repo}`);
         let claude = await runModel({ job, prompt, model: job.model, cwd: p.names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
         finishIfCodex(claude, { phase, resultPath, worktree: p.names.worktree, branch: p.names.branch, jobDir, progress });
         writeFileSync(path.join(jobDir, `claude-BUILD-${p.repo}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
         let { result, problem } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", "BUILD");
+        // The same runs loop as one repo: this repo's RUNBOOK, worktree and keys; each turn sees the runs done so far.
+        const settleRuns = makeRunSettler({
+          apply: async (runs) => {
+            const done = await applyRuns(runs, { base: p.book.mayRun, job: partJob, phase }, p.names.worktree, ctx.env, p.secrets.allowed, progress);
+            runsDone.push(...done);
+            return done;
+          },
+          rerun: async (done, round, withNote) => {
+            rmSync(resultPath, { force: true });
+            const again = `${contextFor()}${withNote ? `\n${withNote}` : ""}\n\nRUNS DONE FOR YOU SINCE YOUR LAST TRY: ${done.map((d) => `${d.script} (${d.env}) → exit ${d.exit}: ${d.line}`).join("; ")}`;
+            claude = await runModel({ job, prompt: again, model: job.model, cwd: p.names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
+            finishIfCodex(claude, { phase, resultPath, worktree: p.names.worktree, branch: p.names.branch, jobDir, progress });
+            writeFileSync(path.join(jobDir, `claude-BUILD-${p.repo}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
+            return readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", "BUILD");
+          },
+        });
+        if (result?.status === "needs_runs") ({ result, problem } = await settleRuns(result));
         const wanted = job.drive?.folder_id ? assetsRequested(result) : [];
         if (wanted.length) {
           const fetched = await fetchDriveAssets(path.join(packageDir, "drive"), wanted, ctx, jobDir, progress);
@@ -2567,13 +2635,14 @@ async function runSeveral(job, ctx) {
         if (spentReport(phase, claude, result)) return { ...spentReport(phase, claude, result), parts: reports };
         if (!result) return { phase, status: "failed", reason: `BUILD of ${p.repo} ended (claude exit ${claude.code}) but ${problem}`, parts: reports };
         if (result.status !== "ok") return { phase, status: result.status, reason: `${p.repo}: ${String(result.reason).slice(0, 1400)}`, parts: reports };
-        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}` });
+        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}`, settleRuns });
         if (reviewed.report) return { ...reviewed.report, reason: `${p.repo}: ${reviewed.report.reason ?? ""}`.slice(0, 1500), parts: reports };
         result = reviewed.result;
         items.push(...itemsOf(result).map((i) => ({ ...i, item: `${p.repo}: ${i.item}`.slice(0, 200) })));
         answers.push(...answersOf(result));
+        reviewHolds.push(...reviewHoldsOf(result).map((h) => ({ ...h, item: `${p.repo}: ${h.item}`.slice(0, 200) })));
         const configLines = await applyPagesEnv(result.pages_env, ctx.env, progress, registryAllowance(p.book, p.secrets), { branch: p.names.branch });
-        proof = [String(result.proof ?? "").slice(0, 6000), reviewed.line, ...configLines].filter(Boolean).join("\n");
+        proof = [String(result.proof ?? "").slice(0, 6000), reviewed.line, ...configLines, ...runLines(runsDone)].filter(Boolean).join("\n");
         anyRebuilt = true;
       }
       let pr;
@@ -2604,7 +2673,7 @@ async function runSeveral(job, ctx) {
       proof: reports.map((r) => `── ${r.repo} ──\n${r.proof ?? "(re-observed; built in an earlier run)"}`).join("\n\n"),
       parts: reports,
       // What is still missing after THIS rebuild, across every repo rebuilt (absent when none was).
-      ...(anyRebuilt ? { missing_materials: stillMissing, filled_materials: filledNow, items, answers } : {}),
+      ...(anyRebuilt ? { missing_materials: stillMissing, filled_materials: filledNow, items, answers, review_holds: reviewHolds } : {}),
       reason: red.length ? `not every PR is green: ${red.map((r) => `${r.repo} ${r.check_state} (${r.pr_url})`).join(", ")}` : undefined,
     };
   }
