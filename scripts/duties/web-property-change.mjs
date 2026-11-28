@@ -2643,7 +2643,7 @@ async function runSeveral(job, ctx) {
         if (spentReport(phase, claude, result)) return { ...spentReport(phase, claude, result), parts: reports };
         if (!result) return { phase, status: "failed", reason: `BUILD of ${p.repo} ended (claude exit ${claude.code}) but ${problem}`, parts: reports };
         if (result.status !== "ok") return { phase, status: result.status, reason: `${p.repo}: ${String(result.reason).slice(0, 1400)}`, parts: reports };
-        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}`, settleRuns, otherParts: parts.map((x) => x.repo).filter((r) => r !== p.repo) });
+        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}`, otherParts: parts.map((x) => x.repo).filter((r) => r !== p.repo), settleRuns });
         if (reviewed.report) return { ...reviewed.report, reason: `${p.repo}: ${reviewed.report.reason ?? ""}`.slice(0, 1500), parts: reports };
         result = reviewed.result;
         items.push(...itemsOf(result).map((i) => ({ ...i, item: `${p.repo}: ${i.item}`.slice(0, 200) })));
