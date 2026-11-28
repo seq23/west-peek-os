@@ -10,7 +10,8 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,6 +174,36 @@ function readChiefResult(resultPath) {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/**
+ * THE SCOOTER WATCH, READ ON EVERY WREN RUN (the brief: "Owns the Scooter watch … Wren's run reads both outputs; a run
+ * that produced nothing is flagged and acted on"). com.seq.scooter-watch writes a run log every 15 minutes and a report
+ * per tailed email under ~/Library/Logs/scooter-watch; its digest goes out on Mondays. A watch with no run log for two
+ * hours, or failed checks on record, is said as NOT RUNNING, never left out (Rule 0). Its retry already exists in
+ * seq-bin: scooter-watch-run-fix.sh puts an email back on the queue when the model run fails or writes no report.
+ */
+export function scooterWatchNote(dir, now = Date.now()) {
+  const stamp = (name) => {
+    const m = /^(?:report-|tail-)?(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\.(?:log|txt)$/.exec(name);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+  };
+  let runs = [], reports = [], failures = 0, log = [];
+  try { runs = readdirSync(dir).map(stamp).filter((t) => t !== null).sort((a, b) => b - a); } catch { runs = []; }
+  try { reports = readdirSync(path.join(dir, "state")).filter((n) => n.startsWith("report-")).sort().reverse(); } catch { reports = []; }
+  try { failures = Number(readFileSync(path.join(dir, "state", "check-failures"), "utf8").trim()) || 0; } catch { failures = 0; }
+  try { log = readFileSync(path.join(dir, "state", "report.log"), "utf8").trim().split("\n").filter((l) => /^\d{4}-\d{2}-\d{2}T/.test(l) && Date.parse(l.slice(0, 20)) > now - 86_400_000); } catch { log = []; }
+  const last = runs[0];
+  const lines = [];
+  if (!last || now - last > 2 * 3600_000) lines.push(`NOT RUNNING: the Scooter watch has no run log since ${last ? new Date(last).toISOString() : "ever"} (it runs every 15 minutes).`);
+  else lines.push(`Running: last check ${new Date(last).toISOString()}, ${runs.filter((t) => t > now - 86_400_000).length} checks in 24 h.`);
+  if (failures) lines.push(`NOT RUNNING CLEANLY: ${failures} failed check(s) in a row on record.`);
+  lines.push(`Last 24 h of tail outcomes (${log.length}):`, ...log.slice(-20).map((l) => `- ${l.slice(0, 300)}`));
+  if (!log.length) lines.push("- none: no email was tailed or reported in 24 h.");
+  if (reports[0]) {
+    try { lines.push(`Latest tail report (${reports[0]}):`, readFileSync(path.join(dir, "state", reports[0]), "utf8").slice(0, 6000)); } catch { /* unreadable is said by its absence below */ }
+  }
+  return lines.join("\n");
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
@@ -377,7 +408,9 @@ export async function run(job, ctx, dependencies = {}) {
         continue;
       }
       const resultPath = path.join(workDir, seat.result);
-      const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath });
+      const watch = job.employee.name === "Wren" ? (dependencies.scooterWatch ?? (() => scooterWatchNote(path.join(homedir(), "Library", "Logs", "scooter-watch"))))() : null;
+      const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
+        (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note):\n${fenced(watch)}` : "");
       progress(`${seat.label} started the session`);
       const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
       if (turn.stopped || signal.aborted) return { phase: PHASE, status: "failed", reason: turn.stopped ?? "The session was stopped.", routing };

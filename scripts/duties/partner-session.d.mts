@@ -30,3 +30,4 @@ export function chiefToolCall(
   signal: AbortSignal,
   prepare?: (...args: any[]) => Promise<any>,
 ): (tool: string, args: unknown) => Promise<any>;
+export function scooterWatchNote(dir: string, now?: number): string;

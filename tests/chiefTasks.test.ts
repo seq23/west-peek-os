@@ -12,7 +12,10 @@ import { chiefMayChange } from "../src/worker/services/chiefTools";
 import { mayChange } from "../src/worker/services/chiefWork";
 import { runJob } from "../src/worker/services/jobs";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
-import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall } from "../scripts/duties/partner-session.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote } from "../scripts/duties/partner-session.mjs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 const owner = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
@@ -223,4 +226,43 @@ it("mandate: Wren pauses a managed agent's job; neither chief touches a daily wa
   expect(chiefMayChange("aie_wren", "SCHEDULE")).toBe(true);
   expect(chiefMayChange("aie_walker", "SCHEDULE")).toBe(false);
   expect(chiefMayChange("aie_walker", "EMAIL")).toBe(true);
+});
+
+it("KEEP: Wednesday prep, the morning brief, Walker's monthly note and the weekly hire search are untouched by the chiefs' work", async () => {
+  // Their outputs are proven by their own suites (meetingPrep, briefServed, productionsHire, employeesActLikeAgents);
+  // this proves the chief PR left each job on its own path: present, not retired, and not turned into a chief session.
+  const { results } = await db.db.prepare(`SELECT job_key, status, payload_json FROM scheduled_job
+    WHERE job_key IN ('wednesday_prep', 'morning_brief_schedule', 'productions_monthly', 'productions_hire_search') ORDER BY job_key`)
+    .all<{ job_key: string; status: string; payload_json: string }>();
+  expect(results.map((r) => r.job_key)).toEqual(["morning_brief_schedule", "productions_hire_search", "productions_monthly", "wednesday_prep"]);
+  for (const job of results) {
+    // The morning brief has been served on request since 0211 (tests/jobs.test.ts "_morning_brief"); its old clock job
+    // stays retired, exactly as on main.
+    if (job.job_key === "morning_brief_schedule") expect(job.status).toBe("RETIRED");
+    else expect(job.status, job.job_key).not.toBe("RETIRED");
+    expect(JSON.parse(job.payload_json || "{}").session, job.job_key).toBeUndefined();
+  }
+  const wakes = await db.db.prepare("SELECT status FROM scheduled_job WHERE job_key IN ('wren_daily_wake', 'walker_daily_wake')").all<{ status: string }>();
+  expect(wakes.results.map((w) => w.status)).toEqual(["PAUSED", "PAUSED"]);
+});
+
+it("the Scooter watch: Wren reads its last day, and a watch that produced nothing is said as NOT RUNNING", () => {
+  const dir = mkdtempSync(join(tmpdir(), "watch-fixture-"));
+  try {
+    const now = Date.UTC(2026, 10, 28, 12, 0, 0);
+    expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING: the Scooter watch has no run log since ever");
+    mkdirSync(join(dir, "state"));
+    writeFileSync(join(dir, "20261128T080000Z.log"), "");
+    expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING: the Scooter watch has no run log since 2026-11-28T08:00:00.000Z");
+    writeFileSync(join(dir, "20261128T114500Z.log"), "");
+    writeFileSync(join(dir, "state", "report.log"), "2026-11-28T11:00:00Z sent id=fixture subject=\"Partner tail: fixture\"\n    errno: -3008,\n2026-11-20T11:00:00Z old line\n");
+    writeFileSync(join(dir, "state", "report-20261128T110000Z.txt"), "Fixture tail report");
+    const note = scooterWatchNote(dir, now);
+    expect(note).toContain("Running: last check 2026-11-28T11:45:00.000Z, 2 checks in 24 h.");
+    expect(note).toContain("Last 24 h of tail outcomes (1):");
+    expect(note).not.toContain("old line");
+    expect(note).toContain("Fixture tail report");
+    writeFileSync(join(dir, "state", "check-failures"), "5");
+    expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING CLEANLY: 5 failed check(s)");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
