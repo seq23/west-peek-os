@@ -182,7 +182,7 @@ export function chiefClaudeArgs({ model, cwd, job, socket }) {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      allow: [`Read(${root}/**)`, `Edit(${result})`, ...(socket ? ["mcp__chief__list_google_accounts", "mcp__chief__read_workspace"] : [])],
+      allow: [`Read(${root}/**)`, `Edit(${result})`, ...(socket ? ["mcp__chief__list_google_accounts", "mcp__chief__read_workspace", "mcp__chief__read_team"] : [])],
       deny: ["Bash", "WebFetch", "WebSearch", "Agent", ...(socket ? [] : ["mcp__*"])],
     },
   };

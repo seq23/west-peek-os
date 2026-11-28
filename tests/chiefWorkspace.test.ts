@@ -154,6 +154,73 @@ it("requires Scooter's typed confirmation and keeps each chief's Google accounts
   expect(await (await tool(wren, "gmail", { account: personal, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
 });
 
+it("gives Wren the firm team and source receipts without any connected Google accounts", async () => {
+  const runId = await claimedChief("aie_wren", owner.email);
+  await db.db.batch([
+    db.db.prepare(`INSERT INTO employee_performance_snapshot
+      (id, ai_employee_id, period_start, period_end, runs_total, runs_completed, outputs_accepted, computed_by)
+      VALUES ('eps_chief_team_fixture', 'aie_porter', '2026-11-01', '2026-11-28', 4, 3, 2, 'fixture')`),
+    db.db.prepare(`INSERT INTO scheduled_job
+      (id, job_key, name, kind, schedule_kind, target_kind, data_class, status, created_by)
+      VALUES ('sjb_unassigned_fixture', 'chief_team_fixture', 'Fixture task', 'EMPLOYEE_TASK', 'ON_REQUEST', 'SYSTEM', 'INTERNAL', 'ACTIVE', 'fixture')`),
+    db.db.prepare(`INSERT INTO scheduled_job
+      (id, job_key, name, kind, schedule_kind, target_kind, target_id, data_class, status, created_by)
+      VALUES ('sjb_assigned_fixture', 'chief_assigned_fixture', 'Fixture task', 'EMPLOYEE_TASK', 'ON_REQUEST', 'EMPLOYEE', 'Porter', 'PUBLIC', 'ACTIVE', 'fixture')`),
+    db.db.prepare(`INSERT INTO ai_run
+      (id, purpose, actor_type, actor_id, ai_employee_id, sensitivity, privacy_mode, cost_mode, status, input_hash, trace_id, output_text)
+      VALUES ('air_chief_public_fixture', 'Fixture work', 'AI', 'aie_porter', 'aie_porter', 'PUBLIC', 'LOCAL', 'NORMAL',
+              'COMPLETED', 'fixture', 'trace_chief_public_fixture', 'Public fixture result')`),
+    db.db.prepare(`INSERT INTO job_run (id, job_id, idempotency_key, trigger_kind, status, requested_by, outcome_summary, ai_run_id)
+      VALUES ('jrun_chief_fixture', 'sjb_assigned_fixture', 'chief-fixture', 'SCHEDULED', 'SUCCEEDED', 'fixture', 'Public job receipt', 'air_chief_public_fixture'),
+             ('jrun_unknown_fixture', 'sjb_assigned_fixture', 'unknown-fixture', 'SCHEDULED', 'SUCCEEDED', 'fixture', 'Unattributed job content', NULL)`),
+  ]);
+  const overview = await (await tool(runId, "read_team", {})).json() as { evidence: string };
+  expect(JSON.parse(overview.evidence)).toMatchObject({
+    employees: expect.arrayContaining([
+      expect.objectContaining({ id: "aie_porter", snapshot_id: "eps_chief_team_fixture", runs_total: 4, outputs_accepted: 2 }),
+      expect.objectContaining({ id: "aie_walker" }),
+    ]),
+    activeJobsWithoutEmployee: expect.arrayContaining([expect.objectContaining({ id: "sjb_unassigned_fixture" })]),
+  });
+  const detail = await (await tool(runId, "read_team", { employee: "aie_porter" })).json() as { evidence: string };
+  expect(JSON.parse(detail.evidence)).toMatchObject({
+    employee: { id: "aie_porter" },
+    recentRuns: [{ id: "air_chief_public_fixture", output: "Public fixture result" }],
+    recentJobs: expect.arrayContaining([
+      expect.objectContaining({ id: "jrun_chief_fixture", job_key: "chief_assigned_fixture", output: "Public job receipt" }),
+      expect.objectContaining({ id: "jrun_unknown_fixture", output: null }),
+    ]),
+  });
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("refuses Walker, other teams and stale leases and omits protected run text", async () => {
+  const wren = await claimedChief("aie_wren", owner.email);
+  const walker = await claimedChief("aie_walker", scooter.email);
+  await db.db.batch([
+    db.db.prepare("UPDATE ai_employee_profile SET manager_employee_id = NULL WHERE ai_employee_id = 'aie_wynn'"),
+    db.db.prepare(`INSERT INTO ai_run
+      (id, purpose, actor_type, actor_id, ai_employee_id, sensitivity, privacy_mode, cost_mode, status, input_hash, trace_id, output_quarantine, output_text)
+      VALUES ('air_walker_fixture', 'Fixture work', 'AI', 'aie_walker', 'aie_walker', 'PUBLIC', 'LOCAL', 'NORMAL',
+              'COMPLETED', 'fixture', 'trace_walker_fixture', 0, 'Scooter fixture confidential'),
+             ('air_chief_private_fixture', 'Fixture work', 'AI', 'aie_porter', 'aie_porter', 'INTERNAL', 'LOCAL', 'NORMAL',
+              'COMPLETED', 'fixture', 'trace_chief_private_fixture', 0, 'Internal fixture confidential'),
+             ('air_chief_quarantine_fixture', 'Fixture work', 'AI', 'aie_porter', 'aie_porter', 'PUBLIC', 'LOCAL', 'NORMAL',
+              'COMPLETED', 'fixture', 'trace_chief_quarantine_fixture', 1, 'Quarantined fixture confidential')`),
+  ]);
+  expect(await (await tool(walker, "read_team", {})).json()).toMatchObject({ code: "TEAM_MANAGER_REQUIRED" });
+  expect(await (await tool(wren, "read_team", { employee: "aie_wynn" })).json()).toMatchObject({ code: "TEAM_EMPLOYEE_UNAVAILABLE" });
+  const walkerDetail = await (await tool(wren, "read_team", { employee: "aie_walker" })).json() as { evidence: string };
+  expect(JSON.parse(walkerDetail.evidence)).toMatchObject({ recentRuns: [{ id: "air_walker_fixture", output: null }] });
+  const porterDetail = await (await tool(wren, "read_team", { employee: "aie_porter" })).json() as { evidence: string };
+  expect(JSON.parse(porterDetail.evidence).recentRuns).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "air_chief_private_fixture", output: null }),
+    expect.objectContaining({ id: "air_chief_quarantine_fixture", output: null }),
+  ]));
+  expect(await (await tool(wren, "read_team", {}, { attempt_count: 2 })).json()).toMatchObject({ code: "CHIEF_LEASE_ENDED" });
+  expect(provider).not.toHaveBeenCalled();
+});
+
 it("uses the fixed five Workspace endpoints on the active chief lease and rejects host, write and lease changes", async () => {
   const runId = await claimedChief("aie_wren", owner.email);
   const first = { account: personal, path: "messages" };

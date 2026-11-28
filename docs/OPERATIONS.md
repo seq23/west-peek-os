@@ -70,6 +70,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   reply abandons a live run and parks one new run with his words above the brief ("Changed course:
   …"). The partner's holds and profile (`practicesForCard`) open every prompt; "remember" lines go
   through `recordProfileNotes`, which refuses LP names. Each attempt uses its own private working folder.
+- **Wren’s team evidence.** With the chief tool broker enabled, Wren can read her West Peek OS
+  reports’ aims, latest scorecards, recent AI and scheduled job receipts and active jobs without
+  an employee assigned. Public output excerpts appear for completed, accepted runs outside
+  Walker’s office. The broker checks the active lease and uses the existing workforce and jobs records.
 - **Reply matching.** Gmail replies carry only the SES Message-ID, so the `Re:`-subject fallback is
   the path that actually matches them.
 - **Wynn never drops a brand's thread** (13 Nov 2026; `services/tlcBrandThread.ts`). Every brand

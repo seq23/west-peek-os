@@ -10,10 +10,12 @@ import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, 
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
 describe("chief runner", () => {
-  it("exposes only Workspace MCP tools to a configured run and closes the socket when the run ends", async () => {
+  it("exposes governed Workspace and team tools and closes the socket when the run ends", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } };
-    const workspace = vi.fn(async () => ({ ok: true, accounts: ["connected@example.test"] }));
+    const workspace = vi.fn(async (tool: string) => tool === "read_team"
+      ? { ok: true, evidence: "fixture team" }
+      : { ok: true, accounts: ["connected@example.test"] });
     try {
       let socketAfterRun: string | undefined;
       const result = await run(job, { jobDir, workspace }, {
@@ -30,9 +32,11 @@ describe("chief runner", () => {
           await client.connect(new StdioClientTransport({ command: process.execPath,
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
-            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace"]);
+            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace", "read_team"]);
             const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
             expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
+            expect(await client.callTool({ name: "read_team", arguments: { employee: "aie_fixture" } }))
+              .toMatchObject({ content: [{ text: JSON.stringify({ ok: true, evidence: "fixture team" }) }] });
           } finally {
             await client.close();
           }
@@ -41,8 +45,9 @@ describe("chief runner", () => {
         },
       });
       expect(result.status).toBe("ok");
-      expect(workspace).toHaveBeenCalledTimes(1);
+      expect(workspace).toHaveBeenCalledTimes(2);
       expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));
+      expect(workspace).toHaveBeenCalledWith("read_team", { employee: "aie_fixture" }, expect.any(AbortSignal));
       expect(existsSync(socketAfterRun!)).toBe(false);
     } finally {
       await rm(jobDir, { recursive: true, force: true });
