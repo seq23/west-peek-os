@@ -7,7 +7,7 @@ import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
 import { boundedText, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
 import { appendEvent } from "../events";
-import { handToChief, scheduleWork } from "./chiefWork";
+import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
@@ -41,7 +41,7 @@ const writeSchema = leaseSchema.extend({
     body: z.record(z.unknown()).optional(),
   }).strict(),
 }).strict();
-const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief"]), args: z.record(z.unknown()) }).strict();
+const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief", "tell_partner"]), args: z.record(z.unknown()) }).strict();
 const githubSchema = leaseSchema.extend({ tool: z.enum(["github", "approve"]), args: z.object({}).strict().optional() }).strict();
 const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
@@ -176,6 +176,12 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       // turn may change things. Draft PRs only; the dispatcher never merges, and chief-signoff checks every PASS.
       if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
+    }
+    if (input.tool === "tell_partner") {
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
+      return reply(result, result.ok ? 200 : 400);
     }
     if (input.tool === "schedule_work" || input.tool === "hand_to_chief") {
       const changing = input.tool === "hand_to_chief" || input.args.op !== "list";

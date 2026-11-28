@@ -310,3 +310,15 @@ it("Wren approves a managed agent's PR: chief-signoff accepts her signed PASS; h
   const wren = await session("aie_wren", owner.email);
   expect((await tool(wren, "approve", {})).body).toEqual({ ok: true, chief: "wren" });
 });
+
+it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Walker only on a turn Scooter wrote", async () => {
+  const msg = (to: string[]) => ({ to, what: "fixture venue change", summary: "The fixture venue moved to Friday.", points: ["Friday, 6 PM"] });
+  const wren = await session("aie_wren", owner.email);
+  expect((await tool(wren, "tell_partner", msg(["outsider@example.test"]))).body.code).toBe("OUTSIDE_THE_FIRM");
+  expect((await tool(wren, "tell_partner", msg([scooter.email, "outsider@example.test"]))).body.code).toBe("OUTSIDE_THE_FIRM");
+  // A partner address reaches the one partner lane, which still answers to the firm's own switch (off in tests).
+  const told = await tool(wren, "tell_partner", msg([scooter.email]));
+  expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
+  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(wake, "tell_partner", msg([owner.email]))).body.code).toBe("PARTNER_YES_REQUIRED");
+});

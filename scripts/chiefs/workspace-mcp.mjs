@@ -68,6 +68,17 @@ server.registerTool("hand_to_chief", {
   inputSchema: { to: z.enum(["aie_wren", "aie_walker"]), words: z.string().min(3).max(2000) },
 }, (args) => request("hand_to_chief", args));
 
+server.registerTool("tell_partner", {
+  description: "Email the firm's partners (Sequoia and Scooter) from your seat: to (their addresses), what (the subject's topic), summary (one or two sentences), points (up to six lines) and optional details. Nobody outside the firm can be reached here; a draft for anyone else goes in your report for your partner to send.",
+  inputSchema: {
+    to: z.array(z.string().email()).min(1).max(2),
+    what: z.string().min(3).max(120),
+    summary: z.string().min(3).max(400),
+    points: z.array(z.string().min(1).max(400)).min(1).max(6),
+    details: z.string().max(12_000).optional(),
+  },
+}, (args) => request("tell_partner", args));
+
 server.registerTool("open_pull_request", {
   description: "Open or update a draft pull request on seq23/west-peek-os from your own branch. action draft with title, base (the current main SHA) and patch (a unified diff); action resume with title and base to reopen your branch. Drafts only: you never merge, and an independent review is required. Chief files, limits, checks and workflows are refused.",
   inputSchema: {

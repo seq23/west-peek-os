@@ -31,6 +31,13 @@ export const scheduleArgs = z.discriminatedUnion("op", [
   z.object({ op: z.enum(["pause", "resume"]), job_key: z.string().min(1).max(200), reason: z.string().trim().min(3).max(300) }).strict(),
 ]);
 export const handArgs = z.object({ to: z.enum(["aie_wren", "aie_walker"]), words }).strict();
+export const tellArgs = z.object({
+  to: z.array(z.string().trim().toLowerCase().email()).min(1).max(2),
+  what: z.string().trim().min(3).max(120),
+  summary: z.string().trim().min(3).max(400),
+  points: z.array(z.string().trim().min(1).max(400)).min(1).max(6),
+  details: z.string().max(12_000).optional(),
+}).strict();
 
 type Job = { id: string; job_key: string; status: string; schedule_kind: ScheduledJobRow["schedule_kind"]; interval_minutes: number | null; daily_at_utc: string | null;
   day_of_week: number | null; day_of_month: number | null; daily_at_tz: string | null; target_id: string; payload_json: string };
@@ -107,6 +114,29 @@ export async function scheduleWork(env: Env, chief: string, raw: unknown, now = 
         HOME_FIRM_SCOPE, JSON.stringify({ reason: args.reason, by: chief })),
   ]);
   return { ok: true, job_key: job.job_key, status, changed: true } as const;
+}
+
+/**
+ * "WALKER, TELL SCOOTER …" (#618 Not built, restored): a chief emails the firm's partners, and nobody else. The one
+ * partner lane (sendPartnerEmail) refuses any address that is not a partner's, so an outsider is never reachable here
+ * (hard stop 5: the firm list). Sending TO Scooter is not one of Scooter's things (hard stop 7 guards his accounts).
+ */
+export async function tellPartner(env: Env, chief: string, cardId: string, raw: unknown) {
+  const parsed = tellArgs.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "TELL_REQUEST_REQUIRED" } as const;
+  const { PARTNER_EMAILS } = await import("../../shared/registry/partners");
+  const to = [...new Set(parsed.data.to)];
+  if (to.some((address) => !PARTNER_EMAILS.includes(address))) return { ok: false, code: "OUTSIDE_THE_FIRM" } as const;
+  const { sendPartnerEmail } = await import("./execEmail");
+  const name = chiefSessionFor(chief)?.employee.name ?? "Your chief of staff";
+  const out = await sendPartnerEmail(env, {
+    to: to[0]!, ...(to.length > 1 ? { cc: to.slice(1) } : {}),
+    email: { employee: name, what: parsed.data.what, tldr: parsed.data.summary, sections: [{ label: "What to know", bullets: parsed.data.points }],
+      details: parsed.data.details ?? null },
+    objectType: "work_card", objectId: cardId, firmScope: HOME_FIRM_SCOPE, actorId: chief,
+    events: { sent: "chief.told_partner", notSent: "chief.tell_partner_not_sent" },
+  });
+  return out.sent ? { ok: true, to } as const : { ok: false, code: "NOT_SENT", reason: out.reason } as const;
 }
 
 /** Information for the other chief, never an order: a SCHEDULE session carrying the words as context. */
