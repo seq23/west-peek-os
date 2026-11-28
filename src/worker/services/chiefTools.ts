@@ -5,16 +5,9 @@ import { redactInputs } from "../ai/scrub";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { boundedText, chiefAccountGate, chiefAccountList, chiefGoogleAccess, type ChiefGoogleService } from "./chiefAccounts";
+import { boundedText, readChiefWorkspace, workspaceUrl } from "../effects/chiefGoogleWorkspace";
+import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
-
-const WORKSPACE_APIS = {
-  gmail: ["https://gmail.googleapis.com", "/gmail/v1/users/me/"],
-  calendar: ["https://www.googleapis.com", "/calendar/v3/"],
-  drive: ["https://www.googleapis.com", "/drive/v3/"],
-  docs: ["https://docs.googleapis.com", "/v1/documents/"],
-  sheets: ["https://sheets.googleapis.com", "/v4/spreadsheets/"],
-} as const satisfies Record<ChiefGoogleService, readonly [string, string]>;
 
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
 const leaseSchema = z.object({
@@ -32,23 +25,6 @@ const workspaceSchema = leaseSchema.extend({
 }).strict();
 const requestSchema = z.union([workspaceSchema, leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
-type WorkspaceRequest = z.infer<typeof workspaceSchema>;
-
-function workspaceUrl(tool: ChiefGoogleService, { path, query }: WorkspaceRequest["args"]): URL | null {
-  // Tool callers supply resource paths, never full URLs, authorities, or user impersonation.
-  if (/[\x00-\x20\x7F#?%\\]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
-  if ((tool === "gmail" && !/^(?:profile|labels|messages|threads|history|drafts)(?:\/|$)/.test(path)) ||
-      (tool === "calendar" && !/^(?:calendars|users\/me\/(?:calendarList|settings))(?:\/|$)/.test(path)) ||
-      (tool === "drive" && !/^(?:about|files|changes|drives)(?:\/|$)/.test(path))) return null;
-  if (tool === "calendar" && !/^(?:calendars\/primary(?:\/|$)|users\/me\/(?:calendarList|settings)(?:\/|$))/.test(path)) return null;
-  const [origin, prefix] = WORKSPACE_APIS[tool];
-  const url = new URL(origin + prefix + path);
-  for (const [name, value] of Object.entries(query ?? {})) {
-    if (!/^[\w.]+$/.test(name) || /^(?:access_token|oauth_token|key|quotauser|alt|callback|uploadtype)$/i.test(name)) return null;
-    for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(name, String(item));
-  }
-  return url;
-}
 
 async function chiefOnLease(env: Env, input: Lease) {
   const row = await env.WP_OS_DB.prepare(
@@ -97,10 +73,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
     if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
     if (!await stillAllowed()) return refused("CHIEF_ACCESS_ENDED", 409);
-    const response = await fetch(url, {
-      method: "GET", redirect: "error", signal: AbortSignal.timeout(15_000),
-      headers: { authorization: `Bearer ${tokens.access}`, accept: "application/json" },
-    });
+    const response = await readChiefWorkspace(url, tokens.access);
     if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== "application/json") {
       await response.body?.cancel();
       return refused("GOOGLE_COULD_NOT_CHECK", 502);

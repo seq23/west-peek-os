@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { PARTNERS } from "../../shared/registry/partners";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { buildAuthUrl, exchangeCode, refreshTokens, isGoogleConfigured } from "../effects/googleClient";
+import { buildAuthUrl, isGoogleConfigured } from "../effects/googleClient";
+import { boundedText, exchangeChiefConsent, refreshChiefConsent, revokeChiefConsent, verifyChiefAccount, type ChiefGoogleService } from "../effects/chiefGoogleWorkspace";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
 import { chiefCoverageAllows, operatingStopped, OPERATIONS_ENABLED } from "./chiefControls";
@@ -19,10 +20,6 @@ const accountAddress = z.string().trim().email().max(254).transform((address) =>
 const grantSchema = z.object({ address: accountAddress, principalId: z.string(), refresh: z.string().min(1) });
 type Account = { address: string; token_ref: string; enabled: number; disconnecting: number };
 const vaultKey = (ref: string) => `chief:google:${ref}`;
-export type ChiefGoogleService = "gmail" | "calendar" | "drive" | "docs" | "sheets";
-
-const googleFetch: typeof fetch = (url, init = {}) =>
-  fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) });
 
 function oauthEnv(env: Env): Env {
   return { ...env, GOOGLE_OAUTH_CLIENT_ID: env.WP_OS_CHIEF_GOOGLE_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET: env.WP_OS_CHIEF_GOOGLE_CLIENT_SECRET };
@@ -38,28 +35,6 @@ function principalFor(ctx: RouteContext, chiefId: string) {
   const identity = ctx.identity;
   return chief && identity?.id === chief.principal.firmUserId && identity.roles.includes("MANAGING_PARTNER")
     ? chief.principal : null;
-}
-
-export async function boundedText(body: ReadableStream<Uint8Array> | null, limit: number): Promise<string | null> {
-  if (!body) return null;
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = "";
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return text + decoder.decode();
-      size += value.byteLength;
-      if (size > limit) {
-        await reader.cancel();
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 async function readAccount(env: Env, principalId: string, address: string) {
@@ -98,7 +73,7 @@ async function grantFor(env: Env, principalId: string, row: Pick<Account, "addre
 export async function chiefGoogleAccess(env: Env, principalId: string, address: string, tokenRef: string) {
   const grant = await grantFor(env, principalId, { address, token_ref: tokenRef });
   if (!grant || !isGoogleConfigured(oauthEnv(env))) return null;
-  const tokens = await refreshTokens(oauthEnv(env), grant.refresh, googleFetch);
+  const tokens = await refreshChiefConsent(oauthEnv(env), grant.refresh);
   return tokens.access_token ? { access: tokens.access_token, refresh: grant.refresh } : null;
 }
 
@@ -169,13 +144,7 @@ export async function handleChiefAccounts(ctx: RouteContext): Promise<Response> 
   if (!row) return fail(409, "This account is unavailable.");
   const grant = await grantFor(env, key, row);
   if (!grant) return fail(503, "Access is off. Google revocation could not be verified.");
-  const response = await googleFetch("https://oauth2.googleapis.com/revoke", {
-    method: "POST", body: new URLSearchParams({ token: grant.refresh }),
-  }).catch(() => null);
-  if (!response?.ok) {
-    const error = await response?.json<{ error?: string }>().catch(() => null);
-    if (response?.status !== 400 || error?.error !== "invalid_token") return fail(502, "Access is off. Retry disconnect to revoke it at Google.");
-  }
+  if (!await revokeChiefConsent(grant.refresh)) return fail(502, "Access is off. Retry disconnect to revoke it at Google.");
   await env.WP_OS_DB.prepare("DELETE FROM chief_google_account WHERE principal_id = ? AND address = ? AND token_ref = ?")
     .bind(key, input.address, row.token_ref).run();
   await env.WP_OS_KV?.delete(vaultKey(row.token_ref));
@@ -205,14 +174,10 @@ export async function handleChiefGoogleCallback(ctx: RouteContext): Promise<Resp
   if (!pending) return back("failed");
 
   try {
-    const tokens = await exchangeCode(oauth, code, callbackUrl(ctx), googleFetch, pending.verifier);
-    const profile = await googleFetch("https://openidconnect.googleapis.com/v1/userinfo", {
-      headers: { authorization: `Bearer ${tokens.access_token}` },
-    });
-    const identity = profile.ok ? await profile.json<{ email?: string; email_verified?: boolean }>() : null;
-    const address = accountAddress.safeParse(identity?.email);
+    const tokens = await exchangeChiefConsent(oauth, code, callbackUrl(ctx), pending.verifier);
+    const address = accountAddress.safeParse(await verifyChiefAccount(tokens.access_token));
     const granted = new Set(tokens.scope.split(" "));
-    if (!address.success || identity?.email_verified !== true || excluded(address.data) ||
+    if (!address.success || excluded(address.data) ||
         PARTNERS.some((partner) => partner.firmUserId !== principal.firmUserId && partner.email === address.data) ||
         !SCOPES.slice(2).every((scope) => granted.has(scope)) || await operatingStopped(env)) return back("failed");
     const ref = crypto.randomUUID();
