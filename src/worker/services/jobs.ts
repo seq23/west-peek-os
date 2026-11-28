@@ -834,7 +834,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     const { openChiefTurn } = await import("./partnerSession");
     const { sweepIdentity } = await import("./workSweep");
     const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE",
-      `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`, job.firm_scope);
+      `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`, job.firm_scope, payload.words);
     return { status: "SUCCEEDED", summary: "Filed the chief's own recurring session.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }] };
   }
 

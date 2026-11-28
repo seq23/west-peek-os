@@ -221,10 +221,12 @@ export function carriesSecret(text, env = process.env) {
 export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork) {
   return async (tool, args) => {
     if (tool === "approve") {
-      const allowed = await workspace("approve", {}, signal);
+      // The Worker names the agent's stamp (branch prefix and commit trailer) only for an agent Wren manages.
+      const allowed = await workspace("approve", { agent: args?.agent }, signal);
       if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
-      return approve(args, { project: GITHUB_PROJECT, pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN, privateKey: env?.WP_OS_CHIEF_APPROVAL_PRIVATE_KEY },
-        { currentLease: async () => (await workspace("approve", {}, signal))?.ok === true });
+      return approve(args, { project: GITHUB_PROJECT, pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN, privateKey: env?.WP_OS_CHIEF_APPROVAL_PRIVATE_KEY,
+        provenance: { agent: allowed.agent, stamp: allowed.stamp, branch: allowed.branch } },
+        { currentLease: async () => (await workspace("approve", { agent: args?.agent }, signal))?.ok === true });
     }
     if (tool !== "github") return workspace(tool, args, signal);
     const allowed = await workspace("github", {}, signal);
@@ -234,7 +236,9 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     return prepare({ chief: allowed.chief, id: job.card.id }, args, config, {
       currentLease: async () => (await workspace("github", {}, signal))?.ok === true,
       reviewedBase: async (project) => project === GITHUB_PROJECT,
-      publicContent: async (title, patch) => !carriesSecret(`${title}\n${patch}`, env),
+      // No secret from the Mac's environment, and no committed LP's name (the Worker reads the LP list; fails closed).
+      publicContent: async (title, patch) => !carriesSecret(`${title}\n${patch}`, env) &&
+        (await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal))?.ok === true,
     });
   };
 }

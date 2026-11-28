@@ -179,21 +179,69 @@ const DRIVE_FIELDS = new Set(["name", "description", "mimeType", "parents", "tra
 const WRITE_QUERY: Partial<Record<ChiefGoogleService, readonly string[]>> = {
   drive: ["addParents", "removeParents", "fields"],
   sheets: ["valueInputOption", "insertDataOption"],
-  calendar: ["conferenceDataVersion"],
 };
+/*
+ * WHERE A CHANGE MAY LAND (review 3, finding 1). A change stays inside the firm's own files: nothing that makes Google
+ * fetch an address (a Docs image URI, a Sheets IMAGE/IMPORT formula), nothing written into a file, folder or calendar
+ * an outsider owns or can see, and no guest from outside the firm. The shape is checked here before a token is read;
+ * ownership and sharing of each named file are checked with Drive right before the write (confinedToFirm).
+ */
+const DOCS_REQUESTS = new Set(["insertText", "deleteContentRange", "replaceAllText", "updateTextStyle", "updateParagraphStyle",
+  "createParagraphBullets", "deleteParagraphBullets", "insertTable", "insertTableRow", "insertTableColumn", "deleteTableRow",
+  "deleteTableColumn", "insertPageBreak", "insertSectionBreak", "updateTableCellStyle", "mergeTableCells", "unmergeTableCells",
+  "createNamedRange", "deleteNamedRange", "updateDocumentStyle", "createHeader", "createFooter"]);
+const SHEETS_REQUESTS = new Set(["addSheet", "updateSheetProperties", "updateSpreadsheetProperties", "insertDimension",
+  "appendDimension", "autoResizeDimensions", "updateDimensionProperties", "mergeCells", "unmergeCells", "updateBorders",
+  "addBanding", "sortRange", "setBasicFilter", "clearBasicFilter"]);
+const EVENT_FIELDS = new Set(["summary", "description", "location", "start", "end", "attendees", "reminders", "colorId", "transparency", "status"]);
+const NEVER_FILTER_TO = new Set(["TRASH", "SPAM"]);
 export type WorkspaceWrite = { path: string; method: string; query?: Record<string, Scalar | Scalar[]>; body?: Record<string, unknown> };
 
-/** The one write a chief may make, or null. Pure: no token is touched before this says yes. */
-export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, query, body }: WorkspaceWrite) {
+const onlyRequests = (payload: Record<string, unknown>, allowed: Set<string>) => {
+  const requests = payload.requests;
+  return Array.isArray(requests) && requests.length > 0 && requests.every((r) =>
+    r && typeof r === "object" && !Array.isArray(r) && Object.keys(r).length === 1 && allowed.has(Object.keys(r)[0] ?? ""));
+};
+const strings = (value: unknown) => (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(String);
+
+/**
+ * The one write a chief may make, or null. Pure: no token is touched before this says yes. `firm` is every address
+ * inside the firm (the partners and the chief's connected accounts), lower case. `targets` are the Drive file ids
+ * (files, docs, sheets, folders) the write touches, each checked by confinedToFirm before the write.
+ */
+export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, query, body }: WorkspaceWrite, firm: readonly string[]) {
   if (/[\x00-\x20\x7F#?%\\]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   if (!WRITE_RULES[tool].some(([m, rule]) => m === method && rule.test(path))) return null;
   const payload = body ?? {};
   if (typeof payload !== "object" || Array.isArray(payload)) return null;
+  const targets: string[] = [];
   if (tool === "gmail" && path === "settings/filters") {
     const action = (payload as { action?: Record<string, unknown> }).action;
     if (!action || typeof action !== "object" || Object.keys(action).some((key) => key !== "addLabelIds" && key !== "removeLabelIds")) return null;
+    // A filter that bins or spams mail loses it unseen (Gmail empties Trash after 30 days): never a filter's to do.
+    if (strings(action.addLabelIds).some((label) => NEVER_FILTER_TO.has(label.toUpperCase()))) return null;
   }
-  if (tool === "drive" && Object.keys(payload).some((key) => !DRIVE_FIELDS.has(key))) return null;
+  if (tool === "drive") {
+    if (Object.keys(payload).some((key) => !DRIVE_FIELDS.has(key))) return null;
+    if (method === "PATCH") targets.push(path.slice("files/".length));
+    targets.push(...strings((payload as { parents?: unknown }).parents), ...strings(query?.addParents).flatMap((p) => p.split(",")));
+  }
+  if (tool === "calendar") {
+    if (!path.startsWith("calendars/primary/")) return null;
+    if (Object.keys(payload).some((key) => !EVENT_FIELDS.has(key))) return null;
+    const guests = (payload as { attendees?: unknown }).attendees;
+    if (guests !== undefined && (!Array.isArray(guests) || guests.some((g) => !g || typeof g !== "object" ||
+      !firm.includes(String((g as { email?: unknown }).email ?? "").toLowerCase())))) return null;
+  }
+  if ((tool === "docs" || tool === "sheets") && path !== "new") targets.push(path.split(/[:/]/)[0] ?? "");
+  if (tool === "docs" && path !== "new" && !onlyRequests(payload, DOCS_REQUESTS)) return null;
+  if (tool === "sheets" && path.endsWith(":batchUpdate") && !path.includes("/values") && !onlyRequests(payload, SHEETS_REQUESTS)) return null;
+  // Cell values are written as typed, never read as formulas: =IMAGE(), =IMPORTDATA() and the like make Google fetch.
+  if (tool === "sheets" && path.includes("/values")) {
+    if (query?.valueInputOption !== undefined && query.valueInputOption !== "RAW") return null;
+    if (path.endsWith("values:batchUpdate") && (payload as { valueInputOption?: unknown }).valueInputOption !== "RAW") return null;
+  }
+  if (targets.some((id) => !new RegExp(`^${ID}$`).test(id))) return null;
   const [origin, prefix] = WORKSPACE_APIS[tool];
   const created = (tool === "docs" || tool === "sheets") && path === "new";
   const url = new URL(created ? origin + prefix.slice(0, -1) : origin + prefix + path);
@@ -201,9 +249,28 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
     if (!(WRITE_QUERY[tool] ?? []).includes(name)) return null;
     for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(name, String(item));
   }
+  if (tool === "sheets" && path.includes("/values") && !path.endsWith("values:batchUpdate")) url.searchParams.set("valueInputOption", "RAW");
   // A calendar change notifies no guest: a message to someone outside the firm is never the chief's to send.
   if (tool === "calendar") url.searchParams.set("sendUpdates", "none");
-  return { url, method: method as WriteMethod, body: JSON.stringify(payload) };
+  return { url, method: method as WriteMethod, body: JSON.stringify(payload), targets: [...new Set(targets)] };
+}
+
+/**
+ * Each file the write touches is the connected account's own and seen by no one outside the firm, read from Drive
+ * right before the write. Anything unreadable is a no: an outage never lets a write through.
+ */
+export async function confinedToFirm(targets: readonly string[], access: string, firm: readonly string[]) {
+  for (const id of targets) {
+    const url = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`);
+    url.searchParams.set("fields", "ownedByMe,permissions(type,emailAddress)");
+    const response = await googleFetch(url, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } }).catch(() => null);
+    const text = response?.ok ? await boundedText(response.body, 65_536) : null;
+    let file: { ownedByMe?: boolean; permissions?: { type?: string; emailAddress?: string }[] } | null = null;
+    try { file = text ? JSON.parse(text) : null; } catch { file = null; }
+    if (file?.ownedByMe !== true || !Array.isArray(file.permissions)) return false;
+    if (file.permissions.some((p) => p.type !== "user" || !firm.includes(String(p.emailAddress ?? "").toLowerCase()))) return false;
+  }
+  return true;
 }
 
 export function writeChiefWorkspace({ url, method, body }: NonNullable<ReturnType<typeof workspaceWriteRequest>>, access: string) {

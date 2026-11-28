@@ -49,7 +49,10 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
   return (
     <section aria-labelledby={`google-accounts-${id}`}>
       <h4 id={`google-accounts-${id}`}>{name}’s Google accounts</h4>
-      <p>Connect a Google account for read access to Calendar, Drive, Docs and Sheets. Personal Gmail is included.</p>
+      <p>Connecting a Google account lets {name} read and change its Gmail, Calendar, Drive, Docs and Sheets: sort,
+        label, archive or trash mail, add filters, save drafts, move events, and make or edit your own files.
+        {name} never sends mail from it, never shares or deletes a file for good, and never invites anyone outside the firm.
+        Personal Gmail is included.</p>
       {typedYesRequired && <label htmlFor={`google-yes-${id}`}>Type yes for each account change
         <input id={`google-yes-${id}`} value={consent} onChange={(event) => setConsent(event.target.value)} maxLength={3} autoComplete="off" />
       </label>}

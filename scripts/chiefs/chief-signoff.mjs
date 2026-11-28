@@ -15,9 +15,19 @@ const PROTECTED_PATHS = [
   /^src\/(?:shared\/(?:registry\/|intake\/|work\/(?:chief|localJob))|worker\/(?:ai\/|auth|accessJwt|env\.|index\.|effects\/|services\/(?:authorize|chief|partnerSession|subscriptionSeats|jobs|workSweep|mailbox|secret|sendAs|webPropertyRegistry)))/,
   /^tests\/(?:chief|partnerSession)/,
   /^(?:package(?:-lock)?\.json|wrangler\.toml)$/,
+  // Masking and model routing, and the seat guards (review 3, finding 3): what may reach a training route, and the
+  // "subscription, never an API key" rule.
+  /^src\/shared\/ai\//,
+  /^scripts\/lib\/(?:model-roles|codex-seat)\.mjs$/,
 ];
 
 export const protectedChiefPath = (path) => PROTECTED_PATHS.some((rule) => rule.test(path));
+
+/** True when the commit's trailers name exactly this co-author (an agent's own stamp, "Name <local@joinwestpeek.com>"). */
+export function carriesStamp(message, stamp) {
+  const trailers = execFileSync("git", ["interpret-trailers", "--parse"], { input: message, encoding: "utf8" });
+  return trailers.toLowerCase().split("\n").includes(`co-authored-by: ${String(stamp).toLowerCase()}`);
+}
 
 export function stampedBy(message) {
   const trailers = execFileSync("git", ["interpret-trailers", "--parse"], { input: message, encoding: "utf8" });
@@ -28,7 +38,7 @@ const passLines = (text) => Array.from(String(text ?? "").matchAll(PASS_LINE), (
 const atHead = (line, head) => Boolean(line && new RegExp(`\\bat ${head}\\b`, "i").test(line));
 
 /** Inputs are repository metadata and trusted owner comments. The dispatcher alone holds the signing key. */
-function hasApprovalRecord({ repo, number, head, passes, publicKey }) {
+function hasApprovalRecord({ repo, number, head, branch, messages, passes, publicKey }) {
   if (!publicKey || passes.length !== 1) return false;
   const [{ line, comment }] = passes;
   const record = /^<!-- westpeek-approval: ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+) -->$/m.exec(comment);
@@ -38,8 +48,11 @@ function hasApprovalRecord({ repo, number, head, passes, publicKey }) {
     if (!verify(null, payload, publicKey, Buffer.from(record[2], "base64url"))) return false;
     const signed = JSON.parse(payload.toString("utf8"));
     return signed.repo === repo && signed.number === number && signed.head === head && signed.pass === line &&
-      signed.approver === "wren" && /^aie_[a-z0-9_]+$/.test(signed.agent) && signed.agent !== "aie_wren" &&
-      signed.priorMergedPull > 0 && Number.isSafeInteger(signed.priorMergedPull) && signed.priorMergedPull !== number;
+      signed.approver === "wren" && /^aie_[a-z0-9_]+$/.test(signed.agent) && signed.agent !== "aie_wren" && signed.agent !== "aie_walker" &&
+      signed.priorMergedPull > 0 && Number.isSafeInteger(signed.priorMergedPull) && signed.priorMergedPull !== number &&
+      // The agent's own work: its branch prefix and its trailer on every commit, as the dispatcher signed them.
+      /^[a-z0-9]+$/.test(signed.branch) && String(branch).startsWith(`${signed.branch}/`) &&
+      typeof signed.stamp === "string" && messages.every((message) => carriesStamp(message, signed.stamp));
   } catch {
     return false;
   }
@@ -69,7 +82,7 @@ export function chiefSignoff({ repo, number, head, branch, isolatedFork, message
   if (bodyPasses.some((line) => CHIEF_PASS.test(line))) return "CHIEF_APPROVAL_RECORD_REQUIRED";
   if (!chiefPasses.length) return null;
   if (paths.some(protectedChiefPath)) return "PROTECTED_PATH";
-  return hasApprovalRecord({ repo, number, head, passes: chiefPasses, publicKey }) ? null : "CHIEF_APPROVAL_RECORD_REQUIRED";
+  return hasApprovalRecord({ repo, number, head, branch, messages, passes: chiefPasses, publicKey }) ? null : "CHIEF_APPROVAL_RECORD_REQUIRED";
 }
 
 const GH_OPTIONS = { encoding: "utf8", timeout: 60_000, maxBuffer: 30 * 1024 * 1024 };

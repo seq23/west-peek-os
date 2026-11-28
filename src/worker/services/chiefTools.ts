@@ -5,7 +5,11 @@ import { redactInputs } from "../ai/scrub";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { boundedText, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
+import { boundedText, confinedToFirm, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
+import { PARTNER_EMAILS } from "../../shared/registry/partners";
+import { employeeSenderAddress } from "../../shared/registry/employeeMail";
+import { committedLpNamedIn } from "../../shared/ai/contentClass";
+import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -42,8 +46,10 @@ const writeSchema = leaseSchema.extend({
   }).strict(),
 }).strict();
 const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief", "tell_partner"]), args: z.record(z.unknown()) }).strict();
-const githubSchema = leaseSchema.extend({ tool: z.enum(["github", "approve"]), args: z.object({}).strict().optional() }).strict();
-const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema,
+const githubSchema = leaseSchema.extend({ tool: z.literal("github"),
+  args: z.object({ title: z.string().max(300).optional(), patch: z.string().max(220_000).optional() }).strict().optional() }).strict();
+const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/) }).strict() }).strict();
+const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -70,14 +76,20 @@ async function chiefOnLease(env: Env, input: Lease) {
  * hand-off or anything another agent filed.
  */
 export function chiefMayChange(chief: string, source: string): boolean {
+  // A hand-off is the other chief's words: information, never a partner's direction (review 3, finding 4).
+  if (source === "HANDOFF") return false;
   if (chief === "aie_wren") return true;
   return chief === "aie_walker" && (source === "EMAIL" || source === "PAGE");
 }
 
+/** The turn's source; a session the other chief opened with hand_to_chief (its chief.handoff event) is HANDOFF. */
 async function turnSource(env: Env, input: Lease) {
-  return (await env.WP_OS_DB.prepare(`SELECT s.source FROM subscription_seat_run r JOIN partner_session s ON s.current_run_id = r.id
+  const row = await env.WP_OS_DB.prepare(`SELECT s.source, EXISTS (SELECT 1 FROM event_record ev WHERE ev.event_type = 'chief.handoff'
+      AND ev.object_type = 'work_card' AND ev.object_id = r.work_card_id) AS handoff
+    FROM subscription_seat_run r JOIN partner_session s ON s.current_run_id = r.id
     WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count)
-    .first<string>("source")) ?? "";
+    .first<{ source: string; handoff: number }>();
+  return !row ? "" : row.handoff ? "HANDOFF" : row.source;
 }
 
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
@@ -150,7 +162,8 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
 export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
   if (ctx.identity?.email !== SUBSCRIPTION_CLAIMER_EMAIL) return refused("CLAIMER_REQUIRED", 403);
   if (ctx.request.headers.get("content-type")?.split(";")[0] !== "application/json") return refused("TOOL_REQUEST_REQUIRED", 415);
-  const text = await boundedText(ctx.request.body, 8192);
+  // One Docs or Sheets change fits, and a draft's title and patch come here to be checked for committed LP names.
+  const text = await boundedText(ctx.request.body, 262_144);
   let value: unknown;
   try { value = JSON.parse(text || "null"); } catch { return refused("TOOL_REQUEST_REQUIRED", 400); }
   const parsed = requestSchema.safeParse(value);
@@ -167,18 +180,37 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (input.tool === "approve") {
       // Wren approves the work of an agent she manages; the Mac dispatcher (scripts/chiefs/approve.mjs) refuses her own
       // or Walker's work, protected paths and a first PR, and signs the record chief-signoff verifies.
+      // The agent must be one she manages here, and the Mac only signs a PR that carries that agent's own stamp: its
+      // branch prefix and its trailer on every commit (review 3, finding 2: a typed agent name proved nothing).
       if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
       if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
-      return reply({ ok: true, chief: "wren" });
+      const agent = (input.args as { agent: string }).agent;
+      const name = agent === "aie_wren" || agent === "aie_walker" ? null : await ctx.env.WP_OS_DB.prepare(
+        `SELECT e.name FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
+          WHERE e.id = ?1 AND p.manager_employee_id = 'aie_wren' AND e.firm_scope = ?2 AND e.status <> 'RETIRED'`,
+      ).bind(agent, HOME_FIRM_SCOPE).first<string>("name");
+      let address: string | null = null;
+      try { address = name ? employeeSenderAddress(name) : null; } catch { address = null; }
+      if (!name || !address) return refused("NOT_A_MANAGED_AGENT", 403);
+      return reply({ ok: true, chief: "wren", agent, stamp: `${name} <${address}>`, branch: address.split("@")[0] });
     }
     if (input.tool === "github") {
       // The dispatcher on the Mac does the work (scripts/chiefs/github.mjs); this only says the lease is live and the
       // turn may change things. Draft PRs only; the dispatcher never merges, and chief-signoff checks every PASS.
       if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      // A draft goes to a public fork: a title or patch naming a committed LP never leaves (review 3, beyond the list).
+      // An unreadable LP list is a no, never a pass.
+      const draft = input.args as { title?: string; patch?: string } | undefined;
+      if (draft?.title !== undefined) {
+        const lps = await committedLps(ctx.env, HOME_FIRM_SCOPE);
+        if (!lps.readable || committedLpNamedIn([draft.title, draft.patch ?? ""], lps.names)) return refused("PRIVATE_DRAFT", 403);
+      }
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
     }
     if (input.tool === "tell_partner") {
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      // Telling a partner is how a hand-off is acted on: the partner decides.
+      const source = await turnSource(ctx.env, input);
+      if (source !== "HANDOFF" && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);
@@ -191,7 +223,9 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     }
     if (input.tool === "write_workspace") {
       const { service, account: address, ...change } = input.args;
-      const write = workspaceWriteRequest(service, change);
+      const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
+      const firm = [...PARTNER_EMAILS, ...accounts.map((a) => a.address)].map((a) => a.toLowerCase());
+      const write = workspaceWriteRequest(service, change, firm);
       if (!write) return refused("WORKSPACE_CHANGE_NOT_ALLOWED", 400);
       if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       const account = await chiefAccountGate(ctx.env, chief, address, service);
@@ -200,6 +234,11 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
       if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, service))?.ref !== account.ref) {
         return refused("CHIEF_ACCESS_ENDED", 409);
+      }
+      if (!(await confinedToFirm(write.targets, tokens.access, firm))) {
+        await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+          objectId: account.ref, payload: { service, method: change.method, path: change.path, code: "OUTSIDE_THE_FIRM" } });
+        return refused("OUTSIDE_THE_FIRM", 403);
       }
       const response = await writeChiefWorkspace(write, tokens.access);
       const content = await boundedText(response.body, 240_000);

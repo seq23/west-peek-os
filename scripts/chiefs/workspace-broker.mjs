@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 const refusal = (code) => ({ ok: false, code });
 const MAX_CALLS = 40;
+export const MAX_REQUEST_BYTES = 262_144;
 
 export async function listenForChiefWorkspace(call, signal) {
   const dir = await mkdtemp(join(tmpdir(), "wp-chief-"));
@@ -22,7 +23,9 @@ export async function listenForChiefWorkspace(call, signal) {
     let request = "";
     client.on("data", (chunk) => {
       request += chunk;
-      if (Buffer.byteLength(request) > 8192) client.destroy();
+      // Fits the largest tool input (a 54,000-character PR patch, up to 4 bytes a character); 8 KB dropped every real
+      // patch before it reached the dispatcher (review 3, finding 5).
+      if (Buffer.byteLength(request) > MAX_REQUEST_BYTES) client.destroy();
     });
     client.on("end", async () => {
       if (stopped || signal.aborted || ++calls > MAX_CALLS) {

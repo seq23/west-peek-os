@@ -134,13 +134,15 @@ export async function openPartnerSession(env: Env, input: { cardId: string; requ
 }
 
 /** The page and the schedule file the same card and hand it to the same sweep as email. */
-export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string) {
+/** A card's title in plain words: the job's own words or "From Walker: …", never a generic "daily session" for them. */
+const plainTitle = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 90 ? `${one.slice(0, 89).trimEnd()}…` : one; };
+export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string) {
   const chief = chiefSessionFor(employeeId);
   if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
   const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
   if (seat?.status !== "ACTIVE") throw new WorkCardError(409, "inactive", `${chief.employee.name} is off.`);
   const card = await createWorkCardInternal(env, identity, {
-    title: source === "PAGE" ? `Message to ${chief.employee.name}` : `${chief.employee.name} daily session`,
+    title: title ? plainTitle(title) : source === "PAGE" ? `Message to ${chief.employee.name}` : `${chief.employee.name} daily session`,
     firm_scope: firmScope,
     // A card remains outside the sweep until the request and its executable kind are filed together.
     next_action: "The session request is being filed.",
@@ -507,15 +509,25 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // only to the chief's own partner, once per run, through the same partner-only reply path.
   if (row.source !== "EMAIL" && report.email_partner && report.reply) {
     const who = await whoWorks(env, card.owner_id);
-    await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` });
-  }
-  // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
-  // only to the chief's own partner, once per run, through the same partner-only reply path.
-  if (row.source !== "EMAIL" && report.email_partner && report.reply) {
-    const who = await whoWorks(env, card.owner_id);
-    await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` });
+    await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` },
+      sessionEmail(card.title, report.reply));
   }
   return finish(env, card.id, report.reply, report.asks, row.source);
+}
+
+/**
+ * The email a scheduled session sends: what it found, in its own words, under the job's title (review 3, finding 7:
+ * "every Monday send me X" arrived as "Wren: done — Wren daily session"). The first paragraph is the TL;DR; the lines
+ * after it are the points.
+ */
+export function sessionEmail(title: string, reply: string) {
+  const [first = "", ...rest] = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  const points = rest.flatMap((part) => part.split("\n")).map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+  const what = / daily session$/.test(title) ? "today's note" : title;
+  // The email lane needs two labelled sections: the job in its own words, then what the session found.
+  return { what, tldr: first.replace(/\s+/g, " ").slice(0, 600), tldrBullets: [] as string[],
+    sections: [{ label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
+    details: null };
 }
 
 async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string): Promise<SessionOutcome> {

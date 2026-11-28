@@ -7,15 +7,15 @@ import { chiefSignoff } from "../scripts/chiefs/chief-signoff.mjs";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const base = {
-  repo: "fixture/work", number: 19, head: "a".repeat(40), branch: "fix/calendar", isolatedFork: false,
-  messages: ["Fix calendar"], paths: ["src/client/pages/CalendarPage.tsx"], body: "", comments: [] as string[],
+  repo: "fixture/work", number: 19, head: "a".repeat(40), branch: "fixture/calendar", isolatedFork: false,
+  messages: ["Fix calendar\n\nCo-Authored-By: Fixture Agent <fixture@joinwestpeek.com>"], paths: ["src/client/pages/CalendarPage.tsx"], body: "", comments: [] as string[],
   publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(),
 };
 const line = `Ship-ready: PASS — Wren looked at the fixture at ${base.head}; Engineering: PASS`;
 function approval(overrides: Record<string, unknown> = {}, key = privateKey) {
   const record = Buffer.from(JSON.stringify({
-    repo: base.repo, number: base.number, head: base.head, approver: "wren", agent: "aie_walker",
-    priorMergedPull: 7, pass: line, ...overrides,
+    repo: base.repo, number: base.number, head: base.head, approver: "wren", agent: "aie_fixture",
+    stamp: "Fixture Agent <fixture@joinwestpeek.com>", branch: "fixture", priorMergedPull: 7, pass: line, ...overrides,
   }));
   return `${line}\n<!-- westpeek-approval: ${record.toString("base64url")}.${Buffer.from(sign(null, record, key)).toString("base64url")} -->`;
 }
@@ -33,11 +33,15 @@ describe("trusted chief sign-off", () => {
   it("rejects a forged, copied, edited, self-signed or first-PR record", () => {
     const unrelatedKey = generateKeyPairSync("ed25519").privateKey;
     for (const comment of [line, approval({}, unrelatedKey), approval().replace("looked at", "reviewed"), approval({ number: 42 }),
-      approval({ head: "b".repeat(40) }), approval({ agent: "aie_wren" }), approval({ priorMergedPull: 0 }),
-      approval({ priorMergedPull: base.number })]) {
+      approval({ head: "b".repeat(40) }), approval({ agent: "aie_wren" }), approval({ agent: "aie_walker" }), approval({ priorMergedPull: 0 }),
+      approval({ priorMergedPull: base.number }), approval({ stamp: "Someone Else <else@joinwestpeek.com>" }), approval({ branch: "builder" }),
+      approval({ stamp: undefined }), approval({ branch: "fix" })]) {
       expect(chiefSignoff({ ...base, comments: [comment] })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
     }
     expect(chiefSignoff({ ...base, body: approval() })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
+    // A valid record does not travel to a PR that is not the agent's own: another branch or an unstamped commit.
+    expect(chiefSignoff({ ...base, branch: "builder/calendar", comments: [approval()] })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
+    expect(chiefSignoff({ ...base, messages: [...base.messages, "Unstamped edit"], comments: [approval()] })).toBe("CHIEF_APPROVAL_RECORD_REQUIRED");
   });
 
   it("blocks chief PASS on protected paths or commissioned changes, even with a signed receipt", () => {

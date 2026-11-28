@@ -316,6 +316,42 @@ describe("step 5 · a correction redirects running work", () => {
     }
   });
 
+  it("a scheduled session's email to its partner reads as the job, composed from what it found (review 3, finding 7)", async () => {
+    const live = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+    const out: Array<{ to: string; subject: string; text: string }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) {
+        const sent = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+        out.push({ to: sent.to[0]!, subject: sent.subject, text: sent.text });
+        return new Response(JSON.stringify({ id: `re_${out.length}` }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch in test: ${String(url)}`);
+    });
+    try {
+      const { openChiefTurn } = await import("../src/worker/services/partnerSession");
+      const { sweepIdentity } = await import("../src/worker/services/workSweep");
+      const id = await openChiefTurn(live, sweepIdentity("west-peek"), "aie_walker", "SCHEDULE",
+        "Your own recurring work, set up at your partner's direction:\n\"\"\"\nSend me the fixture weekly summary.\n\"\"\"", "west-peek", "Send me the fixture weekly summary.");
+      await runPartnerSessionCard(live, await card(id));
+      const [first] = await runs(id);
+      await live.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3 WHERE id = ?1").bind(first!.id, MAC, new Date().toISOString()).run();
+      await reportRun(live, { runId: first!.id, deviceId: MAC, outputText: JSON.stringify({ phase: "SESSION", status: "ok", email_partner: true,
+        asks: [{ words: "Send me the fixture weekly summary.", status: "DONE", why: "sent" }],
+        reply: "A quiet week: two fixture intros and one follow-up due.\n\n- Fixture Co. wants a call Tuesday\n- Fixture Two is waiting on you" }) });
+      const outcome = await runPartnerSessionCard(live, await card(id));
+      const told = await live.WP_OS_DB.prepare("SELECT kind, cause, sent, detail FROM work_card_notice WHERE work_card_id = ?1").bind(id).all();
+      expect(out, JSON.stringify({ outcome, told: told.results, card: await card(id) })).toHaveLength(1);
+      expect(out[0]!.to).toBe(SCOOTER);
+      expect(out[0]!.subject).toContain("Send me the fixture weekly summary.");
+      expect(out[0]!.subject).not.toMatch(/daily session|done —/i);
+      expect(out[0]!.text).toContain("A quiet week");
+      expect(out[0]!.text).toContain("Fixture Co. wants a call Tuesday");
+      expect(out[0]!.text).not.toMatch(/Finished what you asked for|daily session/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("a note typed on the card steers the live session the same way (a note is never accepted into a void)", async () => {
     const id = await emailed("Pack notes", "Draft the diligence sheet from the attached answers.");
     await runPartnerSessionCard(env, await card(id));
