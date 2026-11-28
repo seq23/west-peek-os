@@ -118,7 +118,7 @@ export async function scheduleWork(env: Env, chief: string, raw: unknown, now = 
 
 /**
  * "WALKER, TELL SCOOTER …" (#618 Not built, restored): a chief emails the firm's partners, and nobody else. The one
- * partner lane (sendPartnerEmail) refuses any address that is not a partner's, so an outsider is never reachable here
+ * partner lane (sendOrPreview, then sendPartnerEmail) refuses any address that is not a partner's, so an outsider is never reachable here
  * (hard stop 5: the firm list). Sending TO Scooter is not one of Scooter's things (hard stop 7 guards his accounts).
  */
 export async function tellPartner(env: Env, chief: string, cardId: string, raw: unknown) {
@@ -127,16 +127,21 @@ export async function tellPartner(env: Env, chief: string, cardId: string, raw: 
   const { PARTNER_EMAILS } = await import("../../shared/registry/partners");
   const to = [...new Set(parsed.data.to)];
   if (to.some((address) => !PARTNER_EMAILS.includes(address))) return { ok: false, code: "OUTSIDE_THE_FIRM" } as const;
-  const { sendPartnerEmail } = await import("./execEmail");
+  // Through sendOrPreview like every employee's email, so the card's "Show me first?" tick still means what it says.
+  const { sendOrPreview } = await import("./previewApproval");
+  const card = await env.WP_OS_DB.prepare("SELECT preview_first, kind FROM work_card WHERE id = ?1").bind(cardId)
+    .first<{ preview_first: number | null; kind: string | null }>();
   const name = chiefSessionFor(chief)?.employee.name ?? "Your chief of staff";
-  const out = await sendPartnerEmail(env, {
+  const out = await sendOrPreview(env, {
+    workCardId: cardId, cardKind: card?.kind ?? null, cardAsked: card?.preview_first == null ? null : card.preview_first === 1,
+    requestedByEmail: chiefSessionFor(chief)?.principal.email ?? null,
     to: to[0]!, ...(to.length > 1 ? { cc: to.slice(1) } : {}),
     email: { employee: name, what: parsed.data.what, tldr: parsed.data.summary, sections: [{ label: "What to know", bullets: parsed.data.points }],
       details: parsed.data.details ?? null },
     objectType: "work_card", objectId: cardId, firmScope: HOME_FIRM_SCOPE, actorId: chief,
     events: { sent: "chief.told_partner", notSent: "chief.tell_partner_not_sent" },
   });
-  return out.sent ? { ok: true, to } as const : { ok: false, code: "NOT_SENT", reason: out.reason } as const;
+  return out.sent || out.previewed ? { ok: true, to, previewed: out.previewed } as const : { ok: false, code: "NOT_SENT", reason: out.reason } as const;
 }
 
 /** Information for the other chief, never an order: a SCHEDULE session carrying the words as context. */
