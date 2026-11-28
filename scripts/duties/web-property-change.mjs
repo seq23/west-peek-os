@@ -661,8 +661,15 @@ export const FIRST_RUN_SENTINEL = "FIRST_RUN OK";
  * → null (the caller names the stop). `holds` (28 Nov 2026, wc_9f7312e4) is the review's ruling on every unmet
  * done-when check in the builder's result: the Worker's v1.0 bar reads it instead of keywords (`everyAsk.ts`).
  */
-export const HOLD_BY = ["partner", "landing", "another_job", "runbook"];
-export function readReview(text) {
+export const HOLD_BY = ["partner", "landing", "another_job", "other_part", "runbook"];
+/*
+ * `other_part` (partner tail, 28 Nov 2026, wc_e1d13d5c): in a job over several repos, an item THIS repo's review cannot
+ * see met because ANOTHER REPO OF THE SAME JOB builds it ("the review queue is built in the Network OS half of this same
+ * job"). Before, the only fit was `another_job`, which the Worker files as a new card: four stray "deferred" site jobs
+ * planned against "join-west-peek-main + west-peek-network-os" and failed twice. It is held only when `part` names one of
+ * `otherParts` (the job's other repos); anything else is NOT held and goes back to the builder.
+ */
+export function readReview(text, { otherParts = [] } = {}) {
   try {
     const j = JSON.parse(String(text ?? ""));
     if (!j || typeof j !== "object" || !Array.isArray(j.findings)) return null;
@@ -674,9 +681,10 @@ export function readReview(text) {
         const by = String(h.by ?? "").trim();
         const why = String(h.why ?? "").trim().slice(0, 500);
         // Held only with a known reason and a why the partner can read; anything else is a ruling of NOT held.
-        const held = h.held === true && HOLD_BY.includes(by) && Boolean(why);
+        const part = String(h.part ?? "").trim();
+        const held = h.held === true && HOLD_BY.includes(by) && Boolean(why) && (by !== "other_part" || otherParts.includes(part));
         const onCard = String(h.on_card ?? "").trim();
-        return { item: String(h.item).trim().slice(0, 200), check: String(h.check).trim().slice(0, 200), held, ...(held ? { by } : {}), ...(why ? { why } : {}), ...(held && by === "another_job" && /^wc_[A-Za-z0-9-]+$/.test(onCard) ? { on_card: onCard.slice(0, 64) } : {}) };
+        return { item: String(h.item).trim().slice(0, 200), check: String(h.check).trim().slice(0, 200), held, ...(held ? { by } : {}), ...(why ? { why } : {}), ...(held && by === "another_job" && /^wc_[A-Za-z0-9-]+$/.test(onCard) ? { on_card: onCard.slice(0, 64) } : {}), ...(held && by === "other_part" ? { part: part.slice(0, 100) } : {}) };
       });
     return { findings, holds, summary: String(j.summary ?? "").slice(0, 600) };
   } catch {
@@ -844,7 +852,7 @@ export function hisFilesBlock(lines) {
  * The review loop for one repo's BUILD, wired to the model. Returns `{ line, result }` (the builder's latest ok result)
  * or `{ report }`. `base` is the BUILD prompt; the reviewer gets it plus the builder's result and the REVIEW section.
  */
-async function reviewBuild({ job, base, result, names, jobDir, packageDir, resultPath, ctx, progress, tag = "", settleRuns = null }) {
+async function reviewBuild({ job, base, result, names, jobDir, packageDir, resultPath, ctx, progress, tag = "", settleRuns = null, otherParts = [] }) {
   let latest = result;
   const reviewPath = (round) => path.join(jobDir, `review${tag}-${round + 1}.json`);
   const out = await reviewAndFix({
@@ -855,7 +863,7 @@ async function reviewBuild({ job, base, result, names, jobDir, packageDir, resul
       progress(`fresh-eyes review${tag ? ` of ${tag.slice(1)}` : ""}, round ${round + 1}`);
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress });
       writeFileSync(path.join(jobDir, `claude-REVIEW${tag}-${round + 1}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
-      const verdict = existsSync(reviewPath(round)) ? readReview(readFileSync(reviewPath(round), "utf8")) : null;
+      const verdict = existsSync(reviewPath(round)) ? readReview(readFileSync(reviewPath(round), "utf8"), { otherParts }) : null;
       const spent = spentReport("BUILD", r, verdict);
       return spent ? { report: spent } : { verdict };
     },
@@ -2411,7 +2419,7 @@ export function itemsOf(result) {
  */
 /** The review's rulings as the runner wrote them onto the reviewed result (`reviewBuild`); never the builder's own. */
 export function reviewHoldsOf(result) {
-  return (Array.isArray(result?.review_holds) ? result.review_holds : []).slice(0, 60).map((h) => ({ item: String(h?.item ?? "").slice(0, 200), check: String(h?.check ?? "").slice(0, 200), held: h?.held === true, ...(h?.by ? { by: String(h.by).slice(0, 20) } : {}), ...(h?.why ? { why: String(h.why).slice(0, 500) } : {}), ...(h?.on_card ? { on_card: String(h.on_card).slice(0, 64) } : {}) }));
+  return (Array.isArray(result?.review_holds) ? result.review_holds : []).slice(0, 60).map((h) => ({ item: String(h?.item ?? "").slice(0, 200), check: String(h?.check ?? "").slice(0, 200), held: h?.held === true, ...(h?.by ? { by: String(h.by).slice(0, 20) } : {}), ...(h?.why ? { why: String(h.why).slice(0, 500) } : {}), ...(h?.on_card ? { on_card: String(h.on_card).slice(0, 64) } : {}), ...(h?.part ? { part: String(h.part).slice(0, 100) } : {}) }));
 }
 
 export function answersOf(result) {
@@ -2635,7 +2643,7 @@ async function runSeveral(job, ctx) {
         if (spentReport(phase, claude, result)) return { ...spentReport(phase, claude, result), parts: reports };
         if (!result) return { phase, status: "failed", reason: `BUILD of ${p.repo} ended (claude exit ${claude.code}) but ${problem}`, parts: reports };
         if (result.status !== "ok") return { phase, status: result.status, reason: `${p.repo}: ${String(result.reason).slice(0, 1400)}`, parts: reports };
-        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}`, settleRuns });
+        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}`, otherParts: parts.map((x) => x.repo).filter((r) => r !== p.repo), settleRuns });
         if (reviewed.report) return { ...reviewed.report, reason: `${p.repo}: ${reviewed.report.reason ?? ""}`.slice(0, 1500), parts: reports };
         result = reviewed.result;
         items.push(...itemsOf(result).map((i) => ({ ...i, item: `${p.repo}: ${i.item}`.slice(0, 200) })));
