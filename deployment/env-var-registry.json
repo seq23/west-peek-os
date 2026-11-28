@@ -144,6 +144,16 @@
       "required": false,
       "purpose": "The other half of the calendar client."
     },
+    "WP_OS_CHIEF_GOOGLE_CLIENT_ID": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "The dedicated Google OAuth project for chief Workspace account consent. Unset keeps new connections unavailable."
+    },
+    "WP_OS_CHIEF_GOOGLE_CLIENT_SECRET": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "The server-side credential for chief Workspace OAuth exchange and refresh."
+    },
     "WP_OS_NETWORK_OS_SESSION_SECRET": {
       "kind": "secret",
       "required": false,
