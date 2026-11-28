@@ -21,3 +21,12 @@ export function run(
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[] }>;
 
 type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string }) => Promise<{ code: number; out: string; err: string }>;
+export const CHIEF_MCP_TOOLS: readonly string[];
+export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
+export function chiefToolCall(
+  workspace: (tool: string, args: unknown, signal?: AbortSignal) => Promise<any>,
+  job: { card: { id: string } },
+  env: Record<string, string | undefined> | undefined,
+  signal: AbortSignal,
+  prepare?: (...args: any[]) => Promise<any>,
+): (tool: string, args: unknown) => Promise<any>;

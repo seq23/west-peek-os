@@ -19,6 +19,7 @@ import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
+import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -85,7 +86,7 @@ export function readSessionResult(text) {
   if (!r || typeof r !== "object") return { phase: PHASE, status: "failed", reason: "the session's result file is not an object" };
   if (r.status === "failed") return { phase: PHASE, status: "failed", reason: String(r.reason ?? "the session stopped without saying why").slice(0, 900) };
   if (!Array.isArray(r.asks) || r.asks.length === 0) return { phase: PHASE, status: "failed", reason: "the session's result names no asks" };
-  return { phase: PHASE, status: "ok", asks: r.asks, ...(typeof r.reply === "string" ? { reply: r.reply } : {}), remember: Array.isArray(r.remember) ? r.remember : [] };
+  return { phase: PHASE, status: "ok", asks: r.asks, ...(typeof r.reply === "string" ? { reply: r.reply } : {}), remember: Array.isArray(r.remember) ? r.remember : [], ...(r.email_partner === true ? { email_partner: true } : {}) };
 }
 
 // ── The run ──────────────────────────────────────────────────────────────────────────────────
@@ -174,6 +175,32 @@ function readChiefResult(resultPath) {
   }
 }
 
+export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
+  "hand_to_chief", "open_pull_request"]);
+
+const GITHUB_PROJECT = "seq23/west-peek-os";
+/** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
+export function carriesSecret(text, env = process.env) {
+  return Object.entries(env).some(([name, value]) => /(?:TOKEN|SECRET|KEY|PASSWORD)/.test(name) && typeof value === "string" &&
+    value.length >= 12 && text.includes(value));
+}
+
+/** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
+export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft) {
+  return async (tool, args) => {
+    if (tool !== "github") return workspace(tool, args, signal);
+    const allowed = await workspace("github", {}, signal);
+    if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+    const config = { project: GITHUB_PROJECT, fork: env?.WP_OS_CHIEF_GITHUB_FORK, forkToken: env?.WP_OS_CHIEF_GITHUB_FORK_TOKEN,
+      pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN };
+    return prepare({ chief: allowed.chief, id: job.card.id }, args, config, {
+      currentLease: async () => (await workspace("github", {}, signal))?.ok === true,
+      reviewedBase: async (project) => project === GITHUB_PROJECT,
+      publicContent: async (title, patch) => !carriesSecret(`${title}\n${patch}`, env),
+    });
+  };
+}
+
 // Copied from: seq23/boss-os scripts/ops/simone.mjs @ 6d62771ea6b2b60637295bd38eef335bad9f97fa
 export function chiefClaudeArgs({ model, cwd, job, socket }) {
   const root = `/${cwd}`;
@@ -182,8 +209,10 @@ export function chiefClaudeArgs({ model, cwd, job, socket }) {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      allow: [`Read(${root}/**)`, `Edit(${result})`, ...(socket ? ["mcp__chief__list_google_accounts", "mcp__chief__read_workspace", "mcp__chief__read_team"] : [])],
-      deny: ["Bash", "WebFetch", "WebSearch", "Agent", ...(socket ? [] : ["mcp__*"])],
+      allow: [`Read(${root}/**)`, `Edit(${result})`, "WebSearch", ...(socket ? CHIEF_MCP_TOOLS.map((name) => `mcp__chief__${name}`) : [])],
+      // NO OPEN FETCH WHILE READING MAIL, DRIVE OR LP DATA (hard stop 10): WebSearch sends a query to the search
+      // provider, never to a host a mail names; WebFetch, Bash and agents stay denied.
+      deny: ["Bash", "WebFetch", "Agent", ...(socket ? [] : ["mcp__*"])],
     },
   };
   return [
@@ -193,7 +222,7 @@ export function chiefClaudeArgs({ model, cwd, job, socket }) {
     ...(socket ? ["--restricted", "--disable-slash-commands", "--mcp-config", JSON.stringify({ mcpServers: {
       chief: { command: process.execPath, args: [WORKSPACE_MCP, socket] },
     } })] : ["--safe-mode", "--disallowedTools", "mcp__*"]),
-    "--tools", "Read,Write,Edit",
+    "--tools", "Read,Write,Edit,WebSearch",
     "--max-turns", String(MAX_TURNS), "--no-session-persistence", "--output-format", "stream-json", "--verbose",
   ];
 }
@@ -328,7 +357,7 @@ export async function run(job, ctx, dependencies = {}) {
   const workDir = mkdtempSync(path.join(ctx.jobDir, "chief-attempt-"));
   let broker;
   try {
-    if (ctx.workspace) broker = await listenForChiefWorkspace((tool, args) => ctx.workspace(tool, args, signal), signal);
+    if (ctx.workspace) broker = await listenForChiefWorkspace(chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft), signal);
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);

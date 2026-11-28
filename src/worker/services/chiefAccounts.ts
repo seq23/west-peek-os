@@ -11,7 +11,9 @@ import { decryptSecret, encryptSecret, secretDoorConfigured } from "./secretHand
 
 const CALLBACK = "/api/chief-google/callback";
 const OS_ORIGIN = "https://os.joinwestpeek.com";
-const SCOPES = ["openid", "email", ...["gmail.readonly", "calendar.readonly", "drive.readonly"]
+// Read and change, never send or delete: gmail.modify has no permanent delete without the full mail scope, and the
+// write door (workspaceWriteRequest) refuses send, forwarding, sharing and DELETE before a token is read.
+const SCOPES = ["openid", "email", ...["gmail.modify", "gmail.settings.basic", "calendar.readonly", "calendar.events", "drive"]
   .map((scope) => "https://www.googleapis.com/auth/" + scope)];
 const EXPIRY_MS = 10 * 60_000;
 const CONSENT_COOKIE = "__Host-chief-google";

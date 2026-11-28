@@ -5,7 +5,9 @@ import { redactInputs } from "../ai/scrub";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { boundedText, readChiefWorkspace, workspaceEvidence, workspaceRequest } from "../effects/chiefGoogleWorkspace";
+import { boundedText, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
+import { appendEvent } from "../events";
+import { handToChief, scheduleWork } from "./chiefWork";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
@@ -28,12 +30,26 @@ const teamSchema = leaseSchema.extend({
   tool: z.literal("read_team"),
   args: z.object({ employee: z.string().min(1).max(128).optional() }).strict(),
 }).strict();
-const requestSchema = z.union([workspaceSchema, teamSchema, leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
+const writeSchema = leaseSchema.extend({
+  tool: z.literal("write_workspace"),
+  args: z.object({
+    service: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
+    account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
+    method: z.enum(["POST", "PATCH", "PUT"]),
+    path: z.string().min(1).max(512),
+    query: z.record(z.union([scalar, z.array(scalar).max(15)])).optional(),
+    body: z.record(z.unknown()).optional(),
+  }).strict(),
+}).strict();
+const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief"]), args: z.record(z.unknown()) }).strict();
+const githubSchema = leaseSchema.extend({ tool: z.literal("github"), args: z.object({}).strict().optional() }).strict();
+const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema,
+  leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
 async function chiefOnLease(env: Env, input: Lease) {
   const row = await env.WP_OS_DB.prepare(
-    `SELECT r.ai_employee_id AS chief_id, s.requested_by
+    `SELECT r.ai_employee_id AS chief_id, s.requested_by, s.source
        FROM subscription_seat_run r
        JOIN partner_session s ON s.current_run_id = r.id AND s.work_card_id = r.work_card_id AND s.firm_scope = r.firm_scope
        JOIN work_card c ON c.id = r.work_card_id AND c.owner_id = r.ai_employee_id AND c.firm_scope = r.firm_scope
@@ -43,8 +59,25 @@ async function chiefOnLease(env: Env, input: Lease) {
          AND c.kind = 'PARTNER_SESSION' AND c.state = 'IN_PROGRESS'
          AND unixepoch(r.claimed_at) + r.max_seconds >= unixepoch()
          AND ${OPERATIONS_ENABLED}`,
-  ).bind(input.run_id, input.device_id, input.attempt_count, HOME_FIRM_SCOPE).first<{ chief_id: string; requested_by: string }>();
+  ).bind(input.run_id, input.device_id, input.attempt_count, HOME_FIRM_SCOPE).first<{ chief_id: string; requested_by: string; source: string }>();
   return row && chiefSessionFor(row.chief_id)?.principal.email === row.requested_by ? row.chief_id : null;
+}
+
+/**
+ * WHO MAY CHANGE SOMETHING THIS TURN. Wren works for the owner: her own words, a page message or the schedule the
+ * owner set. Walker works for Scooter and changes nothing of Scooter's without Scooter's typed yes in that thread
+ * (hard stop 7): only a turn Scooter wrote himself (his checked email or his page message), never a daily wake, a
+ * hand-off or anything another agent filed.
+ */
+export function chiefMayChange(chief: string, source: string): boolean {
+  if (chief === "aie_wren") return true;
+  return chief === "aie_walker" && (source === "EMAIL" || source === "PAGE");
+}
+
+async function turnSource(env: Env, input: Lease) {
+  return (await env.WP_OS_DB.prepare(`SELECT s.source FROM subscription_seat_run r JOIN partner_session s ON s.current_run_id = r.id
+    WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count)
+    .first<string>("source")) ?? "";
 }
 
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
@@ -131,6 +164,38 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply({ ok: true, accounts: accounts.filter((account) => account.enabled).map((account) => account.address) });
     }
+    if (input.tool === "github") {
+      // The dispatcher on the Mac does the work (scripts/chiefs/github.mjs); this only says the lease is live and the
+      // turn may change things. Draft PRs only; the dispatcher never merges, and chief-signoff checks every PASS.
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
+    }
+    if (input.tool === "schedule_work" || input.tool === "hand_to_chief") {
+      const changing = input.tool === "hand_to_chief" || input.args.op !== "list";
+      if (changing && !chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      const result = input.tool === "schedule_work" ? await scheduleWork(ctx.env, chief, input.args) : await handToChief(ctx.env, chief, input.args);
+      return reply(result, result.ok ? 200 : 400);
+    }
+    if (input.tool === "write_workspace") {
+      const { service, account: address, ...change } = input.args;
+      const write = workspaceWriteRequest(service, change);
+      if (!write) return refused("WORKSPACE_CHANGE_NOT_ALLOWED", 400);
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      const account = await chiefAccountGate(ctx.env, chief, address, service);
+      if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
+      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+      if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
+      if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, service))?.ref !== account.ref) {
+        return refused("CHIEF_ACCESS_ENDED", 409);
+      }
+      const response = await writeChiefWorkspace(write, tokens.access);
+      const content = await boundedText(response.body, 240_000);
+      await appendEvent(ctx.env, { eventType: "chief.workspace_changed", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+        objectId: account.ref, payload: { service, method: change.method, path: change.path, ok: response.ok, status: response.status } });
+      if (!response.ok || content === null) return refused("GOOGLE_COULD_NOT_CHANGE", 502);
+      if (content.includes(tokens.access) || content.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
+      return reply({ ok: true, source: service, evidence: redactInputs([content]).inputs[0] });
+    }
     if (input.tool === "read_team") {
       if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
       const evidence = await readTeam(ctx.env, chief, input.args.employee);
@@ -138,13 +203,15 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (!evidence) return refused("TEAM_EMPLOYEE_UNAVAILABLE", 404);
       return reply({ ok: true, source: "workforce", evidence: redactInputs([JSON.stringify(evidence)]).inputs[0] });
     }
-    const resource = workspaceRequest(input.tool, input.args);
+    if (!workspaceSchema.safeParse(input).success) return refused("TOOL_REQUEST_REQUIRED", 400);
+    const read = input as z.infer<typeof workspaceSchema>;
+    const resource = workspaceRequest(read.tool, read.args);
     if (!resource) return refused("WORKSPACE_RESOURCE_REQUIRED", 400);
-    const address = input.args.account;
-    const account = await chiefAccountGate(ctx.env, chief, address, input.tool);
+    const address = read.args.account;
+    const account = await chiefAccountGate(ctx.env, chief, address, read.tool);
     if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
     const stillAllowed = async () => (await chiefOnLease(ctx.env, input)) === chief &&
-      (await chiefAccountGate(ctx.env, chief, address, input.tool))?.ref === account.ref;
+      (await chiefAccountGate(ctx.env, chief, address, read.tool))?.ref === account.ref;
 
     const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
     if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);

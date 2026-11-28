@@ -809,7 +809,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
 
   // EMPLOYEE_TASK: the employee does governed work through run_ai, with the job's own budget,
   // data class, capability, and task class applied.
-  let payload: { prompt?: string; session?: string } = {};
+  let payload: { prompt?: string; session?: string; words?: string } = {};
   try {
     payload = JSON.parse(job.payload_json) ?? {};
   } catch {
@@ -828,6 +828,14 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE",
       "Start your day. Work from your mandate, your partner’s standing direction and what you can verify this run. Leave a short note with what moved and what needs attention.", job.firm_scope);
     return { status: "SUCCEEDED", summary: "Filed the daily session for the work sweep.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }] };
+  }
+  // A CHIEF'S OWN RECURRING WORK (chiefWork.ts): her words, run as an ordinary session for her partner.
+  if (payload.session === "OWN" && employeeId && typeof payload.words === "string" && payload.words.trim()) {
+    const { openChiefTurn } = await import("./partnerSession");
+    const { sweepIdentity } = await import("./workSweep");
+    const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE",
+      `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`, job.firm_scope);
+    return { status: "SUCCEEDED", summary: "Filed the chief's own recurring session.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }] };
   }
 
   const { run } = await runAi(env, {

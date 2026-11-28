@@ -49,6 +49,7 @@
     "tests/api.test.ts": "the auth denial matrix",
     "tests/network.test.ts": "the Network OS boundary",
     "tests/browserClient.test.ts": "the SSRF guard after a redirect",
-    "tests/meetings.test.ts": "transcripts need a recording policy and consent"
+    "tests/meetings.test.ts": "transcripts need a recording policy and consent",
+    "tests/chiefTasks.test.ts": "chief account changes: no delete, send, share or forward; Walker changes only on Scooter's own turn"
   }
 }

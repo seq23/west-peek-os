@@ -32,7 +32,8 @@ describe("chief runner", () => {
           await client.connect(new StdioClientTransport({ command: process.execPath,
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
-            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace", "read_team"]);
+            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace", "read_team",
+              "change_workspace", "schedule_work", "hand_to_chief", "open_pull_request"]);
             const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
             expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
             expect(await client.callTool({ name: "read_team", arguments: { employee: "aie_fixture" } }))
@@ -56,12 +57,14 @@ describe("chief runner", () => {
 
   it("limits the live runner to workspace files and drops ambient credentials", () => {
     const args = chiefClaudeArgs({ cwd: "/private/chief-fixture", job: { employee: { name: "Wren" } }, model: "sonnet" });
-    expect(args[args.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Edit", "Read", "Write"]);
+    // Web search sends a query to the provider only; an open fetch, a shell or a sub-agent is never offered (hard stop 10).
+    expect(args[args.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Edit", "Read", "WebSearch", "Write"]);
     expect(args).toContain("--strict-mcp-config");
     expect(args).toContain("--no-chrome");
     expect(args).toContain("--setting-sources=");
     expect(args).toContain("--safe-mode");
     const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]!);
+    expect(permissions.deny).toEqual(expect.arrayContaining(["Bash", "WebFetch", "Agent", "mcp__*"]));
     expect(permissions).toMatchObject({
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,

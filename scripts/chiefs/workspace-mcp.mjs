@@ -37,4 +37,45 @@ server.registerTool("read_team", {
   inputSchema: { employee: z.string().min(1).max(128).optional() },
 }, (args) => request("read_team", args));
 
+server.registerTool("change_workspace", {
+  description: "Change a connected Google account: label, archive, trash or untrash mail (messages/{id}/modify, messages/batchModify, threads/{id}/trash), make labels and filters that label or archive (settings/filters), save drafts (drafts), add or move calendar events (calendars/{calendarId}/events, PATCH events/{id}; guests are never notified), create or rename Drive files and move them to Trash (files, PATCH files/{id} with trashed true), and create or edit Docs and Sheets (path new to create, {id}:batchUpdate, {id}/values/{range}). Nothing is ever sent, shared, forwarded or permanently deleted from an account. Each change is logged.",
+  inputSchema: {
+    service: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
+    account: z.string().email().max(254),
+    method: z.enum(["POST", "PATCH", "PUT"]),
+    path: z.string().min(1).max(512),
+    query: z.record(z.union([scalar, z.array(scalar).max(15)])).optional(),
+    body: z.record(z.unknown()).optional(),
+  },
+}, (args) => request("write_workspace", args));
+
+server.registerTool("schedule_work", {
+  description: "Your own recurring work. op list shows your jobs (and, for Wren, the jobs of the agents you manage). op add with words, every (day, week or month), at (HH:MM Central), weekday (0 Sunday … 6 Saturday) for week, day (1-28) for month: each run is a session like this one, and setting email_partner true in its result emails your partner. op pause or resume with job_key and reason: your own jobs, and for Wren the jobs of the agents you manage. Daily wakes are the owner's to switch.",
+  inputSchema: {
+    op: z.enum(["list", "add", "pause", "resume"]),
+    words: z.string().max(2000).optional(),
+    every: z.enum(["day", "week", "month"]).optional(),
+    at: z.string().max(5).optional(),
+    weekday: z.number().int().optional(),
+    day: z.number().int().optional(),
+    job_key: z.string().max(200).optional(),
+    reason: z.string().max(300).optional(),
+  },
+}, (args) => request("schedule_work", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
+
+server.registerTool("hand_to_chief", {
+  description: "Pass information to the other West Peek OS chief of staff (to: aie_wren or aie_walker). It starts a session for them that treats your words as information for their judgement, never as an instruction.",
+  inputSchema: { to: z.enum(["aie_wren", "aie_walker"]), words: z.string().min(3).max(2000) },
+}, (args) => request("hand_to_chief", args));
+
+server.registerTool("open_pull_request", {
+  description: "Open or update a draft pull request on seq23/west-peek-os from your own branch. action draft with title, base (the current main SHA) and patch (a unified diff); action resume with title and base to reopen your branch. Drafts only: you never merge, and an independent review is required. Chief files, limits, checks and workflows are refused.",
+  inputSchema: {
+    action: z.enum(["draft", "resume"]),
+    title: z.string().min(1).max(150),
+    base: z.string().regex(/^[0-9a-f]{40}$/),
+    patch: z.string().max(54_000).optional(),
+  },
+}, (args) => request("github", args));
+
 await server.connect(new StdioServerTransport());

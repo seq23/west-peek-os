@@ -503,6 +503,18 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   if (!report.asks.some((ask) => ask.status === "DONE")) {
     return stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.");
   }
+  // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
+  // only to the chief's own partner, once per run, through the same partner-only reply path.
+  if (row.source !== "EMAIL" && report.email_partner && report.reply) {
+    const who = await whoWorks(env, card.owner_id);
+    await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` });
+  }
+  // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
+  // only to the chief's own partner, once per run, through the same partner-only reply path.
+  if (row.source !== "EMAIL" && report.email_partner && report.reply) {
+    const who = await whoWorks(env, card.owner_id);
+    await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` });
+  }
   return finish(env, card.id, report.reply, report.asks, row.source);
 }
 
