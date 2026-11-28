@@ -5,7 +5,7 @@ import { redactInputs } from "../ai/scrub";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { boundedText, readChiefWorkspace, workspaceUrl } from "../effects/chiefGoogleWorkspace";
+import { boundedText, readChiefWorkspace, workspaceEvidence, workspaceRequest } from "../effects/chiefGoogleWorkspace";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
 
@@ -62,8 +62,8 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply({ ok: true, accounts: accounts.filter((account) => account.enabled).map((account) => account.address) });
     }
-    const url = workspaceUrl(input.tool, input.args);
-    if (!url) return refused("WORKSPACE_RESOURCE_REQUIRED", 400);
+    const resource = workspaceRequest(input.tool, input.args);
+    if (!resource) return refused("WORKSPACE_RESOURCE_REQUIRED", 400);
     const address = input.args.account;
     const account = await chiefAccountGate(ctx.env, chief, address, input.tool);
     if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
@@ -73,13 +73,15 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
     if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
     if (!await stillAllowed()) return refused("CHIEF_ACCESS_ENDED", 409);
-    const response = await readChiefWorkspace(url, tokens.access);
-    if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== "application/json") {
+    const response = await readChiefWorkspace(resource, tokens.access);
+    const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+    if (!response.ok || !mediaType || !resource.mediaTypes.includes(mediaType)) {
       await response.body?.cancel();
       return refused("GOOGLE_COULD_NOT_CHECK", 502);
     }
-    const evidence = await boundedText(response.body, 240_000);
-    if (!evidence) return refused("GOOGLE_NARROW_THE_READ", 502);
+    const content = await boundedText(response.body, 240_000);
+    if (content === null) return refused("GOOGLE_NARROW_THE_READ", 502);
+    const evidence = await workspaceEvidence(content, mediaType, resource.rawMessage);
     if (!await stillAllowed()) return refused("CHIEF_ACCESS_ENDED", 409);
     if (evidence.includes(tokens.access) || evidence.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
     return reply({ ok: true, source: input.tool, evidence: redactInputs([evidence]).inputs[0] });

@@ -172,16 +172,82 @@ it("uses the fixed five Workspace endpoints on the active chief lease and reject
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("allows calendar and Drive from the firm's connected account while firm Gmail stays on its Mac-only path", async () => {
-  await connect(owner.email);
+it("reads only Wren's covered mailbox and preserves the principal's separate calendar and Drive reads", async () => {
   const runId = await claimedChief("aie_wren", owner.email);
+  const gmail = { account: owner.email, path: "messages" };
+  const cover = (until: number) => db.db.prepare("UPDATE owner_operating_control SET wren_mail_until_ms = ? WHERE id = 1").bind(until).run();
+  await cover(Date.now() + 60_000);
+  expect((await tool(runId, "gmail", gmail)).status).toBe(403);
+  await connect(owner.email);
+  const otherFirm = "additional-fixture@" + owner.email.split("@")[1];
+  await connect(otherFirm);
+  await cover(Date.now() - 60_000);
   expect((await tool(runId, "calendar", { account: owner.email, path: "calendars/primary/events" })).status).toBe(200);
   expect((await tool(runId, "drive", { account: owner.email, path: "files" })).status).toBe(200);
   provider.mockClear();
-  expect((await tool(runId, "gmail", { account: owner.email, path: "messages" })).status).toBe(403);
-  await db.db.prepare("UPDATE owner_operating_control SET wren_mail_until_ms = ? WHERE id = 1").bind(Date.now() + 60_000).run();
-  expect((await tool(runId, "gmail", { account: owner.email, path: "messages" })).status).toBe(403);
+  expect((await tool(runId, "gmail", gmail)).status).toBe(403);
+  const walker = await claimedChief("aie_walker", scooter.email);
+  await cover(Date.now() + 60_000);
+  expect((await tool(walker, "gmail", gmail)).status).toBe(403);
+  expect((await tool(runId, "gmail", { ...gmail, account: otherFirm })).status).toBe(403);
   expect(provider).not.toHaveBeenCalled();
+  expect(await (await tool(runId, "gmail", gmail)).json()).toMatchObject({ ok: true, source: "gmail" });
+  expect(provider.mock.calls.map(([url]) => String(url))).toEqual([tokenEndpoint, "https://gmail.googleapis.com/gmail/v1/users/me/messages"]);
+
+  provider.mockClear();
+  onRefresh = () => cover(Date.now() - 1);
+  expect(await (await tool(runId, "gmail", gmail)).json()).toEqual({ ok: false, code: "CHIEF_ACCESS_ENDED" });
+  expect(provider.mock.calls.map(([url]) => String(url))).toEqual([tokenEndpoint]);
+});
+
+it("keeps Walker on the OAuth grant Scooter authorized for his own firm mailbox", async () => {
+  await connect(scooter.email, "aie_walker", scooter.email);
+  const runId = await claimedChief("aie_walker", scooter.email);
+  expect(await (await tool(runId, "gmail", { account: scooter.email, path: "messages" })).json()).toMatchObject({ ok: true, source: "gmail" });
+});
+
+it("decodes Gmail text without releasing encoded MIME, attachments or credentials", async () => {
+  await connect(personal);
+  const runId = await claimedChief("aie_wren", owner.email);
+  const raw = { account: personal, path: "messages/fixture", query: { format: "raw" } };
+  const message = (body: string) => Buffer.from([
+    "From: Newsletter <bulletin@example.test>", "Subject: Friday roundup", "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="fixture"', "", "--fixture",
+    "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(body).toString("base64"),
+    "--fixture", 'Content-Type: text/plain; name="test.txt"',
+    'Content-Disposition: attachment; filename="test.txt"', "", "Attachment contents", "--fixture--", "",
+  ].join("\r\n")).toString("base64url");
+  onRead = async () => Response.json({ raw: message("Fixture newsletter"), id: "fixture", threadId: "fixture-thread" });
+  const result = await (await tool(runId, "gmail", raw)).json() as { ok: boolean; evidence: string };
+  expect(result.ok).toBe(true);
+  expect(JSON.parse(result.evidence)).toMatchObject({
+    subject: "Friday roundup", text: "Fixture newsletter", attachments: [{ filename: "test.txt", mediaType: "text/plain" }],
+  });
+  expect(result.evidence).not.toContain("Attachment contents");
+  expect(result.evidence).not.toContain(message("Fixture newsletter"));
+  expect((await tool(runId, "gmail", { ...raw, path: "drafts/fixture" })).status).toBe(400);
+  expect((await tool(runId, "gmail", { ...raw, query: { format: ["full", "raw"] } })).status).toBe(400);
+  onRead = async () => Response.json({ raw: message(refresh) });
+  expect(await (await tool(runId, "gmail", raw)).json()).toEqual({ ok: false, code: "SECRET_OUTPUT" });
+});
+
+it("reads connected secondary calendars and Drive text while refusing indirect and non-text downloads", async () => {
+  await connect(personal);
+  const runId = await claimedChief("aie_wren", owner.email);
+  const calendar = { account: personal, path: "calendars/fixture@group.calendar.google.com/events" };
+  expect(await (await tool(runId, "calendar", calendar)).json()).toMatchObject({ ok: true });
+
+  const file = { account: personal, path: "files/fixture" };
+  const text = { ...file, query: { alt: "media" } };
+  onRead = async () => new Response("Fixture contents", { headers: { "content-type": "text/plain; charset=utf-8" } });
+  expect(await (await tool(runId, "drive", text)).json()).toEqual({ ok: true, source: "drive", evidence: "Fixture contents" });
+  const exported = { ...file, path: file.path + "/export", query: { mimeType: "text/plain" } };
+  expect(await (await tool(runId, "drive", exported)).json()).toMatchObject({ ok: true });
+  expect(provider.mock.calls.map(([url]) => String(url))).toContain("https://www.googleapis.com/drive/v3/files/fixture/export?mimeType=text%2Fplain");
+  expect((await tool(runId, "drive", { ...text, path: "files/fixture/permissions" })).status).toBe(400);
+  expect((await tool(runId, "drive", { ...exported, query: { mimeType: "application/pdf" } })).status).toBe(400);
+  onRead = async () => new Response("<script>fixture</script>", { headers: { "content-type": "text/html" } });
+  expect(await (await tool(runId, "drive", text)).json()).toEqual({ ok: false, code: "GOOGLE_COULD_NOT_CHECK" });
 });
 
 it("drops data if the account or lease changes during a read and withholds credentials echoed by the provider", async () => {
@@ -195,6 +261,10 @@ it("drops data if the account or lease changes during a read and withholds crede
   onRefresh = undefined;
   await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: true });
   onRead = async () => Response.json({ text: refresh });
+  expect(await (await tool(runId, "drive", args)).json()).toEqual({ ok: false, code: "SECRET_OUTPUT" });
+  onRead = async () => new Response(JSON.stringify({ text: access }).replace("fixture", "\\u0066ixture"), {
+    headers: { "content-type": "application/json" },
+  });
   expect(await (await tool(runId, "drive", args)).json()).toEqual({ ok: false, code: "SECRET_OUTPUT" });
   onRead = async () => {
     await db.db.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED' WHERE id = ?").bind(runId).run();

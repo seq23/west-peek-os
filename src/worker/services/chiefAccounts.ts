@@ -52,13 +52,17 @@ function excluded(address: string): boolean {
   return address.split("@")[1] === "spry.vc";
 }
 
+function belongsToOtherPartner(address: string, principalId: string): boolean {
+  return PARTNERS.some((partner) => partner.firmUserId !== principalId && partner.email === address);
+}
+
 export async function chiefAccountGate(env: Env, chiefId: string, address: string, service: ChiefGoogleService) {
   const chief = chiefSessionFor(chiefId);
-  if (!chief || excluded(address) || await operatingStopped(env)) return null;
-  // Firm Gmail uses Mac delegation. Never use the personal OAuth path to read a firm mailbox.
+  if (!chief || excluded(address) || belongsToOtherPartner(address, chief.principal.firmUserId) || await operatingStopped(env)) return null;
   if (!await chiefCoverageAllows(env, chiefId, service === "gmail" ? "mail" : service, address)) return null;
   const domain = address.split("@")[1];
-  if (service === "gmail" && (PARTNERS.some((partner) => partner.email.split("@")[1] === domain) || domain === "joinwestpeek.com")) return null;
+  const firmMail = service === "gmail" && (PARTNERS.some((partner) => partner.email.split("@")[1] === domain) || domain === "joinwestpeek.com");
+  if (chiefId === "aie_wren" && firmMail && address !== chief.principal.email) return null;
   const row = await readAccount(env, chief.principal.firmUserId, address);
   return row?.enabled && !row.disconnecting ? { principalId: chief.principal.firmUserId, ref: row.token_ref } : null;
 }
@@ -178,7 +182,7 @@ export async function handleChiefGoogleCallback(ctx: RouteContext): Promise<Resp
     const address = accountAddress.safeParse(await verifyChiefAccount(tokens.access_token));
     const granted = new Set(tokens.scope.split(" "));
     if (!address.success || excluded(address.data) ||
-        PARTNERS.some((partner) => partner.firmUserId !== principal.firmUserId && partner.email === address.data) ||
+        belongsToOtherPartner(address.data, principal.firmUserId) ||
         !SCOPES.slice(2).every((scope) => granted.has(scope)) || await operatingStopped(env)) return back("failed");
     const ref = crypto.randomUUID();
     const credential = await encryptSecret(env, JSON.stringify({ address: address.data, principalId: principal.firmUserId, refresh: tokens.refresh_token }));
