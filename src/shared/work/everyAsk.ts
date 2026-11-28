@@ -116,7 +116,7 @@ export function planProblems(input: { partnerText: string; accounting?: readonly
  * (`missing_secret` with a key in `missing_secrets`, `missing_material` with a file in `missing_materials`,
  * `partner_dated`, which the plan check ties to his own dated words). An unmet check nobody ruled on is refused.
  */
-export const HOLD_BY = ["partner", "landing", "another_job", "runbook"] as const;
+export const HOLD_BY = ["partner", "landing", "another_job", "other_part", "runbook"] as const;
 export type HoldBy = (typeof HOLD_BY)[number];
 /** The `check` a ruling carries for an item reported not done although every check is met. */
 export const ITEM_STATE = "state";
@@ -128,6 +128,31 @@ export interface ReviewHold {
   why?: string | null;
   /** For `another_job`: the open card that already carries this work (one of the build's OTHER OPEN JOBS). */
   on_card?: string | null;
+  /** For `other_part`: the other repo of THIS SAME several-repo job that builds it (partner tail, 28 Nov 2026). */
+  part?: string | null;
+}
+
+/**
+ * AN ITEM ANOTHER REPO OF THE SAME JOB BUILDS IS IN THIS JOB, NEVER A NEW CARD (partner tail, 28 Nov 2026, wc_e1d13d5c).
+ * Scooter's Give and Take job spans join-west-peek-main and west-peek-network-os. Each repo is reviewed on its own, and
+ * the site's review rightly said the review queue, export and the fake-entry test are "built in the Network OS half of
+ * this same job". Its only ruling for that was `another_job`, which `splitOffItems` files as its own site job: five
+ * stray "deferred" cards against "join-west-peek-main + west-peek-network-os", each planned on the Mac and failed.
+ * `other_part` is held only when it names one of the report's own repos (structure, checked here); otherwise it is a
+ * ruling of NOT held, which the bar refuses back to the builder.
+ */
+export function checkedHolds<H extends ReviewHold>(holds: readonly H[] | null | undefined, partRepos: readonly string[]): H[] {
+  return (holds ?? []).map((h) => (h.held === true && h.by === "other_part" && !partRepos.includes(String(h.part ?? "").trim()) ? { ...h, held: false } : h));
+}
+
+/** The preview's label for an item the review held, in his words; null when the ruling holds nothing. */
+export function heldLabel(h: ReviewHold | null): string | null {
+  if (!h || h.held !== true) return null;
+  if (h.by === "landing") return "Built on the preview; not answered until it is live, after you approve";
+  if (h.by === "partner") return "Waiting on you";
+  if (h.by === "another_job") return "Its own job, not in this preview";
+  if (h.by === "other_part") return `Built in the ${String(h.part ?? "other").trim()} part of this job`;
+  return null;
 }
 
 const norm = (s: string | null | undefined): string => tokens(s).join(" ");

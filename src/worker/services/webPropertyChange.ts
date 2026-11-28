@@ -58,7 +58,7 @@ import {
   type LocalJobReport,
   type WebPropertyChangePhase,
 } from "../../shared/work/localJobs";
-import { ITEM_STATE, buildProblems, buildRefusalLine, partnerWrote, planProblems, refusalLine, reviewRuling, splitOffItems } from "../../shared/work/everyAsk";
+import { ITEM_STATE, buildProblems, buildRefusalLine, checkedHolds, heldLabel, partnerWrote, planProblems, refusalLine, reviewRuling, splitOffItems } from "../../shared/work/everyAsk";
 /** The Mac's spend stop, by its tag (`SPEND_STOP` in scripts/duties/web-property-change.mjs; tests/spendStop.test.ts holds them equal; tests/webPropertyChange.test.ts holds the card). */
 export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
 
@@ -1293,7 +1293,7 @@ export function buildAnswersText(report: Pick<LocalJobReport, "notes" | "items" 
     const held = ruling?.held === true ? String(ruling.by ?? "") : "";
     const why = i.state === "done" && !open ? "" : (held && String(ruling?.why ?? "").trim()) || String(open?.check ?? "").trim() || String(i.note ?? "").trim() || ((i.done_when ?? []).find((c) => c.met !== true && c.note?.trim())?.note ?? "");
     const said = why ? why.replace(/\bRUNBOOK_FORBIDS:\s*/g, "the site's runbook says ") : note && /\b(?:confirm|answer|estimate|recommend|tell me)\b/i.test(String(i.item)) ? note : "";
-    const label = held === "landing" ? "Built on the preview; not answered until it is live, after you approve" : held === "partner" ? "Waiting on you" : held === "another_job" ? "Its own job, not in this preview" : open ? "Partly done" : i.state === "done" ? "Done" : i.state === "partial" ? "Partly done" : "Not done";
+    const label = heldLabel(ruling) ?? (open ? "Partly done" : i.state === "done" ? "Done" : i.state === "partial" ? "Partly done" : "Not done");
     const prefix = open && !held ? "still to check: " : "";
     lines.push(`• ${label}: ${String(i.item).slice(0, 200)}${said ? ` — ${prefix}${said.slice(0, 700)}` : ""}`);
   }
@@ -1830,6 +1830,8 @@ export async function applyReport(
    * held by a listed key or file), is REFUSED before any of it is applied: no preview email, a failed attempt that says why, retried on the
    * same branch. A several-repo report that rebuilt nothing (every PR re-observed) carries no items and is not judged again.
    */
+  // `other_part` holds only for one of this report's own repos; a single-repo report has none (everyAsk.checkedHolds).
+  if (report.review_holds) report.review_holds = checkedHolds(report.review_holds, (report.parts ?? []).map((p) => String(p.repo ?? "")));
   if (report.phase === "BUILD" && report.status === "ok" && !(report.parts?.length && report.items === undefined)) {
     const problems = buildProblems({ items: report.items, missingSecrets: report.missing_secrets?.length ?? 0, missingMaterials: report.missing_materials?.length ?? 0, reviewHolds: report.review_holds });
     if (problems.length) {
@@ -2048,7 +2050,14 @@ async function absorbRepoReport(env: Env, card: WebPropertyChangeCard, row: WebP
     for (const d of report.deferred.slice(0, 5)) await deferWork(env, card, row, d);
   }
   if (Array.isArray(report.items) && report.items.length) {
-    await appendFinding(env, card.id, `Per item: ${doneLines(report.items).join("; ")}`);
+    // #630: an item's limit is the review's why or the builder's own note, never the canned "limit was not stated".
+    const noted = report.items.map((i) => {
+      const open = (i.done_when ?? []).find((c) => String(c?.check ?? "").trim() && c.met !== true);
+      const ruling = reviewRuling(report.review_holds, i.item, open ? open.check : ITEM_STATE);
+      const why = (ruling?.held === true ? `${heldLabel(ruling) ?? ""}: ${String(ruling.why ?? "")}` : "") || String(i.note ?? "").trim() || ((i.done_when ?? []).find((c) => c.met !== true && c.note?.trim())?.note ?? "");
+      return { ...i, note: why.trim() || i.note };
+    });
+    await appendFinding(env, card.id, `Per item: ${doneLines(noted).join("; ")}`);
   }
   if (Array.isArray(report.runs) && report.runs.length) {
     await appendFinding(env, card.id, `Ran for the partner's ask: ${report.runs.map((r) => `${r.script} (${r.env}) → exit ${r.exit}${r.line ? `: ${r.line.slice(0, 160)}` : ""}`).join("; ")}`);

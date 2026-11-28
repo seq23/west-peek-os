@@ -455,6 +455,9 @@ job could not finish it, with `by`:
 - `"another_job"`: it lives in another repo or system this job cannot change, or he (or an approved answer) sent it
   to its own item. When one of the OTHER OPEN JOBS in the context already carries it, add `"on_card": "<its card id>"`
   and the OS names it there; otherwise the OS files it as its own job, so it is never dropped and never filed twice;
+- `"other_part"`: this job spans several REPOS (above) and ANOTHER REPO OF THIS SAME JOB builds it, in its own run and
+  PR, in this same preview. Name that repo exactly as listed in `"part"`. It is NOT `another_job`: the OS files an
+  `another_job` as a new card, and work already in this job must never become a second card;
 - `"runbook"`: the repo's RUNBOOK forbids it, and the build did the nearest thing it allows.
 Anything the builder could build, prove or fix in this repo now is `"held": false` — it goes back to the builder.
 Holding something to save the builder work is the failure this review exists to catch.
@@ -463,7 +466,7 @@ Write ONE JSON object to REVIEW_PATH (in the context):
 ```json
 { "summary": "<one line>",
   "findings": [{ "lens": "engineer" | "ux" | "pm", "finding": "<what is wrong and where, specific enough to fix>", "blocking": true }],
-  "holds": [{ "item": "<item, exactly>", "check": "<check, exactly>", "held": true, "by": "partner" | "landing" | "another_job" | "runbook", "why": "<one sentence to him>", "on_card": "<wc_… only for another_job already on an open card>" }] }
+  "holds": [{ "item": "<item, exactly>", "check": "<check, exactly>", "held": true, "by": "partner" | "landing" | "another_job" | "other_part" | "runbook", "why": "<one sentence to him>", "on_card": "<wc_… only for another_job already on an open card>", "part": "<repo, only for other_part>" }] }
 ```
 `"findings": []` when it is finished; `"holds": []` when every check is met. Blocking findings go back to the builder; after two fix rounds they stop the
 job by name and a person looks.
