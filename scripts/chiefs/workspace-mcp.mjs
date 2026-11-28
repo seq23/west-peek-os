@@ -78,4 +78,14 @@ server.registerTool("open_pull_request", {
   },
 }, (args) => request("github", args));
 
+server.registerTool("approve_pull_request", {
+  description: "Wren only: approve the work of an agent you manage after reviewing its pull request on seq23/west-peek-os. Give the PR number, the agent (aie_…), the number of that agent's earlier merged PR and what you looked at. Refused for your own or Walker's work, for chief files, limits, checks, registry or workflows, and for an agent's first PR: those need an independent reviewer.",
+  inputSchema: {
+    number: z.number().int().positive(),
+    agent: z.string().regex(/^aie_[a-z0-9_]+$/),
+    prior_merged_pull: z.number().int().positive(),
+    looked_at: z.string().min(1).max(200),
+  },
+}, (args) => request("approve", args));
+
 await server.connect(new StdioServerTransport());

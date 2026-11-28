@@ -12,7 +12,10 @@ import { chiefMayChange } from "../src/worker/services/chiefTools";
 import { mayChange } from "../src/worker/services/chiefWork";
 import { runJob } from "../src/worker/services/jobs";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { approveManagedWork } from "../scripts/chiefs/approve.mjs";
+import { chiefSignoff } from "../scripts/chiefs/chief-signoff.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote } from "../scripts/duties/partner-session.mjs";
@@ -265,4 +268,45 @@ it("the Scooter watch: Wren reads its last day, and a watch that produced nothin
     writeFileSync(join(dir, "state", "check-failures"), "5");
     expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING CLEANLY: 5 failed check(s)");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("Wren approves a managed agent's PR: chief-signoff accepts her signed PASS; her own work, protected paths and a first PR are refused", async () => {
+  const keys = generateKeyPairSync("ed25519");
+  const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+  const head = "b".repeat(40);
+  const fixture = (o: { ref?: string; message?: string; file?: string; priorAuthor?: string; merged?: string | null } = {}) => {
+    const posted: string[] = [];
+    const pr = { state: "open", base: { ref: "main" }, head: { sha: head, ref: o.ref ?? "porter/fix-copy" }, user: { login: "porter-bot" }, commits: 1, changed_files: 1 };
+    const gh = async (_token: string, args: string[], input?: string) => {
+      const endpoint = args[1]!;
+      if (args.includes("POST")) { posted.push(JSON.parse(input!).body); return "{}"; }
+      if (endpoint.endsWith("/pulls/21")) return JSON.stringify(pr);
+      if (endpoint.includes("/pulls/21/commits")) return JSON.stringify([[{ commit: { message: o.message ?? "Fix copy" } }]]);
+      if (endpoint.includes("/pulls/21/files")) return JSON.stringify([[{ filename: o.file ?? "src/client/pages/CalendarPage.tsx" }]]);
+      if (endpoint.endsWith("/pulls/9")) return JSON.stringify({ merged_at: o.merged === undefined ? "2026-11-01T00:00:00Z" : o.merged, user: { login: o.priorAuthor ?? "porter-bot" } });
+      throw new Error(endpoint);
+    };
+    return { posted, run: (change: unknown = { number: 21, agent: "aie_porter", prior_merged_pull: 9, looked_at: "the fixture diff and its CI" }) =>
+      approveManagedWork(change, { project: "fixture/work", pullsToken: "fixture-pulls", privateKey }, { gh, currentLease: async () => true }) };
+  };
+  const good = fixture();
+  expect(await good.run()).toMatchObject({ ok: true, head });
+  expect(chiefSignoff({ repo: "fixture/work", number: 21, head, branch: "porter/fix-copy", isolatedFork: false, messages: ["Fix copy"],
+    paths: ["src/client/pages/CalendarPage.tsx"], body: "", comments: good.posted, publicKey })).toBeNull();
+  expect((await fixture({ ref: "wren/fix" }).run()).code).toBe("OWN_WORK");
+  expect((await fixture({ message: "Fix\n\nCo-Authored-By: Wren <wren@joinwestpeek.com>" }).run()).code).toBe("OWN_WORK");
+  expect((await fixture({ file: "scripts/chiefs/approve.mjs" }).run()).code).toBe("PROTECTED_PATH");
+  expect((await fixture({ merged: null }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
+  expect((await fixture({ priorAuthor: "someone-else" }).run()).code).toBe("FIRST_PR_NEEDS_REVIEW");
+  expect((await fixture().run({ number: 21, agent: "aie_wren", prior_merged_pull: 9, looked_at: "x" })).code).toBe("APPROVAL_REQUEST_REQUIRED");
+  for (const f of [fixture({ ref: "wren/fix" }), fixture({ file: "scripts/chiefs/approve.mjs" }), fixture({ merged: null })]) {
+    await f.run();
+    expect(f.posted).toEqual([]);
+  }
+  // Walker can never approve: the gate answers only Wren.
+  const walker = await session("aie_walker", scooter.email, "PAGE");
+  expect((await tool(walker, "approve", {})).body.code).toBe("TEAM_MANAGER_REQUIRED");
+  const wren = await session("aie_wren", owner.email);
+  expect((await tool(wren, "approve", {})).body).toEqual({ ok: true, chief: "wren" });
 });

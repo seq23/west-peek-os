@@ -33,7 +33,7 @@ describe("chief runner", () => {
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
             expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace", "read_team",
-              "change_workspace", "schedule_work", "hand_to_chief", "open_pull_request"]);
+              "change_workspace", "schedule_work", "hand_to_chief", "open_pull_request", "approve_pull_request"]);
             const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
             expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
             expect(await client.callTool({ name: "read_team", arguments: { employee: "aie_fixture" } }))

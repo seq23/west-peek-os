@@ -42,7 +42,7 @@ const writeSchema = leaseSchema.extend({
   }).strict(),
 }).strict();
 const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief"]), args: z.record(z.unknown()) }).strict();
-const githubSchema = leaseSchema.extend({ tool: z.literal("github"), args: z.object({}).strict().optional() }).strict();
+const githubSchema = leaseSchema.extend({ tool: z.enum(["github", "approve"]), args: z.object({}).strict().optional() }).strict();
 const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
@@ -163,6 +163,13 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply({ ok: true, accounts: accounts.filter((account) => account.enabled).map((account) => account.address) });
+    }
+    if (input.tool === "approve") {
+      // Wren approves the work of an agent she manages; the Mac dispatcher (scripts/chiefs/approve.mjs) refuses her own
+      // or Walker's work, protected paths and a first PR, and signs the record chief-signoff verifies.
+      if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      return reply({ ok: true, chief: "wren" });
     }
     if (input.tool === "github") {
       // The dispatcher on the Mac does the work (scripts/chiefs/github.mjs); this only says the lease is live and the

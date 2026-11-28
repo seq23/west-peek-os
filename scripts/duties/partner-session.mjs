@@ -21,6 +21,7 @@ import { loadRoles } from "../lib/model-roles.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
+import { approveManagedWork } from "../chiefs/approve.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -207,7 +208,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
-  "hand_to_chief", "open_pull_request"]);
+  "hand_to_chief", "open_pull_request", "approve_pull_request"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -217,8 +218,14 @@ export function carriesSecret(text, env = process.env) {
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
-export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft) {
+export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork) {
   return async (tool, args) => {
+    if (tool === "approve") {
+      const allowed = await workspace("approve", {}, signal);
+      if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+      return approve(args, { project: GITHUB_PROJECT, pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN, privateKey: env?.WP_OS_CHIEF_APPROVAL_PRIVATE_KEY },
+        { currentLease: async () => (await workspace("approve", {}, signal))?.ok === true });
+    }
     if (tool !== "github") return workspace(tool, args, signal);
     const allowed = await workspace("github", {}, signal);
     if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
@@ -388,7 +395,7 @@ export async function run(job, ctx, dependencies = {}) {
   const workDir = mkdtempSync(path.join(ctx.jobDir, "chief-attempt-"));
   let broker;
   try {
-    if (ctx.workspace) broker = await listenForChiefWorkspace(chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft), signal);
+    if (ctx.workspace) broker = await listenForChiefWorkspace(chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve), signal);
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);

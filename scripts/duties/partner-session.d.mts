@@ -29,5 +29,6 @@ export function chiefToolCall(
   env: Record<string, string | undefined> | undefined,
   signal: AbortSignal,
   prepare?: (...args: any[]) => Promise<any>,
+  approve?: (...args: any[]) => Promise<any>,
 ): (tool: string, args: unknown) => Promise<any>;
 export function scooterWatchNote(dir: string, now?: number): string;
