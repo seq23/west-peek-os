@@ -235,7 +235,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, service))?.ref !== account.ref) {
         return refused("CHIEF_ACCESS_ENDED", 409);
       }
-      if (!(await confinedToFirm(write.targets, tokens.access, firm))) {
+      if (!(await confinedToFirm(write.targets, tokens.access, firm, write.events))) {
         await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
           objectId: account.ref, payload: { service, method: change.method, path: change.path, code: "OUTSIDE_THE_FIRM" } });
         return refused("OUTSIDE_THE_FIRM", 403);

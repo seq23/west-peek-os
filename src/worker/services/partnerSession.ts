@@ -136,7 +136,7 @@ export async function openPartnerSession(env: Env, input: { cardId: string; requ
 /** The page and the schedule file the same card and hand it to the same sweep as email. */
 /** A card's title in plain words: the job's own words or "From Walker: …", never a generic "daily session" for them. */
 const plainTitle = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 90 ? `${one.slice(0, 89).trimEnd()}…` : one; };
-export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string) {
+export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string, handoffFrom?: string) {
   const chief = chiefSessionFor(employeeId);
   if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
   const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
@@ -147,6 +147,9 @@ export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employ
     // A card remains outside the sweep until the request and its executable kind are filed together.
     next_action: "The session request is being filed.",
   });
+  // A hand-off is marked before its session is filed: if the mark fails, no session exists to run with change power.
+  if (handoffFrom) await appendEvent(env, { eventType: "chief.handoff", actorType: "ai_employee", actorId: handoffFrom, objectType: "work_card",
+    objectId: card.id, payload: { to: employeeId } });
   await openPartnerSession(env, { cardId: card.id, request, requestedBy: chief.principal.email, firmScope, source, employeeId });
   return card.id;
 }

@@ -215,6 +215,7 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
   const payload = body ?? {};
   if (typeof payload !== "object" || Array.isArray(payload)) return null;
   const targets: string[] = [];
+  const events: string[] = [];
   if (tool === "gmail" && path === "settings/filters") {
     const action = (payload as { action?: Record<string, unknown> }).action;
     if (!action || typeof action !== "object" || Object.keys(action).some((key) => key !== "addLabelIds" && key !== "removeLabelIds")) return null;
@@ -232,6 +233,18 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
     const guests = (payload as { attendees?: unknown }).attendees;
     if (guests !== undefined && (!Array.isArray(guests) || guests.some((g) => !g || typeof g !== "object" ||
       !firm.includes(String((g as { email?: unknown }).email ?? "").toLowerCase())))) return null;
+    // An edit reaches every guest already on the event: each one, and its organiser, is checked before the write.
+    if (method === "PATCH") events.push(path.slice("calendars/primary/events/".length));
+  }
+  // A new Doc or Sheet starts empty: a create carries a title and sheet tabs, never cells (a formula would fetch).
+  if (tool === "docs" && path === "new" && Object.keys(payload).some((key) => key !== "title")) return null;
+  if (tool === "sheets" && path === "new") {
+    const { properties, sheets, ...rest } = payload as { properties?: unknown; sheets?: unknown };
+    const plain = (value: unknown, keys: string[]) => value === undefined ||
+      (!!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => keys.includes(key)));
+    if (Object.keys(rest).length || !plain(properties, ["title", "locale", "timeZone"])) return null;
+    if (sheets !== undefined && (!Array.isArray(sheets) || sheets.some((sheet) => !plain(sheet, ["properties"]) ||
+      !plain((sheet as { properties?: unknown }).properties, ["title", "index", "sheetType", "gridProperties", "tabColor"])))) return null;
   }
   if ((tool === "docs" || tool === "sheets") && path !== "new") targets.push(path.split(/[:/]/)[0] ?? "");
   if (tool === "docs" && path !== "new" && !onlyRequests(payload, DOCS_REQUESTS)) return null;
@@ -241,7 +254,7 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
     if (query?.valueInputOption !== undefined && query.valueInputOption !== "RAW") return null;
     if (path.endsWith("values:batchUpdate") && (payload as { valueInputOption?: unknown }).valueInputOption !== "RAW") return null;
   }
-  if (targets.some((id) => !new RegExp(`^${ID}$`).test(id))) return null;
+  if ([...targets, ...events].some((id) => !new RegExp(`^${ID}$`).test(id))) return null;
   const [origin, prefix] = WORKSPACE_APIS[tool];
   const created = (tool === "docs" || tool === "sheets") && path === "new";
   const url = new URL(created ? origin + prefix.slice(0, -1) : origin + prefix + path);
@@ -252,14 +265,24 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
   if (tool === "sheets" && path.includes("/values") && !path.endsWith("values:batchUpdate")) url.searchParams.set("valueInputOption", "RAW");
   // A calendar change notifies no guest: a message to someone outside the firm is never the chief's to send.
   if (tool === "calendar") url.searchParams.set("sendUpdates", "none");
-  return { url, method: method as WriteMethod, body: JSON.stringify(payload), targets: [...new Set(targets)] };
+  return { url, method: method as WriteMethod, body: JSON.stringify(payload), targets: [...new Set(targets)], events };
 }
 
 /**
  * Each file the write touches is the connected account's own and seen by no one outside the firm, read from Drive
  * right before the write. Anything unreadable is a no: an outage never lets a write through.
  */
-export async function confinedToFirm(targets: readonly string[], access: string, firm: readonly string[]) {
+export async function confinedToFirm(targets: readonly string[], access: string, firm: readonly string[], events: readonly string[] = []) {
+  const inFirm = (p: { email?: unknown; self?: unknown } | undefined) => !!p && (p.self === true || firm.includes(String(p.email ?? "").toLowerCase()));
+  for (const id of events) {
+    const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`);
+    url.searchParams.set("fields", "organizer(email,self),attendees(email,self)");
+    const response = await googleFetch(url, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } }).catch(() => null);
+    const text = response?.ok ? await boundedText(response.body, 65_536) : null;
+    let event: { organizer?: { email?: string; self?: boolean }; attendees?: { email?: string; self?: boolean }[] } | null = null;
+    try { event = text ? JSON.parse(text) : null; } catch { event = null; }
+    if (!event || !inFirm(event.organizer) || (event.attendees !== undefined && (!Array.isArray(event.attendees) || !event.attendees.every(inFirm)))) return false;
+  }
   for (const id of targets) {
     const url = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`);
     url.searchParams.set("fields", "ownedByMe,permissions(type,emailAddress)");
