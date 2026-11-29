@@ -89,6 +89,7 @@ import { handleOperatingControl } from "./services/chiefControls";
 import { handleChiefAccounts, handleChiefGoogleCallback } from "./services/chiefAccounts";
 import { handleChiefTool } from "./services/chiefTools";
 import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
+import { handleDecideChiefApproval, handleOpenChiefApproval } from "./services/chiefApprovals";
 import { handleChiefMessages } from "./services/partnerSession";
 import { handleRetryStoppedCards, handleUnblockWorkCard } from "./services/blocks";
 import { handleHandOffWorkCard, handleTakeBackWorkCard } from "./services/handOff";
@@ -808,6 +809,9 @@ const router = new Router()
    * the authenticated one and would have answered 401 from her phone, forever, with nothing in the
    * logs saying why. `/api/approve/*` is its own space.
    */
+  // A chief's action waiting for the owner's one tap (services/chiefApprovals.ts): signed, single use, expiring.
+  .get("/api/chief-approve/:token", handleOpenChiefApproval, { auth: false })
+  .post("/api/chief-approve/:token/decide", handleDecideChiefApproval, { auth: false })
   .get("/api/approve/:token", handleOpenPreviewApproval, { auth: false })
   .post("/api/approve/:token/decide", handleDecidePreviewApprovalByToken, { auth: false })
   // Steering work in flight: a partner says something, the employee answers it on its next step.

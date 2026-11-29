@@ -566,3 +566,65 @@ it("browser: each page asks for the chief's list as it stands now; Walker's own 
   await db.db.prepare("DELETE FROM chief_site WHERE chief_id = 'aie_walker'").run();
   expect((await tool(written, "browser_sites", {})).body.sites).toEqual([]);
 });
+
+it("approvals through the tool door: a listed acting site only, a turn that may change, and limits only by Wren for an agent she manages", async () => {
+  await db.db.batch([db.db.prepare("DELETE FROM chief_site"), db.db.prepare("DELETE FROM chief_action_approval"),
+    db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_a', 'aie_wren', 'https://crm.example.com', 'ACT', 0, 'fu_fixture'), ('cst_b', 'aie_wren', 'https://read.example.com', 'READ', 0, 'fu_fixture'), ('cst_c', 'aie_walker', 'https://crm.example.com', 'ACT', 0, 'fu_fixture')")]);
+  const action = (origin: string) => ({ kind: "send", action: { origin, path: "/", action: "click", target: { role: "button", name: "Send" } }, what: "fixture send" });
+  const wren = await session("aie_wren", owner.email);
+  expect((await tool(wren, "request_approval", action("https://elsewhere.example.com"))).body.code).toBe("NOT_ON_YOUR_SITES");
+  expect((await tool(wren, "request_approval", action("https://read.example.com"))).body.code).toBe("NOT_ON_YOUR_SITES");
+  // The fixture Worker's partner-email switch is off, so asking ends "couldn't ask", never an approval.
+  expect((await tool(wren, "request_approval", action("https://crm.example.com"))).body.code).toBe("APPROVAL_COULD_NOT_ASK");
+  expect((await tool(wren, "use_approval", action("https://crm.example.com"))).body.code).toBe("NOT_APPROVED");
+  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(wake, "request_approval", action("https://crm.example.com"))).body.code).toBe("PARTNER_YES_REQUIRED");
+
+  const managed = await db.db.prepare(`SELECT e.id FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
+    WHERE p.manager_employee_id = 'aie_wren' AND e.id NOT IN ('aie_wren', 'aie_walker') AND e.status <> 'RETIRED' ORDER BY e.id LIMIT 1`).first<string>("id");
+  const patch = "diff --git a/src/shared/registry/x.ts b/src/shared/registry/x.ts\n";
+  const walker = await session("aie_walker", scooter.email);
+  expect((await tool(walker, "change_agent_limits", { agent: managed, change: "widen the fixture limit", patch })).body.code).toBe("TEAM_MANAGER_REQUIRED");
+  expect((await tool(wren, "change_agent_limits", { agent: "aie_walker", change: "widen the fixture limit", patch })).body.code).toBe("NOT_A_MANAGED_AGENT");
+  const { createHash } = await import("node:crypto");
+  await db.db.prepare(`INSERT INTO chief_action_approval (id, chief_id, kind, action_hash, action_json, what, token_hash, expires_at, status)
+    VALUES ('cap_00000000-0000-4000-8000-000000000001', 'aie_wren', 'agent_limits', 'h', ?1, 'fixture', 't1', '2999-01-01T00:00:00.000Z', 'APPROVED')`)
+    .bind(JSON.stringify({ agent: managed, change: "widen", patch_sha256: createHash("sha256").update(patch).digest("hex") })).run();
+  const unlock = (body: string) => tool(wren, "github", { title: "Widen the fixture limit", patch: body, limits_approval: "cap_00000000-0000-4000-8000-000000000001" });
+  expect((await unlock(patch + "changed\n")).body.code).toBe("NOT_APPROVED");
+  expect((await unlock(patch)).body).toEqual({ ok: true, chief: "wren", registry_ok: true });
+  expect((await unlock(patch)).body.code).toBe("NOT_APPROVED");
+  const { guardedPath } = await import("../scripts/chiefs/github.mjs");
+  expect([guardedPath("src/shared/registry/x.ts"), guardedPath("src/shared/registry/x.ts", true), guardedPath("scripts/chiefs/x.mjs", true),
+    guardedPath(".github/workflows/x.yml", true)]).toEqual([true, false, true, true]);
+});
+
+it("the owner's tap restarts the chief's session with the approved action listed (and only an approved one)", async () => {
+  await db.db.prepare("DELETE FROM chief_action_approval").run();
+  const run = await session("aie_wren", owner.email);
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(run).first<string>("work_card_id");
+  await db.db.batch([db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE id = ?1").bind(run),
+    db.db.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(card),
+    db.db.prepare(`INSERT INTO chief_action_approval (id, chief_id, work_card_id, kind, action_hash, action_json, what, token_hash, expires_at, status) VALUES
+      ('cap_00000000-0000-4000-8000-0000000000a1', 'aie_wren', ?1, 'send', 'h1', '{"origin":"https://crm.example.com"}', 'fixture approved send', 'ta', '2999-01-01T00:00:00.000Z', 'APPROVED'),
+      ('cap_00000000-0000-4000-8000-0000000000a2', 'aie_wren', ?1, 'post', 'h2', '{"origin":"https://crm.example.com"}', 'fixture declined post', 'tb', '2999-01-01T00:00:00.000Z', 'DECLINED')`).bind(card)]);
+  const { steerChiefAfterApproval } = await import("../src/worker/services/partnerSession");
+  const next = await steerChiefAfterApproval(env, card!, "cap_00000000-0000-4000-8000-0000000000a1");
+  expect(next).toBeTruthy();
+  const job = JSON.parse((await db.db.prepare("SELECT job_json FROM subscription_seat_run WHERE id = ?1").bind(next).first<string>("job_json"))!);
+  expect(job.approved_actions).toEqual([{ id: "cap_00000000-0000-4000-8000-0000000000a1", kind: "send", what: "fixture approved send", action: '{"origin":"https://crm.example.com"}' }]);
+  expect(await db.db.prepare("SELECT state FROM work_card WHERE id = ?1").bind(card).first<string>("state")).toBe("IN_PROGRESS");
+});
+
+it("an approval link in a mailbox the chief reads is hidden from the chief: only the owner's tap approves", async () => {
+  await connect("aie_wren", owner.email);
+  const run = await session("aie_wren", owner.email);
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => String(url).startsWith("https://gmail.googleapis.com/gmail/v1/users/me/messages")
+    ? Response.json({ messages: [], note: "Approve, once: https://os.joinwestpeek.com/api/chief-approve/cap_00000000-0000-4000-8000-000000000009.ABCDEFGHJKMNPQRSTVWXYZ2345.c2ln" })
+    : base(url, init));
+  const read = await tool(run, "gmail", { account, path: "messages" });
+  expect(read.body.ok).toBe(true);
+  expect(String(read.body.evidence)).toContain("[approval link hidden]");
+  expect(String(read.body.evidence)).not.toContain("cap_00000000");
+});

@@ -9,3 +9,4 @@ export function prepareChiefDraft(
     run?: (token: string, command: string, args: string[], input?: string, cwd?: string) => Promise<string>;
   },
 ): Promise<{ ok: false; code: string; head?: string } | { ok: true; receipt: string; head: string }>;
+export function guardedPath(path: string, registryOk?: boolean): boolean;

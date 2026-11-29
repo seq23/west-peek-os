@@ -56,6 +56,10 @@ export function buildSessionPrompt(job, promptText, paths) {
     `SOURCE: ${job.source ?? "EMAIL"}`,
     `WORKING_FOLDER: ${paths.workDir}`,
     `RESULT_FILE: ${paths.resultPath}`,
+    ...(Array.isArray(job.approved_actions) && job.approved_actions.length
+      ? ["", "APPROVED BY THE OWNER (one tap each): repeat each exact action ONCE with the same tool and the same arguments, then say it is done:",
+        ...job.approved_actions.map((a, i) => `${i + 1}. ${String(a.kind)} — ${String(a.what ?? "").slice(0, 300)}\n   ${fenced(String(a.action ?? "").slice(0, 4000))}`)]
+      : []),
     ...(corrections.length
       ? ["", "CHANGED COURSE (the partner’s newest words first; these override the REQUEST below wherever they disagree):", ...corrections.map((c, i) => `${i + 1}. ${fenced(c)}`)]
       : []),
@@ -209,7 +213,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
-  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act"]);
+  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -239,8 +243,12 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool !== "github") return workspace(tool, args, signal);
     const allowed = await workspace("github", {}, signal);
     if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+    // A limits change the owner approved unlocks the registry for exactly that patch (the Worker checks and spends it).
+    const unlock = args?.limits_approval ? await workspace("github", { title: String(args.title ?? ""), patch: String(args.patch ?? ""),
+      limits_approval: String(args.limits_approval) }, signal) : null;
+    if (args?.limits_approval && !unlock?.registry_ok) return unlock?.ok === false ? unlock : { ok: false, code: "NOT_APPROVED" };
     const config = { project: GITHUB_PROJECT, fork: env?.WP_OS_CHIEF_GITHUB_FORK, forkToken: env?.WP_OS_CHIEF_GITHUB_FORK_TOKEN,
-      pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN };
+      pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN, registryOk: unlock?.registry_ok === true };
     return prepare({ chief: allowed.chief, id: job.card.id }, args, config, {
       currentLease: async () => (await workspace("github", {}, signal))?.ok === true,
       reviewedBase: async (project) => project === GITHUB_PROJECT,

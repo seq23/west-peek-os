@@ -16,6 +16,7 @@ import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
+import { approvalArgs, requestChiefApproval, useChiefApproval } from "./chiefApprovals";
 
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
 const leaseSchema = z.object({
@@ -48,11 +49,15 @@ const writeSchema = leaseSchema.extend({
 }).strict();
 const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief", "tell_partner"]), args: z.record(z.unknown()) }).strict();
 const githubSchema = leaseSchema.extend({ tool: z.literal("github"),
-  args: z.object({ title: z.string().max(300).optional(), patch: z.string().max(220_000).optional() }).strict().optional() }).strict();
+  args: z.object({ title: z.string().max(300).optional(), patch: z.string().max(220_000).optional(),
+    limits_approval: z.string().regex(/^cap_[0-9a-f-]{36}$/).optional() }).strict().optional() }).strict();
+const approvalToolSchema = leaseSchema.extend({ tool: z.enum(["request_approval", "use_approval"]), args: approvalArgs }).strict();
+const limitsSchema = leaseSchema.extend({ tool: z.literal("change_agent_limits"),
+  args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/), change: z.string().trim().min(3).max(1000), patch: z.string().min(1).max(220_000) }).strict() }).strict();
 const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/) }).strict() }).strict();
 const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites"), args: z.object({}).strict().optional() }).strict();
 const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
-const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema,
+const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -95,6 +100,12 @@ async function turnSource(env: Env, input: Lease) {
   return !row ? "" : row.handoff ? "HANDOFF" : row.source;
 }
 
+async function sha256(text: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** An approval link in a mailbox a chief reads is hidden from the chief: only the owner's tap approves. */
+export const hideApprovalLinks = (text: string) => text.replace(/\/api\/(?:chief-approve|approve)\/[^\s"'<>\\)]+/g, "/api/[approval link hidden]");
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
 const refused = (code: string, status: number) => reply({ ok: false, code }, status);
 
@@ -189,6 +200,33 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (input.tool === "browser_used") {
       return reply({ ok: await markSiteUsed(ctx.env, chief, (input.args as { origin: string }).origin) });
     }
+    if (input.tool === "request_approval" || input.tool === "use_approval") {
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      const args = input.args as z.infer<typeof approvalArgs>;
+      if (args.kind === "agent_limits") return refused("USE_CHANGE_AGENT_LIMITS", 400);
+      // A browser action names a listed site that allows actions; nothing else can be put in front of the owner here.
+      const site = (await chiefSitesFor(ctx.env, chief)).find((row) => row.origin === args.action.origin);
+      if (!site || site.mode === "READ") return refused("NOT_ON_YOUR_SITES", 403);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      const out = input.tool === "use_approval"
+        ? await useChiefApproval(ctx.env, { chief, kind: args.kind, action: args.action })
+        : await requestChiefApproval(ctx.env, { chief, cardId: card ?? null, kind: args.kind, action: args.action, what: args.what ?? "an action on " + site.origin });
+      return reply(out, out.ok ? 200 : 409);
+    }
+    if (input.tool === "change_agent_limits") {
+      // "limits change by her one tap, not Wren's say-so": Wren asks; the owner's tap unlocks exactly this patch.
+      if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      const args = input.args as { agent: string; change: string; patch: string };
+      const managed = await ctx.env.WP_OS_DB.prepare(`SELECT e.name FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
+          WHERE e.id = ?1 AND p.manager_employee_id = 'aie_wren' AND e.firm_scope = ?2 AND e.status <> 'RETIRED' AND e.id NOT IN ('aie_wren', 'aie_walker')`)
+        .bind(args.agent, HOME_FIRM_SCOPE).first<string>("name");
+      if (!managed) return refused("NOT_A_MANAGED_AGENT", 403);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      const out = await requestChiefApproval(ctx.env, { chief, cardId: card ?? null, kind: "agent_limits",
+        action: { agent: args.agent, change: args.change, patch_sha256: await sha256(args.patch) }, what: `${managed}: ${args.change}`.slice(0, 300) });
+      return reply(out, out.ok ? 200 : 409);
+    }
     if (input.tool === "approve") {
       // Wren approves the work of an agent she manages; the Mac dispatcher (scripts/chiefs/approve.mjs) refuses her own
       // or Walker's work, protected paths and a first PR, and signs the record chief-signoff verifies.
@@ -212,10 +250,23 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       // A draft goes to a public fork: a title or patch naming a committed LP never leaves (review 3, beyond the list).
       // An unreadable LP list is a no, never a pass.
-      const draft = input.args as { title?: string; patch?: string } | undefined;
+      const draft = input.args as { title?: string; patch?: string; limits_approval?: string } | undefined;
       if (draft?.title !== undefined) {
         const lps = await committedLps(ctx.env, HOME_FIRM_SCOPE);
         if (!lps.readable || committedLpNamedIn([draft.title, draft.patch ?? ""], lps.names)) return refused("PRIVATE_DRAFT", 403);
+      }
+      if (draft?.limits_approval) {
+        // Spent once, by Wren, on exactly the patch the owner approved.
+        const row = chief !== "aie_wren" ? null : await ctx.env.WP_OS_DB.prepare(`SELECT action_json FROM chief_action_approval WHERE id = ?1
+            AND chief_id = 'aie_wren' AND kind = 'agent_limits' AND status = 'APPROVED' AND expires_at > ?2`)
+          .bind(draft.limits_approval, new Date().toISOString()).first<string>("action_json");
+        let wanted: string | null = null;
+        try { wanted = row ? String(JSON.parse(row).patch_sha256) : null; } catch { wanted = null; }
+        if (!wanted || wanted !== await sha256(draft.patch ?? "")) return refused("NOT_APPROVED", 403);
+        const spent = await ctx.env.WP_OS_DB.prepare("UPDATE chief_action_approval SET status = 'USED', used_at = ?2 WHERE id = ?1 AND status = 'APPROVED'")
+          .bind(draft.limits_approval, new Date().toISOString()).run();
+        if (!spent.meta.changes) return refused("NOT_APPROVED", 403);
+        return reply({ ok: true, chief: "wren", registry_ok: true });
       }
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
     }
@@ -291,7 +342,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     const evidence = await workspaceEvidence(content, mediaType, resource.rawMessage);
     if (!await stillAllowed()) return refused("CHIEF_ACCESS_ENDED", 409);
     if (evidence.includes(tokens.access) || evidence.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
-    return reply({ ok: true, source: input.tool, evidence: redactInputs([evidence]).inputs[0] });
+    return reply({ ok: true, source: input.tool, evidence: hideApprovalLinks(redactInputs([evidence]).inputs[0]!) });
   } catch {
     return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
   }

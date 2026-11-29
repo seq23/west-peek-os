@@ -86,8 +86,14 @@ server.registerTool("open_pull_request", {
     title: z.string().min(1).max(150),
     base: z.string().regex(/^[0-9a-f]{40}$/),
     patch: z.string().max(54_000).optional(),
+    limits_approval: z.string().regex(/^cap_[0-9a-f-]{36}$/).optional(),
   },
 }, (args) => request("github", args));
+
+server.registerTool("change_agent_limits", {
+  description: "Wren only: ask the owner to change a managed agent's limits, permissions, site rules or tools. Give the agent (aie_…), the change in plain words and the exact patch you would open. She gets one email with one Approve link; once approved, open_pull_request with the same patch and limits_approval set to the approval id opens the draft (registry files only), which still needs its independent review.",
+  inputSchema: { agent: z.string().regex(/^aie_[a-z0-9_]+$/), change: z.string().min(3).max(1000), patch: z.string().min(1).max(54_000) },
+}, (args) => request("change_agent_limits", args));
 
 server.registerTool("approve_pull_request", {
   description: "Wren only: approve the work of an agent you manage after reviewing its pull request on seq23/west-peek-os. Give the PR number, the agent (aie_…), the number of that agent's earlier merged PR and what you looked at. Refused for your own or Walker's work, for chief files, limits, checks, registry or workflows, and for an agent's first PR: those need an independent reviewer.",
