@@ -20,6 +20,8 @@ for (const width of [320, 390]) {
       await page.getByTestId("dev-login-email").fill(owner.email);
       await page.getByTestId("dev-login-submit").click();
       await expect(page.getByTestId("identity-status")).toContainText(owner.fullName);
+      // The signed-out identity probe before the dev login answers 401 by design; from here on the console is clean.
+      page.on("console", (entry) => { if (entry.type() === "error") errors.push(entry.text()); });
       await gotoSurface(page, "Employees");
       await page.getByTestId("employee-open-aie_wren").click();
       const sites = page.getByRole("region", { name: "Wren’s sites" });
