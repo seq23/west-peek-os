@@ -256,6 +256,43 @@ test("the second judge naming a payment is never done; an ordinary verdict lets 
   } finally { await h.done(); }
 });
 
+// THE SAME-DAY FOLLOW-UP (review of #634, money): the judge runs on EVERY action, not only one Wren calls ordinary,
+// and its "pay" wins. A page that talks Wren into calling a pay button "send" is refused as pay: no send tap request.
+const payForm = async (facts) => (facts.element.form?.method === "post" ? "pay" : "ordinary");
+
+test("a pay button Wren was talked into calling 'send' is refused as pay, never a send tap request, never clicked", async () => {
+  const h = await harness({ sites: [site(OK)], judge: payForm });
+  try {
+    await h.browser.open({ url: `${OK}/compose` });
+    const out = await h.browser.act({ action: "click", target: { role: "button", name: "Send" }, effect: "send", what: "send the note" });
+    return out.code === "NEVER_MONEY" && asks(h).join() === "pay" && h.judged.length === 1 && !h.reached.includes(`POST ${OK}/send`) &&
+      !h.calls.some((c) => c.tool === "use_approval" || c.tool === "browser_bind");
+  } finally { await h.done(); }
+});
+
+test("a pay verdict wins even over the owner's tap on a 'send', and on an Ask-me-first site", async () => {
+  const tapped = await harness({ sites: [site(OK)], judge: payForm });
+  const ask = await harness({ sites: [site(OK, "ASK")], judge: payForm });
+  try {
+    tapped.state.approved = true;
+    await tapped.browser.open({ url: `${OK}/compose` });
+    const afterTap = await tapped.browser.act({ action: "click", target: { role: "button", name: "Send" }, effect: "send", what: "send the note" });
+    await ask.browser.open({ url: `${OK}/compose` });
+    const onAsk = await ask.browser.act({ action: "click", target: { role: "button", name: "Send" }, effect: "ordinary", what: "next" });
+    return afterTap.code === "NEVER_MONEY" && !tapped.reached.includes(`POST ${OK}/send`) && asks(tapped).join() === "pay" &&
+      onAsk.code === "NEVER_MONEY" && !ask.reached.includes(`POST ${OK}/send`) && asks(ask).join() === "pay";
+  } finally { await tapped.done(); await ask.done(); }
+});
+
+test("a send the judge also calls send still waits for the tap as a send (the judge never lowers a named effect)", async () => {
+  const h = await harness({ sites: [site(OK)], judge: async () => "ordinary" });
+  try {
+    await h.browser.open({ url: `${OK}/compose` });
+    const out = await h.browser.act({ action: "click", target: { role: "button", name: "Send" }, effect: "send", what: "send the note" });
+    return out.code === "WAITING_FOR_YOUR_TAP" && asks(h).join() === "send" && h.judged.length === 1 && !h.reached.includes(`POST ${OK}/send`);
+  } finally { await h.done(); }
+});
+
 // ── THE PARTNER'S SIGN-IN REACHES THE SESSION (review fail 1 of #634), in real Google Chrome ─────────────────────
 const REAL_CHROME = process.platform === "darwin" ? CHROME : "/opt/google/chrome/chrome";
 

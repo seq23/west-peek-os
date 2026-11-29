@@ -13,6 +13,7 @@ import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
+import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
@@ -67,7 +68,14 @@ const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: 
   parent: z.string().min(1).max(200), name: z.string().min(1).max(200), mime_type: z.string().min(1).max(100),
   content_base64: z.string().min(1).max(UPLOAD_REQUEST_BYTES),
 }).strict() }).strict();
-const requestSchema = z.union([workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+// Each ask as it finishes (services/partnerSession.ts saveSessionAsk): a limit or a crash later never loses it.
+const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.object({
+  words: z.string().trim().min(1).max(600),
+  status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE"]),
+  why: z.string().max(900).optional(),
+  options: z.array(z.string().max(300)).max(3).optional(),
+}).strict() }).strict();
+const requestSchema = z.union([saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -235,6 +243,12 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply({ ok: true, accounts: accounts.filter((account) => account.enabled).map((account) => account.address) });
+    }
+    if (input.tool === "save_ask") {
+      // A record of the session's own progress on its own card (the lease names the run): it changes nothing outside
+      // West Peek OS, so it needs no partner's yes. A failed write is "not saved"; the session says so in its result.
+      const saved = await saveSessionAsk(ctx.env, input.run_id, input.args);
+      return saved.ok ? reply(saved) : refused(saved.code, 409);
     }
     if (input.tool === "browser_sites") {
       // The chief's list as it stands NOW: the Mac's browser asks before each page and every few seconds while one
@@ -443,6 +457,6 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (evidence.includes(tokens.access) || evidence.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
     return reply({ ok: true, source: input.tool, evidence: hideApprovalLinks(redactInputs([evidence]).inputs[0]!) });
   } catch {
-    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
+    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED" : "GOOGLE_COULD_NOT_CHECK", 502);
   }
 }

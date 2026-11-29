@@ -215,7 +215,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
   return lines.join("\n");
 }
 
-export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
+export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
   "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
   "hand_to_worker", "worker_result", "upload_file"]);
 
@@ -227,7 +227,7 @@ export function carriesSecret(text, env = process.env) {
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
-export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "" }, browserDeps = undefined, workerDeps = {}) {
+export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "", saved: 0 }, browserDeps = undefined, workerDeps = {}) {
   let browser = null;
   let worker = null;
   // Heavy work goes to a Codex or Claude seat started with no tool socket (scripts/chiefs/worker.mjs).
@@ -237,6 +237,13 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },
     { judge: createEffectJudge([(prompt) => judgeOnClaude(prompt, job.model, signal), (prompt) => judgeOnCodex(prompt, signal)]), ...browserDeps });
   const call = async (tool, args) => {
+    // Each ask is kept on the card as it finishes (the Worker's saveSessionAsk); the count tells run() a seat that
+    // stopped part way left work behind, so the next run continues it instead of a fallback seat starting over.
+    if (tool === "save_ask") {
+      const saved = await workspace("save_ask", args ?? {}, signal);
+      if (saved?.ok) seat.saved = (seat.saved ?? 0) + 1;
+      return saved ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+    }
     // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first.
     if (tool === "browser_open") return browse().open({ url: String(args?.url ?? "") });
     if (tool === "browser_read") return browse().read();
@@ -468,7 +475,7 @@ export async function run(job, ctx, dependencies = {}) {
   let broker;
   let tools;
   // The seat holding the turn: a private site's text is read only while Claude or Codex holds it (browser.mjs).
-  const seatNow = { lane: "" };
+  const seatNow = { lane: "", saved: 0 };
   let staged = [];
   try {
     if (ctx.workspace) {
@@ -504,6 +511,12 @@ export async function run(job, ctx, dependencies = {}) {
       const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
       if (turn.stopped || signal.aborted) return { phase: PHASE, status: "failed", reason: turn.stopped ?? "The session was stopped.", routing };
       const limit = seat.spent(turn);
+      // A SEAT THAT STOPPED AFTER SAVING ASKS is not started over on the next seat (that would redo finished work):
+      // the run ends here and the Worker parks one that continues only the asks still open.
+      if ((limit || turn.code !== 0) && seatNow.saved) {
+        return { phase: PHASE, status: "failed", reason: `${seat.label} stopped part way (${limit ? "out of subscription usage" : "it exited before writing its result"})`,
+          routing: [...routing, `${seat.label} stopped after saving ${seatNow.saved} ask update(s).`] };
+      }
       if (limit || turn.code !== 0) {
         if (limit) limits.push(limit);
         routing.push(`${seat.label} ${limit ? "was out of subscription usage" : "exited before producing a result"}.`);
