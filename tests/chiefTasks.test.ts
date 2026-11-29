@@ -551,3 +551,18 @@ it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Wal
   const wake = await session("aie_walker", scooter.email, "SCHEDULE");
   expect((await tool(wake, "tell_partner", msg([owner.email]))).body.code).toBe("PARTNER_YES_REQUIRED");
 });
+
+it("browser: each page asks for the chief's list as it stands now; Walker's own list only, and his scheduled turn may not act", async () => {
+  await db.db.batch([db.db.prepare("DELETE FROM chief_site"),
+    db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_w', 'aie_walker', 'https://crm.example.com', 'ACT', 1, 'fu_fixture')"),
+    db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_r', 'aie_wren', 'https://wren-only.example.com', 'READ', 0, 'fu_fixture')")]);
+  const scheduled = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(scheduled, "browser_sites", {})).body).toEqual({ ok: true, may_change: false,
+    sites: [{ origin: "https://crm.example.com", mode: "ACT", private: true, last_used_at: null }] });
+  const written = await session("aie_walker", scooter.email);
+  expect((await tool(written, "browser_sites", {})).body.may_change).toBe(true);
+  expect((await tool(written, "browser_used", { origin: "https://crm.example.com" })).body.ok).toBe(true);
+  expect((await tool(written, "browser_used", { origin: "https://wren-only.example.com" })).body.ok).toBe(false);
+  await db.db.prepare("DELETE FROM chief_site WHERE chief_id = 'aie_walker'").run();
+  expect((await tool(written, "browser_sites", {})).body.sites).toEqual([]);
+});

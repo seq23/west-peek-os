@@ -316,6 +316,12 @@ jobs:
       - name: Every deck page fits its page
         run: npm run validate:deck-fit
 
+      # A CHIEF'S BROWSER REACHES ONLY ITS SITES (28 Nov 2026): real Chromium, fixture sites answered inside its own
+      # request interception; pages, frames, redirects, fetches, downloads, approvals and private sites.
+      - name: A chief's browser reaches only its sites
+        timeout-minutes: 4
+        run: node scripts/chiefs/browser-check.mjs
+
       # "decks arriving is not broken. we just dont get decks every day." No check may ask for her
       # attention because nothing happened; a board that fires on normal gets skimmed, and the check
       # beside it that morning was genuinely failing.

@@ -15,6 +15,7 @@ import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
+import { chiefSitesFor, markSiteUsed } from "./chiefSites";
 
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
 const leaseSchema = z.object({
@@ -49,7 +50,9 @@ const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_
 const githubSchema = leaseSchema.extend({ tool: z.literal("github"),
   args: z.object({ title: z.string().max(300).optional(), patch: z.string().max(220_000).optional() }).strict().optional() }).strict();
 const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/) }).strict() }).strict();
-const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema,
+const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites"), args: z.object({}).strict().optional() }).strict();
+const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
+const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -176,6 +179,15 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply({ ok: true, accounts: accounts.filter((account) => account.enabled).map((account) => account.address) });
+    }
+    if (input.tool === "browser_sites") {
+      // The chief's list as it stands NOW: the Mac's browser asks before each page and every few seconds while one
+      // loads, so a site removed mid-session is blocked at its next request. may_change says whether this turn may act.
+      const sites = await chiefSitesFor(ctx.env, chief);
+      return reply({ ok: true, sites, may_change: chiefMayChange(chief, await turnSource(ctx.env, input)) });
+    }
+    if (input.tool === "browser_used") {
+      return reply({ ok: await markSiteUsed(ctx.env, chief, (input.args as { origin: string }).origin) });
     }
     if (input.tool === "approve") {
       // Wren approves the work of an agent she manages; the Mac dispatcher (scripts/chiefs/approve.mjs) refuses her own

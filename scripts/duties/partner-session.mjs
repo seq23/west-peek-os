@@ -22,6 +22,7 @@ import { claudeChildEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
+import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -208,7 +209,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
-  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request"]);
+  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -218,8 +219,15 @@ export function carriesSecret(text, env = process.env) {
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
-export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork) {
-  return async (tool, args) => {
+export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "" }, browserDeps = undefined) {
+  let browser = null;
+  const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
+    worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane }, browserDeps);
+  const call = async (tool, args) => {
+    // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first.
+    if (tool === "browser_open") return browse().open({ url: String(args?.url ?? "") });
+    if (tool === "browser_read") return browse().read();
+    if (tool === "browser_act") return browse().act(args ?? {});
     if (tool === "approve") {
       // The Worker names the agent's stamp (branch prefix and commit trailer) only for an agent Wren manages.
       const allowed = await workspace("approve", { agent: args?.agent }, signal);
@@ -241,6 +249,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
         (await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal))?.ok === true,
     });
   };
+  call.close = async () => { await browser?.close(); };
+  return call;
 }
 
 // Copied from: seq23/boss-os scripts/ops/simone.mjs @ 6d62771ea6b2b60637295bd38eef335bad9f97fa
@@ -398,8 +408,14 @@ export async function run(job, ctx, dependencies = {}) {
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
   const workDir = mkdtempSync(path.join(ctx.jobDir, "chief-attempt-"));
   let broker;
+  let tools;
+  // The seat holding the turn: a private site's text is read only while Claude or Codex holds it (browser.mjs).
+  const seatNow = { lane: "" };
   try {
-    if (ctx.workspace) broker = await listenForChiefWorkspace(chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve), signal);
+    if (ctx.workspace) {
+      tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser);
+      broker = await listenForChiefWorkspace(tools, signal);
+    }
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);
@@ -422,6 +438,7 @@ export async function run(job, ctx, dependencies = {}) {
       const watch = job.employee.name === "Wren" ? (dependencies.scooterWatch ?? (() => scooterWatchNote(path.join(homedir(), "Library", "Logs", "scooter-watch"))))() : null;
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
         (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note):\n${fenced(watch)}` : "");
+      seatNow.lane = key;
       progress(`${seat.label} started the session`);
       const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
       if (turn.stopped || signal.aborted) return { phase: PHASE, status: "failed", reason: turn.stopped ?? "The session was stopped.", routing };
@@ -439,7 +456,7 @@ export async function run(job, ctx, dependencies = {}) {
     return { phase: PHASE, status: "failed", reason: "Neither subscription seat could take the turn.", model_unavailable: true,
       waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
   } finally {
-    try { await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
+    try { await tools?.close(); await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
   }
 }
 
