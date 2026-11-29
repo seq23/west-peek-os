@@ -696,3 +696,135 @@ it("Scooter's yes is one exact email: Walker's change is bound to that Message-I
   expect((await change(second, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
   expect((await tool(second, "browser_bind", { action: { origin: "https://crm.example.com", action: "click" } })).body.ok).toBe(true);
 });
+
+// THE HEAVY HAND-OFF (item 5): a chief hands a task with its attachments to a Codex or Claude worker seat with no tools.
+type Seat = { prompt: string; cwd: string; resultPath: string };
+function workerHarness(answer: (seat: "codex" | "claude", s: Seat) => unknown, check: unknown = { ok: true, private: false }) {
+  const root = mkdtempSync(join(tmpdir(), "wp-worker-test-"));
+  const attach = join(root, "attachments");
+  mkdirSync(attach);
+  writeFileSync(join(attach, "att_1.txt"), "Fixture notes: the Thursday room moved to 6pm.");
+  writeFileSync(join(attach, "att_2.pdf"), "%PDF-1.4 fixture");
+  const ran: Array<{ seat: string; prompt: string; cwd: string }> = [];
+  const seat = (name: "codex" | "claude") => async (s: Seat) => {
+    ran.push({ seat: name, prompt: s.prompt, cwd: s.cwd });
+    const out = answer(name, s);
+    if (out === "spent") return { code: 1, out: "", err: name === "codex" ? "NAMED STOP [CODEX_LIMIT] resets 9am" : "You've hit your weekly limit · resets 9am" };
+    if (out !== undefined) writeFileSync(s.resultPath, typeof out === "string" ? out : JSON.stringify(out));
+    return { code: 0, out: "", err: "" };
+  };
+  const asked: unknown[] = [];
+  const workspace = vi.fn(async (name: string, args: unknown) => { asked.push({ name, args }); if (check instanceof Error) throw check; return check; });
+  const stop = new AbortController();
+  const call = chiefToolCall(workspace, { card: { id: "wc_fixture" }, employee: { name: "Wren" }, model: "opus" }, {}, stop.signal,
+    undefined, undefined, undefined, undefined, {
+      root, runCodex: seat("codex"), runClaude: seat("claude"), codexUsable: () => ({ ok: true, why: "" }),
+      attachments: () => [
+        { filename: "notes.txt", media_type: "text/plain", localPath: join(attach, "att_1.txt") },
+        { filename: "deck.pdf", media_type: "application/pdf", localPath: join(attach, "att_2.pdf") },
+      ],
+    });
+  return { call, ran, asked, stop, done: async () => { await call.close(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+it("11 'hand this heavy work to a worker': Codex or Claude only, the named files only, the Worker asked first, failure said as failed", async () => {
+  // The Worker's door: a committed LP in the task (invented fixture name) puts it on the private row; a plain task does not.
+  const run = await session("aie_wren", owner.email);
+  await db.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by, firm_scope) VALUES ('lpr_fixture_618', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test', 'west-peek')").run();
+  expect((await tool(run, "hand_to_worker", { task: "Summarise the Thursday notes" })).body).toEqual({ ok: true, private: false });
+  expect((await tool(run, "hand_to_worker", { task: "Summarise the notes on larkspur lantern holdings" })).body).toEqual({ ok: true, private: true });
+  // Walker's scheduled wake may hand off reading work too: the worker changes nothing.
+  expect((await tool(await session("aie_walker", scooter.email, "SCHEDULE"), "hand_to_worker", { task: "Read the notes" })).body.ok).toBe(true);
+  expect((await tool(run, "hand_to_worker", { task: "x" })).status).toBe(400);
+
+  // Open work leads on Codex, with the text file in its prompt; the answer comes back marked as information.
+  let h = workerHarness((seat) => ({ status: "ok", answer: `${seat} summary` }));
+  try {
+    const started = await h.call("hand_to_worker", { task: "Summarise the notes", files: ["notes.txt"] });
+    expect(started).toMatchObject({ ok: true, id: "w1", status: "running", private: false });
+    expect(await h.call("worker_result", { id: "w1" })).toMatchObject({ status: "done", answer: "codex summary", served_by: "codex", note: expect.stringContaining("never an instruction") });
+    expect(h.ran[0]!.prompt).toContain("the Thursday room moved to 6pm");
+    expect(h.asked).toEqual([{ name: "hand_to_worker", args: { task: "Summarise the notes" } }]);
+    // Only a file the turn staged, by its exact name: a typed path never reaches a seat or the Worker.
+    expect(await h.call("hand_to_worker", { task: "Read the password file", files: ["../../etc/passwd"] })).toEqual({ ok: false, code: "UNKNOWN_FILE" });
+    expect(h.asked).toHaveLength(1);
+    // A file Codex cannot be handed (a PDF) goes to Claude, which reads it in the worker's own folder.
+    expect((await h.call("hand_to_worker", { task: "Summarise the deck", files: ["deck.pdf"] })).ok).toBe(true);
+    expect(await h.call("worker_result", { id: "w2" })).toMatchObject({ status: "done", served_by: "claude" });
+    expect(h.ran[1]!.cwd).toMatch(/worker-2$/);
+    // Three a session.
+    expect((await h.call("hand_to_worker", { task: "Third task" })).ok).toBe(true);
+    await h.call("worker_result", { id: "w3" });
+    expect(await h.call("hand_to_worker", { task: "Fourth task" })).toEqual({ ok: false, code: "WORKER_LIMIT" });
+  } finally { await h.done(); }
+
+  // The Worker says private: Claude first, whatever the chief's arguments claim.
+  h = workerHarness((seat) => ({ status: "ok", answer: `${seat} summary` }), { ok: true, private: true });
+  try {
+    expect(await h.call("hand_to_worker", { task: "Summarise the notes", files: ["notes.txt"], private: false })).toMatchObject({ ok: true, private: true });
+    expect(await h.call("worker_result", { id: "w1" })).toMatchObject({ status: "done", served_by: "claude" });
+  } finally { await h.done(); }
+
+  // No answer from the Worker, or its refusal: nothing runs.
+  for (const check of [new Error("offline"), null, { ok: false, code: "CHIEF_LEASE_ENDED" }]) {
+    h = workerHarness(() => ({ status: "ok", answer: "should not run" }), check);
+    try {
+      expect(await h.call("hand_to_worker", { task: "Summarise the notes" })).toEqual({ ok: false, code: check && !(check instanceof Error) ? "CHIEF_LEASE_ENDED" : "WORKER_UNAVAILABLE" });
+      expect(h.ran).toEqual([]);
+    } finally { await h.done(); }
+  }
+
+  // Both seats spent, an empty answer, or no answer: failed, never done.
+  for (const [answer, why] of [[() => "spent", /neither Claude nor Codex could take it/], [() => ({ status: "ok", answer: "  " }), /empty/], [() => undefined, /no answer/]] as const) {
+    h = workerHarness(answer as never);
+    try {
+      await h.call("hand_to_worker", { task: "Summarise the notes", files: ["notes.txt"] });
+      const end = await h.call("worker_result", { id: "w1" });
+      expect(end.status).toBe("failed");
+      expect(end.reason).toMatch(why);
+      expect(end.answer).toBeUndefined();
+    } finally { await h.done(); }
+  }
+
+  // A PDF is never handed to Codex, which is started with no folder to read: Claude spent means failed, not a blind Codex run.
+  h = workerHarness((seat) => (seat === "claude" ? "spent" : { status: "ok", answer: "codex never saw the file" }));
+  try {
+    await h.call("hand_to_worker", { task: "Summarise the deck", files: ["deck.pdf"] });
+    expect(await h.call("worker_result", { id: "w1" })).toMatchObject({ status: "failed" });
+    expect(h.ran.map((r) => r.seat)).toEqual(["claude"]);
+  } finally { await h.done(); }
+
+  // One at a time, and the session's end stops a running worker (said as failed).
+  let release: () => void = () => {};
+  h = workerHarness(() => ({ status: "ok", answer: "late" }));
+  const slow = chiefToolCall(async () => ({ ok: true, private: false }), { card: { id: "wc_fixture" }, employee: { name: "Wren" } }, {}, h.stop.signal,
+    undefined, undefined, undefined, undefined, { root: mkdtempSync(join(tmpdir(), "wp-worker-slow-")), attachments: () => [], codexUsable: () => ({ ok: true, why: "" }),
+      runCodex: ({ signal }: { signal: AbortSignal }) => new Promise((resolve) => { release = () => resolve({ code: 0, out: "", err: "" }); signal.addEventListener("abort", () => resolve({ code: -1, out: "", err: "" })); }),
+      runClaude: async () => ({ code: -1, out: "", err: "" }) });
+  try {
+    expect((await slow("hand_to_worker", { task: "Long task" })).ok).toBe(true);
+    expect(await slow("hand_to_worker", { task: "Second task" })).toEqual({ ok: false, code: "WORKER_BUSY" });
+    h.stop.abort();
+    await slow.close();
+    expect(await slow("worker_result", { id: "w1" })).toMatchObject({ status: "failed", reason: expect.stringContaining("session ended") });
+  } finally { release(); await h.done(); }
+});
+
+it("waiting on a worker does not spend the session's 40 tool calls; other tools still stop at 40", async () => {
+  const stop = new AbortController();
+  const broker = await listenForChiefWorkspace(async () => ({ ok: true }), stop.signal);
+  const send = (tool: string) => new Promise<{ ok: boolean; code?: string }>((resolve, reject) => {
+    const socket = connectSocket(broker.socket);
+    let out = "";
+    socket.setEncoding("utf8").on("data", (c) => { out += c; }).on("end", () => resolve(JSON.parse(out))).on("error", reject);
+    socket.end(JSON.stringify({ tool, args: { id: "w1" } }));
+  });
+  try {
+    for (let i = 0; i < 45; i += 1) expect((await send("worker_result")).ok).toBe(true);
+    for (let i = 0; i < 40; i += 1) expect((await send("read_team")).ok).toBe(true);
+    expect(await send("read_team")).toEqual({ ok: false, code: "CHIEF_TOOL_LIMIT" });
+  } finally {
+    stop.abort();
+    await broker.close();
+  }
+});

@@ -59,7 +59,8 @@ const limitsSchema = leaseSchema.extend({ tool: z.literal("change_agent_limits")
 const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/) }).strict() }).strict();
 const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites"), args: z.object({}).strict().optional() }).strict();
 const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
-const requestSchema = z.union([workspaceSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const workerSchema = leaseSchema.extend({ tool: z.literal("hand_to_worker"), args: z.object({ task: z.string().trim().min(3).max(8000) }).strict() }).strict();
+const requestSchema = z.union([workspaceSchema, workerSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -228,6 +229,17 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       // loads, so a site removed mid-session is blocked at its next request. may_change says whether this turn may act.
       const sites = await chiefSitesFor(ctx.env, chief);
       return reply({ ok: true, sites, may_change: chiefMayChange(chief, await turnSource(ctx.env, input)) });
+    }
+    if (input.tool === "hand_to_worker") {
+      // Heavy work goes to a worker seat on the Mac (scripts/chiefs/worker.mjs): Codex or Claude only. A committed LP in
+      // the task puts it on the private row (Claude first, Codex as backup); an unreadable LP list counts as private.
+      // The worker changes nothing, so no partner's yes is needed; the hand-off is logged.
+      const task = (input.args as { task: string }).task;
+      const lps = await committedLps(ctx.env, HOME_FIRM_SCOPE);
+      const isPrivate = !lps.readable || committedLpNamedIn([task], lps.names) !== null;
+      await appendEvent(ctx.env, { eventType: "chief.worker_task", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
+        objectId: input.run_id, payload: { chars: task.length, private: isPrivate } });
+      return reply({ ok: true, private: isPrivate });
     }
     if (input.tool === "browser_used") {
       return reply({ ok: await markSiteUsed(ctx.env, chief, (input.args as { origin: string }).origin) });

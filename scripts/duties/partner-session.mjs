@@ -23,6 +23,7 @@ import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
+import { createChiefWorker } from "../chiefs/worker.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -213,7 +214,8 @@ export function scooterWatchNote(dir, now = Date.now()) {
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
-  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits"]);
+  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
+  "hand_to_worker", "worker_result"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -223,8 +225,12 @@ export function carriesSecret(text, env = process.env) {
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
-export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "" }, browserDeps = undefined) {
+export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "" }, browserDeps = undefined, workerDeps = {}) {
   let browser = null;
+  let worker = null;
+  // Heavy work goes to a Codex or Claude seat started with no tool socket (scripts/chiefs/worker.mjs).
+  const work = () => worker ??= createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
+    brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, workspace: (tool, args) => workspace(tool, args, signal) });
   const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
     worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane }, browserDeps);
   const call = async (tool, args) => {
@@ -232,6 +238,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "browser_open") return browse().open({ url: String(args?.url ?? "") });
     if (tool === "browser_read") return browse().read();
     if (tool === "browser_act") return browse().act(args ?? {});
+    if (tool === "hand_to_worker") return work().start(args);
+    if (tool === "worker_result") return work().result(args);
     if (tool === "approve") {
       // The Worker names the agent's stamp (branch prefix and commit trailer) only for an agent Wren manages.
       const allowed = await workspace("approve", { agent: args?.agent }, signal);
@@ -257,7 +265,7 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
         (await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal))?.ok === true,
     });
   };
-  call.close = async () => { await browser?.close(); };
+  call.close = async () => { await Promise.allSettled([browser?.close(), worker?.close()]); };
   return call;
 }
 
@@ -419,14 +427,17 @@ export async function run(job, ctx, dependencies = {}) {
   let tools;
   // The seat holding the turn: a private site's text is read only while Claude or Codex holds it (browser.mjs).
   const seatNow = { lane: "" };
+  let staged = [];
   try {
     if (ctx.workspace) {
-      tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser);
+      tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser,
+        { root: workDir, attachments: () => staged, ...dependencies.worker });
       broker = await listenForChiefWorkspace(tools, signal);
     }
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);
+    staged = attachments;
     const instructions = readFileSync(PROMPT_FILE, "utf8");
     const seats = {
       claude_code: { label: "Claude Code", invoke: dependencies.runClaude ?? spawnClaude, spent: claudeSpentUsage, result: RESULT_FILE },
