@@ -134,3 +134,13 @@ describe("chief-signoff never runs PR code with repo secrets (hard stop 3)", () 
   });
 });
 
+
+describe("chief-signoff never cancels itself", () => {
+  it("a comment or body edit never leaves a cancelled check on the PR head (land reads cancelled as red, #632)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const workflow = readFileSync(new URL("../.github/workflows/chief-signoff.yml", import.meta.url), "utf8");
+    const block = workflow.slice(workflow.indexOf("\nconcurrency:"), workflow.indexOf("\njobs:"));
+    expect(block).toMatch(/cancel-in-progress:\s*false\b/);
+    expect(block).not.toMatch(/cancel-in-progress:\s*(?:true|\$\{\{)/);
+  });
+});
