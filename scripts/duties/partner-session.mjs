@@ -11,7 +11,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +20,12 @@ import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
+import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
+import { createChiefBrowser } from "../chiefs/browser.mjs";
+import { createEffectJudge } from "../chiefs/effect-judge.mjs";
+import { createChiefWorker } from "../chiefs/worker.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -55,6 +59,10 @@ export function buildSessionPrompt(job, promptText, paths) {
     `SOURCE: ${job.source ?? "EMAIL"}`,
     `WORKING_FOLDER: ${paths.workDir}`,
     `RESULT_FILE: ${paths.resultPath}`,
+    ...(Array.isArray(job.approved_actions) && job.approved_actions.length
+      ? ["", "APPROVED BY THE OWNER (one tap each): repeat each exact action ONCE with the same tool and the same arguments, then say it is done:",
+        ...job.approved_actions.map((a, i) => `${i + 1}. ${String(a.kind)} — ${String(a.what ?? "").slice(0, 300)}\n   ${fenced(String(a.action ?? "").slice(0, 4000))}`)]
+      : []),
     ...(corrections.length
       ? ["", "CHANGED COURSE (the partner’s newest words first; these override the REQUEST below wherever they disagree):", ...corrections.map((c, i) => `${i + 1}. ${fenced(c)}`)]
       : []),
@@ -208,7 +216,8 @@ export function scooterWatchNote(dir, now = Date.now()) {
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
-  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request"]);
+  "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
+  "hand_to_worker", "worker_result", "upload_file"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -218,8 +227,24 @@ export function carriesSecret(text, env = process.env) {
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
-export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork) {
-  return async (tool, args) => {
+export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "" }, browserDeps = undefined, workerDeps = {}) {
+  let browser = null;
+  let worker = null;
+  // Heavy work goes to a Codex or Claude seat started with no tool socket (scripts/chiefs/worker.mjs).
+  const work = () => worker ??= createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
+    brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, workspace: (tool, args) => workspace(tool, args, signal) });
+  const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
+    worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },
+    { judge: createEffectJudge([(prompt) => judgeOnClaude(prompt, job.model, signal), (prompt) => judgeOnCodex(prompt, signal)]), ...browserDeps });
+  const call = async (tool, args) => {
+    // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first.
+    if (tool === "browser_open") return browse().open({ url: String(args?.url ?? "") });
+    if (tool === "browser_read") return browse().read();
+    if (tool === "browser_act") return browse().act(args ?? {});
+    if (tool === "hand_to_worker") return work().start(args);
+    if (tool === "worker_result") return work().result(args);
+    // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
+    if (tool === "upload_file") return uploadFromWorkingFolder(workerDeps.root, args, (file) => workspace("upload_file", file, signal));
     if (tool === "approve") {
       // The Worker names the agent's stamp (branch prefix and commit trailer) only for an agent Wren manages.
       const allowed = await workspace("approve", { agent: args?.agent }, signal);
@@ -231,8 +256,12 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool !== "github") return workspace(tool, args, signal);
     const allowed = await workspace("github", {}, signal);
     if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+    // A limits change the owner approved unlocks the registry for exactly that patch (the Worker checks and spends it).
+    const unlock = args?.limits_approval ? await workspace("github", { title: String(args.title ?? ""), patch: String(args.patch ?? ""),
+      limits_approval: String(args.limits_approval) }, signal) : null;
+    if (args?.limits_approval && !unlock?.registry_ok) return unlock?.ok === false ? unlock : { ok: false, code: "NOT_APPROVED" };
     const config = { project: GITHUB_PROJECT, fork: env?.WP_OS_CHIEF_GITHUB_FORK, forkToken: env?.WP_OS_CHIEF_GITHUB_FORK_TOKEN,
-      pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN };
+      pullsToken: env?.WP_OS_CHIEF_GITHUB_PULLS_TOKEN, registryOk: unlock?.registry_ok === true };
     return prepare({ chief: allowed.chief, id: job.card.id }, args, config, {
       currentLease: async () => (await workspace("github", {}, signal))?.ok === true,
       reviewedBase: async (project) => project === GITHUB_PROJECT,
@@ -241,6 +270,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
         (await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal))?.ok === true,
     });
   };
+  call.close = async () => { await Promise.allSettled([browser?.close(), worker?.close()]); };
+  return call;
 }
 
 // Copied from: seq23/boss-os scripts/ops/simone.mjs @ 6d62771ea6b2b60637295bd38eef335bad9f97fa
@@ -365,6 +396,43 @@ export function chiefCodexArgs(output, socket) {
 
 const runFile = promisify(execFile);
 
+// THE SECOND JUDGE'S SEATS (effect-judge.mjs): a fresh call with no tools, no MCP, no socket and no page text; Claude,
+// then Codex, the only seats a private site's labels may reach. Each is bounded; a failure is "no answer" (a tap wait).
+const JUDGE_MS = 90_000;
+export function judgeClaudeArgs(model) {
+  return ["-p", "--model", String(model || "sonnet"), "--tools", "", "--setting-sources=", "--strict-mcp-config", "--safe-mode",
+    "--disallowedTools", "mcp__*", "--no-chrome", "--max-turns", "1", "--no-session-persistence", "--output-format", "json"];
+}
+
+async function judgeOnClaude(prompt, model, signal) {
+  const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
+  try {
+    const running = runFile("claude", judgeClaudeArgs(model), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+      killSignal: "SIGKILL", env: claudeChildEnv(chiefChildEnvironment(process.env)), maxBuffer: 1024 * 1024 });
+    running.child.stdin.on("error", () => {});
+    running.child.stdin.end(prompt);
+    const event = JSON.parse((await running).stdout);
+    return event?.type === "result" && event.is_error === false ? String(event.result ?? "") : null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function judgeOnCodex(prompt, signal) {
+  const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
+  const output = path.join(dir, "answer.txt");
+  try {
+    const running = runFile("codex", chiefCodexArgs(output, null), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+      killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024 });
+    running.child.stdin.on("error", () => {});
+    running.child.stdin.end(prompt);
+    await running;
+    return readChiefResult(output);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function spawnCodex({ prompt, cwd, signal, resultPath, socket }) {
   const running = runFile("codex", chiefCodexArgs(resultPath, socket), {
     cwd, signal, killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024,
@@ -398,11 +466,20 @@ export async function run(job, ctx, dependencies = {}) {
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
   const workDir = mkdtempSync(path.join(ctx.jobDir, "chief-attempt-"));
   let broker;
+  let tools;
+  // The seat holding the turn: a private site's text is read only while Claude or Codex holds it (browser.mjs).
+  const seatNow = { lane: "" };
+  let staged = [];
   try {
-    if (ctx.workspace) broker = await listenForChiefWorkspace(chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve), signal);
+    if (ctx.workspace) {
+      tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser,
+        { root: workDir, attachments: () => staged, ...dependencies.worker });
+      broker = await listenForChiefWorkspace(tools, signal);
+    }
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);
+    staged = attachments;
     const instructions = readFileSync(PROMPT_FILE, "utf8");
     const seats = {
       claude_code: { label: "Claude Code", invoke: dependencies.runClaude ?? spawnClaude, spent: claudeSpentUsage, result: RESULT_FILE },
@@ -422,6 +499,7 @@ export async function run(job, ctx, dependencies = {}) {
       const watch = job.employee.name === "Wren" ? (dependencies.scooterWatch ?? (() => scooterWatchNote(path.join(homedir(), "Library", "Logs", "scooter-watch"))))() : null;
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
         (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note):\n${fenced(watch)}` : "");
+      seatNow.lane = key;
       progress(`${seat.label} started the session`);
       const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
       if (turn.stopped || signal.aborted) return { phase: PHASE, status: "failed", reason: turn.stopped ?? "The session was stopped.", routing };
@@ -439,7 +517,7 @@ export async function run(job, ctx, dependencies = {}) {
     return { phase: PHASE, status: "failed", reason: "Neither subscription seat could take the turn.", model_unavailable: true,
       waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
   } finally {
-    try { await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
+    try { await tools?.close(); await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
   }
 }
 

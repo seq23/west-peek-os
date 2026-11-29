@@ -1,5 +1,5 @@
 {
-  "$comment": "THE JOB CLASS OF EVERY MAC JOB PHASE (owner, 13 Nov 2026), and the markers that make a job private. HARD = writes code that lands, decides, merges, reviews, repairs, touches money, or writes what a partner reads unchecked. CLEAR_BRIEF = well-specified work with a clear brief. SHORT = short and checkable. A kind or phase not listed here is HARD. Chief sessions are HARD and use the chief_session ladder in src/shared/ai/modelOrder.json. LAND is SHORT because ~/bin/land has already merged on green before the model's turn, which only writes up the live proof. See docs/AI_GOVERNANCE.md.",
+  "$comment": "THE JOB CLASS OF EVERY MAC JOB PHASE (owner, 13 Nov 2026), and the markers that make a job private. HARD = writes code that lands, decides, merges, reviews, repairs, touches money, or writes what a partner reads unchecked. CLEAR_BRIEF = well-specified work with a clear brief. SHORT = short and checkable. A kind or phase not listed here is HARD. Chief sessions are HARD and use the chief_session ladder in src/shared/ai/modelOrder.json. CHIEF_WORKER WORK is a chief handing heavy work to a worker seat inside its own session job (scripts/chiefs/worker.mjs); it is not a claimer kind, so the claimer never runs it on its own. LAND is SHORT because ~/bin/land has already merged on green before the model's turn, which only writes up the live proof. See docs/AI_GOVERNANCE.md.",
   "jobs": {
     "WEB_PROPERTY_CHANGE": {
       "PLAN": "HARD",
@@ -8,6 +8,9 @@
     },
     "PARTNER_SESSION": {
       "SESSION": "HARD"
+    },
+    "CHIEF_WORKER": {
+      "WORK": "CLEAR_BRIEF"
     }
   },
   "$confidential_why": "Owner ruling, 4 Nov 2026: private-model-only means ONLY (a) the names of LPs who have COMMITTED to a West Peek fund and (b) deal terms and fund figures. LP prospects, brand and TLC work are not confidential, so the bare words LP, limited partner and investor are not markers. A committed LP is recognised by the Worker from the commitment records and arrives on the job as private_model_only (src/worker/ai/committedLps.ts); the markers below catch deal terms and fund figures in the prompt and the job's files. Unreadable files make the job private too. A private job never goes to a free lane; Codex on her ChatGPT plan is its backup to Claude unless the work is HARD (owner, 13 Nov 2026).",

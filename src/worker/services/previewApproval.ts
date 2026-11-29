@@ -1242,7 +1242,7 @@ export async function handleDecidePreviewApprovalByToken(ctx: RouteContext): Pro
   }
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -1256,7 +1256,7 @@ function escapeHtml(s: string): string {
  * `noindex` and `no-store`: this page holds an unsent draft and is reachable without a session, so
  * it must not be cached by anything between here and the tab, and must never be indexed.
  */
-function htmlPage(title: string, body: string, status = 200): Response {
+export function htmlPage(title: string, body: string, status = 200): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8" />
      <meta name="viewport" content="width=device-width,initial-scale=1" />

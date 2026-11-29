@@ -14,9 +14,11 @@ permissions:
   pull-requests: read
   statuses: write
 
+# NEVER CANCEL (28 Nov 2026): a cancelled run leaves a cancelled check that land reads as red (it stopped #632). A
+# comment or a body edit used to cancel the PR's own run on the same head; runs now queue and each one finishes.
 concurrency:
   group: chief-signoff-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   inspect-metadata:

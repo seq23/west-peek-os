@@ -88,6 +88,8 @@ import { handleDraftCard, handleWorkCard, handleWriteBrief } from "./services/em
 import { handleOperatingControl } from "./services/chiefControls";
 import { handleChiefAccounts, handleChiefGoogleCallback } from "./services/chiefAccounts";
 import { handleChiefTool } from "./services/chiefTools";
+import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
+import { handleDecideChiefApproval, handleOpenChiefApproval } from "./services/chiefApprovals";
 import { handleChiefMessages } from "./services/partnerSession";
 import { handleRetryStoppedCards, handleUnblockWorkCard } from "./services/blocks";
 import { handleHandOffWorkCard, handleTakeBackWorkCard } from "./services/handOff";
@@ -807,6 +809,9 @@ const router = new Router()
    * the authenticated one and would have answered 401 from her phone, forever, with nothing in the
    * logs saying why. `/api/approve/*` is its own space.
    */
+  // A chief's action waiting for the owner's one tap (services/chiefApprovals.ts): signed, single use, expiring.
+  .get("/api/chief-approve/:token", handleOpenChiefApproval, { auth: false })
+  .post("/api/chief-approve/:token/decide", handleDecideChiefApproval, { auth: false })
   .get("/api/approve/:token", handleOpenPreviewApproval, { auth: false })
   .post("/api/approve/:token/decide", handleDecidePreviewApprovalByToken, { auth: false })
   // Steering work in flight: a partner says something, the employee answers it on its next step.
@@ -1454,6 +1459,9 @@ const router = new Router()
   .post("/api/workforce/employees/:id/messages", handleChiefMessages)
   .get("/api/workforce/employees/:id/google-accounts", handleChiefAccounts)
   .post("/api/workforce/employees/:id/google-accounts", handleChiefAccounts)
+  // The sites a chief may use, with their modes (her yes, 28 Nov 2026). services/chiefSites.ts.
+  .get("/api/workforce/employees/:id/sites", handleChiefSites)
+  .post("/api/workforce/employees/:id/sites", handleChiefSites)
   .patch("/api/workforce/employees/:id/profile", handleUpdateProfile)
   .post("/api/workforce/employees/:id/machines", handleAssignMachine)
   .post("/api/workforce/employees/:id/lifecycle", handleChangeLifecycle)
@@ -1527,6 +1535,8 @@ const router = new Router()
   .post("/api/subscription-seats/report", handleSubscriptionSeatReport)
   .post("/api/subscription-seats/progress", handleSubscriptionSeatProgress)
   .post("/api/subscription-seats/chief-tool", handleChiefTool)
+  .post("/api/subscription-seats/chief-sign-ins/pending", handlePendingChiefSignIns)
+  .post("/api/subscription-seats/chief-sign-ins/done", handleChiefSignInDone)
   .get("/api/subscription-seats/attachment", handleSubscriptionSeatAttachment)
   .get("/api/subscription-seats/status", handleSubscriptionSeatStatus)
   // 0253: secrets a partner emailed, collected by the Mac's claimer into the vault; the claimer only.

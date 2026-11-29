@@ -42,6 +42,11 @@ async function verifiedFork(read, project, fork) {
  * supplies only the title, base SHA, and patch. No checkout, task scripts, hooks, force push,
  * merge, status, review, or arbitrary GitHub API is reachable from this operation.
  */
+/** A path a chief's draft may not touch. An approved limits change opens registry files only, nothing else. Pure. */
+export function guardedPath(path, registryOk = false) {
+  return protectedChiefPath(path) && !(registryOk && /^src\/shared\/registry\/[^/]+\.ts$/.test(path));
+}
+
 export async function prepareChiefDraft(call, change, config, dependencies) {
   const { chief, id } = call;
   const { project, fork, forkToken, pullsToken } = config;
@@ -56,6 +61,9 @@ export async function prepareChiefDraft(call, change, config, dependencies) {
   const execute = dependencies?.run ?? run;
   const recheck = dependencies?.currentLease;
   const safeContent = dependencies?.publicContent;
+  // A managed agent's limits live in the registry: a patch there goes only when the owner tapped Approve on exactly
+  // this patch (services/chiefApprovals.ts, kind agent_limits), and still needs its independent review to land.
+  const guarded = (path) => guardedPath(path, config.registryOk === true);
   const read = async (endpoint, token = pullsToken) => JSON.parse(await execute(token, "gh", ["api", endpoint, "--method", "GET"]));
   const isolated = () => verifiedFork(
     (endpoint) => read(endpoint, endpoint.startsWith(`repos/${fork}/`) || endpoint === `repos/${fork}` ? forkToken : pullsToken),
@@ -117,7 +125,7 @@ export async function prepareChiefDraft(call, change, config, dependencies) {
       const tree = await git(["write-tree"]);
       const paths = (await git(["diff", "--no-renames", "--name-only", "-z", head, tree])).split("\0").filter(Boolean);
       if (!paths.length) return failure("GITHUB_PATCH_EMPTY");
-      if (paths.some(protectedChiefPath)) return failure("PROTECTED_PATH");
+      if (paths.some(guarded)) return failure("PROTECTED_PATH");
       head = await git(["-c", `user.name=${name}`, "-c", `user.email=${chief}@users.noreply.github.com`, "commit-tree", tree, "-p", head],
         `${title.trim()}\n\nCo-Authored-By: ${trailer}\n`);
       if (!SHA.test(head)) return failure("GITHUB_UNAVAILABLE");
@@ -125,7 +133,7 @@ export async function prepareChiefDraft(call, change, config, dependencies) {
       return failure("GITHUB_BRANCH_MISSING");
     }
     const aggregate = (await git(["diff", "--no-renames", "--name-only", "-z", main, head])).split("\0").filter(Boolean);
-    if (!aggregate.length || aggregate.some(protectedChiefPath)) return failure("PROTECTED_PATH");
+    if (!aggregate.length || aggregate.some(guarded)) return failure("PROTECTED_PATH");
     if (await tip() !== published) return failure("GITHUB_HEAD_CHANGED");
     if (action === "draft") {
       if (!await isolated()) return failure("REPO_SETTINGS");

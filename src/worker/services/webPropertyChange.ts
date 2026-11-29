@@ -378,7 +378,7 @@ export async function remindRequesterByEmail(
   row: { id: string; title?: string | null; block_needed: string | null; block_nags: number; blocked_at: string | null; block_reason?: string | null },
   now: Date,
 ): Promise<{ sent: boolean; reason: string; failed: boolean }> {
-  const card = await env.WP_OS_DB.prepare("SELECT id, title, kind, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id FROM work_card WHERE id = ?1")
+  const card = await env.WP_OS_DB.prepare("SELECT id, title, kind, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id, created_at FROM work_card WHERE id = ?1")
     .bind(row.id)
     .first<WebPropertyChangeCard & { kind: string | null }>();
   if (!card) return { sent: false, reason: "no such card", failed: false };
@@ -404,7 +404,7 @@ export async function remindRequesterByEmail(
  * with an apology folded in). Says what was understood and what comes next.
  */
 export async function sendReceived(env: Env, cardId: string, input: { tldr?: string | null; replyOnThread?: string | null } = {}): Promise<{ sent: boolean; reason: string }> {
-  const card = await env.WP_OS_DB.prepare("SELECT id, title, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id FROM work_card WHERE id = ?1").bind(cardId).first<WebPropertyChangeCard>();
+  const card = await env.WP_OS_DB.prepare("SELECT id, title, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id, created_at FROM work_card WHERE id = ?1").bind(cardId).first<WebPropertyChangeCard>();
   const row = await readWebPropertyChange(env, cardId);
   if (!card || !row) return { sent: false, reason: "no such web property change" };
   const attachments = await attachmentsFor(env, cardId);
@@ -514,6 +514,7 @@ export function needsPreview(row: Pick<WebPropertyChangeRow, "publish_ready" | "
 }
 
 export interface WebPropertyChangeCard extends SweepCard {
+  created_at?: string | null;
   request_json?: string | null;
   description?: string | null;
   block_answer?: string | null;
@@ -917,7 +918,8 @@ export async function parkPhase(
     max_seconds: maxSeconds,
     prompt_file: spec.promptFile,
     script: spec.script,
-    card: { id: card.id, title: card.title, requested_by: card.requested_by_email ?? null },
+    // created_at picks the branch prefix on the Mac: Porter's own (porter/…) for jobs started after 28 Nov 2026.
+    card: { id: card.id, title: card.title, requested_by: card.requested_by_email ?? null, created_at: card.created_at ?? null },
     target_repo: row.target_repo,
     property_host: row.property_host,
     github_repo: entry?.githubRepo ?? null,

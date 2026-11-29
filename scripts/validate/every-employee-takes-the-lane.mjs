@@ -65,6 +65,9 @@ export const DIRECT_SEND_REGISTER = {
   "src/worker/services/execEmail.ts": {
     why: "It DEFINES sendPartnerEmail and sendPartnersEmail. The door cannot go through itself.",
   },
+  "src/worker/services/chiefApprovals.ts": {
+    why: "A chief's one-tap approval request is the owner's decision card, not finished work: it carries the signed Approve link and goes to her alone. Holding it as a preview would ask her to approve the asking.",
+  },
   "src/worker/services/previewApproval.ts": {
     why:
       "It IS the lane. Its sendPartnerEmail call mails the preview — the draft plus the three " +

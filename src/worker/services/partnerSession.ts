@@ -257,6 +257,8 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     drive_files: driveFiles,
     materials_readable: drive !== null && files !== null,
     queue_max_seconds: spec.queueMaxSeconds,
+    // The owner's one-tap approvals on this card, each to be repeated exactly once (services/chiefApprovals.ts).
+    approved_actions: await approvedActions(env, card.id),
   };
 
   const runId = await parkRun(env, {
@@ -569,6 +571,32 @@ export function sessionAsksJson(asks: readonly SessionAsk[]): string {
  * his words above the brief, and he hears "Changed course: …". A reply while no run is live (his answer to a
  * question he has not answered) is kept as an answer and restarts the session with it, without a "Changed course". Returns what happened, or null when the card is not a live session.
  */
+async function approvedActions(env: Env, cardId: string) {
+  const { results } = await env.WP_OS_DB.prepare(`SELECT id, kind, action_json, what FROM chief_action_approval
+      WHERE work_card_id = ?1 AND status = 'APPROVED' AND expires_at > ?2 ORDER BY created_at LIMIT 10`)
+    .bind(cardId, new Date().toISOString()).all<{ id: string; kind: string; action_json: string; what: string }>();
+  return results.map((row) => ({ id: row.id, kind: row.kind, what: row.what, action: row.action_json }));
+}
+
+/**
+ * THE OWNER TAPPED APPROVE: the chief's session runs again with the approved action listed, so it repeats that exact
+ * action once. A queued run is replaced; a running one is left to finish and the next run carries it.
+ */
+export async function steerChiefAfterApproval(env: Env, cardId: string, approvalId: string): Promise<string | null> {
+  const card = await sessionCard(env, cardId);
+  const row = await readSession(env, cardId);
+  if (!card || !row || card.kind !== PARTNER_SESSION_KIND || card.state === "CANCELLED") return null;
+  const live = row.current_run_id ? await readRun(env, row.current_run_id) : null;
+  if (live?.status === "CLAIMED") return null;
+  if (live?.status === "QUEUED") await abandonRun(env, live.id, `The owner approved ${approvalId}; the session restarts with it.`);
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0 WHERE work_card_id = ?1").bind(cardId),
+    env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId),
+  ]);
+  const parked = await parkSession(env, card, (await readSession(env, cardId))!, "the owner's approval");
+  return parked.parked ? parked.runId : null;
+}
+
 export async function redirectSession(env: Env, cardId: string, words: string, from: string, onThread: string | null = null): Promise<{ abandoned: string | null; runId: string | null; note: boolean } | null> {
   const card = await sessionCard(env, cardId);
   const row = await readSession(env, cardId);

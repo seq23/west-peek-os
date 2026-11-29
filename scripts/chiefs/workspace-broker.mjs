@@ -28,13 +28,18 @@ export async function listenForChiefWorkspace(call, signal) {
       if (Buffer.byteLength(request) > MAX_REQUEST_BYTES) client.destroy();
     });
     client.on("end", async () => {
-      if (stopped || signal.aborted || ++calls > MAX_CALLS) {
+      let parsed = null;
+      try { parsed = JSON.parse(request); } catch { parsed = null; }
+      // Waiting on a worker's answer reaches nothing outside the Mac, so it does not spend the session's tool calls;
+      // the session's own time and token ceilings still bound it.
+      const waiting = parsed?.tool === "worker_result";
+      if (stopped || signal.aborted || (!waiting && ++calls > MAX_CALLS)) {
         client.end(JSON.stringify(refusal("CHIEF_TOOL_LIMIT")));
         return;
       }
       let response;
       try {
-        const { tool, args } = JSON.parse(request);
+        const { tool, args } = parsed;
         response = await call(tool, args);
       } catch {
         response = refusal("CHIEF_TOOL_UNAVAILABLE");

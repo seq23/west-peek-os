@@ -316,6 +316,19 @@ jobs:
       - name: Every deck page fits its page
         run: npm run validate:deck-fit
 
+      # A CHIEF'S BROWSER REACHES ONLY ITS SITES (28 Nov 2026): real Chromium, fixture sites answered inside its own
+      # request interception; pages, frames, redirects, fetches, downloads, approvals and private sites. Also (review of
+      # #634): an "ordinary" act judged again without the page text, the judge down = a tap wait, and in the runner's
+      # Google Chrome a cookie written with the Sign in window's arguments read by the session's launch, not deleted.
+      - name: A chief's browser reaches only its sites
+        timeout-minutes: 4
+        run: node scripts/chiefs/browser-check.mjs
+
+      # THE TEN LIVE ASKS ARE GRADED ON THE RECORD (28 Nov 2026): nothing found, an empty answer, a refused change, a
+      # change outside the turn, the workspace flag off, Google not connected or D1 down is never a PASS.
+      - name: The live asks never pass on nothing
+        run: node scripts/chiefs/live-asks.mjs --self-test
+
       # "decks arriving is not broken. we just dont get decks every day." No check may ask for her
       # attention because nothing happened; a board that fires on normal gets skimmed, and the check
       # beside it that morning was genuinely failing.
