@@ -44,6 +44,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { JOB_CLASSES, loadRoles } from "../lib/model-roles.mjs";
+import { openSignInWindow } from "../chiefs/browser.mjs";
 
 /**
  * THE DUTY MODULE IS RELOADED WHEN THE REPO MOVES. This claimer is a launchd daemon that lives for
@@ -454,6 +455,28 @@ export function outOfTime(report, signal) {
 }
 
 /**
+ * "SIGN IN" WINDOWS (Sites page, 28 Nov 2026). The partner pressed Sign in on a chief's site: open that chief's own
+ * Chrome profile at the site so they sign in by hand, then say whether it opened. A failure is said with why.
+ */
+export async function pullChiefSignIns(deps = {}) {
+  const callFn = deps.call ?? call;
+  const open = deps.open ?? openSignInWindow;
+  let pending;
+  try {
+    pending = await callFn("/api/subscription-seats/chief-sign-ins/pending", { device_id: DEVICE_ID });
+  } catch {
+    return [];
+  }
+  const done = [];
+  for (const row of pending?.body?.sign_ins ?? []) {
+    const out = open({ chief: row.chief, origin: row.origin });
+    await callFn("/api/subscription-seats/chief-sign-ins/done", { id: row.id, ok: out.ok, detail: out.detail }).catch(() => {});
+    done.push({ id: row.id, ok: out.ok });
+  }
+  return done;
+}
+
+/**
  * SECRET HAND-OFFS → THE VAULT (0253). The Worker holds a partner's emailed value encrypted until this
  * Mac collects it. Each is written with `vault.mjs set <NAME>` reading the value from STDIN (never an
  * argument, never echoed), then the Worker is told and forgets it. A write that fails leaves the row
@@ -512,6 +535,7 @@ async function cycle() {
   // 0253: SECRETS A PARTNER EMAILED go into the local vault here, on every heartbeat, before any job —
   // so a job queued behind a key finds it. Names are logged; values go process → vault.mjs stdin only.
   await pullSecretHandoffs();
+  await pullChiefSignIns();
   const claimed = await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND] });
   const run = claimed.body?.run;
   if (!run) return { worked: false };
