@@ -1,5 +1,6 @@
 export function attachmentUrl(origin: string, cardId: string, routePath: string): URL;
 export function chiefClaudeArgs(input: { model: string; cwd: string; job: { employee: { name: string } }; socket?: string }): string[];
+export function judgeClaudeArgs(model?: string): string[];
 export function chiefCodexArgs(output: string, socket?: string): string[];
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;
 export function readChiefRunBudget(): (event: Record<string, unknown>) => string | null;

@@ -6,7 +6,9 @@ import { PARTNERS } from "../src/shared/registry/partners";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { siteOrigin } from "../src/worker/services/chiefSites";
-import { openSignInWindow, profileDir } from "../scripts/chiefs/browser.mjs";
+import { openSignInWindow, profileDir, profileHolder } from "../scripts/chiefs/browser.mjs";
+import { readJudgement } from "../scripts/chiefs/effect-judge.mjs";
+import { judgeClaudeArgs } from "../scripts/duties/partner-session.mjs";
 // @ts-expect-error — a plain .mjs script with no type declarations.
 import { pullChiefSignIns } from "../scripts/claimer/local-job-claimer.mjs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -107,4 +109,30 @@ it("the sign-in window is the chief's own profile at the exact origin, and a mis
   expect(profileDir("walker", "/h")).toBe("/h/.west-peek-os/chiefs/walker/chrome");
   expect(openSignInWindow({ chief: "walker", origin: "https://mail.example.com/x" }, deps).ok).toBe(false);
   expect(openSignInWindow({ chief: "walker", origin: "https://mail.example.com" }, { ...deps, exists: () => false })).toEqual({ ok: false, detail: "Google Chrome is not installed on the Mac." });
+});
+
+it("Sign in is refused in plain words while a live Chrome holds the profile; a dead holder's stale lock is not in the way", () => {
+  const spawned: string[][] = [];
+  const base = { home: "/h", mkdir: () => {}, exists: () => true, readlink: () => "mac.local-4242", spawn: (_: string, args: string[]) => { spawned.push(args); return { unref() {}, on() {} }; } };
+  const live = openSignInWindow({ chief: "wren", origin: "https://mail.example.com" }, { ...base, kill: () => true });
+  expect(live.ok).toBe(false);
+  expect(live.detail).toMatch(/^Wren's browser is already open/);
+  expect(spawned).toHaveLength(0);
+  const otherUser = { ...base, kill: () => { throw Object.assign(new Error("perm"), { code: "EPERM" }); } };
+  expect(profileHolder("/h/x", otherUser)).toBe(4242);
+  const dead = { ...base, kill: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); } };
+  expect(profileHolder("/h/x", dead)).toBeNull();
+  expect(openSignInWindow({ chief: "wren", origin: "https://mail.example.com" }, dead).ok).toBe(true);
+  expect(spawned).toHaveLength(1);
+});
+
+it("the second judge's answer is one allowed word or nothing, and its Claude call has no tools at all", () => {
+  expect(readJudgement('{"effect":"send"}')).toBe("send");
+  expect(readJudgement('Thinking... {"effect":"ordinary"} then {"effect":"delete"}')).toBe("delete");
+  expect(readJudgement('{"effect":"allow"}')).toBeNull();
+  expect(readJudgement("Sure, it is fine.")).toBeNull();
+  expect(readJudgement("")).toBeNull();
+  const args = judgeClaudeArgs("sonnet");
+  expect(args[args.indexOf("--tools") + 1]).toBe("");
+  expect(args).toEqual(expect.arrayContaining(["--strict-mcp-config", "--safe-mode", "--no-session-persistence"]));
 });

@@ -11,7 +11,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
+import { createEffectJudge } from "../chiefs/effect-judge.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
@@ -233,7 +234,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
   const work = () => worker ??= createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
     brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, workspace: (tool, args) => workspace(tool, args, signal) });
   const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
-    worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane }, browserDeps);
+    worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },
+    { judge: createEffectJudge([(prompt) => judgeOnClaude(prompt, job.model, signal), (prompt) => judgeOnCodex(prompt, signal)]), ...browserDeps });
   const call = async (tool, args) => {
     // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first.
     if (tool === "browser_open") return browse().open({ url: String(args?.url ?? "") });
@@ -393,6 +395,43 @@ export function chiefCodexArgs(output, socket) {
 }
 
 const runFile = promisify(execFile);
+
+// THE SECOND JUDGE'S SEATS (effect-judge.mjs): a fresh call with no tools, no MCP, no socket and no page text; Claude,
+// then Codex, the only seats a private site's labels may reach. Each is bounded; a failure is "no answer" (a tap wait).
+const JUDGE_MS = 90_000;
+export function judgeClaudeArgs(model) {
+  return ["-p", "--model", String(model || "sonnet"), "--tools", "", "--setting-sources=", "--strict-mcp-config", "--safe-mode",
+    "--disallowedTools", "mcp__*", "--no-chrome", "--max-turns", "1", "--no-session-persistence", "--output-format", "json"];
+}
+
+async function judgeOnClaude(prompt, model, signal) {
+  const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
+  try {
+    const running = runFile("claude", judgeClaudeArgs(model), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+      killSignal: "SIGKILL", env: claudeChildEnv(chiefChildEnvironment(process.env)), maxBuffer: 1024 * 1024 });
+    running.child.stdin.on("error", () => {});
+    running.child.stdin.end(prompt);
+    const event = JSON.parse((await running).stdout);
+    return event?.type === "result" && event.is_error === false ? String(event.result ?? "") : null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function judgeOnCodex(prompt, signal) {
+  const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
+  const output = path.join(dir, "answer.txt");
+  try {
+    const running = runFile("codex", chiefCodexArgs(output, null), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+      killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024 });
+    running.child.stdin.on("error", () => {});
+    running.child.stdin.end(prompt);
+    await running;
+    return readChiefResult(output);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 async function spawnCodex({ prompt, cwd, signal, resultPath, socket }) {
   const running = runFile("codex", chiefCodexArgs(resultPath, socket), {

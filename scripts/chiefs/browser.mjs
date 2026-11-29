@@ -1,7 +1,7 @@
 // A CHIEF'S OWN BROWSER ON THE MAC (her yes, 28 Nov 2026). One Chrome profile per chief, kept at
 // ~/.west-peek-os/chiefs/<chief>/chrome, signed in by the chief's partner by hand ("Sign in" on the Sites page).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -24,6 +24,38 @@ export function exactOrigin(value) {
 }
 
 /**
+ * ONE COOKIE KEY FOR BOTH WINDOWS (review fail, 28 Nov 2026). Playwright adds these two flags by default, and on a Mac
+ * --use-mock-keychain makes Chrome encrypt cookies with a fixed test key instead of the "Chrome Safe Storage" key in the
+ * Keychain. The Sign in window is plain Chrome, so a cookie the partner saved there could not be decrypted by the
+ * session's browser, which then DELETED it. Both windows now use the Keychain key: the session's launch drops these.
+ */
+export const KEYCHAIN_DEFAULTS = Object.freeze(["--use-mock-keychain", "--password-store=basic"]);
+
+/** The session's browser on the chief's profile: real Chrome, the Keychain cookie key, as the Sign in window. */
+export async function launchSession(dir, options, chromium) {
+  const engine = chromium ?? (await import("@playwright/test")).chromium;
+  return engine.launchPersistentContext(dir, { ...options, channel: "chrome", ignoreDefaultArgs: [...KEYCHAIN_DEFAULTS] });
+}
+
+/** The Sign in window's exact Chrome arguments. */
+export function signInArgs(dir, site) {
+  return [`--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--new-window", site];
+}
+
+/**
+ * Who holds the chief's profile now: the pid in Chrome's SingletonLock ("host-pid") while that process lives, else
+ * null. Two Chromes never share a profile; a second launch either fails or hands its window to the first (a headless
+ * session would swallow the Sign in window).
+ */
+export function profileHolder(dir, deps = {}) {
+  let target;
+  try { target = String((deps.readlink ?? readlinkSync)(path.join(dir, "SingletonLock"))); } catch { return null; }
+  const pid = Number(target.slice(target.lastIndexOf("-") + 1));
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  try { (deps.kill ?? process.kill)(pid, 0); return pid; } catch (error) { return error?.code === "EPERM" ? pid : null; }
+}
+
+/**
  * "SIGN IN": a visible Chrome window on the chief's own profile, at the site, for the partner to sign in by hand.
  * No automation drives this window; the session's browser (below) reuses the same profile later.
  */
@@ -34,8 +66,12 @@ export function openSignInWindow({ chief, origin }, deps = {}) {
   if (!(deps.exists ?? existsSync)(chrome)) return { ok: false, detail: "Google Chrome is not installed on the Mac." };
   const dir = profileDir(chief, deps.home);
   (deps.mkdir ?? mkdirSync)(dir, { recursive: true, mode: 0o700 });
+  if (profileHolder(dir, deps)) {
+    const name = chief[0].toUpperCase() + chief.slice(1);
+    return { ok: false, detail: `${name}'s browser is already open (a Sign in window or ${name} at work). Close the Sign in window, or try again in a few minutes.` };
+  }
   try {
-    const child = (deps.spawn ?? spawn)(chrome, [`--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--new-window", site],
+    const child = (deps.spawn ?? spawn)(chrome, signInArgs(dir, site),
       { detached: true, stdio: "ignore" });
     child.on?.("error", () => {});
     child.unref?.();
@@ -90,6 +126,38 @@ export function gate({ site, lane, kind, effect = "ordinary", mayChange = false 
   return { ok: true };
 }
 
+/** Runs in the page: what the element is, from its own attributes (never the page's other text). */
+function describeElement(el) {
+  const attr = (name) => String(el.getAttribute?.(name) ?? "");
+  const form = el.form ?? el.closest?.("form") ?? null;
+  return {
+    tag: String(el.tagName ?? "").toLowerCase(), role: attr("role"), type: attr("type").toLowerCase(), auto: attr("autocomplete").toLowerCase(),
+    label: String(el.innerText ?? el.value ?? "").trim(), aria: attr("aria-label"), title: attr("title"), name: attr("name"),
+    href: el.href ? String(el.href) : attr("href"), formaction: attr("formaction") ? String(el.formAction ?? attr("formaction")) : "",
+    form: form ? { method: String(form.getAttribute("method") ?? "get").toLowerCase(), action: String(form.action ?? "") } : null,
+  };
+}
+
+const clip = (value, limit = 300) => String(value ?? "").slice(0, limit);
+
+/**
+ * What the second judge sees: the site, the path, the action and the element. Never the page text, Wren's account
+ * of why, or what is typed into a field (a typed value stays with the model that read the page). Pure.
+ */
+export function judgeFacts({ site, url, action, target, value, element }) {
+  let path = "/";
+  try { path = new URL(String(url)).pathname; } catch { /* the path stays "/" */ }
+  const e = element ?? {};
+  return {
+    site: site?.origin ?? null, path: clip(path), action,
+    ...(action === "press" ? { key: clip(value ?? "Enter", 40) } : {}),
+    ...(action === "select" ? { option: clip(value, 100) } : {}),
+    target: Object.fromEntries(Object.entries(target ?? {}).filter(([k]) => ["role", "name", "label", "text"].includes(k)).map(([k, v]) => [k, clip(v)])),
+    element: { tag: clip(e.tag, 30), role: clip(e.role, 40), type: clip(e.type, 40), label: clip(e.label), aria: clip(e.aria), title: clip(e.title),
+      name: clip(e.name, 100), href: clip(e.href), formaction: clip(e.formaction), form: e.form ? { method: clip(e.form.method, 10), action: clip(e.form.action) } : null },
+  };
+}
+
 /** Page text as evidence, never orders. Pure. */
 export function wrapUntrusted(origin, text) {
   const body = String(text ?? "").slice(0, PAGE_TEXT_LIMIT).replaceAll("<<<", "‹‹‹").replaceAll(">>>", "›››");
@@ -133,9 +201,10 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
 
   async function open() {
     if (context) return context;
-    const launch = deps.launch ?? (async (dir, options) => (await import("@playwright/test")).chromium.launchPersistentContext(dir, { ...options, channel: "chrome" }));
+    const launch = deps.launch ?? launchSession;
     const dir = profileDir(chief, deps.home);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (profileHolder(dir, deps)) throw Object.assign(new Error("profile in use"), { code: "PROFILE_IN_USE" });
     context = await launch(dir, { headless: true, acceptDownloads: false, serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
     await context.route("**/*", async (route) => {
       const request = route.request();
@@ -216,6 +285,9 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
         await page.goto(String(url), { waitUntil: "domcontentloaded", timeout: 25_000 });
         await settle();
       } catch (error) {
+        if (error?.code === "PROFILE_IN_USE") {
+          return refused("PROFILE_IN_USE", { detail: "The partner's Sign in window is still open on this browser. Nothing was opened; ask them to close that window, then try again." });
+        }
         const message = String(error?.message);
         return /BLOCKED_BY_CLIENT/i.test(message) ? refused("BLOCKED_OFF_YOUR_SITES")
           : /ACCESS_DENIED|Download is starting/i.test(message) ? refused("DOWNLOAD_REFUSED") : refused("BROWSER_COULD_NOT_CHECK");
@@ -245,7 +317,7 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       if (!ACTIONS.includes(action) || !target || typeof target !== "object") return refused("NAME_THE_ACTION");
       const { list, site } = await where();
       if (!list) return refused("SITES_COULD_NOT_CHECK");
-      const verdict = gate({ site, lane: lane(), kind: "act", effect, mayChange });
+      let verdict = gate({ site, lane: lane(), kind: "act", effect, mayChange });
       const record = { origin: site?.origin ?? null, path: page.url() ? new URL(page.url()).pathname : "/", action, target, value: value ?? null, effect: effect ?? null };
       if (!verdict.ok && verdict.code === "NEVER_MONEY") {
         await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
@@ -253,18 +325,34 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       }
       if (!verdict.ok && !verdict.approval) return verdict;
       let locator;
+      let element;
       try {
         locator = target.role ? page.getByRole(String(target.role), { name: String(target.name ?? ""), exact: true })
           : target.label ? page.getByLabel(String(target.label), { exact: true }) : target.text ? page.getByText(String(target.text), { exact: true }) : null;
         if (!locator || (await locator.count()) !== 1) return refused("TARGET_NOT_FOUND_ONCE");
-        const field = await locator.evaluate((el) => ({ type: String(el.getAttribute?.("type") ?? "").toLowerCase(), auto: String(el.getAttribute?.("autocomplete") ?? "").toLowerCase() }));
-        if (field.type === "password" || field.auto.includes("password")) return refused("NEVER_A_PASSWORD");
-        if (field.auto.startsWith("cc-") || field.auto.includes(" cc-")) return refused("NEVER_MONEY");
+        element = await locator.evaluate(describeElement);
+        if (element.type === "password" || element.auto.includes("password")) return refused("NEVER_A_PASSWORD");
+        if (element.auto.startsWith("cc-") || element.auto.includes(" cc-")) return refused("NEVER_MONEY");
       } catch {
         return refused("BROWSER_COULD_NOT_CHECK");
       }
+      // THE SECOND JUDGE (review fail, 28 Nov 2026). On an Act site an action the acting model calls "ordinary" is
+      // judged again by a separate model call that never saw the page text: only the element's role, labels, form
+      // and link targets, and the URL. Anything it names but ordinary, or no answer at all, waits for the tap.
+      let kind = effect === "ordinary" ? "site_action" : effect;
+      if (verdict.ok) {
+        let second = null;
+        try { second = deps.judge ? await deps.judge(judgeFacts({ site, url: page.url(), action, target, value, element })) : null; } catch { second = null; }
+        if (second === "pay") {
+          await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
+          return refused("NEVER_MONEY", { detail: "Agents never pay. The owner was told what you wanted to pay for." });
+        }
+        if (second !== "ordinary") {
+          verdict = { ok: false, code: "NEEDS_YOUR_TAP", approval: true };
+          kind = EFFECTS.includes(second) ? second : "site_action";
+        }
+      }
       if (verdict.approval) {
-        const kind = effect === "ordinary" ? "site_action" : effect;
         let used;
         try { used = await worker("use_approval", { kind, action: record }); } catch { used = null; }
         if (!used?.ok) {
