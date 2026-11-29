@@ -47,12 +47,15 @@ export function ChiefSites({ id, name, partner }: { id: string; name: string; pa
   return (
     <section aria-labelledby={`sites-${id}`}>
       <h4 id={`sites-${id}`}>{name}’s sites</h4>
-      <p>{name} can open only the sites listed here, in {name}’s own browser on the Mac. Everything else is blocked,
-        including links, redirects and embedded pages that lead off the list. Downloads are refused and {name} never
-        types a password. Read only: {name} reads. Act: {name} works inside the site, but sending, posting, deleting,
-        accepting terms and changing account settings each wait for your one tap by email. Ask me first: every action
-        waits for your tap. Paying is never done. Mark a site private for LP or deal pages: its text is read only by
-        Claude or Codex.</p>
+      <p>{name} opens only the sites listed here, in {name}’s own browser on the Mac. Links, redirects and embedded pages
+        that lead off the list are blocked, downloads are refused, {name} never types a password and paying is never done.</p>
+      <ul className="small">
+        <li><strong>Read only</strong>: {name} reads.</li>
+        <li><strong>Act</strong>: {name} works inside the site, but sending, posting, deleting, accepting terms and changing
+          account settings each wait for your one tap by email.</li>
+        <li><strong>Ask me first</strong>: every action waits for your tap.</li>
+        <li><strong>Private</strong>: for LP or deal pages; the text is read only by Claude or Codex.</li>
+      </ul>
       {typedYes && <label htmlFor={`sites-yes-${id}`}>Type yes for each change
         <input id={`sites-yes-${id}`} value={consent} onChange={(event) => setConsent(event.target.value)} maxLength={3} autoComplete="off" />
       </label>}
@@ -60,10 +63,11 @@ export function ChiefSites({ id, name, partner }: { id: string; name: string; pa
       {status !== null && status !== 200 && <p>Could not load the sites. <button type="button" onClick={reload}>Try again</button></p>}
       {notice && <p role="status">{notice}</p>}
       {data && data.sites.length === 0 && <p className="muted">No sites yet. {name} can browse nothing until you add one.</p>}
-      {data?.sites.map((site) => {
+      {!!data?.sites.length && <ul className="card-list" aria-label={`${name}’s listed sites`}>
+      {data.sites.map((site) => {
         const signIn = latest(site.origin);
         return (
-          <div className="form-row" key={site.origin} data-testid="chief-site">
+          <li className="form-row" key={site.origin} data-testid="chief-site">
             <p style={{ overflowWrap: "anywhere", flexBasis: "100%" }}>
               <strong>{site.origin}</strong>{site.private ? " · private" : ""} · {when(site.last_used_at)}
               {signIn && <span className="muted small"> · sign-in {signIn.status === "PENDING" ? "waiting for the Mac" : signIn.status === "OPENED" ? "window opened" : `failed: ${signIn.detail ?? "unknown"}`}</span>}
@@ -84,10 +88,11 @@ export function ChiefSites({ id, name, partner }: { id: string; name: string; pa
                 <button type="button" disabled={busy} onClick={() => setRemoving(null)}>Cancel</button>
               </>
             ) : <button type="button" disabled={disabled} onClick={() => setRemoving(site.origin)}>Remove</button>}
-          </div>
+          </li>
         );
       })}
-      <form className="form-row" onSubmit={(event) => { event.preventDefault(); void change({ operation: "add", origin, mode, private: isPrivate }); }}>
+      </ul>}
+      <form className="form-row" style={{ borderTop: "1px solid var(--wp-line)", paddingTop: "var(--space-md)" }} onSubmit={(event) => { event.preventDefault(); void change({ operation: "add", origin, mode, private: isPrivate }); }}>
         <label htmlFor={`site-origin-${id}`} style={{ flexBasis: "100%" }}>Add a site
           <input id={`site-origin-${id}`} value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="https://example.com"
             inputMode="url" autoComplete="off" maxLength={300} required style={{ width: "100%" }} />

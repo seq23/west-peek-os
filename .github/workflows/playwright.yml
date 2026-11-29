@@ -147,6 +147,8 @@ jobs:
           sudo grep -rl 'dl\.google\.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
           npx playwright install --with-deps chromium
       - run: npm run e2e -- e2e/chief-messages.spec.ts
+      # The Sites list at 320 and 390 px, light and dark: a marked TEST site added and removed through the real form.
+      - run: npm run e2e -- e2e/chief-sites.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
