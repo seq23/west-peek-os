@@ -274,6 +274,10 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
             : refused("APPROVAL_COULD_NOT_ASK");
         }
       }
+      // Walker's actions are bound to Scooter's one email for this turn (the Worker refuses a replay under it).
+      let bound;
+      try { bound = await worker("browser_bind", { action: record }); } catch { bound = null; }
+      if (!bound?.ok) return refused(bound?.code ?? "PARTNER_YES_COULD_NOT_CHECK");
       try {
         if (action === "click") await locator.click({ timeout: 10_000 });
         else if (action === "type") await locator.fill(String(value ?? ""), { timeout: 10_000 });

@@ -47,6 +47,7 @@ async function harness({ sites, lane = "claude_code", mayChange = true, worker =
     if (tool === "browser_sites") return { ok: true, sites: state.sites, may_change: state.mayChange };
     if (tool === "use_approval") return { ok: state.approved === true };
     if (tool === "request_approval") return { ok: true, approval: "cap_fixture" };
+    if (tool === "browser_bind") return state.boundRefusal ? { ok: false, code: state.boundRefusal } : { ok: true };
     return { ok: true };
   });
   const browser = createChiefBrowser({ chief: "wren", worker: fake, lane: () => lane }, {
@@ -184,6 +185,16 @@ test("a turn that may not change things (Walker without Scooter's yes) cannot ac
   try {
     await h.browser.open({ url: `${OK}/` });
     return (await h.browser.act({ action: "click", target: { role: "link", name: "Next page" }, effect: "ordinary", what: "next" })).code === "PARTNER_YES_REQUIRED";
+  } finally { await h.done(); }
+});
+
+test("Walker's action already done under this Scooter email is refused before anything is clicked", async () => {
+  const h = await harness({ sites: [site(OK)] });
+  try {
+    await h.browser.open({ url: `${OK}/` });
+    h.state.boundRefusal = "ALREADY_DONE_UNDER_THIS_YES";
+    const out = await h.browser.act({ action: "click", target: { role: "link", name: "Next page" }, effect: "ordinary", what: "next" });
+    return out.code === "ALREADY_DONE_UNDER_THIS_YES" && !h.reached.includes(`GET ${OK}/two`);
   } finally { await h.done(); }
 });
 

@@ -671,3 +671,28 @@ it("Wren's mandate over managed agents: rerun, reschedule, merge, start, take ov
     'scheduled_job.chief_started', 'scheduled_job.chief_merged', 'work_card.taken_over_by_chief', 'work_card.handed_back_by_chief')`).all<{ event_type: string }>()).results;
   expect(new Set(events.map((e) => e.event_type)).size).toBe(6);
 });
+
+it("Scooter's yes is one exact email: Walker's change is bound to that Message-ID; the same change in another run, or a turn with no Scooter email, is refused", async () => {
+  await connect("aie_walker", scooter.email);
+  const first = await session("aie_walker", scooter.email);
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(first).first<string>("work_card_id");
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+  const archive = () => change(first, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] });
+  expect((await archive()).body.code).toBe("NO_SCOOTER_YES");
+  await db.db.prepare(`INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at, work_card_id)
+    VALUES ('im_yes_1', '<yes-1@fixture.mail>', 'fixture/yes-1.eml', ?1, '2000-01-01T00:00:00.000Z', ?2)`).bind(scooter.email, card).run();
+  expect((await archive()).body.ok).toBe(true);
+  // A retry inside the same run is the same yes; another run under the same email is not.
+  expect((await archive()).body.ok).toBe(true);
+  await db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE id = ?1").bind(first).run();
+  const second = await claim("aie_walker", card!);
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+  expect((await change(second, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] })).body.code).toBe("ALREADY_DONE_UNDER_THIS_YES");
+  // A different change under the same email is a new action, allowed once.
+  expect((await change(second, "gmail", "POST", "messages/batchModify", { ids: ["m10"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
+  // A newer email from Scooter is a new yes.
+  await db.db.prepare(`INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at, work_card_id)
+    VALUES ('im_yes_2', '<yes-2@fixture.mail>', 'fixture/yes-2.eml', ?1, '2000-01-02T00:00:00.000Z', ?2)`).bind(scooter.email, card).run();
+  expect((await change(second, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
+  expect((await tool(second, "browser_bind", { action: { origin: "https://crm.example.com", action: "click" } })).body.ok).toBe(true);
+});
