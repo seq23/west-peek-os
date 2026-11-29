@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { partnerByFirmUserId } from "../../shared/registry/partners";
+import { PARTNERS } from "../../shared/registry/partners";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
@@ -23,7 +23,8 @@ export const SITE_MODES = ["READ", "ACT", "ASK"] as const;
 export type SiteMode = (typeof SITE_MODES)[number];
 export interface ChiefSite { origin: string; mode: SiteMode; private: boolean; last_used_at: string | null }
 
-const OWNER = partnerByFirmUserId("fu_sequoia_taylor")!;
+/** The owner: she runs West Peek OS and holds every one-tap approval (her rulings, 28 Nov 2026). */
+const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 /** The OS itself (and its approval doors) is never a chief's site: a chief must never reach a page that approves. */
 const OS_HOSTS = new Set(["os.joinwestpeek.com"]);
 export const MAX_SITES = 50;

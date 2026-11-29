@@ -7,6 +7,7 @@ import type { PartnerSessionReport } from "@shared/work/localJobs";
 import { portraitAlt, portraitFor } from "../lib/employeePortraits";
 import { ChiefGoogleAccounts } from "./ChiefGoogleAccounts";
 import { ChiefSites } from "./ChiefSites";
+import { PARTNERS } from "../../shared/registry/partners";
 
 /**
  * Employee Lounge + Digital Office (P15; GAP-01, GAP-10, GAP-11).
@@ -340,7 +341,7 @@ function EmployeeDetailPanel({ id, me, onChanged }: { id: string; me: MeResponse
           <ChiefGoogleAccounts key={`google-${id}`} id={id} name={d.employee.name} />
         </>
       )}
-      {isMp && chiefSessionFor(id) && (chiefSessionFor(id)?.principal.firmUserId === me.id || me.id === "fu_sequoia_taylor") && (
+      {isMp && chiefSessionFor(id) && (chiefSessionFor(id)?.principal.firmUserId === me.id || me.id === PARTNERS.find((partner) => partner.firstName === "Sequoia")?.firmUserId) && (
         <ChiefSites key={`sites-${id}`} id={id} name={d.employee.name} partner={chiefSessionFor(id)!.principal.firstName} />
       )}
 

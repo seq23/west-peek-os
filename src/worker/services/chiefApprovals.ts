@@ -14,7 +14,7 @@
  */
 import { z } from "zod";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { partnerByFirmUserId } from "../../shared/registry/partners";
+import { PARTNERS } from "../../shared/registry/partners";
 import { approvalExpiry, hashApprovalToken, mintApprovalToken, readApprovalToken } from "../../shared/work/previewLane";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
@@ -24,7 +24,8 @@ import { escapeHtml, htmlPage } from "./previewApproval";
 
 export const APPROVAL_KINDS = ["send", "post", "pay", "delete", "accept_terms", "account_settings", "site_action", "agent_limits"] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
-const OWNER = partnerByFirmUserId("fu_sequoia_taylor")!;
+/** The owner: she runs West Peek OS and holds every one-tap approval (her rulings, 28 Nov 2026). */
+const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const OS_BASE = "https://os.joinwestpeek.com";
 const KIND_WORDS: Record<ApprovalKind, string> = {
   send: "send", post: "post", pay: "pay", delete: "delete", accept_terms: "accept terms", account_settings: "change an account setting",

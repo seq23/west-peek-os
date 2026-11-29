@@ -13,9 +13,11 @@ describe("chief runner", () => {
   it("exposes governed Workspace and team tools and closes the socket when the run ends", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } };
+    let mode = "READ";
     const workspace = vi.fn(async (tool: string) => tool === "read_team"
       ? { ok: true, evidence: "fixture team" }
-      : { ok: true, accounts: ["connected@example.test"] });
+      : tool === "browser_sites" ? { ok: true, may_change: true, sites: [{ origin: "https://crm.example.com", mode, private: false }] }
+        : { ok: true, accounts: ["connected@example.test"] });
     try {
       let socketAfterRun: string | undefined;
       const result = await run(job, { jobDir, workspace }, {
@@ -32,8 +34,15 @@ describe("chief runner", () => {
           await client.connect(new StdioClientTransport({ command: process.execPath,
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
-            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["list_google_accounts", "read_workspace", "read_team",
-              "change_workspace", "schedule_work", "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request"]);
+            const tools = ["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work", "hand_to_chief", "tell_partner",
+              "open_pull_request", "change_agent_limits", "approve_pull_request", "browser_open", "browser_read"];
+            // Read-only sites get no click or type tool; a site that allows actions brings browser_act.
+            expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(tools);
+            mode = "ACT";
+            const acting = new Client({ name: "chief-test-acting", version: "1.0.0" });
+            await acting.connect(new StdioClientTransport({ command: process.execPath,
+              args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
+            try { expect((await acting.listTools()).tools.map((tool) => tool.name)).toEqual([...tools, "browser_act"]); } finally { await acting.close(); }
             const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
             expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
             expect(await client.callTool({ name: "read_team", arguments: { employee: "aie_fixture" } }))
@@ -46,7 +55,9 @@ describe("chief runner", () => {
         },
       });
       expect(result.status).toBe("ok");
-      expect(workspace).toHaveBeenCalledTimes(2);
+      // Two tool calls, plus each MCP server asking for the chief's sites once at its start.
+      expect(workspace).toHaveBeenCalledTimes(4);
+      expect(workspace).toHaveBeenCalledWith("browser_sites", {}, expect.anything());
       expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));
       expect(workspace).toHaveBeenCalledWith("read_team", { employee: "aie_fixture" }, expect.any(AbortSignal));
       expect(existsSync(socketAfterRun!)).toBe(false);
