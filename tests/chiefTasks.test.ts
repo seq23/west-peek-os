@@ -21,12 +21,15 @@ import { chiefSignoff } from "../scripts/chiefs/chief-signoff.mjs";
 import { tmpdir } from "node:os";
 import { connect as connectSocket } from "node:net";
 import { listenForChiefWorkspace } from "../scripts/chiefs/workspace-broker.mjs";
+import { ASKS, gradeAsk, mark, preflight, readRecord, tagFor, WREN_PRINCIPAL } from "../scripts/chiefs/live-asks.mjs";
 import { MAX_UPLOAD_BYTES, readWorkingFile, uploadFromWorkingFolder } from "../scripts/chiefs/upload.mjs";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote } from "../scripts/duties/partner-session.mjs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
+/** The owner's own words for ask n, shared with the live run (scripts/chiefs/live-asks.mjs). */
+const said = (n: number) => `${n} '${ASKS[n - 1]!.words}'`;
 const owner = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((partner) => partner.firstName === "Scooter")!;
 const account = "chief-fixture@example.test";
@@ -162,10 +165,12 @@ beforeEach(async () => {
 });
 afterAll(async () => { vi.unstubAllGlobals(); if (db) await disposeTestDb(db); });
 
-it("1 'clean my inbox, kill newsletters I never open': archive, label and a filter that archives, never one that forwards", async () => {
+it(`${said(1)}: archive, label and a filter that archives, never one that forwards`, async () => {
   await connect("aie_wren", owner.email);
   const run = await session("aie_wren", owner.email);
   expect((await change(run, "gmail", "POST", "messages/batchModify", { ids: ["m1", "m2"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
+  // The lease is the Mac's while the run is claimed: the filter goes in inside the same run.
+  await db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED' WHERE id = ?").bind(run).run();
   expect((await change(run, "gmail", "POST", "settings/filters",
     { criteria: { from: "news@example.test" }, action: { removeLabelIds: ["INBOX", "UNREAD"] } })).body.ok).toBe(true);
   expect((await change(run, "gmail", "POST", "messages/m3/trash")).body.ok).toBe(true);
@@ -181,7 +186,7 @@ it("1 'clean my inbox, kill newsletters I never open': archive, label and a filt
   expect(logged).toBe(3);
 });
 
-it("2 'make me a bird's-eye dashboard of West Peek': a Sheet in her Drive, never shared", async () => {
+it(`${said(2)}: a Sheet in her Drive, never shared`, async () => {
   await connect("aie_wren", owner.email);
   const run = await session("aie_wren", owner.email);
   expect((await change(run, "sheets", "POST", "new", { properties: { title: "West Peek at a glance" } })).body.ok).toBe(true);
@@ -192,7 +197,7 @@ it("2 'make me a bird's-eye dashboard of West Peek': a Sheet in her Drive, never
   expect((await change(run, "drive", "PATCH", "files/fixture-created", { writersCanShare: true })).body.code).toBe("WORKSPACE_CHANGE_NOT_ALLOWED");
 });
 
-it("3 'every Monday send me X': her own weekly session that files a turn and asks for the email", async () => {
+it(`${said(3)}: her own weekly session that files a turn and asks for the email`, async () => {
   const run = await session("aie_wren", owner.email);
   const added = await tool(run, "schedule_work", { op: "add", words: "Send me the fixture pipeline summary.", every: "week", at: "08:00", weekday: 1 });
   expect(added.body).toMatchObject({ ok: true, added: true });
@@ -219,7 +224,7 @@ it("3 'every Monday send me X': her own weekly session that files a turn and ask
   expect(readPartnerSessionReport(JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "x", status: "DONE", why: "y" }], reply: "r", email_partner: true })).report?.email_partner).toBe(true);
 });
 
-it("4 'remember I hate Y' and 5 'research Z': memory rides on the result and web search is on with no open fetch", () => {
+it(`${said(4)} and ${said(5)}: memory rides on the result and web search is on with no open fetch`, () => {
   const args = chiefClaudeArgs({ model: "opus", cwd: "w", job: { employee: { name: "Wren" } }, socket: "/s" });
   const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
   expect(args[args.indexOf("--tools") + 1]).toBe("Read,Write,Edit,WebSearch");
@@ -228,7 +233,7 @@ it("4 'remember I hate Y' and 5 'research Z': memory rides on the result and web
   expect(readPartnerSessionReport(JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "remember", status: "DONE", why: "kept" }], remember: ["Hates fixture Y"] })).report?.remember).toEqual(["Hates fixture Y"]);
 });
 
-it("6 'fix this bug and open a PR': the lease says yes, the Mac dispatcher drafts on the chief's own branch, never with a secret", async () => {
+it(`${said(6)}: the lease says yes, the Mac dispatcher drafts on the chief's own branch, never with a secret`, async () => {
   const run = await session("aie_wren", owner.email);
   expect((await tool(run, "github", {})).body).toEqual({ ok: true, chief: "wren" });
   const prepare = vi.fn(async () => ({ ok: true, receipt: "https://github.com/seq23/west-peek-os/pull/1" }));
@@ -279,7 +284,7 @@ it("6b a real 30 KB patch goes through the Mac's tool socket to the dispatcher",
   }
 });
 
-it("7 'move my 3pm': the event moves and no guest is emailed", async () => {
+it(`${said(7)}: the event moves and no guest is emailed`, async () => {
   await connect("aie_wren", owner.email);
   const run = await session("aie_wren", owner.email);
   const moved = await change(run, "calendar", "PATCH", "calendars/primary/events/ev1",
@@ -371,7 +376,7 @@ it("a change Google fails is said as failed and logged as failed, never as done"
   expect(logged.results.map((r) => r.ok)).toEqual([0, 0]);
 });
 
-it("8 'cover westpeek.ventures till Friday' and 9 'stop everything': no change goes through while she has stopped the OS", async () => {
+it(`${said(8)} and ${said(9)}: no change goes through while she has stopped the OS`, async () => {
   await connect("aie_wren", owner.email);
   const run = await session("aie_wren", owner.email);
   await db.db.prepare("UPDATE owner_operating_control SET stopped = 1 WHERE id = 1").run();
@@ -381,7 +386,7 @@ it("8 'cover westpeek.ventures till Friday' and 9 'stop everything': no change g
   expect(google).toHaveLength(0);
 });
 
-it("10 'hand this to Walker': information only — Walker's session carries no yes and cannot change Scooter's accounts", async () => {
+it(`${said(10)}: information only — Walker's session carries no yes and cannot change Scooter's accounts`, async () => {
   await connect("aie_walker", scooter.email);
   const run = await session("aie_wren", owner.email);
   const handed = await tool(run, "hand_to_chief", { to: "aie_walker", words: "The fixture venue moved to Friday." });
@@ -951,4 +956,38 @@ it("the Mac reads only a file inside the chief's working folder, and a failed Wo
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+// THE LIVE RUN'S GRADE ON THE REAL SCHEMA (item 9): the ask goes in through her page, the change through the chief's
+// tool door, and scripts/chiefs/live-asks.mjs reads the record with its own SQL. Nothing is PASS on words alone.
+it("live asks: ask 1 sent on her page grades PASS only when its changes went through, and nothing runs before Google is connected", async () => {
+  expect(WREN_PRINCIPAL).toBe(owner.firmUserId);
+  const read = async (sql: string) => (await db.db.prepare(sql).all()).results as Record<string, unknown>[];
+  const flag = { WP_OS_CHIEF_WORKSPACE_ENABLED: "true" };
+  await expect(preflight(flag, read)).rejects.toMatchObject({ code: "GOOGLE_NOT_CONNECTED" });
+  await expect(preflight({}, read)).rejects.toMatchObject({ code: "CHIEF_WORKSPACE_OFF" });
+  await connect("aie_wren", owner.email);
+  await preflight(flag, read);
+  const tag = tagFor(new Date(Date.now() - 60_000));
+  const sent = await request("/api/workforce/employees/aie_wren/messages", owner.email, { message: `${mark(tag, 1)} ${ASKS[0]!.live}` });
+  const { id } = await sent.json() as { id: string };
+  const run = await claim("aie_wren", id);
+  const grade = async () => gradeAsk(ASKS[0]!, await readRecord(tag, read), tag);
+  expect((await grade()).verdict).toBe("NOT RUN");
+  expect((await change(run, "gmail", "POST", "messages/batchModify", { ids: ["m1"], removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
+  const report = { phase: "SESSION", status: "ok", reply: "Archived the TEST newsletter and added a filter.", asks: [{ words: "clean", status: "DONE", why: "archived" }] };
+  await db.db.batch([
+    db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED', updated_at = ? WHERE id = ?").bind(new Date(Date.now() + 60_000).toISOString(), run),
+    db.db.prepare("UPDATE partner_session SET report_json = ? WHERE work_card_id = ?").bind(JSON.stringify(report), id),
+  ]);
+  // Archived but no filter: the words say done, the record does not.
+  expect(await grade()).toMatchObject({ verdict: "FAIL", why: "no filter was added" });
+  // The lease is the Mac's while the run is claimed: the filter goes in inside the same run.
+  await db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED' WHERE id = ?").bind(run).run();
+  expect((await change(run, "gmail", "POST", "settings/filters",
+    { criteria: { from: "news@example.test" }, action: { removeLabelIds: ["INBOX", "UNREAD"] } })).body.ok).toBe(true);
+  await db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE id = ?").bind(run).run();
+  expect(await grade()).toMatchObject({ verdict: "PASS" });
+  await db.db.prepare("UPDATE partner_session SET report_json = ? WHERE work_card_id = ?").bind(JSON.stringify({ ...report, reply: " " }), id).run();
+  expect(await grade()).toMatchObject({ verdict: "FAIL", why: "an empty answer" });
 });

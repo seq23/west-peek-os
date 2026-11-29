@@ -322,6 +322,11 @@ jobs:
         timeout-minutes: 4
         run: node scripts/chiefs/browser-check.mjs
 
+      # THE TEN LIVE ASKS ARE GRADED ON THE RECORD (28 Nov 2026): nothing found, an empty answer, a refused change, a
+      # change outside the turn, the workspace flag off, Google not connected or D1 down is never a PASS.
+      - name: The live asks never pass on nothing
+        run: node scripts/chiefs/live-asks.mjs --self-test
+
       # "decks arriving is not broken. we just dont get decks every day." No check may ask for her
       # attention because nothing happened; a board that fires on normal gets skimmed, and the check
       # beside it that morning was genuinely failing.
