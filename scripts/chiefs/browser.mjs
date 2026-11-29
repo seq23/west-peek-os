@@ -336,21 +336,21 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       } catch {
         return refused("BROWSER_COULD_NOT_CHECK");
       }
-      // THE SECOND JUDGE (review fail, 28 Nov 2026). On an Act site an action the acting model calls "ordinary" is
-      // judged again by a separate model call that never saw the page text: only the element's role, labels, form
-      // and link targets, and the URL. Anything it names but ordinary, or no answer at all, waits for the tap.
+      // THE SECOND JUDGE (review fail, 28 Nov 2026; every action since its same-day follow-up). Every action that
+      // could go ahead, now or after a tap, is judged again by a separate model call that never saw the page text:
+      // only the element's role, labels, form and link targets, and the URL. Its "pay" wins over whatever the acting
+      // model named (a page that talked it into "send" is still refused as pay, and no tap can approve it). Anything
+      // else but ordinary, or no answer at all, on an action named ordinary waits for the tap.
       let kind = effect === "ordinary" ? "site_action" : effect;
-      if (verdict.ok) {
-        let second = null;
-        try { second = deps.judge ? await deps.judge(judgeFacts({ site, url: page.url(), action, target, value, element })) : null; } catch { second = null; }
-        if (second === "pay") {
-          await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
-          return refused("NEVER_MONEY", { detail: "Agents never pay. The owner was told what you wanted to pay for." });
-        }
-        if (second !== "ordinary") {
-          verdict = { ok: false, code: "NEEDS_YOUR_TAP", approval: true };
-          kind = EFFECTS.includes(second) ? second : "site_action";
-        }
+      let second = null;
+      try { second = deps.judge ? await deps.judge(judgeFacts({ site, url: page.url(), action, target, value, element })) : null; } catch { second = null; }
+      if (second === "pay") {
+        await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
+        return refused("NEVER_MONEY", { detail: "Agents never pay. The owner was told what you wanted to pay for." });
+      }
+      if (verdict.ok && second !== "ordinary") {
+        verdict = { ok: false, code: "NEEDS_YOUR_TAP", approval: true };
+        kind = EFFECTS.includes(second) ? second : "site_action";
       }
       if (verdict.approval) {
         let used;

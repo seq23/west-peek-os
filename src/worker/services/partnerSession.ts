@@ -28,7 +28,8 @@ import { redactInputs } from "../ai/scrub";
 import modelOrder from "../../shared/ai/modelOrder.json";
 import { privateMaterialSentence } from "../../shared/intake/privateMaterial";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
-import { partnerByEmail } from "../../shared/registry/partners";
+import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
+import { notifyQuietly } from "./notifications";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { BLOCK_PROVIDERS, PARTNER_ANSWER_MAX, type BlockReason } from "../../shared/work/blocks";
@@ -38,6 +39,7 @@ import {
   PARTNER_SESSION_PHASE,
   localJobKind,
   readPartnerSessionReport,
+  SESSION_ASK_STATUSES,
   type SessionAsk,
   type PartnerSessionReport,
 } from "../../shared/work/localJobs";
@@ -99,12 +101,66 @@ const list = (json: string | null | undefined): string[] => {
   }
 };
 
-function savedSessionReport(row: PartnerSessionRow): Partial<PartnerSessionReport> & { fallback_draft?: string } {
+/**
+ * What the row keeps between runs: the last report, plus what the running session saved as it went (`saves_run`,
+ * `saves`) and how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words).
+ */
+type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; saves_run?: string; saves?: number; zero_runs?: number };
+
+function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
   try {
     return JSON.parse(row.report_json ?? "{}") ?? {};
   } catch {
     return {};
   }
+}
+
+/** How many asks one session may account for (the report reader's own bound). */
+export const MAX_SESSION_ASKS = 40;
+
+/** One ask's identity: his words, case, spacing and closing punctuation aside. A save is idempotent on it. Pure. */
+export function askKey(words: string): string {
+  return words.toLowerCase().replace(/\s+/g, " ").trim().replace(/[\s.!?…]+$/u, "");
+}
+
+/** `newer` replaces an ask with the same words where it stands; a new ask joins the end. Pure. */
+export function mergeAsks(base: readonly SessionAsk[], newer: readonly SessionAsk[]): SessionAsk[] {
+  const out = [...base];
+  for (const ask of newer) {
+    const at = out.findIndex((a) => askKey(a.words) === askKey(ask.words));
+    if (at === -1) out.push(ask);
+    else out[at] = ask;
+  }
+  return out;
+}
+
+/**
+ * EACH ASK IS KEPT AS IT FINISHES (28 Nov 2026, her words: "we need to make sure noelles runs dont stop"). The
+ * session's save_ask tool lands here, on the run the Mac holds now: the ask goes onto the card's own record at
+ * once, so a turn or token limit, a crashed seat or a bad result file later in the run loses nothing finished. The
+ * same words saved again replace the earlier line (never a second copy). A failed write is "not saved", never kept.
+ */
+export async function saveSessionAsk(env: Env, runId: string, input: { words: string; status: string; why?: string; options?: string[] }):
+  Promise<{ ok: true; asks: number } | { ok: false; code: string }> {
+  const words = input.words.trim().slice(0, 600);
+  const status = SESSION_ASK_STATUSES.find((s) => s === input.status);
+  const options = (input.options ?? []).map((o) => o.trim().slice(0, 300)).filter(Boolean).slice(0, 3);
+  if (!words || !status) return { ok: false, code: "NAME_THE_ASK" };
+  if (status === "QUESTION" && options.length < 2) return { ok: false, code: "QUESTION_NEEDS_TWO_OPTIONS" };
+  const row = await env.WP_OS_DB.prepare("SELECT work_card_id, report_json FROM partner_session WHERE current_run_id = ?1")
+    .bind(runId).first<{ work_card_id: string; report_json: string | null }>();
+  if (!row) return { ok: false, code: "CHIEF_LEASE_ENDED" };
+  let report: SavedSessionReport = {};
+  try { report = JSON.parse(row.report_json ?? "{}") ?? {}; } catch { report = {}; }
+  const asks = mergeAsks(report.asks ?? [], [{ words, status, why: (input.why ?? "").trim().slice(0, 900), options }]);
+  if (asks.length > MAX_SESSION_ASKS) return { ok: false, code: "TOO_MANY_ASKS" };
+  const saves = report.saves_run === runId ? Number(report.saves ?? 0) + 1 : 1;
+  // Written only over the exact record read, on the same run: a write that raced another is "not saved".
+  const wrote = await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE work_card_id = ?1 AND current_run_id = ?2 AND report_json IS ?4`)
+    .bind(row.work_card_id, runId, JSON.stringify({ ...report, asks, saves_run: runId, saves }), row.report_json).run();
+  if (!wrote.meta.changes) return { ok: false, code: "NOT_SAVED_TRY_AGAIN" };
+  return { ok: true, asks: asks.length };
 }
 
 export async function readSession(env: Env, cardId: string): Promise<PartnerSessionRow | null> {
@@ -410,14 +466,54 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
 }
 
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string): Promise<SessionOutcome> {
-  let report: { asks?: SessionAsk[]; reply?: string } = {};
-  try {
-    report = JSON.parse(row.report_json ?? "{}");
-  } catch {
-    report = {};
+  const report = savedSessionReport(row);
+  if (!report.asks?.some((ask) => ask.status === "DONE")) {
+    return stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000));
   }
-  if (!report.asks?.some((ask) => ask.status === "DONE")) return stopSession(env, card, "stopped_part_way", `Stopped: ${why}.`);
-  return finish(env, card.id, report.reply, report.asks, row.source);
+  // An ask still running when the session stops is NOT_DONE, saying why: never left as if it were still going.
+  const asks = report.asks.map((a) => a.status === "IN_PROGRESS" ? { ...a, status: "NOT_DONE" as const, why: `Stopped before this was finished: ${why}.`.slice(0, 900) } : a);
+  return finish(env, card.id, report.reply ?? whereAsksStand(why, asks), asks, row.source);
+}
+
+/** The reply when the session stopped before writing its own: where each ask stands, and why it stopped. Pure. */
+export function whereAsksStand(why: string, asks: readonly SessionAsk[]): string {
+  return [`I stopped before writing my full answer (${why.replace(/[.\s]+$/, "")}). Where each ask stands:`, ...asks.map(askLine)].join("\n");
+}
+
+/**
+ * A RUN THAT FINISHED NOTHING (28 Nov 2026): no ask done, saved or still running. It gets ONE automatic retry, never
+ * a loop: `zero_runs` on the row counts it, and only progress or his new words reset it. A second one in a row puts
+ * one plain line on Sequoia's desk naming the cause, and the card stops with whatever earlier runs finished (asks
+ * still open are NOT_DONE), never marked done.
+ */
+async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause: string, now: Date): Promise<SessionOutcome> {
+  const row = (await readSession(env, card.id))!;
+  const report = savedSessionReport(row);
+  const zeroRuns = Number(report.zero_runs ?? 0);
+  await appendEvent(env, {
+    eventType: "partner_session.zero_run", actorType: "system", actorId: "partner_session", objectType: "work_card", objectId: card.id,
+    firmScope: card.firm_scope, payload: { run_id: run.id, zero_runs: zeroRuns + 1, retry: zeroRuns < 1 && row.run_count < MAX_SESSION_RUNS, cause: cause.slice(0, 240) },
+  });
+  if (zeroRuns < 1 && row.run_count < MAX_SESSION_RUNS) {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify({ ...report, zero_runs: 1 })).run();
+    const parked = await parkSession(env, card, (await readSession(env, card.id))!, `one retry: the last run finished nothing (${cause})`.slice(0, 300));
+    const detail = parked.parked ? `Retrying once: the last run finished nothing (${cause}).` : parked.reason;
+    return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 6 * 60_000).toISOString(), detail };
+  }
+  const chief = chiefSessionFor(card.owner_id)?.employee.name ?? "The chief of staff";
+  const plainCause = cause.replace(/\s+/g, " ").replace(/[.\s]+$/, "").slice(0, 240);
+  await notifyQuietly(env, {
+    firmUserId: PREVIEW_PARTNER.firmUserId,
+    kind: "EMPLOYEE_EXCEPTION",
+    severity: "WARNING",
+    title: `${chief} stopped on "${card.title.slice(0, 80)}" with nothing finished${zeroRuns >= 1 ? ", after one retry" : ""}: ${plainCause}.`.slice(0, 300),
+    body: "Nothing on this card was marked done by these runs. The card is stopped and says where each ask stands.",
+    objectType: "work_card",
+    objectId: card.id,
+    dedupeKey: `chief_zero_run:${card.id}:${run.id}`,
+    firmScope: card.firm_scope,
+  });
+  return finishWithWhatWeHave(env, card, row, `${zeroRuns >= 1 ? "it ran twice and" : "it"} finished nothing: ${plainCause}`);
 }
 
 async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | null, routing: string[]) {
@@ -454,27 +550,46 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     WHERE work_card_id = ?1 AND current_run_id = ?2 AND applied_run_id IS NOT ?2`).bind(card.id, run.id).run();
   if (!claimed.meta.changes) return { finished: false, blocked: false, progressed: false, held: true, detail: "The session report has already been picked up or superseded." };
   const read = run.status === "REPORTED" ? readPartnerSessionReport(run.output_text) : { report: null, problem: run.error ?? `the run ended ${run.status}` };
-  if (!read.report) return { finished: false, blocked: false, progressed: false, detail: `The session did not finish: ${read.problem}` };
-  const report = read.report;
-  const earlier = savedSessionReport(row);
-  report.routing = [...(earlier.routing ?? []), ...(report.routing ?? [])].slice(-12);
-  if (report.status === "failed") {
-    if (report.model_unavailable) {
-      const routing = report.routing;
+  // Read again after the run ended: every ask the session saved as it went (saveSessionAsk) is on the row now.
+  const earlier = savedSessionReport((await readSession(env, card.id)) ?? row);
+  const savedThisRun = earlier.saves_run === run.id ? Number(earlier.saves ?? 0) : 0;
+  let report: PartnerSessionReport;
+  if (read.report?.status === "ok") {
+    report = read.report;
+    // THE RESULT FILE IS THE NEWEST WORD on each ask it names; an ask already DONE (saved this run or finished by an
+    // earlier one) that it leaves out is kept, never lost.
+    report.asks = mergeAsks((earlier.asks ?? []).filter((a) => a.status === "DONE"), report.asks);
+  } else {
+    const failed = read.report;
+    const routing = [...(earlier.routing ?? []), ...(failed?.routing ?? [])].slice(-12);
+    if (failed?.model_unavailable && !savedThisRun) {
       const fallback_draft = earlier.fallback_draft ?? await draftAfterSeatOutage(env, card, run.job_json, routing).catch(() => {
         routing.push("The text draft could not be prepared. The original request was kept.");
         return undefined;
       });
-      const saved = { ...report, routing: report.routing.slice(-12), asks: earlier.asks ?? [], fallback_draft };
+      const saved = { ...failed, routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) };
       await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, run_count = MAX(0,run_count-1)
         WHERE work_card_id = ?1 AND current_run_id = ?2`).bind(card.id, run.id, JSON.stringify(saved)).run();
       const detail = fallback_draft ? "A draft is ready for subscription-seat review. The request is still open." : "No model finished the turn. The request is still open and will retry.";
-      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + (report.waits_seconds ?? 1800) * 1000).toISOString(), detail };
+      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + (failed.waits_seconds ?? 1800) * 1000).toISOString(), detail };
     }
-    if (report.waits_seconds) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + report.waits_seconds * 1000).toISOString(), detail: "Waiting for a subscription to reset." };
-    return { finished: false, blocked: false, progressed: false, detail: report.reason ?? "The session stopped before producing a report." };
+    if (failed?.waits_seconds && !savedThisRun) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + failed.waits_seconds * 1000).toISOString(), detail: "Waiting for a subscription to reset." };
+    const cause = failed?.reason ?? read.problem ?? "the session stopped before producing a report";
+    // NOTHING SAVED AND NOTHING REPORTED: one retry, then one line on her desk (afterZeroRun). Never progressed:false,
+    // which spent a card attempt and left the next try to the sweep.
+    if (!savedThisRun) return afterZeroRun(env, card, run, cause, now);
+    // THE RUN STOPPED PART WAY (a limit, a crash, a bad result file): what it saved as it went is its report. A DONE
+    // ask stays done; an ask it saved as IN_PROGRESS is parked again below, so only the unfinished work runs again.
+    const asks = earlier.asks ?? [];
+    report = { phase: PARTNER_SESSION_PHASE, status: "ok", asks, remember: [], reply: whereAsksStand(cause, asks),
+      routing: [...routing, `The session stopped part way (${cause.slice(0, 80)}); the ${asks.length} ask(s) it saved were kept.`].slice(-12) };
   }
-  await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify(report)).run();
+  report.routing = [...(read.report?.status === "ok" ? (earlier.routing ?? []) : []), ...(report.routing ?? [])].slice(-12);
+  const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
+  // Progress resets the zero count; a run that finished nothing keeps it for afterZeroRun.
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
+    .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })).run();
+  if (zero) return afterZeroRun(env, card, run, report.asks.map((a) => a.why).filter(Boolean).join("; ").slice(0, 240) || "every ask came back not done", now);
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
   if (report.remember.length && partnerByEmail(row.requested_by)) await recordProfileNotes(env, row.requested_by, report.remember);
 
@@ -613,9 +728,9 @@ export async function redirectSession(env: Env, cardId: string, words: string, f
   // An answer to a question he has not answered yet joins the answers; anything else is a correction, above the brief, newest first.
   const answering = list(row.asked_json).length > list(row.answers_json).length;
   if (answering) {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, report_json = json_remove(report_json, '$.fallback_draft') WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said])).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, report_json = json_remove(report_json, '$.fallback_draft', '$.zero_runs') WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said])).run();
   } else {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, report_json = json_remove(report_json, '$.fallback_draft') WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)])).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, report_json = json_remove(report_json, '$.fallback_draft', '$.zero_runs') WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)])).run();
   }
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId).run();
   const fresh = (await readSession(env, cardId))!;

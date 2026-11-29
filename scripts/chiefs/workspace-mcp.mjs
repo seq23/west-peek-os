@@ -18,6 +18,16 @@ async function request(tool, args) {
   }
 }
 
+server.registerTool("save_ask", {
+  description: "Keep one ask's progress on the card the moment it changes, so a limit or a crash later in this session never loses it. First save every ask in your partner's words as IN_PROGRESS; then save each again as it ends: DONE (why says what you did), NOT_DONE (why says why), or QUESTION (why says what is unclear, options two or three readings). The same words replace the earlier line. ok false means it was not saved: carry on and account for it in the result file.",
+  inputSchema: {
+    words: z.string().min(1).max(600),
+    status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE"]),
+    why: z.string().max(900).optional(),
+    options: z.array(z.string().max(300)).max(3).optional(),
+  },
+}, (args) => request("save_ask", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
+
 server.registerTool("list_google_accounts", {
   description: "List the Google accounts your partner has connected and enabled.", inputSchema: {},
 }, () => request("list_accounts"));
