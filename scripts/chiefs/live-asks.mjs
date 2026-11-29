@@ -18,7 +18,13 @@
 // EXIT: 0 only when every ask is PASS. 1 when any is FAIL or NOT RUN. 2 on a named stop (chiefs off, Google not
 // connected, the database unreadable): an unknown is never a pass.
 import { execFile } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
+
+/** The last grade, verdicts only (no answer text), read by the PR's Outcome check. */
+export const GRADE_LOG = path.join(homedir(), "Library", "Logs", "west-peek-os", "live-asks.log");
 
 export const CHIEFS = Object.freeze({ wren: "aie_wren", walker: "aie_walker" });
 /** Wren's principal: the owner's firm user (src/shared/registry/partners.ts; held equal by tests/chiefLiveAsks.test.ts). */
@@ -223,7 +229,7 @@ export function planText(tag, options = {}) {
   return lines.join("\n");
 }
 
-export async function main(argv, env, read = readRemote, out = console.log) {
+export async function main(argv, env, read = readRemote, out = console.log, log = GRADE_LOG) {
   const withStop = argv.includes("--with-stop");
   try {
     if (argv.includes("--plan")) {
@@ -239,6 +245,8 @@ export async function main(argv, env, read = readRemote, out = console.log) {
       const { results, exitCode } = gradeAll(await readRecord(tag, read), tag, { withStop });
       for (const r of results) out(`${r.verdict.padEnd(7)} ${String(r.n).padStart(2)} '${r.words}' — ${r.why}`);
       out(`${results.filter((r) => r.verdict === "PASS").length}/10 PASS`);
+      mkdirSync(path.dirname(log), { recursive: true });
+      writeFileSync(log, [`# live asks ${tag} graded ${new Date().toISOString()}`, ...results.map((r) => `${r.verdict} ${r.n} ${r.words}`)].join("\n") + "\n");
       return exitCode;
     }
     out("usage: live-asks.mjs --plan [--with-stop] | --grade LA<tag> [--with-stop] | --self-test");
@@ -320,7 +328,10 @@ async function selfTest() {
   const lines = [];
   const reader = (answers) => async (sql) => { for (const [match, rows] of answers) if (sql.includes(match)) { if (rows instanceof Error) throw rows; return rows; } return []; };
   const on = [["ai_employee", [{ id: CHIEFS.wren, status: "ACTIVE" }, { id: CHIEFS.walker, status: "ACTIVE" }]], ["chief_google_account", [{ n: 1 }]]];
-  const run = async (env, answers, argv = ["--grade", tag]) => { lines.length = 0; return main(argv, env, reader(answers), (l) => lines.push(l)); };
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const dir = mkdtempSync(path.join((await import("node:os")).tmpdir(), "live-asks-"));
+  const log = path.join(dir, "logs", "live-asks.log");
+  const run = async (env, answers, argv = ["--grade", tag]) => { lines.length = 0; return main(argv, env, reader(answers), (l) => lines.push(l), log); };
   assert(await run({}, on) === 2 && lines.join().includes("CHIEF_WORKSPACE_OFF"), "the workspace flag off stops");
   assert(await run({ WP_OS_CHIEF_WORKSPACE_ENABLED: "1" }, on) === 2, "only \"true\" turns the workspace on");
   const flag = { WP_OS_CHIEF_WORKSPACE_ENABLED: "true" };
@@ -330,6 +341,9 @@ async function selfTest() {
   assert(await run(flag, [...on, ["partner_session", new NamedStop("D1_UNREADABLE", "down")]]) === 2, "D1 down mid-grade stops");
   assert(await run(flag, on, ["--grade", "LA1"]) === 2 && lines.join().includes("BAD_TAG"), "a bad tag stops");
   assert(await run(flag, on) === 1 && lines.at(-1) === "0/10 PASS", "a live run that found nothing exits 1 with 0/10 PASS");
+  const logged = readFileSync(log, "utf8").trim().split("\n");
+  assert(logged.length === 11 && logged.slice(1).every((l) => l.startsWith("NOT RUN ")) && !logged.join().includes("no turn"), "the log holds ten verdicts and no answer text");
+  rmSync(dir, { recursive: true, force: true });
   assert(await run(flag, on, ["--plan"]) === 0 && lines.join("\n").match(/^ {3}TEST live ask LA\d{12}-\d+:/gm)?.length === 9, "the plan prints nine TEST asks without --with-stop");
   const reads = [];
   await readRemote("DELETE FROM partner_session").catch((e) => reads.push(e.code));

@@ -15,5 +15,6 @@ export function readRecord(tag: string, read: Reader): Promise<LiveRecord>;
 export function gradeAsk(ask: LiveAsk, record: LiveRecord, tag: string, options?: { withStop?: boolean }): { n: number; words: string; verdict: "PASS" | "FAIL" | "NOT RUN"; why: string };
 export function gradeAll(record: LiveRecord, tag: string, options?: { withStop?: boolean }): { results: ReturnType<typeof gradeAsk>[]; exitCode: 0 | 1 };
 export function planText(tag: string, options?: { withStop?: boolean }): string;
-export function main(argv: string[], env: Record<string, string | undefined>, read?: Reader, out?: (line: string) => void): Promise<number>;
+export const GRADE_LOG: string;
+export function main(argv: string[], env: Record<string, string | undefined>, read?: Reader, out?: (line: string) => void, log?: string): Promise<number>;
 export function fixtureRecord(tag: string, overrides?: Partial<LiveRecord>): LiveRecord;
