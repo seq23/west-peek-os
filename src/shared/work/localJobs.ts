@@ -677,6 +677,8 @@ export interface PartnerSessionReport {
   /** A spent plan is a wait: seconds until the earlier reset. */
   waits_seconds?: number;
   model_unavailable?: boolean;
+  /** Asks the result file listed past the bound (SESSION_ASKS_MAX): not started, and the reply says so. */
+  asks_left_over?: number;
   routing?: string[];
 }
 
@@ -684,6 +686,9 @@ export interface PartnerSessionReport {
  * Read a session's report strictly. An ok report must account for at least one ask, and a QUESTION must name its
  * unclear words and carry two or three options; anything else is a problem, never a guessed success (Rule 0).
  */
+/** How many asks one session may account for: the save_ask tool and the result-file reader keep the same bound. */
+export const SESSION_ASKS_MAX = 40;
+
 export function readPartnerSessionReport(text: string | null | undefined): { report: PartnerSessionReport | null; problem: string | null } {
   if (!text || !text.trim()) return { report: null, problem: "the Mac reported nothing" };
   let parsed: unknown;
@@ -703,7 +708,9 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
   const status = r.status === "ok" || r.status === "failed" ? r.status : null;
   if (!status) return { report: null, problem: `the report has no status (got "${String(r.status ?? "")}")` };
   const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-  const asks: SessionAsk[] = (Array.isArray(r.asks) ? r.asks : []).slice(0, 40).map((raw) => {
+  const listed: unknown[] = Array.isArray(r.asks) ? r.asks : [];
+  // Past the bound an ask is counted, never silently dropped: the reply tells him how many were not started.
+  const asks: SessionAsk[] = listed.slice(0, SESSION_ASKS_MAX).map((raw) => {
     const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const st = String(a.status ?? "").toUpperCase();
     return {
@@ -713,6 +720,9 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
       options: (Array.isArray(a.options) ? a.options : []).map((o) => str(o, 300)).filter(Boolean).slice(0, 3),
     };
   });
+  // The Worker stores the report it read (subscriptionSeats reportRun), so a count already made is read back as is.
+  const leftOver = listed.length > SESSION_ASKS_MAX ? listed.length - SESSION_ASKS_MAX
+    : typeof r.asks_left_over === "number" && Number.isInteger(r.asks_left_over) && r.asks_left_over > 0 ? Math.min(r.asks_left_over, 10_000) : 0;
   const report: PartnerSessionReport = {
     phase: PARTNER_SESSION_PHASE,
     status,
@@ -724,6 +734,7 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
     ...(typeof r.waits_seconds === "number" && Number.isFinite(r.waits_seconds) && r.waits_seconds >= 60 ? { waits_seconds: Math.min(Math.round(r.waits_seconds), 7 * 24 * 60 * 60) } : {}),
     ...(status === "failed" && r.model_unavailable === true ? { model_unavailable: true } : {}),
     ...(Array.isArray(r.routing) ? { routing: r.routing.map((line) => str(line, 180)).filter(Boolean).slice(-12) } : {}),
+    ...(leftOver ? { asks_left_over: leftOver } : {}),
   };
   if (status === "failed") return report.reason ? { report, problem: null } : { report: null, problem: "a failed report must say why" };
   if (asks.length === 0) return { report: null, problem: "an ok session report must account for every ask, and it named none" };

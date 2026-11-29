@@ -40,6 +40,7 @@ import {
   localJobKind,
   readPartnerSessionReport,
   SESSION_ASK_STATUSES,
+  SESSION_ASKS_MAX,
   type SessionAsk,
   type PartnerSessionReport,
 } from "../../shared/work/localJobs";
@@ -116,7 +117,7 @@ function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
 }
 
 /** How many asks one session may account for (the report reader's own bound). */
-export const MAX_SESSION_ASKS = 40;
+export const MAX_SESSION_ASKS = SESSION_ASKS_MAX;
 
 /** One ask's identity: his words, case, spacing and closing punctuation aside. A save is idempotent on it. Pure. */
 export function askKey(words: string): string {
@@ -153,7 +154,9 @@ export async function saveSessionAsk(env: Env, runId: string, input: { words: st
   let report: SavedSessionReport = {};
   try { report = JSON.parse(row.report_json ?? "{}") ?? {}; } catch { report = {}; }
   const asks = mergeAsks(report.asks ?? [], [{ words, status, why: (input.why ?? "").trim().slice(0, 900), options }]);
-  if (asks.length > MAX_SESSION_ASKS) return { ok: false, code: "TOO_MANY_ASKS" };
+  // A NEW ask past the bound is refused by name (the session says in its reply it was not started); the same words
+  // saved again replace their line, so an ask already kept is never refused.
+  if (asks.length > MAX_SESSION_ASKS && asks.length > (report.asks ?? []).length) return { ok: false, code: "TOO_MANY_ASKS" };
   const saves = report.saves_run === runId ? Number(report.saves ?? 0) + 1 : 1;
   // Written only over the exact record read, on the same run: a write that raced another is "not saved".
   const wrote = await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -470,9 +473,26 @@ async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSes
   if (!report.asks?.some((ask) => ask.status === "DONE")) {
     return stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000));
   }
-  // An ask still running when the session stops is NOT_DONE, saying why: never left as if it were still going.
-  const asks = report.asks.map((a) => a.status === "IN_PROGRESS" ? { ...a, status: "NOT_DONE" as const, why: `Stopped before this was finished: ${why}.`.slice(0, 900) } : a);
+  const asks = stopOpenAsks(report.asks, why);
+  // The card's own record says the same as his reply: written before the card is done, so a failed write leaves it open.
+  if (asks.some((a, i) => a !== report.asks![i])) {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify({ ...report, asks })).run();
+  }
   return finish(env, card.id, report.reply ?? whereAsksStand(why, asks), asks, row.source);
+}
+
+/**
+ * An ask still running when the session stops is NOT_DONE, saying why: never left as if it were still going. A done,
+ * not-done or question ask is left exactly as it is. Pure.
+ */
+export function stopOpenAsks(asks: readonly SessionAsk[], why: string): SessionAsk[] {
+  return asks.map((a) => a.status === "IN_PROGRESS" ? { ...a, status: "NOT_DONE" as const, why: `Stopped before this was finished: ${why.replace(/[.\s]+$/, "")}.`.slice(0, 900) } : a);
+}
+
+/** The desk line's count of what earlier runs on the card finished: "2 of 5 asks", or null when none is done. Pure. */
+export function finishedSoFar(asks: readonly SessionAsk[]): string | null {
+  const done = asks.filter((a) => a.status === "DONE").length;
+  return done ? `${done} of ${asks.length} ask${asks.length === 1 ? "" : "s"}` : null;
 }
 
 /** The reply when the session stopped before writing its own: where each ask stands, and why it stopped. Pure. */
@@ -502,12 +522,20 @@ async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause:
   }
   const chief = chiefSessionFor(card.owner_id)?.employee.name ?? "The chief of staff";
   const plainCause = cause.replace(/\s+/g, " ").replace(/[.\s]+$/, "").slice(0, 240);
+  // WHAT EARLIER RUNS FINISHED IS SAID, NOT HIDDEN (review of #636, note 4): with asks already done the card finishes
+  // with them, so "nothing finished" would be false. The count comes before the cause, so the 300-character cut keeps it.
+  const kept = finishedSoFar(report.asks ?? []);
+  const retried = zeroRuns >= 1;
   await notifyQuietly(env, {
     firmUserId: PREVIEW_PARTNER.firmUserId,
     kind: "EMPLOYEE_EXCEPTION",
     severity: "WARNING",
-    title: `${chief} stopped on "${card.title.slice(0, 80)}" with nothing finished${zeroRuns >= 1 ? ", after one retry" : ""}: ${plainCause}.`.slice(0, 300),
-    body: "Nothing on this card was marked done by these runs. The card is stopped and says where each ask stands.",
+    title: (kept
+      ? `${chief} stopped on "${card.title.slice(0, 80)}"${retried ? " after one retry" : ""} (earlier runs finished ${kept}): ${plainCause}.`
+      : `${chief} stopped on "${card.title.slice(0, 80)}" with nothing finished${retried ? ", after one retry" : ""}: ${plainCause}.`).slice(0, 300),
+    body: kept
+      ? `${retried ? "The last two runs" : "The last run"} finished nothing more. The card is finished with the ${kept.split(" ")[0]} done; every other ask is marked not done, saying why.`
+      : "Nothing on this card was marked done by these runs. The card is stopped and says where each ask stands.",
     objectType: "work_card",
     objectId: card.id,
     dedupeKey: `chief_zero_run:${card.id}:${run.id}`,
@@ -554,6 +582,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   const earlier = savedSessionReport((await readSession(env, card.id)) ?? row);
   const savedThisRun = earlier.saves_run === run.id ? Number(earlier.saves ?? 0) : 0;
   let report: PartnerSessionReport;
+  let partWay: string | null = null;
   if (read.report?.status === "ok") {
     report = read.report;
     // THE RESULT FILE IS THE NEWEST WORD on each ask it names; an ask already DONE (saved this run or finished by an
@@ -581,11 +610,27 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     // THE RUN STOPPED PART WAY (a limit, a crash, a bad result file): what it saved as it went is its report. A DONE
     // ask stays done; an ask it saved as IN_PROGRESS is parked again below, so only the unfinished work runs again.
     const asks = earlier.asks ?? [];
+    partWay = cause;
     report = { phase: PARTNER_SESSION_PHASE, status: "ok", asks, remember: [], reply: whereAsksStand(cause, asks),
       routing: [...routing, `The session stopped part way (${cause.slice(0, 80)}); the ${asks.length} ask(s) it saved were kept.`].slice(-12) };
   }
   report.routing = [...(read.report?.status === "ok" ? (earlier.routing ?? []) : []), ...(report.routing ?? [])].slice(-12);
   const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
+  // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
+  // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
+  // sweep stops here and the card is not done.
+  if (row.run_count >= MAX_SESSION_RUNS && report.asks.some((a) => a.status === "IN_PROGRESS")) {
+    const why = "it ran as many times as a session may";
+    const stopped = report.asks.filter((a) => a.status === "IN_PROGRESS").map((a) => a.words);
+    report.asks = stopOpenAsks(report.asks, why);
+    report.reply = partWay !== null ? whereAsksStand(`${partWay.replace(/[.\s]+$/, "")}; ${why}`, report.asks)
+      : [report.reply?.trim(), `I stopped here (${why}), so ${stopped.length === 1 ? "this was" : "these were"} not finished:`, ...report.asks.filter((a) => stopped.includes(a.words)).map(askLine)].filter(Boolean).join("\n");
+  }
+  // MORE ASKS THAN ONE SESSION TAKES: the ones past the bound were not started, and he is told how many, never silence.
+  if (read.report?.asks_left_over) {
+    const n = read.report.asks_left_over;
+    report.reply = [report.reply?.trim(), `${n} more ask${n === 1 ? " was" : "s were"} not started: one session takes at most ${MAX_SESSION_ASKS}. Send ${n === 1 ? "it" : "them"} again and ${n === 1 ? "it runs" : "they run"} next.`].filter(Boolean).join("\n\n");
+  }
   // Progress resets the zero count; a run that finished nothing keeps it for afterZeroRun.
   await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
     .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })).run();
@@ -681,6 +726,21 @@ export function sessionAsksJson(asks: readonly SessionAsk[]): string {
 }
 
 /**
+ * THE RECORD AFTER HIS REPLY: the one-time draft and the zero count go (his new words start afresh), and every question
+ * he was actually sent is his to answer no longer (review of #636, note 3): it goes back to the session as IN_PROGRESS,
+ * so a later part-way run never shows it as "waiting on your answer" or holds the card for a reply he already gave.
+ * Every other ask, done or not, is kept exactly as it was. Pure.
+ */
+export function answeredReport(row: Pick<PartnerSessionRow, "report_json" | "asked_json">): string | null {
+  if (row.report_json == null) return null;
+  const asked = list(row.asked_json);
+  const { fallback_draft: _draft, zero_runs: _zero, ...kept } = savedSessionReport(row as PartnerSessionRow);
+  if (!kept.asks) return JSON.stringify(kept);
+  return JSON.stringify({ ...kept, asks: kept.asks.map((a) => a.status === "QUESTION" && asked.includes(a.words)
+    ? { ...a, status: "IN_PROGRESS" as const, why: "He answered; working on it with his answer." } : a) });
+}
+
+/**
  * HIS REPLY REDIRECTS THE SESSION (step 5). A correction while a run is live abandons it with his words as the reason
  * (the claimer's next ping is refused and it stops the job) and parks exactly one new run on the same card,
  * his words above the brief, and he hears "Changed course: …". A reply while no run is live (his answer to a
@@ -727,10 +787,11 @@ export async function redirectSession(env: Env, cardId: string, words: string, f
   }
   // An answer to a question he has not answered yet joins the answers; anything else is a correction, above the brief, newest first.
   const answering = list(row.asked_json).length > list(row.answers_json).length;
+  const report = answeredReport(row);
   if (answering) {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, report_json = json_remove(report_json, '$.fallback_draft', '$.zero_runs') WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said])).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET answers_json = ?2, run_count = 0, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([...list(row.answers_json), said]), report).run();
   } else {
-    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, report_json = json_remove(report_json, '$.fallback_draft', '$.zero_runs') WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)])).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2, run_count = 0, report_json = ?3 WHERE work_card_id = ?1").bind(cardId, JSON.stringify([said, ...list(row.corrections_json)]), report).run();
   }
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', lease_until = NULL WHERE id = ?1").bind(cardId).run();
   const fresh = (await readSession(env, cardId))!;
