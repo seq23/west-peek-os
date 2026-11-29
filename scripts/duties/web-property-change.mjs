@@ -93,12 +93,21 @@ const CHECK_POLL_MS = 30_000;
 // ── Pure parts (self-tested) ─────────────────────────────────────────────────────────────────
 
 /** The branch and worktree for a card. Stable across phases so BUILD resumes what PLAN made. */
-export function namesFor(cardId, repo = null) {
+/**
+ * PORTER'S OWN BRANCH (28 Nov 2026): a job started after the cutover works on `porter/wpc-…`, so Wren's approval can
+ * see whose work it is (scripts/chiefs/approve.mjs). A job started earlier keeps `work/wpc-…`, so no job in flight
+ * loses its branch, worktree or preview.
+ */
+export const PORTER_BRANCH_FROM = "2026-11-29T00:00:00.000Z";
+export const PORTER_STAMP = "Porter <porter@joinwestpeek.com>";
+
+export function namesFor(cardId, repo = null, createdAt = null) {
   const short = String(cardId).replace(/^wc_/, "").replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "card";
   // A multi-repo job has one worktree PER REPO; the branch name is the same in each repo.
   const repoSlug = repo ? `-${String(repo).replace(/[^A-Za-z0-9-]/g, "").slice(0, 40).toLowerCase()}` : "";
+  const prefix = typeof createdAt === "string" && createdAt >= PORTER_BRANCH_FROM ? "porter" : "work";
   return {
-    branch: `work/wpc-${short}`,
+    branch: `${prefix}/wpc-${short}`,
     worktree: path.join(homedir(), "GitHub", "wpos-jobs", `wt-${short}${repoSlug}`),
   };
 }
@@ -510,7 +519,7 @@ export function sitesLine(sites) {
 function reposBlock(job, paths) {
   const lines = ["", `REPOS: this ONE job spans ${job.parts.length} repos — one plan covering all of them, one PR in each, landed together or not at all.`];
   for (const p of job.parts) {
-    const n = namesFor(job.card?.id ?? "card", p.repo);
+    const n = namesFor(job.card?.id ?? "card", p.repo, job.card?.created_at);
     lines.push(`- ${p.repo} (${p.property_host}) · worktree ${n.worktree} · branch ${n.branch} · SITES: ${sitesLine(p.sites)}`);
     lines.push(`  ITS PART OF THE REQUEST: ${String(p.ask ?? "").replace(/\s+/g, " ").slice(0, 1500)}`);
   }
@@ -996,7 +1005,9 @@ function finishIfCodex(claude, { phase, resultPath, worktree, branch, jobDir, pr
   } catch {
     out = null;
   }
-  const fin = finishCodexBuild({ cwd: worktree, branch, out, run: (cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" }) });
+  // Porter's stamp on the runner's commit, on Porter's own branch: what Wren's approval checks.
+  const fin = finishCodexBuild({ cwd: worktree, branch, out, run: (cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" }),
+    stamp: branch.startsWith("porter/") ? PORTER_STAMP : null });
   const line = fin.ok ? `Codex edited; the runner committed, pushed ${branch} and opened ${fin.result.pr_url}` : `the runner did not open a PR for Codex's build: [${fin.tag}] ${fin.why}`;
   progress?.(line);
   appendFileSync(path.join(jobDir, "codex-finish.log"), `${new Date().toISOString()} ${line}\n`);
@@ -1648,7 +1659,7 @@ export async function run(job, ctx) {
   if (created && !created.ok) return { phase, status: "failed", reason: created.why };
   const checkout = await ensureCheckout(repoPath, job.github_repo ?? null, progress);
   if (!checkout.ok) return { phase, status: "failed", reason: checkout.why };
-  const names = namesFor(job.card?.id ?? "card");
+  const names = namesFor(job.card?.id ?? "card", null, job.card?.created_at);
   const staged = stagedBranchFor(job, names.branch);
   if (staged) Object.assign(names, { stagedFrom: names.branch, branch: staged });
   const jobDir = ctx.jobDir;
@@ -2541,7 +2552,7 @@ async function runSeveral(job, ctx) {
   const progress = ctx.progress ?? (() => {});
   const phase = job.phase;
   const cardId = job.card?.id ?? "card";
-  const parts = job.parts.map((p) => ({ ...p, repoPath: path.join(homedir(), "GitHub", String(p.repo ?? "")), names: namesFor(cardId, p.repo) }));
+  const parts = job.parts.map((p) => ({ ...p, repoPath: path.join(homedir(), "GitHub", String(p.repo ?? "")), names: namesFor(cardId, p.repo, job.card?.created_at) }));
   for (const p of parts) {
     if (!p.repo) return { phase, status: "failed", reason: "a part names no repo" };
     const checkout = await ensureCheckout(p.repoPath, p.github_repo ?? null, progress);
@@ -2902,6 +2913,9 @@ function selfTest() {
       renderContext({ phase: "BUILD", last_refusal: "1 passage(s) of the private document are in what this PR adds, at views.mjs:459" }, { branch: "b" }).includes("views.mjs:459") &&
       !renderContext({ phase: "BUILD" }, { branch: "b" }).includes("THE LAST ATTEMPT WAS REFUSED")],
     ["names are stable and safe", () => namesFor("wc_ABC-123_def").branch === "work/wpc-abc123de" && !namesFor("../x").worktree.includes("..")],
+    ["a job started after the cutover is on Porter's own branch; one in flight keeps its branch", () =>
+      namesFor("wc_ABC-123_def", null, "2026-11-30T10:00:00.000Z").branch === "porter/wpc-abc123de" &&
+      namesFor("wc_ABC-123_def", null, "2026-11-20T10:00:00.000Z").branch === "work/wpc-abc123de" && namesFor("wc_x", null, null).branch === "work/wpc-x"],
     ["the claude child never sees a vaulted secret or an API key, keeps the ordinary environment, and the NAMES withheld are reported", () => {
       let told = [];
       const e = claudeChildEnv({ PATH: "/bin", HOME: "/h", SSH_AUTH_SOCK: "/s", [VAULT_INJECTED_VAR]: "CLOUDFLARE_API_TOKEN,RESEND_API_KEY", CLOUDFLARE_API_TOKEN: "cf", RESEND_API_KEY: "re", ANTHROPIC_API_KEY: "sk-x", ANTHROPIC_BASE_URL: "https://x", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_OAUTH_TOKEN: "o" }, (n) => (told = n), new Set());

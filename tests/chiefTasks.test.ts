@@ -628,3 +628,46 @@ it("an approval link in a mailbox the chief reads is hidden from the chief: only
   expect(String(read.body.evidence)).toContain("[approval link hidden]");
   expect(String(read.body.evidence)).not.toContain("cap_00000000");
 });
+
+it("Wren's mandate over managed agents: rerun, reschedule, merge, start, take over and hand back — never past a pause someone else set", async () => {
+  const run = await session("aie_wren", owner.email);
+  const sw = (args: Record<string, unknown>) => tool(run, "schedule_work", args).then((r) => r.body);
+  const managedJob = async () => db.db.prepare(`SELECT j.job_key, j.target_id FROM scheduled_job j JOIN ai_employee_profile p ON p.ai_employee_id = j.target_id
+    WHERE p.manager_employee_id = 'aie_wren' AND j.target_id NOT IN ('aie_wren', 'aie_walker') AND j.target_kind = 'EMPLOYEE'
+      AND j.status = 'ACTIVE' AND j.job_key NOT LIKE '%_daily_wake' ORDER BY j.job_key LIMIT 1`).first<{ job_key: string; target_id: string }>();
+  const job = (await managedJob())!;
+  const row = (key: string) => db.db.prepare("SELECT status, schedule_kind, daily_at_utc, day_of_week, next_run_at, pause_reason FROM scheduled_job WHERE job_key = ?1").bind(key).first<Record<string, unknown>>();
+  await db.db.prepare(`UPDATE ai_employee SET status = 'ACTIVE' WHERE id = ?1`).bind(job.target_id).run();
+  // The owner's pause holds against every one of them.
+  await db.db.prepare("UPDATE scheduled_job SET status = 'PAUSED', pause_reason = 'Owner: holding this' WHERE job_key = ?1").bind(job.job_key).run();
+  for (const args of [{ op: "rerun", job_key: job.job_key, reason: "run it now" }, { op: "reschedule", job_key: job.job_key, every: "week", at: "08:00", weekday: 2, reason: "Tuesdays" },
+    { op: "merge", job_key: job.job_key, into: job.job_key, reason: "dupe" }]) expect((await sw(args)).code).toBe("PAUSED_BY_SOMEONE_ELSE");
+  expect(await row(job.job_key)).toMatchObject({ status: "PAUSED", pause_reason: "Owner: holding this" });
+  await db.db.prepare("UPDATE scheduled_job SET status = 'ACTIVE', pause_reason = NULL WHERE job_key = ?1").bind(job.job_key).run();
+  // A timed job is due now; an on-request one is run through the job runner.
+  await db.db.prepare("UPDATE scheduled_job SET schedule_kind = 'DAILY_AT', daily_at_utc = '07:00', daily_at_tz = 'America/Chicago', next_run_at = '2999-01-01T00:00:00.000Z' WHERE job_key = ?1").bind(job.job_key).run();
+  expect(await sw({ op: "rerun", job_key: job.job_key, reason: "its last run failed" })).toMatchObject({ ok: true });
+  expect(Date.parse(String((await row(job.job_key))!.next_run_at))).toBeLessThanOrEqual(Date.now());
+  expect(await sw({ op: "reschedule", job_key: job.job_key, every: "week", at: "08:00", weekday: 2, reason: "Tuesdays suit the partner" })).toMatchObject({ ok: true });
+  expect(await row(job.job_key)).toMatchObject({ schedule_kind: "WEEKLY", daily_at_utc: "08:00", day_of_week: 2, status: "ACTIVE" });
+  // Start what is missing, then merge it away as a duplicate: retired, never deleted.
+  const started = await sw({ op: "start", for: job.target_id, words: "Check the fixture sites every Friday.", every: "week", at: "09:00", weekday: 5 });
+  expect(started).toMatchObject({ ok: true, added: true });
+  expect(await sw({ op: "merge", job_key: started.job_key, into: job.job_key, reason: "same work as the weekly check" })).toMatchObject({ ok: true, merged_into: job.job_key });
+  expect((await row(String(started.job_key)))!.status).toBe("RETIRED");
+  expect((await sw({ op: "start", for: "aie_walker", words: "Not his to start.", every: "day", at: "09:00" })).code).toBe("NOT_A_MANAGED_AGENT");
+  const walker = await session("aie_walker", scooter.email);
+  expect((await tool(walker, "schedule_work", { op: "start", for: job.target_id, words: "Not his team.", every: "day", at: "09:00" })).body.code).toBe("TEAM_MANAGER_REQUIRED");
+  // Take over a managed agent's card and hand it back.
+  const card = `wc_takeover_${Date.now()}`;
+  await db.db.prepare(`INSERT INTO work_card (id, title, state, owner_type, owner_id, firm_scope, created_by) VALUES (?1, 'Fixture stuck job', 'IN_PROGRESS', 'AI', ?2, 'west-peek', 'fu_fixture')`).bind(card, job.target_id).run();
+  const taken = await sw({ op: "take_over", card_id: card, reason: "stuck for two days" });
+  expect(taken).toMatchObject({ ok: true, card_id: card });
+  expect(await db.db.prepare("SELECT held_by FROM work_card WHERE id = ?1").bind(card).first<string>("held_by")).toBe("aie_wren");
+  expect((await sw({ op: "take_over", card_id: card, reason: "again" })).code).toBe("NOTHING_TO_TAKE_OVER");
+  expect(await sw({ op: "hand_back", card_id: card, note: "Re-ran the fetch; it works now." })).toMatchObject({ ok: true, handed_back: true });
+  expect(await db.db.prepare("SELECT held_by FROM work_card WHERE id = ?1").bind(card).first()).toEqual({ held_by: null });
+  const events = (await db.db.prepare(`SELECT event_type FROM event_record WHERE event_type IN ('scheduled_job.chief_rerun', 'scheduled_job.chief_rescheduled',
+    'scheduled_job.chief_started', 'scheduled_job.chief_merged', 'work_card.taken_over_by_chief', 'work_card.handed_back_by_chief')`).all<{ event_type: string }>()).results;
+  expect(new Set(events.map((e) => e.event_type)).size).toBe(6);
+});

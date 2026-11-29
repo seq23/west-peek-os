@@ -186,7 +186,7 @@ export interface LocalJobPayload {
   max_seconds: number;
   prompt_file: string;
   script: string;
-  card: { id: string; title: string; requested_by: string | null };
+  card: { id: string; title: string; requested_by: string | null; created_at?: string | null };
   target_repo: string;
   property_host: string | null;
   /** 0253: owner/name on GitHub, so the Mac can clone a checkout it does not have. */

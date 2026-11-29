@@ -11,6 +11,7 @@ export declare function finishCodexBuild(args: {
   out: Record<string, unknown> | null;
   run: (cmd: string, args: string[], opts: { cwd: string }) => SpawnLike;
   base?: string;
+  stamp?: string | null;
 }): { ok: true; result: Record<string, unknown> & { status: "ok"; pr_url: string; pr_number: number; proof: string } } | { ok: false; tag: string; why: string };
 export declare function helpMentions(helpText: string | undefined, flag: string): boolean;
 export interface RunResult {

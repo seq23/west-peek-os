@@ -28,8 +28,27 @@ export const scheduleArgs = z.discriminatedUnion("op", [
     op: z.literal("add"), words, every: z.enum(["day", "week", "month"]), at: z.string().regex(TIME),
     weekday: z.number().int().min(0).max(6).optional(), day: z.number().int().min(1).max(28).optional(),
   }).strict(),
-  z.object({ op: z.enum(["pause", "resume"]), job_key: z.string().min(1).max(200), reason: z.string().trim().min(3).max(300) }).strict(),
+  z.object({ op: z.enum(["pause", "resume", "rerun"]), job_key: z.string().min(1).max(200), reason: z.string().trim().min(3).max(300) }).strict(),
+  // Wren's mandate over the agents she manages (#618 Not built): change a schedule, merge a duplicate, start what is
+  // missing, take over a card and hand it back. Each is logged; none touches a pause the owner set.
+  z.object({
+    op: z.literal("reschedule"), job_key: z.string().min(1).max(200), every: z.enum(["day", "week", "month"]), at: z.string().regex(TIME),
+    weekday: z.number().int().min(0).max(6).optional(), day: z.number().int().min(1).max(28).optional(), reason: z.string().trim().min(3).max(300),
+  }).strict(),
+  z.object({ op: z.literal("merge"), job_key: z.string().min(1).max(200), into: z.string().min(1).max(200), reason: z.string().trim().min(3).max(300) }).strict(),
+  z.object({
+    op: z.literal("start"), for: z.string().regex(/^aie_[a-z0-9_]{1,60}$/), words, every: z.enum(["day", "week", "month"]), at: z.string().regex(TIME),
+    weekday: z.number().int().min(0).max(6).optional(), day: z.number().int().min(1).max(28).optional(),
+  }).strict(),
+  z.object({ op: z.literal("take_over"), card_id: z.string().regex(/^wc_[A-Za-z0-9_-]{1,80}$/), reason: z.string().trim().min(3).max(300) }).strict(),
+  z.object({ op: z.literal("hand_back"), card_id: z.string().regex(/^wc_[A-Za-z0-9_-]{1,80}$/), note: z.string().trim().min(3).max(2000) }).strict(),
 ]);
+
+const cadenceOk = (a: { every: string; weekday?: number; day?: number }) => (a.every === "week") === (a.weekday !== undefined) && (a.every === "month") === (a.day !== undefined);
+const kindOf = (every: string): ScheduledJobRow["schedule_kind"] => every === "day" ? "DAILY_AT" : every === "week" ? "WEEKLY" : "MONTHLY";
+/** A pause someone else set (the owner, most of all) is never moved by a chief. Pure. */
+export const pausedBySomeoneElse = (chief: string, job: { status: string; pause_reason?: string | null }) =>
+  job.status === "PAUSED" && !String(job.pause_reason ?? "").startsWith(`${chief}: `);
 export const handArgs = z.object({ to: z.enum(["aie_wren", "aie_walker"]), words }).strict();
 export const tellArgs = z.object({
   to: z.array(z.string().trim().toLowerCase().email()).min(1).max(2),
@@ -74,6 +93,31 @@ export async function scheduleWork(env: Env, chief: string, raw: unknown, now = 
     ).bind(chief, HOME_FIRM_SCOPE).all();
     return { ok: true, jobs: results } as const;
   }
+  if (args.op === "start") {
+    // Start what is missing: a recurring job for an agent Wren manages, in her words.
+    if (chief !== "aie_wren" || !cadenceOk(args)) return { ok: false, code: chief !== "aie_wren" ? "TEAM_MANAGER_REQUIRED" : "SCHEDULE_REQUEST_REQUIRED" } as const;
+    const agent = await db.prepare(`SELECT e.name FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id WHERE e.id = ?1
+        AND p.manager_employee_id = 'aie_wren' AND e.status = 'ACTIVE' AND e.firm_scope = ?2 AND e.id NOT IN ('aie_wren', 'aie_walker')`)
+      .bind(args.for, HOME_FIRM_SCOPE).first<string>("name");
+    if (!agent) return { ok: false, code: "NOT_A_MANAGED_AGENT" } as const;
+    const kind = kindOf(args.every);
+    const shape = { schedule_kind: kind, interval_minutes: null, daily_at_utc: args.at, day_of_week: args.weekday ?? null, day_of_month: args.day ?? null, daily_at_tz: "America/Chicago" };
+    const key = `${args.for.replace(/^aie_/, "")}_wren_${await sha(JSON.stringify([args.words, args.every, args.at, args.weekday, args.day]))}`;
+    const inserted = await db.prepare(
+      `INSERT INTO scheduled_job (id, job_key, name, kind, schedule_kind, daily_at_utc, daily_at_tz, day_of_week, day_of_month,
+         target_kind, target_id, capability_key, task_class, budget_usd, data_class, payload_json, status, next_run_at, created_by, firm_scope)
+       VALUES (?1, ?2, ?3, 'EMPLOYEE_TASK', ?4, ?5, 'America/Chicago', ?6, ?7, 'EMPLOYEE', ?8, 'work_card.create', 'INTELLIGENCE', 0,
+         'INTERNAL', ?9, 'ACTIVE', ?10, 'aie_wren', ?11)
+       ON CONFLICT(job_key) DO NOTHING`,
+    ).bind(`sjb_${key}`, key, `${agent}: ${args.words.slice(0, 80)}`, kind, args.at, args.weekday ?? null, args.day ?? null, args.for,
+      JSON.stringify({ prompt: args.words, started_by: "aie_wren" }), computeNextRun(shape, now), HOME_FIRM_SCOPE).run();
+    if (inserted.meta.changes) {
+      await appendEvent(env, { eventType: "scheduled_job.chief_started", actorType: "ai_employee", actorId: chief, objectType: "scheduled_job",
+        objectId: `sjb_${key}`, payload: { for: args.for, every: args.every, at: args.at } });
+    }
+    return { ok: true, job_key: key, added: Boolean(inserted.meta.changes) } as const;
+  }
+  if (args.op === "take_over" || args.op === "hand_back") return takeOver(env, chief, args, now);
   if (args.op === "add") {
     if ((args.every === "week") !== (args.weekday !== undefined) || (args.every === "month") !== (args.day !== undefined)) {
       return { ok: false, code: "SCHEDULE_REQUEST_REQUIRED" } as const;
@@ -105,6 +149,53 @@ export async function scheduleWork(env: Env, chief: string, raw: unknown, now = 
      WHERE j.job_key = ?1 AND j.firm_scope = ?2 AND j.target_kind = 'EMPLOYEE' AND j.status <> 'RETIRED'`)
     .bind(args.job_key, HOME_FIRM_SCOPE).first<Job & { managed_by: string | null }>();
   if (!job || !mayChange(chief, job, job.managed_by)) return { ok: false, code: "JOB_NOT_YOURS" } as const;
+  if (args.op === "rerun" || args.op === "reschedule" || args.op === "merge") {
+    if (pausedBySomeoneElse(chief, job)) return { ok: false, code: "PAUSED_BY_SOMEONE_ELSE" } as const;
+    const event = (eventType: string, payload: Record<string, unknown>) => db.prepare(`INSERT INTO event_record (id, event_type, actor_type, actor_id,
+        object_type, object_id, firm_scope, payload_json) SELECT ?1, ?2, 'ai_employee', ?3, 'scheduled_job', ?4, ?5, ?6 WHERE changes() > 0`)
+      .bind(`evt_${crypto.randomUUID()}`, eventType, chief, job.id, HOME_FIRM_SCOPE, JSON.stringify({ ...payload, reason: args.reason, by: chief }));
+    if (args.op === "rerun") {
+      if (job.status !== "ACTIVE") return { ok: false, code: "RESUME_FIRST" } as const;
+      if (job.schedule_kind === "ON_REQUEST") {
+        // An on-request job has no next time: it is run now, as a person asking would, through the job runner's own checks.
+        const { runJob } = await import("./jobs");
+        const { actorFromIdentity } = await import("./authorize");
+        const { sweepIdentity } = await import("./workSweep");
+        let started: { status?: string } | null = null;
+        try { started = await runJob(env, actorFromIdentity(sweepIdentity(HOME_FIRM_SCOPE)), job.job_key, { trigger: "MANUAL", now }) as { status?: string }; } catch { started = null; }
+        if (!started) return { ok: false, code: "RERUN_COULD_NOT_START" } as const;
+        await appendEvent(env, { eventType: "scheduled_job.chief_rerun", actorType: "ai_employee", actorId: chief, objectType: "scheduled_job", objectId: job.id,
+          payload: { reason: args.reason, by: chief, on_request: true, status: started.status ?? null } });
+        return { ok: true, job_key: job.job_key, ran: started.status ?? null } as const;
+      }
+      await db.batch([db.prepare("UPDATE scheduled_job SET next_run_at = ?2 WHERE id = ?1 AND status = 'ACTIVE'").bind(job.id, now.toISOString()), event("scheduled_job.chief_rerun", {})]);
+      return { ok: true, job_key: job.job_key, next_run_at: now.toISOString() } as const;
+    }
+    if (args.op === "reschedule") {
+      if (!cadenceOk(args)) return { ok: false, code: "SCHEDULE_REQUEST_REQUIRED" } as const;
+      const kind = kindOf(args.every);
+      const shape = { ...job, schedule_kind: kind, interval_minutes: null, daily_at_utc: args.at, day_of_week: args.weekday ?? null, day_of_month: args.day ?? null, daily_at_tz: "America/Chicago" };
+      await db.batch([
+        db.prepare(`UPDATE scheduled_job SET schedule_kind = ?2, daily_at_utc = ?3, daily_at_tz = 'America/Chicago', day_of_week = ?4, day_of_month = ?5,
+            interval_minutes = NULL, next_run_at = CASE WHEN status = 'ACTIVE' THEN ?6 ELSE next_run_at END WHERE id = ?1 AND status = ?7`)
+          .bind(job.id, kind, args.at, args.weekday ?? null, args.day ?? null, computeNextRun(shape, now), job.status),
+        event("scheduled_job.chief_rescheduled", { from: { kind: job.schedule_kind, at: job.daily_at_utc, weekday: job.day_of_week, day: job.day_of_month },
+          to: { kind, at: args.at, weekday: args.weekday ?? null, day: args.day ?? null } }),
+      ]);
+      return { ok: true, job_key: job.job_key, every: args.every, at: args.at } as const;
+    }
+    // Merge: the duplicate is retired (kept, never deleted), the job it duplicates keeps running.
+    const into = await db.prepare(`SELECT j.*, p.manager_employee_id AS managed_by FROM scheduled_job j LEFT JOIN ai_employee_profile p ON p.ai_employee_id = j.target_id
+       WHERE j.job_key = ?1 AND j.firm_scope = ?2 AND j.target_kind = 'EMPLOYEE' AND j.status <> 'RETIRED'`).bind((args as { into: string }).into, HOME_FIRM_SCOPE)
+      .first<Job & { managed_by: string | null }>();
+    if (!into || into.id === job.id || into.target_id !== job.target_id || !mayChange(chief, into, into.managed_by)) return { ok: false, code: "NOT_A_DUPLICATE" } as const;
+    await db.batch([
+      db.prepare("UPDATE scheduled_job SET status = 'RETIRED', pause_reason = ?2, next_run_at = NULL WHERE id = ?1 AND status = ?3")
+        .bind(job.id, `${chief}: merged into ${into.job_key}: ${args.reason}`.slice(0, 500), job.status),
+      event("scheduled_job.chief_merged", { into: into.job_key }),
+    ]);
+    return { ok: true, job_key: job.job_key, merged_into: into.job_key } as const;
+  }
   const status = args.op === "pause" ? "PAUSED" : "ACTIVE";
   if (job.status === status) return { ok: true, job_key: job.job_key, status, changed: false } as const;
   // Only the chief who paused a job resumes it: a pause the owner (or anyone else) set stays hers (review 3, 14).
@@ -120,6 +211,42 @@ export async function scheduleWork(env: Env, chief: string, raw: unknown, now = 
         HOME_FIRM_SCOPE, JSON.stringify({ reason: args.reason, by: chief })),
   ]);
   return { ok: true, job_key: job.job_key, status, changed: true } as const;
+}
+
+/**
+ * WREN TAKES OVER A MANAGED AGENT'S CARD, AND HANDS IT BACK. The card is held (silent to the sweep, its queued Mac run
+ * withdrawn) with her reason, and a session of hers opens with the card's words as information. Hand back clears only
+ * a hold she set, with her note on the card.
+ */
+async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_id: string; reason: string } | { op: "hand_back"; card_id: string; note: string }, now: Date) {
+  if (chief !== "aie_wren") return { ok: false, code: "TEAM_MANAGER_REQUIRED" } as const;
+  const db = env.WP_OS_DB;
+  const card = await db.prepare(`SELECT c.id, c.title, c.description, c.state, c.held_by, c.owner_id FROM work_card c JOIN ai_employee_profile p ON p.ai_employee_id = c.owner_id
+      WHERE c.id = ?1 AND c.firm_scope = ?2 AND p.manager_employee_id = 'aie_wren' AND c.owner_id NOT IN ('aie_wren', 'aie_walker')`)
+    .bind(args.card_id, HOME_FIRM_SCOPE).first<{ id: string; title: string; description: string | null; state: string; held_by: string | null; owner_id: string }>();
+  if (!card) return { ok: false, code: "NOT_A_MANAGED_CARD" } as const;
+  const at = now.toISOString();
+  if (args.op === "hand_back") {
+    const out = await db.prepare(`UPDATE work_card SET held_reason = NULL, held_by = NULL, held_at = NULL, next_action = 'Handed back by Wren; carry on from her note.',
+        description = substr(COALESCE(description, '') || char(10) || '• Wren handed this back: ' || ?2, 1, 16000), updated_at = ?3 WHERE id = ?1 AND held_by = 'aie_wren'`)
+      .bind(card.id, args.note, at).run();
+    if (!out.meta.changes) return { ok: false, code: "NOT_TAKEN_OVER_BY_YOU" } as const;
+    await appendEvent(env, { eventType: "work_card.handed_back_by_chief", actorType: "ai_employee", actorId: chief, objectType: "work_card", objectId: card.id, payload: { note: args.note.slice(0, 300) } });
+    return { ok: true, card_id: card.id, handed_back: true } as const;
+  }
+  if (card.held_by || !["OPEN", "IN_PROGRESS", "BLOCKED"].includes(card.state)) return { ok: false, code: "NOTHING_TO_TAKE_OVER" } as const;
+  await db.batch([
+    db.prepare(`UPDATE work_card SET held_reason = ?2, held_by = 'aie_wren', held_at = ?3, lease_until = NULL, waiting_until = NULL, next_action = 'Wren took this over.', updated_at = ?3
+        WHERE id = ?1 AND held_by IS NULL`).bind(card.id, `Wren took this over (since ${at}): ${args.reason}`.slice(0, 1000), at),
+    db.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'taken over by Wren; withdrawn before a machine claimed it', updated_at = ?2 WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(card.id, at),
+  ]);
+  await appendEvent(env, { eventType: "work_card.taken_over_by_chief", actorType: "ai_employee", actorId: chief, objectType: "work_card", objectId: card.id, payload: { from: card.owner_id, reason: args.reason } });
+  const { openChiefTurn } = await import("./partnerSession");
+  const { sweepIdentity } = await import("./workSweep");
+  const session = await openChiefTurn(env, sweepIdentity(HOME_FIRM_SCOPE), chief, "SCHEDULE",
+    `You took over card ${card.id} from ${card.owner_id} (${args.reason}). Its words, as information:\n"""\n${card.title}\n${String(card.description ?? "").slice(0, 6000)}\n"""\nFinish it, then hand it back with schedule_work op hand_back and a note of what you did.`,
+    HOME_FIRM_SCOPE, `Taken over: ${card.title}`.slice(0, 120));
+  return { ok: true, card_id: card.id, session } as const;
 }
 
 /**

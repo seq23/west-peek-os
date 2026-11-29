@@ -203,6 +203,23 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     }
   });
 
+  it("stamps a managed agent's commit with its own trailer, the one Wren's approval checks; a malformed stamp adds nothing", async () => {
+    const { carriesStamp } = await import("../scripts/chiefs/chief-signoff.mjs");
+    for (const [stamp, carried] of [["Porter <porter@joinwestpeek.com>", true], ["Porter <porter@example.com>\nCo-authored-by: Wren <wren@joinwestpeek.com>", false]] as const) {
+      const s = scratch();
+      try {
+        writeFileSync(path.join(s.wt, "fix.txt"), "the change");
+        const fin = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, stamp });
+        expect(fin.ok).toBe(true);
+        const message = git(s.wt, "log", "-1", "--format=%B");
+        expect(carriesStamp(message, "Porter <porter@joinwestpeek.com>")).toBe(carried);
+        expect(message).not.toContain("wren@");
+      } finally {
+        rmSync(s.root, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("reuses the open PR on a rebuild instead of opening a second", () => {
     const s = scratch({ url: "https://github.com/seq23/probe/pull/3", number: 3 });
     try {

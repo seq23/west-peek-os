@@ -50,9 +50,9 @@ server.registerTool("change_workspace", {
 }, (args) => request("write_workspace", args));
 
 server.registerTool("schedule_work", {
-  description: "Your own recurring work. op list shows your jobs (and, for Wren, the jobs of the agents you manage). op add with words, every (day, week or month), at (HH:MM Central), weekday (0 Sunday … 6 Saturday) for week, day (1-28) for month: each run is a session like this one, and setting email_partner true in its result emails your partner. op pause or resume with job_key and reason: your own jobs, and for Wren the jobs of the agents you manage. Daily wakes are the owner's to switch.",
+  description: "Your own recurring work. op list shows your jobs (and, for Wren, the jobs of the agents you manage). op add with words, every (day, week or month), at (HH:MM Central), weekday (0 Sunday … 6 Saturday) for week, day (1-28) for month: each run is a session like this one, and setting email_partner true in its result emails your partner. op pause or resume with job_key and reason: your own jobs, and for Wren the jobs of the agents you manage. Wren also: op rerun (job_key, reason) runs a job now; op reschedule (job_key, every, at, weekday/day, reason) changes its schedule; op merge (job_key, into, reason) retires a duplicate of another job for the same agent; op start (for, words, every, at, weekday/day) starts a missing job for an agent you manage; op take_over (card_id, reason) holds a managed agent's card and opens your own session on it; op hand_back (card_id, note) gives it back. A job someone else paused (the owner most of all) is never rerun, rescheduled, merged or resumed by you. Daily wakes are the owner's to switch.",
   inputSchema: {
-    op: z.enum(["list", "add", "pause", "resume"]),
+    op: z.enum(["list", "add", "pause", "resume", "rerun", "reschedule", "merge", "start", "take_over", "hand_back"]),
     words: z.string().max(2000).optional(),
     every: z.enum(["day", "week", "month"]).optional(),
     at: z.string().max(5).optional(),
@@ -60,6 +60,10 @@ server.registerTool("schedule_work", {
     day: z.number().int().optional(),
     job_key: z.string().max(200).optional(),
     reason: z.string().max(300).optional(),
+    into: z.string().max(200).optional(),
+    for: z.string().max(64).optional(),
+    card_id: z.string().max(90).optional(),
+    note: z.string().max(2000).optional(),
   },
 }, (args) => request("schedule_work", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
 

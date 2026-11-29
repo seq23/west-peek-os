@@ -121,7 +121,7 @@ const PROTECTED_BRANCHES = new Set(["main", "master", "HEAD", ""]);
  *   { ok: true, result }    the result with status "ok" and pr_url / pr_number filled in
  *   { ok: false, tag, why } a NAMED reason nothing was opened (no result, a real failure, no change, a git error)
  */
-export function finishCodexBuild({ cwd, branch, out, run, base = "main" }) {
+export function finishCodexBuild({ cwd, branch, out, run, base = "main", stamp = null }) {
   const o = out && typeof out === "object" ? { ...out } : null;
   if (!o) return { ok: false, tag: "NO_RESULT_FILE", why: "Codex wrote no build result, so there is nothing the runner may commit for it." };
   if (o.status === "needs_runs") return { ok: false, tag: "NOT_FINISHED", why: "Codex asked the script for runs; the build is not finished, so nothing is committed yet." };
@@ -140,7 +140,9 @@ export function finishCodexBuild({ cwd, branch, out, run, base = "main" }) {
       const r = g(...args);
       if (r.status !== 0) return { ok: false, tag: "COMMIT_FAILED", why: `git ${args[0]} failed: ${String(r.stderr ?? "").trim().slice(0, 300)}` };
     }
-    const c = g("commit", "-q", "-m", `${title}\n\nEdited by Codex (her ChatGPT seat); committed by the West Peek OS runner outside Codex's sandbox.`);
+    // A managed agent's commit carries its own stamp, so Wren's approval knows whose work it is.
+    const trailer = typeof stamp === "string" && /^[A-Z][a-z]+ <[a-z]+@joinwestpeek\.com>$/.test(stamp) ? `\n\nCo-authored-by: ${stamp}` : "";
+    const c = g("commit", "-q", "-m", `${title}\n\nEdited by Codex (her ChatGPT seat); committed by the West Peek OS runner outside Codex's sandbox.${trailer}`);
     if (c.status !== 0) return { ok: false, tag: "COMMIT_FAILED", why: `git commit failed: ${String(c.stderr || c.stdout || "").trim().slice(0, 300)}` };
   }
   const ahead = Number(String(g("rev-list", "--count", `origin/${base}..HEAD`).stdout ?? "0").trim() || 0);
