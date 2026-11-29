@@ -82,6 +82,17 @@ server.registerTool("worker_result", {
   inputSchema: { id: z.string().min(1).max(20) },
 }, (args) => request("worker_result", args));
 
+server.registerTool("upload_file", {
+  description: "Put a PDF or an image (PNG, JPEG, GIF, WebP) from your working folder into a Drive folder of a connected account: file (its path in your working folder), folder (the Drive folder id), mime_type (what the file is) and an optional name. Up to 5 MB. It is always a new file: nothing already in Drive is replaced. The folder must be the account's own and shared with no one outside the firm. A file whose bytes are not the type you name is refused. ok false means it was not uploaded: say so.",
+  inputSchema: {
+    account: z.string().email().max(254),
+    file: z.string().min(1).max(300),
+    folder: z.string().min(1).max(200),
+    mime_type: z.enum(["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"]),
+    name: z.string().min(1).max(200).optional(),
+  },
+}, (args) => request("upload_file", args));
+
 server.registerTool("tell_partner", {
   description: "Email the firm's partners (Sequoia and Scooter) from your seat: to (their addresses), what (the subject's topic), summary (one or two sentences), points (up to six lines) and optional details. Nobody outside the firm can be reached here; a draft for anyone else goes in your report for your partner to send.",
   inputSchema: {

@@ -5,7 +5,8 @@ import { redactInputs } from "../ai/scrub";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { boundedText, confinedToFirm, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
+import { UPLOAD_REQUEST_BYTES, driveUploadRequest } from "../effects/chiefDriveUpload";
+import { boundedText, confinedToFirm, uploadToDrive, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
 import { PARTNER_EMAILS, PARTNERS } from "../../shared/registry/partners";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
@@ -60,7 +61,13 @@ const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.o
 const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites"), args: z.object({}).strict().optional() }).strict();
 const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
 const workerSchema = leaseSchema.extend({ tool: z.literal("hand_to_worker"), args: z.object({ task: z.string().trim().min(3).max(8000) }).strict() }).strict();
-const requestSchema = z.union([workspaceSchema, workerSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+// The file's bytes ride in as base64; the type and size are decided on those bytes (effects/chiefDriveUpload.ts).
+const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: z.object({
+  account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
+  parent: z.string().min(1).max(200), name: z.string().min(1).max(200), mime_type: z.string().min(1).max(100),
+  content_base64: z.string().min(1).max(UPLOAD_REQUEST_BYTES),
+}).strict() }).strict();
+const requestSchema = z.union([workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -210,9 +217,14 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
   if (ctx.identity?.email !== SUBSCRIPTION_CLAIMER_EMAIL) return refused("CLAIMER_REQUIRED", 403);
   if (ctx.request.headers.get("content-type")?.split(";")[0] !== "application/json") return refused("TOOL_REQUEST_REQUIRED", 415);
   // One Docs or Sheets change fits, and a draft's title and patch come here to be checked for committed LP names.
-  const text = await boundedText(ctx.request.body, 262_144);
+  // Only a file upload may be larger (a 5 MB file as base64); every other tool keeps the 256 KB bound.
+  const text = await boundedText(ctx.request.body, UPLOAD_REQUEST_BYTES);
+  if (text === null) return refused("FILE_TOO_LARGE", 413);
   let value: unknown;
   try { value = JSON.parse(text || "null"); } catch { return refused("TOOL_REQUEST_REQUIRED", 400); }
+  if ((value as { tool?: unknown } | null)?.tool !== "upload_file" && new TextEncoder().encode(text).byteLength > 262_144) {
+    return refused("TOOL_REQUEST_REQUIRED", 413);
+  }
   const parsed = requestSchema.safeParse(value);
   if (!parsed.success) return refused("TOOL_REQUEST_REQUIRED", 400);
   const input = parsed.data;
@@ -339,6 +351,35 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       }
       const result = input.tool === "schedule_work" ? await scheduleWork(ctx.env, chief, input.args) : await handToChief(ctx.env, chief, input.args);
       return reply(result, result.ok ? 200 : 400);
+    }
+    if (input.tool === "upload_file") {
+      const { account: address, ...file } = input.args;
+      const upload = driveUploadRequest(file);
+      if ("refusal" in upload) return refused(upload.refusal, upload.refusal === "FILE_TOO_LARGE" ? 413 : 400);
+      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+      const digest = await sha256(file.content_base64);
+      const bound = await bindYes(ctx.env, chief, input, { tool: "upload_file", address, parent: upload.parent, name: upload.name, sha256: digest });
+      if (bound.refusal) return refused(bound.refusal, 403);
+      const account = await chiefAccountGate(ctx.env, chief, address, "drive");
+      if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
+      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+      if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
+      if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, "drive"))?.ref !== account.ref) {
+        return refused("CHIEF_ACCESS_ENDED", 409);
+      }
+      const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
+      const firm = [...PARTNER_EMAILS, ...accounts.map((a) => a.address)].map((a) => a.toLowerCase());
+      const logged = { parent: upload.parent, mime_type: upload.mimeType, bytes: upload.bytes.byteLength, sha256: digest };
+      if (!(await confinedToFirm([upload.parent], tokens.access, firm))) {
+        await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+          objectId: account.ref, payload: { service: "drive", method: "UPLOAD", ...logged, code: "OUTSIDE_THE_FIRM" } });
+        return refused("OUTSIDE_THE_FIRM", 403);
+      }
+      const made = await uploadToDrive(upload, tokens.access);
+      await appendEvent(ctx.env, { eventType: "chief.workspace_changed", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+        objectId: account.ref, payload: { service: "drive", method: "UPLOAD", ...logged, ok: !!made, file_id: made?.id ?? null } });
+      if (!made) return refused("GOOGLE_COULD_NOT_UPLOAD", 502);
+      return reply({ ok: true, source: "drive", file: made });
     }
     if (input.tool === "write_workspace") {
       const { service, account: address, ...change } = input.args;

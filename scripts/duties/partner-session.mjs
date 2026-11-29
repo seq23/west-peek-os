@@ -20,6 +20,7 @@ import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
+import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
@@ -215,7 +216,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
   "hand_to_chief", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
-  "hand_to_worker", "worker_result"]);
+  "hand_to_worker", "worker_result", "upload_file"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -240,6 +241,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "browser_act") return browse().act(args ?? {});
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return work().result(args);
+    // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
+    if (tool === "upload_file") return uploadFromWorkingFolder(workerDeps.root, args, (file) => workspace("upload_file", file, signal));
     if (tool === "approve") {
       // The Worker names the agent's stamp (branch prefix and commit trailer) only for an agent Wren manages.
       const allowed = await workspace("approve", { agent: args?.agent }, signal);

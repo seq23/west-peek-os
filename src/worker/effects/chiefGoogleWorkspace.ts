@@ -2,6 +2,7 @@
 import type { Env } from "../env";
 import { exchangeCode, refreshTokens } from "./googleClient";
 import { bytesOfBase64, readMail } from "./mail";
+import { DRIVE_ID, type Upload } from "./chiefDriveUpload";
 
 const googleFetch: typeof fetch = (url, init = {}) =>
   fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) });
@@ -351,4 +352,29 @@ export function writeChiefWorkspace({ url, method, body }: NonNullable<ReturnTyp
     throw new Error("The Workspace resource is outside the Google API boundary.");
   }
   return googleFetch(url, { method, body, headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json" } });
+}
+
+/**
+ * One Drive multipart create (metadata + bytes in one request). Returns the new file, or null when Drive is down,
+ * refuses, or answers without the new file's id and the size that was sent.
+ */
+/** Item 6: a file into her Drive, as decided by driveUploadRequest (chiefDriveUpload.ts). */
+export async function uploadToDrive(upload: Upload, access: string): Promise<{ id: string; name: string; size: number } | null> {
+  const url = new URL("https://www.googleapis.com/upload/drive/v3/files");
+  url.searchParams.set("uploadType", "multipart");
+  url.searchParams.set("fields", "id,name,mimeType,size");
+  const boundary = `wpos-${crypto.randomUUID()}`;
+  const metadata = JSON.stringify({ name: upload.name, mimeType: upload.mimeType, parents: [upload.parent] });
+  const body = new Blob([
+    `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
+    `--${boundary}\r\ncontent-type: ${upload.mimeType}\r\n\r\n`, upload.bytes, `\r\n--${boundary}--\r\n`,
+  ]);
+  const response = await googleFetch(url, { method: "POST", body,
+    headers: { authorization: `Bearer ${access}`, "content-type": `multipart/related; boundary=${boundary}`, accept: "application/json" } }).catch(() => null);
+  if (!response) return null;
+  const text = response.ok ? await boundedText(response.body, 65_536).catch(() => null) : (await response.body?.cancel().catch(() => undefined), null);
+  let file: { id?: unknown; name?: unknown; mimeType?: unknown; size?: unknown } | null = null;
+  try { file = text ? JSON.parse(text) : null; } catch { file = null; }
+  if (!file || typeof file.id !== "string" || !DRIVE_ID.test(file.id) || Number(file.size) !== upload.bytes.byteLength) return null;
+  return { id: file.id, name: typeof file.name === "string" ? file.name : upload.name, size: upload.bytes.byteLength };
 }
