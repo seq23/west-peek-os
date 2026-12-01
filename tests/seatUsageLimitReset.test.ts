@@ -54,4 +54,19 @@ describe("the reset time a notice states", () => {
   it("allows a weekly wait: the longest cooldown is seven days, which the server also accepts", () => {
     expect(MAX_COOLDOWN_SECONDS).toBe(7 * 24 * 60 * 60);
   });
+
+  it("finds Codex's limit at the END of a long stderr that echoes the prompt first (1 Dec 2026, wc_e1d13d5c)", () => {
+    const now = Date.parse("2026-12-01T17:17:00Z");
+    const echo = `OpenAI Codex v0.171.0\n${"Build the page. Loading, empty and error states in plain words.\n".repeat(1500)}`;
+    const notice = "ERROR: You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 4th, 2026 6:59 AM.";
+    const r = detectUsageLimit({ stdout: "", stderr: `${echo}${notice}\n${notice}` }, now);
+    expect(r.limited).toBe(true);
+    expect(r.snippet).toMatch(/^ERROR: You.ve hit your usage limit/);
+    expect(r.retryAfterSeconds).toBeGreaterThan(2 * 24 * 3600);
+  });
+
+  it("a long stderr with no limit notice at either end is still no limit", () => {
+    const r = detectUsageLimit({ stdout: "", stderr: `${"usage notes for the build\n".repeat(2000)}done.` });
+    expect(r.limited).toBe(false);
+  });
 });

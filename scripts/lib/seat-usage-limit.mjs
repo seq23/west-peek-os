@@ -53,14 +53,24 @@ export function detectUsageLimit(output, nowMs = Date.now()) {
   const stderr = (output?.stderr ?? "").replace(/\r/g, "").trim();
   if (stdout.length > SHORT_OUTPUT_CHARS) return { limited: false, snippet: "", retryAfterSeconds: null };
 
-  const text = `${stdout}\n${stderr.slice(0, 4000)}`.trim();
+  /*
+   * A CLI'S LAST WORDS ARE READ TOO (1 Dec 2026, wc_e1d13d5c). `codex exec` echoes the whole prompt (~95 KB) to stderr
+   * and writes "ERROR: You've hit your usage limit … try again at Dec 4th, 2026 6:59 AM" at the END; only the first
+   * 4,000 characters were read, so a spent Codex was taken for a finished turn ("Codex did this turn"). Its head and
+   * its tail are read; the snippet is the line that says it, not the prompt's first words.
+   */
+  const errText = stderr.length > 6000 ? `${stderr.slice(0, 4000)}\n${stderr.slice(-2000)}` : stderr;
+  const text = `${stdout}\n${errText}`.trim();
   if (!text) return { limited: false, snippet: "", retryAfterSeconds: null };
   if (!LIMIT_PATTERNS.some((p) => p.test(text))) return { limited: false, snippet: "", retryAfterSeconds: null };
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => LIMIT_PATTERNS.some((p) => p.test(l)));
+  const said = at >= 0 ? lines.slice(at, at + 2).join(" ") : text;
 
   return {
     limited: true,
-    snippet: text.replace(/\s+/g, " ").slice(0, 240),
-    retryAfterSeconds: retryAfterFrom(text, nowMs),
+    snippet: said.replace(/\s+/g, " ").trim().slice(0, 240),
+    retryAfterSeconds: retryAfterFrom(said, nowMs) ?? retryAfterFrom(text, nowMs),
   };
 }
 
