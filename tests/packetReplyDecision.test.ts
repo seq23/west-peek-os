@@ -34,7 +34,13 @@ const genuineFrom = (address: string): string =>
 const PASSES = genuineFrom(SEQUOIA);
 const FAILS = `${TRUSTED_AUTHSERV_ID}; spf=fail; dkim=fail; dmarc=fail`;
 
-async function packet(month = "2026-11", id = `rpk_${crypto.randomUUID()}`): Promise<string> {
+/*
+ * A LIVE PACKET IS THIS MONTH'S (1 Dec 2026): the suite hard-coded "2026-11", and at midnight UTC on 1 Dec every
+ * token it minted had expired with its month, so every "decides it" test refused. Only the expiry tests name fixed months.
+ */
+const LIVE_MONTH = new Date().toISOString().slice(0, 7);
+
+async function packet(month = LIVE_MONTH, id = `rpk_${crypto.randomUUID()}`): Promise<string> {
   await env.WP_OS_DB.prepare(
     `INSERT INTO evt_room_packet (id, title, theme, status, proposed_for_month, format, target_min, target_max, firm_scope, origin, kind, created_by)
      VALUES (?1, ?2, 'Community', 'PROPOSED', ?3, 'WORKSHOP', 20, 60, 'west-peek', 'PARKER', 'WORKSHOP', 'aie_parker')`,
@@ -61,8 +67,8 @@ afterAll(async () => {
 describe("the token itself", () => {
   it("is minted per packet, once, and re-reading gives the SAME live code", async () => {
     const id = await packet();
-    const first = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
-    const again = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const first = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const again = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     // A re-sent email must carry the code the first one carried, or the older mail is dead.
     expect(again.token).toBe(first.token);
     expect(first.keepTag).toBe(`#wpkeep-${first.token}`);
@@ -72,8 +78,8 @@ describe("the token itself", () => {
   });
 
   it("two packets never share a code", async () => {
-    const a = await tokenForPacket(env, { id: await packet(), proposed_for_month: "2026-11", firm_scope: "west-peek" });
-    const b = await tokenForPacket(env, { id: await packet(), proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const a = await tokenForPacket(env, { id: await packet(), proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const b = await tokenForPacket(env, { id: await packet(), proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     expect(a.token).not.toBe(b.token);
   });
 
@@ -182,7 +188,7 @@ describe("reading a reply, and refusing to guess", () => {
 describe("applying a reply — two independent facts are required, and neither is enough", () => {
   it("a token AND an authenticated partner decides it, exactly where the button does", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     const out = await applyReplyDecision(env, {
       fromHeader: PARTNER_FROM,
       authenticationResults: PASSES,
@@ -207,7 +213,7 @@ describe("applying a reply — two independent facts are required, and neither i
 
   it("A LEAKED TOKEN ALONE DOES NOTHING — a real code from an unauthenticated sender", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     const out = await applyReplyDecision(env, {
       fromHeader: PARTNER_FROM, authenticationResults: FAILS, subject: "Re: your November Workshop",
       body: `${tagFor("NO", token)} cancel it`,
@@ -232,7 +238,7 @@ describe("applying a reply — two independent facts are required, and neither i
 
   it("AN AUTHENTICATED NON-PARTNER DOES NOTHING, even holding a real code", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     const out = await applyReplyDecision(env, {
       fromHeader: "Contractor <someone@elsewhere.example>",
       authenticationResults: genuineFrom("someone@elsewhere.example"),
@@ -244,7 +250,7 @@ describe("applying a reply — two independent facts are required, and neither i
 
   it("SINGLE USE: a replayed thread decides nothing the second time", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     const msg = { fromHeader: PARTNER_FROM, authenticationResults: PASSES, subject: "Re: November", body: `${tagFor("KEEP", token)} yes` };
     expect((await applyReplyDecision(env, msg)).decided).toBe(true);
     expect(await status(id)).toBe("APPROVED");
@@ -270,7 +276,7 @@ describe("applying a reply — two independent facts are required, and neither i
    */
   it("UNSURE GOES TO A HUMAN AND CHANGES NOTHING — even from an authenticated partner", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     const out = await applyReplyDecision(env, {
       fromHeader: PARTNER_FROM, authenticationResults: PASSES, subject: "Re: November",
       body: `${tagFor("KEEP", token)} hmm actually ${tagFor("NO", token)} no`,
@@ -332,7 +338,7 @@ const porterCards = async (): Promise<Array<{ title: string; description: string
 describe("a reply arriving at the mailbox the Reply-To points at", () => {
   it("decides the packet, end to end, through the real inbound handler", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     await deliver(
       { from: PARTNER_FROM, subject: "Re: Parker: your November 2026 Workshop", "authentication-results": PASSES },
       [
@@ -349,7 +355,7 @@ describe("a reply arriving at the mailbox the Reply-To points at", () => {
 
   it("A REPLY IT COULD NOT READ LANDS ON A PERSON'S DESK AND DECIDES NOTHING", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     const before = (await porterCards()).length;
     await deliver(
       { from: PARTNER_FROM, subject: "Re: your November Workshop", "authentication-results": PASSES },
@@ -367,7 +373,7 @@ describe("a reply arriving at the mailbox the Reply-To points at", () => {
 
   it("a reply from an unauthenticated sender holding a real code also reaches a person", async () => {
     const id = await packet();
-    const { token } = await tokenForPacket(env, { id, proposed_for_month: "2026-11", firm_scope: "west-peek" });
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
     await deliver(
       { from: PARTNER_FROM, subject: "Re: the November Room packet", "authentication-results": FAILS },
       `#wpno-${token} cancel it`,
