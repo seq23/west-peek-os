@@ -380,6 +380,14 @@ export interface FirstReadDecision {
   deadline?: { words: string; local: string } | null;
   /** His answer to Porter's pending "Did you mean hand this card to …?" (null when none was pending or he did not answer it). */
   handOffAnswer?: "yes" | "no" | "unsure" | null;
+  /*
+   * HE ASKS FOR SOMETHING TO CHANGE (1 Dec 2026, wc_e1d13d5c). Scooter's "Not approved yet. Changes … first" (eleven
+   * numbered changes and four questions) was read as a question, and "Two more for the list: 12. … 13. …" as approve:
+   * one word could not carry changes beside a question, and nothing said what approve meant, so LAND was queued on a
+   * preview he had refused. True when he asks for anything in the work to be added, changed, removed or redone before
+   * it goes live, whatever the kind. Additive: an older read has none and the kind alone decides, as before.
+   */
+  changes?: boolean | null;
 }
 
 function parseDecision(value: unknown): FirstReadDecision | null {
@@ -393,11 +401,23 @@ function parseDecision(value: unknown): FirstReadDecision | null {
       !(d.takeBack === undefined || d.takeBack === null || typeof d.takeBack === "boolean") ||
       !(d.cc === undefined || (Array.isArray(d.cc) && d.cc.every((c: unknown) => typeof c === "string"))) ||
       !(d.backBy === undefined || d.backBy === null || (typeof d.backBy === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.backBy))) ||
-      !(d.handOffAnswer === undefined || d.handOffAnswer === null || (typeof d.handOffAnswer === "string" && ["yes", "no", "unsure"].includes(d.handOffAnswer)))) return null;
+      !(d.handOffAnswer === undefined || d.handOffAnswer === null || (typeof d.handOffAnswer === "string" && ["yes", "no", "unsure"].includes(d.handOffAnswer))) ||
+      !(d.changes === undefined || d.changes === null || typeof d.changes === "boolean")) return null;
   // A deadline that is not a deadline is dropped, never the whole decision.
   const dl = d.deadline as { words?: unknown; local?: unknown } | null | undefined;
   const deadline = dl && typeof dl.words === "string" && dl.words.trim() && typeof dl.local === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dl.local.trim()) ? { words: dl.words.trim(), local: dl.local.trim() } : dl === undefined ? undefined : null;
   return { ...(d as unknown as FirstReadDecision), ...(deadline === undefined ? {} : { deadline }) };
+}
+
+/** The questions the first read found in his email, in his words (empty for an older read or none). Never throws. */
+export async function firstReadQuestions(env: Env, inboundMessageId: string): Promise<string[]> {
+  try {
+    const row = await env.WP_OS_DB.prepare("SELECT brief_json FROM partner_understood WHERE inbound_message_id = ?1").bind(inboundMessageId).first<{ brief_json: string | null }>();
+    const q = row?.brief_json ? (JSON.parse(row.brief_json) as { questions?: unknown }).questions : null;
+    return Array.isArray(q) ? q.filter((x): x is string => typeof x === "string" && x.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Old briefs, failed reads and malformed decisions have no decision. */
@@ -539,6 +559,7 @@ const FIRST_READ_DECISION = z.object({
   backBy: z.string().nullable().describe("YYYY-MM-DD, Central, or null"),
   deadline: z.object({ words: z.string(), local: z.string() }).nullable().describe("the deadline he sets for the work: his exact words, and that time as Central YYYY-MM-DDTHH:MM; null when none"),
   handOffAnswer: z.enum(["yes", "no", "unsure"]).nullable().describe("his answer to Porter's pending hand-off question; null when none is pending"),
+  changes: z.boolean().nullable().optional().describe("true when he asks for anything in the work to be added, changed, removed or redone before it goes live (even beside an approval or a question); false when he asks for no change"),
 });
 export const UNDERSTOOD_OUTPUT = structuredOutput(
   "first_read",
@@ -605,7 +626,7 @@ function understoodPrompt(subject: string, written: string, files: readonly stri
     ...(files.length ? [`files: for each attached file, what it is for, from his email (under 15 words).`, `Files: ${files.join(", ")}`] : ["files: empty (nothing is attached)."]),
     "next: what happens next, one plain sentence, no promises of dates, nothing about models or systems.",
     "A remark on how something is (praise, status, \"X is in good shape\") is NOT an ask. Each numbered item is one ask. Never a fragment of a sentence.",
-    "decision: always give it. Choose the actual kind (approve, change, question, stop or nothing). A site mentioned only as separate from the work is not the property. A project or dashboard is not a person. Asking to confirm a plan is not approving it. Use null when unspecified.",
+    "decision: always give it. Choose the actual kind: approve = he approves what he was shown to go ahead or go live as it is, with nothing to change first (restating what to publish is still approve); change = he asks for anything to be added, changed, removed or redone, even beside questions, a thank-you or a later approval (\"not approved yet\", \"changes first\", \"two more for the list\" are change, never approve); question = he only asks questions and asks for no change; stop = he says to stop or hold it; nothing = none of these. changes: true whenever he asks for any addition or change at all, whatever the kind. A site mentioned only as separate from the work is not the property. A project or dashboard is not a person. Asking to confirm a plan is not approving it. Use null when unspecified.",
     `In decision: handOffTo is the person he hands this work to, only when he actually hands it over now (never when he doubts it, negates it, makes it conditional, quotes someone or asks). takeBack is true only when he takes the work back himself now. cc lists the people he asks to copy on the finished email (empty when none). backBy is the last day (YYYY-MM-DD) of the window he says he will come back to this by ("this weekend" is that Sunday), counting from today, ${today}; null when he names none. deadline is a deadline he sets for the work ("by Monday noon", "today", "asap"): his exact words, and that time as Central YYYY-MM-DDTHH:MM (a day with no hour is 17:00 that day; "asap" is two hours after he wrote; he wrote at ${central(wrote)} Central); null when he sets none. handOffAnswer is his answer to the hand-off question Porter asked him, when one is shown below: yes only when he plainly confirms it, no when he declines it, unsure otherwise; null when no question is shown.`,
     "none: true only if he asks for nothing (a thank-you, an FYI); decision is still given.",
     ...(known.trim()

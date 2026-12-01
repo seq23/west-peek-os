@@ -478,7 +478,11 @@ export function rebuildBlock(job) {
   return [
     "",
     "REBUILD AFTER THE PREVIEW — THIS RUN'S WHOLE JOB IS THE CHANGE BELOW.",
-    `The partner looked at the preview${job.rebuild.since ? ` sent ${job.rebuild.since}` : ""} and wrote this. A remark, a worry or a question about how the site behaves IS a design change to make (e.g. "I don't know if people know they can scroll on the flyers" = make the scrolling discoverable: a cue, arrows, a peek). It is not a note to acknowledge and not a reason to re-verify the last build. The PR and branch already exist: make the change on top of them, commit, push, prove it. The script compares the branch head before and after your turn — a run that ends with no new commit FAILS.`,
+    `The partner looked at the preview${job.rebuild.since ? ` sent ${job.rebuild.since}` : ""} and wrote this. A remark, a worry or a question about how the site behaves IS a design change to make (e.g. "I don't know if people know they can scroll on the flyers" = make the scrolling discoverable: a cue, arrows, a peek). It is not a note to acknowledge and not a reason to re-verify the last build. The PR and branch already exist: make the change on top of them, commit, push, prove it. ${
+      Array.isArray(job.rebuild_repos) && job.rebuild_repos.length > 1
+        ? `This job spans ${job.rebuild_repos.length} repos (${job.rebuild_repos.join(", ")}) and this turn is ${job.target_repo}'s: make here every one of his changes that belongs in this repo; if none does, commit nothing and say which repo each belongs to. The script compares every repo's branch head before and after — a rebuild where no repo gets a new commit FAILS.`
+        : "The script compares the branch head before and after your turn — a run that ends with no new commit FAILS."
+    }`,
     "```",
     words,
     "```",
@@ -488,6 +492,24 @@ export function rebuildBlock(job) {
 /** True when a CHANGES rebuild ended with the branch head where it started: nothing was built for the partner's words. Pure. */
 export function inertRebuild(job, headBefore, headAfter) {
   return job?.phase === "BUILD" && job?.rebuild?.intent === "CHANGES" && typeof headBefore === "string" && headBefore.length > 0 && headBefore === headAfter;
+}
+
+/*
+ * A REBUILD OVER SEVERAL REPOS BUILDS (1 Dec 2026, wc_e1d13d5c). Scooter's thirteen changes after the preview of a
+ * job over join-west-peek-main and west-peek-network-os were queued as a CHANGES rebuild; both PRs were already
+ * GREEN, the several-repo BUILD only re-observed a GREEN repo, and the run reported ok in 20 seconds with
+ * "(re-observed; built in an earlier run)": nothing built, the old preview about to be offered as his changes. The
+ * one-repo path always builds a rebuild and fails one that made no commit (`inertRebuild`); these two make the
+ * several-repo path do the same.
+ */
+/** The repos of a several-repo BUILD that get a model turn: every one on a rebuild after the preview, else those not yet GREEN. Pure. */
+export function partsToBuild(job, parts) {
+  return (parts ?? []).filter((p) => Boolean(job?.rebuild) || !(p?.pr?.url && p.pr.check_state === "GREEN"));
+}
+
+/** A CHANGES rebuild over several repos where no repo's branch head moved: nothing was built for his words. Pure. */
+export function inertSeveralRebuild(job, heads) {
+  return Array.isArray(heads) && heads.length > 0 && heads.every((h) => inertRebuild(job, h?.before, h?.after));
 }
 
 /** The rule for reading a package, the same words in every prompt that reads one. */
@@ -2606,13 +2628,16 @@ async function runSeveral(job, ctx) {
     const stillMissing = [];
     const filledNow = [];
     let anyRebuilt = false;
+    // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
+    const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
+    const heads = [];
     for (const p of parts) {
       let proof = "";
-      // A repo whose PR is already recorded GREEN is re-observed, never rebuilt.
-      if (!(p.pr?.url && p.pr.check_state === "GREEN")) {
+      if (building.has(p.repo)) {
+        const headBefore = await headOf(p.names.worktree);
         const resultPath = path.join(jobDir, `result-BUILD-${p.repo}.json`);
         if (existsSync(resultPath)) rmSync(resultPath);
-        const partJob = { ...job, target_repo: p.repo, property_host: p.property_host, sites: p.sites, request: `${job.request ?? job.ask ?? ""}\n\n(${p.repo}'s part: ${p.ask})` };
+        const partJob = { ...job, target_repo: p.repo, property_host: p.property_host, sites: p.sites, request: `${job.request ?? job.ask ?? ""}\n\n(${p.repo}'s part: ${p.ask})`, rebuild_repos: parts.map((x) => x.repo) };
         const partOut = path.join(jobDir, "out");
         const runsDone = [];
         const contextFor = () => `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(partJob, { ...p.names, packageDir, jobDir, resultPath, planText: job.plan?.text ?? null, attachments: assets.attachments, thisPart: p.repo, extraLines: repoLines(p.book, p.secrets, partOut, runsDone, partJob) })}`;
@@ -2663,6 +2688,7 @@ async function runSeveral(job, ctx) {
         const configLines = await applyPagesEnv(result.pages_env, ctx.env, progress, registryAllowance(p.book, p.secrets), { branch: p.names.branch });
         proof = [String(result.proof ?? "").slice(0, 6000), reviewed.line, ...configLines, ...runLines(runsDone)].filter(Boolean).join("\n");
         anyRebuilt = true;
+        heads.push({ repo: p.repo, before: headBefore, after: await headOf(p.names.worktree) });
       }
       let pr;
       try {
@@ -2681,6 +2707,10 @@ async function runSeveral(job, ctx) {
       }
       const changedFiles = await changedFilesFor(p.names.worktree, pr.number);
       reports.push({ repo: p.repo, pr_url: pr.url, pr_number: pr.number, branch: p.names.branch, check_state: checks.state, check_url: checks.url ?? undefined, preview_url: previewUrl ?? undefined, changed_files: changedFiles, proof: proof || undefined });
+    }
+    // A REBUILD THAT MOVED NOTHING IN ANY REPO FAILS, as the one-repo path does: never the old preview offered as his changes.
+    if (inertSeveralRebuild(job, heads)) {
+      return { phase, status: "failed", reason: `the rebuild made no commit in any repo (${heads.map((h) => `${h.repo} still ${String(h.before).slice(0, 12)}`).join(", ")}) for the partner's words: "${String(job.rebuild.changes ?? "").slice(0, 200)}". A remark about the site is a change to make, not a note to acknowledge.`, parts: reports };
     }
     const red = reports.filter((r) => r.check_state !== "GREEN");
     return {

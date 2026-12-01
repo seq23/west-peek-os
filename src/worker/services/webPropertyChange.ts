@@ -4,6 +4,7 @@ import { privateMaterialConstraint, privateMaterialSentence } from "../../shared
 import { ccAck, ccAsksIn, isOnlyACc, resolveCc } from "../../shared/work/ccPartners";
 import { secondaryNoteAck } from "../../shared/work/partnerOwnership";
 import { firstReadOf, logDecision, propertyNamed, type FirstRead } from "./firstReadDecides";
+import { firstReadQuestions } from "./partnerUnderstood";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
@@ -3487,10 +3488,18 @@ function previewReadingWord(answer: string, r: ApprovalReading): string {
  */
 async function previewByFirstRead(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, answer: string, read: Extract<FirstRead, { state: "READ" }>, rules: Record<string, string>, answerQuestion: QuestionAnswerer | undefined, reply: ApprovalReading): Promise<RunOutcome | null> {
   const d = read.decision;
-  await appendFinding(env, card.id, await logDecision(env, card, { what: "the reply to the preview", read, firstRead: d.kind, keyword: null }));
+  /*
+   * CHANGES BESIDE AN APPROVAL OR A QUESTION ARE STILL CHANGES (1 Dec 2026, wc_e1d13d5c). His eleven numbered changes
+   * with four questions were read "question" (answered, nothing rebuilt), and "Two more for the list" was read
+   * "approve" (LAND queued on a preview he had refused). The read's own `changes` says he asked for something to be
+   * built: it rebuilds with his words and a new preview follows; an approval riding beside them never lands unseen
+   * work. Every question the read found is answered beside the rebuild, never instead of it.
+   */
+  const kind = d.changes === true && (d.kind === "approve" || d.kind === "question") ? "change" : d.kind;
+  await appendFinding(env, card.id, await logDecision(env, card, { what: "the reply to the preview", read, firstRead: kind === d.kind ? d.kind : `${kind} (read ${d.kind}, with changes asked)`, keyword: null }));
   const k = reply.kind;
-  if (d.kind === "stop") return holdCard(env, card, row, answer);
-  if (d.kind === "approve") {
+  if (kind === "stop") return holdCard(env, card, row, answer);
+  if (kind === "approve") {
     if (k === "FORCED" || k === "APPROVED" || rebuildIntentFor(answer, reply) === "PUBLISH") return null;
     const now = new Date().toISOString();
     await update(env, card.id, { land_approved_at: now, land_approved_by: card.block_answered_by ?? card.requested_by_email ?? null });
@@ -3499,12 +3508,14 @@ async function previewByFirstRead(env: Env, card: WebPropertyChangeCard, row: We
     if (!parked.parked) return { finished: false, blocked: false, progressed: true, detail: parked.reason };
     return { finished: false, blocked: false, progressed: true, detail: `Landing approved after the preview; LAND queued for the Mac (${phaseModel(rules, "LAND")}).` };
   }
-  if (d.kind === "change") {
+  const questions = read.messageId ? await firstReadQuestions(env, read.messageId) : [];
+  if (kind === "change") {
     if (decisionResolutionIn(answer)) return null;
+    if (questions.length) await answerMidFlowQuestion(env, card, questions.join("\n"), answerQuestion);
     return requestRebuild(env, card, row, "CHANGES", answer, rules);
   }
-  if (d.kind === "question") {
-    await answerMidFlowQuestion(env, card, answer, answerQuestion);
+  if (kind === "question") {
+    await answerMidFlowQuestion(env, card, questions.length ? questions.join("\n") : answer, answerQuestion);
     await appendFinding(env, card.id, `After the preview, ${card.requested_by_email ?? "the partner"} asked a question; answered by email. The same preview waits for a positive reply — nothing lands until then.`);
     return waitOnPreview(env, card, row, rules, "Question answered. ");
   }
