@@ -88,3 +88,7 @@ export function landLinesFirst(
     write?: (lines: any, codes: any) => { ok: boolean; line?: string; tag?: string; why?: string };
   },
 ): Promise<{ ok: boolean; line?: string; reason?: string }>;
+export function rebuildBlock(job: any): string[];
+export function inertRebuild(job: any, headBefore: string | null | undefined, headAfter: string | null | undefined): boolean;
+export function partsToBuild<T extends { pr?: { url?: string | null; check_state?: string | null } | null }>(job: any, parts: readonly T[]): T[];
+export function inertSeveralRebuild(job: any, heads: ReadonlyArray<{ before?: string | null; after?: string | null }>): boolean;

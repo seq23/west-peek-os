@@ -96,7 +96,7 @@ async function replyFrom(written: string, token: string, messageId: string | nul
  * HIS EMAIL ON THE CARD, as the door stores it, and (when given) its first read's decision. `at` is when it arrived;
  * with no decision and no Got it row the first read is still due.
  */
-async function hisEmail(cardId: string, at: string, decision?: Partial<FirstReadDecision>, messageId?: string): Promise<string> {
+async function hisEmail(cardId: string, at: string, decision?: Partial<FirstReadDecision>, messageId?: string, questions: string[] = []): Promise<string> {
   const id = `inm_${crypto.randomUUID().slice(0, 8)}`;
   await env.WP_OS_DB.prepare(
     "INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, work_card_id, firm_scope) VALUES (?1, ?2, ?3, ?4, 'os@joinwestpeek.com', 'Re: Porter', ?5, 10, ?6, ?7, 'west-peek')",
@@ -106,7 +106,7 @@ async function hisEmail(cardId: string, at: string, decision?: Partial<FirstRead
   if (decision) {
     const full: FirstReadDecision = { kind: "change", property: null, handOffTo: null, planApproved: null, holds: [], ...decision };
     await env.WP_OS_DB.prepare("INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, brief_json, reader) VALUES (?1, ?2, ?3, 'SENT', ?4, 'CLAUDE')")
-      .bind(id, cardId, SCOOTER, JSON.stringify({ decision: full, holds: [], questions: [], unclear: [], files: [] }))
+      .bind(id, cardId, SCOOTER, JSON.stringify({ decision: full, holds: [], questions, unclear: [], files: [] }))
       .run();
   }
   return id;
@@ -138,11 +138,11 @@ async function atPreview(subject: string): Promise<{ id: string; token: string }
 }
 
 /** His reply arrives and is filed on the card; returns his stored email (no first read yet unless a decision is given). */
-async function replies(p: { id: string; token: string }, words: string, decision?: Partial<FirstReadDecision>): Promise<string> {
+async function replies(p: { id: string; token: string }, words: string, decision?: Partial<FirstReadDecision>, questions: string[] = []): Promise<string> {
   const messageId = `fr_${crypto.randomUUID().slice(0, 8)}@test`;
   await replyFrom(words, p.token, messageId);
   const answeredAt = String((await card(p.id)).block_answered_at);
-  const inm = await hisEmail(p.id, answeredAt, decision, messageId);
+  const inm = await hisEmail(p.id, answeredAt, decision, messageId, questions);
   // The first read is in: what his reply says about the card itself is decided now, as partnerUnderstood.ts does.
   if (decision) await decideReplyWords(env, { inboundId: inm, messageId, receivedAt: answeredAt, decision: { kind: "change", property: null, handOffTo: null, planApproved: null, holds: [], ...decision } });
   return inm;
@@ -225,6 +225,44 @@ describe("rebuild", () => {
     await tickFor(p.id);
     expect((await readWebPropertyChange(env, p.id))!.land_approved_at).toBeTruthy();
     expect((await decisionsLogged(p.id)).at(-1)).toMatchObject({ used: "KEYWORD" });
+  });
+});
+
+/** Scooter's two replies to the preview, 1 Dec 2026 (wc_e1d13d5c), cut to their shape: numbered changes, questions, "two more". (His "Not approved yet" opener is left out: this
+ * suite's stand-in door reader holds on it by keyword, which the real reader did not; the first read is what is tested.) */
+const NOT_APPROVED_YET = "Hey Porter!\n\nChanges to the community site first, then everything goes live together. Here they are:\n\n1. Above the form, this line: \"It's free to join.\"\n2. The Join button should read \"Join the other X community members\". How many real members are in Network OS today? Use the real number.\n5. Pitch competitions: the button reads \"Apply now\".\n\nSend me the new preview when these are in.";
+const TWO_MORE = "Hey Porter!\n\nTwo more for the list:\n\n12. Podcast page order: most recent episode at the top.\n\n13. Give & Take copy, on both the page and the homepage tile, exactly this.";
+
+describe("changes beside a question or an approval (1 Dec 2026, wc_e1d13d5c)", () => {
+  it("numbered changes with a question, read 'question' with changes asked: rebuilt with his words AND the question answered; nothing lands", async () => {
+    const p = await atPreview("fr changes and question");
+    const before = sent.length;
+    await replies(p, NOT_APPROVED_YET, { kind: "question", changes: true }, ["How many real members are in Network OS today?"]);
+    await tickFor(p.id);
+    const row = (await readWebPropertyChange(env, p.id))!;
+    expect(row.refresh_intent, "his changes are rebuilt, not dropped").toBe("CHANGES");
+    expect(row.rebuilt_for).toContain("Apply now");
+    expect(row.land_approved_at, "a refused preview never lands").toBeNull();
+    expect((await liveJob(p.id))?.purpose).not.toMatch(/LAND/);
+    expect(sent.slice(before).some((m) => m.to === SCOOTER && /How many real members/.test(m.text)), "his question is answered by email").toBe(true);
+    expect((await decisionsLogged(p.id)).at(-1)).toMatchObject({ used: "FIRST_READ", first_read: "change (read question, with changes asked)" });
+  });
+
+  it("'Two more for the list', read 'approve' with changes asked: rebuilt with a new preview to come, never LAND", async () => {
+    const p = await atPreview("fr two more");
+    await replies(p, TWO_MORE, { kind: "approve", changes: true });
+    const out = await tickFor(p.id);
+    expect(out.summary).not.toMatch(/LAND queued/);
+    const row = (await readWebPropertyChange(env, p.id))!;
+    expect(row.refresh_intent).toBe("CHANGES");
+    expect(row.land_approved_at, "no landing approval from a reply that adds changes").toBeNull();
+    expect((await liveJob(p.id))?.purpose).not.toMatch(/LAND/);
+  });
+
+  it("an approval with no change asked still lands (#531 kept)", async () => {
+    const p = await atPreview("fr approve no change");
+    await replies(p, APPROVED_PUBLISH, { kind: "approve", changes: false });
+    expect((await tickFor(p.id)).summary).toMatch(/Landing approved after the preview; LAND queued/);
   });
 });
 
