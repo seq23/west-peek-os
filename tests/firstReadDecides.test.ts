@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
@@ -12,7 +12,8 @@ import { readWebPropertyChange, runWebPropertyChangeCard } from "../src/worker/s
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import type { FirstReadDecision } from "../src/worker/services/partnerUnderstood";
-import { decideReplyWords } from "../src/worker/services/firstReadDecides";
+import { decideReplyWords, sendPartsWhereTheyBelong, otherOpenJobs, otherJobsText } from "../src/worker/services/firstReadDecides";
+import { parseUnderstood } from "../src/worker/services/partnerUnderstood";
 
 /**
  * THE FIRST READ DECIDES (owner ruling, 19 Nov 2026). Claude's first read of a partner email is the authority for what
@@ -355,5 +356,99 @@ describe("re-target the property (#542)", () => {
     expect((await readWebPropertyChange(env, id))!.target_repo).toBe("topbarz-voting");
     expect(await liveJob(id)).not.toBeNull();
     expect((await decisionsLogged(id)).find((d) => d.what === "the site")).toMatchObject({ used: "KEYWORD", keyword: "voting.topbarz.xyz" });
+  });
+});
+
+/*
+ * A REPLY THAT BELONGS TO ANOTHER OF HIS JOBS (1 Dec 2026, #621). Scooter's 20:11 UTC reply on the joinwestpeek "Next
+ * phase" preview thread asked for a demo track on the Top Barz holiday preview's /track page; the door filed it on the
+ * joinwestpeek card, so Top Barz never got it and the community job would have built it. His words, verbatim.
+ */
+const DEMO_TRACK = "Hey Porter!\n\nCan you add a demo track to the song retrieval page on the holiday preview\n(/track) that I can share with Kendall?\n\n- A fixed 4-digit code and a test email that always work\n- Marked as a permanent demo so it isn't removed in the test-data cleanup\n- Send me the code and email once it's live, and confirm it works on /track\n\nThanks!";
+const DEMO_PART = "Can you add a demo track to the song retrieval page on the holiday preview\n(/track) that I can share with Kendall?";
+
+describe("a reply for another of his jobs goes to that job (#621)", () => {
+  async function replyWithRead(thread: { id: string; token: string }, words: string, decision: Partial<FirstReadDecision>): Promise<{ inm: string; moved: string | null }> {
+    const messageId = `el_${crypto.randomUUID().slice(0, 8)}@test`;
+    await replyFrom(words, thread.token, messageId);
+    const at = String((await card(thread.id)).block_answered_at ?? new Date().toISOString());
+    const full: FirstReadDecision = { kind: "change", property: null, handOffTo: null, planApproved: null, holds: [], ...decision };
+    const inm = await hisEmail(thread.id, at, full, messageId);
+    const moved = await sendPartsWhereTheyBelong(env, { inboundId: inm, messageId, receivedAt: at, decision: full });
+    await decideReplyWords(env, { inboundId: inm, messageId, receivedAt: at, decision: full });
+    return { inm, moved };
+  }
+  // This file opens many jobs; the looping guard (20 cards an hour) is about real hours, so earlier cards are aged out.
+  beforeEach(async () => {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 hours')").run();
+  });
+  const notes = async (id: string) => ((await env.WP_OS_DB.prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1 ORDER BY rowid").bind(id).all<{ body: string }>()).results ?? []).map((r) => r.body);
+
+  it("the read is shown his other open jobs, with their previews, only his", async () => {
+    const a = await atPreview("el shown thread");
+    const b = await atPreview("el shown other");
+    const jobs = await otherOpenJobs(env, a.id, SCOOTER);
+    expect(jobs.map((j) => j.id)).toContain(b.id);
+    expect(jobs.map((j) => j.id)).not.toContain(a.id);
+    expect(jobs.find((j) => j.id === b.id)?.preview).toMatch(/pages\.dev/);
+    expect(await otherOpenJobs(env, a.id, "nobody@example.com")).toEqual([]);
+    expect(otherJobsText(jobs, "el shown thread")).toContain(b.id);
+  });
+
+  it("all of it for the other job: that job is answered and rebuilds with his words; the thread's job is put back and builds nothing", async () => {
+    const community = await atPreview("el community next phase");
+    const topbarz = await atPreview("el topbarz holiday");
+    const { inm, moved } = await replyWithRead(community, DEMO_TRACK, { elsewhere: [{ card: topbarz.id, words: DEMO_PART }], aboutThisCard: false });
+    expect(moved).toBe(topbarz.id);
+    // The thread's card: back to waiting on his word on its preview, no answer from this reply, a note it is not its work.
+    const c = await card(community.id);
+    expect(c.state, "the block this reply cleared is put back").toBe("BLOCKED");
+    expect(c.block_answer).toBeNull();
+    expect((await notes(community.id)).some((n) => /^NOT THIS JOB/.test(n))).toBe(true);
+    // The email itself now belongs to the Top Barz job, so its first read decides there.
+    expect((await env.WP_OS_DB.prepare("SELECT work_card_id FROM inbound_message WHERE id = ?1").bind(inm).first<{ work_card_id: string }>())!.work_card_id).toBe(topbarz.id);
+    expect((await env.WP_OS_DB.prepare("SELECT work_card_id FROM partner_understood WHERE inbound_message_id = ?1").bind(inm).first<{ work_card_id: string }>())!.work_card_id).toBe(topbarz.id);
+    const t = await card(topbarz.id);
+    expect(t.state).toBe("OPEN");
+    expect(String(t.block_answer)).toContain("permanent demo");
+    // And it really rebuilds there with his whole email, never landing; the thread's job queues nothing.
+    await tickFor(topbarz.id);
+    const row = (await readWebPropertyChange(env, topbarz.id))!;
+    expect(row.refresh_intent).toBe("CHANGES");
+    expect(row.rebuilt_for).toContain("permanent demo");
+    expect((await liveJob(topbarz.id))?.purpose).not.toMatch(/LAND/);
+    expect((await readWebPropertyChange(env, community.id))!.rebuilt_for ?? "").not.toContain("demo track");
+  });
+
+  it("part of it for the other job: only that part goes there; the rest stays and answers the thread's job", async () => {
+    const community = await atPreview("el part community");
+    const topbarz = await atPreview("el part topbarz");
+    const words = `${TWO_MORE}\n\nAlso: ${DEMO_PART}`;
+    const { inm, moved } = await replyWithRead(community, words, { elsewhere: [{ card: topbarz.id, words: DEMO_PART }], aboutThisCard: true });
+    expect(moved).toBeNull();
+    expect((await card(community.id)).state).toBe("OPEN");
+    expect(String((await card(community.id)).block_answer)).toContain("Podcast page order");
+    expect((await notes(community.id)).some((n) => /^PART OF SCOOTER'S REPLY IS NOT THIS JOB/.test(n))).toBe(true);
+    const t = await card(topbarz.id);
+    expect(t.state).toBe("OPEN");
+    expect(String(t.block_answer)).toContain("demo track");
+    expect(String(t.block_answer), "only his words for that job go there").not.toContain("Podcast");
+    expect((await env.WP_OS_DB.prepare("SELECT work_card_id FROM inbound_message WHERE id = ?1").bind(inm).first<{ work_card_id: string }>())!.work_card_id).toBe(community.id);
+  });
+
+  it("a job that is not his, or not open, is never written to", async () => {
+    const community = await atPreview("el guard community");
+    const theirs = await atPreview("el guard theirs");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = 'sequoia@westpeek.ventures', secondary_partner_email = NULL WHERE id = ?1").bind(theirs.id).run();
+    const { moved } = await replyWithRead(community, DEMO_TRACK, { elsewhere: [{ card: theirs.id, words: DEMO_PART }, { card: "wc_does-not-exist", words: DEMO_PART }], aboutThisCard: false });
+    expect(moved).toBeNull();
+    expect((await card(theirs.id)).state).toBe("BLOCKED");
+    expect((await card(community.id)).state, "with nowhere valid to go it stays the thread card's answer").toBe("OPEN");
+  });
+
+  it("the read's parts are kept only in his own words", () => {
+    const decision = { kind: "change", property: null, handOffTo: null, planApproved: null, holds: [], takeBack: null, cc: [], backBy: null, deadline: null, handOffAnswer: null, aboutThisCard: false, elsewhere: [{ card: "wc_abc", words: DEMO_PART }, { card: "wc_def", words: "make the logo bigger" }, { card: "not-a-card", words: DEMO_PART }] };
+    const text = JSON.stringify({ none: false, asks: [DEMO_PART], holds: [], questions: [], unclear: [], files: [], next: null, decision });
+    expect(parseUnderstood(text, DEMO_TRACK).decision?.elsewhere).toEqual([{ card: "wc_abc", words: DEMO_PART }]);
   });
 });
