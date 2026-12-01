@@ -229,3 +229,145 @@ export async function decideReplyWords(
   const primary = ownershipOf(fresh).primary;
   if (approves && primary) await handOff.tellSecondaryRefused(env, { cardId: card.id, secondary: partner, primary, said: words, onThread: steer.thread_token });
 }
+
+// ── A REPLY THAT BELONGS TO ANOTHER OF HIS JOBS (1 Dec 2026, #621) ─────────────────────────────────────────────────────
+
+/** One of the partner's other open jobs, as the first read is shown it. */
+export interface OtherJob {
+  id: string;
+  title: string;
+  state: string;
+  preview: string | null;
+}
+
+const OTHER_JOBS_MAX = 8;
+
+/**
+ * HIS OTHER OPEN JOBS: the cards an employee is working for this partner (he asked, or is the second partner on it),
+ * not finished, not merged away, newest first, excluding this one. The first read is shown these only when his email is
+ * a reply on a card's thread (a `work_steer` row for the message on that card), so it can say which part is for which.
+ * Never throws.
+ */
+export async function otherOpenJobs(env: Env, cardId: string, partnerEmail: string): Promise<OtherJob[]> {
+  try {
+    const rows = await env.WP_OS_DB.prepare(
+      `SELECT id, title, state, block_needed FROM work_card
+        WHERE id != ?1 AND owner_type = 'AI' AND state IN ('OPEN', 'IN_PROGRESS', 'BLOCKED') AND merged_into_card_id IS NULL
+          AND (lower(requested_by_email) = ?2 OR lower(secondary_partner_email) = ?2)
+        ORDER BY updated_at DESC LIMIT ?3`,
+    )
+      .bind(cardId, partnerEmail.trim().toLowerCase(), OTHER_JOBS_MAX)
+      .all<{ id: string; title: string; state: string; block_needed: string | null }>();
+    return (rows.results ?? []).map((r) => ({ id: r.id, title: r.title.slice(0, 160), state: r.state, preview: /https:\/\/[^\s·]+\.pages\.dev/.exec(r.block_needed ?? "")?.[0] ?? null }));
+  } catch {
+    return [];
+  }
+}
+
+/** The lines the first read is given about his other open jobs (empty when there are none). */
+export function otherJobsText(jobs: readonly OtherJob[], thisTitle: string): string {
+  if (!jobs.length) return "";
+  return [
+    `THIS CARD: "${thisTitle.slice(0, 160)}". HIS OTHER OPEN JOBS (give elsewhere for any part of his email that is about one of these instead):`,
+    ...jobs.map((j) => `- ${j.id}: "${j.title}"${j.preview ? ` (its preview: ${j.preview})` : ""}`),
+  ].join("\n");
+}
+
+/**
+ * SEND EACH PART WHERE IT BELONGS. The door filed his reply on the thread's card; when the first read says a part of it
+ * is about another of his open jobs, that part is given to that job the way the door would have: the answer to its
+ * question when it is BLOCKED on him (`answerBlock`, so the sweep resumes it with his words), otherwise a note its loop
+ * reads, plus a steer for that card. When NOTHING in the email was about the thread's card (`aboutThisCard: false`),
+ * the email itself moves: the stored message, its first read and the steer point at the job it is for (so that job's
+ * first read decides it and the thread's card never builds it), the thread card's block is put back when this reply had
+ * answered it, and the thread card gets a note that it is not its work. Only his own open jobs are accepted (the list he
+ * was read against, re-read now); a job a developer has taken over gets a note and nothing more. Returns the job the
+ * whole email moved to, or null. Never throws past its own logging.
+ */
+export async function sendPartsWhereTheyBelong(
+  env: Env,
+  input: { inboundId: string; messageId: string | null; receivedAt: string; decision: FirstReadDecision | null },
+): Promise<string | null> {
+  const parts = input.decision?.elsewhere ?? [];
+  if (!parts.length || !input.messageId) return null;
+  const steer = await env.WP_OS_DB.prepare(
+    "SELECT id, from_card_id, said_by, body, card_kind, thread_token, firm_scope FROM work_steer WHERE message_id = ?1 AND from_card_id IS NOT NULL ORDER BY created_at LIMIT 1",
+  )
+    .bind(input.messageId)
+    .first<{ id: string; from_card_id: string; said_by: string; body: string; card_kind: string; thread_token: string | null; firm_scope: string }>();
+  if (!steer) return null;
+  const { partnerByEmail } = await import("../../shared/registry/partners");
+  const { isTakenOver } = await import("../../shared/work/takeover");
+  const partner = partnerByEmail(steer.said_by);
+  if (!partner) return null;
+  const from = await env.WP_OS_DB.prepare("SELECT id, title, state, held_reason, block_answered_at, block_answered_by FROM work_card WHERE id = ?1")
+    .bind(steer.from_card_id)
+    .first<{ id: string; title: string; state: string; held_reason: string | null; block_answered_at: string | null; block_answered_by: string | null }>();
+  if (!from || isTakenOver(from.held_reason)) return null;
+  const mine = new Map((await otherOpenJobs(env, from.id, partner.email)).map((j) => [j.id, j]));
+  const valid = parts.filter((p) => mine.has(p.card) && p.card !== from.id);
+  if (!valid.length) return null;
+  const whole = input.decision?.aboutThisCard === false;
+  const { answerBlock, restoreBlock } = await import("./blocks");
+  const note = (cardId: string, body: string) =>
+    env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+      .bind(`wcn_${crypto.randomUUID()}`, cardId, partner.firmUserId, body.slice(0, 8000), steer.firm_scope)
+      .run();
+  const trail = (cardId: string, line: string) =>
+    env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1").bind(cardId, line.slice(0, 600)).run();
+
+  // The thread card first: a block this reply answered is put back before anything else moves.
+  if (whole) {
+    const answeredByThis = Boolean(from.block_answered_at) && ["OPEN", "IN_PROGRESS"].includes(from.state) && from.block_answered_by === partner.firmUserId && Date.parse(from.block_answered_at!) >= Date.parse(input.receivedAt) - 2 * 60_000;
+    if (answeredByThis) await restoreBlock(env, from.id, "his reply was for another of his jobs, not the answer to this card's question");
+  }
+
+  for (const part of valid) {
+    const to = mine.get(part.card)!;
+    const target = await env.WP_OS_DB.prepare("SELECT state, held_reason, kind FROM work_card WHERE id = ?1").bind(to.id).first<{ state: string; held_reason: string | null; kind: string | null }>();
+    if (!target) continue;
+    const words = whole && valid.length === 1 ? steer.body : part.words;
+    if (whole && part === valid[0]) {
+      await env.WP_OS_DB.prepare("UPDATE work_steer SET from_card_id = ?2, card_kind = COALESCE(?3, card_kind) WHERE id = ?1").bind(steer.id, to.id, target.kind).run();
+      await env.WP_OS_DB.prepare("UPDATE inbound_message SET work_card_id = ?2 WHERE id = ?1").bind(input.inboundId, to.id).run();
+      await env.WP_OS_DB.prepare("UPDATE partner_understood SET work_card_id = ?2 WHERE inbound_message_id = ?1").bind(input.inboundId, to.id).run();
+    } else {
+      await env.WP_OS_DB.prepare(
+        "INSERT OR IGNORE INTO work_steer (id, card_kind, from_card_id, said_by, body, thread_token, firm_scope, message_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+      )
+        .bind(`wst_${crypto.randomUUID()}`, target.kind ?? steer.card_kind, to.id, steer.said_by, words, steer.thread_token, steer.firm_scope, input.messageId)
+        .run();
+    }
+    let how: string;
+    if (isTakenOver(target.held_reason)) {
+      await note(to.id, words);
+      how = "filed as a note (a developer has this card)";
+    } else if (target.state === "BLOCKED") {
+      const out = await answerBlock(env, to.id, partner.firmUserId, { action: "ANSWER", text: words });
+      how = out.ok ? "answered its question, so it resumes" : `filed as a note (${out.said})`;
+      if (!out.ok) await note(to.id, words);
+    } else {
+      await note(to.id, `${partner.firstName} asked, in a reply on another job's thread: ${words}`);
+      how = "filed as a note its next run reads";
+    }
+    await trail(to.id, `${partner.firstName}'s reply on the thread of "${from.title.slice(0, 80)}" was for this job: ${how}.`);
+    await appendEvent(env, {
+      eventType: "partner_reply.sent_where_it_belongs",
+      actorType: "system",
+      actorId: "first_read",
+      objectType: "work_card",
+      objectId: to.id,
+      firmScope: steer.firm_scope,
+      payload: { from_card_id: from.id, whole, inbound_message_id: input.inboundId, how, words: words.slice(0, 300) },
+    }).catch(() => undefined);
+  }
+  const names = valid.map((p) => `"${mine.get(p.card)!.title.slice(0, 80)}" (${p.card})`).join(", ");
+  await note(
+    from.id,
+    whole
+      ? `NOT THIS JOB: ${partner.firstName}'s reply on this thread was for ${names}, and it was moved there. Do not build it here, and do not report it as done or not done on this job.`
+      : `PART OF ${partner.firstName.toUpperCase()}'S REPLY IS NOT THIS JOB: ${valid.map((p) => `"${p.words.slice(0, 300)}" is for ${mine.get(p.card)!.title.slice(0, 80)} (${p.card})`).join("; ")}. It was moved there; do not build it here or report on it in this job.`,
+  );
+  await trail(from.id, whole ? `${partner.firstName}'s reply was for ${names}; moved there.` : `Part of ${partner.firstName}'s reply was for ${names}; moved there.`);
+  return whole ? valid[0]!.card : null;
+}

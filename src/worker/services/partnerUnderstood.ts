@@ -388,6 +388,17 @@ export interface FirstReadDecision {
    * it goes live, whatever the kind. Additive: an older read has none and the kind alone decides, as before.
    */
   changes?: boolean | null;
+  /*
+   * A REPLY THAT BELONGS TO ANOTHER OF HIS JOBS (1 Dec 2026, #621). He answers whichever Porter email is on top of his
+   * inbox: a demo track for the Top Barz holiday preview came in on the joinwestpeek "Next phase" thread, and plan
+   * answers for Network OS came in on the homepage thread (28 Nov). The door files a reply on the thread's card, so the
+   * work went to the wrong job. The first read is shown his other open jobs and names each part that is about one of
+   * them (`firstReadDecides.ts#sendPartsWhereTheyBelong` moves it). Additive: an older read has neither field.
+   */
+  /** Each part of his email about one of HIS OTHER OPEN JOBS shown to the reader: that job's id and his exact words. */
+  elsewhere?: Array<{ card: string; words: string }>;
+  /** False when nothing in his email is about this card (every part is for another job); true or null otherwise. */
+  aboutThisCard?: boolean | null;
 }
 
 function parseDecision(value: unknown): FirstReadDecision | null {
@@ -402,11 +413,16 @@ function parseDecision(value: unknown): FirstReadDecision | null {
       !(d.cc === undefined || (Array.isArray(d.cc) && d.cc.every((c: unknown) => typeof c === "string"))) ||
       !(d.backBy === undefined || d.backBy === null || (typeof d.backBy === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.backBy))) ||
       !(d.handOffAnswer === undefined || d.handOffAnswer === null || (typeof d.handOffAnswer === "string" && ["yes", "no", "unsure"].includes(d.handOffAnswer))) ||
-      !(d.changes === undefined || d.changes === null || typeof d.changes === "boolean")) return null;
+      !(d.changes === undefined || d.changes === null || typeof d.changes === "boolean") ||
+      !(d.aboutThisCard === undefined || d.aboutThisCard === null || typeof d.aboutThisCard === "boolean")) return null;
   // A deadline that is not a deadline is dropped, never the whole decision.
   const dl = d.deadline as { words?: unknown; local?: unknown } | null | undefined;
   const deadline = dl && typeof dl.words === "string" && dl.words.trim() && typeof dl.local === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dl.local.trim()) ? { words: dl.words.trim(), local: dl.local.trim() } : dl === undefined ? undefined : null;
-  return { ...(d as unknown as FirstReadDecision), ...(deadline === undefined ? {} : { deadline }) };
+  // A part that is not a {card, words} pair is dropped, never the whole decision.
+  const elsewhere = Array.isArray(d.elsewhere)
+    ? (d.elsewhere as Array<{ card?: unknown; words?: unknown }>).filter((e) => e && typeof e.card === "string" && /^wc_[\w-]+$/.test(e.card.trim()) && typeof e.words === "string" && e.words.trim().length >= 3).map((e) => ({ card: String(e.card).trim(), words: String(e.words).trim() }))
+    : undefined;
+  return { ...(d as unknown as FirstReadDecision), ...(deadline === undefined ? {} : { deadline }), ...(elsewhere === undefined ? {} : { elsewhere }) };
 }
 
 /** The questions the first read found in his email, in his words (empty for an older read or none). Never throws. */
@@ -560,6 +576,8 @@ const FIRST_READ_DECISION = z.object({
   deadline: z.object({ words: z.string(), local: z.string() }).nullable().describe("the deadline he sets for the work: his exact words, and that time as Central YYYY-MM-DDTHH:MM; null when none"),
   handOffAnswer: z.enum(["yes", "no", "unsure"]).nullable().describe("his answer to Porter's pending hand-off question; null when none is pending"),
   changes: z.boolean().nullable().optional().describe("true when he asks for anything in the work to be added, changed, removed or redone before it goes live (even beside an approval or a question); false when he asks for no change"),
+  elsewhere: z.array(z.object({ card: z.string(), words: z.string() })).optional().describe("each part of his email that is about one of HIS OTHER OPEN JOBS listed below rather than this card: that job's id (wc_…) and his exact words for it; empty when everything is about this card or no other jobs are listed"),
+  aboutThisCard: z.boolean().nullable().optional().describe("false when nothing in his email is about this card (all of it is for his other jobs); true when some of it is; null when no other jobs are listed"),
 });
 export const UNDERSTOOD_OUTPUT = structuredOutput(
   "first_read",
@@ -610,7 +628,9 @@ export function parseUnderstood(text: string, written: string, files: readonly s
     const name = files.find((x) => x.toLowerCase() === unquote(f.filename).toLowerCase());
     if (name && f.purpose.trim() && !purposes.some((p) => p.filename === name)) purposes.push({ filename: name, purpose: f.purpose.trim().slice(0, 200) });
   }
-  return { decision: parseDecision(read.decision), asks: asks.slice(0, MAX_ASKS), next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes };
+  const decision = parseDecision(read.decision);
+  if (decision?.elsewhere) decision.elsewhere = decision.elsewhere.map((e) => ({ ...e, words: unquote(e.words) })).filter((e) => his(e.words));
+  return { decision, asks: asks.slice(0, MAX_ASKS), next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes };
 }
 
 /** How much of the OS's OTHER context (profile, practices, the card) rides beside the brain's sections, which are never cut. */
@@ -629,6 +649,7 @@ function understoodPrompt(subject: string, written: string, files: readonly stri
     "decision: always give it. Choose the actual kind: approve = he approves what he was shown to go ahead or go live as it is, with nothing to change first (restating what to publish is still approve); change = he asks for anything to be added, changed, removed or redone, even beside questions, a thank-you or a later approval (\"not approved yet\", \"changes first\", \"two more for the list\" are change, never approve); question = he only asks questions and asks for no change; stop = he says to stop or hold it; nothing = none of these. changes: true whenever he asks for any addition or change at all, whatever the kind. A site mentioned only as separate from the work is not the property. A project or dashboard is not a person. Asking to confirm a plan is not approving it. Use null when unspecified.",
     `In decision: handOffTo is the person he hands this work to, only when he actually hands it over now (never when he doubts it, negates it, makes it conditional, quotes someone or asks). takeBack is true only when he takes the work back himself now. cc lists the people he asks to copy on the finished email (empty when none). backBy is the last day (YYYY-MM-DD) of the window he says he will come back to this by ("this weekend" is that Sunday), counting from today, ${today}; null when he names none. deadline is a deadline he sets for the work ("by Monday noon", "today", "asap"): his exact words, and that time as Central YYYY-MM-DDTHH:MM (a day with no hour is 17:00 that day; "asap" is two hours after he wrote; he wrote at ${central(wrote)} Central); null when he sets none. handOffAnswer is his answer to the hand-off question Porter asked him, when one is shown below: yes only when he plainly confirms it, no when he declines it, unsure otherwise; null when no question is shown.`,
     "none: true only if he asks for nothing (a thank-you, an FYI); decision is still given.",
+    "elsewhere and aboutThisCard: only when HIS OTHER OPEN JOBS are listed below. He often replies on whichever email is on top, so judge by what he asks for, not the subject line: a part about a different site, page or project that one of those jobs is building belongs to that job (give its id and his exact words for that part). A part that fits this card stays here. aboutThisCard is false only when no part of it is about this card.",
     ...(known.trim()
       ? [
           "",
@@ -899,7 +920,9 @@ export async function applyFirstReadDeadline(env: Env, input: { cardId: string; 
   }
 }
 
-async function answerOne(env: Env, row: Candidate, read: SeatRead | readonly Reader[], now: Date = new Date()): Promise<boolean> {
+async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readonly Reader[], now: Date = new Date()): Promise<boolean> {
+  // `row` follows his email: when all of it was for another of his jobs, the rest of this read is about that job.
+  let row = candidate;
   const partner = partnerByEmail(row.partner);
   // The claim: a second tick (or a racing one) finds the row and does nothing. A row waiting for a reader is re-taken
   // by one tick only (the conditional update).
@@ -924,6 +947,17 @@ async function answerOne(env: Env, row: Candidate, read: SeatRead | readonly Rea
   // Porter's pending hand-off question rides in the same read, so his answer to it needs no second model call.
   const asked = row.card_id ? await (await import("./handOff")).pendingHandOffQuestion(env, row.card_id) : null;
   if (asked) known.text = [known.text, `THE HAND-OFF QUESTION PORTER ASKED HIM (give handOffAnswer): "${asked}"`].filter(Boolean).join("\n\n");
+  /*
+   * HIS OTHER OPEN JOBS (1 Dec 2026, #621): a reply on a card's thread may be about another of his jobs; the read is
+   * shown them so it can say which part belongs where (`sendPartsWhereTheyBelong`, below). Only for a reply the door
+   * filed on this card: a new email opened its own card.
+   */
+  const isReply = row.card_id && row.message_id
+    ? Boolean(await env.WP_OS_DB.prepare("SELECT 1 AS x FROM work_steer WHERE message_id = ?1 AND from_card_id = ?2 LIMIT 1").bind(row.message_id, row.card_id).first().catch(() => null))
+    : false;
+  const { otherOpenJobs, otherJobsText } = await import("./firstReadDecides");
+  const others = isReply ? otherJobsText(await otherOpenJobs(env, row.card_id, partner.email), row.title) : "";
+  if (others) known.text = [known.text, others].filter(Boolean).join("\n\n");
   const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at) });
   /*
    * A READER WAS THERE AND FAILED: WAIT FOR IT (15 Nov 2026). Up to FIRST_READ_WAIT_MINUTES from his email the row stays
@@ -946,6 +980,18 @@ async function answerOne(env: Env, row: Candidate, read: SeatRead | readonly Rea
    * keywords at the reply door. With no decision (no reader answered within the ten minutes), the keywords act, logged.
    * Before the Got it, so an email that only handed the card on gets the hand-off email, not a Got it as well.
    */
+  /*
+   * A PART FOR ANOTHER OF HIS JOBS GOES THERE FIRST (1 Dec 2026, #621), so the rest of this read (hand-off, cc, the asks
+   * and the Got it) is about the card the email is really for when all of it moved.
+   */
+  const movedTo = await (await import("./firstReadDecides")).sendPartsWhereTheyBelong(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => {
+    console.error("sending a reply's parts where they belong failed", err);
+    return null;
+  });
+  if (movedTo) {
+    const to = await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(movedTo).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>();
+    if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
+  }
   await (await import("./firstReadDecides")).decideReplyWords(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => console.error("deciding a reply's words failed", err));
   if (understood.none) {
     await settle(env, row.id, "NOTHING_ASKED", understood.via, 0, understood.asks.length ? "he asked for nothing (a thank-you or an FYI)" : "no words to quote");
