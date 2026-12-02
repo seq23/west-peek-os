@@ -233,6 +233,46 @@ describe("the reader ladder, through the real router", () => {
    * names are stood in for before the request and put back in the brief. Rewritten from "never reaches Gemini" to the
    * new truth, at least as strictly: the request body is read and must carry none of them.
    */
+  /*
+   * A MODEL THE VENDOR RETIRED IS TRIED ONCE, NEVER AGAIN (partner tail, 2 Dec 2026, TLC-4Z98SV). Cloudflare retired
+   * qwen3-30b on 20 Nov; it stayed ACTIVE, and the read of the owner's "Approve all" stopped on its last rung with
+   * "5028: … was deprecated on 2026-11-20". The other two Workers AI models answer badly here so the chain reaches it.
+   */
+  it("a Workers AI model Cloudflare says is deprecated leaves the catalogue, and the next read never asks it", async () => {
+    const QWEN = "@cf/qwen/qwen3-30b-a3b-fp8";
+    await t.db.prepare("UPDATE provider_model SET status = 'ACTIVE' WHERE model = ?1").bind(QWEN).run();
+    await t.db.prepare("DELETE FROM provider_lane_health").run();
+    const seen: string[] = [];
+    const ai = {
+      run: async (model: string) => {
+        seen.push(model);
+        if (model === QWEN) throw new Error(`5028: ${QWEN} was deprecated on 2026-11-20. See the model catalog for alternatives: https://developers.cloudflare.com/workers-ai/models/`);
+        return {};
+      },
+    };
+    const reads = (): Promise<unknown> =>
+      understand(routed({ AI: ai as unknown as Env["AI"] }), { subject: "venue", written: "Hide the venue fields for a livestream.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
+    await reads();
+    expect(seen, "the chain reached the retired model").toContain(QWEN);
+    const row = await t.db.prepare("SELECT status FROM provider_model WHERE model = ?1").bind(QWEN).first<{ status: string }>();
+    expect(row?.status).toBe("DEPRECATED");
+    const ev = await t.db
+      .prepare("SELECT payload_json FROM event_record WHERE event_type = 'provider_model.retired_by_vendor' AND object_id = ?1")
+      .bind(`prov_workers_ai:${QWEN}`)
+      .all<{ payload_json: string }>();
+    expect(ev.results).toHaveLength(1);
+    // The two models that merely answered badly are not retired: only the vendor's own "deprecated" retires.
+    const others = await t.db
+      .prepare("SELECT status FROM provider_model WHERE provider_id = 'prov_workers_ai' AND model <> ?1")
+      .bind(QWEN)
+      .all<{ status: string }>();
+    expect(others.results.map((r) => r.status)).toEqual(["ACTIVE", "ACTIVE"]);
+    seen.length = 0;
+    await reads();
+    expect(seen.length, "Workers AI was still asked on the second read").toBeGreaterThan(0);
+    expect(seen).not.toContain(QWEN);
+  });
+
   it("an email carrying a deal term is read by free Gemini with the terms masked, and the brief has them back", async () => {
     const before = geminiCalls.length;
     geminiAnswer = (body) => {
