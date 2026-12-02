@@ -172,10 +172,30 @@ const TIMEOUT_OR_NETWORK =
 /**
  * True when the router may try the next vendor. `reason` is the message `executeAttempt` caught.
  */
+/**
+ * THE VENDOR SAYS THIS MODEL NO LONGER EXISTS (2 Dec 2026, partner tail on TLC-4Z98SV).
+ *
+ * Cloudflare retired `@cf/qwen/qwen3-30b-a3b-fp8` on 20 Nov 2026. Twelve days later it was still ACTIVE
+ * in `provider_model`, so the read of the owner's "Approve all" walked to it as the last Workers AI
+ * rung and the run stopped on it: the binding throws `5028: <model> was deprecated on <date>`, not an
+ * HTTP 404, so nothing here read it as the vendor's catalogue changing.
+ *
+ * It is read on the vendor's own machine-readable answer: Workers AI's error code 5028, or the
+ * vendor's dated sentence "<model> was deprecated|retired on YYYY-MM-DD". A retired model is an outage
+ * of that lane in the strictest sense (it says nothing about the work), and it is PERMANENT, so the
+ * caller also takes the model out of the catalogue (runAi: `retireModel`) rather than cooling it.
+ */
+export function isModelRetired(reason: string): boolean {
+  if (!reason) return false;
+  const text = reason.replace(/^provider_failure:/, "");
+  return /^5028:/.test(text) || /\bwas (?:deprecated|retired|decommissioned) on \d{4}-\d{2}-\d{2}\b/i.test(text);
+}
+
 export function isProviderOutage(reason: string): boolean {
   if (!reason) return false;
   // A capability refusal is ABOUT THE REQUEST. Listed first so nothing below can overturn it.
   if (/^provider_cannot_/.test(reason)) return false;
+  if (isModelRetired(reason)) return true;
   if (/^credential_missing:/.test(reason)) return true;
   if (/^workers_ai_binding_absent/.test(reason)) return true;
   /*
@@ -252,6 +272,7 @@ export function outageKind(reason: string): string {
    */
   if (/^subscription_seat_unavailable:/.test(reason)) return "SEAT_ASLEEP";
   if (/^subscription_seat_failed:/.test(reason)) return "CLAIMER_FAILED";
+  if (isModelRetired(reason)) return "MODEL_RETIRED";
   if (reason === "provider_malformed_response") return "MALFORMED_RESPONSE";
   const http = parseProviderHttpReason(reason);
   if (http) {

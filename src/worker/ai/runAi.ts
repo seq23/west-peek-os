@@ -47,7 +47,7 @@ import { directVendorRouteFor } from "../../shared/ai/directVendorRoute";
 import { credentialConfigured } from "../../shared/ai/providerCredentials";
 import { classifyContent, type ContentClassVerdict } from "../../shared/ai/contentClass";
 import { MACHINE_REGISTRY } from "../../shared/registry/machines";
-import { isProviderOutage, isUnservedReply, outageKind, shouldBackOff } from "../../shared/ai/providerFailure";
+import { isModelRetired, isProviderOutage, isUnservedReply, outageKind, shouldBackOff } from "../../shared/ai/providerFailure";
 import {
   dutyKindAttempts,
   isCoolingDown,
@@ -1051,6 +1051,8 @@ async function executeAttempt(
      * replaces a precise reason with a vague one. See `shouldBackOff`.
      */
     if (shouldBackOff(reason)) await recordLaneOutage(env, rec.providerId, rec.model, reason);
+    // A model the vendor has retired is never tried again: out of the catalogue, not cooled for minutes.
+    if (isModelRetired(reason)) await retireModel(env, rec.providerId, rec.model, reason, rec.firmScope);
 
     /*
      * ── FALL BACK TO ONE THAT IS WORKING ─────────────────────────────────────────────────────
@@ -1164,6 +1166,30 @@ async function executeAttempt(
     });
   }
   return (await env.WP_OS_DB.prepare("SELECT * FROM ai_run WHERE id = ?1").bind(running.id).first<AIRunRow>())!;
+}
+
+/**
+ * TAKE A MODEL THE VENDOR RETIRED OUT OF THE CATALOGUE (2 Dec 2026). Selection reads only ACTIVE rows
+ * (`latestPricing`), so DEPRECATED stops every later run from walking to it. Safe in one direction only:
+ * this can take a model out, never put one in (becoming ACTIVE still needs an evaluation or a migration).
+ */
+async function retireModel(env: Env, providerId: string | null, model: string | null, reason: string, firmScope: string): Promise<void> {
+  if (!providerId || !model) return;
+  const res = await env.WP_OS_DB.prepare(
+    "UPDATE provider_model SET status = 'DEPRECATED' WHERE provider_id = ?1 AND model = ?2 AND status <> 'DEPRECATED'",
+  )
+    .bind(providerId, model)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return;
+  await appendEvent(env, {
+    eventType: "provider_model.retired_by_vendor",
+    actorType: "system",
+    actorId: "run_ai",
+    objectType: "provider_model",
+    objectId: `${providerId}:${model}`,
+    firmScope,
+    payload: { provider_id: providerId, model, vendor_words: reason.slice(0, 300) },
+  });
 }
 
 // ── The boundary ──

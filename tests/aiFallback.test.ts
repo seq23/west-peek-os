@@ -3,7 +3,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import type { Actor } from "../src/worker/services/authorize";
 import { runAi } from "../src/worker/ai/runAi";
-import { isProviderOutage, outageKind } from "../src/shared/ai/providerFailure";
+import { isModelRetired, isProviderOutage, outageKind } from "../src/shared/ai/providerFailure";
 import { directVendorRouteFor } from "../src/shared/ai/directVendorRoute";
 import { credentialConfigured, credentialNameFor } from "../src/shared/ai/providerCredentials";
 
@@ -328,7 +328,8 @@ describe("a fallback may never be a quality downgrade", () => {
       .all<{ model: string; status: string; supports_reasoning: number }>();
     expect(active.results.length).toBe(3);
     for (const m of active.results) {
-      expect(m.status).toBe("ACTIVE");
+      // Migration 0321: Cloudflare retired qwen3-30b on 20 Nov 2026; the other two stay ACTIVE.
+      expect(m.status).toBe(m.model === "@cf/qwen/qwen3-30b-a3b-fp8" ? "DEPRECATED" : "ACTIVE");
       expect(m.supports_reasoning).toBe(0);
     }
 
@@ -492,3 +493,20 @@ describe("the per-search fee is part of the price", () => {
     expect(estimate.estimated_cost_usd).toBeGreaterThanOrEqual(0.005);
   });
 });
+
+describe("a model the vendor retired", () => {
+  const CF = "provider_failure:5028: @cf/qwen/qwen3-30b-a3b-fp8 was deprecated on 2026-11-20. See the model catalog for alternatives: https://developers.cloudflare.com/workers-ai/models/";
+  it("is an outage of that lane, named MODEL_RETIRED, on the vendor's code or its dated sentence", () => {
+    for (const r of [CF, CF.replace("provider_failure:", ""), "model x was retired on 2026-01-02"]) {
+      expect(isModelRetired(r), r).toBe(true);
+      expect(isProviderOutage(r), r).toBe(true);
+      expect(outageKind(r), r).toBe("MODEL_RETIRED");
+    }
+  });
+  it("is not read into a reply that merely mentions deprecation, nor a malformed answer", () => {
+    for (const r of ["provider_malformed_response", "verifier_rejected:the brief says the API was deprecated", "provider_http_400:deprecated parameter"]) {
+      expect(isModelRetired(r), r).toBe(false);
+    }
+  });
+});
+
