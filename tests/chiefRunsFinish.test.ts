@@ -410,3 +410,26 @@ it("the desk line after a second empty run counts what earlier runs finished, an
   expect((await sweepCard(id)).state).toBe("DONE");
   expect(await statuses(id)).toEqual([...FIVE.slice(0, 2).map((w) => `DONE:${w}`), ...FIVE.slice(2).map((w) => `NOT_DONE:${w}`)]);
 });
+
+
+it.each(["Sequoia", "Scooter"])("%s's chief keeps a reset wait open at the execution limit and refunds only that run", async (name) => {
+  const partner = PARTNERS.find((entry) => entry.firstName === name)!;
+  const chief = name === "Sequoia" ? "aie_wren" : "aie_walker";
+  const response = await request(`/api/workforce/employees/${chief}/messages`, partner.email, { message: FIVE.join("; ") });
+  const { id } = await response.json() as { id: string };
+  await sweep(id);
+  const runId = await claimLatest(id);
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = ?2 WHERE work_card_id = ?1")
+    .bind(id, MAX_SESSION_RUNS).run();
+  await macReports(runId, { phase: "SESSION", status: "failed", reason: "Subscription resets later", waits_seconds: 3600 });
+  const outcome = await sweep(id);
+  expect(outcome).toMatchObject({ finished: false, blocked: false, held: true, detail: "Waiting for a subscription to reset." });
+  expect(outcome.waitUntil).toBeTruthy();
+  expect((await sessionRow(id)).run_count).toBe(MAX_SESSION_RUNS - 1);
+  expect((await sessionRow(id)).report.zero_runs).toBeUndefined();
+  expect(await deskNotices(id)).toHaveLength(0);
+  await sweep(id);
+  expect((await runsOf(id)).at(-1)!.status).toBe("QUEUED");
+  expect((await sessionRow(id)).run_count).toBe(MAX_SESSION_RUNS);
+  expect((await sweepCard(id)).state).not.toBe("DONE");
+});

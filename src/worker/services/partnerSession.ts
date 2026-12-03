@@ -602,7 +602,13 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       const detail = fallback_draft ? "A draft is ready for subscription-seat review. The request is still open." : "No model finished the turn. The request is still open and will retry.";
       return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + (failed.waits_seconds ?? 1800) * 1000).toISOString(), detail };
     }
-    if (failed?.waits_seconds && !savedThisRun) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + failed.waits_seconds * 1000).toISOString(), detail: "Waiting for a subscription to reset." };
+    if (failed?.waits_seconds && !savedThisRun) {
+      // A capacity wait used no working turn. Keep earlier evidence and leave the execution allowance available.
+      const saved = { ...earlier, ...failed, asks: earlier.asks ?? [], routing };
+      await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, run_count = MAX(0,run_count-1)
+        WHERE work_card_id = ?1 AND current_run_id = ?2`).bind(card.id, run.id, JSON.stringify(saved)).run();
+      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + failed.waits_seconds * 1000).toISOString(), detail: "Waiting for a subscription to reset." };
+    }
     const cause = failed?.reason ?? read.problem ?? "the session stopped before producing a report";
     // NOTHING SAVED AND NOTHING REPORTED: one retry, then one line on her desk (afterZeroRun). Never progressed:false,
     // which spent a card attempt and left the next try to the sweep.
