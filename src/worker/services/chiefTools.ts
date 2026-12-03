@@ -163,7 +163,7 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
     const directReport = await db.prepare(
       `SELECT e.id, e.name, e.status, e.purpose
          FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
-        WHERE p.manager_employee_id = ?1 AND e.firm_scope = ?2 AND e.id = ?3 AND e.id <> ?1`,
+        WHERE (?1 = 'aie_wren' OR (?1 = 'aie_walker' AND e.id <> 'aie_wren')) AND e.firm_scope = ?2 AND e.id = ?3 AND e.id <> ?1`,
     ).bind(manager, HOME_FIRM_SCOPE, employeeId).first();
     if (!directReport) return null;
     const [runs, jobs] = await db.batch([
@@ -174,7 +174,7 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
            FROM ai_run r
            JOIN ai_employee e ON e.id = r.ai_employee_id AND e.firm_scope = r.firm_scope
            JOIN ai_employee_profile p ON p.ai_employee_id = e.id
-          WHERE p.manager_employee_id = ?1 AND r.firm_scope = ?2 AND e.id = ?3 AND e.id <> ?1
+          WHERE (?1 = 'aie_wren' OR (?1 = 'aie_walker' AND e.id <> 'aie_wren')) AND r.firm_scope = ?2 AND e.id = ?3 AND e.id <> ?1
           ORDER BY r.created_at DESC, r.id DESC LIMIT 5`,
       ).bind(manager, HOME_FIRM_SCOPE, employeeId),
       db.prepare(
@@ -187,7 +187,7 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
            JOIN ai_employee e ON (j.target_id = e.id OR j.target_id = e.name) AND e.firm_scope = j.firm_scope
            JOIN ai_employee_profile p ON p.ai_employee_id = e.id
            LEFT JOIN ai_run a ON a.id = r.ai_run_id AND a.firm_scope = r.firm_scope AND a.ai_employee_id = e.id
-          WHERE p.manager_employee_id = ?1 AND r.firm_scope = ?2 AND e.id = ?3 AND e.id <> ?1
+          WHERE (?1 = 'aie_wren' OR (?1 = 'aie_walker' AND e.id <> 'aie_wren')) AND r.firm_scope = ?2 AND e.id = ?3 AND e.id <> ?1
           ORDER BY r.started_at DESC, r.id DESC LIMIT 5`,
       ).bind(manager, HOME_FIRM_SCOPE, employeeId),
     ]);
@@ -205,7 +205,7 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
            SELECT id FROM employee_performance_snapshot
             WHERE ai_employee_id = e.id AND firm_scope = e.firm_scope ORDER BY computed_at DESC, id DESC LIMIT 1
          )
-        WHERE p.manager_employee_id = ?1 AND e.firm_scope = ?2 AND e.id <> ?1
+        WHERE (?1 = 'aie_wren' OR (?1 = 'aie_walker' AND e.id <> 'aie_wren')) AND e.firm_scope = ?2 AND e.id <> ?1
         ORDER BY e.name LIMIT 100`,
     ).bind(manager, HOME_FIRM_SCOPE),
     db.prepare(
@@ -425,7 +425,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       return reply({ ok: true, source: service, evidence: redactInputs([content]).inputs[0] });
     }
     if (input.tool === "read_team") {
-      if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
+      if (chief !== "aie_wren" && chief !== "aie_walker") return refused("TEAM_MANAGER_REQUIRED", 403);
       const evidence = await readTeam(ctx.env, chief, input.args.employee);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       if (!evidence) return refused("TEAM_EMPLOYEE_UNAVAILABLE", 404);
