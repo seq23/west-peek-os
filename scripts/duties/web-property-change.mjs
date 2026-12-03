@@ -361,6 +361,19 @@ export function checkStateOf(checks) {
 }
 
 /** The job context block handed to the model under the prompt file. */
+/** Keep all standing rules and the phase's full contract. An unfamiliar prompt fails open to the full text. */
+export function porterPhasePrompt(text, phase) {
+  const headings = [...text.matchAll(/^## Phase (\S+)\s*$/gm)];
+  const names = headings.map((heading) => heading[1]);
+  const index = names.indexOf(phase);
+  if (names.join(",") !== "PLAN,BUILD,REVIEW,LAND" || index === -1) return text;
+  return text.slice(0, headings[0].index) + text.slice(headings[index].index, headings[index + 1]?.index);
+}
+
+function readPorterPrompt(phase) {
+  return porterPhasePrompt(readFileSync(PROMPT_FILE, "utf8"), phase);
+}
+
 export function renderContext(job, paths) {
   const lines = [
     "",
@@ -1615,7 +1628,7 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
     }
   });
   const turn = deps.turn ?? (async (note, linesPath) => {
-    const prompt = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath: linesPath, planText: job.plan?.text ?? null, landOutput: null, mergeSha: null, attachments, extraLines: [] })}\n\n${note}`;
+    const prompt = `${readPorterPrompt(job.phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath: linesPath, planText: job.plan?.text ?? null, landOutput: null, mergeSha: null, attachments, extraLines: [] })}\n\n${note}`;
     writeFileSync(path.join(jobDir, "prompt-LAND-lines.md"), prompt);
     const phase = "LAND";
     const resultPath = linesPath;
@@ -1766,7 +1779,7 @@ export async function run(job, ctx) {
   const stagedPr = names.stagedFrom && phase === "BUILD" ? await ensureStagedPr(names, job, progress).catch((err) => ({ error: err instanceof Error ? err.message : String(err) })) : null;
   if (stagedPr?.error || (stagedPr && !stagedPr.url)) return { phase, status: "failed", reason: `could not open the staged PR for ${names.branch}: ${String(stagedPr.error ?? "gh returned no url").slice(0, 300)}` };
   const stageLines = stageContextLines(names, stagedPr);
-  const prompt = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...extraLines, ...stageLines] })}`;
+  const prompt = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...extraLines, ...stageLines] })}`;
   writeFileSync(path.join(jobDir, `prompt-${phase}.md`), prompt);
   progress(`model turn (${job.model} if Claude) for ${phase}`);
   let claude = await runModel({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
@@ -1783,9 +1796,9 @@ export async function run(job, ctx) {
       runsDone.push(...done);
       return done;
     },
-    rerun: async (done, round, withNote) => {
+    rerun: async (_done, round, withNote) => {
       rmSync(resultPath, { force: true });
-      const again = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...repoLines(book, secrets, outDir, runsDone, job), ...stageLines] })}${withNote ? `\n${withNote}` : ""}\n\nRUNS DONE FOR YOU SINCE YOUR LAST TRY: ${done.map((d) => `${d.script} (${d.env}) → exit ${d.exit}: ${d.line}`).join("; ")}`;
+      const again = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...repoLines(book, secrets, outDir, runsDone, job), ...stageLines] })}${withNote ? `\n${withNote}` : ""}`;
       claude = await runModel({ job, prompt: again, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
       finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
       writeFileSync(path.join(jobDir, `claude-${phase}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
@@ -2605,7 +2618,7 @@ async function runSeveral(job, ctx) {
   if (phase === "PLAN") {
     const resultPath = path.join(jobDir, "result-PLAN.json");
     if (existsSync(resultPath)) rmSync(resultPath);
-    const prompt = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext({ ...job, target_repo: parts.map((p) => p.repo).join(" + ") }, { ...parts[0].names, packageDir, jobDir, resultPath, planText: null, attachments: assets.attachments, extraLines: parts.flatMap((p) => [`--- ${p.repo} ---`, ...repoLines(p.book, p.secrets, path.join(jobDir, "out"), [], job)]) })}`;
+    const prompt = `${readPorterPrompt(phase)}\n${renderContext({ ...job, target_repo: parts.map((p) => p.repo).join(" + ") }, { ...parts[0].names, packageDir, jobDir, resultPath, planText: null, attachments: assets.attachments, extraLines: parts.flatMap((p) => [`--- ${p.repo} ---`, ...repoLines(p.book, p.secrets, path.join(jobDir, "out"), [], job)]) })}`;
     writeFileSync(path.join(jobDir, "prompt-PLAN.md"), prompt);
     progress(`model turn (${job.model} if Claude) for PLAN over ${parts.length} repos`);
     const claude = await runModel({ job, prompt, model: job.model, cwd: worktrees[0], addDirs: [...worktrees.slice(1), jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
@@ -2640,7 +2653,7 @@ async function runSeveral(job, ctx) {
         const partJob = { ...job, target_repo: p.repo, property_host: p.property_host, sites: p.sites, request: `${job.request ?? job.ask ?? ""}\n\n(${p.repo}'s part: ${p.ask})`, rebuild_repos: parts.map((x) => x.repo) };
         const partOut = path.join(jobDir, "out");
         const runsDone = [];
-        const contextFor = () => `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext(partJob, { ...p.names, packageDir, jobDir, resultPath, planText: job.plan?.text ?? null, attachments: assets.attachments, thisPart: p.repo, extraLines: repoLines(p.book, p.secrets, partOut, runsDone, partJob) })}`;
+        const contextFor = () => `${readPorterPrompt(phase)}\n${renderContext(partJob, { ...p.names, packageDir, jobDir, resultPath, planText: job.plan?.text ?? null, attachments: assets.attachments, thisPart: p.repo, extraLines: repoLines(p.book, p.secrets, partOut, runsDone, partJob) })}`;
         const prompt = contextFor();
         writeFileSync(path.join(jobDir, `prompt-BUILD-${p.repo}.md`), prompt);
         progress(`model turn (${job.model} if Claude) for BUILD of ${p.repo}`);
@@ -2655,9 +2668,9 @@ async function runSeveral(job, ctx) {
             runsDone.push(...done);
             return done;
           },
-          rerun: async (done, round, withNote) => {
+          rerun: async (_done, round, withNote) => {
             rmSync(resultPath, { force: true });
-            const again = `${contextFor()}${withNote ? `\n${withNote}` : ""}\n\nRUNS DONE FOR YOU SINCE YOUR LAST TRY: ${done.map((d) => `${d.script} (${d.env}) → exit ${d.exit}: ${d.line}`).join("; ")}`;
+            const again = `${contextFor()}${withNote ? `\n${withNote}` : ""}`;
             claude = await runModel({ job, prompt: again, model: job.model, cwd: p.names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
             finishIfCodex(claude, { phase, resultPath, worktree: p.names.worktree, branch: p.names.branch, jobDir, progress });
             writeFileSync(path.join(jobDir, `claude-BUILD-${p.repo}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
@@ -2773,7 +2786,7 @@ async function runSeveral(job, ctx) {
   writeFileSync(path.join(jobDir, "land.log"), outputs.join("\n\n"));
   const resultPath = path.join(jobDir, "result-LAND.json");
   if (existsSync(resultPath)) rmSync(resultPath);
-  const prompt = `${readFileSync(PROMPT_FILE, "utf8")}\n${renderContext({ ...job, target_repo: parts.map((p) => p.repo).join(" + ") }, { ...parts[0].names, packageDir, jobDir, resultPath, landOutput: outputs.join("\n\n"), mergeSha: landed.map((l) => `${l.repo}@${l.merge_sha}`).join(", "), attachments: assets.attachments })}`;
+  const prompt = `${readPorterPrompt(phase)}\n${renderContext({ ...job, target_repo: parts.map((p) => p.repo).join(" + ") }, { ...parts[0].names, packageDir, jobDir, resultPath, landOutput: outputs.join("\n\n"), mergeSha: landed.map((l) => `${l.repo}@${l.merge_sha}`).join(", "), attachments: assets.attachments })}`;
   writeFileSync(path.join(jobDir, "prompt-LAND.md"), prompt);
   const claude = await runModel({ job, prompt, model: job.model, cwd: worktrees[0], addDirs: [...worktrees.slice(1), jobDir].filter(existsSync), jobDir, materialDirs: [jobDir], signal: ctx.signal, onLine: progress, phase });
   writeFileSync(path.join(jobDir, "claude-LAND.out"), `${claude.out}\n--- stderr ---\n${claude.err}`);

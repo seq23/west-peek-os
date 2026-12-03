@@ -1,3 +1,4 @@
+export function porterPhasePrompt(text: string, phase: string): string;
 /**
  * Types for the two pure readers `tests/porterNotices.test.ts` holds to the Worker's own
  * (`cleanPreviewUrls` in src/shared/work/porterNotices.ts) — one rule, two runtimes, the same answers.
