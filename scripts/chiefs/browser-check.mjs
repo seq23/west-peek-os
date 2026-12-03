@@ -300,9 +300,17 @@ const REAL_CHROME = process.platform === "darwin" ? CHROME : "/opt/google/chrome
 async function signInChrome(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   rmSync(path.join(dir, "DevToolsActivePort"), { force: true });
-  const child = spawn(REAL_CHROME, [...signInArgs(dir, "about:blank"), "--headless=new", "--remote-debugging-port=0"], { stdio: "ignore" });
+  // Playwright also disables the Chromium sandbox in this disposable fixture environment.
+  const fixtureArgs = process.platform === "linux" ? ["--no-sandbox"] : [];
+  const child = spawn(REAL_CHROME, [...signInArgs(dir, "about:blank"), ...fixtureArgs, "--headless=new", "--remote-debugging-port=0"], { stdio: "ignore" });
+  let startupError;
+  child.on("error", (error) => { startupError = error.code; });
   const exited = new Promise((resolve) => child.on("exit", resolve));
-  for (let i = 0; i < 150 && !existsSync(path.join(dir, "DevToolsActivePort")); i += 1) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 150 && !startupError && child.exitCode === null && !existsSync(path.join(dir, "DevToolsActivePort")); i += 1) await new Promise((r) => setTimeout(r, 100));
+  if (!existsSync(path.join(dir, "DevToolsActivePort"))) {
+    child.kill();
+    throw new Error(`Sign-in fixture Chrome did not start (spawn=${startupError ?? "ok"}, exit=${child.exitCode ?? "timeout"})`);
+  }
   const port = readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0];
   const cdp = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   return { cdp, async quit() { await (await cdp.newBrowserCDPSession()).send("Browser.close").catch(() => {}); await exited; } };
