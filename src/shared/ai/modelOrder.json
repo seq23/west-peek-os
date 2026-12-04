@@ -1,28 +1,68 @@
 {
-  "$comment": "THE ONE RULE TABLE FOR WHICH ROUTE DOES WHICH WORK (owner, 13 Nov 2026). Read by src/shared/ai/seatOrder.ts (the Worker's router) and scripts/lib/model-roles.mjs (the Mac's job runner); nothing else holds an order. It speaks of job class, route tier (the free lanes, the Codex seat, the Claude Code seat) and the privacy limit, never of a model's name. A concrete model id may appear only under seat_invocation: it is what a seat is started with, not a rule about any job.",
-  "classes": {
-    "$comment": "Job class by ability, and the row each takes when the work is private or not. HARD = hard judgement and long builds: writes code that lands, decides, merges, reviews, repairs, touches money, edits the Fund deck, or writes what a partner or outsider reads unchecked. CLEAR_BRIEF = well-specified work with a clear brief: housekeeping, docs, bulk edits. SHORT = short and checkable: sorting mail, summaries, first drafts, routine searches, read-only lists that something else checks. A class nobody named is HARD.",
-    "HARD": { "open": "IMPORTANT", "private": "PRIVATE_HARD" },
-    "CLEAR_BRIEF": { "open": "CLEAR_BRIEF", "private": "PRIVATE" },
-    "SHORT": { "open": "ROUTINE", "private": "PRIVATE" }
+  "$comment": "THE ONE CHAIN LIST FOR WEST PEEK OS (owner, 4 Dec 2026, model plan draft 3: \"ok yes go with draft 3\"). Read by src/shared/ai/seatOrder.ts (the Worker's router) and scripts/lib/model-roles.mjs (the Mac's job runner); nothing else holds an order. Work is placed by KIND (what it needs), never by which system it lives in. The one exception is real LP data, decided by src/shared/ai/lpFence.mjs: it takes the LP row. Same shape as Boss OS Part B's shared chains (kinds + lane ids); Part B's src/shared/models/chains.json was not on boss-os main on 4 Dec 2026, so the kinds and lane ids are defined here and must match it when it lands.",
+  "shape": "boss-os-chains-v1",
+  "lanes": {
+    "$comment": "Every lane id in the plan. worker: the Worker provider_key that serves it (a seat is reached through the Mac's seat claimer); mac: the route the Mac's runner starts; where=mac lanes are skipped BY NAME on Worker paths; free=true lanes may see LP data only masked; agy lanes are skipped BY NAME while `agy usage` shows their group at 0%; claude_api is the capped last resort and calls Boss OS's cap ledger once Part B's POST endpoint exists (until then it adds nothing the spend lever did not already allow).",
+    "claude_seat": { "company": "anthropic", "where": "both", "worker": "claude_code", "mac": "claude" },
+    "agy_claude": { "company": "anthropic", "where": "mac", "mac": "agy", "agy_group": "Claude and GPT models" },
+    "agy_gemini": { "company": "google", "where": "mac", "mac": "agy", "agy_group": "Gemini Models" },
+    "codex_seat": { "company": "openai", "where": "both", "worker": "codex", "mac": "codex" },
+    "gemini_free": { "company": "google", "where": "worker", "worker": "google_free", "free": true },
+    "workers_ai_cf2": { "company": "cloudflare", "where": "boss-os", "free": true },
+    "workers_ai_main": { "company": "cloudflare", "where": "worker", "worker": "workers_ai", "free": true },
+    "openrouter_free": { "company": "openrouter", "where": "worker", "worker": "openrouter_free", "free": true },
+    "claude_api": { "company": "anthropic", "where": "both", "hook": "boss_os_cap_ledger" }
   },
-  "default_class": "HARD",
-  "order": {
-    "$comment": "seats: the subscription seats a row may use, in order; a seat not listed takes no part. free: where the free (training-permitting) lanes stand. freeLanes: the free lanes in today's order; the router re-ranks them per duty kind from the ai_run log (the lane that last completed the kind first, a lane that failed it twice running left out for a day). PRIVATE rows never have a free lane: that is a limit on a route's data use, not on ability, and no other marker can lift it. PRIVATE_HARD waits for Claude Code by name and never goes to Codex.",
-    "PRIVATE_HARD": { "seats": ["claude_code"], "free": "NEVER", "freeLanes": [] },
-    "PRIVATE": { "seats": ["claude_code", "codex"], "free": "NEVER", "freeLanes": [] },
-    "IMPORTANT": { "seats": ["claude_code", "codex"], "free": "NEVER", "freeLanes": [] },
-    "NAMED": { "seats": ["claude_code", "codex"], "free": "BEHIND_SEATS", "freeLanes": ["openrouter_free", "google_free"] },
-    "CLEAR_BRIEF": { "seats": ["codex", "claude_code"], "free": "NEVER", "freeLanes": [] },
-    "ROUTINE": { "seats": ["codex", "claude_code"], "free": "FIRST", "freeLanes": ["google_free", "openrouter_free"] }
+  "kinds": {
+    "$comment": "1 HIGH_STAKES: money, customers, partners and outsiders, anything hard to undo (Wynn's TLC drafts, Wesley's LP updates, Pierce/Poppy memos); a result from another company's lane is checked by Claude before it goes out (second_opinion). 2 HARD_INTERNAL: code builds and fixes, plans, reviews (Porter's site builds). 3 READING: first reads, sorting, briefs, research. 4 BULK_WRITING: public writing in bulk (Parker, Walker, Rooms/TLC content). LP: real LP data only (lpFence); its free lanes see masked text only, and are skipped when masking fails or the committed-LP list cannot be read.",
+    "HIGH_STAKES": { "kind": 1, "second_opinion": true, "lanes": [
+      { "lane": "claude_seat", "model": "opus" },
+      { "lane": "agy_claude", "model": "claude-opus-5-5-high" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-xhigh" },
+      { "lane": "codex_seat" },
+      { "lane": "claude_api" }
+    ] },
+    "HARD_INTERNAL": { "kind": 2, "lanes": [
+      { "lane": "codex_seat" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
+      { "lane": "agy_claude", "model": "claude-sonnet-5-5-medium" },
+      { "lane": "claude_seat", "model": "opus" },
+      { "lane": "claude_api" }
+    ] },
+    "READING": { "kind": 3, "lanes": [
+      { "lane": "gemini_free" },
+      { "lane": "workers_ai_cf2" },
+      { "lane": "workers_ai_main" },
+      { "lane": "openrouter_free" },
+      { "lane": "agy_gemini", "model": "gemini-4-hydrogen-medium" },
+      { "lane": "claude_seat", "model": "haiku" },
+      { "lane": "claude_api" }
+    ] },
+    "BULK_WRITING": { "kind": 4, "lanes": [
+      { "lane": "gemini_free" },
+      { "lane": "openrouter_free" },
+      { "lane": "agy_gemini", "model": "gemini-4-carbon-medium" },
+      { "lane": "claude_seat", "model": "sonnet" },
+      { "lane": "claude_api" }
+    ] },
+    "LP": { "kind": "LP", "second_opinion": true, "lanes": [
+      { "lane": "claude_seat", "model": "opus" },
+      { "lane": "codex_seat" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
+      { "lane": "gemini_free", "masked_only": true },
+      { "lane": "workers_ai_main", "masked_only": true },
+      { "lane": "openrouter_free", "masked_only": true },
+      { "lane": "claude_api" }
+    ] }
   },
-  "codex_result_checked_by_claude": ["IMPORTANT"],
+  "default_kind": "HIGH_STAKES",
   "chief_session": {
+    "$comment": "The chiefs' own session ladder (Wren, Walker), unchanged by draft 3's first build: see docs/AI_GOVERNANCE.md, Not built.",
     "seats": ["claude_code", "codex"],
     "draftLanes": ["workers_ai", "google_free"]
   },
   "seat_invocation": {
-    "$comment": "What each seat's CLI is started with for a local job. Data for the seat, not a rule about a job: change it here and every job follows.",
+    "$comment": "What each seat's CLI is started with for a local job when its lane names no model.",
     "claude_code": { "model": "opus" }
   }
 }

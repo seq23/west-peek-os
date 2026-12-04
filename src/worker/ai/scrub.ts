@@ -172,3 +172,21 @@ export function maskPrivateInputs(inputs: string[], committedLpNames: readonly s
   });
   return { inputs: out, count, restore: (text: string) => text.replace(STAND_IN, (tag) => back.get(tag) ?? tag) };
 }
+
+/**
+ * Put the originals back in what a model wrote on masked text. A JSON answer is restored value by value, so a restored
+ * name can never break the JSON around it; any other answer is restored as text. Pure.
+ */
+export function restoreModelText(text: string, restore: (s: string) => string): string {
+  const deep = (v: unknown): unknown =>
+    typeof v === "string" ? restore(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v;
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.stringify(deep(JSON.parse(trimmed)));
+    } catch {
+      // not JSON after all
+    }
+  }
+  return restore(text);
+}

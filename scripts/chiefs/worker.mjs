@@ -14,7 +14,7 @@
  */
 import { constants, copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { loadRoles, routeFor, runInOrder } from "../lib/model-roles.mjs";
+import { loadRoles, routeFor, runInOrder, spawnAgy } from "../lib/model-roles.mjs";
 
 export const WORKER_KIND = "CHIEF_WORKER";
 export const WORKER_PHASE = "WORK";
@@ -136,6 +136,8 @@ export function createChiefWorker(job, signal, deps) {
       route,
       runBrain: () => { fresh(); return deps.runClaude({ job, prompt, model: job.model, cwd: dir, signal: live, resultPath }); },
       runWorker: () => { fresh(); return deps.runCodex({ prompt, cwd: dir, signal: live, resultPath }); },
+      runAgy: (model) => { fresh(); return (deps.runAgy ?? spawnAgy)({ prompt, model, cwd: dir, signal: live }); },
+      agyReady: deps.agyReady,
       brainSpent: deps.brainSpent ?? (() => null),
       workerSpent: deps.workerSpent ?? (() => null),
       workerUsable: () => (codexCanRead ? (deps.codexUsable?.() ?? { ok: false, why: "Codex was not checked" }) : { ok: false, why: "the task's files are not text Codex can be handed" }),

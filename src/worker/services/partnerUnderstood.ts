@@ -54,7 +54,10 @@ export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; em
 export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean }
 export interface Reader { name: string; read: SeatRead }
 
-/** Her Claude seat, then Codex as its backup; never a free lane, never a paid one. */
+/**
+ * The asks-at-done read: READING work (model plan draft 3). The fence decides: a message naming no committed LP takes
+ * the free lanes first, unmasked; real LP data takes the LP row (Claude, Codex, then free lanes on masked text only).
+ */
 export const confidentialSeatRead: SeatRead = async (env, input) => {
   try {
     const actor: Actor = { type: "AI", ...(input.employeeId ? { aiEmployeeId: input.employeeId } : {}), roles: [], firmScopes: [input.firmScope] } as Actor;
@@ -64,7 +67,7 @@ export const confidentialSeatRead: SeatRead = async (env, input) => {
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: "INTERNAL" as never,
-      budgetContext: { judgement: true, confidential: true, seatFirst: true, neverPaid: true, expectedOutputTokens: 500 },
+      budgetContext: { judgement: true, kind: "READING", neverPaid: true, expectedOutputTokens: 500 },
       routing: { category: "OPERATIONS" },
     });
     if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id };
@@ -109,15 +112,15 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
 }
 
 /**
- * THE FIRST READ'S READERS, IN HER ORDER (15 Nov 2026, west-peek-ventures brain, "Out of Claude usage never stops
- * partner mail"): her Claude seat then Codex (one private call: the router's PRIVATE row, never a free lane); then
- * Cloudflare's own Workers AI (never trains on it, so private mail is fine, and it runs with the Mac asleep); then free
- * Gemini on every email, with committed LPs' names and deal terms masked (owner ruling, 19 Nov 2026,
- * `maskedFreeRead`); then no first read at all.
+ * THE FIRST READ'S READERS (model plan draft 3, 4 Dec 2026; reading work, kind 3). "SEAT" is one call down the whole
+ * READING chain (free Gemini → Workers AI → OpenRouter free → Claude), and the fence in runAi decides: mail naming a
+ * committed LP or carrying a deal term takes the LP row (Claude, Codex, then free lanes on masked text only). Then
+ * Workers AI on its own binding, and free Gemini through `maskedFreeRead`, which masks only real LP data; then no
+ * first read at all. The reader names are kept: inboundRead orders them by who sent the message.
  */
 export const FIRST_READERS: readonly Reader[] = [
-  { name: "SEAT", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { confidential: true } }) },
-  { name: "WORKERS_AI", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { confidential: true, ownBinding: true, providerKey: "workers_ai" } }) },
+  { name: "SEAT", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: "READING" } }) },
+  { name: "WORKERS_AI", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: "READING", ownBinding: true, providerKey: "workers_ai" } }) },
   { name: "GEMINI", read: (env, input) => maskedFreeRead(env, input, "google_free") },
 ];
 
@@ -138,7 +141,8 @@ export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], p
   try {
     const committed = await committedLps(env, input.firmScope);
     if (!committed.readable) return { ok: false, text: "", detail: "masking could not run (the committed-LP records are unreadable)", out: true };
-    masked = maskPrivateInputs([input.prompt], committed.names, chiefDraft);
+    // Only real LP data is masked (model plan draft 3): a message naming no committed LP and no deal term goes as written.
+    masked = maskPrivateInputs([input.prompt], committed.names, true);
     if (committedLpNamedIn(masked.inputs, committed.names)) return { ok: false, text: "", detail: "masking left a committed LP's name", out: true };
   } catch {
     return { ok: false, text: "", detail: "masking could not run", out: true };

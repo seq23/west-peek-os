@@ -1,3 +1,4 @@
+import { LP_DATA_MARKERS, committedLpNamedIn, lpFence } from "./lpFence.mjs";
 /**
  * WHO IT GOES TO, AND WHAT IS IN IT, ARE TWO DIFFERENT QUESTIONS.
  *
@@ -91,32 +92,7 @@ export const PUBLIC_MODEL_APPROVED_MACHINE_KEYS: ReadonlySet<string> = new Set([
  * near zero: "term sheet" is not a phrase that appears in a run of show. "Carry" alone is everyday English, so
  * only a carry stated as a figure counts.
  */
-const PRIVATE_MODEL_ONLY_MARKERS: readonly RegExp[] = Object.freeze([
-  // The commitment itself.
-  /\bcapital call\b/i,
-  /\bsubscription agreement\b/i,
-  /\bside letter\b/i,
-  /\bcommitment amount\b/i,
-  /\bcommitted capital\b/i,
-  // Deal terms.
-  /\bterm sheet\b/i,
-  /\bcap table\b/i,
-  /\bpre-?money\b/i,
-  /\bpost-?money\b/i,
-  /\bliquidation preference\b/i,
-  /\bpro ?rata rights?\b/i,
-  /\bSAFE (?:note|agreement)\b/,
-  /\bconvertible note\b/i,
-  // Fund figures.
-  /\bfund size\b/i,
-  /\bmanagement fee\b/i,
-  /\bcarried interest\b/i,
-  /\b\d{1,2}(?:\.\d+)?\s?%\s+carry\b/i,
-  /\bcarry of \d{1,2}(?:\.\d+)?\s?%/i,
-  /\bnet (?:IRR|TVPI|DPI|MOIC)\b/i,
-  /\bdata ?room\b/i,
-  /\bdue diligence (?:questionnaire|request)\b/i,
-]);
+const PRIVATE_MODEL_ONLY_MARKERS: readonly RegExp[] = LP_DATA_MARKERS;
 
 export interface ContentClassVerdict {
   /** PUBLIC_MODEL_APPROVED: may this run reach a route whose terms permit training on it? */
@@ -171,70 +147,30 @@ export function classifyContent(args: {
   /** False when the commitment records could not be read: nothing may then be declared public (fail closed). */
   committedLpListReadable?: boolean;
 }): ContentClassVerdict {
-  if (args.declaredPrivateModelOnly === true) {
-    return {
-      publicModelApproved: false,
-      reason: "this call is marked PRIVATE_MODEL_ONLY, so only a lane whose terms forbid training may serve it",
-    };
+  /*
+   * THE ONE FENCE (owner, 4 Dec 2026, model plan draft 3): real LP data is the only content limit, and `lpFence`
+   * (lpFence.mjs, shared with the Mac) decides it. Undeclared content is no longer private by default: the text is
+   * read, and only a committed LP's name, a commitment / deal-term / fund-figure marker, an unreadable LP list, a
+   * caller's PRIVATE_MODEL_ONLY mark or a label other than PUBLIC/INTERNAL puts it in the LP row.
+   */
+  const fence = lpFence({
+    inputs: args.inputs ?? [],
+    committedLpNames: args.committedLpNames ?? [],
+    committedLpListReadable: args.committedLpListReadable,
+    declaredLpData: args.declaredPrivateModelOnly === true,
+    sensitivity: args.sensitivity ?? "INTERNAL",
+  });
+  if (fence.lpData) {
+    return { publicModelApproved: false, ...(fence.revokedBy && fence.revokedBy !== "declared" && fence.revokedBy !== "label" ? { revokedBy: fence.revokedBy } : {}), reason: `${fence.reason}; no free lane may see it unmasked` };
   }
-
   const byMachine = Boolean(args.machineKey && PUBLIC_MODEL_APPROVED_MACHINE_KEYS.has(args.machineKey));
-  const byLabel = args.sensitivity === "PUBLIC";
-  const declared = args.declaredPublicModelApproved === true || byMachine || byLabel;
-  if (!declared) {
-    return {
-      publicModelApproved: false,
-      reason:
-        "nothing has declared this content free of LP or deal material, so it is treated as private — " +
-        "an undeclared call keeps the behaviour it had before content and recipient were separated",
-    };
-  }
-
-  if (args.committedLpListReadable === false) {
-    return {
-      publicModelApproved: false,
-      revokedBy: "committed_lp_records_unreadable",
-      reason:
-        "the records of which LPs have committed could not be read, so this text cannot be shown to name no committed LP — " +
-        "it was treated as PRIVATE_MODEL_ONLY",
-    };
-  }
-  const named = committedLpNamedIn(args.inputs ?? [], args.committedLpNames ?? []);
-  if (named) {
-    return {
-      publicModelApproved: false,
-      // The marker is named by kind, never by the LP's name: the reason lands on the run record.
-      revokedBy: "committed_lp_name",
-      reason:
-        "the text names an LP who has committed to a West Peek fund, so it was treated as PRIVATE_MODEL_ONLY and no " +
-        "training-permitting route (a free model or Codex) may serve it",
-    };
-  }
-
-  for (const marker of PRIVATE_MODEL_ONLY_MARKERS) {
-    for (const text of args.inputs ?? []) {
-      if (marker.test(text)) {
-        return {
-          publicModelApproved: false,
-          revokedBy: marker.source,
-          reason:
-            `this card is marked PUBLIC_MODEL_APPROVED, but the text contains ${marker.source} — a deal-term or fund-figure ` +
-            `marker — so it was treated as PRIVATE_MODEL_ONLY and no training-permitting route may serve it`,
-        };
-      }
-    }
-  }
-
   return {
     publicModelApproved: true,
-    reason: byLabel
-      ? "this run is labelled PUBLIC, which already says the content may leave the firm, so a route whose terms permit training may serve it"
+    reason: args.sensitivity === "PUBLIC"
+      ? "this run is labelled PUBLIC and carries no LP data, so any lane may serve it"
       : byMachine
-      ? `this is ${args.machineKey} work — an event kit, a room packet, a hire search or a piece of writing meant to be ` +
-        `published — which contains no LP names or deal terms, so a route whose terms permit training may serve it. ` +
-        `Who the work is addressed to decides whether it previews; what is in it decides which models may see it, and ` +
-        `these are not the same question`
-      : "the caller declared this content free of LP and deal material, so a route whose terms permit training may serve it",
+      ? `this is ${args.machineKey} work and carries no LP data, so any lane may serve it`
+      : `${fence.reason}, so any lane may serve it (model plan draft 3: real LP data is the only fence)`,
   };
 }
 
@@ -243,20 +179,9 @@ export function classifyContent(args: {
 export const privateModelOnlyPatterns: readonly RegExp[] = PRIVATE_MODEL_ONLY_MARKERS;
 export const privateModelOnlyMarkers: readonly string[] = Object.freeze(PRIVATE_MODEL_ONLY_MARKERS.map((r) => r.source));
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 /**
  * The committed LP named in this text, or null. Case-insensitive, whole words; a name shorter than three
  * characters is ignored (it would match ordinary prose and say nothing).
  */
-export function committedLpNamedIn(texts: readonly string[], names: readonly string[]): string | null {
-  for (const raw of names) {
-    const name = raw.trim().replace(/\s+/g, " ");
-    if (name.length < 3) continue;
-    const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(name).replace(/ /g, "\\s+")}(?=$|[^\\p{L}\\p{N}])`, "iu");
-    if (texts.some((t) => re.test(t))) return raw;
-  }
-  return null;
-}
+export { committedLpNamedIn };
