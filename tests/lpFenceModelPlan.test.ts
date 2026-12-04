@@ -687,13 +687,24 @@ describe("third review F1: one choke point for every prompt field", () => {
     expect(wireDoorRefusal({ ...LP_REQ, documents: [] }, "google_free", { ...FENCE, readable: false })).toMatch(/^lp_wire_door:/);
   });
 
-  it("on the real path: a classifier that misses the purpose is caught at the wire, and no vendor is asked", async () => {
+  it("on the real path: a classifier that misses a deal term is caught at the wire, and no vendor is asked", async () => {
+    fence.classifierBlind = true;
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ purpose: "a note about the side letter", inputs: ["Draft a note for the call."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies, "nothing left the building").toEqual([]);
+    expect(run.status).toBe("EGRESS_BLOCKED");
+    expect(run.failure_reason ?? "").toMatch(/^lp_wire_door:/);
+  }, 60_000);
+
+  it("on the real path: a classifier that misses an LP name in the purpose: the free lane gets the name masked, never raw (fourth review)", async () => {
     fence.classifierBlind = true;
     const v = vendors();
     const { run } = await runAi(env(), LP_CALL({ purpose: `thank-you note to ${LP_NAME}`, inputs: ["Draft a thank-you note for the call."] }), { fetchImpl: v.fetchImpl });
-    expect(v.seen.bodies, "nothing left the building").toEqual([]);
-    expect(run.status).toBe("EGRESS_BLOCKED");
-    expect(run.failure_reason ?? "").toMatch(/^lp_wire_door:committed_lp_name/);
+    expect(v.seen.bodies.length, "a free lane was asked").toBeGreaterThan(0);
+    expect(v.seen.bodies.every((b) => /^(generativelanguage\.googleapis\.com|openrouter\.ai)/.test(b))).toBe(true);
+    expect(v.seen.bodies.join("\n"), "the committed LP's name never left").not.toMatch(/Quillfeather/i);
+    for (const b of v.seen.bodies) expect(b).toMatch(/\[Investor [A-Z]+\]/);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
   }, 60_000);
 
   it("NEGATIVE PROOF: the same blind classifier on clean text runs free (the door refuses LP data, not everything)", async () => {
