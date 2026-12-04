@@ -127,8 +127,14 @@ export function checkDutyScript(duty, listNames) {
   const s = duty.stripped;
   if (!/from\s+"\.\/lib\/pages-delivery\.mjs"/.test(s)) v.push("web-property-change.mjs does not import the delivery allow-list — a second list is the two-components-one-list defect");
   if (!/applyPagesEnv\s*\(/.test(s)) v.push("nothing in the duty script calls applyPagesEnv — the step exists but nothing invokes it");
-  // TWO BUILD ROADS (23 Sep 2026, 0236): one repo in run(), several repos in runSeveral(). Each performs it.
-  if ((s.match(/const\s+configLines\s*=\s*await\s+applyPagesEnv\(/g) ?? []).length < 2) v.push("a BUILD road (one repo, or several) does not perform the delivery config itself");
+  // ONE BUILD ROAD FOR 1..N REPOS (#638, 4 Dec 2026; before it, 0236's two roads each performed it). run() performs the
+  // delivery config, and a several-repo BUILD reaches it only by running run() for each repo, never by a copy of its own.
+  const single = s.slice(s.search(/export\s+async\s+function\s+run\s*\(/), s.search(/async\s+function\s+runSeveral\s*\(/));
+  const several = s.slice(s.search(/async\s+function\s+runSeveral\s*\(/));
+  const severalBuild = several.slice(Math.max(several.search(/if\s*\(\s*phase\s*===\s*"BUILD"\s*\)/), 0), Math.max(several.search(/const\s+land\s*=\s*path\.join\(/), 0));
+  if (!/const\s+configLines\s*=\s*await\s+applyPagesEnv\(/.test(single)) v.push("the BUILD road (run) does not perform the delivery config itself");
+  if (!severalBuild || !/await\s+run\s*\(\s*partJobFor\s*\(/.test(severalBuild)) v.push("a several-repo BUILD does not run each repo through run(), so it skips the delivery config");
+  if (/applyPagesEnv\s*\(/.test(severalBuild)) v.push("a several-repo BUILD performs the delivery config by a second copy instead of through run()");
   if (!/pages_env_proof:\s*configLines/.test(s)) v.push("the BUILD report does not carry what the script observed about delivery config");
   if (!/proof:\s*\[[^\]]*configLines/.test(s)) v.push("the build proof is not assembled from the script's own observation");
 
