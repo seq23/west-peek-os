@@ -34,7 +34,7 @@ let env: Env;
 const sent: Array<{ to: string; subject: string; text: string; headers?: Record<string, string> }> = [];
 
 const SCOOTER = "scooter@westpeek.ventures";
-const SEQUOIA = "seq.taylor@gmail.com";
+const SEQUOIA = "owner@example.com";
 const GOOD_AUTH = `mx.cloudflare.net; spf=pass smtp.mailfrom=${SCOOTER}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 
 function fakeBucket() {

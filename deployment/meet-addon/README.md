@@ -28,7 +28,7 @@ is per Google account and must run as the partner who opens the Meets:
 
 **The project must be inside the Workspace organization.** Google refuses an install with "Add-ons owned by
 users outside of your organization may not be installed" when the add-on's Cloud project belongs to a
-personal account (19 Sep 2026: registered first in gsc-automation-493801, under seq.taylor@gmail.com — refused
+personal account (19 Sep 2026: registered first in gsc-automation-493801, under her personal Google account — refused
 for sequoia@westpeek.ventures; re-registered in `west-peek-os` (project 239608247651, org westpeek.ventures
 292925882444) and installed for her). The Meet Media API and the service account stay in gsc-automation; the
 add-on is only a manifest pointing at os.joinwestpeek.com, so nothing else moves.
