@@ -53,13 +53,62 @@ const CONTENT_DECIDES = new Set(["PUBLIC", "INTERNAL"]);
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The committed LP a text names, or null. Word-bounded, any case, any run of spaces. */
+/**
+ * SHORT NAMES THAT ARE COMMON WORDS (coordinator's decision, 4 Dec 2026, PR #657). A committed LP's one-word short name
+ * that is also an everyday word or a place ("Example", "Texas") counts as naming the LP only when the text puts it next
+ * to an entity word ("Example Trust's commitment", "the Texas family office", "Foundation of Texas") or in a sentence
+ * about an LP relationship ("Example wired its commitment"). Alone in a sentence about something else ("Example
+ * Ventures research") it does not. A short name NOT on this list matches alone, and so does every name of two words or
+ * more: when a word is not known to be common, it is the LP (fail closed). The list is closed and lower case.
+ */
+export const COMMON_SHORT_NAMES = Object.freeze(new Set(
+  ("example sample test demo new first united american national general central global international world " +
+    "north south east west northern southern eastern western pacific atlantic midwest mountain coastal " +
+    "summit peak star sun blue green red black white golden silver liberty heritage legacy pioneer eagle " +
+    "oak pine cedar maple river lake park bay harbor bridge gate stone rock hill valley horizon frontier " +
+    "apex alpha beta delta omega prime premier vision future home community public state county city " +
+    "school church health hope grace faith trinity saint union mutual " +
+    "alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho " +
+    "illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota " +
+    "mississippi missouri montana nebraska nevada hampshire jersey mexico york carolina dakota ohio oklahoma " +
+    "oregon pennsylvania rhode tennessee texas utah vermont virginia washington wisconsin wyoming " +
+    "america canada europe asia africa london paris tokyo singapore dubai chicago boston houston dallas " +
+    "austin atlanta miami denver seattle phoenix memphis nashville detroit portland charlotte").split(" "),
+));
+/** Words that make a common short name an entity's name when they stand next to it (any case, possessive allowed). */
+const ENTITY_WORDS =
+  "trusts?|funds?|foundations?|capital|lps?|llps?|lllp|llc|inc|ltd|family|families|office|endowments?|pensions?|" +
+  "retirement|holdings?|partners|partnership|estate|revocable|irrevocable|wealth|investments?|investors?|group|" +
+  "management|advisors|advisers|associates|university|college|plc|gmbh|corp|corporation|company|co";
+/** Words that put a sentence about an LP relationship: a common short name in it counts (doubt counts as LP data). */
+const LP_RELATION = /\b(?:commit\w*|LPs?|limited partners?|wire[ds]?|wiring|capital calls?|subscri\w*|allocat\w*|K-?1s?|distributions?|invest\w*|funds?|(?:first|second|final) close|closing)\b/i;
+const SEP = "[^\\p{L}\\p{N}]";
+const POSS = "(?:['’]s?)?";
+
+/** One name's matcher. Exported for its test. */
+export function nameMatcher(raw) {
+  const name = String(raw ?? "").trim().replace(/\s+/g, " ");
+  if (name.length < 3) return null;
+  const body = escapeRegExp(name).replace(/ /g, "\\s+");
+  const alone = new RegExp(`(^|${SEP})${body}(?=$|${SEP})`, "iu");
+  if (name.includes(" ") || !COMMON_SHORT_NAMES.has(name.toLowerCase())) return (t) => alone.test(t);
+  // A common word: next to an entity word (after it, or before it with "of"/"for"/"the" between), or in an LP sentence.
+  const after = new RegExp(`(^|${SEP})${body}${POSS}\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${ENTITY_WORDS})(?=$|${SEP})`, "iu");
+  const before = new RegExp(`(^|${SEP})(?:${ENTITY_WORDS})${POSS}\\s+(?:(?:of|for|the|at)\\s+){0,2}${body}(?=$|${SEP})`, "iu");
+  const titled = new RegExp(`(^|${SEP})(?:mr|mrs|ms|mx|dr)\\.?\\s+${body}(?=$|${SEP})`, "iu");
+  return (t) => {
+    if (after.test(t) || before.test(t) || titled.test(t)) return true;
+    // Each sentence that names the word alone: is it about an LP relationship?
+    return t.split(/(?<=[.!?;\n])/).some((sentence) => alone.test(sentence) && LP_RELATION.test(sentence));
+  };
+}
+
+/** The committed LP a text names, or null. Word-bounded, any case, any run of spaces; common short names per the rule above. */
 export function committedLpNamedIn(texts, names) {
   for (const raw of names ?? []) {
-    const name = String(raw ?? "").trim().replace(/\s+/g, " ");
-    if (name.length < 3) continue;
-    const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(name).replace(/ /g, "\\s+")}(?=$|[^\\p{L}\\p{N}])`, "iu");
-    if ((texts ?? []).some((t) => re.test(String(t ?? "")))) return raw;
+    const matches = nameMatcher(raw);
+    if (!matches) continue;
+    if ((texts ?? []).some((t) => matches(String(t ?? "")))) return raw;
   }
   return null;
 }

@@ -67,6 +67,10 @@ const GENERIC = new Set(
     "investor advisors advisers advisory associates retirement pension plan university estate revocable irrevocable living wealth asset assets " +
     "enterprises global international private equity sa ag gmbh plc mr mrs ms dr amount deal term").split(" "),
 );
+/** Legal-form words at the END of a name, stripped to get the name people say. Narrower than GENERIC: "Ventures" stays. */
+const SUFFIX = new Set(
+  "the of and trust trusts llc lp llp lllp inc incorporated ltd limited co company corp corporation foundation family office offices fund funds endowment pension plan revocable irrevocable living sa ag gmbh plc".split(" "),
+);
 /** Shared mailbox domains: a person's address there names nobody's organisation. */
 const WEBMAIL = new Set(["gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com"]);
 const words = (name: string): string[] => name.split(/[^\p{L}\p{N}'’]+/u).filter((w) => w.length > 0);
@@ -74,12 +78,18 @@ const distinctive = (name: string, min: number): string[] => words(name).filter(
 
 /**
  * The names a committed LP goes by. An individual is called by the surname; anything else by its first distinctive word
- * ("Quillfeather"), and by its name without the entity words ("Quillfeather Harbor"). Pure; exported for its test.
+ * ("Quillfeather"), by its name without the entity words ("Quillfeather Harbor") and by its name without its legal suffix
+ * ("Texas Ventures"). A one-word short name that is an everyday word or a place ("Texas") is matched by the fence only
+ * next to an entity word or in an LP sentence (`COMMON_SHORT_NAMES` in shared/ai/lpFence.mjs). Pure; exported for its test.
  */
 export function lpAliases(legalName: string, lpType: string | null): string[] {
   const out = new Set<string>([legalName]);
   const kept = distinctive(legalName, 1);
   if (kept.length > 0) out.add(kept.join(" "));
+  // The name without its legal suffix ("Texas Ventures" for "Texas Ventures Fund"): a two-word name matches alone.
+  const ws = words(legalName);
+  while (ws.length > 1 && SUFFIX.has(ws[ws.length - 1]!.toLowerCase())) ws.pop();
+  if (ws.length > 1) out.add(ws.join(" "));
   const longEnough = distinctive(legalName, 4);
   const short = lpType === "INDIVIDUAL" ? longEnough.at(-1) : longEnough[0];
   if (short) out.add(short);

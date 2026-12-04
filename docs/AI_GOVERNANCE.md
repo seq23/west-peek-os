@@ -149,7 +149,9 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   (`lp_masked_pass_refused`). Which lanes each LP pass may use, exactly as the code admits them: the FIRST pass
   (unmasked) uses the LP row's seats and any paid lane whose `training_permitted` is 0, where the spend lever admits
   one, never a free lane and never a training-permitted lane; the MASKED pass uses the plan's free lanes and nothing
-  else (`maskedPassAdmits`: `google_free`, `workers_ai`, `openrouter_free`), never a paid lane of any terms.
+  else (`maskedPassAdmits`: `google_free`, `workers_ai`, `openrouter_free`), never a paid lane of any terms. Those
+  free models may train on what they see, which is why they see the masked text only (her rule, model plan draft 3:
+  real LP data goes to paid plans first and to free models only masked).
 - **The brief runs on her seats and never on a paid API** (13 Nov 2026). Its call is `BRIEF_ROUTE` in
   `dailyIntelligence.ts` (`important`, `seatFirst`, `neverPaid`): the Claude seat, then Codex, else a named stop, at
   every lever position. `requireModel` + `degradeAllowed` remain router options with no caller.
@@ -184,9 +186,15 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   committed-LP records cannot be read, the text names a COMMITTED LP, or it carries a commitment, deal-term or
   fund-figure marker (`LP_DATA_MARKERS`, one list for both sides). "Names a committed LP" reads the records, every way
   they name one (`committedLps`): the legal name, the name without its entity words ("Quillfeather Harbor"), the short
-  name (the first distinctive word, or an individual's surname), the people on its record (`lp_contact_link`), their
-  addresses and their own email domains (`person.email`, shared webmail domains excluded); if any of those reads fail,
-  the list is unreadable and the text is LP data. A text that names none of these and carries no marker is not LP data,
+  name (the first distinctive word, or an individual's surname), the name without its legal suffix ("Texas Ventures" for
+  "Texas Ventures Fund"), the people on its record (`lp_contact_link`), their addresses and their own email domains
+  (`person.email`, shared webmail domains excluded); if any of those reads fail, the list is unreadable and the text is
+  LP data. **A one-word short name that is an everyday word or a place** ("Example", "Texas"; the closed list
+  `COMMON_SHORT_NAMES` in `shared/ai/lpFence.mjs`) names the LP only next to an entity word ("Example Trust's
+  commitment", "the Texas family office", "Foundation of Texas", "Mr. Example"), or alone in a sentence about an LP
+  relationship (a commitment, a wire, a close, a K-1, an allocation, an investment, a fund): "Example Ventures
+  research" is not LP data, "Example wired its commitment" is. Any short name not on that list, and every name of two
+  words or more, matches alone, in any case or spacing (a word not known to be common is the LP: fail closed). A text that names none of these and carries no marker is not LP data,
   whatever figures it holds. **Callers tied to a committed LP record declare it** (`confidential`): meeting close-out,
   Live Help, the meeting brief and after-notes (`meetingIsConfidential`), and the read of an email from a committed LP
   (`inboundRead`). **Work on a fund-side machine** (every INVESTMENT,
@@ -199,7 +207,8 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   **The LP row's masked step fails closed** (`runAi` in `src/worker/ai/runAi.ts`). When the seats do not complete LP
   work, the same work goes to the free lanes with every name the records give for a committed LP (and each distinctive
   word of those names), every portfolio company, every deal-term phrase and EVERY figure (bare numbers, "4.6M", "2M",
-  percentages, $-amounts) replaced by stand-ins (`maskPrivateInputs`: text naming a committed LP or carrying a marker has every figure
+  percentages, $-amounts, k/m shorthand such as "2.5m" and "250k", and figures in words such as "two million" or "twenty
+  percent") replaced by stand-ins (`maskPrivateInputs`: text naming a committed LP or carrying a marker has every figure
   masked, and the step runs on no other text), and the answer is restored. It
   runs ONLY when the fence found the LP data in the text (a committed LP named, or a marker). It does not run, and the
   run waits for a seat by name, when: the caller DECLARED the work private (`confidential`, which every fund-side

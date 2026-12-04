@@ -112,9 +112,12 @@ const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A stated sum of money ("$2.5M", "$250,000", "$3 million"): a deal term wherever it appears. */
 const AMOUNT = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kmb]n?|mm|million|billion|thousand))?\b/gi;
 const DEAL_FIGURE = /\b\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent\b|bps\b|basis points?\b|[kmb]n?\b|mm\b|million\b|billion\b|thousand\b|x\b))?/gi;
+/** A figure written in words ("two million", "half a million", "fifty thousand", "twenty percent", "millions"). */
+const NUM_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half|quarter|a|an|and|several|few|couple|of)";
+const WORD_FIGURE = new RegExp(`\\b(?:${NUM_WORD}[\\s-]+){0,6}(?:hundred|thousand|million|billion|trillion|mil)s?\\b|\\b(?:${NUM_WORD}[\\s-]+){1,4}(?:percent|per\\s+cent|basis\\s+points?|bps)\\b`, "gi");
 const STAND_IN = /\[(?:Investor [A-Z]+|Company [A-Z]+|amount \d+|deal term \d+)\]/g;
 const WITH_STAND_INS = new RegExp(`(${STAND_IN.source})`, "g");
-const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${DEAL_FIGURE.source}`, "gi");
+const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${WORD_FIGURE.source}|${DEAL_FIGURE.source}`, "gi");
 
 /**
  * MASKED, NEVER BLOCKED (owner ruling, 19 Nov 2026): the free Gemini first read reads every partner email, with the

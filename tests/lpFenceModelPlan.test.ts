@@ -5,7 +5,8 @@ import type { Actor } from "../src/worker/services/authorize";
 import { maskedPassAdmits, runAi, type RunAiInput } from "../src/worker/ai/runAi";
 import { FUND_SIDE_MACHINE_KEYS } from "../src/shared/ai/contentClass";
 import { MACHINE_REGISTRY } from "../src/shared/registry/machines";
-import { lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
+import { COMMON_SHORT_NAMES, lpFence, lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
+import { lpAliases } from "../src/worker/ai/committedLps";
 
 /**
  * THE LP ROW'S MASKED STEP, AND EVERY WAY IT FAILS CLOSED (model plan draft 3, owner 4 Dec 2026: "ok yes go with draft 3").
@@ -314,6 +315,29 @@ describe("F1: committed-LP text is spotted by its short name, a contact, an emai
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
   }, 60_000);
 
+  it("a contact's first name alone, in LP text, is masked too", async () => {
+    const v = vendors();
+    await runAi(env(), LP_CALL({ inputs: ["Quillfeather update: Dana asked for the quarterly letter before Friday."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(v.seen.bodies.join("\n"), "the first name never left").not.toMatch(/\bDana\b/i);
+  }, 60_000);
+
+  it("a committed LP person's shared webmail address alone makes it LP data, and the address is masked", async () => {
+    await t.db.prepare("INSERT OR IGNORE INTO person (id, full_name, email, organization) VALUES ('per_quill_gm', 'Sam Okafor', 'sam.okafor.cio@gmail.com', ?1)").bind(LP_NAME).run();
+    const v = vendors();
+    await runAi(env(), LP_CALL({ inputs: ["Forwarded: a message from sam.okafor.cio@gmail.com asking for the quarterly letter."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(v.seen.bodies.join("\n"), "the address never left").not.toMatch(/sam\.okafor/i);
+  }, 60_000);
+
+  it("an inline confidential mark is declared work: never masked, no vendor sees it, the run waits for a seat", async () => {
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ inputs: ["<!-- confidential -->\nNotes on the Room budget for next month."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies, "no vendor was asked").toEqual([]);
+    expectSeatWait(run);
+    expectSkipped(/declared private is never masked/);
+  }, 60_000);
+
   it("an email domain of the LP's people alone makes it LP data, and the domain is masked", async () => {
     const v = vendors();
     await runAi(env(), LP_CALL({ inputs: [`A note came in from ops@${LP_DOMAIN} asking for the quarterly letter before Friday.`] }), { fetchImpl: v.fetchImpl });
@@ -417,6 +441,18 @@ describe("F2: declared-private text is never masked out, and the LP row's masked
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
   }, 60_000);
 
+  it("LP text the fence found: figures written in words, k/m shorthand and bare digits are masked before a free lane", async () => {
+    const v = vendors();
+    const { run } = await runAi(
+      env(),
+      LP_CALL({ inputs: [`${LP_NAME} is in for two million, maybe half a million more; fees of fifty thousand, twenty percent carry; also 2.5m, 250k and 1,000,000.`] }),
+      { fetchImpl: v.fetchImpl },
+    );
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(v.seen.bodies.join("\n"), "no figure in words or shorthand left").not.toMatch(/two million|half a million|fifty thousand|twenty percent|2\.5m|250k|1,000,000/i);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+  }, 60_000);
+
   it("the masked pass reaches only the plan's free lanes: a paid lane whose terms permit training is never asked", async () => {
     // A paid OpenRouter lane marked training-permitted, the free lanes stood down, and the lever open to paid lanes.
     await setLever("MODERATE");
@@ -460,5 +496,59 @@ describe("outage: the committed-LP records fail closed at the source", () => {
       const list = await committedLps(flaky, "west-peek");
       expect(list.readable, `${broken} unreadable`).toBe(false);
     }
+  });
+});
+
+/*
+ * SHORT NAMES THAT ARE COMMON WORDS (coordinator's decision 4 Dec 2026): "Example", "Texas" name the LP only next to an
+ * entity word or in a sentence about an LP relationship; a distinctive short name, and any name of two words or more,
+ * matches alone. Both directions are tested, against the aliases the records really produce.
+ */
+describe("a committed LP's short name that is a common word", () => {
+  const fenced = (text: string, legal: string, type = "FAMILY_OFFICE"): boolean =>
+    lpFence({ inputs: [text], committedLpNames: lpAliases(legal, type), committedLpListReadable: true }).lpData;
+
+  it("the rule really applies: the short name of 'Example Committed Trust' is 'Example', and it is on the list", () => {
+    expect(lpAliases("Example Committed Trust", "FAMILY_OFFICE")).toContain("Example");
+    expect(COMMON_SHORT_NAMES.has("example")).toBe(true);
+    expect(COMMON_SHORT_NAMES.has("texas")).toBe(true);
+    for (const w of COMMON_SHORT_NAMES) expect(w, "one lower-case word").toMatch(/^[a-z]+$/);
+  });
+
+  it("alone in a sentence about something else, it is not LP data", () => {
+    expect(fenced("Example Ventures research: who founded it, cite sources.", "Example Committed Trust")).toBe(false);
+    expect(fenced("Book the Texas barbecue tour for the Room.", "Texas Committed Trust")).toBe(false);
+  });
+
+  it("next to an entity word, in any case, spacing or possessive, it is LP data", () => {
+    for (const text of [
+      "Example Trust's commitment came through.",
+      "Note from EXAMPLE   TRUST about the letter.",
+      "example trust’s team asked for the letter.",
+      "the Example family office asked for the letter.",
+      "Example's foundation asked for the letter.",
+      "A note from the Foundation of Example about the letter.",
+      "Mr. Example asked for the letter.",
+    ]) expect(fenced(text, "Example Committed Trust"), text).toBe(true);
+  });
+
+  it("in an email signature or a forwarded header, it is LP data", () => {
+    expect(fenced("Thanks,\nPat\nExample Trust | Chief Investment Officer", "Example Committed Trust")).toBe(true);
+    expect(fenced("---------- Forwarded message ---------\nFrom: Example Family Office <ops@example.org>\nSubject: letter", "Example Committed Trust")).toBe(true);
+  });
+
+  it("alone in a sentence about an LP relationship (a commitment, a wire, a close), it is LP data: doubt counts", () => {
+    for (const text of ["Example wired its commitment today.", "Example is in at first close.", "Example asked about the K-1."]) {
+      expect(fenced(text, "Example Committed Trust"), text).toBe(true);
+    }
+  });
+
+  it("its name without the legal suffix matches alone: 'Texas Ventures' for 'Texas Ventures Fund'", () => {
+    expect(fenced("Texas Ventures research: who runs it?", "Texas Ventures Fund")).toBe(true);
+  });
+
+  it("a distinctive short name matches alone, with no entity word and no LP sentence", () => {
+    expect(fenced("Quillfeather asked for the quarterly letter.", "Quillfeather Harbor Trust")).toBe(true);
+    expect(fenced("Book the barbecue tour with Zephyrine.", "Zephyrine Committed Trust")).toBe(true);
   });
 });
