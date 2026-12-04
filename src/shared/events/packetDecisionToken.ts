@@ -180,6 +180,15 @@ export function readReply(body: string): ReplyRead {
 }
 
 /**
+ * The packet codes in the QUOTED part of a reply (the email she answered), never her new words. One code means the
+ * reply is on that one packet's thread; zero or several means it is not tied to one packet.
+ */
+export function quotedPacketTokens(body: string): string[] {
+  const fresh = new Set([...newTextOf(body).matchAll(TAG)].map((h) => h[2]!.toUpperCase()));
+  return [...new Set([...body.matchAll(TAG)].map((h) => h[2]!.toUpperCase()))].filter((t) => !fresh.has(t));
+}
+
+/**
  * The paragraph the email carries, so nobody has to remember the scheme. Plain language, no IDs a
  * human has to copy, and a worked example of BOTH answers — item 9: "the mail in front of them
  * says how to answer it."

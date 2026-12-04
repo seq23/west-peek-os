@@ -1,7 +1,10 @@
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { mailAuthority } from "../../shared/intake/partnerAuthority";
-import { expiryFor, mintToken, readReply, tagFor } from "../../shared/events/packetDecisionToken";
+import { expiryFor, mintToken, newTextOf, quotedPacketTokens, readReply, tagFor, type ReplyRead } from "../../shared/events/packetDecisionToken";
+import { confirmsOf } from "../../shared/intake/replyMeaning";
+import { readInbound } from "./inboundRead";
+import type { Reader } from "./partnerUnderstood";
 import { decidePacket, RoomPacketError, type PacketRow } from "./roomPacket";
 import { actorForFirmUser } from "./authorize";
 
@@ -83,13 +86,38 @@ const NOTHING: ReplyOutcome = { decided: false, packetId: null, decision: null, 
  */
 export async function applyReplyDecision(
   env: Env,
+  /** `body` is the DECODED text part, never raw MIME: `newTextOf` cuts at the first "From:" line, which in raw MIME is the header block. */
   message: { fromHeader: string | null; authenticationResults: string | null; subject: string; body: string },
+  deps: { readers?: readonly Reader[] } = {},
 ): Promise<ReplyOutcome> {
-  const read = readReply(message.body);
-  if (!read.decision && !read.unsure) return NOTHING;
-
   const firmScope = "west-peek";
   const authority = mailAuthority({ fromHeader: message.fromHeader, authenticationResults: message.authenticationResults });
+  let read: ReplyRead = readReply(message.body);
+  if (!read.decision && !read.unsure) {
+    /*
+     * HER PLAIN "APPROVE ALL" ON PARKER'S OWN THREAD (4 Dec 2026). She hit Reply on the Room and the Workshop emails
+     * and wrote "Approve all" / "Keep it - approve all" without the code; both packets stayed PROPOSED and her yes
+     * went to Wren as a new card. The code is still the packet's address: it is in the QUOTED email she answered,
+     * once, and the sender must still be an authenticated partner. What her words MEAN is read by the model (never a
+     * word list); only a plain yes keeps it and a plain no declines it. Anything else (a question, a change, no
+     * model) decides nothing and routes as an ordinary reply, exactly as before.
+     */
+    const quoted = quotedPacketTokens(message.body);
+    if (quoted.length !== 1 || !authority.isAssignment) return NOTHING;
+    const said = newTextOf(message.body).trim();
+    if (!said) return NOTHING;
+    const { read: meaning } = await readInbound(env, {
+      context: "Parker's packet email for one monthly Room or Workshop asks the partner to keep it (approve it as proposed) or say no to it",
+      from: message.fromHeader ?? authority.partnerAddress ?? "",
+      subject: message.subject,
+      words: said,
+      firmScope,
+      employeeId: "aie_parker",
+    }, deps.readers);
+    const meant = confirmsOf(meaning);
+    if (!meant.confirmed && !meant.declined) return NOTHING;
+    read = { decision: meant.confirmed ? "APPROVED" : "DECLINED", token: quoted[0]!, reason: said.slice(0, 2000), unsure: null };
+  }
 
   const refuse = async (why: string, token: string | null): Promise<ReplyOutcome> => {
     /*
