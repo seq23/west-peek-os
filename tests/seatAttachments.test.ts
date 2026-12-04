@@ -233,13 +233,14 @@ describe("the Mac side: a seat declares only what its own probe proved", () => {
 
 describe("the router: a file goes to a seat only if that seat's claimer proved it can read the kind", () => {
   it("a seat that PROVED document reading serves a document call at $0; the bytes reach the holder; the files are deleted after", async () => {
-    await awake("codex", [attachmentCapability("codex", "document")]);
-    const c = claimerThatReads(["codex"]);
+    // A document read is READING (kind 3, draft 3): its only Worker seat is Claude Code.
+    await awake("claude_code", [attachmentCapability("claude_code", "document")]);
+    const c = claimerThatReads(["claude_code"]);
     const { run } = await runAi(env(), DOC_CALL());
     await c.stop();
     expect(run.status).toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT READ THE FILE (codex)");
-    expect(run.model).toBe("codex-local");
+    expect(run.output_text).toContain("SEAT READ THE FILE (claude_code)");
+    expect(run.model).toBe("claude-code-local");
     expect(c.seenBytes).toEqual(["%PDF-1.4 a small deck"]);
     const [row] = await rows();
     expect(row!.status).toBe("REPORTED");
@@ -248,31 +249,41 @@ describe("the router: a file goes to a seat only if that seat's claimer proved i
     expect(bucket.store.size, "nothing is left in R2").toBe(0);
   }, 60_000);
 
-  it("a CONFIDENTIAL document in hard work never reaches the Codex seat, proof or no proof; in short work Codex reads it only as the backup to Claude (13 Nov 2026)", async () => {
-    // Private HARD work (a partner reads the result unchecked): Claude Code only. Codex is awake, proved it can read
-    // documents, and is claiming — and is still never parked the file.
+  it("a CONFIDENTIAL document takes the LP row (draft 3): Claude Code first, Codex only as its backup and only with proof, and never a free lane — a document cannot be masked", async () => {
+    const asked: string[] = [];
+    const noVendor = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      let model = "";
+      try { model = String((JSON.parse(String(init?.body ?? "{}")) as { model?: string }).model ?? ""); } catch { /* not JSON */ }
+      asked.push(`${new URL(url).host} ${model}`);
+      return new Response("{}", { status: 500 });
+    }) as unknown as typeof fetch;
+    const confidential = DOC_CALL([DECK], undefined, true);
+    // Claude away, Codex awake and proved it reads documents: Codex, the LP row's second lane, reads it.
     await awake("codex", [attachmentCapability("codex", "document")]);
     const c = claimerThatReads(["codex"]);
-    const confidential = DOC_CALL([DECK], undefined, true);
-    const { run } = await runAi(env(), { ...confidential, budgetContext: { ...confidential.budgetContext, important: true } }, { fetchImpl: (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch });
+    const { run } = await runAi(env(), { ...confidential, budgetContext: { ...confidential.budgetContext, important: true } }, { fetchImpl: noVendor });
     await c.stop();
-    expect(await rows(), "nothing was parked for Codex").toEqual([]);
-    expect(c.seenBytes).toEqual([]);
-    expect(run.model ?? "").not.toBe("codex-local");
-    // The same confidential document in short, checkable work, with Claude Code away: Codex is its backup, and only
-    // because its claimer proved it can read the kind.
-    const c2 = claimerThatReads(["codex"]);
-    const { run: backup } = await runAi(env(), confidential, { fetchImpl: (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch });
-    await c2.stop();
     expect((await rows()).map((r) => r.seat)).toEqual(["codex"]);
-    expect(backup.output_text).toContain("SEAT READ THE FILE (codex)");
+    expect(run.output_text).toContain("SEAT READ THE FILE (codex)");
     // With Claude Code awake and able to read it, Claude takes it and Codex is not asked.
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
     await awake("claude_code", [attachmentCapability("claude_code", "document")]);
     const c3 = claimerThatReads(["claude_code", "codex"]);
-    await runAi(env(), confidential, { fetchImpl: (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch });
+    await runAi(env(), confidential, { fetchImpl: noVendor });
     await c3.stop();
     expect((await rows()).map((r) => r.seat)).toEqual(["claude_code"]);
+    // Both seats gone: the LP row's masked free step is skipped for a document, so no FREE lane ever sees the file
+    // (a paid no-training lane the spend lever allows may still be tried, exactly as before draft 3).
+    await t.db.prepare("DELETE FROM subscription_seat_run").run();
+    await t.db.prepare("DELETE FROM subscription_seat_device").run();
+    const { run: none } = await runAi(env(), confidential, { fetchImpl: noVendor });
+    expect(none.status).not.toBe("COMPLETED");
+    for (const a of asked) {
+      expect(a, "never Gemini free").not.toMatch(/^generativelanguage/);
+      expect(a, "never a :free model").not.toMatch(/:free$/);
+      expect(a, "never Workers AI").not.toMatch(/@cf\//);
+    }
   }, 90_000);
 
   it("a seat that did NOT prove it is never parked the file — the call never touches the queue", async () => {
