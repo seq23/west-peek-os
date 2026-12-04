@@ -404,6 +404,8 @@ describe("F1: the partner-mail readers honour a committed-LP declaration", () =>
       const gemini = await maskedFreeRead(env(), input, "google_free");
       expect(seat.ok).toBe(false);
       expect(gemini.ok).toBe(false);
+      // Refused at its own door, before any masking or any lane: not only by the router behind it.
+      expect(gemini.detail).toMatch(/^declared confidential/);
     } finally {
       vi.unstubAllGlobals();
     }
