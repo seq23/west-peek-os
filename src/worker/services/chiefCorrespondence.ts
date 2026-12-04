@@ -91,8 +91,8 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     return { ok:sent, id:row.id, sent, ...(sent ? {} : { code:"DELIVERY_UNCONFIRMED" }) };
   } catch (err) {
     if (err instanceof EffectError && err.code === "already_executed") {
-      // The effect row says it went: record what the executor recorded, never send again.
-      const went = await env.WP_OS_DB.prepare("SELECT gmail_message_id FROM external_effect_request WHERE id=?1 AND state='EXECUTED'")
+      // The executor already ran this effect: record the provider id it kept, never send again.
+      const went = await env.WP_OS_DB.prepare("SELECT gmail_message_id FROM external_effect_request WHERE id=?1")
         .bind(row.effect_id).first<string>("gmail_message_id");
       await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state=?2 WHERE id=?1").bind(row.id, went ? "SENT" : "UNCONFIRMED").run();
       return went ? { ok: true, id: row.id, sent: true, already: true } : { ok: false, id: row.id, code: "DELIVERY_UNCONFIRMED" };
