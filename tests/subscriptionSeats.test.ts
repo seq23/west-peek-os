@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import type { Actor } from "../src/worker/services/authorize";
-import { runAi } from "../src/worker/ai/runAi";
+import { FREE_WORKER_KEYS, runAi } from "../src/worker/ai/runAi";
 import { isSearchGrounded } from "../src/shared/ai/models";
 import { isProviderOutage, outageKind, shouldBackOff } from "../src/shared/ai/providerFailure";
 import { handleSubscriptionSeatReport } from "../src/worker/services/subscriptionSeats";
@@ -73,8 +73,12 @@ const PRIVATE_CALL = {
   routing: { category: "OPERATIONS" as const, taskClass: "employee-work" },
 };
 
-/** The same private call as HARD work (a partner reads it unchecked): the Claude Code seat only, never Codex. */
-const PRIVATE_HARD_CALL = { ...PRIVATE_CALL, budgetContext: { ...PRIVATE_CALL.budgetContext, important: true } };
+/**
+ * The same private call, also marked important. `confidential: true` declares REAL LP DATA (lpFence.mjs), so it takes the
+ * plan's LP row (model plan draft 3, 4 Dec 2026): Claude Code, then Codex on her ChatGPT plan (her 13 Nov 2026 backup),
+ * then free lanes on MASKED text only. Marking it important changes nothing: no caller can name its way out of the LP row.
+ */
+const LP_DATA_CALL = { ...PRIVATE_CALL, budgetContext: { ...PRIVATE_CALL.budgetContext, important: true } };
 
 /** The same judgement call declared PUBLIC — the only content the Codex seat may see (3 Nov 2026). */
 const PUBLIC_CALL = {
@@ -84,8 +88,11 @@ const PUBLIC_CALL = {
   budgetContext: { expectedOutputTokens: 200, judgement: true, publicModelApproved: true },
 };
 
-/** Public work she named to lead on her seats (`seatFirst`). Routine public work takes a free lane first (6 Nov 2026; tests/ladderOrder.test.ts). */
-const SEAT_FIRST_PUBLIC_CALL = { ...PUBLIC_CALL, budgetContext: { ...PUBLIC_CALL.budgetContext, seatFirst: true } };
+/**
+ * Public HIGH-STAKES work (kind 1, model plan draft 3): Claude Code first, then Codex on the Worker. Bulk public writing
+ * (`seatFirst` alone) has no Codex lane in the plan, so the two-seat cases below use kind 1.
+ */
+const SEAT_FIRST_PUBLIC_CALL = { ...PUBLIC_CALL, budgetContext: { ...PUBLIC_CALL.budgetContext, seatFirst: true, important: true } };
 
 const openRouterAnswers = (model: string, text: string) => () =>
   new Response(
@@ -102,6 +109,13 @@ function anyVendor(text: string): { fetchImpl: typeof fetch; seen: string[] } {
     return openRouterAnswers("anthropic/claude-sonnet-5", text)();
   }) as unknown as typeof fetch;
   return { fetchImpl, seen };
+}
+
+/** The lanes a run tried that are free lanes of the plan (modelOrder.json `free: true`), from its routing record. */
+async function freeLanesTried(runId: string): Promise<string[]> {
+  const row = await t.db.prepare("SELECT attempts_json FROM ai_run_routing WHERE ai_run_id = ?1").bind(runId).first<{ attempts_json: string }>();
+  expect(row, "the run has a routing record to read").toBeTruthy();
+  return (JSON.parse(row!.attempts_json) as Array<{ provider_key: string }>).map((a) => a.provider_key).filter((k) => FREE_WORKER_KEYS.has(k));
 }
 
 function env(): Env {
@@ -235,7 +249,7 @@ describe("the two seats are independent, which is the reason there are two", () 
     expect(seats.find((s) => s.seat === "codex")?.available).toBe(true);
   });
 
-  it("leads a PUBLIC run on the one awake seat while the other sleeps; a private HARD run is never offered to Codex", async () => {
+  it("leads a PUBLIC run on the one awake seat while the other sleeps; LP data goes to Codex as Claude's backup, never to a free lane", async () => {
     await heartbeat("codex", 5_000);
     await heartbeat("claude_code", 20 * 60 * 60 * 1000);
 
@@ -252,13 +266,16 @@ describe("the two seats are independent, which is the reason there are two", () 
     expect(seatsParked, "the awake seat was offered the run").toContain("codex");
     expect(seatsParked, "the sleeping seat was never assembled").not.toContain("claude_code");
 
-    // Private hard work (13 Nov 2026): Claude Code only, so the awake Codex seat is never offered the run at all.
-    // (Private work that is not hard may use Codex as Claude's backup: tests/ladderOrder.test.ts.)
+    // Real LP data (model plan draft 3, LP row): Claude Code first, Codex as its one backup on her plan (13 Nov 2026), so
+    // with Claude Code asleep the awake Codex seat IS offered it, the sleeping seat is not, and no free lane sees it raw.
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
-    const { run } = await runAi(env(), PRIVATE_HARD_CALL, { fetchImpl: anyVendor("a no-training vendor answered").fetchImpl });
+    const lpStub = anyVendor("a no-training vendor answered");
+    const { run } = await runAi(env(), LP_DATA_CALL, { fetchImpl: lpStub.fetchImpl });
     const privateParked = (await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? [];
-    expect(privateParked.map((r) => r.seat), "a private run was never parked for Codex").not.toContain("codex");
-    expect(run.model ?? "").not.toBe("codex-local");
+    expect(privateParked.map((r) => r.seat), "LP data was offered to Codex, Claude's backup").toContain("codex");
+    expect(privateParked.map((r) => r.seat), "the sleeping seat was never assembled for LP data").not.toContain("claude_code");
+    expect(await freeLanesTried(run.id), "no free lane saw the LP data unmasked").toEqual([]);
+    expect(run.model ?? "").not.toMatch(/:free$|@cf\//);
   }, 180_000);
 
   it("keeps a claimer that serves one seat away from the other seat's work", async () => {
@@ -632,7 +649,7 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     expect((await laneAvailability(env(), "claude_code")).available).toBe(false);
   });
 
-  it("an exhausted Claude Code hands a PUBLIC run to the Codex seat, with no 90-second wait and no Claude Code row parked — and never a private HARD one", async () => {
+  it("an exhausted Claude Code hands a PUBLIC run to the Codex seat, with no 90-second wait and no Claude Code row parked — and LP data takes the same backup, never a free lane", async () => {
     await heartbeat("claude_code", 5_000);
     await heartbeat("codex", 5_000);
     await markSeatExhausted(env(), { seat: "claude_code", deviceId: "mac-test", retryAfterSeconds: 3600 });
@@ -663,12 +680,18 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     const parkedSeats = (await t.db.prepare("SELECT DISTINCT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? [];
     expect(parkedSeats.map((r) => r.seat)).toEqual(["codex"]);
 
-    // The same state with private HARD content: Codex is never offered it; a no-training lane serves it.
+    // The same state with real LP data: Codex is the LP row's backup, so it is offered the run; Claude Code (exhausted)
+    // is not; no free lane sees it unmasked.
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
-    const priv = await runAi(env(), PRIVATE_HARD_CALL, { fetchImpl: anyVendor("a no-training vendor answered").fetchImpl });
-    expect(((await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? []).map((r) => r.seat)).not.toContain("codex");
-    expect(priv.run.model ?? "").not.toBe("codex-local");
-  }, 60_000);
+    const lpStub = anyVendor("a no-training vendor answered");
+    const priv = await runAi(env(), LP_DATA_CALL, { fetchImpl: lpStub.fetchImpl });
+    const lpParked = ((await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? []).map((r) => r.seat);
+    expect(lpParked, "LP data was offered to Codex, Claude's backup").toContain("codex");
+    expect(lpParked, "the exhausted seat was never offered LP data").not.toContain("claude_code");
+    expect(await freeLanesTried(priv.run.id), "no free lane saw the LP data unmasked").toEqual([]);
+    expect(priv.run.model ?? "").not.toMatch(/:free$|@cf\//);
+    // The Codex seat waits its full patience before the run moves on (78 s), so this case needs the same room as the one above.
+  }, 180_000);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
