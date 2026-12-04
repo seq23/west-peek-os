@@ -21,6 +21,7 @@ function standInRead(context: string, words: string): string | null {
   const said = words.trim();
   if (/^Porter asked him:/.test(context)) return inboundRead({ answer: confirmsHandOff(said) ? "yes" : /^\s*(?:no|nope|not)\b/i.test(said) ? "no" : "unsure" });
   if (/Brand emails are paused/.test(context)) return inboundRead({ answer: /^\s*(?:approve|approved|yes,? approve)\b/i.test(said) ? "yes" : /^\s*(?:no|not)\b/i.test(said) ? "no" : "not_an_answer" });
+  if (/^Parker's packet email/.test(context)) return inboundRead({ answer: /^\s*(?:keep it|keep|approve|approved|yes)\b/i.test(said) ? "yes" : /^\s*(?:no|not)\b/i.test(said) ? "no" : "not_an_answer" });
   const count = Number(/numbered 1 to (\d+)/.exec(context)?.[1] ?? 0);
   if (!/^Wynn's email/.test(context)) return null;
   const p = parseDraftReply(said);

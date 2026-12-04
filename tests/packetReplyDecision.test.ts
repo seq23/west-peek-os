@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { applyReplyDecision, tokenForPacket } from "../src/worker/services/packetReplyDecision";
@@ -6,6 +6,10 @@ import { expiryFor, howToAnswer, mintToken, newTextOf, readReply, tagFor, TOKEN_
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
+import { inboundRead } from "./helpers/aiShapes";
+import type { Reader } from "../src/worker/services/partnerUnderstood";
+
+vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
 /**
  * DECIDING A PACKET BY REPLYING — the threat model, proved.
@@ -393,5 +397,106 @@ describe("a reply arriving at the mailbox the Reply-To points at", () => {
       "SELECT payload_json FROM event_record WHERE event_type IN ('inbound_email.received','inbound_email.unrouted') ORDER BY created_at DESC LIMIT 1",
     ).first<{ payload_json: string }>())!;
     expect(JSON.parse(events.payload_json).triggers).toContain("#wpdealflow");
+  });
+});
+
+/**
+ * ─── HER PLAIN "APPROVE ALL" ON PARKER'S THREAD, AND THE REAL MIME SHAPE (4 Dec 2026) ──────────────
+ *
+ * She replied "Approve all" to the January Room email and "Keep it - approve all" to the Workshop email. Both packets
+ * stayed PROPOSED: the door was handed raw MIME (its quote-cutter stopped at the "From:" header, so no reply was ever
+ * read; the round-trip test above passed only because its "message" had no headers), and a reply without the code
+ * was never read as an answer. These tests deliver a real MIME message, and read plain words by the model.
+ */
+const says = (answer: string): Reader[] => [{ name: "SEAT", read: async () => ({ ok: true, text: inboundRead({ answer }), detail: "ok", reader: "CLAUDE" }) }];
+
+function mime(subject: string, text: string): string {
+  return [
+    `From: ${PARTNER_FROM}`,
+    `To: ${INTAKE_MAILBOX}`,
+    `Subject: ${subject}`,
+    "Message-ID: <reply-" + crypto.randomUUID() + "@westpeek.ventures>",
+    "In-Reply-To: <010001a2414c5fdf@email.amazonses.com>",
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="utf-8"',
+    "Content-Transfer-Encoding: 7bit",
+    "",
+    text,
+  ].join("\r\n");
+}
+
+const parkerQuote = (token: string): string[] => [
+  "On Dec 4, 2026, at 7:44 AM, Parker · West Peek <parker@joinwestpeek.com> wrote:",
+  ">",
+  "> How to answer this email",
+  `> To keep it: reply with \`#wpkeep-${token}\` — for example: "#wpkeep-${token} yes, book it for the 12th".`,
+  `> To say no: reply with \`#wpno-${token}\` and your reason.`,
+];
+
+describe("a real MIME reply on Parker's thread", () => {
+  it("a coded reply in a real MIME message decides the packet (the door used to read the headers)", async () => {
+    const id = await packet();
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const subject = "Re: ACTION REQUIRED: Parker: your January 2027 Room";
+    await deliver({ from: PARTNER_FROM, subject, "authentication-results": PASSES }, mime(subject, [`#wpkeep-${token} book it`, "", ...parkerQuote(token)].join("\r\n")));
+    expect(await status(id)).toBe("APPROVED");
+  });
+
+  it("her plain 'Approve all' with no code keeps the one packet the quoted email is for", async () => {
+    const id = await packet();
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const subject = "Re: ACTION REQUIRED: Parker: your January 2027 Room";
+    await deliver({ from: PARTNER_FROM, subject, "authentication-results": PASSES }, mime(subject, ["Approve all", "", "Sequoia Taylor", "General Partner", "", ...parkerQuote(token)].join("\r\n")));
+    expect(await status(id)).toBe("APPROVED");
+    const used = await env.WP_OS_DB.prepare("SELECT used_decision FROM evt_packet_decision_token WHERE token = ?1").bind(token).first<{ used_decision: string }>();
+    expect(used!.used_decision).toBe("APPROVED");
+  });
+
+  const plain = (token: string, words: string): string => [words, "", ...parkerQuote(token)].join("\n");
+
+  it("a plain no declines it, with her words kept as the reason", async () => {
+    const id = await packet();
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const out = await applyReplyDecision(env, { fromHeader: PARTNER_FROM, authenticationResults: PASSES, subject: "Re: Room", body: plain(token, "No, too close to the holidays") }, { readers: says("no") });
+    expect(out.decided).toBe(true);
+    expect(await status(id)).toBe("DECLINED");
+  });
+
+  it("words the model cannot call a yes or a no decide nothing and route as an ordinary reply", async () => {
+    const id = await packet();
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    for (const answer of ["unsure", "not_an_answer"]) {
+      const out = await applyReplyDecision(env, { fromHeader: PARTNER_FROM, authenticationResults: PASSES, subject: "Re: Room", body: plain(token, "Can we move the venue to Brooklyn?") }, { readers: says(answer) });
+      expect(out).toMatchObject({ decided: false, attempted: false, capture: null });
+    }
+    expect(await status(id)).toBe("PROPOSED");
+  });
+
+  it("no model answering decides nothing (never a word list)", async () => {
+    const id = await packet();
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const out = await applyReplyDecision(env, { fromHeader: PARTNER_FROM, authenticationResults: PASSES, subject: "Re: Room", body: plain(token, "Approve all") }, { readers: [] });
+    expect(out.decided).toBe(false);
+    expect(await status(id)).toBe("PROPOSED");
+  });
+
+  it("a plain yes from a sender who did not authenticate decides nothing", async () => {
+    const id = await packet();
+    const { token } = await tokenForPacket(env, { id, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" });
+    const out = await applyReplyDecision(env, { fromHeader: PARTNER_FROM, authenticationResults: FAILS, subject: "Re: Room", body: plain(token, "Approve all") }, { readers: says("yes") });
+    expect(out.decided).toBe(false);
+    expect(await status(id)).toBe("PROPOSED");
+  });
+
+  it("a plain yes under a quote that carries two packets' codes decides neither", async () => {
+    const a = await packet();
+    const b = await packet();
+    const ta = (await tokenForPacket(env, { id: a, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" })).token;
+    const tb = (await tokenForPacket(env, { id: b, proposed_for_month: LIVE_MONTH, firm_scope: "west-peek" })).token;
+    const body = ["Approve all", "", ...parkerQuote(ta), ">", ...parkerQuote(tb).map((l) => `> ${l}`)].join("\n");
+    const out = await applyReplyDecision(env, { fromHeader: PARTNER_FROM, authenticationResults: PASSES, subject: "Re: Room", body }, { readers: says("yes") });
+    expect(out.decided).toBe(false);
+    expect(await status(a)).toBe("PROPOSED");
+    expect(await status(b)).toBe("PROPOSED");
   });
 });
