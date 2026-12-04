@@ -186,16 +186,39 @@ export const FIGURE_PHRASE_SOURCE =
   `(?<![\\p{L}\\p{N}])(?:(?:${TOK}${JOIN}){0,8}${STRONG}(?:${JOIN}${TOK}){0,8}|${TOK}[\\s-]+(?:point|dot)[\\s-]+${TOK}(?:${JOIN}${TOK}){0,8}|(?:${TOK}${JOIN}){0,8}${TOK}(?=${PCT}))${PCT}?`;
 const FIGURE_PHRASE = new RegExp(FIGURE_PHRASE_SOURCE, "iu");
 
-/** Fund-economics words: next to a figure, the sentence is LP data (third review, F3). Doubt counts as LP data. */
-const FUND_ECONOMICS = [
-  /\b(?:called|capital calls?|commit(?:s|ted|ting|ments?)?|distribut(?:ed|es|ions?)|draw ?downs?|paid[- ]in|unfunded|contribut(?:ed|ions?)|wir(?:e|ed|es|ing)|targets?|targeting|clos(?:e|ed|es|ing)|rais(?:e|ed|es|ing)|limited partners?|fund size|carry|carried interest|management fees?|hurdle|preferred return|valuations?|net asset value|fund (?:one|two|three|four|five))\b/i,
-  /\b(?:NAV|DPI|TVPI|RVPI|IRR|MOIC|LPs?|AUM|Fund\s+(?:[IVX]+|\d+)|FUND\s+(?:[IVX]+|\d+))\b/,
+/**
+ * FUND ECONOMICS NEXT TO A FIGURE IS LP DATA (third review of PR #657, F3). Doubt counts as LP data. Two strengths:
+ *   · words that only ever describe fund money (committed, a commitment, NAV, a capital call, distributions, DPI, a
+ *     drawdown, "Fund II", …) count next to ANY figure: "Fund II closed at 40", "they took 15% of their commitment";
+ *   · everyday words that also describe fund money (called, commit, distributed, contributed, a close, a target, a
+ *     raise, a wire, carry, a valuation, LPs) count
+ *     next to a MONEY figure only (a currency sign, k/m/bn, million, a percentage, a multiple, or 1,000 and up):
+ *     "a $25M target", "LPs put in 12 million" count; "close at 9", "invite 3 LPs to the dinner" do not (LP prospects
+ *     are not LP data, owner ruling 4 Nov 2026).
+ */
+const FUND_ONLY = [
+  /\b(?:capital calls?|commit(?:ted|ting|ments?)|distributions?|draw ?downs?|paid[- ]in|unfunded|fund size|carried interest|management fees?|hurdle|preferred return|net asset value|fund (?:one|two|three|four|five))\b/i,
+  /\b(?:NAV|DPI|TVPI|RVPI|IRR|MOIC|AUM|Fund\s+(?:[IVX]+|\d+)|FUND\s+(?:[IVX]+|\d+))\b/,
 ];
+const FUND_TOO = [
+  /\b(?:called|commits?|distribut(?:ed|es|ing)|contribut(?:ed|es|ing|ions?)|targets?|targeting|clos(?:e|ed|es|ing)|rais(?:e|ed|es|ing)|wir(?:e|ed|es|ing)|carry|valuations?|limited partners?)\b/i,
+  /\bLPs?\b/,
+];
+/** A figure is MONEY when it carries a currency, a scale, a percentage or a multiple, or is 1,000 and up. */
+const MONEY = /[kmb]n?$|mm$|thousand|million|billion|trillion|\bmils?\b|grand|%|percent|per\s+cent|bps|basis\s+points?|x$|\d{4,}|\d{1,3}(?:,\d{3})+/i;
+function moneyFigureIn(bare) {
+  for (const m of bare.matchAll(new RegExp(FIGURE_PHRASE_SOURCE, "giu"))) {
+    const before = bare.slice(Math.max(0, m.index - 2), m.index);
+    if (/[$€£¥]/.test(before) || MONEY.test(m[0].trim())) return true;
+  }
+  return false;
+}
 /** What is not a fund figure: a stand-in, a year in a date phrase, a clock time, a day of a month, an ordinal, a fund's own number. */
 const NOT_A_FIGURE = [
   /\[(?:Investor|Company) [A-Z]+\]|\[(?:amount|deal term) \d+\]|\[REDACTED:[^\]]*\]/g,
   /\b(?:in|since|by|until|till|from|through|thru|during|early|late|mid|fy|of|before|after)\s+(?:19|20)\d{2}\b(?![\d,%]|\.\d)/gi,
   /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b(?:,?\s+(?:19|20)\d{2}\b)?/gi,
+  /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+(?:19|20)\d{2}\b)?/gi,
   /\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![a-z])|\b\d{1,2}:\d{2}\b/gi,
   /\b\d+(?:st|nd|rd|th)\b/gi,
   /\b(?:Fund|FUND)\s+(?:[IVX]+|\d+)\b/g,
@@ -207,9 +230,10 @@ const units = (text) => String(text ?? "").split(/(?<=[.!?;])\s+|\n\s*\n/);
 export function fundFigureIn(texts) {
   for (const text of texts ?? []) {
     for (const unit of units(text)) {
-      if (!FUND_ECONOMICS.some((w) => w.test(unit))) continue;
+      const only = FUND_ONLY.some((w) => w.test(unit));
+      if (!only && !FUND_TOO.some((w) => w.test(unit))) continue;
       const bare = NOT_A_FIGURE.reduce((s, re) => s.replace(re, " "), unit);
-      if (FIGURE_PHRASE.test(bare)) return true;
+      if (only ? FIGURE_PHRASE.test(bare) : moneyFigureIn(bare)) return true;
     }
   }
   return false;

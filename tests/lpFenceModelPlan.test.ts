@@ -762,3 +762,25 @@ describe("third review F4: a spoken figure is one phrase, masked whole, and the 
     expect(m.restore("Thanks [Investor A], [amount 1] noted.")).toBe("Thanks Quillfeather, twelve point five million noted.");
   });
 });
+
+describe("third review F3: everyday words count next to a MONEY figure only", () => {
+  it("a close, a target, a raise, a wire or LPs next to money is LP data", () => {
+    for (const text of ["We raised 12 million so far.", "Wire 750k on Friday.", "LPs put in 2.5m.", "The target is twenty percent.", "Closed at 40,000,000."]) {
+      expect(fundFigureIn([text]), text).toBe(true);
+    }
+  });
+  it("NEGATIVE PROOF: the same words next to a count or a time are not (LP prospects and events run free)", () => {
+    for (const text of [
+      "Draft the run of show for the founder dinner: doors 6pm, two panels, close at 9.",
+      "Intro email to an LP prospect: limited partner, investor in two emerging managers.",
+      "Invite 3 LPs to the Room dinner.",
+    ]) expect(fundFigureIn([text]), text).toBe(false);
+  });
+});
+
+describe("third review F3: dates written day-first are not figures", () => {
+  it("'15 Sep 2026' next to 'called' is not LP data; 'called 4.2M' is", () => {
+    expect(fundFigureIn(["The first run, 15 Sep 2026, came back weak, which the operator rightly called weak."])).toBe(false);
+    expect(fundFigureIn(["We called 4.2M on 15 Sep 2026."])).toBe(true);
+  });
+});

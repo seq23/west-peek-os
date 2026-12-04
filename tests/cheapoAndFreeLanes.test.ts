@@ -320,7 +320,8 @@ describe("the hard line: LP names and deal terms never reach a lane that may tra
       {
         purpose: "Draft the LP report for Fund I",
         actor: MP_ACTOR,
-        inputs: ["Ferndale Partners committed $2m at a 2% fee"],
+        // Text the fence reads as clean (no committed LP, no figure): only the flag can keep it off a free lane.
+        inputs: ["Ferndale Partners asked for the quarterly report draft."],
         // PUBLIC on purpose: the label alone would have permitted a free lane. The flag is a fact
         // about the WORDS, and this is the case it exists for.
         sensitivity: "PUBLIC",
@@ -335,6 +336,23 @@ describe("the hard line: LP names and deal terms never reach a lane that may tra
     expect(routing.explanation).not.toContain("Free frontier capacity");
   });
 
+  it("and a commitment with its figures needs no flag: the fence reads it as LP data and keeps it off every free lane", async () => {
+    // Third review of PR #657 (F3): fund figures are LP data with or without a marker phrase or a caller's flag.
+    const { fetchImpl, seen } = hostRouter({
+      "generativelanguage.googleapis.com": () => OK_GEMINI_SHAPE("should not happen"),
+      "openrouter.ai": () => OK_OPENAI_SHAPE("the LP report"),
+    });
+    const { run } = await runAi(
+      env(),
+      { purpose: "Draft the LP report for Fund I", actor: MP_ACTOR, inputs: ["Ferndale Partners committed $2m at a 2% fee"], sensitivity: "PUBLIC", budgetContext: { judgement: true } },
+      { fetchImpl },
+    );
+    expect(run.status).toBe("COMPLETED");
+    expect(run.model).not.toContain(":free");
+    expect(seen).not.toContain("generativelanguage.googleapis.com");
+    expect((await routingFor(run.id)).explanation).not.toContain("Free frontier capacity");
+  });
+
   it("and the NEGATIVE PROOF: the identical call WITHOUT the flag does reach a free lane", async () => {
     const { fetchImpl } = hostRouter({
       "generativelanguage.googleapis.com": () => OK_GEMINI_SHAPE("the report"),
@@ -345,7 +363,7 @@ describe("the hard line: LP names and deal terms never reach a lane that may tra
       {
         purpose: "Draft the LP report for Fund I",
         actor: MP_ACTOR,
-        inputs: ["Ferndale Partners committed $2m at a 2% fee"],
+        inputs: ["Ferndale Partners asked for the quarterly report draft."],
         sensitivity: "PUBLIC",
         budgetContext: { judgement: true },
       },
