@@ -752,7 +752,7 @@ function selfTest() {
     ["a phase the role table does not name is refused", () => dutyFor(good, { jobs: { WEB_PROPERTY_CHANGE: { PLAN: "nobody" } } }).ok === false],
     ["every registered kind has a job class for every phase", () => Object.keys(DUTIES).every((k) => { const phases = Object.entries(loadRoles().jobs?.[k] ?? {}); return phases.length > 0 && phases.every(([, c]) => JOB_CLASSES.includes(c)); })],
     ["a site job still has its three phases", () => ["PLAN", "BUILD", "LAND"].every((ph) => JOB_CLASSES.includes(loadRoles().jobs?.WEB_PROPERTY_CHANGE?.[ph]))],
-    ["a partner session's one phase is HARD work", () => loadRoles().jobs?.PARTNER_SESSION?.SESSION === "HARD"],
+    ["a partner session's one phase is HIGH_STAKES work", () => loadRoles().jobs?.PARTNER_SESSION?.SESSION === "HIGH_STAKES"],
     ["a partner session runs its SESSION phase and nothing else", () => dutyFor({ card_kind: "PARTNER_SESSION", phase: "SESSION", model: "opus", max_seconds: 7200 }).ok === true && dutyFor({ card_kind: "PARTNER_SESSION", phase: "BUILD", model: "opus", max_seconds: 7200 }).ok === false],
     ["a job dir cannot escape ~/GitHub/wpos-jobs", () => !jobDirFor("../../etc").includes("..")],
     ["every duty script named here exists", () => Object.values(DUTIES).every((s) => existsSync(path.join(REPO_ROOT, s)))],

@@ -72,7 +72,7 @@ import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../li
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
-import { routeFor, runInOrder } from "../lib/model-roles.mjs";
+import { routeFor, runInOrder, spawnAgy } from "../lib/model-roles.mjs";
 import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
 import { landLinesNote, parseLandCheck, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
@@ -660,6 +660,10 @@ export async function runModel(opts, deps = {}) {
     route,
     runBrain: deps.runBrain ?? (() => spawnClaude(opts)),
     runWorker: deps.runWorker ?? (() => spawnCodex(opts)),
+    // agy (her Google AI Pro plan) stands in the row where the chain list puts it; skipped by name at 0% (model plan draft 3).
+    // A caller that injects its own Claude or Codex (a test, a dry run) never starts the real agy by accident.
+    runAgy: deps.runAgy ?? (deps.runBrain || deps.runWorker ? undefined : (model) => spawnAgy({ prompt: opts.prompt, model, cwd: opts.cwd, addDirs: opts.addDirs ?? [], signal: opts.signal })),
+    agyReady: deps.agyReady,
     brainSpent,
     workerSpent: deps.workerSpent ?? codexSpentUsage,
     // Codex counts only when it is signed in with her ChatGPT plan, never an API key (which bills per token).

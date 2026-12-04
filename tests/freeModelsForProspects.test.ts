@@ -53,13 +53,16 @@ interface Scenario {
 }
 interface Seen {
   calls: Array<{ host: string; model: string; grounded: boolean; geminiKey?: string; maxPrice?: unknown }>;
+  /** Every request body any vendor received, raw: what left the building. */
+  bodies: string[];
 }
 
 /** One stub for every vendor, routed by host. Records which host and model each call reached. */
 function vendors(sc: Scenario = { grounding: "ok" }): { fetchImpl: typeof fetch; seen: Seen } {
-  const seen: Seen = { calls: [] };
+  const seen: Seen = { calls: [], bodies: [] };
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
+    seen.bodies.push(`${new URL(url).host} ${String(init?.body ?? "")}`);
     const host = new URL(url).host;
     const body = (() => {
       try {
@@ -223,19 +226,20 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     expect(["openrouter_free", "google_free"]).toContain(await providerOf(run.id));
   }, 60_000);
 
-  it("text naming a committed LP never reaches a free lane; Codex is only the backup to Claude, and never for hard work (13 Nov 2026)", async () => {
-    // HARD private work (a partner reads it unchecked), Claude away, Codex awake and claiming: it waits for Claude.
+  it("text naming a committed LP never reaches a free lane unmasked; the LP row is Claude, then Codex (draft 3), and a free lane sees only stand-ins", async () => {
+    // Important LP work, Claude away, Codex awake and claiming: Codex, the LP row's second lane, takes it. No vendor.
     await awake("codex");
     const c = claimer(["codex"]);
     const v = vendors();
     const hard = NAMES_COMMITTED_LP();
     const { run } = await runAi(env(), { ...hard, budgetContext: { ...hard.budgetContext, important: true } }, { fetchImpl: v.fetchImpl });
     await c.stop();
-    expect(c.handled, "Codex never took private hard work").toEqual([]);
-    expect(run.status).toBe("PREFLIGHT_BLOCKED");
-    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is private hard work \(the Claude Code seat only; never Codex, never a free lane\)/);
-    expect(v.seen.calls, "no vendor was called").toEqual([]);
-    // The same private text as SHORT work: Claude is away, so Codex, its backup, takes it. Still no free lane, no vendor.
+    expect(c.handled, "Codex is the LP row's backup to Claude").toEqual(["codex"]);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+    expect(v.seen.calls, "no vendor was called while a seat could").toEqual([]);
+    await t.db.prepare("DELETE FROM subscription_seat_device").run();
+    await awake("codex");
+    // The same LP text as SHORT work: Claude is away, so Codex takes it. Still no free lane, no vendor.
     const c2 = claimer(["codex"]);
     const v1 = vendors();
     const { run: backup } = await runAi(env(), NAMES_COMMITTED_LP(), { fetchImpl: v1.fetchImpl });
@@ -260,27 +264,39 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     expect(TRAINING_LANES).not.toContain(await providerOf(paid.id));
     const attempts = paid.status === "COMPLETED" ? (JSON.parse((await routingOf(paid.id)).attempts_json) as Array<{ provider_key: string }>) : [];
     for (const a of attempts) expect(TRAINING_LANES).not.toContain(a.provider_key);
+    // Whatever was asked, the name went only to a paid no-training lane: never to Gemini free or a `:free` model.
+    for (const body of v2.seen.bodies.filter((b) => /Example Committed Trust/i.test(b))) {
+      expect(body.startsWith("generativelanguage.googleapis.com"), body.slice(0, 80)).toBe(false);
+      expect(body, "never a :free model").not.toMatch(/:free"/);
+    }
   }, 60_000);
 
-  it("text carrying a commitment amount never reaches a training-permitting lane either", async () => {
+  it("text carrying a commitment amount reaches a training-permitting lane only masked: no deal term, no figure, and the answer comes back with them restored", async () => {
     const v = vendors();
     const { run } = await runAi(env(), { ...NAMES_COMMITTED_LP(), inputs: ["Follow up with the prospect: their commitment amount is 2m."] }, { fetchImpl: v.fetchImpl });
-    expect(run.status).not.toBe("COMPLETED");
-    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:.*never a free lane/);
-    expect(v.seen.calls).toEqual([]);
+    const sent = v.seen.bodies.join("\n");
+    expect(v.seen.calls.length, "the masked free step was asked").toBeGreaterThan(0);
+    expect(sent).not.toMatch(/commitment amount/i);
+    expect(sent).not.toMatch(/\b2m\b/i);
+    expect(sent).toContain("[deal term 1]");
+    if (run.status !== "COMPLETED") expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
   }, 60_000);
 
   it("the Mac treats a job that names a committed LP or carries deal terms as private, and prospect and brand work as not", () => {
     const roles = loadRoles();
     const base = { kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", materialDirs: [] };
-    // Prospect and brand work is not private: the hard-work row, Claude then Codex.
-    expect(routeFor({ ...base, prompt: "Add a page for LP prospects and investors." }, roles)).toMatchObject({ private: false, order: ["claude", "codex"] });
-    expect(routeFor({ ...base, prompt: "Add the TLC brand page for the kids' workshop." }, roles)).toMatchObject({ private: false, order: ["claude", "codex"] });
-    // A deal term, or the Worker's mark: private hard work, Claude only.
-    expect(routeFor({ ...base, prompt: "Publish the cap table." }, roles)).toMatchObject({ private: true, order: ["claude"] });
-    expect(routeFor({ ...base, prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, order: ["claude"] });
-    // Private work that is not hard may use Codex as the backup to Claude, never ahead of it.
-    expect(routeFor({ ...base, phase: "LAND", prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, order: ["claude", "codex"] });
+    // Prospect and brand work is not LP data: a site BUILD is HARD_INTERNAL, Codex first (draft 3).
+    const hardInternal = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-high", "claude"];
+    expect(routeFor({ ...base, prompt: "Add a page for LP prospects and investors." }, roles)).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternal });
+    expect(routeFor({ ...base, prompt: "Add the TLC brand page for the kids' workshop." }, roles)).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternal });
+    // A deal term, or the Worker's mark: the LP row, whatever the phase. Claude, Codex, Gemini 4 Neon; never a free lane on the Mac.
+    const lpRow = ["claude", "codex", "agy:gemini-4-neon-high"];
+    expect(routeFor({ ...base, prompt: "Publish the cap table." }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
+    expect(routeFor({ ...base, prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
+    expect(routeFor({ ...base, phase: "LAND", prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
+    for (const r of [routeFor({ ...base, prompt: "Publish the cap table." }, roles)]) {
+      expect(r.skipped!.map((x: { lane: string }) => x.lane), "the free lanes are skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
+    }
   });
 });
 
@@ -578,12 +594,16 @@ describe("Fix 3: important work that waits for a seat", () => {
     expect(run.model).toBe("gemini-3.6-flash");
   }, 60_000);
 
-  it("confidential important work keeps waiting for the Claude Code seat, however long", async () => {
-    const v = vendors();
-    const call = { ...BRAND_EMAIL(true), purpose: "note on the fund", budgetContext: { judgement: true, important: true, confidential: true } };
+  it("confidential important work never takes the seat-wait free fallback, however long: a free lane sees it only through the LP row's masked step", async () => {
+    const v = vendors({ grounding: "ok", writers429: true });
+    const call = { ...BRAND_EMAIL(true), purpose: "note on the fund", inputs: ["Note to Example Committed Trust: their commitment amount is 2m."], budgetContext: { judgement: true, important: true, confidential: true } };
     await runAi(env(), call, { fetchImpl: v.fetchImpl });
-    const { run } = await runAi(env(), call, { fetchImpl: v.fetchImpl, now: later(30) });
-    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:.*never a free lane/);
-    expect(v.seen.calls).toEqual([]);
+    const { run } = await runAi(env(), call, { fetchImpl: v.fetchImpl, now: later(300) });
+    const routing = await t.db.prepare("SELECT explanation FROM ai_run_routing WHERE ai_run_id = ?1").bind(run.id).first<{ explanation: string }>();
+    expect(routing?.explanation ?? "", "the 120-minute free fallback is for non-LP work only").not.toContain("seat_wait_free_fallback");
+    const sent = v.seen.bodies.join("\n");
+    expect(sent).not.toMatch(/Example Committed Trust/i);
+    expect(sent).not.toMatch(/commitment amount/i);
+    expect(sent).not.toMatch(/\b2m\b/i);
   }, 60_000);
 });

@@ -1,87 +1,113 @@
 /**
- * WHICH ROUTE A CALL RUNS ON: ONE RULE, ONE TABLE (owner, 26 Oct, 6 Nov, 11 Nov and 13 Nov 2026).
+ * WHICH ROUTE A CALL RUNS ON: ONE CHAIN LIST (owner, 4 Dec 2026, model plan draft 3; earlier orders 26 Oct–13 Nov 2026
+ * are superseded).
  *
- * The table is DATA: `modelOrder.json` beside this file, read here for the Worker and by scripts/lib/model-roles.mjs
- * for the Mac's job runner. It speaks of job class (HARD, CLEAR_BRIEF, SHORT), route tier (the free lanes, the Codex
- * seat on her ChatGPT plan, the Claude Code seat) and the privacy limit. No rule here names a model.
+ * The list is DATA: `modelOrder.json` beside this file, read here for the Worker and by scripts/lib/model-roles.mjs
+ * for the Mac's job runner. Work is placed by KIND, never by which system it lives in:
  *
- *   PRIVATE_HARD  private work (a committed LP's name, deal terms, fund figures; unknown confidentiality reads as
- *                 private) that is also HARD → the Claude Code seat only, then a named WAIT for it. Never Codex.
- *   PRIVATE       every other private call → Claude Code, then the Codex seat as its backup (13 Nov 2026: "all
- *                 private stuff can go through codex i need a backup to claude"), then a named stop.
- *                 NO PRIVATE ROW HAS A FREE LANE, whatever fails and whatever else marks the call.
- *   IMPORTANT     HARD work that is not private (a call its caller named `important`: anything a brand or partner
- *                 reads in her name) → Claude Code, then Codex, then a named wait for a seat.
- *   NAMED         (`seatFirst`: the brief, University, the market map, the Room packet, Fund deck edits) → Claude
- *                 Code, then Codex, then the free lanes, then what the spend lever allows.
- *   CLEAR_BRIEF   well-specified work with a clear brief → Codex, then Claude Code, then a named stop.
- *   ROUTINE       SHORT work that is not private (everything else) → the free lanes, then the Codex seat, then the
- *                 Claude Code seat, then a NAMED STOP.
+ *   HIGH_STAKES   (1) partners, outsiders, money, anything hard to undo: Claude → Claude via agy → Gemini 4 Neon XHigh
+ *                 via agy → Codex → capped Claude API; another company's result is checked by Claude before it goes out.
+ *   HARD_INTERNAL (2) builds, fixes, plans, reviews: Codex → Gemini 4 Neon High → Claude Sonnet via agy → Claude Opus → API.
+ *   READING       (3) first reads, sorting, briefs: free Gemini → Workers AI → OpenRouter free → Gemini 4 Hydrogen →
+ *                 Claude Haiku → API.
+ *   BULK_WRITING  (4) public writing in bulk: free Gemini → OpenRouter free → Gemini 4 Carbon → Claude Sonnet → API.
+ *   LP            real LP data only (THE ONE FENCE, `lpFence` in lpFence.mjs): Claude → Codex → Gemini 4 Neon →
+ *                 free models on MASKED text only (runAi's masked pass) → capped Claude API.
  *
- * No paid lane is added by this table. The spend lever alone admits one, and at Free only (production since
- * 29 Sep 2026) nothing paid stands behind any class.
- * Pure, so the order is testable without a router. `runAi` reads this table and nothing else for the order.
+ * The Worker reaches the seats (through the Mac's seat claimer) and the free lanes; agy lanes run on the Mac only and
+ * are skipped here BY NAME (`workerSkips`). The capped Claude API lane is a named hook: until Boss OS's cap ledger
+ * endpoint exists it adds nothing the spend lever did not already allow.
+ * Pure, so the order is testable without a router. `runAi` reads this list and nothing else for the order.
  */
 import ORDER_TABLE from "./modelOrder.json";
 
-export type JobClass = "HARD" | "CLEAR_BRIEF" | "SHORT";
-export type WorkClass = "PRIVATE_HARD" | "PRIVATE" | "IMPORTANT" | "NAMED" | "CLEAR_BRIEF" | "ROUTINE";
+export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "LP";
+export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "LP"]);
+
+export interface LaneStep { lane: string; model?: string; masked_only?: boolean }
+interface LaneDef { company: string; where: string; worker?: string; mac?: string; free?: boolean; agy_group?: string; hook?: string }
+const { $comment: _lanesComment, ...LANE_DEFS } = ORDER_TABLE.lanes as unknown as Record<string, LaneDef> & { $comment?: string };
+void _lanesComment;
+export const LANES: Readonly<Record<string, LaneDef>> = Object.freeze(LANE_DEFS as Record<string, LaneDef>);
+
+/** The plan's lanes for a kind, first → last. */
+export function kindLanes(kind: WorkClass): readonly LaneStep[] {
+  return ((ORDER_TABLE.kinds as unknown as Record<string, { lanes: LaneStep[] }>)[kind]?.lanes ?? []) as readonly LaneStep[];
+}
+export function hasSecondOpinion(kind: WorkClass): boolean {
+  return (ORDER_TABLE.kinds as unknown as Record<string, { second_opinion?: boolean }>)[kind]?.second_opinion === true;
+}
 
 export interface ModelOrderRow {
-  /** The subscription seats this class may use, in order. A seat not listed takes no part. */
+  /** The subscription seats this kind may use on the Worker, in order (provider keys). */
   seats: readonly string[];
-  /** Where the free (training-permitting) lanes stand: ahead of the seats, behind them, or nowhere. */
+  /** Where the free lanes stand: ahead of the seats, behind them, or nowhere (LP: only in runAi's masked pass). */
   free: "FIRST" | "BEHIND_SEATS" | "NEVER";
-  /** The free lanes in the order they are tried; any other free lane follows in catalogue order. */
+  /** The free lanes (provider keys) in the order they are tried; any other free lane follows in catalogue order. */
   freeLanes: readonly string[];
 }
 
-const { $comment: _orderComment, ...ORDER_ROWS } = ORDER_TABLE.order;
-void _orderComment;
-export const MODEL_ORDER: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(ORDER_ROWS as unknown as Record<WorkClass, ModelOrderRow>);
-
-/** The row a job class takes. A class the table does not name is HARD; private is the stricter row of its class. */
-export function workClassFor(jobClass: string | null | undefined, isPrivate: boolean): WorkClass {
-  const classes = ORDER_TABLE.classes as unknown as Record<string, { open: WorkClass; private: WorkClass } | string>;
-  const named = classes[String(jobClass ?? "")];
-  const row = (typeof named === "object" ? named : classes[ORDER_TABLE.default_class]) as { open: WorkClass; private: WorkClass };
-  return isPrivate ? row.private : row.open;
+/** A kind's Worker row, derived from its lanes: what the Worker can reach, in the plan's order. Pure. */
+export function workerRowFor(kind: WorkClass): ModelOrderRow {
+  const steps = kindLanes(kind).filter((s) => LANES[s.lane]?.worker && LANES[s.lane]?.where !== "mac");
+  const seatAt = steps.findIndex((s) => !LANES[s.lane]!.free);
+  const freeSteps = steps.filter((s) => LANES[s.lane]!.free && s.masked_only !== true);
+  const firstFree = steps.findIndex((s) => LANES[s.lane]!.free && s.masked_only !== true);
+  const unique = (xs: string[]) => [...new Set(xs)];
+  return {
+    seats: unique(steps.filter((s) => !LANES[s.lane]!.free).map((s) => LANES[s.lane]!.worker!)),
+    free: freeSteps.length === 0 ? "NEVER" : seatAt < 0 || firstFree < seatAt ? "FIRST" : "BEHIND_SEATS",
+    freeLanes: unique(freeSteps.map((s) => LANES[s.lane]!.worker!)),
+  };
 }
 
+export const MODEL_ORDER: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
+  Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k)])) as Record<WorkClass, ModelOrderRow>,
+);
+
+/** The lanes of a kind that a Worker path skips, each with its reason BY NAME (logged on the run's explanation). */
+export function workerSkips(kind: WorkClass): Array<{ lane: string; reason: string }> {
+  return kindLanes(kind).flatMap((s) => {
+    const def = LANES[s.lane];
+    if (!def) return [{ lane: s.lane, reason: "the chain list names a lane it does not define" }];
+    if (def.where === "mac") return [{ lane: s.lane, reason: `${s.lane} runs on the Mac only (agy signs in with a file on the Mac), so the Worker skips it` }];
+    if (def.where === "boss-os") return [{ lane: s.lane, reason: `${s.lane} is Boss OS's second Workers AI account; West Peek OS has no binding to it` }];
+    if (def.hook) return [{ lane: s.lane, reason: `${s.lane} waits on Boss OS's cap ledger (${def.hook}); until it exists only what the spend lever already allows stands behind the chain` }];
+    return [];
+  });
+}
+
+/** Whether a kind's work leads on the seats and never takes an unmasked free lane (kinds 1 and 2, and the LP row). */
+export const seatLed = (kind: WorkClass): boolean => MODEL_ORDER[kind].free === "NEVER";
+
 export interface ImportanceMarkers {
-  /** classifyContent's verdict: false for private content (LP, deal terms, fund figures). */
+  /** classifyContent's verdict, from THE ONE FENCE (lpFence): false for real LP data. */
   publicModelApproved: boolean;
+  /** The legacy spelling of "this is LP data"; already folded into the fence, read again here so nothing can widen it. */
   confidential?: boolean;
   important?: boolean;
 }
 
-export function isImportantWork(m: ImportanceMarkers): boolean {
-  return !m.publicModelApproved || m.confidential === true || m.important === true;
-}
-
-/** Private: content not declared public, or a call its caller marked confidential (the legacy spelling of private). */
+/** LP data: the fence said so, or the caller marked the call confidential. */
 export function isPrivateWork(m: ImportanceMarkers): boolean {
   return !m.publicModelApproved || m.confidential === true;
 }
 
 /**
- * The job class of a Worker call, from what the call already says about itself (no classifier): HARD when its
- * caller named it `important` (a partner or outsider reads it), `seatFirst` (her "needs a strong model" list) or an
- * `interpretation` (it decides what a partner asked for); SHORT otherwise. No Worker call is CLEAR_BRIEF today.
+ * The kind of a Worker call. LP data is decided FIRST, so no other marker can move it out of the LP row. Then the
+ * caller's own `kind`, when it names one; else `important` (a partner or outsider reads it) → HIGH_STAKES,
+ * `seatFirst` (her "needs a strong model" writing: the brief, the Room packet, University) → BULK_WRITING, and
+ * everything else (first reads, interpretation, sorting) → READING.
  */
-export function jobClassOf(m: { important?: boolean; seatFirst?: boolean; interpretation?: boolean }): JobClass {
-  return m.important === true || m.seatFirst === true || m.interpretation === true ? "HARD" : "SHORT";
+export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interpretation?: boolean; kind?: string | null }): WorkClass {
+  if (isPrivateWork(m)) return "LP";
+  if (m.kind && (WORK_KINDS as readonly string[]).includes(m.kind) && m.kind !== "LP") return m.kind as WorkClass;
+  if (m.important === true) return "HIGH_STAKES";
+  return m.seatFirst === true ? "BULK_WRITING" : "READING";
 }
 
-/** The class of a call. Private is decided first, so no other marker can widen where private content goes. */
-export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interpretation?: boolean }): WorkClass {
-  if (isPrivateWork(m)) return workClassFor(jobClassOf(m), true);
-  if (m.important === true) return workClassFor("HARD", false);
-  return m.seatFirst === true ? "NAMED" : "ROUTINE";
-}
-
-/** Why a seat took no part in a call whose class does not list it (private hard work: Codex). */
-export const CLAUDE_ONLY_PRIVATE = "private hard work waits for Claude Code and never goes to Codex, so the Codex seat took no part in this call";
+/** Why a seat took no part in a call whose kind does not list it. */
+export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the Worker (model plan draft 3), so it took no part in this call";
 
 /**
  * Seat verdicts in her order: the seats this class may use, in order; any other seat is marked as taking no part,
@@ -91,7 +117,7 @@ export function orderSeats<T extends { seat: string; available: boolean; reason:
   const order = MODEL_ORDER[workClass].seats;
   const rank = (s: string) => (order.indexOf(s) < 0 ? order.length : order.indexOf(s));
   return [...verdicts]
-    .map((v) => (order.includes(v.seat) ? v : { ...v, available: false, reason: CLAUDE_ONLY_PRIVATE }))
+    .map((v) => (order.includes(v.seat) ? v : { ...v, available: false, reason: SEAT_NOT_IN_KIND }))
     .sort((a, b) => rank(a.seat) - rank(b.seat));
 }
 

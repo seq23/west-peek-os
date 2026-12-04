@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
-import { MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isImportantWork, isPrivateWork, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { LANES, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
@@ -10,7 +10,11 @@ import { SEAT_WAIT_DEFAULT_MINUTES, freeLaneMeetsFloor, qualityRank, seatWaitSta
 import { createMockLocalAdapter, MOCK_LOCAL_MODEL } from "./providers/mockLocal";
 import type { ProviderAdapter } from "./providers/types";
 import { firmNoticesBlock } from "./firmNotices";
-import { redactInputs, scrubInputs } from "./scrub";
+import { figureLeftIn, maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
+import { LP_DATA_MARKERS, lpFence } from "../../shared/ai/lpFence.mjs";
+import { promptTexts } from "./promptTexts";
+import type { ProviderRequest } from "./providers/types";
+import type { CommittedLpList } from "./committedLps";
 import {
   adapterFor,
   checkScopedBudgets,
@@ -61,6 +65,29 @@ import { SEAT_REGISTRY, allSeatAvailability, isSeat } from "./subscriptionSeats"
 import { orderByVendorFamily } from "../../shared/ai/vendorFamily";
 import { createSubscriptionSeatAdapter } from "./providers/subscriptionSeat";
 import { SHAPE_REJECTED, type StructuredOutput, jsonSchemaOf, readStructuredText, structuredInstruction } from "./structuredOutput";
+
+/**
+ * The fence reasons whose LP data sits IN THE TEXT, so masking can remove it: a committed LP named, or a commitment,
+ * deal-term or fund-figure marker. Not the inline `<!-- confidential -->` mark (a caller's declaration in the text).
+ */
+const MASKABLE_FENCE_REASONS = (revokedBy: string | null | undefined): boolean =>
+  revokedBy === "committed_lp_name" || revokedBy === "fund_figure" || LP_DATA_MARKERS.some((m: RegExp) => m.source === revokedBy && !/confidential/i.test(m.source));
+
+/** The LP row's masked pass: the plan's free lanes and nothing else; never a paid lane, whatever its training terms. */
+export function maskedPassAdmits(p: { provider_key: string }): boolean {
+  return FREE_WORKER_KEYS.has(p.provider_key);
+}
+
+/** The Worker provider keys of the plan's free lanes (modelOrder.json `free: true`): LP data reaches them only masked. */
+export const FREE_WORKER_KEYS: ReadonlySet<string> = new Set(Object.values(LANES).filter((l) => l.free === true && l.worker).map((l) => l.worker!));
+
+/** One line per lane that failed: its lane, its reason, the next lane (model plan draft 3). Never an input or an LP name. */
+export function logLaneFailure(x: { lane: string; reason: string; next: string; runId?: string | null }): void {
+  console.log(JSON.stringify({ event: "model_lane_failed", lane: x.lane, reason: String(x.reason).slice(0, 300), next: x.next, run_id: x.runId ?? null }));
+}
+
+/** What the first pass decided, read by runAi's LP wrapper. */
+export interface FenceProbe { workClass?: string; committed?: CommittedLpList; revokedBy?: string | null }
 
 /**
  * runAi — THE governed AI boundary (P4). No other module may call a provider
@@ -316,6 +343,13 @@ export interface RunAiBudgetContext {
    */
   important?: boolean;
   /**
+   * THE KIND OF WORK (model plan draft 3, 4 Dec 2026): HIGH_STAKES, HARD_INTERNAL, READING or BULK_WRITING, when the
+   * caller knows it. Never LP: real LP data is decided by the fence alone, and no caller can name its way out of it.
+   */
+  kind?: "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING";
+  /** Set ONLY by runAi's own masked pass for the LP row: free lanes only, on text the fence already cleared. */
+  lpMaskedPass?: boolean;
+  /**
    * THE OTHER HALF OF THE SAME QUESTION, and it exists because one column was answering two.
    *
    * "ITS NOT DEAL TERMS OR LP INFORMATION SO IT DOESNT MATTER IF ITS USING THIS DATA TO TRAIN. WHO
@@ -490,6 +524,8 @@ const VISION_CAPABLE_MODELS: ReadonlySet<string> = new Set([
 ]);
 
 export interface RunAiDeps {
+  /** Set by runAi's LP wrapper only: the first pass writes its kind and the committed-LP list it read here. */
+  fenceProbe?: FenceProbe;
   /** Injected into the external adapter — tests ALWAYS pass a stub. */
   fetchImpl?: typeof fetch;
   /** Clock override for surge-expiry testing. */
@@ -752,6 +788,59 @@ interface RunRecordInput {
   traceId: string;
   runId: string;
   failureReason?: string;
+  /**
+   * WHAT THE WIRE DOOR NEEDS (third review of PR #657, F1). Set once the run's text is fenced: whether its lanes were
+   * chosen for LP data (`lpRow`) and the committed-LP list the fence read. Absent = never fenced = refused at the door.
+   */
+  wireFence?: WireFence;
+}
+
+/** See `RunRecordInput.wireFence`. */
+export interface WireFence {
+  lpRow: boolean;
+  names: readonly string[];
+  /** Every name, contact word and initials of a committed LP in the records: masked before any free-lane call. */
+  maskNames?: readonly string[];
+  surnames: readonly string[];
+  readable: boolean;
+}
+
+/**
+ * THE WIRE DOOR: the last check before any adapter is called, on the exact request it would be sent (third review of
+ * PR #657, F1). A run whose lanes were chosen for LP data (the LP row: its seats and no-training paid lanes) passes. Any
+ * other run, a masked pass included, is fenced again over EVERY prompt field (`promptTexts`); LP data there means a
+ * field reached the request without being read when the run was classified, and nothing is sent. The deterministic
+ * local adapter sends nothing anywhere. Returns the refusal, or null. Pure; exported for its test.
+ */
+export function wireDoorRefusal(req: ProviderRequest, providerKey: string | null | undefined, fence: WireFence | undefined): string | null {
+  if (providerKey === "local") return null;
+  if (!fence) return "lp_wire_door:this request was never fenced, so it cannot be shown to carry no LP data";
+  if (fence.lpRow) return null;
+  const verdict = lpFence({ inputs: promptTexts(req), committedLpNames: [...fence.names], committedLpSurnames: [...fence.surnames], committedLpListReadable: fence.readable });
+  return verdict.lpData ? `lp_wire_door:${verdict.revokedBy ?? "lp_data"}:a prompt field carries LP data the run was not classified for; nothing was sent` : null;
+}
+
+/**
+ * The free-lane name mask (see executeAttempt). A request to a free lane of the plan has its purpose and body masked
+ * by the committed-LP records' names, contact words and initials, nothing else; any other lane, and the LP row's
+ * masked pass (masked already, with the same names), is sent as it is. Pure; exported for its test.
+ */
+export function freeLaneNameMask(
+  req: ProviderRequest,
+  providerKey: string | null | undefined,
+  fence: WireFence | undefined,
+  alreadyMasked: boolean,
+): { ok: true; request: ProviderRequest; restore: ((t: string) => string) | null } | { ok: false; refusal: string } {
+  if (!providerKey || !FREE_WORKER_KEYS.has(providerKey) || alreadyMasked) return { ok: true, request: req, restore: null };
+  if (!fence || fence.readable !== true) return { ok: false, refusal: "free_lane_name_mask:the committed-LP records could not be read, so names cannot be masked; nothing was sent" };
+  try {
+    const m = maskPrivateInputs([req.purpose, ...req.inputs], fence.maskNames ?? fence.names, true, { namesOnly: true });
+    const [purpose, ...inputs] = m.inputs;
+    if (purpose === undefined || inputs.length !== req.inputs.length) throw new Error("mask shape");
+    return { ok: true, request: { ...req, purpose, inputs }, restore: m.count > 0 ? m.restore : null };
+  } catch {
+    return { ok: false, refusal: "free_lane_name_mask:masking could not run; nothing was sent" };
+  }
 }
 
 async function insertRun(env: Env, rec: RunRecordInput): Promise<AIRunRow> {
@@ -911,30 +1000,53 @@ async function executeAttempt(
   const deadlineMs =
     chain.attemptDeadlineMsForTests ??
     (rec.input.budgetContext?.requiresSearch === true ? searchAttemptDeadlineMs(remaining) : attemptDeadlineMs(rec.estimate.output_tokens, remaining));
+  let request: ProviderRequest = {
+    purpose: rec.input.purpose,
+    inputs: rec.input.inputs,
+    ...(rec.input.images?.length ? { images: rec.input.images } : {}),
+    ...(rec.input.documents?.length ? { documents: rec.input.documents } : {}),
+    model: rec.model,
+    capabilityRequirement: rec.input.capabilityRequirement,
+    ...(rec.input.verify ? { verify: rec.input.verify } : {}),
+    ...(rec.input.output ? { responseSchema: { name: rec.input.output.name, schema: jsonSchemaOf(rec.input.output) } } : {}),
+    /*
+     * THE CALLER'S OWN ASK REACHES THE WIRE AT LAST — widened, never sent bare.
+     *
+     * `expectedOutputTokens` has priced every run in this system since P4 and reached no adapter,
+     * so a 400-token classification and an 8000-token brief looked identical to the provider and
+     * to the clock. It is sent through `wireOutputCeiling` rather than raw because callers
+     * under-declare and production proves it: a step declaring 400 produced 4,570 tokens, and the
+     * compliant brief of 17 Sep declared 8,000 and needed 13,396. Sending the bare ask would
+     * truncate exactly that brief — PR #100's 256-token defect, reintroduced from the other side.
+     * `PROVIDER_MAX_OUTPUT_TOKENS` still caps it inside every adapter.
+     */
+    maxOutputTokens: wireOutputCeiling(rec.estimate.output_tokens),
+    deadlineMs,
+  };
+  /*
+   * NAMES AND INITIALS NEVER REACH A FREE LANE (owner, 4 Dec 2026: "the names and initials are enough"). Before ANY
+   * free-lane call, whatever the run was classified as, every name, contact word and initials of a committed LP in the
+   * records is replaced by a stand-in ("[Investor A]") in the purpose and the body, and put back in the answer. Masking
+   * that cannot run (records unreadable, the masker throws) sends nothing: EGRESS_BLOCKED below.
+   */
+  const masked = freeLaneNameMask(request, rec.providerKey, rec.wireFence, rec.input.budgetContext?.lpMaskedPass === true);
+  if (masked.ok) request = masked.request;
+  /*
+   * THE WIRE DOOR (third review of PR #657, F1): every prompt field of the request just built is fenced again before
+   * any adapter sees it. A refusal ends the run here, on no lane at all: the next lane would be sent the same request.
+   */
+  const refusal = masked.ok ? wireDoorRefusal(request, rec.providerKey, rec.wireFence) : masked.refusal;
+  if (refusal) {
+    attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "REFUSED", detail: refusal, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
+    logLaneFailure({ lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, reason: refusal, next: "none: nothing is sent", runId: running.id });
+    await env.WP_OS_DB.prepare("UPDATE ai_run SET status = 'EGRESS_BLOCKED', failure_reason = ?2, completed_at = ?3 WHERE id = ?1")
+      .bind(running.id, refusal, new Date().toISOString())
+      .run();
+    return (await env.WP_OS_DB.prepare("SELECT * FROM ai_run WHERE id = ?1").bind(running.id).first<AIRunRow>())!;
+  }
   try {
-    const response = await adapter.complete({
-      purpose: rec.input.purpose,
-      inputs: rec.input.inputs,
-      ...(rec.input.images?.length ? { images: rec.input.images } : {}),
-      ...(rec.input.documents?.length ? { documents: rec.input.documents } : {}),
-      model: rec.model,
-      capabilityRequirement: rec.input.capabilityRequirement,
-      ...(rec.input.verify ? { verify: rec.input.verify } : {}),
-      ...(rec.input.output ? { responseSchema: { name: rec.input.output.name, schema: jsonSchemaOf(rec.input.output) } } : {}),
-      /*
-       * THE CALLER'S OWN ASK REACHES THE WIRE AT LAST — widened, never sent bare.
-       *
-       * `expectedOutputTokens` has priced every run in this system since P4 and reached no adapter,
-       * so a 400-token classification and an 8000-token brief looked identical to the provider and
-       * to the clock. It is sent through `wireOutputCeiling` rather than raw because callers
-       * under-declare and production proves it: a step declaring 400 produced 4,570 tokens, and the
-       * compliant brief of 17 Sep declared 8,000 and needed 13,396. Sending the bare ask would
-       * truncate exactly that brief — PR #100's 256-token defect, reintroduced from the other side.
-       * `PROVIDER_MAX_OUTPUT_TOKENS` still caps it inside every adapter.
-       */
-      maxOutputTokens: wireOutputCeiling(rec.estimate.output_tokens),
-      deadlineMs,
-    });
+    const sent = await adapter.complete(request);
+    const response = masked.ok && masked.restore ? { ...sent, text: restoreModelText(sent.text, masked.restore) } : sent;
     /*
      * ── A REPLY THAT STOPPED AT ITS CAP IS NOT A COMPLETION (19 Sep 2026) ────────────────────────
      *
@@ -1126,8 +1238,10 @@ async function executeAttempt(
       // Say WHAT kind of failure caused the handover, on the attempt itself, so the routing record
       // answers "did we fail over, and why" without anyone parsing an error string later.
       attempts[attempts.length - 1]!.outcome = "FAILED_OVER";
-      attempts[attempts.length - 1]!.detail = `${outageKind(reason)}: ${reason}`;
+      attempts[attempts.length - 1]!.detail = `${outageKind(reason)}: ${reason} → next lane ${next.candidate.providerKey}/${next.candidate.model}`;
     }
+    // EVERY LANE FAILURE IS LOGGED WITH ITS LANE, ITS REASON AND THE NEXT LANE (model plan draft 3, 4 Dec 2026).
+    logLaneFailure({ lane: `${rec.providerKey}/${rec.model}`, reason: `${outageKind(reason)}: ${reason}`, next: next ? `${next.candidate.providerKey}/${next.candidate.model}` : outOfTime ? "none (chain out of time)" : "none (chain exhausted)", runId: running.id });
     if (next) {
       await env.WP_OS_DB.prepare("UPDATE ai_run SET provider_id = ?2, model = ?3 WHERE id = ?1")
         .bind(running.id, next.candidate.providerId, next.candidate.model)
@@ -1218,7 +1332,75 @@ function withStructuredOutput(input: RunAiInput, output: StructuredOutput): RunA
   };
 }
 
+/**
+ * THE ONE AI BOUNDARY, AND THE LP ROW'S MASKED STEP (owner, 4 Dec 2026, model plan draft 3).
+ *
+ * Every call runs once down its kind's chain (`runAiOnce`). Real LP data (THE ONE FENCE, lpFence.mjs) runs on the
+ * seats first; when they do not complete it, the SAME work goes to the free lanes with committed LPs' names, deal terms
+ * and every amount replaced by stand-ins, and the answer is put back. FAILS CLOSED: no masked step when the
+ * committed-LP list cannot be read, masking throws, the masked text still reads as LP data, the call carries a picture
+ * or document, or its label is neither PUBLIC nor INTERNAL. Then the capped Claude API lane (a named hook until Boss
+ * OS's cap ledger exists), and when nothing completed, the FIRST pass's result stands (a seat wait still requeues the
+ * card; nothing is dropped silently). Every step that fails is logged with its lane, reason and next lane.
+ */
 export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): Promise<AIRunResult> {
+  const probe: FenceProbe = {};
+  const first = await runAiOnce(env, runInput, { ...deps, fenceProbe: probe });
+  if (probe.workClass !== "LP" || first.run.status === "COMPLETED" || runInput.budgetContext?.lpMaskedPass === true) return first;
+  const API_HOOK = "claude_api (named hook: West Peek OS does not call Boss OS's cap ledger yet, so nothing beyond the spend lever runs)";
+  const skip = (why: string): AIRunResult => {
+    logLaneFailure({ lane: "free lanes (masked)", reason: why, next: API_HOOK, runId: first.run.id });
+    return first;
+  };
+  logLaneFailure({ lane: "LP row seats", reason: first.run.failure_reason ?? first.run.status, next: "free lanes on masked text", runId: first.run.id });
+  if (runInput.images?.length || runInput.documents?.length) return skip("a picture or document cannot be masked");
+  if (!["PUBLIC", "INTERNAL"].includes(String(runInput.sensitivity))) return skip(`a ${runInput.sensitivity} label never leaves for a free lane`);
+  if (runInput.budgetContext?.requiresSearch === true) return skip("a web search on masked text cannot find anything, and the search itself would carry the work out");
+  if (probe.revokedBy === "fund_side_machine") return skip("fund-side machine work is LP data by declaration and is never masked for a free lane");
+  const committed = probe.committed;
+  if (!committed || committed.readable !== true) return skip("masking could not run: the committed-LP records are unreadable");
+  /*
+   * ONLY LP DATA THE FENCE FOUND IN THE TEXT IS MASKED. A caller that DECLARED its work private (`confidential`: the
+   * fund-side services, a meeting or an email tied to a committed LP) knows something the fence cannot see, so no mask
+   * can be shown to cover it: it is never masked for a free lane, whether or not it names its machine.
+   */
+  if (runInput.budgetContext?.confidential === true || !MASKABLE_FENCE_REASONS(probe.revokedBy)) {
+    return skip("work its caller declared private is never masked for a free lane: only LP data the fence found in the text (a committed LP's name, a deal-term marker) can be masked");
+  }
+  let masked: ReturnType<typeof maskPrivateInputs>;
+  const maskNames = committed.maskNames ?? committed.names;
+  try {
+    // THE PURPOSE IS MASKED WITH THE BODY, in one pass so its stand-ins match (third review, F1: every adapter sends
+    // the purpose as its system prompt). Every figure goes: this is LP data by definition.
+    masked = maskPrivateInputs([runInput.purpose, ...runInput.inputs], maskNames, false, { companies: committed.companyNames ?? [], allFigures: true });
+  } catch {
+    return skip("masking could not run");
+  }
+  // The masked text must clear THE SAME FENCE on its own before any free lane is asked, with every name masking knew,
+  // and keep no figure outside its stand-ins.
+  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames, ...(committed.companyNames ?? [])], committedLpSurnames: committed.surnames ?? [], committedLpListReadable: true });
+  if (check.lpData) return skip(`masking left LP data (${check.revokedBy})`);
+  if (figureLeftIn(masked.inputs)) return skip("masking left a figure");
+  const [maskedPurpose, ...maskedInputs] = masked.inputs;
+  if (!maskedPurpose || maskedInputs.length !== runInput.inputs.length) return skip("masking could not run");
+  const second = await runAiOnce(
+    env,
+    {
+      ...runInput,
+      purpose: maskedPurpose,
+      inputs: maskedInputs,
+      budgetContext: { ...runInput.budgetContext, confidential: false, important: false, publicModelApproved: true, lpMaskedPass: true, kind: "READING" },
+    },
+    deps,
+  );
+  if (second.run.status !== "COMPLETED") {
+    logLaneFailure({ lane: "free lanes (masked)", reason: second.run.failure_reason ?? second.run.status, next: API_HOOK, runId: second.run.id });
+    return first;
+  }
+  return { run: { ...second.run, output_text: second.run.output_text == null ? second.run.output_text : restoreModelText(second.run.output_text, masked.restore) } };
+}
+
+async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): Promise<AIRunResult> {
   if (runInput.output) runInput = withStructuredOutput(runInput, runInput.output);
   if (!runInput.purpose || runInput.purpose.trim().length === 0) {
     throw new RunAiError(400, "invalid_input", "purpose is required");
@@ -1747,6 +1929,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   const committed = await committedLps(env, firmScope);
   const contentClass: ContentClassVerdict = classifyContent({
     committedLpNames: committed.names,
+    committedLpSurnames: committed.surnames ?? [],
     committedLpListReadable: committed.readable,
     declaredPublicModelApproved: input.budgetContext?.publicModelApproved,
     // `confidential` is the legacy spelling of PRIVATE_MODEL_ONLY and is still honoured verbatim.
@@ -1755,7 +1938,15 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
     machineKey: input.routing?.machineId
       ? (MACHINE_REGISTRY.find((m) => m.id === input.routing!.machineId)?.key ?? null)
       : null,
-    inputs: input.inputs,
+    // EVERY prompt field, the purpose (each adapter's system prompt) and file labels included, not the body alone.
+    inputs: promptTexts({
+      purpose: input.purpose,
+      inputs: input.inputs,
+      ...(input.images ? { images: input.images } : {}),
+      ...(input.documents ? { documents: input.documents } : {}),
+      ...(input.output ? { responseSchema: { name: input.output.name, schema: jsonSchemaOf(input.output) } } : {}),
+      ...(input.capabilityRequirement ? { capabilityRequirement: input.capabilityRequirement } : {}),
+    }),
   });
 
   /*
@@ -1768,7 +1959,27 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
     important: input.budgetContext?.important,
     seatFirst: input.budgetContext?.seatFirst,
     interpretation: input.budgetContext?.interpretation,
+    kind: input.budgetContext?.kind ?? null,
   });
+  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  if (deps.fenceProbe) {
+    deps.fenceProbe.workClass = workClass;
+    deps.fenceProbe.committed = committed;
+    deps.fenceProbe.revokedBy = contentClass.revokedBy ?? null;
+  }
+  /*
+   * THE LP ROW'S MASKED PASS RUNS ON FREE LANES ONLY, AND ONLY ON TEXT THE FENCE CLEARED (runAi's wrapper masks it and
+   * checks it first). If the masked text still reads as LP data here, nothing runs: fail closed.
+   */
+  if (input.budgetContext?.lpMaskedPass === true) {
+    if (workClass === "LP") {
+      return { run: await blocked("EGRESS_BLOCKED", `lp_masked_pass_refused:${contentClass.reason}`) };
+    }
+    candidates = candidates.filter(maskedPassAdmits);
+    if (candidates.length === 0) {
+      return { run: await blocked("EGRESS_BLOCKED", "lp_masked_pass_has_no_free_lane:the LP row's masked step runs on the plan's free lanes only, and none is up") };
+    }
+  }
   /*
    * 4d. PRIVATE CONTENT GOES ONLY WHERE ITS ROW SAYS (owner, 13 Nov 2026: "all private stuff can go through codex i
    * need a backup to claude"). The Codex seat on her ChatGPT plan is the named backup to Claude Code for private work
@@ -1782,6 +1993,8 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
      * otherwise still pass a free lane's PUBLIC egress row. Unknown training terms count as training (0178).
      */
     candidates = candidates.filter((p) => Number((p as unknown as { training_permitted?: number }).training_permitted ?? 0) !== 1);
+    // AND NO FREE LANE OF THE PLAN (Workers AI included): the LP row sees free lanes only masked, in runAi's masked pass.
+    candidates = candidates.filter((p) => !FREE_WORKER_KEYS.has(p.provider_key));
     candidates = candidates.filter((p) => !isSeat(p.provider_key) || MODEL_ORDER[workClass].seats.includes(p.provider_key));
     if (candidates.length === 0) {
       return { run: await blocked("EGRESS_BLOCKED", "private_content_has_no_lane_it_may_use:private work runs on Claude Code, with the Codex seat as its backup unless it is hard work; no free or training-permitting lane may see it") };
@@ -2131,11 +2344,8 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
    * work — private content, a confidential call, or a call named `important` — leads on Claude Code and never takes a
    * free lane. Routine work (everything else) takes the free lanes first, then Codex, then Claude Code, then stops by name.
    */
-  const important = isImportantWork({
-    publicModelApproved: contentClass.publicModelApproved,
-    confidential: input.budgetContext?.confidential,
-    important: input.budgetContext?.important,
-  });
+  // Kinds 1 and 2 and the LP row lead on the seats and never take an unmasked free lane (modelOrder.json).
+  const important = seatLed(workClass);
   /*
    * Claude Code leads for important work AND for the calls she named `seatFirst` earlier (the brief, University, the
    * market map, the Room packet: "work that needs a strong model"). Only important work is barred from free lanes;
@@ -2246,13 +2456,10 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
         return {
           run: await blocked(
             "PREFLIGHT_BLOCKED",
-            workClass === "PRIVATE_HARD"
-              ? `${SEAT_WAIT_CODE}:this is private hard work (the Claude Code seat only; never Codex, never a free lane) and Claude Code is not free ` +
-                  `right now. Purpose: ${input.purpose}. It waits for Claude Code and tries again by itself; nothing is asked of anyone.`
-              : privateContent
-              ? `${SEAT_WAIT_CODE}:this is private work (Claude Code seat, then Codex as its backup; never a free lane) and neither seat is free ` +
-                  `right now. Purpose: ${input.purpose}. It waits for a seat and tries again by itself; nothing is asked of anyone.`
-              : `${SEAT_WAIT_CODE}:this is important work (Claude Code seat, then Codex) and neither seat is free right now. ` +
+            privateContent
+              ? `${SEAT_WAIT_CODE}:this is real LP data (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
+                  `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
+              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
           ),
         };
@@ -2537,6 +2744,10 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
      * untried lane on its paper price. That reduction is kept for exactly one case: nothing tiered
      * anything, so the head is whatever order the rows arrived in and price must still decide.
      */
+    // Nothing left to rank (every lane filtered out above): a named stop, never a crash in the reduce below.
+    if (rankable.length === 0) {
+      return { run: await blocked("PROVIDER_DISABLED", `no_lane_left_to_rank:every lane was filtered out for this call (privacy, lever, health). Purpose: ${input.purpose}.`) };
+    }
     const tiered = learned.applied || laneRanked.applied;
     const cheapest = tiered ? rankable[0]! : rankable.reduce((a, b) => (a.estimatedCostUsd <= b.estimatedCostUsd ? a : b));
     /*
@@ -3197,7 +3408,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
     free: freeLanes,
     seats: seatLanes,
     behind: [...headOption, ...policyFallbacks, ...outageFallbacks, ...lastResortFallbacks].filter(
-      (f) => !(behindIsFree && workClass === "ROUTINE" && isSeat(f.candidate.providerKey)),
+      (f) => !(behindIsFree && MODEL_ORDER[workClass].free === "FIRST" && isSeat(f.candidate.providerKey)),
     ),
     behindIsFree,
   });
@@ -3228,7 +3439,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   }
   /** What actually runs first. Undefined when the chosen head itself leads: it runs as selected. */
   const first = chain[0];
-  const freeFirst = workClass === "ROUTINE" && behindIsFree;
+  const freeFirst = MODEL_ORDER[workClass].free === "FIRST" && behindIsFree;
   const lead = first && first !== headOption[0] && (freeLanes.includes(first) || seatLanes.includes(first) || freeFirst || logMoved) ? first : undefined;
   const fallbacks: FallbackOption[] = lead || (first && first === headOption[0]) ? chain.slice(1) : chain;
   if (outageFallbacks.length > 0) {
@@ -3251,7 +3462,9 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
    * "why did this cost money today" becomes unanswerable on exactly the days it matters.
    */
   explanation += seatNote + requiredNote;
-  if (lead && lead !== seatLanes[0] && seatLanes.length > 0 && workClass === "ROUTINE") {
+  // THE KIND, AND EVERY LANE OF IT THE WORKER SKIPS, BY NAME (model plan draft 3).
+  explanation += ` model_plan_kind=${workClass}.` + workerSkips(workClass).map((x) => ` Skipped ${x.lane}: ${x.reason}.`).join("");
+  if (lead && lead !== seatLanes[0] && seatLanes.length > 0 && MODEL_ORDER[workClass].free === "FIRST") {
     explanation +=
       ` A free lane is tried first for this routine call (${lead.candidate.providerKey}/${lead.candidate.model}); if the free lanes ` +
       `do not answer, the run moves on to the ${seatLanes.map((f) => isSeat(f.candidate.providerKey) ? SEAT_REGISTRY[f.candidate.providerKey].displayName : f.candidate.providerKey).join(" seat, then the ")} seat inside this same run and the handover is recorded.`;

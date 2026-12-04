@@ -188,7 +188,9 @@ describe("(c) a verifier rejection is a failed attempt for the ladder", () => {
     const r = await routingFor(run.id);
     expect(verified, "every reply that reached the router was verified, and only those").toBe(w.models.length);
     expect(r.attempts[0]!.outcome).toBe("FAILED_OVER");
-    expect(r.attempts[0]!.detail).toBe("VERIFIER_REJECTED: verifier_rejected:the reply was not in the ===SECTION format");
+    // The handover names the next lane too (model plan draft 3: every lane failure says its lane, reason and next lane).
+    const next = r.attempts[1] as unknown as { provider_key: string; model: string };
+    expect(r.attempts[0]!.detail).toBe(`VERIFIER_REJECTED: verifier_rejected:the reply was not in the ===SECTION format → next lane ${next.provider_key}/${next.model}`);
     expect(r.attempts.at(-1)!.outcome).toBe("COMPLETED");
   });
 
