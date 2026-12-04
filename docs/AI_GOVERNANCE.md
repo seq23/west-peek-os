@@ -199,13 +199,16 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   the caller marks it (`confidential` / `private_model_only`), the label is anything but PUBLIC or INTERNAL, the
   committed-LP records cannot be read, the text names a COMMITTED LP, it carries a commitment, deal-term or
   fund-figure marker (`LP_DATA_MARKERS`, one list for both sides), or **a sentence puts a figure next to fund
-  economics** (`fundFigureIn`): called, committed or a commitment, NAV, a capital call, a distribution, DPI, TVPI,
-  RVPI, IRR, MOIC, a drawdown, paid-in, unfunded, a contribution, a wire, a target, a close, a raise, carry, a fee,
-  a hurdle, a valuation, LPs or limited partners, AUM, or a fund by number ("Fund II closed at 40"), next to any
-  figure in digits or words ("15%", "2 million", "1.2bn", "twelve point five million"). A table or CSV block with no
+  economics** (`fundFigureIn`), at two strengths. Words that only describe fund money count next to ANY figure in
+  digits or words: committed or a commitment, NAV or net asset value, a capital call, distributions, DPI, TVPI, RVPI,
+  IRR, MOIC, a drawdown, paid-in, unfunded, AUM, carried interest, a management fee, a hurdle, a preferred return, the
+  fund size, or a fund by number ("Fund II closed at 40", "they took 15% of their commitment"). Everyday words that
+  also describe fund money count next to a MONEY figure only (a currency sign, k/m/bn, million, a percentage, a
+  multiple, or 1,000 and up): called, commit, distributed, contributed, a close, a target, a raise, a wire, carry, a
+  valuation, LPs or limited partners ("a $25M target", "we raised 12 million" count; "close at 9" and "invite 3 LPs
+  to the dinner" do not, because LP prospects are not LP data, owner ruling 4 Nov 2026). A table or CSV block with no
   blank line in it counts as one sentence, so its header reads with its rows. A year after "in", "since" and the like,
-  a clock time, a day of a month and an ordinal are not figures. Doubt counts as LP data: "Draft the invite for 3 LPs"
-  takes the LP row too. "Names a committed LP" reads the records, every way
+  a date ("Dec 4", "15 Sep 2026"), a clock time and an ordinal are not figures. "Names a committed LP" reads the records, every way
   they name one (`committedLps`): the legal name, the name without its entity words ("Quillfeather Harbor"), the short
   name (the first distinctive word, or an individual's surname), the name without its legal suffix ("Texas Ventures" for
   "Texas Ventures Fund"), the people on its record (`lp_contact_link`, also written "Reyes, Dana"), their addresses and their own email domains
