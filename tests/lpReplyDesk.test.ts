@@ -7,6 +7,7 @@ import type { Reader } from "../src/worker/services/partnerUnderstood";
 import { runLpReplyDesk, nameLeftIn, type LpMailbox } from "../src/worker/services/lpReplies";
 import { computeNextRun } from "../src/worker/services/jobs";
 import { getGmailThreadRaw, listGmailIds } from "../src/worker/effects/googleClient";
+import { nameInitials } from "../src/worker/ai/committedLps";
 import { deskModeOf, peopleToMask, settleRead } from "../src/shared/fund/lpReplies";
 
 /*
@@ -81,7 +82,7 @@ describe("before any model reads a thread, every outside person in it is masked"
   });
 
   it("names come from the thread's own headers: words, initials of 3+, address parts, a non-webmail domain", () => {
-    const names = peopleToMask([DANA, "Al Bo <al@gmail.com>", `Sequoia Taylor <${OWN}>`], OWN);
+    const names = peopleToMask([DANA, "Al Bo <al@gmail.com>", `Sequoia Taylor <${OWN}>`], OWN, nameInitials);
     expect(names).toEqual(expect.arrayContaining(["Dana Rae Quellmoor", "DRQ", "Dana", "Quellmoor", "dana.quellmoor@reyesquell.example", "quellmoor", "reyesquell.example", "reyesquell"]));
     expect(names).not.toContain("gmail.com");
     expect(names).not.toContain("Sequoia");

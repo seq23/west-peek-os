@@ -59,10 +59,10 @@ const WEBMAIL = new Set([
 /**
  * Every way the thread names an outside person, to be masked before ANY model reads it (seat lanes included: a model
  * needs none of them to tell interest from a no). From the thread's own headers, not guessed from the words: each
- * display name, each of its words, its initials, the address, its local part, and its domain unless shared webmail.
+ * display name, each of its words, its initials (the fence's own `nameInitials`, handed in), the address, its local part, and its domain unless shared webmail.
  * Names shorter than 3 letters are left (the masker ignores them; two-letter initials read as honorifics).
  */
-export function peopleToMask(fromHeaders: readonly string[], ownMailbox: string): string[] {
+export function peopleToMask(fromHeaders: readonly string[], ownMailbox: string, initialsOf: (name: string) => string[]): string[] {
   const out = new Set<string>();
   const own = ownMailbox.trim().toLowerCase();
   for (const header of fromHeaders) {
@@ -86,8 +86,7 @@ export function peopleToMask(fromHeaders: readonly string[], ownMailbox: string)
       out.add(display);
       const words = display.split(/[\s,]+/).filter(Boolean);
       for (const w of words) out.add(w);
-      const initials = words.map((w) => w[0] ?? "").join("").toUpperCase();
-      if (initials.length >= 3) out.add(initials);
+      for (const i of initialsOf(display)) out.add(i);
     }
   }
   return [...out].filter((n) => n.length >= 3);
