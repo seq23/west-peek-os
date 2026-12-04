@@ -249,6 +249,15 @@ describe("the masked step fails closed: no free lane is asked at all", () => {
     expectSeatWait(run);
   }, 60_000);
 
+  it("6. a caller that forges the masked-pass flag on LP text is refused before any lane is asked", async () => {
+    const v = vendors();
+    const forged = LP_CALL();
+    const { run } = await runAi(env(), { ...forged, budgetContext: { ...forged.budgetContext, lpMaskedPass: true } }, { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+    expect(run.status).toBe("EGRESS_BLOCKED");
+    expect(run.failure_reason ?? "").toMatch(/^lp_masked_pass_refused:/);
+  }, 60_000);
+
   it("NEGATIVE PROOF: the same plain text with a readable list and no fund-side machine is not LP data and runs free, unmasked", async () => {
     const v = vendors();
     const { run } = await runAi(env(), LP_CALL({ inputs: ["Draft a thank-you note for the call."] }), { fetchImpl: v.fetchImpl });
