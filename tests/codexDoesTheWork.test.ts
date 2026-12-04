@@ -18,7 +18,7 @@ import { CLAUDE_CHECK_NOTE, codexSpentUsage, runModel, spentReport } from "../sc
 const SPENT = "You've hit your usage limit. Try again in 3 hours.";
 const spentWords = (r: { out: string; err: string }) => (`${r.out}${r.err}`.includes("usage limit") ? SPENT : null);
 const HS = ["claude", "agy:claude-opus-5-5-high", "agy:gemini-4-neon-xhigh", "codex"];
-const HI = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-medium", "claude"];
+const HI = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-high", "claude"];
 const LP = ["claude", "codex", "agy:gemini-4-neon-high"];
 function fakes(opts: { claudeSpent?: boolean; codexSpent?: boolean; codexUsable?: boolean; agyZero?: boolean; agyAnswers?: (model: string) => boolean } = {}) {
   const calls: string[] = [];

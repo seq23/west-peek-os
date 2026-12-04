@@ -1,5 +1,5 @@
 {
-  "$comment": "THE ONE CHAIN LIST FOR WEST PEEK OS (owner, 4 Dec 2026, model plan draft 3: \"ok yes go with draft 3\"). Read by src/shared/ai/seatOrder.ts (the Worker's router) and scripts/lib/model-roles.mjs (the Mac's job runner); nothing else holds an order. Work is placed by KIND (what it needs), never by which system it lives in. The one exception is real LP data, decided by src/shared/ai/lpFence.mjs: it takes the LP row. Same shape as Boss OS Part B's shared chains (kinds + lane ids); Part B's src/shared/models/chains.json was not on boss-os main on 4 Dec 2026, so the kinds and lane ids are defined here and must match it when it lands.",
+  "$comment": "THE ONE CHAIN LIST FOR WEST PEEK OS (owner, 4 Dec 2026, model plan draft 3: \"ok yes go with draft 3\"). Read by src/shared/ai/seatOrder.ts (the Worker's router) and scripts/lib/model-roles.mjs (the Mac's job runner); nothing else holds an order. Work is placed by KIND (what it needs), never by which system it lives in. The one exception is real LP data, decided by src/shared/ai/lpFence.mjs: it takes the LP row. Lane ids, kinds 1-4, the LP row and each lane's model match Boss OS's one chain list, seq23/boss-os src/shared/models/chains.json (merged in #664, checked 4 Dec 2026), with one difference on purpose: the LP row's masked Workers AI lane is workers_ai_main, because this Worker has no binding to Boss OS's second Cloudflare account (workers_ai_cf2). Kind 5 (her own sessions) has no caller here.",
   "shape": "boss-os-chains-v1",
   "lanes": {
     "$comment": "Every lane id in the plan. worker: the Worker provider_key that serves it (a seat is reached through the Mac's seat claimer); mac: the route the Mac's runner starts; where=mac lanes are skipped BY NAME on Worker paths; free=true lanes may see LP data only masked; agy lanes are skipped BY NAME while `agy usage` shows their group at 0%; claude_api is the capped last resort and calls Boss OS's cap ledger once Part B's POST endpoint exists (until then it adds nothing the spend lever did not already allow).",
@@ -20,14 +20,14 @@
       { "lane": "agy_claude", "model": "claude-opus-5-5-high" },
       { "lane": "agy_gemini", "model": "gemini-4-neon-xhigh" },
       { "lane": "codex_seat" },
-      { "lane": "claude_api" }
+      { "lane": "claude_api", "model": "opus" }
     ] },
     "HARD_INTERNAL": { "kind": 2, "lanes": [
       { "lane": "codex_seat" },
       { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
-      { "lane": "agy_claude", "model": "claude-sonnet-5-5-medium" },
+      { "lane": "agy_claude", "model": "claude-sonnet-5-5-high" },
       { "lane": "claude_seat", "model": "opus" },
-      { "lane": "claude_api" }
+      { "lane": "claude_api", "model": "sonnet" }
     ] },
     "READING": { "kind": 3, "lanes": [
       { "lane": "gemini_free" },
@@ -36,14 +36,14 @@
       { "lane": "openrouter_free" },
       { "lane": "agy_gemini", "model": "gemini-4-hydrogen-medium" },
       { "lane": "claude_seat", "model": "haiku" },
-      { "lane": "claude_api" }
+      { "lane": "claude_api", "model": "haiku" }
     ] },
     "BULK_WRITING": { "kind": 4, "lanes": [
       { "lane": "gemini_free" },
       { "lane": "openrouter_free" },
       { "lane": "agy_gemini", "model": "gemini-4-carbon-medium" },
       { "lane": "claude_seat", "model": "sonnet" },
-      { "lane": "claude_api" }
+      { "lane": "claude_api", "model": "sonnet" }
     ] },
     "LP": { "kind": "LP", "second_opinion": true, "lanes": [
       { "lane": "claude_seat", "model": "opus" },
@@ -52,7 +52,7 @@
       { "lane": "gemini_free", "masked_only": true },
       { "lane": "workers_ai_main", "masked_only": true },
       { "lane": "openrouter_free", "masked_only": true },
-      { "lane": "claude_api" }
+      { "lane": "claude_api", "model": "opus" }
     ] }
   },
   "default_kind": "HIGH_STAKES",

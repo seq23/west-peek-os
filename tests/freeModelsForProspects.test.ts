@@ -286,7 +286,7 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     const roles = loadRoles();
     const base = { kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", materialDirs: [] };
     // Prospect and brand work is not LP data: a site BUILD is HARD_INTERNAL, Codex first (draft 3).
-    const hardInternal = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-medium", "claude"];
+    const hardInternal = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-high", "claude"];
     expect(routeFor({ ...base, prompt: "Add a page for LP prospects and investors." }, roles)).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternal });
     expect(routeFor({ ...base, prompt: "Add the TLC brand page for the kids' workshop." }, roles)).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternal });
     // A deal term, or the Worker's mark: the LP row, whatever the phase. Claude, Codex, Gemini 4 Neon; never a free lane on the Mac.

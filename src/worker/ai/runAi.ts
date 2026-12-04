@@ -1257,7 +1257,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   const probe: FenceProbe = {};
   const first = await runAiOnce(env, runInput, { ...deps, fenceProbe: probe });
   if (probe.workClass !== "LP" || first.run.status === "COMPLETED" || runInput.budgetContext?.lpMaskedPass === true) return first;
-  const API_HOOK = "claude_api (named hook: Boss OS cap ledger not built yet, so nothing beyond the spend lever runs)";
+  const API_HOOK = "claude_api (named hook: West Peek OS does not call Boss OS's cap ledger yet, so nothing beyond the spend lever runs)";
   const skip = (why: string): AIRunResult => {
     logLaneFailure({ lane: "free lanes (masked)", reason: why, next: API_HOOK, runId: first.run.id });
     return first;
