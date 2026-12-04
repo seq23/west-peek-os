@@ -1265,6 +1265,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   logLaneFailure({ lane: "LP row seats", reason: first.run.failure_reason ?? first.run.status, next: "free lanes on masked text", runId: first.run.id });
   if (runInput.images?.length || runInput.documents?.length) return skip("a picture or document cannot be masked");
   if (!["PUBLIC", "INTERNAL"].includes(String(runInput.sensitivity))) return skip(`a ${runInput.sensitivity} label never leaves for a free lane`);
+  if (runInput.budgetContext?.requiresSearch === true) return skip("a web search on masked text cannot find anything, and the search itself would carry the work out");
   if (probe.revokedBy === "fund_side_machine") return skip("fund-side machine work is LP data by declaration and is never masked for a free lane");
   const committed = probe.committed;
   if (!committed || committed.readable !== true) return skip("masking could not run: the committed-LP records are unreadable");
