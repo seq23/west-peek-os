@@ -991,3 +991,18 @@ it("live asks: ask 1 sent on her page grades PASS only when its changes went thr
   await db.db.prepare("UPDATE partner_session SET report_json = ? WHERE work_card_id = ?").bind(JSON.stringify({ ...report, reply: " " }), id).run();
   expect(await grade()).toMatchObject({ verdict: "FAIL", why: "an empty answer" });
 });
+
+it.each(["Sequoia", "Scooter"])("%s's chief preserves exact draft words and cannot send through Workspace", async (name) => {
+  const partner = name === "Sequoia" ? owner : scooter;
+  const chief = name === "Sequoia" ? "aie_wren" : "aie_walker";
+  await connect(chief, partner.email);
+  const run = await session(chief, partner.email);
+  const raw = Buffer.from("To: recipient@example.test\r\nSubject: Fixture reply\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThese exact words wait for your Send.").toString("base64url");
+  const body = { message: { raw, threadId: "fixture-thread" } };
+  expect((await change(run, "gmail", "POST", "drafts", body)).body.ok).toBe(true);
+  expect(google.at(-1)!.body).toEqual(body);
+  const writes = google.length;
+  expect((await change(run, "gmail", "POST", "drafts/send", { id: "fixture-draft" })).body.ok).toBe(false);
+  expect((await change(run, "gmail", "POST", "messages/send", { raw })).body.ok).toBe(false);
+  expect(google).toHaveLength(writes);
+});

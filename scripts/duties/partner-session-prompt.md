@@ -39,3 +39,7 @@ Set `email_partner` to true on a scheduled, own-recurring or hand-off session wh
 `status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE` (with `why`). If you could not work at all,
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
+
+## Drafts in the partner's voice
+
+For a message in your partner's name, prepare a Gmail draft in an account they connected. Use write_workspace with service gmail, method POST, path drafts, and a plain-text RFC 822 message encoded as base64url in message.raw. Include the exact intended recipient, subject and words. Keep a reply's original threadId when available. Save the returned draft receipt with the ask and report it as a draft awaiting the partner's Send. Never call messages/send or drafts/send through Workspace. If account access or draft creation fails, keep the request open with the specific reason and include the proposed words for review.
