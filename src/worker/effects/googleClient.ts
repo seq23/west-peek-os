@@ -482,3 +482,46 @@ export async function listGmailRaw(accessToken: string, query: string, max = 25,
   }
   return out;
 }
+
+/**
+ * A MAILBOX'S MESSAGE IDS FOR A SEARCH, NEWEST FIRST (4 Dec 2026, Wesley's LP replies). Ids and conversation ids only,
+ * one bounded walk of at most `max`; read-only under `gmail.readonly`, nothing is changed or marked.
+ */
+export async function listGmailIds(accessToken: string, query: string, max: number, fetchImpl: typeof fetch = fetch): Promise<Array<{ id: string; threadId: string }>> {
+  const api = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+  const headers = { authorization: `Bearer ${accessToken}` };
+  const out: Array<{ id: string; threadId: string }> = [];
+  let page: string | undefined;
+  do {
+    const listed = await fetchImpl(`${api}?q=${encodeURIComponent(query)}&maxResults=${Math.min(500, max - out.length)}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, { headers });
+    if (listed.status === 401 || listed.status === 403) throw new Error("google_unauthorised");
+    if (!listed.ok) throw new Error(`gmail refused the search (HTTP ${listed.status})`);
+    const result = (await listed.json()) as { messages?: Array<{ id: string; threadId: string }>; nextPageToken?: string };
+    out.push(...(result.messages ?? []).filter((m) => m.id && m.threadId));
+    page = result.nextPageToken;
+  } while (page && out.length < max);
+  return out.slice(0, max);
+}
+
+/**
+ * EVERY MESSAGE OF ONE CONVERSATION, RAW, OLDEST FIRST (4 Dec 2026, Wesley's LP replies). Read-only. A message Gmail
+ * will not hand back makes the whole read fail: a thread read with a hole in it would be judged on half the words.
+ */
+export async function getGmailThreadRaw(accessToken: string, threadId: string, fetchImpl: typeof fetch = fetch): Promise<Array<{ id: string; raw: string; internalDate: string | null }>> {
+  const base = "https://gmail.googleapis.com/gmail/v1/users/me";
+  const headers = { authorization: `Bearer ${accessToken}` };
+  const t = await fetchImpl(`${base}/threads/${encodeURIComponent(threadId)}?format=minimal`, { headers });
+  if (t.status === 401 || t.status === 403) throw new Error("google_unauthorised");
+  if (!t.ok) throw new Error(`gmail refused the thread (HTTP ${t.status})`);
+  const ids = (((await t.json()) as { messages?: Array<{ id: string }> }).messages ?? []).map((m) => m.id).slice(-15);
+  const out: Array<{ id: string; raw: string; internalDate: string | null }> = [];
+  for (const id of ids) {
+    const res = await fetchImpl(`${base}/messages/${encodeURIComponent(id)}?format=raw`, { headers });
+    if (!res.ok) throw new Error(`gmail refused a message of the thread (HTTP ${res.status})`);
+    const j = (await res.json()) as { raw?: string; internalDate?: string };
+    if (!j.raw) throw new Error("gmail returned a message without its text");
+    const bin = atob(j.raw.replace(/-/g, "+").replace(/_/g, "/"));
+    out.push({ id, raw: new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))), internalDate: j.internalDate ?? null });
+  }
+  return out;
+}

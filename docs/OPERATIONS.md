@@ -50,6 +50,16 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   scripts/ops/tell-partner.mjs "Wesley, tell Scooter: …" [--card wc_…] [--private]` opens the same card
   through `POST /api/work-cards` (`partner_message`, read by `parsePartnerMessageAsk`); `--card` sends
   it on that job's thread. It prints the card id, then the subject once the sweep has worked it.
+- **Wesley's LP replies** (`lp_replies_daily`, 05:45 Chicago, `services/lpReplies.ts`; moved from Boss OS's
+  `com.seq.boss-lp` 4 Dec 2026). Reads the fund mailbox read-only through the firm's service account
+  (`gmail.readonly`), reads each new reply once on the inbound ladder with every outside person in the thread masked
+  (names, words of them, initials of 3+, address parts, non-webmail domain) plus committed LPs' names, and keeps the
+  interested conversations once each by Gmail thread id (`lp_reply_thread`; read receipts in `lp_reply_receipt`). The
+  job's `payload_json.mode` is `SHADOW` during the handover (read and count only; Boss OS still drafts); held drafts
+  and the owner's one-tap send come with `LIVE`. The run summary is counts only. A message not read (no reader, a
+  thread Gmail will not return, the 40-read cap) is `NAMED STOP [LP_REPLY_UNREAD]`; an unreadable mailbox is
+  `NAMED STOP [LP_MAILBOX_UNREADABLE]`. Known gap: a person named only in the body (not a sender in the thread and
+  not a committed LP) is not masked; LP prospects may use the free lanes (owner, 4 Nov 2026).
 - **A job the Mac opens** (`POST /api/work-cards` as the claimer) is asked for by the one active
   developer (Sequoia), so its employee's replies, questions and finished email reach her.
 - **The developer's exact email on any job** (`scripts/ops/developer-email.mjs`, `POST

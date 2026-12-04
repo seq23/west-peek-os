@@ -135,6 +135,14 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
     why: "So money and dates are checked on a clock rather than remembered.",
     deliveredBy: ["Parker", "Wynn"],
   },
+  lp_replies_daily: {
+    what:
+      "Every morning at 05:45 Wesley reads the fund mailbox (read-only) for replies to the firm's LP outreach, reads each " +
+      "new reply once with every outside name masked, and keeps the interested conversations, one per thread. Nothing is " +
+      "sent. While Boss OS still drafts the replies (the handover), it only reads and counts.",
+    why: "So no interested LP reply waits on whichever partner last read the inbox.",
+    deliveredBy: ["Wesley"],
+  },
   tlc_drip: {
     what:
       "Every half hour: Wynn sends the brand emails the owner has approved, drafts the ones now due for her approval and emails her the list, " +

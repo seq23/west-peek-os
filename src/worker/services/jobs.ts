@@ -574,6 +574,13 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       artifacts,
     };
   }
+  if (job.job_key === "lp_replies_daily") {
+    // Wesley's LP replies (4 Dec 2026, moved from Boss OS): read-only on her mailbox; the summary is counts only.
+    const { runLpReplyDesk } = await import("./lpReplies");
+    const out = await runLpReplyDesk(env, { now, payloadJson: job.payload_json, firmScope: job.firm_scope });
+    artifacts.push({ kind: "LP_REPLY_DESK", ref_type: "lp_reply_thread", note: `${out.mode}: ${out.counts.read} read, ${out.counts.interested} interested` });
+    return { status: out.ok ? "SUCCEEDED" : "FAILED", summary: out.summary, ...(out.stop ? { error: out.stop } : {}), artifacts };
+  }
   if (job.job_key === "meet_ingest") {
     const { runMeetIngest } = await import("./meetIngest");
     const out = await runMeetIngest(env, { now });
