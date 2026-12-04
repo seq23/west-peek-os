@@ -182,6 +182,6 @@ export async function runLpReplyDesk(
   const desk = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM lp_reply_thread WHERE firm_scope = ?1").bind(firmScope).first<{ n: number }>();
   counts.interested = desk?.n ?? 0;
   return done(counts.unread
-    ? `NAMED STOP [LP_REPLY_UNREAD] ${counts.unread} message(s) not read yet (no reader answered, the thread could not be read, or the run's cap of ${cap}); they are read on the next run`
+    ? `NAMED STOP [LP_REPLY_UNREAD] ${counts.unread} message(s) not read yet (no reader answered, the thread could not be read, or the run's cap of ${cap} reads or 8 minutes); they are read on the next run`
     : null);
 }

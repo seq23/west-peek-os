@@ -57,7 +57,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   interested conversations once each by Gmail thread id (`lp_reply_thread`; read receipts in `lp_reply_receipt`). The
   job's `payload_json.mode` is `SHADOW` during the handover (read and count only; Boss OS still drafts); held drafts
   and the owner's one-tap send come with `LIVE`. The run summary is counts only. A message not read (no reader, a
-  thread Gmail will not return, the 40-read cap) is `NAMED STOP [LP_REPLY_UNREAD]`; an unreadable mailbox is
+  thread Gmail will not return, the 150-read cap or the 8-minute budget) is `NAMED STOP [LP_REPLY_UNREAD]`; an unreadable mailbox is
   `NAMED STOP [LP_MAILBOX_UNREADABLE]`. Known gap: a person named only in the body (not a sender in the thread and
   not a committed LP) is not masked; LP prospects may use the free lanes (owner, 4 Nov 2026).
 - **A job the Mac opens** (`POST /api/work-cards` as the claimer) is asked for by the one active

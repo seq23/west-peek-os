@@ -46,8 +46,8 @@ export function lpReplyQuery(mailbox: string): string {
   return `after:${LP_SINCE} in:anywhere -in:drafts -in:chats -from:${mailbox}`;
 }
 
-/** Model reads per run. Each waits on a model; past this the rest wait for the next run (a named stop, never a pass). */
-export const LP_READS_PER_RUN = 40;
+/** Model reads per run (the run's 8-minute budget usually ends it first); the rest wait for the next run (a named stop, never a pass). */
+export const LP_READS_PER_RUN = 150;
 /** Messages listed per run (newest first). */
 export const LP_LIST_PER_RUN = 200;
 
