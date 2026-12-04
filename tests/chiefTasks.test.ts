@@ -991,3 +991,46 @@ it("live asks: ask 1 sent on her page grades PASS only when its changes went thr
   await db.db.prepare("UPDATE partner_session SET report_json = ? WHERE work_card_id = ?").bind(JSON.stringify({ ...report, reply: " " }), id).run();
   expect(await grade()).toMatchObject({ verdict: "FAIL", why: "an empty answer" });
 });
+
+it("chief correspondence prepares one immutable message per task and keeps delivery behind approval", async () => {
+  const run = await session("aie_wren", owner.email);
+  const message = { op: "prepare", to: "recipient@example.test", subject: "Fixture meeting", text: "Please confirm the fixture meeting time." };
+  const prepared = await tool(run, "correspondence", message);
+  expect(prepared.body).toMatchObject({ ok: true, sent: false, approval_required: true });
+  const id = prepared.body.id;
+  expect((await tool(run, "correspondence", message)).body.id).toBe(id);
+  expect((await tool(run, "correspondence", { ...message, text: "Changed words" })).body.code).toBe("RECIPIENT_ALREADY_HAS_MESSAGE");
+  expect((await tool(run, "correspondence", { op: "send", id })).body.code).toBe("APPROVAL_REQUIRED");
+  const other = await session("aie_wren", owner.email);
+  expect((await tool(other, "correspondence", { op: "send", id })).body.code).toBe("CORRESPONDENCE_NOT_YOURS");
+  const scheduled = await session("aie_wren", owner.email, "SCHEDULE");
+  expect((await tool(scheduled, "correspondence", message)).body.code).toBe("PARTNER_TASK_REQUIRED");
+});
+
+it.each([false, true])("chief correspondence executes once and reports delivery honestly (simulated=%s)", async (simulated) => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect").mockImplementation(async () => ({
+    request: null!, receipt_id: "fixture-receipt",
+    delivery: { simulated, channel: "email", destination: "recipient@example.test", summary: "Fixture delivery",
+      delivered_at: new Date().toISOString(), provider_message_id: "fixture-provider-id" },
+  }));
+  try {
+    const run = await session("aie_wren", owner.email);
+    const prepared = await tool(run, "correspondence", { op: "prepare", to: "recipient@example.test", subject: "Fixture appointment", text: "Please confirm the appointment." });
+    const id = prepared.body.id as string;
+    const row = await db.db.prepare("SELECT approval_id,work_card_id FROM chief_correspondence WHERE id=?1").bind(id)
+      .first<{ approval_id: string; work_card_id: string }>();
+    await db.db.prepare("UPDATE approval_card SET state='approved',decided_by=?2 WHERE id=?1").bind(row!.approval_id,owner.firmUserId).run();
+    await db.db.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
+    await db.db.prepare("INSERT INTO outside_email_allow(item_type,item_id,allowed,changed_by) VALUES ('CARD',?1,1,'fixture')")
+      .bind(row!.work_card_id).run();
+    const results = await Promise.all([tool(run,"correspondence",{op:"send",id}),tool(run,"correspondence",{op:"send",id})]);
+    expect(results.some(result => result.body.sent === true)).toBe(!simulated);
+    expect(delivery).toHaveBeenCalledTimes(1);
+    const again = (await tool(run,"correspondence",{op:"send",id})).body;
+    expect(again).toMatchObject(simulated ? {ok:false,code:"DELIVERY_UNCONFIRMED"} : {sent:true,already:true});
+    expect(delivery).toHaveBeenCalledTimes(1);
+  } finally {
+    delivery.mockRestore();
+  }
+});

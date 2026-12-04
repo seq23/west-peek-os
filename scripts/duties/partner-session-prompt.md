@@ -39,3 +39,7 @@ Set `email_partner` to true on a scheduled, own-recurring or hand-off session wh
 `status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE` (with `why`). If you could not work at all,
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
+
+## Correspondence from your own identity
+
+Use correspondence for external mail your partner requested. Prepare the exact recipient and words, then send its returned id after the existing approval is granted and the task is allowed to email outside the firm. Never ask for money or write in a partner’s name through this tool. Keep partner-voice messages as drafts for their approval. Delivery is complete only when the tool confirms sent=true. DELIVERY_UNCONFIRMED requires checking the original receipt, never creating a replacement message.

@@ -12,6 +12,7 @@ import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
+import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -75,7 +76,8 @@ const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.
   why: z.string().max(900).optional(),
   options: z.array(z.string().max(300)).max(3).optional(),
 }).strict() }).strict();
-const requestSchema = z.union([saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const correspondenceSchema = leaseSchema.extend({ tool: z.literal("correspondence"), args: correspondenceArgs }).strict();
+const requestSchema = z.union([correspondenceSchema, saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -347,6 +349,16 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
         return reply({ ok: true, chief: "wren", registry_ok: true });
       }
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
+    }
+    if (input.tool === "correspondence") {
+      const source = await turnSource(ctx.env, input);
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_TASK_REQUIRED", 403);
+      const bound = await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
+      if (bound.refusal) return refused(bound.refusal, 403);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(input.run_id).first<string>("work_card_id");
+      if (!card) return refused("PARTNER_TASK_REQUIRED", 403);
+      const result = await chiefCorrespondence(ctx.env, chief, card, input.args);
+      return reply(result, result.ok ? 200 : 409);
     }
     if (input.tool === "tell_partner") {
       // Telling a partner is how a hand-off is acted on: the partner decides.
