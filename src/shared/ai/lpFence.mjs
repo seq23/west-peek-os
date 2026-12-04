@@ -95,7 +95,7 @@ export function nameMatcher(raw) {
   // A common word: next to an entity word (after it, or before it with "of"/"for"/"the" between), or in an LP sentence.
   const after = new RegExp(`(^|${SEP})${body}${POSS}\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${ENTITY_WORDS})(?=$|${SEP})`, "iu");
   const before = new RegExp(`(^|${SEP})(?:${ENTITY_WORDS})${POSS}\\s+(?:(?:of|for|the|at)\\s+){0,2}${body}(?=$|${SEP})`, "iu");
-  const titled = new RegExp(`(^|${SEP})(?:mr|mrs|ms|mx|dr)\\.?\\s+${body}(?=$|${SEP})`, "iu");
+  const titled = new RegExp(`(^|${SEP})(?:${HONORIFICS})\\.?\\s+${body}(?=$|${SEP})`, "iu");
   return (t) => {
     if (after.test(t) || before.test(t) || titled.test(t)) return true;
     // Each sentence that names the word alone: is it about an LP relationship?
@@ -103,14 +103,116 @@ export function nameMatcher(raw) {
   };
 }
 
-/** The committed LP a text names, or null. Word-bounded, any case, any run of spaces; common short names per the rule above. */
-export function committedLpNamedIn(texts, names) {
+/**
+ * HONORIFICS AND TITLES, in English and the languages her LPs write in (third review of PR #657: "Ms. Reyes" went out
+ * raw). Before a name, with or without a full stop, any case. Closed list; a title not on it falls to the LP-sentence
+ * rule below.
+ */
+const HONORIFICS =
+  "mr|mrs|ms|mx|miss|mister|missus|dr|doctor|prof|professor|sir|dame|lord|lady|rev|reverend|fr|father|hon|honorable|" +
+  "honourable|judge|justice|sen|senator|rep|gov|governor|mayor|amb|ambassador|capt|captain|col|colonel|maj|major|lt|" +
+  "cmdr|sgt|gen|sr|sra|srta|señor|senor|señora|senora|señorita|senorita|don|doña|dona|dom|herr|frau|fräulein|" +
+  "fraulein|mme|mlle|monsieur|madame|mademoiselle|m|dott\\.ssa|sig\\.ra|sig\\.na|dott|dottor|dottore|dottoressa|ing|avv|sig|signor|signore|signora|" +
+  "signorina|sheikh|sheikha|shri|sri|smt|pan|pani|dhr|mevr|mevrouw|meneer|heer|ceo|cio|cfo|coo|cto|chair|chairman|" +
+  "chairwoman|chairperson|president|trustee|treasurer|director|partner|principal|founder|vp";
+/** Surname particles that may sit between a title and the surname ("Ms. de la Cruz", "Herr von Berg"). */
+const PARTICLES = "(?:(?:de|del|della|der|den|des|di|da|das|do|dos|du|la|le|van|von|ter|ten|bin|ibn|al|el|st\\.?|mac|mc|o)\\s+){0,3}";
+/** Words after a surname that make it a person's name: Japanese and Indian honorifics, post-nominals. */
+const AFTER_SURNAME = "san|sama|kun|chan|sensei|ji|sahib|esq|jr|sr|ii|iii|iv|phd|cfa|cpa|caia|md|mba|jd";
+
+/**
+ * A COMMITTED LP CONTACT'S SURNAME (third review of PR #657). A surname alone is ordinary prose ("Lee", "Patel"), so it
+ * counts as naming the contact only in a person's form or an LP sentence: after an honorific or title ("Ms. Reyes",
+ * "Prof. Patel", "Sra. Reyes", "CIO Reyes"), after initials ("D. Reyes"), before an initial ("Reyes, J."), before a
+ * Japanese honorific or a post-nominal ("Reyes-san", "Reyes CFA"), before "from"/"at"/"of" ("Reyes from the trust"),
+ * next to an entity word ("the Reyes family office"), or alone in a sentence about an LP relationship. Exported for
+ * its test.
+ */
+export function surnameMatcher(raw) {
+  const name = String(raw ?? "").trim().replace(/\s+/g, " ");
+  if (name.length < 2) return null;
+  const body = escapeRegExp(name).replace(/ /g, "\\s+");
+  const alone = new RegExp(`(^|${SEP})${body}(?=$|${SEP})`, "iu");
+  const forms = [
+    new RegExp(`(^|${SEP})(?:${HONORIFICS})\\.?\\s+(?:\\p{L}\\.\\s*){0,2}${PARTICLES}${body}(?=$|${SEP})`, "iu"),
+    new RegExp(`(^|${SEP})(?:\\p{L}\\.\\s*){1,2}${PARTICLES}${body}(?=$|${SEP})`, "iu"),
+    new RegExp(`(^|${SEP})${body},\\s*\\p{L}(?:\\.|(?=$|${SEP}))`, "iu"),
+    new RegExp(`(^|${SEP})${body}(?:[\\s,-]+(?:${AFTER_SURNAME}))\\.?(?=$|${SEP})`, "iu"),
+    new RegExp(`(^|${SEP})${body}\\s+(?:from|at|of)\\s+\\S`, "iu"),
+    new RegExp(`(^|${SEP})${body}${POSS}\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${ENTITY_WORDS})(?=$|${SEP})`, "iu"),
+    new RegExp(`(^|${SEP})(?:${ENTITY_WORDS})${POSS}\\s+(?:(?:of|for|the|at)\\s+){0,2}${body}(?=$|${SEP})`, "iu"),
+  ];
+  return (t) => {
+    if (forms.some((f) => f.test(t))) return true;
+    return t.split(/(?<=[.!?;\n])/).some((sentence) => alone.test(sentence) && LP_RELATION.test(sentence));
+  };
+}
+
+/**
+ * The committed LP a text names, or null. Word-bounded, any case, any run of spaces; common short names per the rule
+ * above; a contact's surname (`surnames`) only in a person's form or an LP sentence (`surnameMatcher`).
+ */
+export function committedLpNamedIn(texts, names, surnames = []) {
   for (const raw of names ?? []) {
     const matches = nameMatcher(raw);
     if (!matches) continue;
     if ((texts ?? []).some((t) => matches(String(t ?? "")))) return raw;
   }
+  for (const raw of surnames ?? []) {
+    const matches = surnameMatcher(raw);
+    if (!matches) continue;
+    if ((texts ?? []).some((t) => matches(String(t ?? "")))) return raw;
+  }
   return null;
+}
+
+/*
+ * ── FIGURES, WRITTEN AND SPOKEN (third review of PR #657, F3 and F4) ─────────────────────────────────────────────────
+ * One number phrase is one figure: "twelve point five million", "two and a half million", "half a million",
+ * "1 point 2 million", "1.2bn", "$12M", "4,200,000", "twenty percent", "fifty basis points". The masker (scrub.ts)
+ * replaces each phrase whole; the fence below reads them next to fund economics.
+ */
+const DIGITS = "\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?:\\s?(?:[kmb]n?|mm)(?![\\p{L}]))?";
+const NUM_STRONG =
+  "(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|" +
+  "nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|" +
+  "mils?|grand|dozens?)(?![\\p{L}])";
+const STRONG = `(?:${DIGITS}|${NUM_STRONG})`;
+const TOK = `(?:${STRONG}|(?:one|half|quarter|zero)(?![\\p{L}]))`;
+const JOIN = "(?:[\\s-]+(?:(?:point|dot|and(?:\\s+an?)?|an?)[\\s-]+)?)";
+const PCT = "(?:[\\s-]*(?:%|percent(?![\\p{L}])|per\\s+cent(?![\\p{L}])|basis\\s+points?(?![\\p{L}])|bps(?![\\p{L}])|x(?![\\p{L}])))";
+/** One number phrase (source, for `new RegExp(…, "giu")`). Shared with the masker so the two can never disagree. */
+export const FIGURE_PHRASE_SOURCE =
+  `(?<![\\p{L}\\p{N}])(?:(?:${TOK}${JOIN}){0,8}${STRONG}(?:${JOIN}${TOK}){0,8}|${TOK}[\\s-]+(?:point|dot)[\\s-]+${TOK}(?:${JOIN}${TOK}){0,8}|(?:${TOK}${JOIN}){0,8}${TOK}(?=${PCT}))${PCT}?`;
+const FIGURE_PHRASE = new RegExp(FIGURE_PHRASE_SOURCE, "iu");
+
+/** Fund-economics words: next to a figure, the sentence is LP data (third review, F3). Doubt counts as LP data. */
+const FUND_ECONOMICS = [
+  /\b(?:called|capital calls?|commit(?:s|ted|ting|ments?)?|distribut(?:ed|es|ions?)|draw ?downs?|paid[- ]in|unfunded|contribut(?:ed|ions?)|wir(?:e|ed|es|ing)|targets?|targeting|clos(?:e|ed|es|ing)|rais(?:e|ed|es|ing)|limited partners?|fund size|carry|carried interest|management fees?|hurdle|preferred return|valuations?|net asset value|fund (?:one|two|three|four|five))\b/i,
+  /\b(?:NAV|DPI|TVPI|RVPI|IRR|MOIC|LPs?|AUM|Fund\s+(?:[IVX]+|\d+)|FUND\s+(?:[IVX]+|\d+))\b/,
+];
+/** What is not a fund figure: a stand-in, a year in a date phrase, a clock time, a day of a month, an ordinal, a fund's own number. */
+const NOT_A_FIGURE = [
+  /\[(?:Investor|Company) [A-Z]+\]|\[(?:amount|deal term) \d+\]|\[REDACTED:[^\]]*\]/g,
+  /\b(?:in|since|by|until|till|from|through|thru|during|early|late|mid|fy|of|before|after)\s+(?:19|20)\d{2}\b(?![\d,%]|\.\d)/gi,
+  /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b(?:,?\s+(?:19|20)\d{2}\b)?/gi,
+  /\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![a-z])|\b\d{1,2}:\d{2}\b/gi,
+  /\b\d+(?:st|nd|rd|th)\b/gi,
+  /\b(?:Fund|FUND)\s+(?:[IVX]+|\d+)\b/g,
+];
+/** Sentences, with a table (lines without a full stop, or a CSV block) kept whole so its header reads with its rows. */
+const units = (text) => String(text ?? "").split(/(?<=[.!?;])\s+|\n\s*\n/);
+
+/** Does any sentence (or table) put a figure next to fund economics? Exported for its test. */
+export function fundFigureIn(texts) {
+  for (const text of texts ?? []) {
+    for (const unit of units(text)) {
+      if (!FUND_ECONOMICS.some((w) => w.test(unit))) continue;
+      const bare = NOT_A_FIGURE.reduce((s, re) => s.replace(re, " "), unit);
+      if (FIGURE_PHRASE.test(bare)) return true;
+    }
+  }
+  return false;
 }
 
 /** The first LP-data marker in the texts, as its pattern source, or null. */
@@ -125,7 +227,7 @@ export function lpMarkerIn(texts) {
  * THE FENCE. `{ lpData, revokedBy, reason }`. `committedLpListReadable` undefined means the caller did not read the
  * list (the Mac: the Worker already read it and sent its verdict as `declaredLpData`); false means it failed.
  */
-export function lpFence({ inputs = [], committedLpNames = [], committedLpListReadable, declaredLpData = false, sensitivity = "INTERNAL" } = {}) {
+export function lpFence({ inputs = [], committedLpNames = [], committedLpSurnames = [], committedLpListReadable, declaredLpData = false, sensitivity = "INTERNAL" } = {}) {
   if (declaredLpData === true) {
     return { lpData: true, revokedBy: "declared", reason: "the caller marked this work as real LP data, so it takes the LP row" };
   }
@@ -139,12 +241,19 @@ export function lpFence({ inputs = [], committedLpNames = [], committedLpListRea
       reason: "the records of which LPs have committed could not be read, so this text cannot be shown to name no committed LP; it takes the LP row",
     };
   }
-  if (committedLpNamedIn(inputs, committedLpNames)) {
+  if (committedLpNamedIn(inputs, committedLpNames, committedLpSurnames)) {
     return { lpData: true, revokedBy: "committed_lp_name", reason: "the text names an LP who has committed to a West Peek fund, so it takes the LP row" };
   }
   const marker = lpMarkerIn(inputs);
   if (marker) {
     return { lpData: true, revokedBy: marker, reason: `the text contains ${marker}, a commitment, deal-term or fund-figure marker, so it takes the LP row` };
   }
-  return { lpData: false, revokedBy: null, reason: "the text names no committed LP and carries no commitment, deal-term or fund-figure marker, so it is not LP data" };
+  if (fundFigureIn(inputs)) {
+    return {
+      lpData: true,
+      revokedBy: "fund_figure",
+      reason: "the text puts a figure next to fund economics (a call, a commitment, NAV, a distribution, a fund's close or target, its LPs), so it takes the LP row",
+    };
+  }
+  return { lpData: false, revokedBy: null, reason: "the text names no committed LP, carries no commitment, deal-term or fund-figure marker, and puts no figure next to fund economics, so it is not LP data" };
 }

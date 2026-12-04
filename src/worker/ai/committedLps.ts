@@ -56,6 +56,12 @@ export interface CommittedLpList {
   maskNames?: string[];
   /** Portfolio companies and their aliases: the LP row's masked step replaces them with company stand-ins. */
   companyNames?: string[];
+  /**
+   * The surnames of the people on a committed LP's record ("Reyes" for "Dana Reyes"; "Garcia-Lopez" and each part).
+   * The fence counts one only in a person's form ("Ms. Reyes", "Reyes, J.", "Reyes from …") or an LP sentence
+   * (`surnameMatcher` in shared/ai/lpFence.mjs); the masked step masks it everywhere.
+   */
+  surnames?: string[];
   /** False when ANY of the records could not be read; the caller must then treat the content as private. */
   readable: boolean;
 }
@@ -75,6 +81,23 @@ const SUFFIX = new Set(
 const WEBMAIL = new Set(["gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com"]);
 const words = (name: string): string[] => name.split(/[^\p{L}\p{N}'’]+/u).filter((w) => w.length > 0);
 const distinctive = (name: string, min: number): string[] => words(name).filter((w) => w.length >= min && !GENERIC.has(w.toLowerCase()));
+
+/** Words after a surname that are not the surname ("Jr", "PhD"). */
+const NAME_SUFFIX = new Set("jr sr ii iii iv phd md cfa cpa caia mba jd esq".split(" "));
+/**
+ * A contact's surname, as people write it with a title: the last word of the label that is not a suffix, kept whole
+ * when hyphenated ("Garcia-Lopez") and each hyphen part too. None for a one-word label (that word is the whole name,
+ * already matched alone). Pure; exported for its test.
+ */
+export function contactSurnames(label: string): string[] {
+  const tokens = label.trim().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter((w) => w.length > 0);
+  while (tokens.length > 1 && NAME_SUFFIX.has(tokens[tokens.length - 1]!.toLowerCase().replace(/\./g, ""))) tokens.pop();
+  if (tokens.length < 2) return [];
+  const last = tokens[tokens.length - 1]!;
+  if (GENERIC.has(last.toLowerCase())) return [];
+  const parts = last.split(/[-‐–]/).filter((p) => p.length >= 2 && !GENERIC.has(p.toLowerCase()));
+  return [...new Set([last, ...parts])];
+}
 
 /**
  * The names a committed LP goes by. An individual is called by the surname; anything else by its first distinctive word
@@ -112,10 +135,18 @@ export async function committedLps(env: Env, firmScope: string): Promise<Committ
       for (const a of lpAliases(lp.legal_name, lp.lp_type)) names.add(a);
       for (const w of distinctive(lp.legal_name, 3)) mask.add(w);
     }
+    const surnames = new Set<string>();
     for (const c of contacts) {
       if (!ok(c.label)) continue;
       names.add(c.label);
       for (const w of distinctive(c.label, 3)) mask.add(w);
+      for (const sn of contactSurnames(c.label)) {
+        surnames.add(sn);
+        mask.add(sn);
+      }
+      // "Reyes, Dana": the reversed form a list or a signature uses.
+      const ws = c.label.trim().split(/\s+/);
+      if (ws.length >= 2) names.add(`${ws[ws.length - 1]}, ${ws.slice(0, -1).join(" ")}`);
     }
     for (const e of emails) {
       if (!ok(e.email)) continue;
@@ -126,9 +157,9 @@ export async function committedLps(env: Env, firmScope: string): Promise<Committ
     const company = new Set<string>();
     for (const c of companies) for (const n of [c.name, c.legal]) if (ok(n)) company.add(n);
     for (const a of aliases) if (ok(a.alias)) company.add(a.alias);
-    return { names: [...names], maskNames: [...new Set([...names, ...mask])], companyNames: [...company], readable: true };
+    return { names: [...names], maskNames: [...new Set([...names, ...mask])], companyNames: [...company], surnames: [...surnames], readable: true };
   } catch {
-    return { names: [], maskNames: [], companyNames: [], readable: false };
+    return { names: [], maskNames: [], companyNames: [], surnames: [], readable: false };
   }
 }
 

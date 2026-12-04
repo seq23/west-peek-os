@@ -5,8 +5,13 @@ import type { Actor } from "../src/worker/services/authorize";
 import { maskedPassAdmits, runAi, type RunAiInput } from "../src/worker/ai/runAi";
 import { FUND_SIDE_MACHINE_KEYS } from "../src/shared/ai/contentClass";
 import { MACHINE_REGISTRY } from "../src/shared/registry/machines";
-import { COMMON_SHORT_NAMES, lpFence, lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
-import { lpAliases } from "../src/worker/ai/committedLps";
+import { COMMON_SHORT_NAMES, fundFigureIn, lpFence, lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
+import { contactSurnames, lpAliases } from "../src/worker/ai/committedLps";
+import { wireDoorRefusal } from "../src/worker/ai/runAi";
+import { NOT_PROMPT_TEXT_FIELDS, PROMPT_TEXT_FIELDS, promptTexts } from "../src/worker/ai/promptTexts";
+import { maskPrivateInputs } from "../src/worker/ai/scrub";
+import type { ProviderRequest } from "../src/worker/ai/providers/types";
+import { readFileSync } from "node:fs";
 
 /**
  * THE LP ROW'S MASKED STEP, AND EVERY WAY IT FAILS CLOSED (model plan draft 3, owner 4 Dec 2026: "ok yes go with draft 3").
@@ -23,7 +28,18 @@ import { lpAliases } from "../src/worker/ai/committedLps";
  * Every LP, person and firm named here is made up.
  */
 
-const fence = vi.hoisted(() => ({ committedUnreadable: false, maskThrows: false, maskMisses: false, maskKeepsFigures: false }));
+const fence = vi.hoisted(() => ({ committedUnreadable: false, maskThrows: false, maskMisses: false, maskKeepsFigures: false, classifierBlind: false }));
+
+// A classifier that misses a field (the bug class of the third review, F1): it calls everything public. The wire door
+// must still refuse, on the exact request, before any vendor is asked.
+vi.mock("../src/shared/ai/contentClass", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/shared/ai/contentClass")>();
+  return {
+    ...real,
+    classifyContent: (...args: Parameters<typeof real.classifyContent>) =>
+      fence.classifierBlind ? { publicModelApproved: true, reason: "a classifier that read no prompt field" } : real.classifyContent(...args),
+  };
+});
 
 vi.mock("../src/worker/ai/committedLps", async (importOriginal) => {
   const real = await importOriginal<typeof import("../src/worker/ai/committedLps")>();
@@ -161,6 +177,7 @@ beforeEach(async () => {
   fence.maskThrows = false;
   fence.maskMisses = false;
   fence.maskKeepsFigures = false;
+  fence.classifierBlind = false;
   // No seat is awake: the LP row's seats cannot take it, so the masked step is the only way on.
   await t.db.prepare("DELETE FROM subscription_seat_device").run();
   await t.db.prepare("DELETE FROM subscription_seat_run").run();
@@ -552,5 +569,196 @@ describe("a committed LP's short name that is a common word", () => {
   it("a distinctive short name matches alone, with no entity word and no LP sentence", () => {
     expect(fenced("Quillfeather asked for the quarterly letter.", "Quillfeather Harbor Trust")).toBe(true);
     expect(fenced("Book the barbecue tour with Zephyrine.", "Zephyrine Committed Trust")).toBe(true);
+  });
+});
+
+/*
+ * THIRD REVIEW OF PR #657 (at 875e137): four ways LP data still reached a free lane raw.
+ *   F1 the run's purpose (every adapter's system prompt) was never fenced or masked;
+ *   F2 a contact's surname with an honorific ("Ms. Reyes") did not count;
+ *   F3 fund figures without an exact marker phrase did not count;
+ *   F4 a figure in words was masked in part ("twelve point [amount 1]").
+ * Each repro is the reviewer's own sentence. Every name and figure here is made up.
+ */
+describe("third review: purpose, titled surnames, fund figures and spoken figures never reach a free lane raw", () => {
+  beforeAll(async () => {
+    await t.db.prepare("INSERT OR IGNORE INTO lp_contact_link (id, lp_record_id, contact_label, contact_role) VALUES ('lcl_quill', 'lp_quill', ?1, 'CIO')").bind(CONTACT).run();
+  });
+
+  it("F1 repro: an LP name in the PURPOSE is masked with the body; the free lane's system prompt holds the stand-in", async () => {
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ purpose: `thank-you note to ${LP_NAME}` }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expectNothingRaw(v.seen);
+    expect(v.seen.bodies.join("\n"), "the purpose went out masked").toMatch(/thank-you note to \[Investor [A-Z]+\]/);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+  }, 60_000);
+
+  it("F1 repro: an LP name in the purpose alone (clean body) makes it LP data, never a raw free run", async () => {
+    const v = vendors();
+    await runAi(env(), LP_CALL({ purpose: `thank-you note to ${LP_NAME}`, inputs: ["Draft a thank-you note for the call."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(v.seen.bodies.join("\n")).not.toMatch(/Quillfeather/i);
+    expect(v.seen.bodies.join("\n"), "it went out as LP work, masked").toMatch(/\[Investor [A-Z]+\]/);
+  }, 60_000);
+
+  it("F2 repro: a contact's surname after an honorific is LP data, and the surname and the amount are masked", async () => {
+    const v = vendors();
+    await runAi(env(), LP_CALL({ inputs: ["Call with Ms. Reyes: they will wire 2M next week."] }), { fetchImpl: v.fetchImpl });
+    const sent = v.seen.bodies.join("\n");
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(sent, "stand-ins went out in their place").toMatch(/Ms\. \[Investor [A-Z]+\][\s\S]*\[amount 1\]/);
+    expect(sent).not.toMatch(/Reyes/i);
+    expect(sent).not.toMatch(/\b2M\b/);
+  }, 60_000);
+
+  it("F3 repro: fund figures with no marker phrase are LP data, and every figure is masked", async () => {
+    for (const text of [
+      "Fund I quarter: called 4,200,000 of 10,000,000 committed; NAV 4.6M.",
+      "Fund I update: our LPs have committed $12M so far against a $25M target.",
+    ]) {
+      const v = vendors();
+      await runAi(env(), LP_CALL({ inputs: [text] }), { fetchImpl: v.fetchImpl });
+      expect(v.seen.bodies.length, `the masked free step was really asked: ${text}`).toBeGreaterThan(0);
+      expect(v.seen.bodies.join("\n"), text).not.toMatch(/4,200,000|10,000,000|4\.6M|\$?12M|\$?25M/);
+      expect(v.seen.bodies.join("\n"), "the figures went out as stand-ins").toMatch(/\[amount 1\][\s\S]*\[amount 2\]/);
+    }
+  }, 120_000);
+
+  it("F4 repro: a spoken figure is masked whole, and the masked reader still gets a usable sentence", async () => {
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ inputs: ["Quillfeather can go to twelve point five million."] }), { fetchImpl: v.fetchImpl });
+    const sent = v.seen.bodies.join("\n");
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(sent).not.toMatch(/twelve|point|five|million/i);
+    expect(sent, "one stand-in for the whole phrase, the sentence kept").toMatch(/\[Investor A\] can go to \[amount 1\]\./);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+  }, 60_000);
+});
+
+describe("third review F1: one choke point for every prompt field", () => {
+  it("every field of ProviderRequest is sorted into prompt text or not (a new field fails here and does not compile)", () => {
+    const src = readFileSync(new URL("../src/worker/ai/providers/types.ts", import.meta.url), "utf8");
+    const body = src.slice(src.indexOf("export interface ProviderRequest {"), src.indexOf("export interface ProviderUsage"));
+    const fields = [...body.matchAll(/^  (\w+)\??:/gm)].map((m) => m[1]).sort();
+    expect(fields.length, "the interface was read").toBeGreaterThan(5);
+    expect(fields).toEqual([...PROMPT_TEXT_FIELDS, ...NOT_PROMPT_TEXT_FIELDS].sort());
+  });
+
+  const LP_REQ: ProviderRequest = {
+    purpose: "p",
+    inputs: ["plain"],
+    model: "m",
+    documents: [{ mediaType: "application/pdf", dataBase64: "", label: `${LP_NAME} side letter.pdf` }],
+  };
+  const FENCE = { lpRow: false, names: lpAliases(LP_NAME, "FAMILY_OFFICE"), surnames: ["Reyes"], readable: true };
+
+  it("promptTexts reads every prompt field: an LP name in any one of them is seen", () => {
+    const base: ProviderRequest = { purpose: "p", inputs: ["plain"], model: "m" };
+    const each: Array<Partial<ProviderRequest>> = [
+      { purpose: `note to ${LP_NAME}` },
+      { inputs: [`note to ${LP_NAME}`] },
+      { images: [{ mediaType: "image/png", dataBase64: "", label: `${LP_NAME}.png` }] },
+      { documents: [{ mediaType: "application/pdf", dataBase64: "", label: `${LP_NAME}.pdf` }] },
+      { responseSchema: { name: "x", schema: { description: `about ${LP_NAME}` } } },
+      { capabilityRequirement: `for ${LP_NAME}` },
+    ];
+    expect(each.length, "one case per prompt field").toBe(PROMPT_TEXT_FIELDS.length);
+    for (const extra of each) {
+      expect(promptTexts({ ...base, ...extra }).join("\n"), Object.keys(extra)[0]).toMatch(/Quillfeather/);
+      expect(wireDoorRefusal({ ...base, ...extra }, "google_free", FENCE), Object.keys(extra)[0]).toMatch(/^lp_wire_door:/);
+    }
+    expect(wireDoorRefusal(base, "google_free", FENCE), "a clean request passes").toBeNull();
+  });
+
+  it("the door: LP-row lanes pass, the local adapter passes, a never-fenced request is refused", () => {
+    expect(wireDoorRefusal(LP_REQ, "claude_seat", { ...FENCE, lpRow: true })).toBeNull();
+    expect(wireDoorRefusal(LP_REQ, "local", undefined)).toBeNull();
+    expect(wireDoorRefusal({ ...LP_REQ, documents: [] }, "google_free", undefined)).toMatch(/never fenced/);
+    expect(wireDoorRefusal({ ...LP_REQ, documents: [] }, "google_free", { ...FENCE, readable: false })).toMatch(/^lp_wire_door:/);
+  });
+
+  it("on the real path: a classifier that misses the purpose is caught at the wire, and no vendor is asked", async () => {
+    fence.classifierBlind = true;
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ purpose: `thank-you note to ${LP_NAME}`, inputs: ["Draft a thank-you note for the call."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies, "nothing left the building").toEqual([]);
+    expect(run.status).toBe("EGRESS_BLOCKED");
+    expect(run.failure_reason ?? "").toMatch(/^lp_wire_door:committed_lp_name/);
+  }, 60_000);
+
+  it("NEGATIVE PROOF: the same blind classifier on clean text runs free (the door refuses LP data, not everything)", async () => {
+    fence.classifierBlind = true;
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ purpose: "thank-you note", inputs: ["Draft a thank-you note for the call."] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies.length).toBeGreaterThan(0);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+  }, 60_000);
+});
+
+describe("third review F2: a committed LP contact's surname in a person's form", () => {
+  const named = (text: string): boolean =>
+    lpFence({ inputs: [text], committedLpNames: ["Dana Reyes", "Reyes, Dana"], committedLpSurnames: contactSurnames("Dana Reyes"), committedLpListReadable: true }).lpData;
+
+  it("the surnames the records give: the last word, hyphen parts, suffixes dropped", () => {
+    expect(contactSurnames("Dana Reyes")).toEqual(["Reyes"]);
+    expect(contactSurnames("Ana Garcia-Lopez")).toEqual(["Garcia-Lopez", "Garcia", "Lopez"]);
+    expect(contactSurnames("Sam Okafor Jr.")).toEqual(["Okafor"]);
+    expect(contactSurnames("Okafor")).toEqual([]);
+  });
+
+  it("after an honorific or title in any language and form, with initials, before an initial, a post-nominal or 'from': LP data", () => {
+    for (const text of [
+      "Call with Ms. Reyes tomorrow.", "Mrs Reyes called.", "Mx. Reyes asked.", "Prof. Reyes is coming.", "Dr Reyes said yes.",
+      "MS. REYES asked.", "Sra. Reyes llamó.", "Señora Reyes llamó.", "Herr Reyes rief an.", "Mme Reyes a appelé.", "M. Reyes a appelé.",
+      "Dott.ssa Reyes ha chiamato.", "CIO Reyes asked.", "D. Reyes asked.", "Reyes, J. asked.", "Reyes, D asked.", "Reyes-san asked.",
+      "Reyes CFA asked.", "Reyes from the trust asked.", "the Reyes family office asked.", "Reyes, Dana asked for the letter.",
+      "Ms. de la Reyes asked.", "Reyes wired the money.",
+    ]) expect(named(text), text).toBe(true);
+  });
+
+  it("NEGATIVE PROOF: the surname alone in a sentence about something else is not LP data", () => {
+    for (const text of ["Book the Reyes Room for Tuesday's dinner.", "Reyes said the venue is fine."]) expect(named(text), text).toBe(false);
+  });
+});
+
+describe("third review F3: fund figures are LP data with or without a marker phrase", () => {
+  it("the reviewer's sentences, a fund name alone, a percentage of a commitment, mixed amounts and a CSV table", () => {
+    for (const text of [
+      "Fund I quarter: called 4,200,000 of 10,000,000 committed; NAV 4.6M.",
+      "Fund I update: our LPs have committed $12M so far against a $25M target.",
+      "Fund II closed at 40.",
+      "They took 15% of their commitment.",
+      "Distributions came to 2 million.",
+      "DPI is 1.2x after the 1.2bn exit.",
+      "We hit the target: twelve point five million.",
+      "LP,Committed,Called\nA,5000000,2000000\nB,2500000,1000000",
+      "| Investor | Commitment |\n|---|---|\n| [Investor A] | 750k |",
+    ]) expect(fundFigureIn([text]), text).toBe(true);
+  });
+
+  it("NEGATIVE PROOF: figures with no fund economics, and dates and times next to it, are not LP data", () => {
+    for (const text of [
+      "Book the Room for 40 people on Dec 4.",
+      "The doors close at 5pm.",
+      "Fund I closed in 2024.",
+      "The deadline is March 3rd.",
+      "[Investor A] committed [amount 1] against a [amount 2] target.",
+    ]) expect(fundFigureIn([text]), text).toBe(false);
+  });
+});
+
+describe("third review F4: a spoken figure is one phrase, masked whole, and the reader keeps a usable sentence", () => {
+  const masked = (text: string): string => maskPrivateInputs([text], ["Quillfeather"], false, { allFigures: true }).inputs[0]!;
+  it("each phrase becomes one stand-in and nothing of it is left", () => {
+    expect(masked("Quillfeather can go to twelve point five million.")).toBe("[Investor A] can go to [amount 1].");
+    expect(masked("Quillfeather is in for two and a half million.")).toBe("[Investor A] is in for [amount 1].");
+    expect(masked("Quillfeather wants half a million more.")).toBe("[Investor A] wants [amount 1] more.");
+    expect(masked("Quillfeather said 1 point 2 million, maybe 1.2bn.")).toBe("[Investor A] said [amount 1], maybe [amount 2].");
+    expect(masked("Quillfeather asked for twenty percent of the round.")).toBe("[Investor A] asked for [amount 1] of the round.");
+  });
+  it("the restore puts the whole phrase back", () => {
+    const m = maskPrivateInputs(["Quillfeather can go to twelve point five million."], ["Quillfeather"], false, { allFigures: true });
+    expect(m.restore("Thanks [Investor A], [amount 1] noted.")).toBe("Thanks Quillfeather, twelve point five million noted.");
   });
 });

@@ -1,4 +1,5 @@
 import { committedLpNamedIn, privateModelOnlyPatterns } from "../../shared/ai/contentClass";
+import { FIGURE_PHRASE_SOURCE, fundFigureIn } from "../../shared/ai/lpFence.mjs";
 
 /**
  * Credential scrub (P4): no credentials in LLM context, ever.
@@ -112,12 +113,15 @@ const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A stated sum of money ("$2.5M", "$250,000", "$3 million"): a deal term wherever it appears. */
 const AMOUNT = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kmb]n?|mm|million|billion|thousand))?\b/gi;
 const DEAL_FIGURE = /\b\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent\b|bps\b|basis points?\b|[kmb]n?\b|mm\b|million\b|billion\b|thousand\b|x\b))?/gi;
-/** A figure written in words ("two million", "half a million", "fifty thousand", "twenty percent", "millions"). */
-const NUM_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half|quarter|a|an|and|several|few|couple|of)";
-const WORD_FIGURE = new RegExp(`\\b(?:${NUM_WORD}[\\s-]+){0,6}(?:hundred|thousand|million|billion|trillion|mil)s?\\b|\\b(?:${NUM_WORD}[\\s-]+){1,4}(?:percent|per\\s+cent|basis\\s+points?|bps)\\b`, "gi");
+/**
+ * A figure as ONE phrase, written or spoken ("twelve point five million", "two and a half million", "half a million",
+ * "1 point 2 million", "1.2bn", "twenty percent"): masked whole, so no part of it is left beside its stand-in (third
+ * review of PR #657, F4). The phrase is defined once, in shared/ai/lpFence.mjs, where the fence reads it too.
+ */
+const WORD_FIGURE = new RegExp(FIGURE_PHRASE_SOURCE, "giu");
 const STAND_IN = /\[(?:Investor [A-Z]+|Company [A-Z]+|amount \d+|deal term \d+)\]/g;
 const WITH_STAND_INS = new RegExp(`(${STAND_IN.source})`, "g");
-const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${WORD_FIGURE.source}|${DEAL_FIGURE.source}`, "gi");
+const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${WORD_FIGURE.source}|${DEAL_FIGURE.source}`, "giu");
 
 /**
  * MASKED, NEVER BLOCKED (owner ruling, 19 Nov 2026): the free Gemini first read reads every partner email, with the
@@ -131,18 +135,24 @@ export function maskPrivateInputs(
   committedLpNames: readonly string[],
   onlyPrivate = false,
   /** The LP row's masked step (runAi): portfolio companies, replaced by "[Company A]". Other callers pass none. */
-  opts: { companies?: readonly string[] } = {},
+  opts: { companies?: readonly string[]; allFigures?: boolean } = {},
 ): MaskResult {
   const back = new Map<string, string>();
   let count = 0;
-  const names = [...new Set(committedLpNames.map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
+  // Two letters is enough for a contact's surname ("Wu", "Ng"): over-masking costs nothing here, a missed name would leave.
+  const names = [...new Set(committedLpNames.map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 2))].sort((a, b) => b.length - a.length);
   const investor = new Map<string, string>();
   let amounts = 0;
   let terms = 0;
   const companies = [...new Set((opts.companies ?? []).map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
   const company = new Map<string, string>();
   // Text naming a committed LP or carrying a deal term has EVERY figure masked (bare numbers, "4.6M", "2M", percentages).
-  const deal = committedLpNamedIn(inputs, names) !== null || inputs.some((input) => privateModelOnlyPatterns.some((marker) => marker.test(input)));
+  // The LP row's masked step (`allFigures`) is LP data by definition: every figure goes, whatever the text names.
+  const deal =
+    opts.allFigures === true ||
+    committedLpNamedIn(inputs, names) !== null ||
+    fundFigureIn(inputs) ||
+    inputs.some((input) => privateModelOnlyPatterns.some((marker) => marker.test(input)));
   const maskAmount = (said: string) => {
     const tag = `[amount ${++amounts}]`;
     back.set(tag, said);
@@ -200,7 +210,7 @@ export function maskPrivateInputs(
 
 /** A figure masking left behind, outside its own stand-ins (the LP row's masked step checks this before any free lane). */
 export function figureLeftIn(texts: readonly string[]): boolean {
-  return texts.some((t) => new RegExp(DEAL_AMOUNT.source, "i").test(t.replace(STAND_IN, " ").replace(/\[REDACTED:[^\]]*\]/g, " ")));
+  return texts.some((t) => new RegExp(DEAL_AMOUNT.source, "iu").test(t.replace(STAND_IN, " ").replace(/\[REDACTED:[^\]]*\]/g, " ")));
 }
 
 /**

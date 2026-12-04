@@ -12,6 +12,8 @@ import type { ProviderAdapter } from "./providers/types";
 import { firmNoticesBlock } from "./firmNotices";
 import { figureLeftIn, maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
 import { LP_DATA_MARKERS, lpFence } from "../../shared/ai/lpFence.mjs";
+import { promptTexts } from "./promptTexts";
+import type { ProviderRequest } from "./providers/types";
 import type { CommittedLpList } from "./committedLps";
 import {
   adapterFor,
@@ -69,7 +71,7 @@ import { SHAPE_REJECTED, type StructuredOutput, jsonSchemaOf, readStructuredText
  * deal-term or fund-figure marker. Not the inline `<!-- confidential -->` mark (a caller's declaration in the text).
  */
 const MASKABLE_FENCE_REASONS = (revokedBy: string | null | undefined): boolean =>
-  revokedBy === "committed_lp_name" || LP_DATA_MARKERS.some((m: RegExp) => m.source === revokedBy && !/confidential/i.test(m.source));
+  revokedBy === "committed_lp_name" || revokedBy === "fund_figure" || LP_DATA_MARKERS.some((m: RegExp) => m.source === revokedBy && !/confidential/i.test(m.source));
 
 /** The LP row's masked pass: the plan's free lanes and nothing else; never a paid lane, whatever its training terms. */
 export function maskedPassAdmits(p: { provider_key: string }): boolean {
@@ -786,6 +788,34 @@ interface RunRecordInput {
   traceId: string;
   runId: string;
   failureReason?: string;
+  /**
+   * WHAT THE WIRE DOOR NEEDS (third review of PR #657, F1). Set once the run's text is fenced: whether its lanes were
+   * chosen for LP data (`lpRow`) and the committed-LP list the fence read. Absent = never fenced = refused at the door.
+   */
+  wireFence?: WireFence;
+}
+
+/** See `RunRecordInput.wireFence`. */
+export interface WireFence {
+  lpRow: boolean;
+  names: readonly string[];
+  surnames: readonly string[];
+  readable: boolean;
+}
+
+/**
+ * THE WIRE DOOR: the last check before any adapter is called, on the exact request it would be sent (third review of
+ * PR #657, F1). A run whose lanes were chosen for LP data (the LP row: its seats and no-training paid lanes) passes. Any
+ * other run, a masked pass included, is fenced again over EVERY prompt field (`promptTexts`); LP data there means a
+ * field reached the request without being read when the run was classified, and nothing is sent. The deterministic
+ * local adapter sends nothing anywhere. Returns the refusal, or null. Pure; exported for its test.
+ */
+export function wireDoorRefusal(req: ProviderRequest, providerKey: string | null | undefined, fence: WireFence | undefined): string | null {
+  if (providerKey === "local") return null;
+  if (!fence) return "lp_wire_door:this request was never fenced, so it cannot be shown to carry no LP data";
+  if (fence.lpRow) return null;
+  const verdict = lpFence({ inputs: promptTexts(req), committedLpNames: [...fence.names], committedLpSurnames: [...fence.surnames], committedLpListReadable: fence.readable });
+  return verdict.lpData ? `lp_wire_door:${verdict.revokedBy ?? "lp_data"}:a prompt field carries LP data the run was not classified for; nothing was sent` : null;
 }
 
 async function insertRun(env: Env, rec: RunRecordInput): Promise<AIRunRow> {
@@ -945,30 +975,44 @@ async function executeAttempt(
   const deadlineMs =
     chain.attemptDeadlineMsForTests ??
     (rec.input.budgetContext?.requiresSearch === true ? searchAttemptDeadlineMs(remaining) : attemptDeadlineMs(rec.estimate.output_tokens, remaining));
+  const request: ProviderRequest = {
+    purpose: rec.input.purpose,
+    inputs: rec.input.inputs,
+    ...(rec.input.images?.length ? { images: rec.input.images } : {}),
+    ...(rec.input.documents?.length ? { documents: rec.input.documents } : {}),
+    model: rec.model,
+    capabilityRequirement: rec.input.capabilityRequirement,
+    ...(rec.input.verify ? { verify: rec.input.verify } : {}),
+    ...(rec.input.output ? { responseSchema: { name: rec.input.output.name, schema: jsonSchemaOf(rec.input.output) } } : {}),
+    /*
+     * THE CALLER'S OWN ASK REACHES THE WIRE AT LAST — widened, never sent bare.
+     *
+     * `expectedOutputTokens` has priced every run in this system since P4 and reached no adapter,
+     * so a 400-token classification and an 8000-token brief looked identical to the provider and
+     * to the clock. It is sent through `wireOutputCeiling` rather than raw because callers
+     * under-declare and production proves it: a step declaring 400 produced 4,570 tokens, and the
+     * compliant brief of 17 Sep declared 8,000 and needed 13,396. Sending the bare ask would
+     * truncate exactly that brief — PR #100's 256-token defect, reintroduced from the other side.
+     * `PROVIDER_MAX_OUTPUT_TOKENS` still caps it inside every adapter.
+     */
+    maxOutputTokens: wireOutputCeiling(rec.estimate.output_tokens),
+    deadlineMs,
+  };
+  /*
+   * THE WIRE DOOR (third review of PR #657, F1): every prompt field of the request just built is fenced again before
+   * any adapter sees it. A refusal ends the run here, on no lane at all: the next lane would be sent the same request.
+   */
+  const refusal = wireDoorRefusal(request, rec.providerKey, rec.wireFence);
+  if (refusal) {
+    attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "REFUSED", detail: refusal, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
+    logLaneFailure({ lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, reason: refusal, next: "none: nothing is sent", runId: running.id });
+    await env.WP_OS_DB.prepare("UPDATE ai_run SET status = 'EGRESS_BLOCKED', failure_reason = ?2, completed_at = ?3 WHERE id = ?1")
+      .bind(running.id, refusal, new Date().toISOString())
+      .run();
+    return (await env.WP_OS_DB.prepare("SELECT * FROM ai_run WHERE id = ?1").bind(running.id).first<AIRunRow>())!;
+  }
   try {
-    const response = await adapter.complete({
-      purpose: rec.input.purpose,
-      inputs: rec.input.inputs,
-      ...(rec.input.images?.length ? { images: rec.input.images } : {}),
-      ...(rec.input.documents?.length ? { documents: rec.input.documents } : {}),
-      model: rec.model,
-      capabilityRequirement: rec.input.capabilityRequirement,
-      ...(rec.input.verify ? { verify: rec.input.verify } : {}),
-      ...(rec.input.output ? { responseSchema: { name: rec.input.output.name, schema: jsonSchemaOf(rec.input.output) } } : {}),
-      /*
-       * THE CALLER'S OWN ASK REACHES THE WIRE AT LAST — widened, never sent bare.
-       *
-       * `expectedOutputTokens` has priced every run in this system since P4 and reached no adapter,
-       * so a 400-token classification and an 8000-token brief looked identical to the provider and
-       * to the clock. It is sent through `wireOutputCeiling` rather than raw because callers
-       * under-declare and production proves it: a step declaring 400 produced 4,570 tokens, and the
-       * compliant brief of 17 Sep declared 8,000 and needed 13,396. Sending the bare ask would
-       * truncate exactly that brief — PR #100's 256-token defect, reintroduced from the other side.
-       * `PROVIDER_MAX_OUTPUT_TOKENS` still caps it inside every adapter.
-       */
-      maxOutputTokens: wireOutputCeiling(rec.estimate.output_tokens),
-      deadlineMs,
-    });
+    const response = await adapter.complete(request);
     /*
      * ── A REPLY THAT STOPPED AT ITS CAP IS NOT A COMPLETION (19 Sep 2026) ────────────────────────
      *
@@ -1292,20 +1336,25 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   let masked: ReturnType<typeof maskPrivateInputs>;
   const maskNames = committed.maskNames ?? committed.names;
   try {
-    masked = maskPrivateInputs(runInput.inputs, maskNames, false, { companies: committed.companyNames ?? [] });
+    // THE PURPOSE IS MASKED WITH THE BODY, in one pass so its stand-ins match (third review, F1: every adapter sends
+    // the purpose as its system prompt). Every figure goes: this is LP data by definition.
+    masked = maskPrivateInputs([runInput.purpose, ...runInput.inputs], maskNames, false, { companies: committed.companyNames ?? [], allFigures: true });
   } catch {
     return skip("masking could not run");
   }
   // The masked text must clear THE SAME FENCE on its own before any free lane is asked, with every name masking knew,
   // and keep no figure outside its stand-ins.
-  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames, ...(committed.companyNames ?? [])], committedLpListReadable: true });
+  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames, ...(committed.companyNames ?? [])], committedLpSurnames: committed.surnames ?? [], committedLpListReadable: true });
   if (check.lpData) return skip(`masking left LP data (${check.revokedBy})`);
   if (figureLeftIn(masked.inputs)) return skip("masking left a figure");
+  const [maskedPurpose, ...maskedInputs] = masked.inputs;
+  if (!maskedPurpose || maskedInputs.length !== runInput.inputs.length) return skip("masking could not run");
   const second = await runAiOnce(
     env,
     {
       ...runInput,
-      inputs: masked.inputs,
+      purpose: maskedPurpose,
+      inputs: maskedInputs,
       budgetContext: { ...runInput.budgetContext, confidential: false, important: false, publicModelApproved: true, lpMaskedPass: true, kind: "READING" },
     },
     deps,
@@ -1846,6 +1895,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   const committed = await committedLps(env, firmScope);
   const contentClass: ContentClassVerdict = classifyContent({
     committedLpNames: committed.names,
+    committedLpSurnames: committed.surnames ?? [],
     committedLpListReadable: committed.readable,
     declaredPublicModelApproved: input.budgetContext?.publicModelApproved,
     // `confidential` is the legacy spelling of PRIVATE_MODEL_ONLY and is still honoured verbatim.
@@ -1854,7 +1904,15 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     machineKey: input.routing?.machineId
       ? (MACHINE_REGISTRY.find((m) => m.id === input.routing!.machineId)?.key ?? null)
       : null,
-    inputs: input.inputs,
+    // EVERY prompt field, the purpose (each adapter's system prompt) and file labels included, not the body alone.
+    inputs: promptTexts({
+      purpose: input.purpose,
+      inputs: input.inputs,
+      ...(input.images ? { images: input.images } : {}),
+      ...(input.documents ? { documents: input.documents } : {}),
+      ...(input.output ? { responseSchema: { name: input.output.name, schema: jsonSchemaOf(input.output) } } : {}),
+      ...(input.capabilityRequirement ? { capabilityRequirement: input.capabilityRequirement } : {}),
+    }),
   });
 
   /*
@@ -1869,6 +1927,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
+  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;

@@ -143,10 +143,17 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   `exhausted_until` on the device row (migration 0245) and `allSeatAvailability` reads it, so nothing is
   parked and nothing waits 90 seconds on a seat that will refuse. A seat that answers clears it; the
   cooldown otherwise expires by itself (30 minutes when the notice names no time).
-- **Free lanes never see real LP data unmasked** (model plan draft 3). Enforced three times: runAi step 4d drops every
-  free lane (`FREE_WORKER_KEYS`, Workers AI included) from an LP run; the masked step re-fences its own masked text
-  before any lane is asked; and the masked pass refuses to run if that text still reads as LP data
-  (`lp_masked_pass_refused`). Which lanes each LP pass may use, exactly as the code admits them: the FIRST pass
+- **Free lanes never see real LP data unmasked** (model plan draft 3). The fence reads EVERY prompt field, not the
+  body alone: the purpose (each adapter's system prompt), the inputs, a picture's or a file's label, the answer schema
+  and the capability (`promptTexts` in `src/worker/ai/promptTexts.ts`; a new `ProviderRequest` field does not compile
+  until it is sorted there, and a test reads `providers/types.ts` to prove the same). Enforced four times: runAi step 4d
+  drops every free lane (`FREE_WORKER_KEYS`, Workers AI included) from an LP run; the masked step masks the purpose
+  with the body and re-fences its own masked text before any lane is asked; the masked pass refuses to run if that
+  text still reads as LP data (`lp_masked_pass_refused`); and THE WIRE DOOR (`wireDoorRefusal`, in `executeAttempt`,
+  the one place a request is built) fences the exact request again before any adapter is called, for every run not on
+  the LP row, and ends the run `EGRESS_BLOCKED` with `lp_wire_door:` when it finds LP data. The fence reads text only:
+  what is inside a picture or a file is not read, which is why LP work with a picture or a file never goes to the
+  masked step. Which lanes each LP pass may use, exactly as the code admits them: the FIRST pass
   (unmasked) uses the LP row's seats and any paid lane whose `training_permitted` is 0, where the spend lever admits
   one, never a free lane and never a training-permitted lane; the MASKED pass uses the plan's free lanes and nothing
   else (`maskedPassAdmits`: `google_free`, `workers_ai`, `openrouter_free`), never a paid lane of any terms. Those
@@ -170,7 +177,14 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   Claude Code seat), `agy_claude` / `agy_gemini` (Antigravity on her plan, Mac only, skipped by name while `agy usage`
   shows their group at 0%), `codex_seat` (the `codex` CLI on her ChatGPT plan, never an API key), `gemini_free`,
   `workers_ai_cf2` (Boss OS only), `workers_ai_main`, `openrouter_free`, and `claude_api` (the capped last resort; a
-  named hook until Boss OS's cap ledger is called from here).
+  named hook until Boss OS's cap ledger is called from here). **Audio transcription is its own allowed lane for audio,
+  LP meetings included** (coordinator's decision under the plan, 4 Dec 2026): Workers AI Nova-3, with Whisper as its
+  fallback (`providers/workersAiNova3.ts`, `providers/workersAiWhisper.ts`; voice notes, live transcription, linked
+  audio in Drive shares). The audio stays on her Cloudflare account, and Cloudflare's Workers AI data-usage terms say
+  it does not train on customer content (quoted in migration 0178). It is not a masked lane: a recording cannot be
+  masked. Its TRANSCRIPT is text like any other: it reaches a model only through `runAi`, where the fence reads it
+  (and a meeting tied to a committed LP is declared confidential, `meetingIsConfidential`). No code calls a model on a
+  transcript outside `runAi`: the only `env.AI.run` calls are the providers' own.
 
   | Kind | What it is | Order |
   |---|---|---|
@@ -183,19 +197,33 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   **Real LP data is the only content limit, and one function decides it**: `src/shared/ai/lpFence.mjs` (`lpFence`),
   shared by the Worker (`classifyContent` → runAi) and the Mac (`routeFor`). Doubt counts as LP data. It is LP data when
   the caller marks it (`confidential` / `private_model_only`), the label is anything but PUBLIC or INTERNAL, the
-  committed-LP records cannot be read, the text names a COMMITTED LP, or it carries a commitment, deal-term or
-  fund-figure marker (`LP_DATA_MARKERS`, one list for both sides). "Names a committed LP" reads the records, every way
+  committed-LP records cannot be read, the text names a COMMITTED LP, it carries a commitment, deal-term or
+  fund-figure marker (`LP_DATA_MARKERS`, one list for both sides), or **a sentence puts a figure next to fund
+  economics** (`fundFigureIn`): called, committed or a commitment, NAV, a capital call, a distribution, DPI, TVPI,
+  RVPI, IRR, MOIC, a drawdown, paid-in, unfunded, a contribution, a wire, a target, a close, a raise, carry, a fee,
+  a hurdle, a valuation, LPs or limited partners, AUM, or a fund by number ("Fund II closed at 40"), next to any
+  figure in digits or words ("15%", "2 million", "1.2bn", "twelve point five million"). A table or CSV block with no
+  blank line in it counts as one sentence, so its header reads with its rows. A year after "in", "since" and the like,
+  a clock time, a day of a month and an ordinal are not figures. Doubt counts as LP data: "Draft the invite for 3 LPs"
+  takes the LP row too. "Names a committed LP" reads the records, every way
   they name one (`committedLps`): the legal name, the name without its entity words ("Quillfeather Harbor"), the short
   name (the first distinctive word, or an individual's surname), the name without its legal suffix ("Texas Ventures" for
-  "Texas Ventures Fund"), the people on its record (`lp_contact_link`), their addresses and their own email domains
+  "Texas Ventures Fund"), the people on its record (`lp_contact_link`, also written "Reyes, Dana"), their addresses and their own email domains
   (`person.email`, shared webmail domains excluded); if any of those reads fail, the list is unreadable and the text is
   LP data. **A one-word short name that is an everyday word or a place** ("Example", "Texas"; the closed list
   `COMMON_SHORT_NAMES` in `shared/ai/lpFence.mjs`) names the LP only next to an entity word ("Example Trust's
   commitment", "the Texas family office", "Foundation of Texas", "Mr. Example"), or alone in a sentence about an LP
   relationship (a commitment, a wire, a close, a K-1, an allocation, an investment, a fund): "Example Ventures
   research" is not LP data, "Example wired its commitment" is. Any short name not on that list, and every name of two
-  words or more, matches alone, in any case or spacing (a word not known to be common is the LP: fail closed). A text that names none of these and carries no marker is not LP data,
-  whatever figures it holds. **Callers tied to a committed LP record declare it** (`confidential`): meeting close-out,
+  words or more, matches alone, in any case or spacing (a word not known to be common is the LP: fail closed). **A
+  contact's surname** (`surnames` from `committedLps`, matched by `surnameMatcher`) names the LP in a person's form:
+  after an honorific or title in English, Spanish, French, German, Italian, Dutch, Polish, Arabic or Indian use, or a
+  role ("Ms. Reyes", "Mx Reyes", "Prof. Reyes", "Sra. Reyes", "Herr Reyes", "Mme Reyes", "CIO Reyes"), after
+  initials ("D. Reyes"), before an initial ("Reyes, J."), before a Japanese honorific or a post-nominal ("Reyes-san",
+  "Reyes CFA"), before "from", "at" or "of" ("Reyes from the trust"), next to an entity word, or alone in a sentence
+  about an LP relationship. Alone in a sentence about something else ("Book the Reyes Room") it does not: a surname is
+  ordinary prose. A text that names none of these, carries no marker and puts no figure next to fund economics is not
+  LP data. **Callers tied to a committed LP record declare it** (`confidential`): meeting close-out,
   Live Help, the meeting brief and after-notes (`meetingIsConfidential`), and the read of an email from a committed LP
   (`inboundRead`). **Work on a fund-side machine** (every INVESTMENT,
   PORTFOLIO, FINANCE, LEGAL, RELATIONSHIP and GOVERNANCE machine, and every FUNDRAISING_LP machine except
@@ -205,12 +233,15 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   takes `LP`, and the fence is asked first.
 
   **The LP row's masked step fails closed** (`runAi` in `src/worker/ai/runAi.ts`). When the seats do not complete LP
-  work, the same work goes to the free lanes with every name the records give for a committed LP (and each distinctive
-  word of those names), every portfolio company, every deal-term phrase and EVERY figure (bare numbers, "4.6M", "2M",
+  work, the same work goes to the free lanes with its PURPOSE masked in the same pass as its body (one set of
+  stand-ins), every name the records give for a committed LP (each distinctive word of those names, and each contact's
+  surname), every portfolio company, every deal-term phrase and EVERY figure (bare numbers, "4.6M", "2M",
   percentages, $-amounts, k/m shorthand such as "2.5m" and "250k", and figures in words such as "two million" or "twenty
-  percent") replaced by stand-ins (`maskPrivateInputs`: text naming a committed LP or carrying a marker has every figure
-  masked, and the step runs on no other text), and the answer is restored. It
-  runs ONLY when the fence found the LP data in the text (a committed LP named, or a marker). It does not run, and the
+  percent") replaced by stand-ins (`maskPrivateInputs` with `allFigures`: every figure in the masked step's text is
+  masked), and the answer is restored. A number phrase is ONE figure and is masked whole: "twelve point five million",
+  "two and a half million", "1 point 2 million" each become one `[amount n]` (`FIGURE_PHRASE_SOURCE` in
+  `shared/ai/lpFence.mjs`, the same phrase the fence reads). It runs ONLY when the fence found the LP data in the text
+  (a committed LP named, a marker, or a fund figure). It does not run, and the
   run waits for a seat by name, when: the caller DECLARED the work private (`confidential`, which every fund-side
   service passes, with or without a machine id); the work sits on a fund-side machine; the committed-LP list cannot be
   read; masking throws; the masked text still names anything masking knew or still holds a figure; the call carries a

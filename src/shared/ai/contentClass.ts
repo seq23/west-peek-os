@@ -152,6 +152,8 @@ export function classifyContent(args: {
    * one is PRIVATE_MODEL_ONLY whatever was declared.
    */
   committedLpNames?: readonly string[];
+  /** Surnames of committed LPs' contacts: they count in a person's form ("Ms. Reyes") or an LP sentence. */
+  committedLpSurnames?: readonly string[];
   /** False when the commitment records could not be read: nothing may then be declared public (fail closed). */
   committedLpListReadable?: boolean;
 }): ContentClassVerdict {
@@ -164,6 +166,7 @@ export function classifyContent(args: {
   const fence = lpFence({
     inputs: args.inputs ?? [],
     committedLpNames: args.committedLpNames ?? [],
+    committedLpSurnames: args.committedLpSurnames ?? [],
     committedLpListReadable: args.committedLpListReadable,
     declaredLpData: args.declaredPrivateModelOnly === true || Boolean(args.machineKey && FUND_SIDE_MACHINE_KEYS.has(args.machineKey)),
     sensitivity: args.sensitivity ?? "INTERNAL",
