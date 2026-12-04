@@ -146,7 +146,7 @@ describe("which route does a Mac job's turn", () => {
         for (const [kind, phase] of [[WEB, "PLAN"], [WEB, "BUILD"], [WEB, "LAND"], [WEB, "A_PHASE_NOBODY_NAMED"], ["TIDY_UP", "SWEEP"], ["TIDY_UP", "LIST"]] as const) {
           const route = routeFor({ kind, phase, ...turn }, roles);
           expect(route, `${kind} ${phase} ${JSON.stringify(turn)}`).toMatchObject({ private: true, workClass: "LP", order: LP, held: true, role: "brain" });
-          expect(route.skipped.map((x: { lane: string }) => x.lane), "every free lane is skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
+          expect(route.skipped!.map((x: { lane: string }) => x.lane), "every free lane is skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
           expect(route.why).toContain("real LP data");
           // Claude answers: Claude did it.
           const fine = fakes();
@@ -219,7 +219,7 @@ describe("which route does a Mac job's turn", () => {
     const roles = rolesWith();
     const reading = routeFor({ kind: "TIDY_UP", phase: "SWEEP", prompt: PLAIN }, roles);
     expect(reading).toMatchObject({ workClass: "READING", private: false, order: ["agy:gemini-4-hydrogen-medium", "claude"], held: false });
-    expect(reading.skipped.map((x: { lane: string }) => x.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "claude_api"]);
+    expect(reading.skipped!.map((x: { lane: string }) => x.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "claude_api"]);
     const bulk = routeFor({ kind: "TIDY_UP", phase: "LIST", prompt: PLAIN }, roles);
     expect(bulk).toMatchObject({ workClass: "BULK_WRITING", private: false, order: ["agy:gemini-4-carbon-medium", "claude"], held: false });
   });

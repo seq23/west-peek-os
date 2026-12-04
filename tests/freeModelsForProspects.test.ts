@@ -295,7 +295,7 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     expect(routeFor({ ...base, prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
     expect(routeFor({ ...base, phase: "LAND", prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
     for (const r of [routeFor({ ...base, prompt: "Publish the cap table." }, roles)]) {
-      expect(r.skipped.map((x: { lane: string }) => x.lane), "the free lanes are skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
+      expect(r.skipped!.map((x: { lane: string }) => x.lane), "the free lanes are skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
     }
   });
 });

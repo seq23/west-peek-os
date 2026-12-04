@@ -33,6 +33,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { stripCommentsFor } from "./lib/strip-comments.mjs";
+import { LP_DATA_MARKERS } from "../../src/shared/ai/lpFence.mjs";
 
 const ADAPTER_DIR = path.resolve("src/worker/ai/providers");
 const MIGRATIONS_DIR = path.resolve("migrations");
@@ -101,14 +102,13 @@ function checkAdaptersCarryVendorDetail() {
 
 // ── 2. No seeded firm notice trips the LP detector ───────────────────────────────────────────
 
-/** The REAL marker list, parsed out of the module the router uses. Never a copy kept in step. */
+/**
+ * The REAL marker list: THE ONE FENCE's own (src/shared/ai/lpFence.mjs, model plan draft 3), imported, so the Worker,
+ * the Mac and this check read the same array. Never a copy kept in step. An empty list fails (it would prove nothing).
+ */
 function markerRegexes() {
-  const src = stripCommentsFor(CONTENT_CLASS, readFileSync(CONTENT_CLASS, "utf8"));
-  const block = /const PRIVATE_MODEL_ONLY_MARKERS[\s\S]*?\]\);/.exec(src);
-  if (!block) throw new Error("could not find PRIVATE_MODEL_ONLY_MARKERS in contentClass.ts — the parse is stale");
-  const out = [];
-  for (const m of block[0].matchAll(/^\s*\/((?:[^/\\\n]|\\.)+)\/([a-z]*),/gm)) out.push(new RegExp(m[1], m[2]));
-  return out;
+  if (!Array.isArray(LP_DATA_MARKERS) || LP_DATA_MARKERS.length === 0) throw new Error("lpFence.mjs exports no LP_DATA_MARKERS — the fence has no markers to check");
+  return [...LP_DATA_MARKERS];
 }
 
 /** Every FIRM notice body seeded by any migration. Parsed from the SQL, so a new one is covered. */
