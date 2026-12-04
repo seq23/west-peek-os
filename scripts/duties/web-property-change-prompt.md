@@ -488,6 +488,7 @@ the RUNBOOK's scripts through `needs_runs`, and listed in `items` with done or t
      "deliverables": ["<a file produced after the landing, e.g. a production export>"], "notes": "<one line>" }
    ```
    A data step that belongs AFTER the deploy (a production load the RUNBOOK names, an export of
-   what is now live) is asked for the same way as in BUILD: `"status": "needs_runs"` with `runs`;
+   what is now live) is asked for with `"status": "needs_runs"` and `runs: [{ script, env, args }]`;
+   name the RUNBOOK script, select `env: "production"` for the live proof and give plain argument strings.
    the script runs it with production credentials, records it, and runs you again for the proof.
    If the live site does not show the change, `"status": "failed"` with what you saw.
