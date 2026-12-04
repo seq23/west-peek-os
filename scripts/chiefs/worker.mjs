@@ -14,7 +14,7 @@
  */
 import { constants, copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { loadRoles, routeFor, runInOrder, spawnAgy } from "../lib/model-roles.mjs";
+import { loadRoles, routeFor, runInOrder } from "../lib/model-roles.mjs";
 
 export const WORKER_KIND = "CHIEF_WORKER";
 export const WORKER_PHASE = "WORK";
@@ -136,7 +136,8 @@ export function createChiefWorker(job, signal, deps) {
       route,
       runBrain: () => { fresh(); return deps.runClaude({ job, prompt, model: job.model, cwd: dir, signal: live, resultPath }); },
       runWorker: () => { fresh(); return deps.runCodex({ prompt, cwd: dir, signal: live, resultPath }); },
-      runAgy: (model) => { fresh(); return (deps.runAgy ?? spawnAgy)({ prompt, model, cwd: dir, signal: live }); },
+      // agy runs only when the caller handed it a launcher (partner-session.mjs hands the real one); none → skipped by name.
+      runAgy: deps.runAgy ? (model) => { fresh(); return deps.runAgy({ prompt, model, cwd: dir, signal: live }); } : undefined,
       agyReady: deps.agyReady,
       brainSpent: deps.brainSpent ?? (() => null),
       workerSpent: deps.workerSpent ?? (() => null),
