@@ -119,6 +119,26 @@ export function lpAliases(legalName: string, lpType: string | null): string[] {
   return [...out];
 }
 
+/**
+ * THE INITIALS A NAME GOES BY ("QHT" for "Quillfeather Harbor Trust", "MOB" for "Marisol Okonkwo-Brandt"): the first
+ * letter of each word (hyphen parts count), with and without the legal suffix, in capitals. Three letters or more only:
+ * two letters ("DR") are honorifics and ordinary abbreviations. Masked before every free-lane call. Pure; exported for
+ * its test.
+ */
+export function nameInitials(name: string): string[] {
+  const ws = name.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0 && !/^(?:the|of|and|for)$/i.test(w));
+  const out = new Set<string>();
+  const take = (list: string[]) => {
+    const init = list.map((w) => w[0]!.toUpperCase()).join("");
+    if (init.length >= 3) out.add(init);
+  };
+  take(ws);
+  const trimmed = [...ws];
+  while (trimmed.length > 1 && SUFFIX.has(trimmed[trimmed.length - 1]!.toLowerCase())) trimmed.pop();
+  take(trimmed);
+  return [...out];
+}
+
 export async function committedLps(env: Env, firmScope: string): Promise<CommittedLpList> {
   try {
     const all = async <T>(sql: string): Promise<T[]> => (await env.WP_OS_DB.prepare(sql).bind(firmScope).all<T>()).results ?? [];
@@ -134,12 +154,14 @@ export async function committedLps(env: Env, firmScope: string): Promise<Committ
       if (!ok(lp.legal_name)) continue;
       for (const a of lpAliases(lp.legal_name, lp.lp_type)) names.add(a);
       for (const w of distinctive(lp.legal_name, 3)) mask.add(w);
+      for (const i of nameInitials(lp.legal_name)) mask.add(i);
     }
     const surnames = new Set<string>();
     for (const c of contacts) {
       if (!ok(c.label)) continue;
       names.add(c.label);
       for (const w of distinctive(c.label, 3)) mask.add(w);
+      for (const i of nameInitials(c.label)) mask.add(i);
       for (const sn of contactSurnames(c.label)) {
         surnames.add(sn);
         mask.add(sn);

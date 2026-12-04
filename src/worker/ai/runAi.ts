@@ -799,6 +799,8 @@ interface RunRecordInput {
 export interface WireFence {
   lpRow: boolean;
   names: readonly string[];
+  /** Every name, contact word and initials of a committed LP in the records: masked before any free-lane call. */
+  maskNames?: readonly string[];
   surnames: readonly string[];
   readable: boolean;
 }
@@ -816,6 +818,29 @@ export function wireDoorRefusal(req: ProviderRequest, providerKey: string | null
   if (fence.lpRow) return null;
   const verdict = lpFence({ inputs: promptTexts(req), committedLpNames: [...fence.names], committedLpSurnames: [...fence.surnames], committedLpListReadable: fence.readable });
   return verdict.lpData ? `lp_wire_door:${verdict.revokedBy ?? "lp_data"}:a prompt field carries LP data the run was not classified for; nothing was sent` : null;
+}
+
+/**
+ * The free-lane name mask (see executeAttempt). A request to a free lane of the plan has its purpose and body masked
+ * by the committed-LP records' names, contact words and initials, nothing else; any other lane, and the LP row's
+ * masked pass (masked already, with the same names), is sent as it is. Pure; exported for its test.
+ */
+export function freeLaneNameMask(
+  req: ProviderRequest,
+  providerKey: string | null | undefined,
+  fence: WireFence | undefined,
+  alreadyMasked: boolean,
+): { ok: true; request: ProviderRequest; restore: ((t: string) => string) | null } | { ok: false; refusal: string } {
+  if (!providerKey || !FREE_WORKER_KEYS.has(providerKey) || alreadyMasked) return { ok: true, request: req, restore: null };
+  if (!fence || fence.readable !== true) return { ok: false, refusal: "free_lane_name_mask:the committed-LP records could not be read, so names cannot be masked; nothing was sent" };
+  try {
+    const m = maskPrivateInputs([req.purpose, ...req.inputs], fence.maskNames ?? fence.names, true, { namesOnly: true });
+    const [purpose, ...inputs] = m.inputs;
+    if (purpose === undefined || inputs.length !== req.inputs.length) throw new Error("mask shape");
+    return { ok: true, request: { ...req, purpose, inputs }, restore: m.count > 0 ? m.restore : null };
+  } catch {
+    return { ok: false, refusal: "free_lane_name_mask:masking could not run; nothing was sent" };
+  }
 }
 
 async function insertRun(env: Env, rec: RunRecordInput): Promise<AIRunRow> {
@@ -975,7 +1000,7 @@ async function executeAttempt(
   const deadlineMs =
     chain.attemptDeadlineMsForTests ??
     (rec.input.budgetContext?.requiresSearch === true ? searchAttemptDeadlineMs(remaining) : attemptDeadlineMs(rec.estimate.output_tokens, remaining));
-  const request: ProviderRequest = {
+  let request: ProviderRequest = {
     purpose: rec.input.purpose,
     inputs: rec.input.inputs,
     ...(rec.input.images?.length ? { images: rec.input.images } : {}),
@@ -999,10 +1024,18 @@ async function executeAttempt(
     deadlineMs,
   };
   /*
+   * NAMES AND INITIALS NEVER REACH A FREE LANE (owner, 4 Dec 2026: "the names and initials are enough"). Before ANY
+   * free-lane call, whatever the run was classified as, every name, contact word and initials of a committed LP in the
+   * records is replaced by a stand-in ("[Investor A]") in the purpose and the body, and put back in the answer. Masking
+   * that cannot run (records unreadable, the masker throws) sends nothing: EGRESS_BLOCKED below.
+   */
+  const masked = freeLaneNameMask(request, rec.providerKey, rec.wireFence, rec.input.budgetContext?.lpMaskedPass === true);
+  if (masked.ok) request = masked.request;
+  /*
    * THE WIRE DOOR (third review of PR #657, F1): every prompt field of the request just built is fenced again before
    * any adapter sees it. A refusal ends the run here, on no lane at all: the next lane would be sent the same request.
    */
-  const refusal = wireDoorRefusal(request, rec.providerKey, rec.wireFence);
+  const refusal = masked.ok ? wireDoorRefusal(request, rec.providerKey, rec.wireFence) : masked.refusal;
   if (refusal) {
     attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "REFUSED", detail: refusal, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
     logLaneFailure({ lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, reason: refusal, next: "none: nothing is sent", runId: running.id });
@@ -1012,7 +1045,8 @@ async function executeAttempt(
     return (await env.WP_OS_DB.prepare("SELECT * FROM ai_run WHERE id = ?1").bind(running.id).first<AIRunRow>())!;
   }
   try {
-    const response = await adapter.complete(request);
+    const sent = await adapter.complete(request);
+    const response = masked.ok && masked.restore ? { ...sent, text: restoreModelText(sent.text, masked.restore) } : sent;
     /*
      * ── A REPLY THAT STOPPED AT ITS CAP IS NOT A COMPLETION (19 Sep 2026) ────────────────────────
      *
@@ -1927,7 +1961,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
-  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;

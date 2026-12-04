@@ -6,8 +6,8 @@ import { maskedPassAdmits, runAi, type RunAiInput } from "../src/worker/ai/runAi
 import { FUND_SIDE_MACHINE_KEYS } from "../src/shared/ai/contentClass";
 import { MACHINE_REGISTRY } from "../src/shared/registry/machines";
 import { COMMON_SHORT_NAMES, fundFigureIn, lpFence, lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
-import { contactSurnames, lpAliases } from "../src/worker/ai/committedLps";
-import { wireDoorRefusal } from "../src/worker/ai/runAi";
+import { contactSurnames, lpAliases, nameInitials } from "../src/worker/ai/committedLps";
+import { freeLaneNameMask, wireDoorRefusal } from "../src/worker/ai/runAi";
 import { NOT_PROMPT_TEXT_FIELDS, PROMPT_TEXT_FIELDS, promptTexts } from "../src/worker/ai/promptTexts";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 import type { ProviderRequest } from "../src/worker/ai/providers/types";
@@ -792,4 +792,58 @@ describe("third review F3: dates written day-first are not figures", () => {
     expect(fundFigureIn(["The first run, 15 Sep 2026, came back weak, which the operator rightly called weak."])).toBe(false);
     expect(fundFigureIn(["We called 4.2M on 15 Sep 2026."])).toBe(true);
   });
+});
+
+/*
+ * FOURTH REVIEW (owner, 4 Dec 2026: "the names and initials are enough"): before ANY free-lane call, every name, contact
+ * word and initials of a committed LP in the records is masked, whatever the run was classified as. The fence's misses
+ * the reviewer found ("Reyes is in for 2.5M", "QHT wired this morning") are text the fence calls not LP data, so they
+ * took the free lanes raw at 70688608; here they reach the vendor as stand-ins and the answer comes back restored.
+ */
+describe("fourth review: names and initials from the records are masked before any free-lane call", () => {
+  it("initials: the first letters of a name, with and without the legal suffix, three letters or more", () => {
+    expect(nameInitials("Quillfeather Harbor Trust")).toEqual(["QHT"]);
+    expect(nameInitials("Marisol Okonkwo-Brandt")).toEqual(["MOB"]);
+    expect(nameInitials("Dana Reyes"), "two letters is an honorific (Dr), not initials").toEqual([]);
+  });
+
+  it("the door masks names, contact words and initials in purpose and body, and nothing else (figures stay)", () => {
+    const req: ProviderRequest = { purpose: "note for QHT", inputs: ["Reyes is in for 2.5M.", "Room for 40 on Dec 4."], model: "m" };
+    const fenceRec = { lpRow: false, names: [LP_NAME], maskNames: [LP_NAME, "Quillfeather", "Dana", "Reyes", "QHT"], surnames: ["Reyes"], readable: true };
+    const out = freeLaneNameMask(req, "google_free", fenceRec, false);
+    if (!out.ok) throw new Error(out.refusal);
+    expect(out.request.purpose).toBe("note for [Investor A]");
+    expect(out.request.inputs).toEqual(["[Investor B] is in for 2.5M.", "Room for 40 on Dec 4."]);
+    expect(out.restore?.("Dear [Investor B] at [Investor A]")).toBe("Dear Reyes at QHT");
+    // Paid and seat lanes are sent as they are; unreadable records send nothing.
+    expect(freeLaneNameMask(req, "claude_seat", fenceRec, false)).toMatchObject({ ok: true, request: req, restore: null });
+    expect(freeLaneNameMask(req, "google_free", { ...fenceRec, readable: false }, false)).toMatchObject({ ok: false });
+    expect(freeLaneNameMask(req, "google_free", undefined, false)).toMatchObject({ ok: false });
+  });
+
+  it("text masked once already keeps its stand-ins: new ones are lettered after them, so each restore puts back its own", () => {
+    const out = freeLaneNameMask({ purpose: "p", inputs: ["[Investor A] and Reyes"], model: "m" }, "google_free", { lpRow: false, names: [], maskNames: ["Reyes"], surnames: [], readable: true }, false);
+    if (!out.ok) throw new Error(out.refusal);
+    expect(out.request.inputs).toEqual(["[Investor A] and [Investor B]"]);
+    expect(out.restore?.("[Investor A] and [Investor B]")).toBe("[Investor A] and Reyes");
+  });
+
+  it("on the real path: text the fence calls not LP data takes a free lane with every record name and initials masked, and the answer is restored", async () => {
+    await t.db.prepare("INSERT OR IGNORE INTO lp_contact_link (id, lp_record_id, contact_label, contact_role) VALUES ('lcl_quill', 'lp_quill', ?1, 'CIO')").bind(CONTACT).run();
+    for (const text of ["Reyes said the venue is fine for the dinner.", "QHT sent the RSVP list for the dinner.", "Book a table: Dana is coming."]) {
+      // The premise: the fence itself does not call these LP data, so the run is not on the LP row.
+      expect(lpFence({ inputs: [text], committedLpNames: lpAliases(LP_NAME, "FAMILY_OFFICE"), committedLpSurnames: ["Reyes"], committedLpListReadable: true }).lpData, text).toBe(false);
+      const v = vendors();
+      const { run } = await runAi(env(), LP_CALL({ purpose: "a reply about the dinner", inputs: [text] }), { fetchImpl: v.fetchImpl });
+      expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+      expect(v.seen.bodies.length, "a free lane was asked").toBeGreaterThan(0);
+      expect(v.seen.bodies.every((b) => /^(generativelanguage\.googleapis\.com|openrouter\.ai)/.test(b)), v.seen.bodies.map((b) => b.split(" ")[0]).join(",")).toBe(true);
+      const sent = v.seen.bodies.join("\n");
+      expect(sent, text).not.toMatch(/Reyes|QHT|\bDana\b|Quillfeather/);
+      expect(sent, text).toMatch(/\[Investor [A-Z]+\]/);
+      // The vendor echoed its first stand-in; the answer holds the real name again.
+      expect(run.output_text ?? "", text).toMatch(/Reyes|QHT|Dana/);
+      expect(run.output_text ?? "").not.toMatch(/\[Investor/);
+    }
+  }, 120_000);
 });

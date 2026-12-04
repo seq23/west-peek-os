@@ -151,7 +151,13 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   with the body and re-fences its own masked text before any lane is asked; the masked pass refuses to run if that
   text still reads as LP data (`lp_masked_pass_refused`); and THE WIRE DOOR (`wireDoorRefusal`, in `executeAttempt`,
   the one place a request is built) fences the exact request again before any adapter is called, for every run not on
-  the LP row, and ends the run `EGRESS_BLOCKED` with `lp_wire_door:` when it finds LP data. The fence reads text only:
+  the LP row, and ends the run `EGRESS_BLOCKED` with `lp_wire_door:` when it finds LP data. Before that check, EVERY
+  request to a free lane (`FREE_WORKER_KEYS`), whatever the run was classified as, has its purpose and body masked by
+  the records: every committed LP's names, its contacts' name words and surnames, and the initials of each (three
+  letters or more: "QHT"), each replaced by "[Investor A]" and put back in the answer (`freeLaneNameMask`, owner 4 Dec
+  2026: "the names and initials are enough"). Figures are not masked there. Unreadable records or a masker that throws
+  send nothing (`EGRESS_BLOCKED`, `free_lane_name_mask:`). A name not in the records (a nickname, a misspelling) is not
+  masked. The fence reads text only:
   what is inside a picture or a file is not read, which is why LP work with a picture or a file never goes to the
   masked step. Which lanes each LP pass may use, exactly as the code admits them: the FIRST pass
   (unmasked) uses the LP row's seats and any paid lane whose `training_permitted` is 0, where the spend lever admits

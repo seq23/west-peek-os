@@ -135,10 +135,18 @@ export function maskPrivateInputs(
   committedLpNames: readonly string[],
   onlyPrivate = false,
   /** The LP row's masked step (runAi): portfolio companies, replaced by "[Company A]". Other callers pass none. */
-  opts: { companies?: readonly string[]; allFigures?: boolean } = {},
+  /**
+   * `namesOnly`: replace committed LPs' names, contacts and initials and nothing else (no figure, deal term or company):
+   * the mask every free-lane call gets at the wire door (owner, 4 Dec 2026: "the names and initials are enough").
+   */
+  opts: { companies?: readonly string[]; allFigures?: boolean; namesOnly?: boolean } = {},
 ): MaskResult {
   const back = new Map<string, string>();
   let count = 0;
+  // Text masked once already (a masked pass, maskedFreeRead) keeps its stand-ins: new ones are lettered after them, so
+  // each restore puts back only its own.
+  const seen = inputs.join("\n");
+  const investorOffset = Math.max(-1, ...[...seen.matchAll(/\[Investor ([A-Z]+)\]/g)].map((m) => [...m[1]!].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1)) + 1;
   // Two letters is enough for a contact's surname ("Wu", "Ng"): over-masking costs nothing here, a missed name would leave.
   const names = [...new Set(committedLpNames.map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 2))].sort((a, b) => b.length - a.length);
   const investor = new Map<string, string>();
@@ -166,7 +174,7 @@ export function maskPrivateInputs(
       text = text.replace(re, (_m: string, lead: string, said: string) => {
         let tag = investor.get(name.toLowerCase());
         if (!tag) {
-          tag = `[Investor ${letters(investor.size)}]`;
+          tag = `[Investor ${letters(investorOffset + investor.size)}]`;
           investor.set(name.toLowerCase(), tag);
           back.set(tag, said);
         }
@@ -174,6 +182,7 @@ export function maskPrivateInputs(
         return `${lead}${tag}`;
       });
     }
+    if (opts.namesOnly === true) return text;
     for (const name of companies) {
       const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escape(name).replace(/ /g, "\\s+")})(?=$|[^\\p{L}\\p{N}])`, "giu");
       text = text.replace(re, (_m: string, lead: string, said: string) => {
