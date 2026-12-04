@@ -50,6 +50,8 @@ let acl: { items: { role: string; scope: { type: string; value?: string } }[] } 
 // What Drive's upload door received (the media part's exact bytes) and how it answers.
 let uploads: Array<{ url: URL; metadata: Record<string, unknown>; media: string; mediaType: string }>;
 let uploadAnswer: "ok" | "down" | "no-id" | "short" | "unreachable";
+// The fixture inbox the daily mail read sees: threads by id, or "down" for an unreadable list or one unreadable thread.
+let inbox: { threads: Record<string, { from: string; subject: string; unread: boolean }>; down?: "list" | string };
 let events: Map<string, { organizer?: { email?: string; self?: boolean }; attendees?: { email?: string; self?: boolean }[] } | "down">;
 
 function request(path: string, user: string, data?: unknown, cookie?: string) {
@@ -114,6 +116,7 @@ beforeEach(async () => {
   uploadAnswer = "ok";
   files = new Map();
   events = new Map();
+  inbox = { threads: {} };
   acl = { items: [{ role: "owner", scope: { type: "user", value: account } }] };
   const kv: Pick<KVNamespace, "get" | "put" | "delete"> = {
     get: (async (key: string) => rows.has(key) ? JSON.parse(rows.get(key)!) : null) as KVNamespace["get"],
@@ -157,6 +160,18 @@ beforeEach(async () => {
       if (uploadAnswer === "no-id") return Response.json({ kind: "drive#file" });
       return Response.json({ id: `fixture-upload-${uploads.length}`, name: uploads.at(-1)!.metadata.name,
         size: String(uploadAnswer === "short" ? media.length - 1 : media.length) });
+    }
+    if ((init?.method ?? "GET") === "GET" && target.pathname === "/gmail/v1/users/me/threads") {
+      google.push({ method: "GET", url: target, body: undefined });
+      if (inbox.down === "list") return new Response("backend error", { status: 503 });
+      return Response.json({ threads: Object.keys(inbox.threads).map((id) => ({ id })) });
+    }
+    if ((init?.method ?? "GET") === "GET" && target.pathname.startsWith("/gmail/v1/users/me/threads/")) {
+      const id = target.pathname.slice("/gmail/v1/users/me/threads/".length);
+      if (inbox.down === id) return new Response("backend error", { status: 503 });
+      const t = inbox.threads[id]!;
+      return Response.json({ messages: [{ snippet: `About ${t.subject}`, labelIds: t.unread ? ["INBOX", "UNREAD"] : ["INBOX"],
+        payload: { headers: [{ name: "From", value: t.from }, { name: "Subject", value: t.subject }, { name: "Date", value: "Fri, 4 Dec 2026 08:00:00 -0600" }] } }] });
     }
     google.push({ method: init?.method ?? "GET", url: target, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (target.pathname.includes("google-is-down")) return new Response("backend error", { status: 503 });
@@ -990,4 +1005,42 @@ it("live asks: ask 1 sent on her page grades PASS only when its changes went thr
   expect(await grade()).toMatchObject({ verdict: "PASS" });
   await db.db.prepare("UPDATE partner_session SET report_json = ? WHERE work_card_id = ?").bind(JSON.stringify({ ...report, reply: " " }), id).run();
   expect(await grade()).toMatchObject({ verdict: "FAIL", why: "an empty answer" });
+});
+
+it("daily mail: one compact read of every connected inbox, each outcome recorded on the card", async () => {
+  await connect("aie_walker", scooter.email);
+  inbox = { threads: { t1: { from: "Founder <founder@example.test>", subject: "Fixture term question", unread: true },
+    t2: { from: "Fixture Newsletter <news@example.test>", subject: "Fixture digest", unread: false } } };
+  const run = await session("aie_walker", scooter.email);
+  const read = (await tool(run, "daily_mail")).body as { ok: boolean; accounts: { account: string; ok: boolean; threads: { thread_id: string; unread: boolean }[] }[] };
+  expect(read.ok).toBe(true);
+  expect(read.accounts).toHaveLength(1);
+  expect(read.accounts[0]).toMatchObject({ account, ok: true });
+  expect(read.accounts[0]!.threads.map((t) => [t.thread_id, t.unread])).toEqual([["t1", true], ["t2", false]]);
+  const list = google.find((call) => call.url.pathname === "/gmail/v1/users/me/threads")!;
+  expect(list.url.searchParams.get("q")).toContain("in:inbox");
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(run).first<string>("work_card_id");
+  expect(await db.db.prepare("SELECT outcome, threads FROM chief_mail_read WHERE work_card_id=?1").bind(card).first()).toEqual({ outcome: "READ", threads: 2 });
+});
+
+it.each(["list", "t2"])("daily mail: an inbox that cannot be read (%s down) is a named failure, never an empty all-clear", async (down) => {
+  await connect("aie_walker", scooter.email);
+  inbox = { threads: { t1: { from: "a@example.test", subject: "Fixture one", unread: true }, t2: { from: "b@example.test", subject: "Fixture two", unread: true } }, down };
+  const run = await session("aie_walker", scooter.email);
+  const read = (await tool(run, "daily_mail")).body as { ok: boolean; code: string; accounts: { ok: boolean; code?: string; threads?: unknown[] }[] };
+  expect(read).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
+  expect(read.accounts[0]).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
+  expect(read.accounts[0]!.threads).toBeUndefined();
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(run).first<string>("work_card_id");
+  expect(await db.db.prepare("SELECT outcome FROM chief_mail_read WHERE work_card_id=?1").bind(card).first<string>("outcome")).toBe("UNREADABLE");
+});
+
+it("daily mail: no connected inbox is NO_MAIL_ACCOUNT, and a broken sign-in is MAIL_UNREADABLE", async () => {
+  const bare = await session("aie_walker", scooter.email);
+  expect((await tool(bare, "daily_mail")).body).toMatchObject({ ok: false, code: "NO_MAIL_ACCOUNT", accounts: [] });
+  await connect("aie_walker", scooter.email);
+  rows.clear(); // the stored grant is gone: the sign-in cannot be used
+  const run = await session("aie_walker", scooter.email);
+  expect((await tool(run, "daily_mail")).body).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
+  expect(google.filter((call) => call.url.pathname.startsWith("/gmail/"))).toHaveLength(0);
 });

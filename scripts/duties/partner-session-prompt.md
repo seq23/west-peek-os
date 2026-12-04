@@ -39,3 +39,7 @@ Set `email_partner` to true on a scheduled, own-recurring or hand-off session wh
 `status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE` (with `why`). If you could not work at all,
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
+
+## Daily mail
+
+On your daily session, call daily_mail first. It lists today's threads in every inbox your partner connected for you, one compact line each. Open only the threads that need your partner (read_workspace threads/<thread_id>), and leave any reply as a draft for their approval. In your note, list each thread that needs them with its sender, subject and what you drafted. An account that comes back MAIL_UNREADABLE, or NO_MAIL_ACCOUNT, was not read: say that first and never describe that inbox as clear.
