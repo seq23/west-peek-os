@@ -655,6 +655,14 @@ describe("a step the partner kept for himself is his when the fresh-eyes review 
     await macReports(bare, { phase: "BUILD", status: "ok", ...pr("split2"), items, review_holds: [{ item: "the dashboard", check: checks[1], held: true, by: "another_job", why: "The screen lives in Network OS." }] });
     await tickFor(bare);
     expect(await filedFrom(bare), "no card carries it: filed as its own job, never dropped").toBe(1);
+    // The short id people write ("card wc_e1d13d5c" in the RUNBOOK) is the same card (#625 NOT WORKING, 4 Dec 2026).
+    const short = await atBuild("split3");
+    const ownerShort = /^(wc_[a-z0-9]+)-/.exec(owner)?.[1];
+    expect(ownerShort, "card ids carry a short head").toBeTruthy();
+    await macReports(short, { phase: "BUILD", status: "ok", ...pr("split3"), items, review_holds: [{ item: "the dashboard", check: checks[1], held: true, by: "another_job", why: "The screen lives in Network OS, on its own card.", on_card: ownerShort }] });
+    await tickFor(short);
+    expect(await filedFrom(short), "named by its short id: nothing filed").toBe(0);
+    expect(String((await card(short)).description)).toContain(`is already on open card ${owner}`);
   });
 });
 

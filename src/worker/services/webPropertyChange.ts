@@ -1846,9 +1846,7 @@ export async function applyReport(
     // An item the review ruled another job's is its own site job, filed now, never dropped — unless an open card the
     // review named already carries it (it is named on this card, and nothing is filed twice).
     for (const s of splitOffItems(report.items, report.review_holds).slice(0, 5)) {
-      const owner = s.on_card && s.on_card !== card.id
-        ? await env.WP_OS_DB.prepare("SELECT id FROM work_card WHERE id = ?1 AND state NOT IN ('DONE', 'CANCELLED') AND merged_into_card_id IS NULL").bind(s.on_card).first<{ id: string }>().catch(() => null)
-        : null;
+      const owner = s.on_card ? await openCardNamed(env, s.on_card, card.id) : null;
       if (owner) await appendFinding(env, card.id, `"${s.item.slice(0, 200)}" is already on open card ${owner.id}; not filed again. The review: ${s.words}`);
       else await deferWork(env, card, row, { ask: s.item, due_at: new Date().toISOString(), words: `The review: ${s.words}`, site_change: true });
     }
@@ -4592,7 +4590,9 @@ export async function handleReingestStoredEmail(ctx: RouteContext): Promise<Resp
  * writer: cancelled, its emails and threads moved here, its queued run abandoned. Nothing is emailed.
  */
 export async function foldCarriedJobs(env: Env, card: { id: string; requested_by_email?: string | null }, row: Pick<WebPropertyChangeRow, "target_repo" | "pr_url">, carried: readonly string[]): Promise<string[]> {
-  const open = new Map((await otherOpenJobsOnRepo(env, card.id, row.target_repo)).map((j) => [j.card_id, j]));
+  // Only a job on exactly this card's repo(s) is folded: folding a several-repo card into a one-repo card would drop
+  // its other repo's part, so a card that only SHARES a repo is named to the builder but never merged here.
+  const open = new Map((await otherOpenJobsOnRepo(env, card.id, row.target_repo)).filter((j) => j.target_repo === row.target_repo).map((j) => [j.card_id, j]));
   const mine = (card.requested_by_email ?? "").trim().toLowerCase();
   const { mergeCard, CARRIED_BY_BUILD_ACTOR } = await import("./mergeCards");
   const folded: string[] = [];
@@ -4607,21 +4607,56 @@ export async function foldCarriedJobs(env: Env, card: { id: string; requested_by
   return folded;
 }
 
-export async function otherOpenJobsOnRepo(env: Env, cardId: string, targetRepo: string | null): Promise<Array<{ card_id: string; title: string; pr_url: string | null; branch: string | null }>> {
-  if (!targetRepo) return [];
+/**
+ * THE OTHER OPEN JOBS THAT SHARE A REPO WITH THIS CARD (#622/#625 not working, 4 Dec 2026). A several-repo job stores
+ * its repos as "a + b" and each repo in web_property_change_part, so the old exact `target_repo = ?` never listed
+ * Scooter's Network OS card (join-west-peek-main + west-peek-network-os) to the homepage build on join-west-peek-main:
+ * the review could not name the card that already carried 8h and 8i, and a duplicate card was filed for each. Every
+ * repo of this card is matched against every repo of the others (the row's own, or a part's); a shared repo's part
+ * gives the PR and branch for that repo.
+ */
+export async function otherOpenJobsOnRepo(env: Env, cardId: string, targetRepo: string | null): Promise<Array<{ card_id: string; title: string; pr_url: string | null; branch: string | null; target_repo: string }>> {
+  const repos = repoNames(targetRepo);
+  if (!repos.length) return [];
   try {
-    return (
+    const rows =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT c.id AS card_id, c.title, w.pr_url, w.branch FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id
-            WHERE w.target_repo = ?2 AND c.id <> ?1 AND c.state NOT IN ('DONE', 'CANCELLED') AND c.merged_into_card_id IS NULL
-            ORDER BY c.created_at DESC LIMIT 5`,
+          `SELECT c.id AS card_id, c.title, COALESCE(p.pr_url, w.pr_url) AS pr_url, COALESCE(p.branch, w.branch) AS branch, w.target_repo
+             FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id
+             LEFT JOIN web_property_change_part p ON p.work_card_id = w.work_card_id AND p.repo IN (SELECT value FROM json_each(?2))
+            WHERE (w.target_repo IN (SELECT value FROM json_each(?2)) OR w.target_repo = ?3 OR p.repo IS NOT NULL)
+              AND c.id <> ?1 AND c.state NOT IN ('DONE', 'CANCELLED') AND c.merged_into_card_id IS NULL
+            ORDER BY c.created_at DESC, p.position`,
         )
-          .bind(cardId, targetRepo)
-          .all<{ card_id: string; title: string; pr_url: string | null; branch: string | null }>()
-      ).results ?? []
-    );
+          .bind(cardId, JSON.stringify(repos), targetRepo)
+          .all<{ card_id: string; title: string; pr_url: string | null; branch: string | null; target_repo: string }>()
+      ).results ?? [];
+    const seen = new Set<string>();
+    return rows.filter((r) => !seen.has(r.card_id) && Boolean(seen.add(r.card_id))).slice(0, 5);
   } catch {
     return [];
   }
+}
+
+/** The repos of a card's `target_repo` ("a" or "a + b"). Pure. */
+export function repoNames(targetRepo: string | null | undefined): string[] {
+  return [...new Set(String(targetRepo ?? "").split("+").map((r) => r.trim()).filter(Boolean))];
+}
+
+/**
+ * The open card the review named as already carrying an item, by its full id or the short `wc_xxxxxxxx` everyone
+ * writes (the RUNBOOK on PR #44 names "card wc_e1d13d5c"); a short id must match exactly one card. Never this card,
+ * a finished one or one merged away; a failed read is no card, so the item is filed rather than dropped.
+ */
+export async function openCardNamed(env: Env, named: string, selfId: string): Promise<{ id: string } | null> {
+  if (!/^wc_[A-Za-z0-9-]+$/.test(named)) return null;
+  const rows = await env.WP_OS_DB.prepare(
+    `SELECT id FROM work_card WHERE (id = ?1 OR substr(id, 1, length(?1) + 1) = ?1 || '-') AND id <> ?2
+        AND state NOT IN ('DONE', 'CANCELLED') AND merged_into_card_id IS NULL LIMIT 2`,
+  )
+    .bind(named, selfId)
+    .all<{ id: string }>()
+    .then((r) => r.results ?? [], () => []);
+  return rows.length === 1 ? rows[0]! : null;
 }
