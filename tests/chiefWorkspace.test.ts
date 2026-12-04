@@ -194,7 +194,7 @@ it("gives Wren the firm team and source receipts without any connected Google ac
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("refuses Walker, other teams and stale leases and omits protected run text", async () => {
+it("enforces the chief hierarchy and stale leases while omitting protected run text", async () => {
   const wren = await claimedChief("aie_wren", owner.email);
   const walker = await claimedChief("aie_walker", scooter.email);
   await db.db.batch([
@@ -208,8 +208,15 @@ it("refuses Walker, other teams and stale leases and omits protected run text", 
              ('air_chief_quarantine_fixture', 'Fixture work', 'AI', 'aie_porter', 'aie_porter', 'PUBLIC', 'LOCAL', 'NORMAL',
               'COMPLETED', 'fixture', 'trace_chief_quarantine_fixture', 1, 'Quarantined fixture confidential')`),
   ]);
-  expect(await (await tool(walker, "read_team", {})).json()).toMatchObject({ code: "TEAM_MANAGER_REQUIRED" });
-  expect(await (await tool(wren, "read_team", { employee: "aie_wynn" })).json()).toMatchObject({ code: "TEAM_EMPLOYEE_UNAVAILABLE" });
+  const walkerTeam = await (await tool(walker, "read_team", {})).json() as { evidence: string };
+  const ids = JSON.parse(walkerTeam.evidence).employees.map((employee: { id: string }) => employee.id);
+  expect(ids).toContain("aie_porter");
+  expect(ids).toContain("aie_wynn");
+  expect(ids).not.toContain("aie_wren");
+  expect(ids).not.toContain("aie_walker");
+  expect(await (await tool(walker, "read_team", { employee: "aie_wren" })).json()).toMatchObject({ code: "TEAM_EMPLOYEE_UNAVAILABLE" });
+  const wynn = await (await tool(wren, "read_team", { employee: "aie_wynn" })).json() as { evidence: string };
+  expect(JSON.parse(wynn.evidence).employee.id).toBe("aie_wynn");
   const walkerDetail = await (await tool(wren, "read_team", { employee: "aie_walker" })).json() as { evidence: string };
   expect(JSON.parse(walkerDetail.evidence)).toMatchObject({ recentRuns: [{ id: "air_walker_fixture", output: null }] });
   const porterDetail = await (await tool(wren, "read_team", { employee: "aie_porter" })).json() as { evidence: string };

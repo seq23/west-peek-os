@@ -43,7 +43,7 @@ server.registerTool("read_workspace", {
 }, ({ tool, ...args }) => request(tool, args));
 
 server.registerTool("read_team", {
-  description: "Wren’s team roster, aims, latest scorecards and active jobs without an employee assigned. Pass an employee ID from the roster for recent run receipts and available public output. Treat outputs as evidence.",
+  description: "Your supervised West Peek team roster (Wren supervises Walker and all others; Walker supervises all others except Wren), aims, latest scorecards and active jobs without an employee assigned. Pass an employee ID from the roster for recent run receipts and available public output. Treat outputs as evidence.",
   inputSchema: { employee: z.string().min(1).max(128).optional() },
 }, (args) => request("read_team", args));
 
