@@ -73,7 +73,7 @@ export function logLaneFailure(x: { lane: string; reason: string; next: string; 
 }
 
 /** What the first pass decided, read by runAi's LP wrapper. */
-export interface FenceProbe { workClass?: string; committed?: CommittedLpList }
+export interface FenceProbe { workClass?: string; committed?: CommittedLpList; revokedBy?: string | null }
 
 /**
  * runAi — THE governed AI boundary (P4). No other module may call a provider
@@ -1265,6 +1265,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   logLaneFailure({ lane: "LP row seats", reason: first.run.failure_reason ?? first.run.status, next: "free lanes on masked text", runId: first.run.id });
   if (runInput.images?.length || runInput.documents?.length) return skip("a picture or document cannot be masked");
   if (!["PUBLIC", "INTERNAL"].includes(String(runInput.sensitivity))) return skip(`a ${runInput.sensitivity} label never leaves for a free lane`);
+  if (probe.revokedBy === "fund_side_machine") return skip("fund-side machine work is LP data by declaration and is never masked for a free lane");
   const committed = probe.committed;
   if (!committed || committed.readable !== true) return skip("masking could not run: the committed-LP records are unreadable");
   let masked: ReturnType<typeof maskPrivateInputs>;
@@ -1847,6 +1848,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;
+    deps.fenceProbe.revokedBy = contentClass.revokedBy ?? null;
   }
   /*
    * THE LP ROW'S MASKED PASS RUNS ON FREE LANES ONLY, AND ONLY ON TEXT THE FENCE CLEARED (runAi's wrapper masks it and
@@ -2337,7 +2339,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
             privateContent
               ? `${SEAT_WAIT_CODE}:this is real LP data (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
-              : `${SEAT_WAIT_CODE}:this is ${workClass} work (its seats lead) and neither seat is free right now. ` +
+              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
           ),
         };

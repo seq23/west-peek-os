@@ -1,4 +1,5 @@
 import { LP_DATA_MARKERS, committedLpNamedIn, lpFence } from "./lpFence.mjs";
+import { MACHINE_REGISTRY } from "../registry/machines";
 /**
  * WHO IT GOES TO, AND WHAT IS IN IT, ARE TWO DIFFERENT QUESTIONS.
  *
@@ -79,6 +80,19 @@ export const PUBLIC_MODEL_APPROVED_MACHINE_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * THE FUND SIDE: machines whose work IS the private side of the fund, so a run on one is real LP data by declaration,
+ * whatever its text says (model plan draft 3, 4 Dec 2026: "only when we have real LPs and stuff and that is westpeek OS
+ * ONLY"; doubt counts as LP data). These are the domains the allow-list above keeps "conspicuously absent": every
+ * INVESTMENT_OS, PORTFOLIO_OS, FINANCE_OS, LEGAL_COMPLIANCE_OS, RELATIONSHIP_OS and GOVERNANCE machine, and every
+ * FUNDRAISING_LP_OS machine except `lp_fundraising` (prospects, owner ruling 4 Nov 2026). Derived from the registry,
+ * so a new fund-side machine is fenced the day it is added.
+ */
+const FUND_SIDE_DOMAINS: ReadonlySet<string> = new Set(["INVESTMENT_OS", "PORTFOLIO_OS", "FINANCE_OS", "LEGAL_COMPLIANCE_OS", "RELATIONSHIP_OS", "GOVERNANCE", "FUNDRAISING_LP_OS"]);
+export const FUND_SIDE_MACHINE_KEYS: ReadonlySet<string> = new Set(
+  MACHINE_REGISTRY.filter((m) => FUND_SIDE_DOMAINS.has(m.domain) && !PUBLIC_MODEL_APPROVED_MACHINE_KEYS.has(m.key)).map((m) => m.key),
+);
+
+/**
  * Markers that force PRIVATE_MODEL_ONLY, whatever the card says — DEAL TERMS AND FUND FIGURES ONLY.
  *
  * THE OWNER'S RULING, 4 Nov 2026: private-model-only means ONLY (a) the names of LPs who have COMMITTED to a
@@ -157,9 +171,12 @@ export function classifyContent(args: {
     inputs: args.inputs ?? [],
     committedLpNames: args.committedLpNames ?? [],
     committedLpListReadable: args.committedLpListReadable,
-    declaredLpData: args.declaredPrivateModelOnly === true,
+    declaredLpData: args.declaredPrivateModelOnly === true || Boolean(args.machineKey && FUND_SIDE_MACHINE_KEYS.has(args.machineKey)),
     sensitivity: args.sensitivity ?? "INTERNAL",
   });
+  if (fence.lpData && fence.revokedBy === "declared" && args.declaredPrivateModelOnly !== true) {
+    return { publicModelApproved: false, revokedBy: "fund_side_machine", reason: `${args.machineKey} is fund-side work (investment, portfolio, finance, legal, LP relationships or governance), so it is treated as real LP data; no free lane may see it unmasked` };
+  }
   if (fence.lpData) {
     return { publicModelApproved: false, ...(fence.revokedBy && fence.revokedBy !== "declared" && fence.revokedBy !== "label" ? { revokedBy: fence.revokedBy } : {}), reason: `${fence.reason}; no free lane may see it unmasked` };
   }

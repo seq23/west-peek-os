@@ -589,9 +589,19 @@ describe("two labels, and neither one implies the other", () => {
 
     // And the explicit label always wins on its own.
     expect(classifyContent({ declaredPrivateModelOnly: true, machineKey: "west_peek_live_events", inputs: ["anything"] }).publicModelApproved).toBe(false);
-    // An unlisted machine keeps today's behaviour: undeclared is private, not permissive.
-    expect(classifyContent({ machineKey: "ic_decision", inputs: ["Summarise the committee's view."] }).publicModelApproved).toBe(false);
-    expect(classifyContent({ inputs: ["anything at all"] }).publicModelApproved).toBe(false);
+    // A fund-side machine is LP data by declaration (model plan draft 3: "real LPs and stuff"), whatever its text
+    // says and whatever the caller declares: plain prose on the IC machine still never reaches a free lane.
+    for (const machineKey of ["ic_decision", "finance_fund_admin", "data_room_control", "portfolio_performance_followon", "relationship_intelligence", "legal_compliance_rules"]) {
+      const v = classifyContent({ declaredPublicModelApproved: true, machineKey, inputs: ["Summarise the committee's view."] });
+      expect(v.publicModelApproved, machineKey).toBe(false);
+      expect(v.revokedBy, machineKey).toBe("fund_side_machine");
+    }
+    // Undeclared text with no machine is decided by THE ONE FENCE (draft 3): plain prose is not LP data...
+    expect(classifyContent({ inputs: ["anything at all"] }).publicModelApproved).toBe(true);
+    // ...but a deal term, an unreadable committed-LP list or a label other than PUBLIC/INTERNAL each refuse it.
+    expect(classifyContent({ inputs: ["anything at all, with the term sheet attached"] }).publicModelApproved).toBe(false);
+    expect(classifyContent({ inputs: ["anything at all"], committedLpListReadable: false }).publicModelApproved).toBe(false);
+    expect(classifyContent({ inputs: ["anything at all"], sensitivity: "CONFIDENTIAL" }).publicModelApproved).toBe(false);
   });
 
   it("AND THE MISFIRE PROOF: ordinary prose does not trip the detector", () => {

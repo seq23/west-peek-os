@@ -197,7 +197,7 @@ beforeEach(async () => {
 describe("MODERATE — the ladder as the owner drew it", () => {
   beforeEach(() => setLever("MODERATE"));
 
-  it("public work she named leads on Claude Code, spends nothing, and calls no vendor", async () => {
+  it("public writing she named (BULK_WRITING, kind 4) leads on Gemini free; with the free lanes spent Claude Code writes it, and Codex is never handed it (model plan draft 3)", async () => {
     await awake("claude_code");
     await awake("codex");
     const c = claimer(["claude_code", "codex"]);
@@ -205,17 +205,28 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     const { run } = await runAi(env(), SEAT_FIRST_PUBLIC, { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status).toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
-    expect(v.models, "no vendor was asked").toEqual([]);
-  }, 60_000);
+    expect(run.output_text).toContain("FREE LANE ANSWER");
+    expect(c.handled, "no seat was asked while a free lane could write it").toEqual([]);
+    expect(v.models, "Gemini free leads the kind").toEqual(["gemini-free"]);
+    expect((await attemptsOf(run.id)).explanation).toContain("model_plan_kind=BULK_WRITING");
 
-  it("hands on to Codex when Claude Code is out of usage, in the same run, and never asks Claude Code twice", async () => {
+    await t.db.prepare("DELETE FROM provider_lane_health").run();
+    const c2 = claimer(["claude_code", "codex"]);
+    const v2 = vendors({ free429: true });
+    const { run: second } = await runAi(env(), SEAT_FIRST_PUBLIC, { fetchImpl: v2.fetchImpl });
+    await c2.stop();
+    expect(second.status).toBe("COMPLETED");
+    expect(second.output_text).toContain("SEAT ANSWER (claude_code)");
+    expect(c2.handled.map((r) => r.seat), "Codex is not in the BULK_WRITING row").toEqual(["claude_code"]);
+    expect(v2.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `no paid model was asked: ${v2.models.join(", ")}`).toBe(true);
+  }, 90_000);
+
+  it("HIGH_STAKES work hands on to Codex when Claude Code is out of usage, in the same run, and never asks Claude Code twice", async () => {
     await awake("claude_code");
     await awake("codex");
     const c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
     const v = vendors();
-    const { run } = await runAi(env(), SEAT_FIRST_PUBLIC, { fetchImpl: v.fetchImpl });
+    const { run } = await runAi(env(), call({ budgetContext: { judgement: true, important: true, expectedOutputTokens: 200 } }), { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status).toBe("COMPLETED");
     expect(run.output_text).toContain("SEAT ANSWER (codex)");
@@ -227,7 +238,7 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     expect(seats.find((s) => s.seat === "codex")?.available).toBe(true);
   }, 90_000);
 
-  it("reaches the FREE lanes only after both seats, and calls no paid model", async () => {
+  it("named public writing with both seats out of usage is written by the FREE lanes, and calls no paid model", async () => {
     await awake("claude_code");
     await awake("codex");
     await markSeatExhausted(env(), { seat: "claude_code", deviceId: "mac-test", retryAfterSeconds: 3600 });
@@ -242,7 +253,7 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     expect(parked?.n, "nothing was parked on a seat that is out of usage").toBe(0);
   }, 60_000);
 
-  it("falls to paid Sonnet only when the seats AND every free lane have failed, and records the walk", async () => {
+  it("falls to paid Sonnet only when no seat is awake AND every free lane has failed, and records the walk", async () => {
     const v = vendors({ free429: true });
     const { run } = await runAi(env(), SEAT_FIRST_PUBLIC, { fetchImpl: v.fetchImpl });
     expect(run.status).toBe("COMPLETED");
@@ -268,7 +279,7 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     expect(v.models, "Gemini free is asked first, and it answered").toEqual(["gemini-free"]);
   }, 60_000);
 
-  it("routine public work with the free lanes spent goes to CODEX, and with Codex away to Claude Code, before any paid model", async () => {
+  it("routine public work (READING) with the free lanes spent goes to CLAUDE CODE, never Codex, before any paid model", async () => {
     await awake("claude_code");
     await awake("codex");
     const both = claimer(["claude_code", "codex"]);
@@ -276,8 +287,8 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     const { run } = await runAi(env(), PLAIN_PUBLIC, { fetchImpl: v.fetchImpl });
     await both.stop();
     expect(run.status).toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(both.handled.map((r) => r.seat), "Codex stands ahead of Claude Code for routine work").toEqual(["codex"]);
+    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
+    expect(both.handled.map((r) => r.seat), "Codex is not in the READING row: only Claude Code is handed it").toEqual(["claude_code"]);
     expect(v.models.length).toBeGreaterThan(0);
     expect(v.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `only free models were asked: ${v.models.join(", ")}`).toBe(true);
     expect(v.models[0], "Gemini free before OpenRouter free").toBe("gemini-free");
@@ -450,14 +461,23 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(v.models).toEqual([]);
   }, 60_000);
 
-  it("private work with both seats gone WAITS for a seat (a technical wait, never her spend question), and calls nothing", async () => {
+  it("LP work with both seats gone takes the LP row's MASKED free step (draft 3); with the free lanes spent too it WAITS for a seat (a technical wait, never her spend question)", async () => {
     const v = vendors();
     const { run } = await runAi(env(), PRIVATE, { fetchImpl: v.fetchImpl });
-    expect(run.status).toBe("PREFLIGHT_BLOCKED");
-    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
-    expect(run.failure_reason ?? "").not.toMatch(/lever|MODERATE/);
-    expect(v.models, "not a paid model, and not a free one that trains").toEqual([]);
-  }, 60_000);
+    expect(run.status).toBe("COMPLETED");
+    expect(run.output_text).toContain("FREE LANE ANSWER");
+    expect(v.models.length).toBeGreaterThan(0);
+    expect(v.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `only free models, never a paid one: ${v.models.join(", ")}`).toBe(true);
+
+    await t.db.prepare("DELETE FROM provider_lane_health").run();
+    const v2 = vendors({ free429: true });
+    const { run: waits } = await runAi(env(), PRIVATE, { fetchImpl: v2.fetchImpl });
+    expect(waits.status).toBe("PREFLIGHT_BLOCKED");
+    expect(waits.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
+    expect(waits.failure_reason ?? "").not.toMatch(/lever|MODERATE/);
+    expect(isSeatWait(waits.failure_reason), "the sweep reads it as a wait and retries by itself").toBe(true);
+    expect(v2.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `not a paid model: ${v2.models.join(", ")}`).toBe(true);
+  }, 90_000);
 
   it("IMPORTANT public work (a TLC brand draft) leads on Claude Code, then Codex, and with both seats gone WAITS — never a free lane", async () => {
     const IMPORTANT = call({ budgetContext: { judgement: true, important: true, expectedOutputTokens: 200 } });
@@ -478,7 +498,7 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(v2.models, "no free lane, no paid lane").toEqual([]);
   }, 90_000);
 
-  it("THE ROUTE ORDER, end to end: routine → free, Codex, Claude Code, named stop; important → Claude Code first; private → Claude Code, Codex as its backup, never free; private hard → Claude Code only", async () => {
+  it("THE ROUTE ORDER, end to end (model plan draft 3): READING → free, Claude Code, named stop, never Codex; HIGH_STAKES → Claude Code first; LP data → Claude Code, Codex, then free lanes on masked text only", async () => {
     const onlyFree = (models: string[]) => models.every((m) => m.endsWith(":free") || m === "gemini-free");
     const reset = async () => {
       await t.db.prepare("DELETE FROM subscription_seat_device").run();
@@ -497,7 +517,7 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(run.output_text).toContain("FREE LANE ANSWER");
     expect(v.models[0]).toBe("gemini-free");
     expect(c.handled).toEqual([]);
-    // ROUTINE 2: free lanes spent → Codex. ROUTINE 3: Codex out of usage too → Claude Code, in the same run.
+    // ROUTINE 2: free lanes spent → Claude Code (READING's only Worker seat); Codex awake is never handed it.
     await reset();
     await awake("claude_code");
     await awake("codex");
@@ -505,18 +525,19 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     v = vendors({ free429: true });
     ({ run } = await runAi(env(), PLAIN_PUBLIC, { fetchImpl: v.fetchImpl }));
     await c.stop();
-    expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
+    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
     expect(v.models.length).toBeGreaterThan(0);
+    // ROUTINE 3: Claude out of usage too → not Codex: the run does not complete on a seat outside its row.
     await reset();
     await awake("claude_code");
     await awake("codex");
-    c = claimer(["claude_code", "codex"], { outOfUsage: ["codex"] });
+    c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
     v = vendors({ free429: true });
     ({ run } = await runAi(env(), PLAIN_PUBLIC, { fetchImpl: v.fetchImpl }));
     await c.stop();
-    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["codex", "claude_code"]);
+    expect(run.status).not.toBe("COMPLETED");
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
     // ROUTINE 4: nothing left → a NAMED stop on the run. Never completed, never silent, never a paid model.
     await reset();
     v = vendors({ free429: true });
@@ -537,8 +558,7 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
     expect(v.models).toEqual([]);
 
-    // PRIVATE HARD (a partner reads it unchecked): Claude Code only. With Claude Code away and Codex awake and claiming,
-    // it WAITS for Claude by name: not Codex, not a free lane. The wait is a technical wait, never a failed attempt.
+    // LP DATA (draft 3: one LP row, hard or not): Claude Code, then Codex, then free lanes on MASKED text only.
     const privateCall = (budgetContext: RunAiInput["budgetContext"]) =>
       call({ sensitivity: "INTERNAL" as never, inputs: ["Draft the side letter. Their commitment amount is 2m."], budgetContext, routing: { category: "OPERATIONS" as const, taskClass: "employee-work" } });
     const HARD = { judgement: true, important: true, expectedOutputTokens: 200 };
@@ -549,12 +569,11 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     v = vendors();
     ({ run } = await runAi(env(), privateCall(HARD), { fetchImpl: v.fetchImpl }));
     await c.stop();
-    expect(run.status, "blocked before any attempt, so nothing is charged to the card").toBe("PREFLIGHT_BLOCKED");
-    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is private hard work \(the Claude Code seat only; never Codex, never a free lane\)/);
-    expect(isSeatWait(run.failure_reason), "the sweep reads it as a wait and retries by itself").toBe(true);
-    expect(c.handled, "Codex never took private hard work").toEqual([]);
-    expect(v.models, "no free lane and no paid lane saw it").toEqual([]);
-    // Claude Code awake but out of usage, Codex awake: still never Codex, never a free lane.
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+    expect(run.output_text, "Claude away: Codex is the LP row's backup").toContain("SEAT ANSWER (codex)");
+    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
+    expect(v.models, "no free lane and no paid lane saw it while a seat could").toEqual([]);
+    // Claude Code awake but out of usage, Codex awake: Codex in the same run, never a free lane.
     await reset();
     await awake("claude_code");
     await awake("codex");
@@ -562,8 +581,8 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     v = vendors();
     ({ run } = await runAi(env(), privateCall(HARD), { fetchImpl: v.fetchImpl }));
     await c.stop();
-    expect(run.status).not.toBe("COMPLETED");
-    expect(c.handled.map((r) => r.seat), "only Claude Code was ever asked").toEqual(["claude_code"]);
+    expect(run.status).toBe("COMPLETED");
+    expect(c.handled.map((r) => r.seat), "Claude Code first, then Codex").toEqual(["claude_code", "codex"]);
     expect(v.models).toEqual([]);
 
     // PRIVATE, NOT HARD (short, checkable): Claude Code first; Codex is its backup when Claude is unavailable.
@@ -590,23 +609,24 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
       expect(c.handled.map((r) => r.seat)).toEqual(claudeIs === "away" ? ["codex"] : ["claude_code", "codex"]);
       expect(v.models, "private work never reaches a free lane, whatever fails").toEqual([]);
     }
-    // Both seats gone, free lanes healthy and idle: it stops by name and still no free lane is asked.
+    // Both seats gone, free lanes spent: the masked step cannot finish it, so it WAITS for a seat by name and no
+    // paid lane is asked. (What a free lane receives on the masked step is proven in tests/lpFenceModelPlan.test.ts.)
     await reset();
-    v = vendors();
+    v = vendors({ free429: true });
     ({ run } = await runAi(env(), privateCall(SHORT), { fetchImpl: v.fetchImpl }));
     expect(run.status).toBe("PREFLIGHT_BLOCKED");
-    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is private work \(Claude Code seat, then Codex as its backup; never a free lane\)/);
-    expect(v.models).toEqual([]);
-    // Both seats fail the job outright: the run ends without a free lane ever seeing it.
+    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is real LP data \(the LP row: Claude Code seat, then Codex, then free lanes on masked text only\)/);
+    expect(v.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `no paid lane: ${v.models.join(", ")}`).toBe(true);
+    // Both seats fail the job outright, free lanes spent: the run ends and no paid lane saw it.
     await reset();
     await awake("claude_code");
     await awake("codex");
     c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code", "codex"] });
-    v = vendors();
+    v = vendors({ free429: true });
     ({ run } = await runAi(env(), privateCall(SHORT), { fetchImpl: v.fetchImpl }));
     await c.stop();
     expect(run.status).not.toBe("COMPLETED");
-    expect(v.models, "both seats failed and still no free lane was asked").toEqual([]);
+    expect(v.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `no paid lane: ${v.models.join(", ")}`).toBe(true);
   }, 300_000);
 
   it("a routine job whose first free model fails is completed by a second free model without touching Codex, and the next run of that kind starts on the model that worked", async () => {
@@ -652,24 +672,24 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
       await awake("claude_code");
       await awake("codex");
     };
-    // Twice running, every free model fails this kind of job (an error, not a spent quota), and Codex finishes it.
+    // Twice running, every free model fails this kind of job (an error, not a spent quota), and Claude Code (the READING row's only seat) finishes it.
     for (let i = 0; i < 2; i += 1) {
       await freshSeats();
       const c = claimer(["claude_code", "codex"]);
       const v = vendors({ failModels: /:free$|^gemini-free$/ });
       const { run } = await runAi(env(), kind, { fetchImpl: v.fetchImpl });
       await c.stop();
-      expect(run.output_text, `run ${i + 1}`).toContain("SEAT ANSWER (codex)");
+      expect(run.output_text, `run ${i + 1}`).toContain("SEAT ANSWER (claude_code)");
       expect(v.models.length, "the free lanes were asked first").toBeGreaterThan(0);
     }
-    // Third run, the free models healthy again: they are not asked. The kind has moved up to Codex by itself.
+    // Third run, the free models healthy again: they are not asked. The kind has moved up to Claude Code by itself.
     await freshSeats();
     const c = claimer(["claude_code", "codex"]);
     const v = vendors();
     const { run } = await runAi(env(), kind, { fetchImpl: v.fetchImpl });
     await c.stop();
-    expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
+    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
     expect(v.models, "no free model that failed this kind twice running was asked again").toEqual([]);
     expect((await attemptsOf(run.id)).explanation).toContain("failed this kind of work twice running");
 
@@ -699,15 +719,24 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(explanation).toContain("weaker lane than the pin");
   }, 60_000);
 
-  it("a pinned class leads on a seat when one is awake", async () => {
+  it("a pinned class (BULK_WRITING) is never parked on Codex: with only Codex awake the free lane writes it; with the free lanes spent and Claude awake, Claude Code does", async () => {
     await awake("codex");
     const c = claimer(["codex"]);
     const v = vendors();
     const { run } = await runAi(env(), SEAT_FIRST_PUBLIC, { fetchImpl: v.fetchImpl });
     await c.stop();
-    expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(v.models).toEqual([]);
-  }, 60_000);
+    expect(run.output_text).toContain("FREE LANE ANSWER");
+    expect(c.handled, "Codex took no part").toEqual([]);
+
+    await t.db.prepare("DELETE FROM provider_lane_health").run();
+    await awake("claude_code");
+    const c2 = claimer(["claude_code", "codex"]);
+    const v2 = vendors({ free429: true });
+    const { run: second } = await runAi(env(), SEAT_FIRST_PUBLIC, { fetchImpl: v2.fetchImpl });
+    await c2.stop();
+    expect(second.output_text).toContain("SEAT ANSWER (claude_code)");
+    expect(c2.handled.map((r) => r.seat)).toEqual(["claude_code"]);
+  }, 90_000);
 
   it("a pinned call that may degrade runs on a free lane that passes its verifier, instead of stopping, and the explanation says so", async () => {
     const v = vendors({ freeText: "A free-lane brief that is long enough to pass the verifier." });
@@ -744,7 +773,7 @@ describe("THE DAILY BRIEF: her Claude seat, Codex as its backup, else a named st
       const v = vendors({ freeText: "A free-lane brief that is long enough to pass the verifier.", paidText: "A paid brief that is long enough to pass the verifier." });
       const { run } = await runAi(env(), BRIEF, { fetchImpl: v.fetchImpl });
       expect(run.status).not.toBe("COMPLETED");
-      expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is important work \(Claude Code seat, then Codex[^)]*\) and neither seat is free right now\. Purpose: daily intelligence report/);
+      expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is HIGH_STAKES work \(Claude Code seat, then Codex CLI seat\) and no seat it may use is free right now\. Purpose: daily intelligence report/);
       expect(v.models, "nothing that costs money, and no free lane, was asked").toEqual([]);
       expect(Number((run as unknown as { cost_usd?: number }).cost_usd ?? 0)).toBe(0);
     }, 60_000);
