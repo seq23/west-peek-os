@@ -1053,6 +1053,19 @@ export function claudeSpentUsage({ out, err }) {
   }
 }
 
+/*
+ * THE CLI'S OWN LAST WORDS STAY LAST (4 Dec 2026, wc_e1d13d5c). On a non-zero exit this script used to append its
+ * own "withheld from the model's environment: <every vault name>" line to the CLI's stderr. The vault has grown past
+ * 2,000 characters of names, so that one line filled the tail the usage detector reads, and Codex's "ERROR: You've
+ * hit your usage limit" just above it went unseen: a spent Codex read as a failed turn ("wrote no result file") and
+ * the row never fell through to the next lane. The names are logged as the turn starts; the result carries them
+ * apart, and `err` is only what the CLI said.
+ */
+/** A model CLI's result: its own stdout and stderr untouched, the withheld names apart. Pure. */
+export function cliResult(code, out, err, withheld) {
+  return { code, out, err, withheld: strippedNote(withheld ?? []) };
+}
+
 /** Run `codex exec` in the worktree with the same prompt on stdin, killable by the job's signal. */
 async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
   // Only the job folders are added: NO git directory (31 Oct 2026). Codex's sandbox keeps git metadata
@@ -1072,10 +1085,10 @@ async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
     child.stderr.on("data", (d) => (err += String(d)));
     const onAbort = () => child.kill("SIGKILL");
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (e) => resolve({ code: -1, out, err: `${err}\n${e.message}\n${strippedNote(withheld)}` }));
+    child.on("error", (e) => resolve(cliResult(-1, out, `${err}\n${e.message}`, withheld)));
     child.on("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
-      resolve({ code, out, err: code === 0 ? err : `${err}\n${strippedNote(withheld)}` });
+      resolve(cliResult(code, out, err, withheld));
     });
     child.stdin.end(prompt);
   });
@@ -1130,11 +1143,11 @@ function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine }) {
     child.stderr.on("data", (d) => (err += String(d)));
     const onAbort = () => child.kill("SIGKILL");
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (e) => resolve({ code: -1, out, err: `${err}\n${e.message}\n${strippedNote(withheld)}` }));
+    child.on("error", (e) => resolve(cliResult(-1, out, `${err}\n${e.message}`, withheld)));
     child.on("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
       // A failure names what the model was not given, so a missing variable is never a mystery.
-      resolve({ code, out, err: code === 0 ? err : `${err}\n${strippedNote(withheld)}` });
+      resolve(cliResult(code, out, err, withheld));
     });
     child.stdin.end(prompt);
   });
