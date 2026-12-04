@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { runAi } from "../ai/runAi";
+import { meetingIsConfidential } from "../ai/committedLps";
 import { json } from "../router";
 import type { RouteContext } from "../router";
 import { actorFromIdentity, authorize, type Actor } from "./authorize";
@@ -59,6 +60,7 @@ interface MeetingRow {
   privacy_label: string;
   firm_scope: string;
   ai_access_state: string;
+  lp_record_id: string | null;
 }
 
 interface CommitmentRow {
@@ -93,7 +95,7 @@ export interface CloseoutRow {
 
 async function requireMeeting(env: Env, meetingId: string): Promise<MeetingRow> {
   const row = await env.WP_OS_DB.prepare(
-    "SELECT id, title, meeting_type, status, privacy_label, firm_scope, ai_access_state FROM meeting WHERE id = ?1",
+    "SELECT id, title, meeting_type, status, privacy_label, firm_scope, ai_access_state, lp_record_id FROM meeting WHERE id = ?1",
   )
     .bind(meetingId)
     .first<MeetingRow>();
@@ -273,7 +275,8 @@ export async function runCloseout(env: Env, actor: Actor, meetingId: string): Pr
       // The meeting's own label, never lowered — same rule as Live Help. A CONFIDENTIAL meeting
       // must be refused by provider policy rather than quietly downgraded to reach a cheaper lane.
       sensitivity: meeting.privacy_label as never,
-      budgetContext: { judgement: true, expectedOutputTokens: 900 },
+      // A meeting tied to a COMMITTED LP is real LP data whatever its notes say: declared, so never masked out.
+      budgetContext: { judgement: true, expectedOutputTokens: 900, ...((await meetingIsConfidential(env, meeting)) ? { confidential: true } : {}) },
       routing: { category: "INTELLIGENCE" },
     });
     aiRunId = run.id;

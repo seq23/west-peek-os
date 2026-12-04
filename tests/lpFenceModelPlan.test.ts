@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import type { Actor } from "../src/worker/services/authorize";
-import { runAi, type RunAiInput } from "../src/worker/ai/runAi";
+import { maskedPassAdmits, runAi, type RunAiInput } from "../src/worker/ai/runAi";
 import { FUND_SIDE_MACHINE_KEYS } from "../src/shared/ai/contentClass";
 import { MACHINE_REGISTRY } from "../src/shared/registry/machines";
 import { lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
@@ -22,7 +22,7 @@ import { lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
  * Every LP, person and firm named here is made up.
  */
 
-const fence = vi.hoisted(() => ({ committedUnreadable: false, maskThrows: false, maskMisses: false }));
+const fence = vi.hoisted(() => ({ committedUnreadable: false, maskThrows: false, maskMisses: false, maskKeepsFigures: false }));
 
 vi.mock("../src/worker/ai/committedLps", async (importOriginal) => {
   const real = await importOriginal<typeof import("../src/worker/ai/committedLps")>();
@@ -41,6 +41,7 @@ vi.mock("../src/worker/ai/scrub", async (importOriginal) => {
       if (fence.maskThrows) throw new Error("masking blew up");
       const out = real.maskPrivateInputs(...args);
       // A mask that misses: it reports success but hands back the text unchanged.
+      if (fence.maskKeepsFigures) return { ...out, inputs: out.inputs.map((t) => t.replace(/\[amount \d+\]/g, (tag) => out.restore(tag))) };
       return fence.maskMisses ? { ...out, inputs: [...args[0]] } : out;
     },
   };
@@ -158,6 +159,7 @@ beforeEach(async () => {
   fence.committedUnreadable = false;
   fence.maskThrows = false;
   fence.maskMisses = false;
+  fence.maskKeepsFigures = false;
   // No seat is awake: the LP row's seats cannot take it, so the masked step is the only way on.
   await t.db.prepare("DELETE FROM subscription_seat_device").run();
   await t.db.prepare("DELETE FROM subscription_seat_run").run();
@@ -218,6 +220,15 @@ describe("the masked step fails closed: no free lane is asked at all", () => {
     expectSeatWait(run);
   }, 60_000);
 
+  it("2c. a mask that masks every name but leaves a figure behind: nothing goes out", async () => {
+    fence.maskKeepsFigures = true;
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL(), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+    expectSkipped(/^masking left a figure$/);
+    expectSeatWait(run);
+  }, 60_000);
+
   it("3. a picture or a document cannot be masked", async () => {
     const doc = { mediaType: "application/pdf", dataBase64: "JVBERi0xLjQK", label: "side-letter.pdf" };
     const img = { mediaType: "image/png", dataBase64: "iVBORw0KGgo=", label: "wire.png" };
@@ -264,4 +275,190 @@ describe("the masked step fails closed: no free lane is asked at all", () => {
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(v.seen.bodies.join("\n")).toContain("Draft a thank-you note for the call.");
   }, 60_000);
+});
+
+/*
+ * THE REVIEWER'S FAILS ON 100bfb6 (PR #657, private-data review), each as a case that was red there.
+ * F1: committed-LP text the fence did not spot (a short name, a contact, an email domain; a meeting or an email tied to a
+ *     committed LP record) reached a free lane raw.
+ * F2: text a caller declared confidential was "masked" with only $-amounts replaced, and its bare figures and company
+ *     names reached a free lane; the masked pass also admitted a PAID lane whose terms permit training.
+ * Every name, domain and figure here is made up.
+ */
+const CONTACT = "Dana Reyes";
+const LP_DOMAIN = "qhtfamily.com";
+const PORTFOLIO = "Acme Robotics";
+
+/** Nothing that identifies the LP, its people, its money or the portfolio reached any vendor. */
+function expectNoLpIdentity(seen: Seen): void {
+  const sent = seen.bodies.join("\n");
+  expect(sent, "the LP's short name never left").not.toMatch(/Quillfeather/i);
+  expect(sent, "the contact's name never left").not.toMatch(/\bDana\b|\bReyes\b/i);
+  expect(sent, "the LP's email domain never left").not.toMatch(/qhtfamily/i);
+  expect(sent, "no bare figure left").not.toMatch(/\b2M\b|4,200,000|10,000,000|4\.6M|1\.2M|30%/);
+  expect(sent, "no portfolio company left").not.toMatch(/Acme/i);
+}
+
+describe("F1: committed-LP text is spotted by its short name, a contact, an email domain, or the record it is tied to", () => {
+  beforeAll(async () => {
+    await t.db.prepare("INSERT OR IGNORE INTO lp_contact_link (id, lp_record_id, contact_label, contact_role) VALUES ('lcl_quill', 'lp_quill', ?1, 'CIO')").bind(CONTACT).run();
+    await t.db.prepare("INSERT OR IGNORE INTO person (id, full_name, email, organization) VALUES ('per_quill', ?1, ?2, ?3)").bind(CONTACT, `dana@${LP_DOMAIN}`, LP_NAME).run();
+  });
+
+  it("the reviewer's repro: a short name, a contact and a bare amount never reach a vendor raw", async () => {
+    const v = vendors();
+    const { run } = await runAi(env(), LP_CALL({ inputs: ["Close-out from our call with Quillfeather: Dana Reyes confirmed they are in for 2M at first close, wiring next week."] }), { fetchImpl: v.fetchImpl });
+    expectNoLpIdentity(v.seen);
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(v.seen.bodies.join("\n"), "stand-ins went out in their place").toMatch(/\[Investor [A-Z]+\][\s\S]*\[amount 1\]/);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+  }, 60_000);
+
+  it("an email domain of the LP's people alone makes it LP data, and the domain is masked", async () => {
+    const v = vendors();
+    await runAi(env(), LP_CALL({ inputs: [`A note came in from ops@${LP_DOMAIN} asking for the quarterly letter before Friday.`] }), { fetchImpl: v.fetchImpl });
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expectNoLpIdentity(v.seen);
+  }, 60_000);
+
+  it("a meeting tied to a committed LP: the close-out never reaches a free lane, even when its notes name nobody", async () => {
+    const { runCloseout } = await import("../src/worker/services/meetingDelegation");
+    await t.db.prepare(
+      `INSERT OR IGNORE INTO meeting (id, title, meeting_type, status, privacy_label, firm_scope, created_by, lp_record_id)
+       VALUES ('mtg_quill', 'Check-in', 'LP', 'SCHEDULED', 'INTERNAL', 'west-peek', 'fu_pat_example', 'lp_quill')`,
+    ).run();
+    await t.db.prepare(
+      `INSERT OR IGNORE INTO meeting_note (id, meeting_id, note_type, body, author_type, author_id, firm_scope)
+       VALUES ('mn_quill', 'mtg_quill', 'MANUAL', 'They are in for 2M at first close; wiring next week.', 'HUMAN', 'fu_pat_example', 'west-peek')`,
+    ).run();
+    const v = vendors();
+    vi.stubGlobal("fetch", v.fetchImpl);
+    try {
+      await runCloseout(env(), ACTOR, "mtg_quill");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(v.seen.bodies, "no vendor of any kind was asked: a committed LP's meeting is confidential and never masked").toEqual([]);
+  }, 60_000);
+
+  it("Live Help in a meeting tied to a committed LP never reaches a free lane", async () => {
+    const { askLiveHelp, seatEmployee } = await import("../src/worker/services/liveHelp");
+    const emp = await t.db.prepare("SELECT id FROM ai_employee ORDER BY id LIMIT 1").first<{ id: string }>();
+    await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = ?1").bind(emp!.id).run();
+    await seatEmployee(env(), ACTOR, "mtg_quill", emp!.id).catch(() => undefined);
+    const v = vendors();
+    vi.stubGlobal("fetch", v.fetchImpl);
+    try {
+      await askLiveHelp(env(), ACTOR, "mtg_quill", "Are they still in for 2M?");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+  }, 60_000);
+
+  it("an inbound email from a committed LP's own address goes to the reader as confidential: no free lane sees it", async () => {
+    const { readInbound } = await import("../src/worker/services/inboundRead");
+    const v = vendors();
+    vi.stubGlobal("fetch", v.fetchImpl);
+    try {
+      await readInbound(env(), { context: "", from: `Ops <ops@${LP_DOMAIN}>`, subject: "Quarter", words: "Please send the letter; we stay in for 2M.", firmScope: "west-peek", employeeId: null });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+  }, 60_000);
+});
+
+describe("F1: the partner-mail readers honour a committed-LP declaration", () => {
+  it("the asks-at-done read and the masked Gemini reader send nothing anywhere when the text is declared confidential", async () => {
+    const { confidentialSeatRead, maskedFreeRead } = await import("../src/worker/services/partnerUnderstood");
+    const v = vendors();
+    vi.stubGlobal("fetch", v.fetchImpl);
+    try {
+      const input = { prompt: "Plain words that name nobody: they stay in for 2M.", firmScope: "west-peek", employeeId: null, purpose: "test read", confidential: true };
+      const seat = await confidentialSeatRead(env(), input);
+      const gemini = await maskedFreeRead(env(), input, "google_free");
+      expect(seat.ok).toBe(false);
+      expect(gemini.ok).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+  }, 60_000);
+});
+
+describe("F2: declared-private text is never masked out, and the LP row's masked step masks every figure and company", () => {
+  beforeAll(async () => {
+    await t.db.prepare("INSERT OR IGNORE INTO canonical_company (id, canonical_name, created_by) VALUES ('co_acme', ?1, 'fu_pat_example')").bind(PORTFOLIO).run();
+    await t.db.prepare("INSERT OR IGNORE INTO portfolio_update (id, company_id, received_at, source, created_by) VALUES ('pu_acme', 'co_acme', '2026-11-30', 'EMAIL', 'fu_pat_example')").run();
+  });
+
+  it("the reviewer's repro: a confidential call with no machine id (fund-side services) reaches no vendor", async () => {
+    const v = vendors();
+    const { run } = await runAi(
+      env(),
+      LP_CALL({ budgetContext: { judgement: true, confidential: true }, inputs: ["Fund I quarter: called 4,200,000 of 10,000,000 committed; NAV 4.6M. Acme Robotics revenue 1.2M, up 30%."] }),
+      { fetchImpl: v.fetchImpl },
+    );
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+    expectSkipped(/declared private/);
+    expect(run.status).not.toBe("COMPLETED");
+  }, 60_000);
+
+  it("LP text the fence found: every bare figure, percentage and portfolio company is masked before a free lane", async () => {
+    const v = vendors();
+    const { run } = await runAi(
+      env(),
+      LP_CALL({ inputs: [`${LP_NAME} asked for the quarter: called 4,200,000 of 10,000,000; NAV 4.6M. Acme Robotics revenue 1.2M, up 30%.`] }),
+      { fetchImpl: v.fetchImpl },
+    );
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expectNoLpIdentity(v.seen);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+  }, 60_000);
+
+  it("the masked pass reaches only the plan's free lanes: a paid lane whose terms permit training is never asked", async () => {
+    // A paid OpenRouter lane marked training-permitted, the free lanes stood down, and the lever open to paid lanes.
+    await setLever("MODERATE");
+    await t.db.prepare("UPDATE provider_registry SET training_permitted = 1 WHERE provider_key = 'openrouter'").run();
+    await t.db.prepare("UPDATE provider_registry SET kill_switched = 1 WHERE provider_key IN ('google_free','openrouter_free','workers_ai')").run();
+    const v = vendors();
+    try {
+      const { run } = await runAi(env(), LP_CALL(), { fetchImpl: v.fetchImpl });
+      // Nothing it may use is up: a named stop, never a crash (on 100bfb6 this threw "Reduce of empty array").
+      expect(run.status).not.toBe("COMPLETED");
+    } finally {
+      await t.db.prepare("UPDATE provider_registry SET training_permitted = 0 WHERE provider_key = 'openrouter'").run();
+      await t.db.prepare("UPDATE provider_registry SET kill_switched = 0 WHERE provider_key IN ('google_free','openrouter_free','workers_ai')").run();
+    }
+    const paid = v.seen.bodies.filter((b) => b.startsWith("openrouter.ai") && !/:free"/.test(b));
+    expect(paid, "no paid training-permitting lane received the masked text").toEqual([]);
+  }, 60_000);
+});
+
+describe("the masked pass's lane rule is the plan's free lanes, by name", () => {
+  it("admits gemini_free, workers_ai_main and openrouter_free, and no other provider row, whatever its training terms", async () => {
+    await t.db.prepare("UPDATE provider_registry SET training_permitted = 1 WHERE provider_key = 'openrouter'").run();
+    try {
+      const rows = ((await t.db.prepare("SELECT provider_key, training_permitted FROM provider_registry").all<{ provider_key: string; training_permitted: number }>()).results ?? []);
+      expect(rows.filter((r) => r.training_permitted === 1 && !["google_free", "openrouter_free", "workers_ai"].includes(r.provider_key)).length, "a paid or search lane that permits training exists to be refused").toBeGreaterThan(0);
+      const admitted = rows.filter((r) => maskedPassAdmits(r)).map((r) => r.provider_key).sort();
+      expect(admitted).toEqual(["google_free", "openrouter_free", "workers_ai"]);
+    } finally {
+      await t.db.prepare("UPDATE provider_registry SET training_permitted = 0 WHERE provider_key = 'openrouter'").run();
+    }
+  });
+});
+
+describe("outage: the committed-LP records fail closed at the source", () => {
+  it("a contacts or portfolio read that throws makes the whole list unreadable (every LP-row call then stops)", async () => {
+    const { committedLps } = await vi.importActual<typeof import("../src/worker/ai/committedLps")>("../src/worker/ai/committedLps");
+    for (const broken of ["lp_contact_link", "person", "canonical_company"]) {
+      const real = env();
+      const db = real.WP_OS_DB;
+      const flaky = { ...real, WP_OS_DB: { prepare: (sql: string) => (sql.includes(broken) ? { bind: () => ({ all: async () => { throw new Error("D1 down"); } }) } : db.prepare(sql)) } } as unknown as Env;
+      const list = await committedLps(flaky, "west-peek");
+      expect(list.readable, `${broken} unreadable`).toBe(false);
+    }
+  });
 });

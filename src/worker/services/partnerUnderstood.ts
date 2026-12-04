@@ -45,7 +45,8 @@ export const UNDERSTOOD_PER_TICK = 2;
 const MAX_ASKS = 12;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
-export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput }) => Promise<ReadOut>;
+/** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
+export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean }) => Promise<ReadOut>;
 /**
  * What one reader gave back. `reader` names who answered (CLAUDE, CODEX, WORKERS_AI, GEMINI). `out` says the reader
  * was not there to ask (usage spent, Mac asleep, no binding, the privacy router refused it): not a failed read, so
@@ -67,7 +68,7 @@ export const confidentialSeatRead: SeatRead = async (env, input) => {
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: "INTERNAL" as never,
-      budgetContext: { judgement: true, kind: "READING", neverPaid: true, expectedOutputTokens: 500 },
+      budgetContext: { judgement: true, kind: "READING", neverPaid: true, expectedOutputTokens: 500, ...(input.confidential === true ? { confidential: true } : {}) },
       routing: { category: "OPERATIONS" },
     });
     if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id };
@@ -94,7 +95,7 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: ask.sensitivity as never,
-      budgetContext: { judgement: true, neverPaid: true, expectedOutputTokens: 700, ...ask.budgetContext },
+      budgetContext: { judgement: true, neverPaid: true, expectedOutputTokens: 700, ...ask.budgetContext, ...(input.confidential === true ? { confidential: true } : {}) },
       routing: { category: "OPERATIONS" },
     });
     // The lane that answered, read back from the run row (a chain that moved on rewrote it there).
@@ -132,6 +133,8 @@ export const FIRST_READERS: readonly Reader[] = [
  * The router's own check stays behind it: a marker the mask missed is still refused before any request is formed.
  */
 export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free", use: "mail" | "chief-draft" = "mail"): Promise<ReadOut> {
+  // Text tied to a committed LP was declared private by its caller: no mask can be shown to cover it.
+  if (input.confidential === true) return { ok: false, text: "", detail: "declared confidential (tied to a committed LP): never masked for a free lane", out: true };
   const chiefDraft = use === "chief-draft";
   const workers = providerKey === "workers_ai";
   if (chiefDraft && (workers ? env.WP_OS_CHIEF_WORKERS_AI_FREE_ONLY !== "true" : !credentialConfigured(env, providerKey, { requireOwnCredential: true }))) {

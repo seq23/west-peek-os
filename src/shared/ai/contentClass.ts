@@ -27,22 +27,16 @@ import { MACHINE_REGISTRY } from "../registry/machines";
  * `anthropic/claude-sonnet-5`, the dearest model on the account. The router was not misrouting. It
  * had one legal choice and took it, on a hire search.
  *
- * ── DECLARATION, NOT DETECTION, AND THIS IS A DELIBERATE CHOICE ───────────────────────────────
+ * ── RECORDS AND DECLARATIONS, NOT A GUESS OVER PROSE (model plan draft 3, owner 4 Dec 2026) ──────────
  *
- * The obvious implementation is a regex over the prompt. It was tried in the sister system and it
- * failed exactly as such things fail: a notice containing the word "commitment" tripped a deal-term
- * pattern, every run scanned as LP material, and every free route was refused firmwide. A detector
- * over ordinary English prose is a guess wearing a rule's clothes.
- *
- * So the primary mechanism is an ALLOW-LIST OF MACHINES, named one at a time. A machine's work is
- * training-safe because somebody decided it is and left a diff saying so, which is reviewable, and
- * silent about everything it does not name — an unlisted machine keeps today's behaviour exactly.
- * There is no way for an unforeseen kind of work to become training-safe by accident.
- *
- * The regex exists too, but ONLY in the direction that can do no harm: it can REVOKE the
- * allow-list's verdict when the text contains an unmistakable LP or deal marker, and it can never
- * grant one. A false positive costs a fraction of a cent; a false negative would put a deal term on
- * a training lane. That asymmetry is why the two mechanisms point opposite ways.
+ * Until draft 3, undeclared content was private by default. Draft 3 made real LP data the ONLY content limit, so the
+ * text is now read, but never by a guess over ordinary English: the fence (`lpFence`, lpFence.mjs) matches it against
+ * RECORDS, every way a committed LP is named in them (legal name, short name, the people on its record, their
+ * addresses and email domains; `worker/ai/committedLps.ts`), plus a short list of unmistakable deal-term markers.
+ * What records cannot show is DECLARED by the caller that knows it: a meeting or an email tied to a committed LP, and
+ * the fund-side services, pass `confidential`; a fund-side machine is LP data by its registry domain. A declaration is
+ * never masked for a free lane (only what the fence found in the text can be masked). An unreadable LP list is LP
+ * data. The allow-list below still decides what may be PUBLIC; it can never lift the fence.
  */
 
 /**

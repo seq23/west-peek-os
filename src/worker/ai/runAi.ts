@@ -10,8 +10,8 @@ import { SEAT_WAIT_DEFAULT_MINUTES, freeLaneMeetsFloor, qualityRank, seatWaitSta
 import { createMockLocalAdapter, MOCK_LOCAL_MODEL } from "./providers/mockLocal";
 import type { ProviderAdapter } from "./providers/types";
 import { firmNoticesBlock } from "./firmNotices";
-import { maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
-import { lpFence } from "../../shared/ai/lpFence.mjs";
+import { figureLeftIn, maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
+import { LP_DATA_MARKERS, lpFence } from "../../shared/ai/lpFence.mjs";
 import type { CommittedLpList } from "./committedLps";
 import {
   adapterFor,
@@ -63,6 +63,18 @@ import { SEAT_REGISTRY, allSeatAvailability, isSeat } from "./subscriptionSeats"
 import { orderByVendorFamily } from "../../shared/ai/vendorFamily";
 import { createSubscriptionSeatAdapter } from "./providers/subscriptionSeat";
 import { SHAPE_REJECTED, type StructuredOutput, jsonSchemaOf, readStructuredText, structuredInstruction } from "./structuredOutput";
+
+/**
+ * The fence reasons whose LP data sits IN THE TEXT, so masking can remove it: a committed LP named, or a commitment,
+ * deal-term or fund-figure marker. Not the inline `<!-- confidential -->` mark (a caller's declaration in the text).
+ */
+const MASKABLE_FENCE_REASONS = (revokedBy: string | null | undefined): boolean =>
+  revokedBy === "committed_lp_name" || LP_DATA_MARKERS.some((m: RegExp) => m.source === revokedBy && !/confidential/i.test(m.source));
+
+/** The LP row's masked pass: the plan's free lanes and nothing else; never a paid lane, whatever its training terms. */
+export function maskedPassAdmits(p: { provider_key: string }): boolean {
+  return FREE_WORKER_KEYS.has(p.provider_key);
+}
 
 /** The Worker provider keys of the plan's free lanes (modelOrder.json `free: true`): LP data reaches them only masked. */
 export const FREE_WORKER_KEYS: ReadonlySet<string> = new Set(Object.values(LANES).filter((l) => l.free === true && l.worker).map((l) => l.worker!));
@@ -1269,15 +1281,26 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   if (probe.revokedBy === "fund_side_machine") return skip("fund-side machine work is LP data by declaration and is never masked for a free lane");
   const committed = probe.committed;
   if (!committed || committed.readable !== true) return skip("masking could not run: the committed-LP records are unreadable");
+  /*
+   * ONLY LP DATA THE FENCE FOUND IN THE TEXT IS MASKED. A caller that DECLARED its work private (`confidential`: the
+   * fund-side services, a meeting or an email tied to a committed LP) knows something the fence cannot see, so no mask
+   * can be shown to cover it: it is never masked for a free lane, whether or not it names its machine.
+   */
+  if (runInput.budgetContext?.confidential === true || !MASKABLE_FENCE_REASONS(probe.revokedBy)) {
+    return skip("work its caller declared private is never masked for a free lane: only LP data the fence found in the text (a committed LP's name, a deal-term marker) can be masked");
+  }
   let masked: ReturnType<typeof maskPrivateInputs>;
+  const maskNames = committed.maskNames ?? committed.names;
   try {
-    masked = maskPrivateInputs(runInput.inputs, committed.names);
+    masked = maskPrivateInputs(runInput.inputs, maskNames, false, { companies: committed.companyNames ?? [] });
   } catch {
     return skip("masking could not run");
   }
-  // The masked text must clear THE SAME FENCE on its own before any free lane is asked.
-  const check = lpFence({ inputs: masked.inputs, committedLpNames: committed.names, committedLpListReadable: true });
+  // The masked text must clear THE SAME FENCE on its own before any free lane is asked, with every name masking knew,
+  // and keep no figure outside its stand-ins.
+  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames, ...(committed.companyNames ?? [])], committedLpListReadable: true });
   if (check.lpData) return skip(`masking left LP data (${check.revokedBy})`);
+  if (figureLeftIn(masked.inputs)) return skip("masking left a figure");
   const second = await runAiOnce(
     env,
     {
@@ -1859,7 +1882,10 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     if (workClass === "LP") {
       return { run: await blocked("EGRESS_BLOCKED", `lp_masked_pass_refused:${contentClass.reason}`) };
     }
-    candidates = candidates.filter((p) => Number((p as unknown as { training_permitted?: number }).training_permitted ?? 0) === 1 || FREE_WORKER_KEYS.has(p.provider_key));
+    candidates = candidates.filter(maskedPassAdmits);
+    if (candidates.length === 0) {
+      return { run: await blocked("EGRESS_BLOCKED", "lp_masked_pass_has_no_free_lane:the LP row's masked step runs on the plan's free lanes only, and none is up") };
+    }
   }
   /*
    * 4d. PRIVATE CONTENT GOES ONLY WHERE ITS ROW SAYS (owner, 13 Nov 2026: "all private stuff can go through codex i
@@ -2625,6 +2651,10 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
      * untried lane on its paper price. That reduction is kept for exactly one case: nothing tiered
      * anything, so the head is whatever order the rows arrived in and price must still decide.
      */
+    // Nothing left to rank (every lane filtered out above): a named stop, never a crash in the reduce below.
+    if (rankable.length === 0) {
+      return { run: await blocked("PROVIDER_DISABLED", `no_lane_left_to_rank:every lane was filtered out for this call (privacy, lever, health). Purpose: ${input.purpose}.`) };
+    }
     const tiered = learned.applied || laneRanked.applied;
     const cheapest = tiered ? rankable[0]! : rankable.reduce((a, b) => (a.estimatedCostUsd <= b.estimatedCostUsd ? a : b));
     /*

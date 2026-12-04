@@ -146,7 +146,10 @@ lever's view of the same lanes: what each costs, and which positions admit it.
 - **Free lanes never see real LP data unmasked** (model plan draft 3). Enforced three times: runAi step 4d drops every
   free lane (`FREE_WORKER_KEYS`, Workers AI included) from an LP run; the masked step re-fences its own masked text
   before any lane is asked; and the masked pass refuses to run if that text still reads as LP data
-  (`lp_masked_pass_refused`). A paid no-training lane serves LP data only where the spend lever admits one.
+  (`lp_masked_pass_refused`). Which lanes each LP pass may use, exactly as the code admits them: the FIRST pass
+  (unmasked) uses the LP row's seats and any paid lane whose `training_permitted` is 0, where the spend lever admits
+  one, never a free lane and never a training-permitted lane; the MASKED pass uses the plan's free lanes and nothing
+  else (`maskedPassAdmits`: `google_free`, `workers_ai`, `openrouter_free`), never a paid lane of any terms.
 - **The brief runs on her seats and never on a paid API** (13 Nov 2026). Its call is `BRIEF_ROUTE` in
   `dailyIntelligence.ts` (`important`, `seatFirst`, `neverPaid`): the Claude seat, then Codex, else a named stop, at
   every lever position. `requireModel` + `degradeAllowed` remain router options with no caller.
@@ -179,7 +182,14 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   shared by the Worker (`classifyContent` → runAi) and the Mac (`routeFor`). Doubt counts as LP data. It is LP data when
   the caller marks it (`confidential` / `private_model_only`), the label is anything but PUBLIC or INTERNAL, the
   committed-LP records cannot be read, the text names a COMMITTED LP, or it carries a commitment, deal-term or
-  fund-figure marker (`LP_DATA_MARKERS`, one list for both sides). **Work on a fund-side machine** (every INVESTMENT,
+  fund-figure marker (`LP_DATA_MARKERS`, one list for both sides). "Names a committed LP" reads the records, every way
+  they name one (`committedLps`): the legal name, the name without its entity words ("Quillfeather Harbor"), the short
+  name (the first distinctive word, or an individual's surname), the people on its record (`lp_contact_link`), their
+  addresses and their own email domains (`person.email`, shared webmail domains excluded); if any of those reads fail,
+  the list is unreadable and the text is LP data. A text that names none of these and carries no marker is not LP data,
+  whatever figures it holds. **Callers tied to a committed LP record declare it** (`confidential`): meeting close-out,
+  Live Help, the meeting brief and after-notes (`meetingIsConfidential`), and the read of an email from a committed LP
+  (`inboundRead`). **Work on a fund-side machine** (every INVESTMENT,
   PORTFOLIO, FINANCE, LEGAL, RELATIONSHIP and GOVERNANCE machine, and every FUNDRAISING_LP machine except
   `lp_fundraising`; `FUND_SIDE_MACHINE_KEYS` in `shared/ai/contentClass.ts`) is LP data by declaration: never public,
   never masked for a free lane. Everything else (partner mail about a Room, TLC, Productions, community, hire
@@ -187,11 +197,17 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   takes `LP`, and the fence is asked first.
 
   **The LP row's masked step fails closed** (`runAi` in `src/worker/ai/runAi.ts`). When the seats do not complete LP
-  work, the same work goes to the free lanes with committed LPs' names, deal terms and every amount replaced by
-  stand-ins (`maskPrivateInputs`), and the answer is restored. It does not run, and the run waits for a seat by name,
-  when: the committed-LP list cannot be read; masking throws; the masked text still reads as LP data; the call carries
-  a picture or a document; its label is neither PUBLIC nor INTERNAL; the work sits on a fund-side machine; or it needs a
-  live web search. Each refusal is logged as `model_lane_failed` with its lane, its reason and the next lane, never an
+  work, the same work goes to the free lanes with every name the records give for a committed LP (and each distinctive
+  word of those names), every portfolio company, every deal-term phrase and EVERY figure (bare numbers, "4.6M", "2M",
+  percentages, $-amounts) replaced by stand-ins (`maskPrivateInputs`: text naming a committed LP or carrying a marker has every figure
+  masked, and the step runs on no other text), and the answer is restored. It
+  runs ONLY when the fence found the LP data in the text (a committed LP named, or a marker). It does not run, and the
+  run waits for a seat by name, when: the caller DECLARED the work private (`confidential`, which every fund-side
+  service passes, with or without a machine id); the work sits on a fund-side machine; the committed-LP list cannot be
+  read; masking throws; the masked text still names anything masking knew or still holds a figure; the call carries a
+  picture or a document; its label is neither PUBLIC nor INTERNAL; or it needs a live web search. A name the records do
+  not hold (a nickname nobody entered, a person not linked to the LP) cannot be masked: that is why a caller tied to a
+  committed LP declares it instead. Each refusal is logged as `model_lane_failed` with its lane, its reason and the next lane, never an
   input or a name. Proven in `tests/lpFenceModelPlan.test.ts`.
   - *How the kind is derived (no classifier).* In the Worker, from what the call already says: the fence first
     (`LP`), then the caller's `kind`, then `important` (kind 1), then `seatFirst` (kind 4), else kind 3. On the Mac,

@@ -362,6 +362,27 @@ describe("at FREE_ONLY, protected work that needs a paid model STOPS and says so
     expect(bodiesSeen.length, "a free lane was really called").toBeGreaterThan(0);
     for (const body of bodiesSeen) expect(lpMarkerIn([body]), "no LP marker left the building").toBeNull();
   });
+
+  /*
+   * THE FREE DEFAULT ABOVE IS FOR TEXT WITH NO LP DATA, NOT FOR "TEXT THE FENCE HAPPENED TO MISS" (review of PR #657, F1).
+   * The same INTERNAL call naming a committed LP only the way people say it (its short name, its contact) takes the LP
+   * row: no free lane sees those names raw. Every name here is made up.
+   */
+  it("the same INTERNAL call naming a committed LP by its short name or its contact is LP data: no free lane sees either raw", async () => {
+    await setLever("FREE_ONLY");
+    await t.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lp_bellwick', 'Bellwick Orchard Foundation', 'INSTITUTION', 'COMMITTED', 'fu_pat_example')").run();
+    await t.db.prepare("INSERT OR IGNORE INTO lp_contact_link (id, lp_record_id, contact_label) VALUES ('lcl_bellwick', 'lp_bellwick', 'Morgan Tal')").run();
+    for (const words of ["what should she read first from Bellwick", "what did Morgan Tal ask for"]) {
+      bodiesSeen.length = 0;
+      await runAi(
+        env(),
+        { purpose: "the morning brief", actor: MP_ACTOR, inputs: [words], sensitivity: "INTERNAL", budgetContext: { judgement: true } },
+        { fetchImpl: recordingHost },
+      );
+      const sent = bodiesSeen.join("\n");
+      expect(sent, words).not.toMatch(/Bellwick|Morgan|\bTal\b/);
+    }
+  });
 });
 
 // ── 5. $50 notifies, $75 stops, and the bypass is an event ───────────────────────────────────

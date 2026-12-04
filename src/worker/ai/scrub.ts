@@ -112,7 +112,7 @@ const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A stated sum of money ("$2.5M", "$250,000", "$3 million"): a deal term wherever it appears. */
 const AMOUNT = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kmb]n?|mm|million|billion|thousand))?\b/gi;
 const DEAL_FIGURE = /\b\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent\b|bps\b|basis points?\b|[kmb]n?\b|mm\b|million\b|billion\b|thousand\b|x\b))?/gi;
-const STAND_IN = /\[(?:Investor [A-Z]+|amount \d+|deal term \d+)\]/g;
+const STAND_IN = /\[(?:Investor [A-Z]+|Company [A-Z]+|amount \d+|deal term \d+)\]/g;
 const WITH_STAND_INS = new RegExp(`(${STAND_IN.source})`, "g");
 const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${DEAL_FIGURE.source}`, "gi");
 
@@ -123,13 +123,22 @@ const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${DEAL_FIGURE.source}`, "gi");
  * one way. The caller fails closed: when the committed-LP records cannot be read it never calls this, and it checks
  * the masked text names no committed LP before anything is sent. Pure.
  */
-export function maskPrivateInputs(inputs: string[], committedLpNames: readonly string[], onlyPrivate = false): MaskResult {
+export function maskPrivateInputs(
+  inputs: string[],
+  committedLpNames: readonly string[],
+  onlyPrivate = false,
+  /** The LP row's masked step (runAi): portfolio companies, replaced by "[Company A]". Other callers pass none. */
+  opts: { companies?: readonly string[] } = {},
+): MaskResult {
   const back = new Map<string, string>();
   let count = 0;
   const names = [...new Set(committedLpNames.map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
   const investor = new Map<string, string>();
   let amounts = 0;
   let terms = 0;
+  const companies = [...new Set((opts.companies ?? []).map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
+  const company = new Map<string, string>();
+  // Text naming a committed LP or carrying a deal term has EVERY figure masked (bare numbers, "4.6M", "2M", percentages).
   const deal = committedLpNamedIn(inputs, names) !== null || inputs.some((input) => privateModelOnlyPatterns.some((marker) => marker.test(input)));
   const maskAmount = (said: string) => {
     const tag = `[amount ${++amounts}]`;
@@ -146,6 +155,19 @@ export function maskPrivateInputs(inputs: string[], committedLpNames: readonly s
         if (!tag) {
           tag = `[Investor ${letters(investor.size)}]`;
           investor.set(name.toLowerCase(), tag);
+          back.set(tag, said);
+        }
+        count += 1;
+        return `${lead}${tag}`;
+      });
+    }
+    for (const name of companies) {
+      const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escape(name).replace(/ /g, "\\s+")})(?=$|[^\\p{L}\\p{N}])`, "giu");
+      text = text.replace(re, (_m: string, lead: string, said: string) => {
+        let tag = company.get(name.toLowerCase());
+        if (!tag) {
+          tag = `[Company ${letters(company.size)}]`;
+          company.set(name.toLowerCase(), tag);
           back.set(tag, said);
         }
         count += 1;
@@ -171,6 +193,11 @@ export function maskPrivateInputs(inputs: string[], committedLpNames: readonly s
     return text;
   });
   return { inputs: out, count, restore: (text: string) => text.replace(STAND_IN, (tag) => back.get(tag) ?? tag) };
+}
+
+/** A figure masking left behind, outside its own stand-ins (the LP row's masked step checks this before any free lane). */
+export function figureLeftIn(texts: readonly string[]): boolean {
+  return texts.some((t) => new RegExp(DEAL_AMOUNT.source, "i").test(t.replace(STAND_IN, " ").replace(/\[REDACTED:[^\]]*\]/g, " ")));
 }
 
 /**

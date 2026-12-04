@@ -461,9 +461,22 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(v.models).toEqual([]);
   }, 60_000);
 
-  it("LP work with both seats gone takes the LP row's MASKED free step (draft 3); with the free lanes spent too it WAITS for a seat (a technical wait, never her spend question)", async () => {
+  it("DECLARED private work with both seats gone WAITS for a seat (a technical wait, never her spend question), and calls nothing: a declaration is never masked out (PR #657 review, F2)", async () => {
     const v = vendors();
     const { run } = await runAi(env(), PRIVATE, { fetchImpl: v.fetchImpl });
+    expect(run.status).toBe("PREFLIGHT_BLOCKED");
+    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
+    expect(run.failure_reason ?? "").not.toMatch(/lever|MODERATE/);
+    expect(isSeatWait(run.failure_reason), "the sweep reads it as a wait and retries by itself").toBe(true);
+    expect(v.models, "not a paid model, and not a free one that trains").toEqual([]);
+  }, 60_000);
+
+  it("LP data the fence FOUND (a committed LP named) with both seats gone takes the LP row's MASKED free step (draft 3); with the free lanes spent too it WAITS for a seat", async () => {
+    // A made-up committed LP; the call does not declare anything, the fence reads the name.
+    await t.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lp_larkspur', 'Larkspur Vale Trust', 'FAMILY_OFFICE', 'COMMITTED', 'fu_pat_example')").run();
+    const FOUND = call({ sensitivity: "INTERNAL" as never, inputs: ["Write a careful thank-you to Larkspur Vale Trust."], routing: { category: "OPERATIONS" as const, taskClass: "employee-work" } });
+    const v = vendors();
+    const { run } = await runAi(env(), FOUND, { fetchImpl: v.fetchImpl });
     expect(run.status).toBe("COMPLETED");
     expect(run.output_text).toContain("FREE LANE ANSWER");
     expect(v.models.length).toBeGreaterThan(0);
@@ -471,7 +484,7 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
 
     await t.db.prepare("DELETE FROM provider_lane_health").run();
     const v2 = vendors({ free429: true });
-    const { run: waits } = await runAi(env(), PRIVATE, { fetchImpl: v2.fetchImpl });
+    const { run: waits } = await runAi(env(), FOUND, { fetchImpl: v2.fetchImpl });
     expect(waits.status).toBe("PREFLIGHT_BLOCKED");
     expect(waits.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
     expect(waits.failure_reason ?? "").not.toMatch(/lever|MODERATE/);
