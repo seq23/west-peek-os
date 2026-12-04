@@ -9,6 +9,7 @@ import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { workspaceWriteRequest } from "../src/worker/effects/chiefGoogleWorkspace";
 import { chiefMayChange } from "../src/worker/services/chiefTools";
+import { CORRESPONDENCE_DAILY_LIMIT as CAP } from "../src/worker/services/chiefCorrespondence";
 import { mayChange } from "../src/worker/services/chiefWork";
 import { runJob } from "../src/worker/services/jobs";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
@@ -1030,6 +1031,95 @@ it.each([false, true])("chief correspondence executes once and reports delivery 
     const again = (await tool(run,"correspondence",{op:"send",id})).body;
     expect(again).toMatchObject(simulated ? {ok:false,code:"DELIVERY_UNCONFIRMED"} : {sent:true,already:true});
     expect(delivery).toHaveBeenCalledTimes(1);
+  } finally {
+    delivery.mockRestore();
+  }
+});
+
+it("overlapping prepares of the same message put exactly one review card in front of the partner", async () => {
+  const run = await session("aie_wren", owner.email);
+  const message = { op: "prepare", to: "overlap@example.test", subject: "Fixture overlap", text: "Fixture words for the overlap check." };
+  const results = await Promise.all([1, 2, 3, 4].map(() => tool(run, "correspondence", message)));
+  expect(new Set(results.map(result => result.body.id)).size).toBe(1);
+  const row = await db.db.prepare("SELECT effect_id, approval_id FROM chief_correspondence WHERE id=?1").bind(results[0]!.body.id)
+    .first<{ effect_id: string; approval_id: string }>();
+  expect(row!.approval_id).toMatch(/^apc_/);
+  expect(await db.db.prepare("SELECT COUNT(*) AS n FROM approval_card WHERE object_id=?1").bind(row!.effect_id).first<number>("n")).toBe(1);
+  expect(await db.db.prepare("SELECT COUNT(*) AS n FROM external_effect_request WHERE work_card_id=(SELECT work_card_id FROM chief_correspondence WHERE id=?1)")
+    .bind(results[0]!.body.id).first<number>("n")).toBe(1);
+});
+
+it("the daily cap holds under parallel prepares, and a retry of an existing message is never blocked or counted again", async () => {
+  const used = await db.db.prepare(`SELECT COUNT(*) AS n FROM chief_correspondence WHERE chief_id='aie_wren'
+    AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')`).first<number>("n");
+  const wren = await session("aie_wren", owner.email);
+  const wrenCard = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(wren).first<string>("work_card_id");
+  const first = await tool(wren, "correspondence", { op: "prepare", to: "cap-0@example.test", subject: "Fixture cap", text: "Fixture cap words." });
+  expect(first.body.ok).toBe(true);
+  // Fill the day to one below the cap with rows of the same chief.
+  for (let i = (used ?? 0) + 1; i < CAP - 1; i++) {
+    await db.db.prepare("INSERT INTO chief_correspondence(id,chief_id,work_card_id,recipient,effect_id) VALUES (?1,'aie_wren',?2,?3,?4)")
+      .bind(`ccr_${crypto.randomUUID()}`, wrenCard, `filler-${i}@example.test`, `eer_${crypto.randomUUID()}`).run();
+  }
+  const today = await db.db.prepare(`SELECT COUNT(*) AS n FROM chief_correspondence WHERE chief_id='aie_wren'
+    AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')`).first<number>("n");
+  expect(today).toBe(CAP - 1);
+  const racing = await Promise.all([1, 2, 3].map(i =>
+    tool(wren, "correspondence", { op: "prepare", to: `cap-race-${i}@example.test`, subject: "Fixture cap", text: "Fixture cap words." })));
+  expect(racing.filter(result => result.body.ok === true)).toHaveLength(1);
+  expect(racing.filter(result => result.body.code === "CORRESPONDENCE_DAILY_LIMIT")).toHaveLength(2);
+  const retry = await tool(wren, "correspondence", { op: "prepare", to: "cap-0@example.test", subject: "Fixture cap", text: "Fixture cap words." });
+  expect(retry.body).toMatchObject({ ok: true, id: first.body.id });
+  expect(await db.db.prepare(`SELECT COUNT(*) AS n FROM chief_correspondence WHERE chief_id='aie_wren'
+    AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')`).first<number>("n")).toBe(CAP);
+  // Give the day back so later fixtures can prepare.
+  await db.db.prepare("DELETE FROM chief_correspondence WHERE recipient LIKE 'filler-%' OR recipient LIKE 'cap-%'").run();
+});
+
+it("a send is refused when the approved card does not show the exact recipient and words the effect would deliver", async () => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect");
+  try {
+    const run = await session("aie_wren", owner.email);
+    const prepared = await tool(run, "correspondence", { op: "prepare", to: "exact@example.test", subject: "Fixture exact", text: "The approved words." });
+    const id = prepared.body.id as string;
+    const row = await db.db.prepare("SELECT approval_id,effect_id,work_card_id FROM chief_correspondence WHERE id=?1").bind(id)
+      .first<{ approval_id: string; effect_id: string; work_card_id: string }>();
+    await db.db.prepare("UPDATE approval_card SET state='approved',decided_by=?2 WHERE id=?1").bind(row!.approval_id, owner.firmUserId).run();
+    await db.db.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
+    await db.db.prepare("INSERT INTO outside_email_allow(item_type,item_id,allowed,changed_by) VALUES ('CARD',?1,1,'fixture')").bind(row!.work_card_id).run();
+    // The words that would go out are no longer the words the partner approved.
+    await db.db.prepare("UPDATE external_effect_request SET payload_json=?2 WHERE id=?1")
+      .bind(row!.effect_id, JSON.stringify({ subject: "Fixture exact", text: "Different words." })).run();
+    expect((await tool(run, "correspondence", { op: "send", id })).body.code).toBe("APPROVAL_DOES_NOT_MATCH");
+    await db.db.prepare("UPDATE external_effect_request SET payload_json=?2, destination='other@example.test' WHERE id=?1")
+      .bind(row!.effect_id, JSON.stringify({ subject: "Fixture exact", text: "The approved words." })).run();
+    expect((await tool(run, "correspondence", { op: "send", id })).body.code).toBe("APPROVAL_DOES_NOT_MATCH");
+    expect(delivery).not.toHaveBeenCalled();
+  } finally {
+    delivery.mockRestore();
+  }
+});
+
+it("a refusal before delivery keeps the approved message sendable; a failure that may have delivered is never retried", async () => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect");
+  try {
+    const run = await session("aie_wren", owner.email);
+    const prepared = await tool(run, "correspondence", { op: "prepare", to: "refused@example.test", subject: "Fixture refused", text: "Fixture refused words." });
+    const id = prepared.body.id as string;
+    const row = await db.db.prepare("SELECT approval_id,work_card_id FROM chief_correspondence WHERE id=?1").bind(id)
+      .first<{ approval_id: string; work_card_id: string }>();
+    await db.db.prepare("UPDATE approval_card SET state='approved',decided_by=?2 WHERE id=?1").bind(row!.approval_id, owner.firmUserId).run();
+    await db.db.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
+    await db.db.prepare("INSERT INTO outside_email_allow(item_type,item_id,allowed,changed_by) VALUES ('CARD',?1,1,'fixture')").bind(row!.work_card_id).run();
+    delivery.mockRejectedValueOnce(new executor.EffectError(403, "ai_email_disabled", "permission withdrawn mid-send"));
+    expect((await tool(run, "correspondence", { op: "send", id })).body).toMatchObject({ ok: false, code: "DELIVERY_REFUSED", why: "ai_email_disabled" });
+    expect(await db.db.prepare("SELECT state FROM chief_correspondence WHERE id=?1").bind(id).first<string>("state")).toBe("PREPARED");
+    delivery.mockRejectedValueOnce(new executor.EffectError(500, "effect_failed", "provider timed out"));
+    expect((await tool(run, "correspondence", { op: "send", id })).body).toMatchObject({ ok: false, code: "DELIVERY_UNCONFIRMED" });
+    expect((await tool(run, "correspondence", { op: "send", id })).body).toMatchObject({ ok: false, code: "DELIVERY_UNCONFIRMED" });
+    expect(delivery).toHaveBeenCalledTimes(2);
   } finally {
     delivery.mockRestore();
   }
