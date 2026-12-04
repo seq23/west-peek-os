@@ -35,6 +35,8 @@ const sent: Array<{ to: string; subject: string; text: string }> = [];
 const geminiCalls: string[] = [];
 /** What the stubbed Gemini answers, given the request body it was sent; the default echoes one fixed ask. */
 let geminiAnswer: ((body: string) => string) | null = null;
+/** Free Gemini spent (429) for the cases that need the READING chain to move past it. */
+let geminiDown = false;
 const SCOOTER = "scooter@westpeek.ventures";
 
 const HOLDS = "Preview first, nothing live until I say so. No client names on it without my written OK.";
@@ -117,6 +119,7 @@ beforeAll(async () => {
     }
     if (u.includes("generativelanguage.googleapis.com")) {
       geminiCalls.push(String(init?.body ?? ""));
+      if (geminiDown) return new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 });
       const said = geminiAnswer ? geminiAnswer(String(init?.body ?? "")) : firstRead({ asks: ["Keep this pipeline studio-only."] });
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: said }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }), { status: 200 });
     }
@@ -217,7 +220,9 @@ describe("the reader ladder, through the real router", () => {
 
   const routed = (extra: Partial<Env>): Env => makeTestEnv(t.db, { GEMINI_API_KEY: "g", ...extra } as Partial<Env>);
 
-  it("Workers AI reads it when Claude and Codex are out, and no free lane is asked", async () => {
+  it("partner mail is READING (kind 3, draft 3): free Gemini first; with Gemini spent the same chain hands it to Workers AI, and the seats out of usage are never waited on", async () => {
+    geminiDown = true;
+    await t.db.prepare("DELETE FROM provider_lane_health").run();
     const seen: string[] = [];
     const ai = { run: async (model: string) => { seen.push(model); return { response: firstRead({ asks: ["Hide the venue fields for a livestream."], holds: ["Preview first, nothing live until I say so."], next: "On it." }) }; } };
     const out = await understand(routed({ AI: ai as unknown as Env["AI"] }), { subject: "venue", written: "Hide the venue fields for a livestream. Preview first, nothing live until I say so.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
@@ -225,7 +230,10 @@ describe("the reader ladder, through the real router", () => {
     expect(seen.length).toBe(1);
     expect(out.asks).toEqual(["Hide the venue fields for a livestream."]);
     expect(out.brief.holds).toEqual(["Preview first, nothing live until I say so."]);
-    expect(geminiCalls, "the free lane was never reached").toHaveLength(0);
+    geminiDown = false;
+    expect(geminiCalls.length, "free Gemini, the READING row's first lane, was asked first").toBeGreaterThan(0);
+    const routing = await t.db.prepare("SELECT explanation FROM ai_run_routing WHERE ai_run_id = ?1").bind(out.runIds[0]).first<{ explanation: string }>();
+    expect(routing?.explanation ?? "").toContain("model_plan_kind=READING");
   });
 
   /*
@@ -240,6 +248,8 @@ describe("the reader ladder, through the real router", () => {
    */
   it("a Workers AI model Cloudflare says is deprecated leaves the catalogue, and the next read never asks it", async () => {
     const QWEN = "@cf/qwen/qwen3-30b-a3b-fp8";
+    // Free Gemini leads READING (draft 3); it is spent here so the chain reaches Workers AI's models.
+    geminiDown = true;
     await t.db.prepare("UPDATE provider_model SET status = 'ACTIVE' WHERE model = ?1").bind(QWEN).run();
     await t.db.prepare("DELETE FROM provider_lane_health").run();
     const seen: string[] = [];
@@ -271,6 +281,7 @@ describe("the reader ladder, through the real router", () => {
     await reads();
     expect(seen.length, "Workers AI was still asked on the second read").toBeGreaterThan(0);
     expect(seen).not.toContain(QWEN);
+    geminiDown = false;
   });
 
   it("an email carrying a deal term is read by free Gemini with the terms masked, and the brief has them back", async () => {

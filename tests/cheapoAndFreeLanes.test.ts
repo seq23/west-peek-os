@@ -357,23 +357,22 @@ describe("the hard line: LP names and deal terms never reach a lane that may tra
     expect((await routingFor(run.id)).attempts.find((a) => a.outcome === "COMPLETED")?.provider_key).toBe("google_free");
   });
 
-  it("refuses at the EGRESS GATE too, on the label alone, with no flag involved", async () => {
-    const { fetchImpl } = hostRouter({ "openrouter.ai": () => OK_OPENAI_SHAPE("internal work") });
-    const { run } = await runAi(
-      env(),
-      {
-        purpose: "an internal judgement",
-        actor: MP_ACTOR,
-        inputs: ["something internal"],
-        sensitivity: "INTERNAL",
-        budgetContext: { judgement: true },
-      },
-      { fetchImpl },
-    );
-    expect(run.status).toBe("COMPLETED");
-    // Two independent gates. The free lanes allow PUBLIC and nothing else, so an INTERNAL run never
-    // reaches one even when nobody marks it confidential.
-    expect(run.model).not.toContain(":free");
+  it("refuses at the EGRESS GATE too, on the label alone, with no flag involved: a label beyond INTERNAL never reaches a lane that may train, masked or not", async () => {
+    for (const sensitivity of ["CONFIDENTIAL", "RESTRICTED", "LP_PRIVATE", "MNPI_SENSITIVE", "BANKING_RESTRICTED"] as const) {
+      const { fetchImpl, seen } = hostRouter({ "openrouter.ai": () => OK_OPENAI_SHAPE("labelled work"), "generativelanguage.googleapis.com": () => OK_GEMINI_SHAPE("should not happen") });
+      const { run } = await runAi(env(), { purpose: "a labelled judgement", actor: MP_ACTOR, inputs: ["something with no marker in it"], sensitivity, budgetContext: { judgement: true } }, { fetchImpl });
+      expect(seen, sensitivity).not.toContain("generativelanguage.googleapis.com");
+      expect(run.model ?? "", sensitivity).not.toContain(":free");
+      const row = await t.db.prepare("SELECT attempts_json FROM ai_run_routing WHERE ai_run_id = ?1").bind(run.id).first<{ attempts_json: string }>();
+      for (const a of JSON.parse(row?.attempts_json ?? "[]") as Array<{ provider_key: string }>) expect(["google_free", "openrouter_free", "workers_ai", "free_search"], sensitivity).not.toContain(a.provider_key);
+    }
+  });
+
+  it("an INTERNAL label with no LP data is not private any more (model plan draft 3): partner mail about a Room reaches the free lane first", async () => {
+    const { fetchImpl, seen } = hostRouter({ "generativelanguage.googleapis.com": () => OK_GEMINI_SHAPE("the Room reply, read free") });
+    const { run } = await runAi(env(), { purpose: "partner mail about a Room", actor: MP_ACTOR, inputs: ["Pat wrote: can we move Thursday's Room to 7pm and add two guests?"], sensitivity: "INTERNAL", budgetContext: { judgement: true } }, { fetchImpl });
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+    expect(seen[0]).toBe("generativelanguage.googleapis.com");
   });
 
   it("blocks loudly when a confidential call has no lane that does not train", async () => {
