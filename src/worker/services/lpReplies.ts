@@ -19,7 +19,7 @@ import { getGmailThreadRaw, listGmailIds } from "../effects/googleClient";
 import { serviceAccountToken } from "../effects/googleWorkspaceClient";
 import { mailOf, decodeHeader, type Mail } from "../effects/mail";
 import { maskPrivateInputs } from "../ai/scrub";
-import { committedLps } from "../ai/committedLps";
+import { committedLps, nameInitials } from "../ai/committedLps";
 import { structuredOutput, readStructured } from "../ai/structuredOutput";
 import { inboundLadder } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
@@ -81,7 +81,8 @@ export async function readLpReplyOnLadder(
   const lps = await committedLps(env, input.firmScope);
   // Unreadable LP records: masking cannot know every name, so nothing is read (fail closed; the message waits).
   if (!lps.readable) return null;
-  const names = [...lps.names, ...peopleToMask(input.thread.map((m) => m.from), input.mailbox)];
+  // Every committed-LP mask word the fence knows (names, contacts, distinctive words, surnames), then this thread's people.
+  const names = [...(lps.maskNames ?? lps.names), ...(lps.surnames ?? []), ...peopleToMask(input.thread.map((m) => m.from), input.mailbox, nameInitials)];
   const prompt = lpReplyPrompt(input.targetId, input.thread);
   const masked = maskPrivateInputs([prompt], names);
   const maskedPrompt = masked.inputs[0]!;
