@@ -612,6 +612,15 @@ describe("third review: purpose, titled surnames, fund figures and spoken figure
     expect(sent).not.toMatch(/\b2M\b/);
   }, 60_000);
 
+  it("F2 from the records alone: 'Ms. Reyes' with no figure and no LP word is LP data, and the surname is masked", async () => {
+    const v = vendors();
+    await runAi(env(), LP_CALL({ inputs: ["Call with Ms. Reyes about the quarterly letter."] }), { fetchImpl: v.fetchImpl });
+    const sent = v.seen.bodies.join("\n");
+    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
+    expect(sent).not.toMatch(/Reyes/i);
+    expect(sent, "it went out as LP work, masked").toMatch(/Ms\. \[Investor [A-Z]+\]/);
+  }, 60_000);
+
   it("F3 repro: fund figures with no marker phrase are LP data, and every figure is masked", async () => {
     for (const text of [
       "Fund I quarter: called 4,200,000 of 10,000,000 committed; NAV 4.6M.",
