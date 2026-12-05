@@ -80,14 +80,14 @@ beforeEach(async () => {
 });
 
 describe("a pinned seatFirst call at Moderate", () => {
-  it("is served by an awake seat, with nothing sent to a vendor", async () => {
-    await awake("codex");
-    const c = claimer(["codex"]);
+  it("is served by an awake Claude Code seat (BULK_WRITING's seat in draft 3), with nothing sent to a vendor", async () => {
+    await awake("claude_code");
+    const c = claimer(["claude_code"]);
     const v = vendors();
     const { run } = await runAi(env(), PACKET_CALL(true), { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT ANSWER (codex)");
+    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
     expect(v.models).toEqual([]);
   }, 60_000);
 
@@ -113,13 +113,13 @@ describe("a pinned seatFirst call whose pin is unusable", () => {
   it("is still served by an awake seat when OpenRouter is kill-switched (review of #223)", async () => {
     await t.db.prepare("UPDATE provider_registry SET kill_switched = 1 WHERE provider_key = 'openrouter'").run();
     try {
-      await awake("codex");
-      const c = claimer(["codex"]);
+      await awake("claude_code");
+      const c = claimer(["claude_code"]);
       const v = vendors();
       const { run } = await runAi(env(), PACKET_CALL(true), { fetchImpl: v.fetchImpl });
       await c.stop();
       expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
-      expect(run.output_text).toContain("SEAT ANSWER (codex)");
+      expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
       expect(v.models).toEqual([]);
     } finally {
       await t.db.prepare("UPDATE provider_registry SET kill_switched = 0 WHERE provider_key = 'openrouter'").run();

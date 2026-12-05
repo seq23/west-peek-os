@@ -626,66 +626,58 @@ describe("her route order, as the one table (shared/ai/modelOrder.json through s
     expect(dutyKindOf("Walker: West Peek Productions hire search")).toBe("Walker: West Peek Productions hire search");
   });
 
-  it("routine: free lanes (Gemini, then OpenRouter), Codex, Claude Code; important: Claude Code then Codex, no free lane; private: Claude Code then Codex, hard private: Claude Code only; never a free lane", async () => {
-    const { MODEL_ORDER, orderSeats, orderFreeLanes, ladderFor, workClassOf, workClassFor, jobClassOf, isImportantWork, CLAUDE_ONLY_PRIVATE } = await import("../src/shared/ai/seatOrder");
-    const both = [{ seat: "claude_code", available: true, reason: "claude awake" }, { seat: "codex", available: true, reason: "codex awake" }];
-    expect(orderSeats(both, "IMPORTANT").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
-    expect(orderSeats(both, "NAMED").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
-    // Routine work now uses BOTH seats, Codex ahead of Claude Code (6 Nov 2026): no seat is held back from it.
-    expect(orderSeats(both, "ROUTINE").map((v) => [v.seat, v.available])).toEqual([["codex", true], ["claude_code", true]]);
-    expect(orderSeats(both, "CLEAR_BRIEF").map((v) => [v.seat, v.available])).toEqual([["codex", true], ["claude_code", true]]);
-    // Private work that is not hard: Claude Code, then Codex as its backup (13 Nov 2026).
-    expect(orderSeats(both, "PRIVATE").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
-    // Private HARD work: Claude Code only; Codex takes no part and says why.
-    const priv = orderSeats(both, "PRIVATE_HARD");
-    expect(priv.map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", false]]);
-    expect(priv[1]!.reason).toBe(CLAUDE_ONLY_PRIVATE);
+  it("model plan draft 3: each kind's Worker order, the LP row has no unmasked free lane, and LP data is decided first", async () => {
+    const { MODEL_ORDER, orderSeats, orderFreeLanes, ladderFor, workClassOf, seatLed, workerSkips, kindLanes, SEAT_NOT_IN_KIND } = await import("../src/shared/ai/seatOrder");
+    // The plan's lanes, first → last, as the chain list holds them.
+    expect(kindLanes("HIGH_STAKES").map((l) => l.lane)).toEqual(["claude_seat", "agy_claude", "agy_gemini", "codex_seat", "claude_api"]);
+    expect(kindLanes("HARD_INTERNAL").map((l) => l.lane)).toEqual(["codex_seat", "agy_gemini", "agy_claude", "claude_seat", "claude_api"]);
+    expect(kindLanes("READING").map((l) => l.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
+    expect(kindLanes("BULK_WRITING").map((l) => l.lane)).toEqual(["gemini_free", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
+    expect(kindLanes("LP").map((l) => l.lane)).toEqual(["claude_seat", "codex_seat", "agy_gemini", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
+    // What the Worker can reach of each.
+    expect(MODEL_ORDER.HIGH_STAKES).toEqual({ seats: ["claude_code", "codex"], free: "NEVER", freeLanes: [] });
+    expect(MODEL_ORDER.HARD_INTERNAL).toEqual({ seats: ["codex", "claude_code"], free: "NEVER", freeLanes: [] });
+    expect(MODEL_ORDER.READING).toEqual({ seats: ["claude_code"], free: "FIRST", freeLanes: ["google_free", "workers_ai", "openrouter_free"] });
+    expect(MODEL_ORDER.BULK_WRITING).toEqual({ seats: ["claude_code"], free: "FIRST", freeLanes: ["google_free", "openrouter_free"] });
+    // THE FENCE'S ROW: no unmasked free lane, ever (its free lanes run only in runAi's masked pass).
+    expect(MODEL_ORDER.LP).toEqual({ seats: ["claude_code", "codex"], free: "NEVER", freeLanes: [] });
+    expect([seatLed("HIGH_STAKES"), seatLed("HARD_INTERNAL"), seatLed("LP"), seatLed("READING"), seatLed("BULK_WRITING")]).toEqual([true, true, true, false, false]);
+    // agy lanes are skipped by name on the Worker; the capped API lane is a named hook.
+    expect(workerSkips("HIGH_STAKES").map((x) => x.lane)).toEqual(["agy_claude", "agy_gemini", "claude_api"]);
+    expect(workerSkips("READING").map((x) => x.lane)).toEqual(["workers_ai_cf2", "agy_gemini", "claude_api"]);
 
-    const free = ["openrouter_free", "some_other_free", "google_free"];
-    expect(orderFreeLanes(free, "ROUTINE", (k) => k)).toEqual(["google_free", "openrouter_free", "some_other_free"]);
-    expect(orderFreeLanes(free, "NAMED", (k) => k)).toEqual(["openrouter_free", "google_free", "some_other_free"]);
-    expect(orderFreeLanes(free, "IMPORTANT", (k) => k)).toEqual([]);
-    expect(orderFreeLanes(free, "PRIVATE", (k) => k)).toEqual([]);
-    expect(orderFreeLanes(free, "PRIVATE_HARD", (k) => k)).toEqual([]);
-    expect(orderFreeLanes(free, "CLEAR_BRIEF", (k) => k)).toEqual([]);
+    const both = [{ seat: "claude_code", available: true, reason: "claude awake" }, { seat: "codex", available: true, reason: "codex awake" }];
+    expect(orderSeats(both, "HIGH_STAKES").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
+    expect(orderSeats(both, "HARD_INTERNAL").map((v) => [v.seat, v.available])).toEqual([["codex", true], ["claude_code", true]]);
+    expect(orderSeats(both, "LP").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
+    const reading = orderSeats(both, "READING");
+    expect(reading.map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", false]]);
+    expect(reading[1]!.reason).toBe(SEAT_NOT_IN_KIND);
+
+    const free = ["openrouter_free", "some_other_free", "workers_ai", "google_free"];
+    expect(orderFreeLanes(free, "READING", (k) => k)).toEqual(["google_free", "workers_ai", "openrouter_free", "some_other_free"]);
+    expect(orderFreeLanes(free, "BULK_WRITING", (k) => k)).toEqual(["google_free", "openrouter_free", "some_other_free", "workers_ai"]);
+    for (const k of ["HIGH_STAKES", "HARD_INTERNAL", "LP"] as const) expect(orderFreeLanes(free, k, (x) => x)).toEqual([]);
 
     const lanes = { free: ["gemini", "openrouter"], seats: ["codex", "claude"], behind: ["rest"] };
-    expect(ladderFor("ROUTINE", { ...lanes, behindIsFree: false })).toEqual(["gemini", "openrouter", "codex", "claude", "rest"]);
-    expect(ladderFor("ROUTINE", { ...lanes, behindIsFree: true })).toEqual(["gemini", "openrouter", "rest", "codex", "claude"]);
-    expect(ladderFor("NAMED", { ...lanes, behindIsFree: false })).toEqual(["codex", "claude", "gemini", "openrouter", "rest"]);
-    // A class that may never use a free lane drops one even if a caller hands it in.
-    expect(ladderFor("IMPORTANT", { ...lanes, behindIsFree: false })).toEqual(["codex", "claude", "rest"]);
-    expect(ladderFor("PRIVATE", { ...lanes, behindIsFree: true })).toEqual(["codex", "claude", "rest"]);
-    expect(ladderFor("PRIVATE_HARD", { ...lanes, behindIsFree: true })).toEqual(["codex", "claude", "rest"]);
-    expect(MODEL_ORDER.PRIVATE_HARD).toMatchObject({ seats: ["claude_code"], free: "NEVER" });
-    expect(MODEL_ORDER.PRIVATE).toMatchObject({ seats: ["claude_code", "codex"], free: "NEVER" });
-    // The privacy limit is on every private row, whatever else the table says: no private row has a free lane.
-    for (const [name, row] of Object.entries(MODEL_ORDER)) if (name.startsWith("PRIVATE")) expect(row, name).toMatchObject({ free: "NEVER", freeLanes: [] });
+    expect(ladderFor("READING", { ...lanes, behindIsFree: false })).toEqual(["gemini", "openrouter", "codex", "claude", "rest"]);
+    expect(ladderFor("BULK_WRITING", { ...lanes, behindIsFree: true })).toEqual(["gemini", "openrouter", "rest", "codex", "claude"]);
+    // A seat-led kind drops a free lane even if a caller hands one in.
+    for (const k of ["HIGH_STAKES", "HARD_INTERNAL", "LP"] as const) expect(ladderFor(k, { ...lanes, behindIsFree: true })).toEqual(["codex", "claude", "rest"]);
 
-    // Private is decided first and fails closed: no other marker moves private content to another class.
-    expect(workClassOf({ publicModelApproved: false })).toBe("PRIVATE");
-    expect(workClassOf({ publicModelApproved: true, confidential: true })).toBe("PRIVATE");
-    // Private AND hard (a partner reads it, her named list, or it decides what a partner asked): Claude Code only.
-    expect(workClassOf({ publicModelApproved: false, seatFirst: true, important: false, confidential: false })).toBe("PRIVATE_HARD");
-    expect(workClassOf({ publicModelApproved: false, important: true })).toBe("PRIVATE_HARD");
-    expect(workClassOf({ publicModelApproved: true, confidential: true, interpretation: true })).toBe("PRIVATE_HARD");
-    // No marker can take private content out of a private row.
-    for (const important of [true, false]) for (const seatFirst of [true, false]) for (const interpretation of [true, false]) {
-      expect(workClassOf({ publicModelApproved: false, important, seatFirst, interpretation })).toMatch(/^PRIVATE/);
+    // LP data is decided first and fails closed: no marker and no named kind moves it out of the LP row.
+    expect(workClassOf({ publicModelApproved: false })).toBe("LP");
+    expect(workClassOf({ publicModelApproved: true, confidential: true })).toBe("LP");
+    for (const important of [true, false]) for (const seatFirst of [true, false]) for (const kind of ["READING", "BULK_WRITING", "HARD_INTERNAL", null]) {
+      expect(workClassOf({ publicModelApproved: false, important, seatFirst, kind })).toBe("LP");
     }
-    // Job class, with no classifier: a class nobody named is HARD, and private takes the stricter row of its class.
-    expect(jobClassOf({})).toBe("SHORT");
-    expect(jobClassOf({ important: true })).toBe("HARD");
-    expect([workClassFor("HARD", false), workClassFor("CLEAR_BRIEF", false), workClassFor("SHORT", false)]).toEqual(["IMPORTANT", "CLEAR_BRIEF", "ROUTINE"]);
-    expect([workClassFor("HARD", true), workClassFor("CLEAR_BRIEF", true), workClassFor("SHORT", true)]).toEqual(["PRIVATE_HARD", "PRIVATE", "PRIVATE"]);
-    expect([workClassFor("SOMETHING_NEW", false), workClassFor(undefined, true)]).toEqual(["IMPORTANT", "PRIVATE_HARD"]);
-    expect(workClassOf({ publicModelApproved: true, important: true, seatFirst: true })).toBe("IMPORTANT");
-    expect(workClassOf({ publicModelApproved: true, seatFirst: true })).toBe("NAMED");
-    expect(workClassOf({ publicModelApproved: true })).toBe("ROUTINE");
-    expect(isImportantWork({ publicModelApproved: false })).toBe(true);
-    expect(isImportantWork({ publicModelApproved: true, important: true })).toBe(true);
-    expect(isImportantWork({ publicModelApproved: true, confidential: true })).toBe(true);
-    expect(isImportantWork({ publicModelApproved: true })).toBe(false);
+    // Not LP data: the caller's kind, else important → 1, seatFirst → 4, anything else → 3.
+    expect(workClassOf({ publicModelApproved: true, important: true, seatFirst: true, kind: "BULK_WRITING" })).toBe("BULK_WRITING");
+    expect(workClassOf({ publicModelApproved: true, kind: "LP" })).toBe("READING");
+    expect(workClassOf({ publicModelApproved: true, important: true })).toBe("HIGH_STAKES");
+    expect(workClassOf({ publicModelApproved: true, seatFirst: true })).toBe("BULK_WRITING");
+    expect(workClassOf({ publicModelApproved: true, interpretation: true })).toBe("READING");
+    expect(workClassOf({ publicModelApproved: true })).toBe("READING");
   });
 });
 

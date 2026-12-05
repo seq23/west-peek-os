@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { runAi } from "../ai/runAi";
+import { meetingIsConfidential } from "../ai/committedLps";
 import { authorize, type Actor } from "./authorize";
 import { appendEvent } from "../events";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
@@ -66,6 +67,7 @@ interface MeetingRow {
   status: string;
   privacy_label: string;
   company_id: string | null;
+  lp_record_id: string | null;
   firm_scope: string;
   ai_access_state: string;
   ai_access_changed_by: string | null;
@@ -304,7 +306,8 @@ export async function askLiveHelp(
         // provider policy rather than quietly downgraded to reach a permitted lane.
         sensitivity: meeting.privacy_label as never,
         aiEmployeeId: emp.ai_employee_id,
-        budgetContext: { judgement: true, expectedOutputTokens: 350 },
+        // A meeting tied to a COMMITTED LP is real LP data whatever is said in it: declared, so never masked out.
+        budgetContext: { judgement: true, expectedOutputTokens: 350, ...((await meetingIsConfidential(env, meeting)) ? { confidential: true } : {}) },
         routing: { category: "INTELLIGENCE" },
       });
 

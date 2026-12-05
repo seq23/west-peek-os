@@ -120,15 +120,16 @@ describe("Free only: a seat serves at full quality when the free lanes cannot", 
     expect((await flag(run.id)).quality_degraded, "an unmeasured free lane says so on the deliverable").toBe(1);
   }, 60_000);
 
-  it("with the free lanes spent, the same card is served by the seat, with no warning — and nothing paid is asked", async () => {
+  it("with the free lanes spent, the same card is served by the Claude Code seat (READING's only Worker seat), with no warning — Codex is never handed it, and nothing paid is asked", async () => {
     await awake("codex");
-    const c = claimer(["codex"]);
+    await awake("claude_code");
+    const c = claimer(["codex", "claude_code"]);
     const v = vendors({ free429: true });
     const { run } = await runAi(env(), ROOM_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(c.handled).toEqual(["codex"]);
+    expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
+    expect(c.handled).toEqual(["claude_code"]);
     expect((await flag(run.id)).quality_degraded, "a seat is full quality and is never flagged").toBe(0);
   }, 60_000);
 
@@ -169,7 +170,7 @@ describe("Free only, seats away: a free lane carries the work and the warning sa
     expect((await flag(run.id)).quality_degraded).toBe(0);
   }, 60_000);
 
-  it("free lanes spent and Codex out of usage: Claude Code takes the routine call in the same run", async () => {
+  it("free lanes spent: Claude Code takes the routine call in the same run, and Codex (awake, claiming) is never handed it", async () => {
     await awake("codex");
     await awake("claude_code");
     // Codex is awake but reports a spent plan; Claude Code answers. The free lanes were asked first and had nothing left.
@@ -189,22 +190,22 @@ describe("Free only, seats away: a free lane carries the work and the warning sa
     live = false; await loop;
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(run.output_text).toContain("SEAT ANSWER (claude_code)");
-    expect(handled).toEqual(["codex", "claude_code"]);
+    expect(handled).toEqual(["claude_code"]);
     expect(v.models.length, "the free lanes were asked first").toBeGreaterThan(0);
     expect((await flag(run.id)).quality_degraded).toBe(0);
   }, 60_000);
 });
 
 describe("Free only still stops when NOTHING at $0 can carry the work", () => {
-  it("private content, seats away: free lanes may not see it, so the call WAITS for a seat — never her spend question (26 Oct 2026)", async () => {
-    const v = vendors();
+  it("LP content, seats away, free lanes spent: nothing at $0 may carry it, so the call WAITS for a seat — never her spend question (26 Oct 2026; draft 3 adds only the masked free step before the wait)", async () => {
+    const v = vendors({ free429: true });
     const { run } = await runAi(env(), PRIVATE_CALL(), { fetchImpl: v.fetchImpl });
     expect(run.status).toBe("PREFLIGHT_BLOCKED");
-    // Important work waits for the Claude Code or Codex seat (shared/ai/seatOrder.ts); the sweep reads this code as a wait.
+    // LP work waits for the Claude Code or Codex seat (shared/ai/seatOrder.ts); the sweep reads this code as a wait.
     expect(run.failure_reason).toMatch(/^seat_wait_important_work:/);
-    expect(run.failure_reason).toMatch(/never a free lane/);
+    expect(run.failure_reason).toMatch(/free lanes on masked text only/);
     expect(run.failure_reason).not.toMatch(/lever|MODERATE|free_only_cannot_serve_protected_work/);
-    expect(v.models).toEqual([]);
+    expect(v.models.every((m) => m.endsWith(":free") || m === "" /* Gemini free names its model in the URL */), `only the masked free step, never a paid lane: ${v.models.join(", ")}`).toBe(true);
   }, 60_000);
 });
 

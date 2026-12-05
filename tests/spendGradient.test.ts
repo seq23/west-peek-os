@@ -3,6 +3,9 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import type { Actor } from "../src/worker/services/authorize";
 import { runAi } from "../src/worker/ai/runAi";
+import { lpMarkerIn } from "../src/shared/ai/lpFence.mjs";
+import { FUND_SIDE_MACHINE_KEYS } from "../src/shared/ai/contentClass";
+import { MACHINE_REGISTRY } from "../src/shared/registry/machines";
 import { checkFirmBudgets, currentSpendBehaviour, liveBypass, notifyAtFiftyReason } from "../src/worker/ai/spend";
 import {
   evaluateSpend,
@@ -275,35 +278,47 @@ describe("PROTECTED WORK IS NEVER DOWNGRADED, at any position on the gradient", 
 // ── 4. FREE_ONLY FAILS LOUDLY ────────────────────────────────────────────────────────────────
 
 describe("at FREE_ONLY, protected work that needs a paid model STOPS and says so", () => {
+  /*
+   * PROTECTED WORK IS REAL LP DATA (model plan draft 3, 4 Dec 2026: "private data is not a real constraint only when we
+   * have real LPs and stuff and that is westpeek OS ONLY"). Before draft 3 an INTERNAL label alone was protected; now
+   * INTERNAL text with no LP data is ordinary reading work and may run free (the third case below). The stop is proven
+   * on LP data that is never masked for a free lane: work on a fund-side machine (contentClass.ts FUND_SIDE_MACHINE_KEYS).
+   */
+  const FUND_SIDE = MACHINE_REGISTRY.find((m) => FUND_SIDE_MACHINE_KEYS.has(m.key))!.id;
+  const hostsSeen: string[] = [];
+  const bodiesSeen: string[] = [];
+  const recordingHost = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+    hostsSeen.push(new URL(url).host);
+    bodiesSeen.push(typeof init?.body === "string" ? init.body : "");
+    return OK("answer");
+  }) as unknown as typeof fetch;
+
   it("blocks the run, names the work and names the lever — it never takes a weaker model", async () => {
     await setLever("FREE_ONLY");
-    const e = env();
-
-    /*
-     * An INTERNAL-labelled judgement call. The free lanes carry a PUBLIC-only data policy, so none
-     * of them is reachable for this label — which is exactly the collision the owner decided:
-     * this needs a paid model and the lever says nothing paid.
-     */
+    hostsSeen.length = 0;
     const { run } = await runAi(
-      e,
+      env(),
       {
         purpose: "the morning brief",
         actor: MP_ACTOR,
         inputs: ["what should she read first"],
         sensitivity: "INTERNAL",
         budgetContext: { judgement: true },
+        routing: { machineId: FUND_SIDE },
       },
-      { fetchImpl: anyHost },
+      { fetchImpl: recordingHost },
     );
 
     expect(run.status).toBe("PREFLIGHT_BLOCKED");
-    // Private (INTERNAL) content is important work (owner, 26 Oct 2026; shared/ai/seatOrder.ts): with no seat free it
-    // WAITS for one — a technical wait the sweep retries by itself — rather than ask her to move the lever.
+    // Real LP data leads on the seats (the LP row): with no seat free it WAITS for one — a technical wait the sweep
+    // retries by itself — rather than ask her to move the lever.
     expect(run.failure_reason).toMatch(/^seat_wait_important_work:/);
     // It NAMES THE WORK...
     expect(run.failure_reason).toContain("the morning brief");
-    // ...and says it waits for a seat and never takes a free lane.
-    expect(run.failure_reason).toMatch(/never a free lane/);
+    // ...says the LP row's free lanes are masked-only, and fund-side work is never masked, so NO host was called.
+    expect(run.failure_reason).toMatch(/free lanes on masked text only/);
+    expect(hostsSeen, "no lane of any kind was sent fund-side text at Free only").toEqual([]);
     expect(run.failure_reason).not.toContain("Move the lever");
     // And it did not quietly succeed on something weaker.
     expect(run.model).toBeNull();
@@ -319,11 +334,54 @@ describe("at FREE_ONLY, protected work that needs a paid model STOPS and says so
         inputs: ["what should she read first"],
         sensitivity: "INTERNAL",
         budgetContext: { judgement: true },
+        routing: { machineId: FUND_SIDE },
       },
       { fetchImpl: anyHost },
     );
     expect(run.status).not.toBe("PREFLIGHT_BLOCKED");
     expect(run.model).not.toBeNull();
+  });
+
+  it("INTERNAL text with no LP data is reading work (kind 3) and runs free at FREE_ONLY, carrying no LP marker", async () => {
+    await setLever("FREE_ONLY");
+    hostsSeen.length = 0;
+    bodiesSeen.length = 0;
+    const { run } = await runAi(
+      env(),
+      {
+        purpose: "the morning brief",
+        actor: MP_ACTOR,
+        inputs: ["what should she read first"],
+        sensitivity: "INTERNAL",
+        budgetContext: { judgement: true },
+      },
+      { fetchImpl: recordingHost },
+    );
+    expect(run.status).toBe("COMPLETED");
+    expect(run.model ?? "", "a free model, at Free only").toMatch(/:free$|@cf\/|gemini/);
+    expect(bodiesSeen.length, "a free lane was really called").toBeGreaterThan(0);
+    for (const body of bodiesSeen) expect(lpMarkerIn([body]), "no LP marker left the building").toBeNull();
+  });
+
+  /*
+   * THE FREE DEFAULT ABOVE IS FOR TEXT WITH NO LP DATA, NOT FOR "TEXT THE FENCE HAPPENED TO MISS" (review of PR #657, F1).
+   * The same INTERNAL call naming a committed LP only the way people say it (its short name, its contact) takes the LP
+   * row: no free lane sees those names raw. Every name here is made up.
+   */
+  it("the same INTERNAL call naming a committed LP by its short name or its contact is LP data: no free lane sees either raw", async () => {
+    await setLever("FREE_ONLY");
+    await t.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lp_bellwick', 'Bellwick Orchard Foundation', 'INSTITUTION', 'COMMITTED', 'fu_pat_example')").run();
+    await t.db.prepare("INSERT OR IGNORE INTO lp_contact_link (id, lp_record_id, contact_label) VALUES ('lcl_bellwick', 'lp_bellwick', 'Morgan Tal')").run();
+    for (const words of ["what should she read first from Bellwick", "what did Morgan Tal ask for"]) {
+      bodiesSeen.length = 0;
+      await runAi(
+        env(),
+        { purpose: "the morning brief", actor: MP_ACTOR, inputs: [words], sensitivity: "INTERNAL", budgetContext: { judgement: true } },
+        { fetchImpl: recordingHost },
+      );
+      const sent = bodiesSeen.join("\n");
+      expect(sent, words).not.toMatch(/Bellwick|Morgan|\bTal\b/);
+    }
   });
 });
 

@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
-import { loadRoles } from "../lib/model-roles.mjs";
+import { loadRoles, spawnAgy } from "../lib/model-roles.mjs";
 import { claudeChildEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
@@ -232,6 +232,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
   let worker = null;
   // Heavy work goes to a Codex or Claude seat started with no tool socket (scripts/chiefs/worker.mjs).
   const work = () => worker ??= createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
+    // agy (her Google AI Pro plan) only when the real CLIs run: injected fakes never start the real agy.
+    runAgy: workerDeps.runClaude || workerDeps.runCodex ? undefined : spawnAgy,
     brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, workspace: (tool, args) => workspace(tool, args, signal) });
   const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
     worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },

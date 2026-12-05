@@ -291,6 +291,9 @@ describe("what must NOT fail over", () => {
 
 describe("a fallback may never be a quality downgrade", () => {
   it("lands an instruction on a reasoning model even when the primary is down", async () => {
+    // A first read is READING (kind 3) since draft 3: it starts on the free lanes, so lane rests left by the cases
+    // above must not decide this one. Every free lane and the paid primary fail here; a reasoning model catches it.
+    await t.db.prepare("DELETE FROM provider_lane_health").run();
     const { fetchImpl } = hostRouter({
       "openrouter.ai": openRouterDown(429),
       "api.anthropic.com": anthropicAnswers("read the instruction"),
