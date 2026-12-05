@@ -145,7 +145,7 @@ async function scootersYes(env: Env, input: Lease): Promise<string | null> {
   return row.source === "PAGE" ? `page:${row.card}` : null;
 }
 
-async function bindYes(env: Env, chief: string, input: Lease, action: unknown): Promise<{ messageId: string | null; refusal: string | null }> {
+async function bindYes(env: Env, chief: string, input: Lease, action: unknown): Promise<{ messageId: string | null; refusal: string | null; hash?: string }> {
   if (chief !== "aie_walker") return { messageId: null, refusal: null };
   const messageId = await scootersYes(env, input);
   if (!messageId) return { messageId: null, refusal: "NO_SCOOTER_YES" };
@@ -153,7 +153,14 @@ async function bindYes(env: Env, chief: string, input: Lease, action: unknown): 
   await env.WP_OS_DB.prepare("INSERT INTO chief_yes_use (message_id, action_hash, chief_id, run_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING")
     .bind(messageId, hash, chief, input.run_id).run();
   const first = await env.WP_OS_DB.prepare("SELECT run_id FROM chief_yes_use WHERE message_id = ?1 AND action_hash = ?2").bind(messageId, hash).first<string>("run_id");
-  return { messageId, refusal: first === input.run_id ? null : "ALREADY_DONE_UNDER_THIS_YES" };
+  return { messageId, hash, refusal: first === input.run_id ? null : "ALREADY_DONE_UNDER_THIS_YES" };
+}
+
+/** An action that did not happen gives Scooter's yes back: only this run's own binding is released. */
+async function releaseYes(env: Env, input: Lease, bound: { messageId: string | null; hash?: string }) {
+  if (!bound.messageId || !bound.hash) return;
+  await env.WP_OS_DB.prepare("DELETE FROM chief_yes_use WHERE message_id = ?1 AND action_hash = ?2 AND run_id = ?3")
+    .bind(bound.messageId, bound.hash, input.run_id).run();
 }
 
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
@@ -356,8 +363,10 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const bound = await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
       if (bound.refusal) return refused(bound.refusal, 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(input.run_id).first<string>("work_card_id");
-      if (!card) return refused("PARTNER_TASK_REQUIRED", 403);
+      if (!card) { await releaseYes(ctx.env, input, bound); return refused("PARTNER_TASK_REQUIRED", 403); }
       const result = await chiefCorrespondence(ctx.env, chief, card, input.args);
+      // Only a message that actually went out uses up his yes; a prepare, a refusal or an unconfirmed send leaves it.
+      if ((result as { sent?: boolean }).sent !== true) await releaseYes(ctx.env, input, bound);
       return reply(result, result.ok ? 200 : 409);
     }
     if (input.tool === "tell_partner") {

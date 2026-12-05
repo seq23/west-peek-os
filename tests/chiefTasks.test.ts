@@ -993,14 +993,13 @@ it("live asks: ask 1 sent on her page grades PASS only when its changes went thr
   expect(await grade()).toMatchObject({ verdict: "FAIL", why: "an empty answer" });
 });
 
-it("chief correspondence prepares one immutable message per task and keeps delivery behind approval", async () => {
+it("chief correspondence prepares one message per task and recipient and keeps delivery behind approval", async () => {
   const run = await session("aie_wren", owner.email);
   const message = { op: "prepare", to: "recipient@example.test", subject: "Fixture meeting", text: "Please confirm the fixture meeting time." };
   const prepared = await tool(run, "correspondence", message);
   expect(prepared.body).toMatchObject({ ok: true, sent: false, approval_required: true });
   const id = prepared.body.id;
   expect((await tool(run, "correspondence", message)).body.id).toBe(id);
-  expect((await tool(run, "correspondence", { ...message, text: "Changed words" })).body.code).toBe("RECIPIENT_ALREADY_HAS_MESSAGE");
   expect((await tool(run, "correspondence", { op: "send", id })).body.code).toBe("APPROVAL_REQUIRED");
   const other = await session("aie_wren", owner.email);
   expect((await tool(other, "correspondence", { op: "send", id })).body.code).toBe("CORRESPONDENCE_NOT_YOURS");
@@ -1123,6 +1122,151 @@ it("a refusal before delivery keeps the approved message sendable; a failure tha
   } finally {
     delivery.mockRestore();
   }
+});
+
+/** A prepared message, its row, and the outside-email permission for its task (the TEST recipient is a fixture domain). */
+async function preparedMessage(run: string, to: string, allowOutside = true) {
+  const prepared = await tool(run, "correspondence", { op: "prepare", to, subject: "TEST fixture", text: "TEST fixture words." });
+  expect(prepared.body).toMatchObject({ ok: true, approval_required: true });
+  const id = prepared.body.id as string;
+  const row = (await db.db.prepare("SELECT approval_id,effect_id,work_card_id FROM chief_correspondence WHERE id=?1").bind(id)
+    .first<{ approval_id: string; effect_id: string; work_card_id: string }>())!;
+  await db.db.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
+  if (allowOutside) await db.db.prepare("INSERT INTO outside_email_allow(item_type,item_id,allowed,changed_by) VALUES ('CARD',?1,1,'fixture')").bind(row.work_card_id).run();
+  return { id, ...row };
+}
+const delivered = (simulated = false) => ({
+  request: null!, receipt_id: "fixture-receipt",
+  delivery: { simulated, channel: "email" as const, destination: "fixture@example.test", summary: "Fixture delivery",
+    delivered_at: new Date().toISOString(), provider_message_id: "fixture-provider-id" },
+});
+const decide = async (approvalId: string, decision = "approved") => {
+  const response = await request(`/api/approvals/${approvalId}/decide`, owner.email, { decision });
+  return { status: response.status, body: await response.json() as Record<string, unknown> & { correspondence?: Record<string, unknown> } };
+};
+
+it("the partner approving the card through the real decide route sends the message once, with no chief run", async () => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect").mockImplementation(async () => delivered() as never);
+  try {
+    const run = await session("aie_wren", owner.email);
+    const message = await preparedMessage(run, "decide-sends@example.test");
+    const decided = await decide(message.approval_id);
+    expect(decided.status).toBe(200);
+    expect(decided.body.correspondence).toMatchObject({ ok: true, sent: true, id: message.id });
+    expect(await db.db.prepare("SELECT state FROM chief_correspondence WHERE id=?1").bind(message.id).first<string>("state")).toBe("SENT");
+    expect(delivery).toHaveBeenCalledTimes(1);
+    // The chief's own later send sees the receipt and never sends twice.
+    expect((await tool(run, "correspondence", { op: "send", id: message.id })).body).toMatchObject({ sent: true, already: true });
+    expect(delivery).toHaveBeenCalledTimes(1);
+  } finally {
+    delivery.mockRestore();
+  }
+});
+
+it.each([
+  ["outside email not allowed", false, null, "OUTSIDE_EMAIL_NOT_ALLOWED"],
+  ["refused before delivery", true, "ai_email_disabled", "DELIVERY_REFUSED: ai_email_disabled"],
+] as const)("an approved message that does not go (%s) is recorded by name and the owner is told", async (_label, allow, refusal, failure) => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect");
+  try {
+    if (refusal) delivery.mockRejectedValueOnce(new executor.EffectError(403, refusal, "fixture refusal"));
+    const run = await session("aie_wren", owner.email);
+    const message = await preparedMessage(run, `decide-fails-${allow}@example.test`, allow);
+    const decided = await decide(message.approval_id);
+    expect(decided.status).toBe(200);
+    expect(decided.body.state).toBe("approved");
+    expect(decided.body.correspondence).toMatchObject({ ok: false, code: failure.split(":")[0] });
+    const row = await db.db.prepare("SELECT state, failure FROM chief_correspondence WHERE id=?1").bind(message.id).first<{ state: string; failure: string }>();
+    expect(row).toEqual({ state: "PREPARED", failure });
+    const told = await db.db.prepare(`SELECT title FROM notification WHERE object_type='chief_correspondence' AND object_id=?1
+      AND firm_user_id=?2 AND kind='EMPLOYEE_EXCEPTION'`).bind(message.id, owner.firmUserId).first<string>("title");
+    expect(told).toContain(failure.split(":")[0]);
+  } finally {
+    delivery.mockRestore();
+  }
+});
+
+it("a refused Walker send gives Scooter's yes back; only a message that went out uses it up", async () => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect").mockImplementation(async () => delivered() as never);
+  try {
+    const first = await session("aie_walker", scooter.email);
+    const card = (await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(first).first<string>("work_card_id"))!;
+    await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+    await db.db.prepare(`INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at, work_card_id)
+      VALUES ('im_ccr_yes', '<ccr-yes@fixture.mail>', 'fixture/ccr-yes.eml', ?1, '2000-01-01T00:00:00.000Z', ?2)`).bind(scooter.email, card).run();
+    const message = await preparedMessage(first, "walker-yes@example.test");
+    expect((await tool(first, "correspondence", { op: "send", id: message.id })).body.code).toBe("APPROVAL_REQUIRED");
+    const rerun = async () => {
+      await db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE work_card_id = ?1 AND status = 'CLAIMED'").bind(card).run();
+      const next = await claim("aie_walker", card);
+      await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+      return next;
+    };
+    // The refusal used nothing: the next run under the same email may still send once the card is approved.
+    const second = await rerun();
+    expect((await tool(second, "correspondence", { op: "send", id: message.id })).body.code).toBe("APPROVAL_REQUIRED");
+    await db.db.prepare("UPDATE approval_card SET state='approved',decided_by=?2 WHERE id=?1").bind(message.approval_id, scooter.firmUserId).run();
+    const third = await rerun();
+    expect((await tool(third, "correspondence", { op: "send", id: message.id })).body).toMatchObject({ ok: true, sent: true });
+    // A message that went out did use the yes.
+    const fourth = await rerun();
+    expect((await tool(fourth, "correspondence", { op: "send", id: message.id })).body.code).toBe("ALREADY_DONE_UNDER_THIS_YES");
+    expect(delivery).toHaveBeenCalledTimes(1);
+  } finally {
+    delivery.mockRestore();
+  }
+});
+
+it("new words for the same recipient replace the unsent draft: old card withdrawn, old effect denied; a sent message is never replaced", async () => {
+  const executor = await import("../src/worker/effects/executor");
+  const delivery = vi.spyOn(executor, "executeExternalEffect").mockImplementation(async () => delivered() as never);
+  try {
+    const run = await session("aie_wren", owner.email);
+    const message = await preparedMessage(run, "redraft@example.test");
+    const second = await tool(run, "correspondence", { op: "prepare", to: "redraft@example.test", subject: "TEST fixture", text: "TEST fixture, second words." });
+    expect(second.body).toMatchObject({ ok: true, id: message.id, approval_required: true });
+    const row = (await db.db.prepare("SELECT approval_id, effect_id FROM chief_correspondence WHERE id=?1").bind(message.id)
+      .first<{ approval_id: string; effect_id: string }>())!;
+    expect(row.effect_id).not.toBe(message.effect_id);
+    expect(row.approval_id).toMatch(/^apc_/);
+    expect(row.approval_id).not.toBe(message.approval_id);
+    expect(await db.db.prepare("SELECT state FROM external_effect_request WHERE id=?1").bind(message.effect_id).first<string>("state")).toBe("DENIED");
+    expect(await db.db.prepare("SELECT state FROM approval_card WHERE id=?1").bind(message.approval_id).first<string>("state")).toBe("rejected");
+    expect(JSON.parse((await db.db.prepare("SELECT payload_json FROM approval_card WHERE id=?1").bind(row.approval_id).first<string>("payload_json"))!).text)
+      .toBe("TEST fixture, second words.");
+    // The withdrawn card can no longer be approved; the new one sends the new words once.
+    expect((await decide(message.approval_id)).status).toBe(409);
+    expect(delivery).not.toHaveBeenCalled();
+    expect((await decide(row.approval_id)).body.correspondence).toMatchObject({ ok: true, sent: true });
+    expect(delivery).toHaveBeenCalledTimes(1);
+    expect(delivery.mock.calls[0]![2]).toBe(row.effect_id);
+    const third = await tool(run, "correspondence", { op: "prepare", to: "redraft@example.test", subject: "TEST fixture", text: "TEST fixture, third words." });
+    expect(third.body).toMatchObject({ ok: false, code: "RECIPIENT_ALREADY_HAS_MESSAGE", state: "SENT" });
+    expect(delivery).toHaveBeenCalledTimes(1);
+  } finally {
+    delivery.mockRestore();
+  }
+});
+
+it("a review-card reservation older than 10 minutes is taken over; a fresh one is never doubled", async () => {
+  const run = await session("aie_wren", owner.email);
+  const message = { op: "prepare", to: "takeover@example.test", subject: "TEST fixture", text: "TEST fixture takeover words." };
+  const id = (await tool(run, "correspondence", message)).body.id as string;
+  const effect = (await db.db.prepare("SELECT effect_id FROM chief_correspondence WHERE id=?1").bind(id).first<string>("effect_id"))!;
+  const cards = () => db.db.prepare("SELECT COUNT(*) AS n FROM approval_card WHERE object_id=?1").bind(effect).first<number>("n");
+  // A run that died after reserving, before its card was written.
+  await db.db.prepare("DELETE FROM approval_card WHERE object_id=?1").bind(effect).run();
+  const at = (minutes: number) => `reserving:${new Date(Date.now() - minutes * 60_000).toISOString()}`;
+  await db.db.prepare("UPDATE chief_correspondence SET approval_id=?2 WHERE id=?1").bind(id, at(9)).run();
+  expect((await tool(run, "correspondence", message)).body.ok).toBe(true);
+  expect(await cards()).toBe(0);
+  await db.db.prepare("UPDATE chief_correspondence SET approval_id=?2 WHERE id=?1").bind(id, at(11)).run();
+  expect((await tool(run, "correspondence", message)).body.ok).toBe(true);
+  expect(await cards()).toBe(1);
+  expect(await db.db.prepare("SELECT approval_id FROM chief_correspondence WHERE id=?1").bind(id).first<string>("approval_id")).toMatch(/^apc_/);
 });
 
 it.each(["Sequoia", "Scooter"])("%s's chief preserves exact draft words and cannot send through Workspace", async (name) => {

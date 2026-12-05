@@ -6,6 +6,9 @@ import { EffectError, executeExternalEffect } from "../effects/executor";
 import { requestApproval } from "./approvals";
 import { HOME_FIRM_SCOPE, verifyAuthorizationReceipt, type Actor } from "./authorize";
 import { outsideEmailAllowed } from "./outsideEmail";
+import { notifyQuietly } from "./notifications";
+import { PARTNERS } from "../../shared/registry/partners";
+import { appendEvent } from "../events";
 
 export const correspondenceArgs = z.discriminatedUnion("op", [
   z.object({ op: z.literal("prepare"), to: z.string().trim().email().max(254).transform(s => s.toLowerCase()),
@@ -18,7 +21,11 @@ export const CORRESPONDENCE_DAILY_LIMIT = 20;
 const RESERVATION_STALE_MS = 10 * 60_000;
 /** Refusals the executor raises before any delivery attempt: the message was certainly not sent. */
 const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required"]);
-type Row = { id: string; effect_id: string; approval_id: string | null; state: string; recipient: string };
+type Row = { id: string; chief_id: string; work_card_id: string; effect_id: string; approval_id: string | null; state: string; recipient: string };
+/** Codes that mean an approved message did not go: each is recorded on the row and told to the owner. */
+const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH"]);
+const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
+const aiActor = (chief: string): Actor => ({ type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] });
 
 /** The existing executor owns sender resolution, outside-email policy, approval and delivery. */
 export async function chiefCorrespondence(env: Env, chief: string, card: string, raw: unknown) {
@@ -29,7 +36,7 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     WHERE c.id=?1 AND c.owner_id=?2 AND c.firm_scope=?3 AND s.requested_by=?4 AND s.source IN ('EMAIL','PAGE')`)
     .bind(card, chief, HOME_FIRM_SCOPE, seat.principal.email).first();
   if (!owned) return { ok: false, code: "PARTNER_TASK_REQUIRED" };
-  const actor: Actor = { type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] };
+  const actor = aiActor(chief);
   const args = parsed.data;
   if (args.op === "prepare") {
     const id = `ccr_${crypto.randomUUID()}`;
@@ -45,11 +52,16 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
         SELECT ?1,'email.send',?2,?3,'AI',?4,?5 WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?6)`)
         .bind(effect, args.to, payload, chief, card, id),
     ]);
-    const row = await env.WP_OS_DB.prepare(`SELECT c.*, e.payload_json FROM chief_correspondence c
+    const find = () => env.WP_OS_DB.prepare(`SELECT c.*, e.payload_json FROM chief_correspondence c
       JOIN external_effect_request e ON e.id=c.effect_id WHERE c.chief_id=?1 AND c.work_card_id=?2 AND c.recipient=?3`)
       .bind(chief, card, args.to).first<Row & { payload_json: string }>();
+    let row = await find();
     if (!row) return { ok: false, code: "CORRESPONDENCE_DAILY_LIMIT" };
-    if (row.payload_json !== payload) return { ok: false, code: "RECIPIENT_ALREADY_HAS_MESSAGE", id: row.id };
+    if (row.payload_json !== payload) {
+      // New words for the same recipient replace a draft that has not gone out; anything sending or sent stays as it is.
+      if (!(await replaceDraft(env, row, chief, card, payload))) return { ok: false, code: "RECIPIENT_ALREADY_HAS_MESSAGE", id: row.id, state: row.state };
+      row = (await find())!;
+    }
     if (!row.approval_id || staleReservation(row.approval_id)) {
       // Reserve the one review card first, so overlapping prepares never put two cards in front of the partner.
       const mark = `reserving:${new Date().toISOString()}`;
@@ -75,14 +87,46 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
   const row = await env.WP_OS_DB.prepare("SELECT * FROM chief_correspondence WHERE id=?1 AND chief_id=?2 AND work_card_id=?3")
     .bind(args.id, chief, card).first<Row>();
   if (!row) return { ok: false, code: "CORRESPONDENCE_NOT_YOURS" };
+  return deliver(env, actor, row);
+}
+
+/**
+ * THE PARTNER APPROVED THE CARD: the message goes now (decideApproval calls this). A message that does not go is
+ * recorded on its row by name and the owner is told; the chief's own send stays possible once the cause is fixed.
+ */
+export async function sendOnApproval(env: Env, approvalId: string, effectId: string) {
+  const row = await env.WP_OS_DB.prepare("SELECT * FROM chief_correspondence WHERE effect_id=?1 AND approval_id=?2")
+    .bind(effectId, approvalId).first<Row>();
+  if (!row) return null;
+  try {
+    return await deliver(env, aiActor(row.chief_id), row);
+  } catch (err) {
+    // A store failure before the claim: nothing went, and the owner hears it rather than a silent approval.
+    const why = err instanceof Error ? err.message : String(err);
+    await reportFailure(env, row, "SEND_NOT_STARTED", why).catch(() => null);
+    return { ok: false, id: row.id, code: "SEND_NOT_STARTED", why };
+  }
+}
+
+type Delivery = { ok: boolean; id: string; sent?: boolean; already?: boolean; code?: string; why?: string };
+
+async function deliver(env: Env, actor: Actor, row: Row): Promise<Delivery> {
+  const result = await attempt(env, actor, row);
+  if (result.code && FAILED.has(result.code)) await reportFailure(env, row, result.code, result.why);
+  return result;
+}
+
+async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
+  const card = row.work_card_id;
   if (row.state === "SENT") return { ok: true, id: row.id, sent: true, already: true };
   if (row.state !== "PREPARED") return { ok: false, code: "DELIVERY_UNCONFIRMED", id: row.id };
   if (!row.approval_id || !(await verifyAuthorizationReceipt(env,row.approval_id,"effect.email.send",
     { objectType: "external_effect_request", objectId: row.effect_id })).ok) return { ok: false, code: "APPROVAL_REQUIRED", id: row.id };
   if (!(await approvedExactly(env, row))) return { ok: false, code: "APPROVAL_DOES_NOT_MATCH", id: row.id };
   if (!(await outsideEmailAllowed(env,{cardId:card})).allowed) return { ok:false, code:"OUTSIDE_EMAIL_NOT_ALLOWED", id:row.id };
-  const claimed = await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='SENDING' WHERE id=?1 AND state='PREPARED'")
-    .bind(row.id).run();
+  // The claim names the exact effect and card checked above, so a replacement draft can never be sent under the old yes.
+  const claimed = await env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET state='SENDING', failure=NULL
+    WHERE id=?1 AND state='PREPARED' AND effect_id=?2 AND approval_id=?3`).bind(row.id, row.effect_id, row.approval_id).run();
   if (!claimed.meta.changes) return { ok: false, code: "DELIVERY_UNCONFIRMED", id: row.id };
   try {
     const result = await executeExternalEffect(env,actor,row.effect_id,row.approval_id);
@@ -106,6 +150,58 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='UNCONFIRMED' WHERE id=?1").bind(row.id).run();
     return { ok:false, id:row.id, code:"DELIVERY_UNCONFIRMED" };
   }
+}
+
+async function reportFailure(env: Env, row: Row, code: string, why?: string) {
+  const failure = why ? `${code}: ${why}` : code;
+  await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET failure=?2 WHERE id=?1").bind(row.id, failure).run();
+  await appendEvent(env, { eventType: "chief.correspondence_failed", actorType: "ai_employee", actorId: row.chief_id,
+    objectType: "chief_correspondence", objectId: row.id, firmScope: HOME_FIRM_SCOPE, payload: { code, why: why ?? null } });
+  const seat = chiefSessionFor(row.chief_id);
+  const told = new Set([OWNER.firmUserId, seat?.principal.firmUserId ?? OWNER.firmUserId]);
+  for (const firmUserId of told) {
+    await notifyQuietly(env, { firmUserId, kind: "EMPLOYEE_EXCEPTION", severity: "WARNING",
+      title: `${seat?.employee.name ?? "A chief"}'s approved email did not go: ${code}`,
+      body: `${WHY[code] ?? code}${why ? ` (${why})` : ""}. Nothing was sent twice; the message stays on its task.`,
+      objectType: "chief_correspondence", objectId: row.id, dedupeKey: `chief_correspondence:${row.id}:${code}:${firmUserId}`, firmScope: HOME_FIRM_SCOPE });
+  }
+}
+
+const WHY: Record<string, string> = {
+  DELIVERY_REFUSED: "The send was refused before anything left; it can go once the cause is cleared",
+  DELIVERY_UNCONFIRMED: "Delivery could not be confirmed; check the receipt before anything is sent again",
+  OUTSIDE_EMAIL_NOT_ALLOWED: "This task is not allowed to email outside the firm",
+  APPROVAL_DOES_NOT_MATCH: "The approved card does not match the message that would go out",
+  SEND_NOT_STARTED: "The send could not start; nothing went out",
+};
+
+/** Swap a not-yet-sent draft for new words: a new effect row, the old one denied and its undecided card withdrawn. */
+async function replaceDraft(env: Env, row: Row, chief: string, card: string, payload: string): Promise<boolean> {
+  if (row.state !== "PREPARED") return false;
+  const effect = `eer_${crypto.randomUUID()}`;
+  const stale = `reserving:${new Date(Date.now() - RESERVATION_STALE_MS).toISOString()}`;
+  const free = "state='PREPARED' AND effect_id=?2 AND (approval_id IS NULL OR approval_id NOT LIKE 'reserving:%' OR approval_id < ?3)";
+  const [, swapped] = await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id)
+      SELECT ?4,'email.send',?5,?6,'AI',?7,?8 WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?1 AND ${free})`)
+      .bind(row.id, row.effect_id, stale, effect, row.recipient, payload, chief, card),
+    env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET effect_id=?4, approval_id=NULL, failure=NULL WHERE id=?1 AND ${free}`)
+      .bind(row.id, row.effect_id, stale, effect),
+  ]);
+  if (!swapped?.meta.changes) return false;
+  await env.WP_OS_DB.prepare("UPDATE external_effect_request SET state='DENIED' WHERE id=?1 AND executed_at IS NULL AND state IN ('REQUESTED','APPROVED')")
+    .bind(row.effect_id).run();
+  if (row.approval_id?.startsWith("apc_")) {
+    const now = new Date().toISOString();
+    await env.WP_OS_DB.batch([
+      env.WP_OS_DB.prepare(`UPDATE approval_card SET state='rejected', decided_at=?2, decision_note='Withdrawn: replaced by a newer draft.'
+        WHERE id=?1 AND state IN ('drafted','pending_review','revise_requested')`).bind(row.approval_id, now),
+      env.WP_OS_DB.prepare("UPDATE notification SET read_at=?2 WHERE object_type='approval_card' AND object_id=?1 AND read_at IS NULL").bind(row.approval_id, now),
+    ]);
+  }
+  await appendEvent(env, { eventType: "chief.correspondence_replaced", actorType: "ai_employee", actorId: chief,
+    objectType: "chief_correspondence", objectId: row.id, firmScope: HOME_FIRM_SCOPE, payload: { old_effect: row.effect_id, new_effect: effect } });
+  return true;
 }
 
 function staleReservation(approvalId: string): boolean {
