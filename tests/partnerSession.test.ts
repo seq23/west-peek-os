@@ -420,3 +420,51 @@ describe("step 7's guard meets a seat outage", () => {
     expect(await notices(id, "STUCK")).toHaveLength(0);
   });
 });
+
+describe("the daily note never calls an unread inbox clear (chiefs step 5)", () => {
+  const scooterId = PARTNERS.find((p) => p.firstName === "Scooter")!.firmUserId;
+  const inboxAddress = "scooter-fixture-inbox@example.test";
+  it.each([
+    ["no inbox connected, on a note that emails", null, "NO_MAIL_ACCOUNT"],
+    ["an inbox the session could not read", "UNREADABLE", `MAIL_UNREADABLE: ${inboxAddress}`],
+    ["an inbox the session never read", "NONE", `MAIL_UNREADABLE: ${inboxAddress} (it was not read in this session)`],
+    ["every inbox read", "READ", null],
+  ] as const)("%s", async (_name, outcome, named) => {
+    const live = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+    const out: Array<{ to: string; text: string }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) {
+        const sent = JSON.parse(String(init?.body)) as { to: string[]; text: string };
+        out.push({ to: sent.to[0]!, text: sent.text });
+        return new Response(JSON.stringify({ id: `re_${out.length}` }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch in test: ${String(url)}`);
+    });
+    try {
+      await live.WP_OS_DB.prepare("DELETE FROM chief_google_account WHERE address = ?1").bind(inboxAddress).run();
+      if (outcome) await live.WP_OS_DB.prepare("INSERT INTO chief_google_account (principal_id, address, token_ref) VALUES (?1, ?2, ?3)")
+        .bind(scooterId, inboxAddress, `fixture-ref-${crypto.randomUUID()}`).run();
+      const { sweepIdentity } = await import("../src/worker/services/workSweep");
+      const id = await openChiefTurn(live, sweepIdentity("west-peek"), "aie_walker", "SCHEDULE", "Your daily review.", "west-peek");
+      expect((await card(id)).title).toMatch(/ daily session$/);
+      await runPartnerSessionCard(live, await card(id));
+      const [first] = await runs(id);
+      if (outcome === "READ" || outcome === "UNREADABLE") await live.WP_OS_DB.prepare(
+        "INSERT INTO chief_mail_read (work_card_id, chief_id, account, outcome, why) VALUES (?1, 'aie_walker', ?2, ?3, ?4)")
+        .bind(id, inboxAddress, outcome, outcome === "READ" ? null : "Gmail answered 503").run();
+      await live.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3 WHERE id = ?1").bind(first!.id, MAC, new Date().toISOString()).run();
+      // The session itself claims all is quiet and does not ask to email: only a read inbox may stay silent.
+      await reportRun(live, { runId: first!.id, deviceId: MAC, outputText: JSON.stringify({ phase: "SESSION", status: "ok", email_partner: outcome === null,
+        asks: [{ words: "Your daily review.", status: "DONE", why: "reviewed" }], reply: "Nothing needs you today." }) });
+      await runPartnerSessionCard(live, await card(id));
+      if (named === null) { expect(out).toHaveLength(0); return; }
+      expect(out).toHaveLength(1);
+      expect(out[0]!.to).toBe(SCOOTER);
+      expect(out[0]!.text).toContain(named);
+      expect(out[0]!.text).toContain("not an all-clear");
+    } finally {
+      vi.unstubAllGlobals();
+      await live.WP_OS_DB.prepare("DELETE FROM chief_google_account WHERE address = ?1").bind(inboxAddress).run();
+    }
+  });
+});

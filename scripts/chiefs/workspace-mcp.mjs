@@ -111,6 +111,10 @@ server.registerTool("correspondence", {
     text: z.string().max(12000).optional(), id: z.string().optional(),
   },
 }, (args) => request("correspondence", args));
+server.registerTool("daily_mail", {
+  description: "Read today's mail in every inbox your partner connected for you: one compact line per thread (sender, subject, date, snippet, thread_id). Open a thread that needs your partner with read_workspace threads/<thread_id>, and prepare any reply as a draft. An account with ok:false (MAIL_UNREADABLE) or NO_MAIL_ACCOUNT was NOT read: say so first in your note; never report an inbox as clear that this tool did not read.",
+  inputSchema: {},
+}, () => request("daily_mail", {}));
 
 server.registerTool("tell_partner", {
   description: "Email the firm's partners (Sequoia and Scooter) from your seat: to (their addresses), what (the subject's topic), summary (one or two sentences), points (up to six lines) and optional details. Nobody outside the firm can be reached here; a draft for anyone else goes in your report for your partner to send.",

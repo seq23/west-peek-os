@@ -14,6 +14,7 @@ import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
+import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
@@ -77,7 +78,8 @@ const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.
   options: z.array(z.string().max(300)).max(3).optional(),
 }).strict() }).strict();
 const correspondenceSchema = leaseSchema.extend({ tool: z.literal("correspondence"), args: correspondenceArgs }).strict();
-const requestSchema = z.union([correspondenceSchema, saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail") }).strict();
+const requestSchema = z.union([correspondenceSchema, dailyMailSchema, saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -356,6 +358,14 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
         return reply({ ok: true, chief: "wren", registry_ok: true });
       }
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
+    }
+    if (input.tool === "daily_mail") {
+      // Read-only: the chief's own partner's inboxes, through the same account gate as read_workspace.
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(input.run_id).first<string>("work_card_id");
+      if (!card) return refused("PARTNER_TASK_REQUIRED", 403);
+      const result = await scanDailyMail(ctx.env, chief, card);
+      if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
+      return reply(JSON.parse(hideApprovalLinks(JSON.stringify(result))), 200);
     }
     if (input.tool === "correspondence") {
       const source = await turnSource(ctx.env, input);

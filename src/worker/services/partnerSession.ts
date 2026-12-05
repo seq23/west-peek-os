@@ -52,6 +52,7 @@ import { json, type RouteContext } from "../router";
 import { createWorkCardInternal, WorkCardError } from "./workCards";
 import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
+import { dailyMailGap } from "./chiefDailyMail";
 
 /** A session is parked again at most this many times before it reports what it has (a loop is not work). */
 export const MAX_SESSION_RUNS = 6;
@@ -621,6 +622,18 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       routing: [...routing, `The session stopped part way (${cause.slice(0, 80)}); the ${asks.length} ask(s) it saved were kept.`].slice(-12) };
   }
   report.routing = [...(read.report?.status === "ok" ? (earlier.routing ?? []) : []), ...(report.routing ?? [])].slice(-12);
+  // THE DAILY NOTE NEVER CALLS AN UNREAD INBOX CLEAR (chiefs step 5): an inbox the daily wake did not read is named
+  // first, and the partner is emailed even when the session had nothing else to say.
+  if (row.source === "SCHEDULE" && / daily session$/.test(card.title) && card.owner_id) {
+    const gap = await dailyMailGap(env, card.owner_id, card.id).catch((err: unknown) =>
+      `MAIL_UNREADABLE: the record of today's mail read could not be checked (${err instanceof Error ? err.message : String(err)}). This is not an all-clear.`);
+    if (gap) {
+      report.reply = [gap, report.reply?.trim()].filter(Boolean).join("\n\n");
+      // An inbox that should have been read and was not is worth an email; no inbox connected at all is said in the
+      // note (and in any email it sends) but does not email the partner every morning.
+      if (!gap.startsWith("NO_MAIL_ACCOUNT")) report.email_partner = true;
+    }
+  }
   const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
