@@ -103,6 +103,15 @@ server.registerTool("upload_file", {
   },
 }, (args) => request("upload_file", args));
 
+server.registerTool("correspondence", {
+  description: "Prepare an external email from your own agent identity for a partner-authorized task. Never request money, impersonate a partner, or send unrelated mail. prepare requires to, subject and text. The exact message waits for the existing approval and outside-email permissions. send uses the returned id after approval. A receipt with sent=true confirms delivery; DELIVERY_UNCONFIRMED requires investigation, never a replacement send.",
+  inputSchema: {
+    op: z.enum(["prepare", "send"]),
+    to: z.string().email().optional(), subject: z.string().max(160).optional(),
+    text: z.string().max(12000).optional(), id: z.string().optional(),
+  },
+}, (args) => request("correspondence", args));
+
 server.registerTool("tell_partner", {
   description: "Email the firm's partners (Sequoia and Scooter) from your seat: to (their addresses), what (the subject's topic), summary (one or two sentences), points (up to six lines) and optional details. Nobody outside the firm can be reached here; a draft for anyone else goes in your report for your partner to send.",
   inputSchema: {

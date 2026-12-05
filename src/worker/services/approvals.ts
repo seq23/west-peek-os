@@ -359,7 +359,8 @@ function requireReason(value: string | undefined, whatFor: string): string {
 }
 
 /** What a decision did beyond recording itself: for a transaction card, whether it booked (Phase D). */
-export type DecidedCard = ApprovalCardRow & { booking?: import("./investment").BookingOnApproval };
+export type DecidedCard = ApprovalCardRow & { booking?: import("./investment").BookingOnApproval;
+  correspondence?: { ok: boolean; id: string; sent?: boolean; code?: string; why?: string } };
 
 export async function decideApproval(
   env: Env,
@@ -441,6 +442,16 @@ export async function decideApproval(
       }
       throw err;
     }
+  }
+  /*
+   * APPROVING A CHIEF'S EMAIL SENDS IT. The partner approved the exact recipient and words; the send starts here
+   * rather than waiting for the chief's next run. A send that does not go is recorded on the message by name and the
+   * owner is told (chiefCorrespondence.ts); the decision stands either way. Imported lazily: it imports this module.
+   */
+  if (decision === "approved" && decided.action_key === "effect.email.send" && decided.object_type === "external_effect_request") {
+    const { sendOnApproval } = await import("./chiefCorrespondence");
+    const correspondence = await sendOnApproval(env, cardId, decided.object_id);
+    if (correspondence) return { ...(await getApprovalCard(env, cardId))!, correspondence };
   }
   return decided;
 }
