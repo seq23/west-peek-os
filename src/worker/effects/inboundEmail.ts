@@ -914,7 +914,9 @@ async function handleIfReply(
     fromHeader: message.headers.get("from"),
     authenticationResults: message.headers.get("authentication-results"),
     subject,
-    body: raw,
+    // THE DECODED TEXT, not raw MIME (4 Dec 2026): on raw MIME `newTextOf` cut at the "From:" header line, so no
+    // reply's words were ever read and no packet was ever decided by email (no decided_by_email event since 17 Sep).
+    body: mail.text,
   });
   if (replyDecision.decided) {
     await appendEvent(env, {

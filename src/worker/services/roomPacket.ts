@@ -486,7 +486,7 @@ async function defaultSynthesise(env: Env, actor: Actor, purpose: string, prompt
     // The packet Sequoia forwards to Scooter. Not the place a cost posture economises. IMPORTANT (13 Nov 2026): with
     // the seats away it used to go straight to a free model nobody had measured (the November and December packets);
     // it now waits for a seat, and after the wait only a free model measured FULL may carry it.
-    budgetContext: { expectedOutputTokens, providerKey: "openrouter", judgement: true, seatFirst: true, important: true },
+    budgetContext: { expectedOutputTokens, providerKey: "openrouter", judgement: true, seatFirst: true, important: true, kind: "BULK_WRITING" },
     routing: { category: "INTELLIGENCE" },
     ...(verify ? { verify } : {}),
   });

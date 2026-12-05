@@ -16,6 +16,9 @@ function fakes(claudeSpent: boolean) {
     calls,
     runBrain: async () => (calls.push("claude"), claudeSpent ? { code: 1, out: "", err: SPENT } : { code: 0, out: "{}", err: "" }),
     runWorker: async () => (calls.push("codex"), { code: 0, out: "wrote a review", err: "" }),
+    // agy as it really stands until 9 Dec 2026: 0% left, skipped by name (never the real CLI in a test).
+    runAgy: async (model: string) => (calls.push(`agy:${model}`), { code: 1, out: "", err: "agy must not run in this test" }),
+    agyReady: (group: string) => ({ ok: false, why: `agy ${group} weekly allowance is at 0%` }),
     brainSpent: (r: { out: string; err: string }) => (`${r.out}${r.err}`.includes("usage limit") ? SPENT : null),
     workerSpent: codexSpentUsage,
     workerUsable: () => ({ ok: true, why: "auth_mode=chatgpt" }),
@@ -24,15 +27,16 @@ function fakes(claudeSpent: boolean) {
 }
 
 describe("the v1.0 bar on the Mac: a fresh-eyes review and a first run", () => {
-  it("the review keeps a private job's routing: Claude only, never Codex or a free route, even with Claude out of usage", async () => {
+  it("the review keeps an LP job's routing (the LP row): Claude first, never a free route; with Claude out of usage Codex's review is HELD for Claude's check", async () => {
     const jobDir = mkdtempSync(path.join(tmpdir(), "wpos-review-"));
     try {
       const prompt = "REQUEST: build Scooter's dashboard with sign-in.";
       const priv = fakes(true);
       const r = await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE", private_model_only: true }, prompt, jobDir }, priv);
-      expect(priv.calls, "private review work never leaves Claude").toEqual(["claude"]);
-      expect(r.servedBy).toBe("claude");
-      expect(readFileSync(path.join(jobDir, "routes.log"), "utf8")).toMatch(/REVIEW → brain: kept on Claude/);
+      expect(priv.calls, "LP review work: Claude, then its backup Codex; agy at 0% skipped; never a free lane").toEqual(["claude", "codex"]);
+      expect(r.servedBy).toBe("codex");
+      expect(r.heldForClaude, "Codex's review of LP work does not stand until Claude has checked it").toContain("NAMED WAIT [CLAUDE_CHECK]");
+      expect(readFileSync(path.join(jobDir, "routes.log"), "utf8")).toMatch(/REVIEW → brain: .*real LP data/);
       // The same turn on a job that is not private may fall back to Codex, held for Claude's check: the test can fail.
       const open = fakes(true);
       const o = await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE" }, prompt, jobDir: mkdtempSync(path.join(tmpdir(), "wpos-review-")) }, open);

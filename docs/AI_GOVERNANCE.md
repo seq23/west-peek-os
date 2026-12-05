@@ -118,7 +118,7 @@ adopted, written fresh, never imported.
 
 | Position | Behaviour |
 |---|---|
-| `FREE_ONLY` | **The $0 posture.** Nothing that costs money runs. Her subscription seats (Claude Code, then Codex) count as $0 lanes and lead; the free lanes follow for content allowed to reach them. Work Claude would have written (a pinned class, the brief) runs on the best of those and **says it is weaker than the pin**. Private work with both seats away or out of usage **stops and names the lever** — a free lane may never see it and a paid one is not allowed. |
+| `FREE_ONLY` | **The $0 posture.** Nothing that costs money runs. Her subscription seats (Claude Code, then Codex) count as $0 lanes and lead; the free lanes follow for content allowed to reach them. Work Claude would have written (a pinned class, the brief) runs on the best of those and **says it is weaker than the pin**. Real LP data with both seats away or out of usage goes to the free lanes on **masked text only** when masking can run, else **waits for a seat** by name (`seat_wait_important_work`) — a free lane never sees it unmasked and a paid one is not allowed. |
 | `MODERATE` | **The default, and what production is on.** The gradient below runs inside this position. |
 | `OPEN` | **The switch for "I need good work right now."** Seats still lead, then paid Claude; the free lanes are skipped for judgement work so a mediocre free answer cannot end the walk early. Spends what is needed up to the ceiling; the gradient stops tightening. |
 
@@ -128,10 +128,13 @@ The owner's order, with the seats first because she already pays for them:
 
 ```
 Claude Code seat (Max plan)  →  Codex seat (ChatGPT Plus)  →  FREE lanes  →  paid Sonnet (OpenRouter)  →  Anthropic direct  →  other adequate lanes
-      $0, flat fee                  $0, flat fee            public content only     per token                   per token
+      $0, flat fee                  $0, flat fee          never unmasked LP data    per token                   per token
 ```
 
-- **Which work leads on the seats.** All private judgement work (as before), plus public work a caller
+The ORDER of lanes for each kind of work is the model plan table further down (4 Dec 2026); this ladder is the spend
+lever's view of the same lanes: what each costs, and which positions admit it.
+
+- **Which work leads on the seats.** Kinds 1 and 2 and the LP row (the model plan table below), plus public work a caller
   names `seatFirst`: card work with a free-to-use card, artifacts on such a card, the brief, University,
   the market map. Public work she did not name (blog help, room packets, hiring writes) stays free-first
   and does not spend her interactive capacity.
@@ -140,8 +143,28 @@ Claude Code seat (Max plan)  →  Codex seat (ChatGPT Plus)  →  FREE lanes  �
   `exhausted_until` on the device row (migration 0245) and `allSeatAvailability` reads it, so nothing is
   parked and nothing waits 90 seconds on a seat that will refuse. A seat that answers clears it; the
   cooldown otherwise expires by itself (30 minutes when the notice names no time).
-- **Free lanes never see private content.** Unchanged and enforced twice (step 4b and the egress gate).
-  So the free rung exists only for public content; private work goes Claude Code → Codex (not for hard work) → a named wait, and to a paid no-training lane only where the spend lever admits one.
+- **Free lanes never see real LP data unmasked** (model plan draft 3). The fence reads EVERY prompt field, not the
+  body alone: the purpose (each adapter's system prompt), the inputs, a picture's or a file's label, the answer schema
+  and the capability (`promptTexts` in `src/worker/ai/promptTexts.ts`; a new `ProviderRequest` field does not compile
+  until it is sorted there, and a test reads `providers/types.ts` to prove the same). Enforced four times: runAi step 4d
+  drops every free lane (`FREE_WORKER_KEYS`, Workers AI included) from an LP run; the masked step masks the purpose
+  with the body and re-fences its own masked text before any lane is asked; the masked pass refuses to run if that
+  text still reads as LP data (`lp_masked_pass_refused`); and THE WIRE DOOR (`wireDoorRefusal`, in `executeAttempt`,
+  the one place a request is built) fences the exact request again before any adapter is called, for every run not on
+  the LP row, and ends the run `EGRESS_BLOCKED` with `lp_wire_door:` when it finds LP data. Before that check, EVERY
+  request to a free lane (`FREE_WORKER_KEYS`), whatever the run was classified as, has its purpose and body masked by
+  the records: every committed LP's names, its contacts' name words and surnames, and the initials of each (three
+  letters or more: "QHT"), each replaced by "[Investor A]" and put back in the answer (`freeLaneNameMask`, owner 4 Dec
+  2026: "the names and initials are enough"). Figures are not masked there. Unreadable records or a masker that throws
+  send nothing (`EGRESS_BLOCKED`, `free_lane_name_mask:`). A name not in the records (a nickname, a misspelling) is not
+  masked. The fence reads text only:
+  what is inside a picture or a file is not read, which is why LP work with a picture or a file never goes to the
+  masked step. Which lanes each LP pass may use, exactly as the code admits them: the FIRST pass
+  (unmasked) uses the LP row's seats and any paid lane whose `training_permitted` is 0, where the spend lever admits
+  one, never a free lane and never a training-permitted lane; the MASKED pass uses the plan's free lanes and nothing
+  else (`maskedPassAdmits`: `google_free`, `workers_ai`, `openrouter_free`), never a paid lane of any terms. Those
+  free models may train on what they see, which is why they see the masked text only (her rule, model plan draft 3:
+  real LP data goes to paid plans first and to free models only masked).
 - **The brief runs on her seats and never on a paid API** (13 Nov 2026). Its call is `BRIEF_ROUTE` in
   `dailyIntelligence.ts` (`important`, `seatFirst`, `neverPaid`): the Claude seat, then Codex, else a named stop, at
   every lever position. `requireModel` + `degradeAllowed` remain router options with no caller.
@@ -152,28 +175,94 @@ Claude Code seat (Max plan)  →  Codex seat (ChatGPT Plus)  →  FREE lanes  �
   today `openai/gpt-5-mini` through OpenRouter (verified in 0188), and direct OpenAI as the peer of
   an `openai/*` head. A stronger OpenAI model joins the rung the moment it is registered ACTIVE with
   a vendor-read price (`npm run prices:refresh`) and a live probe; nothing here guesses either.
-- **Which route does which work: one table, by job class and privacy (owner, 13 Nov 2026).** The table is
-  data, `src/shared/ai/modelOrder.json`, read by the Worker's router (`shared/ai/seatOrder.ts`) and by the Mac's
-  job runner (`scripts/lib/model-roles.mjs`); nothing else holds an order, and no rule, test or validator names a
-  model. Routes: CLAUDE (her Claude Code seat), CODEX (the `codex` CLI signed in with her ChatGPT plan, never an API
-  key), FREE (Gemini free, OpenRouter free). Job classes: **HARD** (writes code that lands, decides, merges,
-  reviews, repairs, touches money, edits the Fund deck, or writes what a partner or outsider reads unchecked),
-  **CLEAR_BRIEF** (well-specified work with a clear brief), **SHORT** (short and checkable). A class nobody named
-  is HARD.
+- **Which route does which work: the model plan, by KIND of work (owner, 4 Dec 2026, model plan draft 3: "ok yes go
+  with draft 3").** The table is data, `src/shared/ai/modelOrder.json`, read by the Worker's router
+  (`shared/ai/seatOrder.ts`) and by the Mac's job runner (`scripts/lib/model-roles.mjs`); nothing else holds an order.
+  Its lane ids and kinds are the same as Boss OS's one chain list, `seq23/boss-os` `src/shared/models/chains.json`
+  (kinds 1–4 and its `wpos_lp` row; kind 5, her own sessions, has no West Peek OS caller). Lanes: `claude_seat` (her
+  Claude Code seat), `agy_claude` / `agy_gemini` (Antigravity on her plan, Mac only, skipped by name while `agy usage`
+  shows their group at 0%), `codex_seat` (the `codex` CLI on her ChatGPT plan, never an API key), `gemini_free`,
+  `workers_ai_cf2` (Boss OS only), `workers_ai_main`, `openrouter_free`, and `claude_api` (the capped last resort; a
+  named hook until Boss OS's cap ledger is called from here). **Audio transcription is its own allowed lane for audio,
+  LP meetings included** (coordinator's decision under the plan, 4 Dec 2026): Workers AI Nova-3, with Whisper as its
+  fallback (`providers/workersAiNova3.ts`, `providers/workersAiWhisper.ts`; voice notes, live transcription, linked
+  audio in Drive shares). The audio stays on her Cloudflare account, and Cloudflare's Workers AI data-usage terms say
+  it does not train on customer content (quoted in migration 0178). It is not a masked lane: a recording cannot be
+  masked. Its TRANSCRIPT is text like any other: it reaches a model only through `runAi`, where the fence reads it
+  (and a meeting tied to a committed LP is declared confidential, `meetingIsConfidential`). No code calls a model on a
+  transcript outside `runAi`: the only `env.AI.run` calls are the providers' own.
 
-  | | HARD | CLEAR_BRIEF | SHORT |
-  |---|---|---|---|
-  | Not private | Claude → Codex → named wait. What Codex did is held until Claude has checked it. | Codex → Claude → named stop | Free lanes → Codex → Claude → named stop |
-  | Private | Claude only, then a named wait for Claude. Never Codex. | Claude → Codex → named stop | Claude → Codex → named stop |
+  | Kind | What it is | Order |
+  |---|---|---|
+  | 1 `HIGH_STAKES` | money, customers, partners and outsiders, anything hard to undo | Claude seat (Opus) → agy Claude Opus → agy Gemini 4 Neon xhigh → Codex → Claude API. A result from another company's lane is checked by Claude before it goes out. |
+  | 2 `HARD_INTERNAL` | code builds and fixes, plans, reviews | Codex → agy Gemini 4 Neon high → agy Claude Sonnet → Claude seat (Opus) → Claude API |
+  | 3 `READING` | first reads, sorting, briefs, research | Gemini free → Workers AI (cf2, then main) → OpenRouter free → agy Gemini 4 Hydrogen → Claude seat (Haiku) → Claude API |
+  | 4 `BULK_WRITING` | public writing in bulk | Gemini free → OpenRouter free → agy Gemini 4 Carbon → Claude seat (Sonnet) → Claude API |
+  | `LP` | **real LP data only** | Claude seat (Opus) → Codex → agy Gemini 4 Neon high → free lanes on **masked text only** → Claude API |
 
-  **No private row has a free lane**, whatever fails: that is a limit on a route's data use, decided first
-  (runAi step 4d; `routeFor` on the Mac), and nothing else on a call can lift it. Fund deck edits and her other
-  named calls (`seatFirst`) keep their own row: Claude → Codex → the free lanes, and never a free lane for text
-  with an LP or deal-term marker.
-  - *How the class is derived (no classifier).* In the Worker, from what the call already says: `important`,
-    `seatFirst` or `interpretation` is HARD, anything else SHORT. On the Mac, from
-    `scripts/claimer/model-roles.json`: kind × phase (a website change's PLAN and BUILD are HARD; its LAND turn is
-    SHORT because `~/bin/land` has already merged on green and the turn only writes up the live proof).
+  **Real LP data is the only content limit, and one function decides it**: `src/shared/ai/lpFence.mjs` (`lpFence`),
+  shared by the Worker (`classifyContent` → runAi) and the Mac (`routeFor`). Doubt counts as LP data. It is LP data when
+  the caller marks it (`confidential` / `private_model_only`), the label is anything but PUBLIC or INTERNAL, the
+  committed-LP records cannot be read, the text names a COMMITTED LP, it carries a commitment, deal-term or
+  fund-figure marker (`LP_DATA_MARKERS`, one list for both sides), or **a sentence puts a figure next to fund
+  economics** (`fundFigureIn`), at two strengths. Words that only describe fund money count next to ANY figure in
+  digits or words: committed or a commitment, NAV or net asset value, a capital call, distributions, DPI, TVPI, RVPI,
+  IRR, MOIC, a drawdown, paid-in, unfunded, AUM, carried interest, a management fee, a hurdle, a preferred return, the
+  fund size, or a fund by number ("Fund II closed at 40", "they took 15% of their commitment"). Everyday words that
+  also describe fund money count next to a MONEY figure only (a currency sign, k/m/bn, million, a percentage, a
+  multiple, or 1,000 and up): called, commit, distributed, contributed, a close, a target, a raise, a wire, carry, a
+  valuation, LPs or limited partners ("a $25M target", "we raised 12 million" count; "close at 9" and "invite 3 LPs
+  to the dinner" do not, because LP prospects are not LP data, owner ruling 4 Nov 2026). A table or CSV block with no
+  blank line in it counts as one sentence, so its header reads with its rows. A year after "in", "since" and the like,
+  a date ("Dec 4", "15 Sep 2026"), a clock time and an ordinal are not figures. "Names a committed LP" reads the records, every way
+  they name one (`committedLps`): the legal name, the name without its entity words ("Quillfeather Harbor"), the short
+  name (the first distinctive word, or an individual's surname), the name without its legal suffix ("Texas Ventures" for
+  "Texas Ventures Fund"), the people on its record (`lp_contact_link`, also written "Reyes, Dana"), their addresses and their own email domains
+  (`person.email`, shared webmail domains excluded); if any of those reads fail, the list is unreadable and the text is
+  LP data. **A one-word short name that is an everyday word or a place** ("Example", "Texas"; the closed list
+  `COMMON_SHORT_NAMES` in `shared/ai/lpFence.mjs`) names the LP only next to an entity word ("Example Trust's
+  commitment", "the Texas family office", "Foundation of Texas", "Mr. Example"), or alone in a sentence about an LP
+  relationship (a commitment, a wire, a close, a K-1, an allocation, an investment, a fund): "Example Ventures
+  research" is not LP data, "Example wired its commitment" is. Any short name not on that list, and every name of two
+  words or more, matches alone, in any case or spacing (a word not known to be common is the LP: fail closed). **A
+  contact's surname** (`surnames` from `committedLps`, matched by `surnameMatcher`) names the LP in a person's form:
+  after an honorific or title in English, Spanish, French, German, Italian, Dutch, Polish, Arabic or Indian use, or a
+  role ("Ms. Reyes", "Mx Reyes", "Prof. Reyes", "Sra. Reyes", "Herr Reyes", "Mme Reyes", "CIO Reyes"), after
+  initials ("D. Reyes"), before an initial ("Reyes, J."), before a Japanese honorific or a post-nominal ("Reyes-san",
+  "Reyes CFA"), before "from", "at" or "of" ("Reyes from the trust"), next to an entity word, or alone in a sentence
+  about an LP relationship. Alone in a sentence about something else ("Book the Reyes Room") it does not: a surname is
+  ordinary prose. A text that names none of these, carries no marker and puts no figure next to fund economics is not
+  LP data. **Callers tied to a committed LP record declare it** (`confidential`): meeting close-out,
+  Live Help, the meeting brief and after-notes (`meetingIsConfidential`), and the read of an email from a committed LP
+  (`inboundRead`). **Work on a fund-side machine** (every INVESTMENT,
+  PORTFOLIO, FINANCE, LEGAL, RELATIONSHIP and GOVERNANCE machine, and every FUNDRAISING_LP machine except
+  `lp_fundraising`; `FUND_SIDE_MACHINE_KEYS` in `shared/ai/contentClass.ts`) is LP data by declaration: never public,
+  never masked for a free lane. Everything else (partner mail about a Room, TLC, Productions, community, hire
+  searches, LP prospects) runs on kinds 1–4 unmasked. No caller can name its way out of the LP row: `kind` never
+  takes `LP`, and the fence is asked first.
+
+  **The LP row's masked step fails closed** (`runAi` in `src/worker/ai/runAi.ts`). When the seats do not complete LP
+  work, the same work goes to the free lanes with its PURPOSE masked in the same pass as its body (one set of
+  stand-ins), every name the records give for a committed LP (each distinctive word of those names, and each contact's
+  surname), every portfolio company, every deal-term phrase and EVERY figure (bare numbers, "4.6M", "2M",
+  percentages, $-amounts, k/m shorthand such as "2.5m" and "250k", and figures in words such as "two million" or "twenty
+  percent") replaced by stand-ins (`maskPrivateInputs` with `allFigures`: every figure in the masked step's text is
+  masked), and the answer is restored. A number phrase is ONE figure and is masked whole: "twelve point five million",
+  "two and a half million", "1 point 2 million" each become one `[amount n]` (`FIGURE_PHRASE_SOURCE` in
+  `shared/ai/lpFence.mjs`, the same phrase the fence reads). It runs ONLY when the fence found the LP data in the text
+  (a committed LP named, a marker, or a fund figure). It does not run, and the
+  run waits for a seat by name, when: the caller DECLARED the work private (`confidential`, which every fund-side
+  service passes, with or without a machine id); the work sits on a fund-side machine; the committed-LP list cannot be
+  read; masking throws; the masked text still names anything masking knew or still holds a figure; the call carries a
+  picture or a document; its label is neither PUBLIC nor INTERNAL; or it needs a live web search. A name the records do
+  not hold (a nickname nobody entered, a person not linked to the LP) cannot be masked: that is why a caller tied to a
+  committed LP declares it instead. Each refusal is logged as `model_lane_failed` with its lane, its reason and the next lane, never an
+  input or a name. Proven in `tests/lpFenceModelPlan.test.ts`.
+  - *How the kind is derived (no classifier).* In the Worker, from what the call already says: the fence first
+    (`LP`), then the caller's `kind`, then `important` (kind 1), then `seatFirst` (kind 4), else kind 3. On the Mac,
+    from `scripts/claimer/model-roles.json`: kind × phase (a website change's PLAN and BUILD are `HARD_INTERNAL`).
+  - *The Worker reaches only the lanes it can call.* Mac-only lanes (`agy_*`) and `workers_ai_cf2` are skipped by
+    name on Worker paths, and the run's explanation says so (`model_plan_kind=…`, `Skipped <lane>: <reason>`).
   - *The order corrects itself from the run log* (`rerankFromLog`; the log is `ai_run` with the attempts in
     `ai_run_routing`, no table of its own). A lane that failed one kind of duty twice running is left out for a
     day, so the work moves to the next candidate: the next free lane first, and up to Codex only when no free
@@ -229,9 +318,10 @@ Claude Code seat (Max plan)  →  Codex seat (ChatGPT Plus)  →  FREE lanes  �
   commitment, meeting prep, research), brand and TLC work are not confidential and may use the free models and Codex. A
   commitment is read from the records that hold one (`lp_commitment` SOFT/SIGNED, `lp_record.status`, `lp_engagement.state`,
   `lp_opportunity.stage` = COMMITTED; `src/worker/ai/committedLps.ts`) on every run; a committed LP's name, or a deal-term /
-  fund-figure marker (`PRIVATE_MODEL_ONLY_MARKERS` in `shared/ai/contentClass.ts`, mirrored in
-  `scripts/claimer/model-roles.json`), revokes any declaration, and the run then loses every training-permitting lane (the free
-  models); Codex on her ChatGPT plan stays only as the backup to Claude, and not at all for hard work (13 Nov 2026). Unreadable records fail closed. The Mac gets only the verdict (`private_model_only` on the job), never the names.
+  fund-figure marker (`LP_DATA_MARKERS` in `shared/ai/lpFence.mjs`, the one list the Worker and the Mac share), revokes any
+  declaration, and the run takes the LP row above: Codex on her ChatGPT plan is Claude's backup (13 Nov 2026), and the free
+  models see it only masked (model plan draft 3). Unreadable records fail closed. The Mac gets only the verdict
+  (`private_model_only` on the job), never the names.
 - **Live research for $0 (5 Nov 2026).** At Free only a non-confidential search call takes the `free_search` lane
   (`providers/freeSearch.ts`): (1) Gemini with the `google_search` tool down the ordered list `FREE_SEARCH_GROUNDED_MODELS`
   (`gemini-2.5-flash` was removed on 13 Nov 2026: Google answers 404 for it on this key), accepted only with grounding sources; a 404, retired model, 429 or unsourced answer moves to the

@@ -1,64 +1,51 @@
 /**
- * WHICH ROUTE DOES A MAC JOB'S TURN — ONE PLACE (owner, 13 Nov 2026).
+ * WHICH ROUTE DOES A MAC JOB'S TURN — ONE PLACE (owner, 4 Dec 2026, model plan draft 3; supersedes 13 Nov 2026).
  *
- * Two routes exist on the Mac: Claude Code (`claude -p`, her Claude seat) and Codex (`codex exec`, signed in with
- * her ChatGPT plan, never an API key). Which goes first is NOT decided here: it is the row of the ONE rule table,
- * `src/shared/ai/modelOrder.json`, that the Worker's router reads too. This file only works out which row a turn
- * takes:
+ * The order is NOT decided here: it is the kind's row of the one chain list, `src/shared/ai/modelOrder.json`, that the
+ * Worker's router reads too. This file works out which row a turn takes:
  *
- *   1. JOB CLASS, from `scripts/claimer/model-roles.json`: kind × phase → HARD, CLEAR_BRIEF or SHORT. A kind or
- *      phase the table does not name is HARD. No classifier, and no rule names a model.
- *   2. PRIVATE OR NOT. Private when the Worker marked the job (`private_model_only`: it names a COMMITTED LP — owner
- *      ruling 4 Nov 2026), when any text the model would be handed carries a deal-term or fund-figure marker, or
- *      when a file beside the job cannot be read (a PDF, a spreadsheet, too many files). Doubt resolves to private.
- *      THIS CHECK COMES FIRST AND NOTHING IN THE TABLE CAN OVERRIDE IT.
+ *   1. REAL LP DATA FIRST, by THE ONE FENCE (`lpFence`, src/shared/ai/lpFence.mjs, the same function the Worker runs):
+ *      the Worker marked the job (`private_model_only`: it names a COMMITTED LP), the prompt or a file beside the job
+ *      carries a commitment, deal-term or fund-figure marker, or a file cannot be read (doubt counts as LP data).
+ *      → the LP row: Claude → Codex → Gemini 4 Neon via agy. Its masked free lanes run in the Worker only.
+ *   2. Otherwise the KIND, from `scripts/claimer/model-roles.json`: kind × phase → HIGH_STAKES, HARD_INTERNAL, READING or
+ *      BULK_WRITING (unnamed → HIGH_STAKES). Porter's site builds are HARD_INTERNAL: Codex leads.
  *
- *   Not private:  HARD        → Claude, then Codex. What Codex did is HELD until Claude has checked it: it does not
- *                               land or reach a partner first.
- *                 CLEAR_BRIEF → Codex, then Claude.
- *                 SHORT       → Codex, then Claude (the free lanes run in the Worker; the Mac has none).
- *   Private:      HARD        → Claude only. With Claude out of usage the turn WAITS for Claude by name; it never
- *                               goes to Codex, and the wait is not a failed attempt.
- *                 CLEAR_BRIEF and SHORT → Claude, then Codex as its backup (owner, 13 Nov 2026: "all private stuff
- *                               can go through codex i need a backup to claude").
- *
- * A SPENT PLAN IS A WAIT, NEVER A FAILURE. A route that says its plan is spent hands the turn to the next route in
- * the row; when the row runs out the turn ends with the notices and how long until the earlier reset, and the
- * Worker holds the card until then.
+ * On the Mac a lane is Claude Code (`claude -p`), Codex (`codex exec`, her ChatGPT plan) or agy (`agy -p`, her Google
+ * AI Pro plan). Free lanes run in the Worker and the capped Claude API lane is a named hook (Boss OS's cap ledger),
+ * so both are SKIPPED BY NAME here, as is an agy lane whose group `agy usage` shows at 0%.
+ * A SECOND-OPINION row (HIGH_STAKES, LP): what another company's lane did is HELD until Claude has checked it.
+ * A SPENT PLAN IS A WAIT, NEVER A FAILURE: the turn moves to the next lane, and every lane that does not serve is
+ * logged with its lane, its reason and the next lane.
  */
-
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { LP_DATA_MARKERS, lpFence, lpMarkerIn } from "../../src/shared/ai/lpFence.mjs";
 import { fileURLToPath } from "node:url";
 
 export const ROLES_FILE = fileURLToPath(new URL("../claimer/model-roles.json", import.meta.url));
 /** The one rule table, shared with the Worker's router (src/shared/ai/seatOrder.ts). */
 export const ORDER_FILE = fileURLToPath(new URL("../../src/shared/ai/modelOrder.json", import.meta.url));
-export const JOB_CLASSES = ["HARD", "CLEAR_BRIEF", "SHORT"];
-/** The Mac's name for each seat in the table. A seat the Mac cannot run takes no part. */
-const MAC_ROUTE = { claude_code: "claude", codex: "codex" };
+export const JOB_CLASSES = ["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING"];
+/** The Mac's name for each lane. */
+const MAC_NAME = { claude: "Claude Code", codex: "Codex", agy: "agy" };
 export const CODEX_LIMIT_EXIT = 75;
 export const CODEX_LIMIT_TAG = "NAMED STOP [CODEX_LIMIT]";
 
 /** The one table. `text` is injectable so a test can hand it a variant. */
 export function loadRoles(text = readFileSync(ROLES_FILE, "utf8"), orderText = readFileSync(ORDER_FILE, "utf8")) {
   const cfg = { ...JSON.parse(text), table: JSON.parse(orderText) };
-  const markers = (cfg.confidential_markers ?? []).map((m) => new RegExp(m, "i"));
-  if (markers.length === 0) throw new Error(`${ROLES_FILE} names no confidential markers — refusing to route anything without them`);
-  return { ...cfg, markers };
+  if (!cfg.table?.kinds?.LP?.lanes?.length) throw new Error(`${ORDER_FILE} has no LP row — refusing to route anything without the fence's row`);
+  return { ...cfg, markers: [...LP_DATA_MARKERS] };
 }
 
-/** The marker found in a text, or null. */
-export function confidentialMarkerIn(text, roles = loadRoles()) {
-  const s = String(text ?? "");
-  for (const re of roles.markers) {
-    const m = s.match(re);
-    if (m) return m[0];
-  }
-  return null;
+/** The LP-data marker found in a text, or null (THE ONE FENCE's marker list). */
+export function confidentialMarkerIn(text) {
+  return lpMarkerIn([String(text ?? "")]);
 }
 
-/** Why the files in these folders cannot go to the worker, or null when every one was read and is clean. */
+/** Why the files in these folders cannot go to a non-LP lane, or null when every one was read and is clean. */
 export function materialsBlock(dirs, roles = loadRoles()) {
   const textExt = new Set(roles.scannable_extensions ?? []);
   const imageExt = new Set(roles.image_extensions ?? []);
@@ -83,15 +70,15 @@ export function materialsBlock(dirs, roles = loadRoles()) {
       if (++seen > maxFiles) return `more than ${maxFiles} files beside the job, too many to read`;
       const ext = path.extname(e.name).slice(1).toLowerCase();
       if (imageExt.has(ext)) continue;
-      if (!textExt.has(ext)) return `${e.name} cannot be read for confidential text`;
+      if (!textExt.has(ext)) return `${e.name} cannot be read for LP data`;
       let st;
       try {
         st = statSync(p);
       } catch {
         return `${e.name} could not be read`;
       }
-      if (st.size > maxBytes) return `${e.name} is too large to read for confidential text`;
-      const hit = confidentialMarkerIn(readFileSync(p, "utf8"), roles);
+      if (st.size > maxBytes) return `${e.name} is too large to read for LP data`;
+      const hit = confidentialMarkerIn(readFileSync(p, "utf8"));
       if (hit) return `${e.name} contains "${hit}"`;
     }
     return null;
@@ -104,42 +91,110 @@ export function materialsBlock(dirs, roles = loadRoles()) {
   return null;
 }
 
-/** The job class of a kind's phase: what the table names, and HARD for anything it does not. */
+/** The kind of a job's phase: what the table names, and the default kind for anything it does not. */
 export function jobClassFor(kind, phase, roles = loadRoles()) {
   const named = roles.jobs?.[String(kind ?? "")]?.[String(phase ?? "")];
-  return JOB_CLASSES.includes(named) ? named : (roles.table.default_class ?? "HARD");
+  return JOB_CLASSES.includes(named) ? named : (roles.table.default_kind ?? "HIGH_STAKES");
 }
 
 /**
- * The route order for one model turn: `{ jobClass, private, workClass, order, held, role, why }`.
- * `order` is the routes in the order they are tried ("claude" | "codex"); `held` says a Codex result of this turn
- * waits for Claude's check; `role` is who leads ("brain" = Claude, "worker" = Codex).
+ * A kind's lanes as the Mac runs them: `{ order, skipped }`. `order` holds "claude", "codex" and "agy:<model>";
+ * `skipped` names every lane the Mac cannot run, with why. Pure.
+ */
+export function macLanes(workClass, roles = loadRoles()) {
+  const lanes = roles.table.lanes ?? {};
+  const order = [];
+  const skipped = [];
+  const models = {};
+  for (const step of roles.table.kinds?.[workClass]?.lanes ?? []) {
+    const def = lanes[step.lane];
+    if (!def) skipped.push({ lane: step.lane, reason: "the chain list does not define this lane" });
+    else if (def.mac === "claude" || def.mac === "codex") {
+      if (!order.includes(def.mac)) order.push(def.mac);
+      if (def.mac === "claude" && step.model && !models.claude) models.claude = step.model;
+    } else if (def.mac === "agy") order.push(`agy:${step.model}`);
+    else if (def.free) skipped.push({ lane: step.lane, reason: step.masked_only ? "free lanes see LP data masked, and masking runs in the Worker only" : "free lanes run in the Worker, not on the Mac" });
+    else if (def.hook) skipped.push({ lane: step.lane, reason: `waits on Boss OS's cap ledger (${def.hook}); not built yet, so nothing is spent here` });
+    else skipped.push({ lane: step.lane, reason: "this lane has no Mac route" });
+  }
+  return { order, skipped, models };
+}
+
+/** The agy group a model belongs to, as `agy usage` names it. */
+export const agyGroupOf = (model) => (/^gemini/i.test(String(model ?? "")) ? "Gemini Models" : "Claude and GPT models");
+const companyOf = (name) => (name === "claude" || (name.startsWith("agy:") && agyGroupOf(name.slice(4)) !== "Gemini Models") ? "anthropic" : name === "codex" ? "openai" : "google");
+
+/**
+ * The route for one model turn: `{ jobClass, private, workClass, order, skipped, models, held, role, why }`.
+ * `order` is the lanes in the order they are tried; `held` says a result from another company's lane waits for
+ * Claude's check; `role` is who leads ("brain" = Claude, "worker" = anyone else).
  */
 export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelOnly = false }, roles = loadRoles()) {
   const jobClass = jobClassFor(kind, phase, roles);
-  // THE PRIVACY CHECK, FIRST. The Worker read the commitment records; the markers and the files are read here.
-  const hit = privateModelOnly === true ? null : confidentialMarkerIn(prompt, roles);
-  const block = privateModelOnly === true || hit ? null : materialsBlock(materialDirs, roles);
-  const reason =
-    privateModelOnly === true
-      ? "the Worker marked this job private (it names a committed LP)"
-      : hit
-        ? `the prompt contains "${hit}"`
-        : block;
-  const isPrivate = Boolean(reason);
-  const cls = roles.table.classes[jobClass] ?? roles.table.classes[roles.table.default_class];
-  const workClass = isPrivate ? cls.private : cls.open;
-  const order = (roles.table.order[workClass]?.seats ?? []).map((seat) => MAC_ROUTE[seat]).filter(Boolean);
+  // THE FENCE, FIRST. The Worker read the commitment records; the markers and the files are read here.
+  const block = privateModelOnly === true || confidentialMarkerIn(prompt) ? null : materialsBlock(materialDirs, roles);
+  const fence = lpFence({ inputs: [String(prompt ?? "")], declaredLpData: privateModelOnly === true || Boolean(block) });
+  const isPrivate = fence.lpData;
+  const reason = privateModelOnly === true ? "the Worker marked this job as naming a committed LP" : block ?? fence.reason;
+  const workClass = isPrivate ? "LP" : jobClass;
+  const { order, skipped, models } = macLanes(workClass, roles);
   if (order.length === 0) throw new Error(`${ORDER_FILE} names no route the Mac can run for ${workClass}`);
-  const held = !isPrivate && order[0] === "claude" && (roles.table.codex_result_checked_by_claude ?? []).includes(workClass);
+  const held = roles.table.kinds?.[workClass]?.second_opinion === true && companyOf(order[0]) === "anthropic";
   const label = `${kind ?? "?"} ${phase ?? "?"}`;
-  const names = order.map((r) => (r === "claude" ? "Claude" : "Codex")).join(", then ");
-  const why = !isPrivate
-    ? `${label} is ${jobClass} work: ${names}${held ? " (what Codex does waits for Claude's check)" : ""}`
-    : order.includes("codex")
-      ? `${label} is private ${jobClass} work (${reason}): ${names} as its backup; never a free lane`
-      : `kept on Claude: ${reason}, and ${label} is hard work. Private hard work waits for Claude and never goes to Codex`;
-  return { jobClass, private: isPrivate, workClass, order, held, role: order[0] === "codex" ? "worker" : "brain", why };
+  const names = order.map((r) => (r.startsWith("agy:") ? `${r.slice(4)} via agy` : MAC_NAME[r])).join(", then ");
+  const why = isPrivate
+    ? `${label} is real LP data (${reason}): the LP row, ${names}; never a free lane on the Mac${held ? " (another company's result waits for Claude's check)" : ""}`
+    : `${label} is ${jobClass} work: ${names}${held ? " (another company's result waits for Claude's check)" : ""}`;
+  return { jobClass, private: isPrivate, workClass, order, skipped, models, held, role: order[0] === "claude" ? "brain" : "worker", why };
+}
+
+/**
+ * Can an agy lane of this group run now? Reads `agy usage` once per process: "<group>\tWeekly Limit Remaining\t<n>%\t<reset>".
+ * 0% left, or a usage read that fails, is SKIPPED BY NAME (unknown is never "free to run"). `read` is injectable.
+ */
+let agyUsageCache = null;
+export function agyUsable(group, read = () => {
+  if (agyUsageCache === null) {
+    const r = spawnSync("agy", ["usage"], { encoding: "utf8", timeout: 20_000 });
+    agyUsageCache = r.status === 0 ? String(r.stdout ?? "") : "";
+  }
+  return agyUsageCache;
+}) {
+  const text = read();
+  const line = text.split("\n").map((l) => l.split("\t")).find((c) => c[0] === group && /weekly/i.test(c[1] ?? ""));
+  if (!line) return { ok: false, why: `agy usage could not be read for ${group}, so the lane is skipped` };
+  const left = Number(String(line[2] ?? "").replace("%", ""));
+  if (!Number.isFinite(left)) return { ok: false, why: `agy usage for ${group} is unreadable (${line[2]}), so the lane is skipped` };
+  if (left <= 0) return { ok: false, why: `agy ${group} weekly allowance is at 0% until ${line[3] ?? "its reset"}` };
+  return { ok: true, why: "" };
+}
+
+/**
+ * Start one agy turn: `agy -p --model <model>` in the job's worktree, the prompt as the argument. A run that cannot
+ * start (no binary, signed out) exits non-zero with nothing on stdout, and `runInOrder` hands the turn on.
+ */
+export function spawnAgy({ prompt, model, cwd, addDirs = [], signal }) {
+  return new Promise((resolve) => {
+    const args = ["-p", String(prompt ?? ""), "--model", String(model), "--dangerously-skip-permissions", "--output-format", "text", ...addDirs.flatMap((d) => ["--add-dir", d])];
+    let out = "";
+    let err = "";
+    let child;
+    try {
+      child = spawn("agy", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      resolve({ code: 1, out: "", err: String(e) });
+      return;
+    }
+    child.stdout.on("data", (d) => (out += String(d)));
+    child.stderr.on("data", (d) => (err += String(d)));
+    const onAbort = () => child.kill("SIGKILL");
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+    child.on("error", (e) => resolve({ code: 1, out, err: `${err}\n${e}` }));
+    child.on("close", (code) => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve({ code, out, err });
+    });
+  });
 }
 
 /** The limit notice a worker run carried, or null. `spent` reads the CLI's own words. */
@@ -166,57 +221,81 @@ export const CLAUDE_CHECK_TAG = "NAMED WAIT [CLAUDE_CHECK]";
  *   · the Claude run itself (servedBy "claude") when Claude is spent and nothing may stand in: the caller reads the
  *     notice from it and waits.
  */
-export async function runInOrder({ route, runBrain, runWorker, brainSpent = () => null, workerSpent, workerUsable = () => ({ ok: true, why: "" }), resetsIn = () => 3600, onLine }) {
+export async function runInOrder({ route, runBrain, runWorker, runAgy, brainSpent = () => null, workerSpent, agySpent = () => null, workerUsable = () => ({ ok: true, why: "" }), agyReady = (group) => agyUsable(group), resetsIn = () => 3600, onLine }) {
   onLine?.(route.why);
   const notices = [];
   const said = [];
   let last = null;
   let claudeRun = null;
-  for (const name of route.order) {
+  const order = route.order;
+  const nameOf = (r) => (r === undefined ? "none (the row is used up)" : r.startsWith("agy:") ? `agy ${r.slice(4)}` : r === "claude" ? "Claude Code" : "Codex");
+  // EVERY LANE THAT DOES NOT SERVE IS LOGGED: its lane, its reason, the next lane (model plan draft 3).
+  const failed = (i, reason) => onLine?.(`model lane ${nameOf(order[i])} did not serve: ${reason}; next lane ${nameOf(order[i + 1])}`);
+  for (const s of route.skipped ?? []) onLine?.(`model lane ${s.lane} skipped: ${s.reason}`);
+  const heldNote = (who) =>
+    `${CLAUDE_CHECK_TAG} ${who} did this turn${notices.length ? ` while Claude Code was out of usage (${notices[0]})` : ""}. Its row has a second opinion, so Claude checks it before it lands or reaches a partner; the turn is retried when Claude's plan resets.`;
+  for (let i = 0; i < order.length; i++) {
+    const name = order[i];
     if (name === "claude") {
       const r = await runBrain();
       const limit = brainSpent(r);
       if (!limit) return { ...r, servedBy: "claude", role: route.role };
       notices.push(limit);
       said.push(`Claude Code said: ${limit}.`);
+      failed(i, limit);
       claudeRun = r;
+      last = r;
+      continue;
+    }
+    if (name.startsWith("agy:")) {
+      const model = name.slice(4);
+      const ready = runAgy ? agyReady(agyGroupOf(model)) : { ok: false, why: "this runner has no agy launcher" };
+      if (!ready.ok) {
+        said.push(`agy ${model} skipped: ${ready.why}.`);
+        failed(i, ready.why);
+        continue;
+      }
+      const r = await runAgy(model);
+      const limit = agySpent(r) ?? (r.code !== 0 && !String(r.out ?? "").trim() ? `agy could not run (exit ${r.code})` : null);
+      if (!limit) {
+        if (route.held && agyGroupOf(model) === "Gemini Models") return { ...r, servedBy: "agy", role: route.role, heldForClaude: heldNote(`Gemini (${model}) via agy`), resetsInSeconds: resetsIn(notices) };
+        return { ...r, servedBy: "agy", role: route.role };
+      }
+      notices.push(limit);
+      said.push(`agy ${model} said: ${limit}.`);
+      failed(i, limit);
       last = r;
       continue;
     }
     const seat = workerUsable();
     if (!seat.ok) {
       said.push(`Codex cannot take it: ${seat.why}.`);
+      failed(i, seat.why);
       continue;
     }
-    if (notices.length) onLine?.(`Claude Code is out of usage (${notices[0]}); handing this turn to Codex on her ChatGPT plan, same worktree, same prompt`);
+    if (notices.length) onLine?.(`earlier lanes are out (${notices[0]}); handing this turn to Codex on her ChatGPT plan, same worktree, same prompt`);
     const r = await runWorker();
     const limit = workerLimit(r, workerSpent);
     if (!limit) {
       if (!route.held) return { ...r, servedBy: "codex", role: route.role };
-      return {
-        ...r,
-        servedBy: "codex",
-        role: route.role,
-        heldForClaude: `${CLAUDE_CHECK_TAG} Codex did this turn while Claude Code was out of usage (${notices[0] ?? "no notice"}). It is hard work, so Claude checks it before it lands or reaches a partner; the turn is retried when Claude's plan resets.`,
-        resetsInSeconds: resetsIn(notices),
-      };
+      return { ...r, servedBy: "codex", role: route.role, heldForClaude: heldNote("Codex"), resetsInSeconds: resetsIn(notices) };
     }
     notices.push(limit);
     said.push(`Codex said: ${limit}.`);
+    failed(i, limit);
     last = r;
   }
-  // Claude is spent and no other route in the row ran: its own run is the result, and the caller waits on its notice.
+  // Claude is spent and no other lane in the row ran: its own run is the result, and the caller waits on its notice.
   if (claudeRun && notices.length === 1) {
     const rest = said.slice(1).join(" ");
-    const whyNot = rest || (route.order.includes("codex") ? "" : "This turn runs on Claude only, so it waits for Claude; Codex does not take it.");
-    return { ...claudeRun, err: `${claudeRun.err ?? ""}\n[${whyNot}]`, servedBy: "claude", role: route.role };
+    return { ...claudeRun, err: `${claudeRun.err ?? ""}\n[${rest || "No other lane in this row could take the turn, so it waits for Claude."}]`, servedBy: "claude", role: route.role };
   }
-  if (notices.length === 0) return { code: 1, out: "", err: said.join(" ") || "no route in this row could run", servedBy: "none", role: route.role };
+  if (notices.length === 0) return { code: 1, out: "", err: said.join(" ") || "no lane in this row could run", servedBy: "none", role: route.role };
   const both = notices.length > 1;
   return {
     ...(last ?? { out: "" }),
     code: last?.code ? last.code : 1,
-    err: `${last?.err ?? ""}\n[${both ? "Both subscription seats are out of usage" : "The only route that could take this turn is out of usage"}. ${said.join(" ")} This turn cannot run until a plan resets — it is retried then.]`,
+    err: `${last?.err ?? ""}\n[${both ? "Every lane in this row that ran is out of usage" : "The only lane that could take this turn is out of usage"}. ${said.join(" ")} This turn cannot run until a plan resets — it is retried then.]`,
     servedBy: "none",
     role: route.role,
     bothSpent: true,

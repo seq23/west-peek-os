@@ -72,7 +72,7 @@ import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../li
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
-import { routeFor, runInOrder } from "../lib/model-roles.mjs";
+import { routeFor, runInOrder, spawnAgy } from "../lib/model-roles.mjs";
 import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
 import { landLinesNote, parseLandCheck, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
@@ -525,6 +525,58 @@ export function inertSeveralRebuild(job, heads) {
   return Array.isArray(heads) && heads.length > 0 && heads.every((h) => inertRebuild(job, h?.before, h?.after));
 }
 
+/** True when any repo's branch head moved in this run (a head git could not read never counts as moved). Pure. */
+export function severalChanged(heads) {
+  return (heads ?? []).some((h) => typeof h?.before === "string" && h.before && typeof h?.after === "string" && h.after && h.before !== h.after);
+}
+
+/** The part of a several-repo job a `run()` is building, or null on a one-repo job. Pure. */
+export function partOf(job) {
+  const repo = job?.part?.repo;
+  if (typeof repo !== "string" || !repo) return null;
+  return { repo, others: Array.isArray(job.part.others) ? job.part.others.map(String) : [] };
+}
+
+/** One repo's job, cut from a several-repo job: the one-repo road builds it (#638). Pure. */
+export function partJobFor(job, p, parts) {
+  const { parts: _every, ...rest } = job ?? {};
+  const repos = (parts ?? []).map((x) => x.repo);
+  return {
+    ...rest,
+    target_repo: p.repo,
+    github_repo: p.github_repo ?? null,
+    property_host: p.property_host,
+    sites: p.sites,
+    pages_hosts: p.pages_hosts ?? [],
+    pr: p.pr ?? null,
+    new_repo: p.new_repo === true,
+    request: `${job.request ?? job.ask ?? ""}\n\n(${p.repo}'s part: ${p.ask})`,
+    rebuild_repos: repos,
+    part: { repo: p.repo, others: repos.filter((r) => r !== p.repo) },
+  };
+}
+
+/** Adds one repo's BUILD report to the joined lists; items and holds are named by their repo. */
+export function joinPartReport(joined, repo, r) {
+  const named = (x) => ({ ...x, item: `${repo}: ${x.item}`.slice(0, 200) });
+  for (const [key, map] of [["items", named], ["review_holds", named], ["answers", null], ["missing_materials", null], ["filled_materials", null], ["visible_placeholders", null], ["missing_secrets", null], ["runs", null], ["deliverables", null]]) {
+    if (Array.isArray(r?.[key])) joined[key].push(...(map ? r[key].map(map) : r[key]));
+  }
+  for (const c of Array.isArray(r?.carried_jobs) ? r.carried_jobs : []) if (!joined.carried_jobs.includes(c)) joined.carried_jobs.push(c);
+  return joined;
+}
+
+/** The joined lists as report fields; a list no repo reported is left out, never sent empty as "none". Pure. */
+export function joinedFields(joined) {
+  const out = { items: joined.items, answers: joined.answers, review_holds: joined.review_holds, missing_materials: joined.missing_materials, filled_materials: joined.filled_materials };
+  if (joined.visible_placeholders.length) out.visible_placeholders = joined.visible_placeholders.slice(0, 50);
+  if (joined.carried_jobs.length) out.carried_jobs = joined.carried_jobs;
+  if (joined.missing_secrets.length) out.missing_secrets = joined.missing_secrets;
+  if (joined.runs.length) out.runs = joined.runs;
+  if (joined.deliverables.length) out.deliverables = joined.deliverables;
+  return out;
+}
+
 /** The rule for reading a package, the same words in every prompt that reads one. */
 export const PACKAGE_TRUTH_RULE =
   "PACKAGE TRUTH: before you list anything as missing or ask about it, check DRIVE_MANIFEST.json (and fetch the file if you need to see it). A file that is present outweighs any document saying it is absent. When two package documents conflict, follow the one that declares precedence (\"this README controls\") and name the conflict in the plan — never ask the partner about it.";
@@ -660,6 +712,10 @@ export async function runModel(opts, deps = {}) {
     route,
     runBrain: deps.runBrain ?? (() => spawnClaude(opts)),
     runWorker: deps.runWorker ?? (() => spawnCodex(opts)),
+    // agy (her Google AI Pro plan) stands in the row where the chain list puts it; skipped by name at 0% (model plan draft 3).
+    // A caller that injects its own Claude or Codex (a test, a dry run) never starts the real agy by accident.
+    runAgy: deps.runAgy ?? (deps.runBrain || deps.runWorker ? undefined : (model) => spawnAgy({ prompt: opts.prompt, model, cwd: opts.cwd, addDirs: opts.addDirs ?? [], signal: opts.signal })),
+    agyReady: deps.agyReady,
     brainSpent,
     workerSpent: deps.workerSpent ?? codexSpentUsage,
     // Codex counts only when it is signed in with her ChatGPT plan, never an API key (which bills per token).
@@ -997,6 +1053,19 @@ export function claudeSpentUsage({ out, err }) {
   }
 }
 
+/*
+ * THE CLI'S OWN LAST WORDS STAY LAST (4 Dec 2026, wc_e1d13d5c). On a non-zero exit this script used to append its
+ * own "withheld from the model's environment: <every vault name>" line to the CLI's stderr. The vault has grown past
+ * 2,000 characters of names, so that one line filled the tail the usage detector reads, and Codex's "ERROR: You've
+ * hit your usage limit" just above it went unseen: a spent Codex read as a failed turn ("wrote no result file") and
+ * the row never fell through to the next lane. The names are logged as the turn starts; the result carries them
+ * apart, and `err` is only what the CLI said.
+ */
+/** A model CLI's result: its own stdout and stderr untouched, the withheld names apart. Pure. */
+export function cliResult(code, out, err, withheld) {
+  return { code, out, err, withheld: strippedNote(withheld ?? []) };
+}
+
 /** Run `codex exec` in the worktree with the same prompt on stdin, killable by the job's signal. */
 async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
   // Only the job folders are added: NO git directory (31 Oct 2026). Codex's sandbox keeps git metadata
@@ -1016,10 +1085,10 @@ async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
     child.stderr.on("data", (d) => (err += String(d)));
     const onAbort = () => child.kill("SIGKILL");
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (e) => resolve({ code: -1, out, err: `${err}\n${e.message}\n${strippedNote(withheld)}` }));
+    child.on("error", (e) => resolve(cliResult(-1, out, `${err}\n${e.message}`, withheld)));
     child.on("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
-      resolve({ code, out, err: code === 0 ? err : `${err}\n${strippedNote(withheld)}` });
+      resolve(cliResult(code, out, err, withheld));
     });
     child.stdin.end(prompt);
   });
@@ -1074,11 +1143,11 @@ function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine }) {
     child.stderr.on("data", (d) => (err += String(d)));
     const onAbort = () => child.kill("SIGKILL");
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (e) => resolve({ code: -1, out, err: `${err}\n${e.message}\n${strippedNote(withheld)}` }));
+    child.on("error", (e) => resolve(cliResult(-1, out, `${err}\n${e.message}`, withheld)));
     child.on("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
       // A failure names what the model was not given, so a missing variable is never a mystery.
-      resolve({ code, out, err: code === 0 ? err : `${err}\n${strippedNote(withheld)}` });
+      resolve(cliResult(code, out, err, withheld));
     });
     child.stdin.end(prompt);
   });
@@ -1694,12 +1763,15 @@ export async function run(job, ctx) {
   if (created && !created.ok) return { phase, status: "failed", reason: created.why };
   const checkout = await ensureCheckout(repoPath, job.github_repo ?? null, progress);
   if (!checkout.ok) return { phase, status: "failed", reason: checkout.why };
-  const names = namesFor(job.card?.id ?? "card", null, job.card?.created_at);
+  // ONE BUILD FOR 1..N REPOS (#638): a part of a several-repo job runs this same road in its own worktree.
+  const part = partOf(job);
+  const names = namesFor(job.card?.id ?? "card", part?.repo ?? null, job.card?.created_at);
   const staged = stagedBranchFor(job, names.branch);
   if (staged) Object.assign(names, { stagedFrom: names.branch, branch: staged });
   const jobDir = ctx.jobDir;
   mkdirSync(jobDir, { recursive: true });
-  const packageDir = path.join(path.dirname(names.worktree), `pkg-${path.basename(names.worktree).replace(/^wt-/, "")}`);
+  // One package per card, shared by every repo of the job (the repo-less worktree name).
+  const packageDir = path.join(path.dirname(names.worktree), `pkg-${path.basename(namesFor(job.card?.id ?? "card").worktree).replace(/^wt-/, "")}`);
   const resultPath = path.join(jobDir, `result-${phase}.json`);
   if (existsSync(resultPath)) rmSync(resultPath);
 
@@ -1779,7 +1851,7 @@ export async function run(job, ctx) {
   const stagedPr = names.stagedFrom && phase === "BUILD" ? await ensureStagedPr(names, job, progress).catch((err) => ({ error: err instanceof Error ? err.message : String(err) })) : null;
   if (stagedPr?.error || (stagedPr && !stagedPr.url)) return { phase, status: "failed", reason: `could not open the staged PR for ${names.branch}: ${String(stagedPr.error ?? "gh returned no url").slice(0, 300)}` };
   const stageLines = stageContextLines(names, stagedPr);
-  const prompt = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...extraLines, ...stageLines] })}`;
+  const prompt = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, thisPart: part?.repo ?? null, extraLines: [...extraLines, ...stageLines] })}`;
   writeFileSync(path.join(jobDir, `prompt-${phase}.md`), prompt);
   progress(`model turn (${job.model} if Claude) for ${phase}`);
   let claude = await runModel({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
@@ -1798,7 +1870,7 @@ export async function run(job, ctx) {
     },
     rerun: async (_done, round, withNote) => {
       rmSync(resultPath, { force: true });
-      const again = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, extraLines: [...repoLines(book, secrets, outDir, runsDone, job), ...stageLines] })}${withNote ? `\n${withNote}` : ""}`;
+      const again = `${readPorterPrompt(phase)}\n${renderContext(job, { ...names, packageDir, jobDir, resultPath, planText, landOutput, mergeSha, attachments, thisPart: part?.repo ?? null, extraLines: [...repoLines(book, secrets, outDir, runsDone, job), ...stageLines] })}${withNote ? `\n${withNote}` : ""}`;
       claude = await runModel({ job, prompt: again, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
       finishIfCodex(claude, { phase, resultPath, worktree: names.worktree, branch: names.branch, jobDir, progress });
       writeFileSync(path.join(jobDir, `claude-${phase}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
@@ -1837,7 +1909,8 @@ export async function run(job, ctx) {
   if (phase === "BUILD") {
     // A REBUILD THAT MOVED NOTHING FAILS HERE, before any PR is read or any preview is sent.
     const headAfter = await headOf(names.worktree);
-    if (inertRebuild(job, headBefore, headAfter)) {
+    // A part's head may rightly stay put (his changes can belong to one site only): the several-repo caller decides.
+    if (!part && inertRebuild(job, headBefore, headAfter)) {
       return { phase, status: "failed", reason: `the rebuild made no commit for the partner's words: "${String(job.rebuild.changes ?? "").slice(0, 200)}" — the branch head is still ${headBefore.slice(0, 12)}. A remark about the site is a change to make, not a note to acknowledge.` };
     }
     /*
@@ -1846,7 +1919,7 @@ export async function run(job, ctx) {
      * forward — `configLines` is built entirely from `applyPagesEnv`'s return.
      */
     // THE v1.0 BAR, PART 1: a fresh-eyes review before the PR is read; its fixes land on the same branch.
-    const reviewed = await reviewBuild({ job, base: prompt, result, names, jobDir, packageDir, resultPath, ctx, progress, settleRuns });
+    const reviewed = await reviewBuild({ job, base: prompt, result, names, jobDir, packageDir, resultPath, ctx, progress, settleRuns, tag: part ? `-${part.repo}` : "", otherParts: part?.others ?? [] });
     if (reviewed.report) return { ...reviewed.report, ...carried };
     result = reviewed.result;
     if (Array.isArray(result.items)) carried.items = itemsOf(result);
@@ -1904,6 +1977,7 @@ export async function run(job, ctx) {
       // 28 Sep 2026: the script's own observation — did this run move the branch, and to where.
       changed: headBefore !== null && headAfter !== null && headBefore !== headAfter,
       head_sha: headAfter ?? undefined,
+      head_before: headBefore ?? undefined,
       check_state: checks.state,
       check_url: checks.url ?? undefined,
       preview_url: previewUrl ?? undefined,
@@ -2634,74 +2708,32 @@ async function runSeveral(job, ctx) {
   }
 
   if (phase === "BUILD") {
+    /*
+     * ONE BUILD FOR 1..N REPOS (#638, 4 Dec 2026, wc_e1d13d5c). This loop used to be a second copy of the one-repo BUILD
+     * and kept missing what the one-repo road had: the RUNBOOK runs loop (#627), cross-repo holds (#631), a rebuild that
+     * built nothing (1 Dec), and on 4 Dec the `changed` flag. Without it the Worker read every several-repo rebuild as
+     * "BUILD moved nothing", and two builds that had built Scooter's thirteen changes were spent as failed attempts (the
+     * PR self-review, the private-document check, the keys and placeholders were missing too). Now each repo that builds
+     * runs `run()` itself, as a part, and this loop only chooses the repos and joins their reports.
+     */
     const reports = [];
-    const items = [];
-    const answers = [];
-    const reviewHolds = [];
-    const stillMissing = [];
-    const filledNow = [];
+    const joined = { items: [], answers: [], review_holds: [], missing_materials: [], filled_materials: [], visible_placeholders: [], carried_jobs: [], missing_secrets: [], runs: [], deliverables: [] };
     let anyRebuilt = false;
+    const notes = [];
     // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
     const heads = [];
     for (const p of parts) {
-      let proof = "";
       if (building.has(p.repo)) {
-        const headBefore = await headOf(p.names.worktree);
-        const resultPath = path.join(jobDir, `result-BUILD-${p.repo}.json`);
-        if (existsSync(resultPath)) rmSync(resultPath);
-        const partJob = { ...job, target_repo: p.repo, property_host: p.property_host, sites: p.sites, request: `${job.request ?? job.ask ?? ""}\n\n(${p.repo}'s part: ${p.ask})`, rebuild_repos: parts.map((x) => x.repo) };
-        const partOut = path.join(jobDir, "out");
-        const runsDone = [];
-        const contextFor = () => `${readPorterPrompt(phase)}\n${renderContext(partJob, { ...p.names, packageDir, jobDir, resultPath, planText: job.plan?.text ?? null, attachments: assets.attachments, thisPart: p.repo, extraLines: repoLines(p.book, p.secrets, partOut, runsDone, partJob) })}`;
-        const prompt = contextFor();
-        writeFileSync(path.join(jobDir, `prompt-BUILD-${p.repo}.md`), prompt);
-        progress(`model turn (${job.model} if Claude) for BUILD of ${p.repo}`);
-        let claude = await runModel({ job, prompt, model: job.model, cwd: p.names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-        finishIfCodex(claude, { phase, resultPath, worktree: p.names.worktree, branch: p.names.branch, jobDir, progress });
-        writeFileSync(path.join(jobDir, `claude-BUILD-${p.repo}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
-        let { result, problem } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", "BUILD");
-        // The same runs loop as one repo: this repo's RUNBOOK, worktree and keys; each turn sees the runs done so far.
-        const settleRuns = makeRunSettler({
-          apply: async (runs) => {
-            const done = await applyRuns(runs, { base: p.book.mayRun, job: partJob, phase }, p.names.worktree, ctx.env, p.secrets.allowed, progress);
-            runsDone.push(...done);
-            return done;
-          },
-          rerun: async (_done, round, withNote) => {
-            rmSync(resultPath, { force: true });
-            const again = `${contextFor()}${withNote ? `\n${withNote}` : ""}`;
-            claude = await runModel({ job, prompt: again, model: job.model, cwd: p.names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-            finishIfCodex(claude, { phase, resultPath, worktree: p.names.worktree, branch: p.names.branch, jobDir, progress });
-            writeFileSync(path.join(jobDir, `claude-BUILD-${p.repo}-runs${withNote ? "-fix" : ""}${round + 1}.out`), `${claude.out}\n--- stderr ---\n${claude.err}`);
-            return readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", "BUILD");
-          },
-        });
-        if (result?.status === "needs_runs") ({ result, problem } = await settleRuns(result));
-        const wanted = job.drive?.folder_id ? assetsRequested(result) : [];
-        if (wanted.length) {
-          const fetched = await fetchDriveAssets(path.join(packageDir, "drive"), wanted, ctx, jobDir, progress);
-          if (!fetched.ok) return { phase, status: "failed", reason: `${p.repo}: ${fetched.reason}`, parts: reports };
-          rmSync(resultPath, { force: true });
-          claude = await runModel({ job, prompt: `${prompt}\n\nFETCHED FOR YOU SINCE YOUR LAST TRY: ${wanted.join(", ")} — now in ${path.join(packageDir, "drive")}.`, model: job.model, cwd: p.names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress, phase });
-          finishIfCodex(claude, { phase, resultPath, worktree: p.names.worktree, branch: p.names.branch, jobDir, progress });
-          ({ result, problem } = readResult(existsSync(resultPath) ? readFileSync(resultPath, "utf8") : "", "BUILD"));
-        }
-        if (Array.isArray(result?.missing_materials)) stillMissing.push(...result.missing_materials);
-        if (Array.isArray(result?.filled_materials)) filledNow.push(...result.filled_materials);
-        if (spentReport(phase, claude, result)) return { ...spentReport(phase, claude, result), parts: reports };
-        if (!result) return { phase, status: "failed", reason: `BUILD of ${p.repo} ended (claude exit ${claude.code}) but ${problem}`, parts: reports };
-        if (result.status !== "ok") return { phase, status: result.status, reason: `${p.repo}: ${String(result.reason).slice(0, 1400)}`, parts: reports };
-        const reviewed = await reviewBuild({ job, base: prompt, result, names: p.names, jobDir, packageDir, resultPath, ctx, progress, tag: `-${p.repo}`, otherParts: parts.map((x) => x.repo).filter((r) => r !== p.repo), settleRuns });
-        if (reviewed.report) return { ...reviewed.report, reason: `${p.repo}: ${reviewed.report.reason ?? ""}`.slice(0, 1500), parts: reports };
-        result = reviewed.result;
-        items.push(...itemsOf(result).map((i) => ({ ...i, item: `${p.repo}: ${i.item}`.slice(0, 200) })));
-        answers.push(...answersOf(result));
-        reviewHolds.push(...reviewHoldsOf(result).map((h) => ({ ...h, item: `${p.repo}: ${h.item}`.slice(0, 200) })));
-        const configLines = await applyPagesEnv(result.pages_env, ctx.env, progress, registryAllowance(p.book, p.secrets), { branch: p.names.branch });
-        proof = [String(result.proof ?? "").slice(0, 6000), reviewed.line, ...configLines, ...runLines(runsDone)].filter(Boolean).join("\n");
+        progress(`BUILD of ${p.repo}, the one-repo road`);
+        const r = await run(partJobFor(job, p, parts), { ...ctx, jobDir: path.join(jobDir, p.repo) });
+        if (r.status !== "ok") return { ...r, phase, reason: `${p.repo}: ${String(r.reason ?? r.status)}`.slice(0, 1500), parts: reports };
         anyRebuilt = true;
-        heads.push({ repo: p.repo, before: headBefore, after: await headOf(p.names.worktree) });
+        heads.push({ repo: p.repo, before: r.head_before ?? null, after: r.head_sha ?? null });
+        joinPartReport(joined, p.repo, r);
+        if (r.notes) notes.push(`${p.repo}: ${r.notes}`);
+        reports.push({ repo: p.repo, pr_url: r.pr_url, pr_number: r.pr_number, branch: r.branch, check_state: r.check_state, check_url: r.check_url, preview_url: r.preview_url, changed_files: r.changed_files, proof: r.proof || undefined });
+        continue;
       }
       let pr;
       try {
@@ -2713,13 +2745,8 @@ async function runSeveral(job, ctx) {
       const previewUrl = checks.state === "GREEN" ? await previewUrlFor(p.names.worktree, pr.number, progress, p.pages_hosts ?? [], p.names.branch, ctx.env, ctx.signal) : null;
       const undeployed = undeployedPreviewReason(checks.state, previewUrl, p.pages_hosts, pr.url);
       if (undeployed) return { phase, status: "failed", reason: `${p.repo}: ${undeployed}`, parts: reports };
-      if (previewUrl && proof) {
-        const firstRun = await firstRunOn(p.names.worktree, previewUrl, ctx.env, p.secrets.allowed, progress);
-        if (!firstRun.ok) return { phase, status: "failed", reason: `${p.repo}: ${firstRun.line}`.slice(0, 1500), parts: reports };
-        proof = `${proof}\n${firstRun.line}`;
-      }
       const changedFiles = await changedFilesFor(p.names.worktree, pr.number);
-      reports.push({ repo: p.repo, pr_url: pr.url, pr_number: pr.number, branch: p.names.branch, check_state: checks.state, check_url: checks.url ?? undefined, preview_url: previewUrl ?? undefined, changed_files: changedFiles, proof: proof || undefined });
+      reports.push({ repo: p.repo, pr_url: pr.url, pr_number: pr.number, branch: p.names.branch, check_state: checks.state, check_url: checks.url ?? undefined, preview_url: previewUrl ?? undefined, changed_files: changedFiles, proof: undefined });
     }
     // A REBUILD THAT MOVED NOTHING IN ANY REPO FAILS, as the one-repo path does: never the old preview offered as his changes.
     if (inertSeveralRebuild(job, heads)) {
@@ -2731,14 +2758,18 @@ async function runSeveral(job, ctx) {
       status: "ok",
       pr_url: reports.map((r) => r.pr_url).join(" · "),
       materials,
+      // The script's own observation, as on one repo: did this run move any repo's branch.
+      ...(anyRebuilt ? { changed: severalChanged(heads) } : {}),
       check_state: red.some((r) => r.check_state === "RED") ? "RED" : red.length ? "PENDING" : "GREEN",
       proof: reports.map((r) => `── ${r.repo} ──\n${r.proof ?? "(re-observed; built in an earlier run)"}`).join("\n\n"),
       parts: reports,
-      // What is still missing after THIS rebuild, across every repo rebuilt (absent when none was).
-      ...(anyRebuilt ? { missing_materials: stillMissing, filled_materials: filledNow, items, answers, review_holds: reviewHolds } : {}),
+      // What THIS rebuild reported, across every repo rebuilt (absent when none was).
+      ...(anyRebuilt ? joinedFields(joined) : {}),
       reason: red.length ? `not every PR is green: ${red.map((r) => `${r.repo} ${r.check_state} (${r.pr_url})`).join(", ")}` : undefined,
+      ...(notes.length ? { notes: notes.join(" · ").slice(0, 2000) } : {}),
     };
   }
+
 
   // LAND. The recorded gate passed in run(); now EVERY PR's checks are read again, live, and one
   // that is not green holds every repo. Only then does ~/bin/land run, one repo after another.

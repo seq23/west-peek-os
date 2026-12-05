@@ -67,6 +67,7 @@ export const KEEPS_THE_CARD: ReadonlyArray<readonly [table: string, column: stri
   ["browser_task", "work_card_id"],
   ["capability_after_action", "work_card_id"],
   ["card_drive_file", "work_card_id"],
+  ["chief_mail_read", "work_card_id"],
   ["drive_watch", "work_card_id"],
   ["employee_handoff", "work_card_id"],
   ["ic_followup", "work_card_id"],

@@ -135,51 +135,51 @@ describe("Parker's collision, resolved: Free only, a search call, a seat that ca
   beforeEach(() => setLever("FREE_ONLY"));
 
   it("a routine search starts on the $0 search lane; when that lane stops by name the Codex seat serves it at $0, with the counted searches on the row", async () => {
-    await awake("codex", true);
-    const c = claimer(["codex"]);
+    await awake("claude_code", true);
+    const c = claimer(["claude_code"]);
     const v = vendors();
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status).toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT SEARCH ANSWER (codex)");
-    expect(run.model).toBe("codex-local");
+    expect(run.output_text).toContain("SEAT SEARCH ANSWER (claude_code)");
+    expect(run.model).toBe("claude-code-local");
     // 13 Nov 2026: routine work starts free. The free search lane was asked first and found nothing it may show
     // (the stub returns no sources), so the same run moved up to Codex. No model that costs money was asked.
     expect(v.models.filter(Boolean), "no paid search model was asked").toEqual([]);
     const attempts = JSON.parse((await t.db.prepare("SELECT attempts_json FROM ai_run_routing WHERE ai_run_id = ?1").bind(run.id).first<{ attempts_json: string }>())!.attempts_json) as Array<{ provider_key: string; outcome: string }>;
-    expect(attempts.map((a) => [a.provider_key, a.outcome])).toEqual([["free_search", "FAILED_OVER"], ["codex", "COMPLETED"]]);
+    expect(attempts.map((a) => [a.provider_key, a.outcome])).toEqual([["free_search", "FAILED_OVER"], ["claude_code", "COMPLETED"]]);
     const [row] = await rows();
-    expect(row).toMatchObject({ seat: "codex", status: "REPORTED", needs_search: 1, search_events: 5 });
+    expect(row).toMatchObject({ seat: "claude_code", status: "REPORTED", needs_search: 1, search_events: 5 });
     expect(JSON.parse(row!.search_queries_json!)).toContain("2026 Black Bar Association event sponsors");
   }, 60_000);
 
   it("a search does not START on the free search lane once that lane failed its last two tries at this kind of work: the third run leads on the seat (13 Nov 2026, wc_946f0b75…)", async () => {
-    await awake("codex", true);
-    const c = claimer(["codex"]);
+    await awake("claude_code", true);
+    const c = claimer(["claude_code"]);
     const lanesOf = async (id: string) =>
       (JSON.parse((await t.db.prepare("SELECT attempts_json FROM ai_run_routing WHERE ai_run_id = ?1").bind(id).first<{ attempts_json: string }>())!.attempts_json) as Array<{ provider_key: string; outcome: string }>).map((a) => [a.provider_key, a.outcome]);
     for (let n = 0; n < 2; n++) {
       const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: vendors().fetchImpl });
       expect(run.status).toBe("COMPLETED");
-      expect(await lanesOf(run.id), "the same run moved from the failed free search to the seat").toEqual([["free_search", "FAILED_OVER"], ["codex", "COMPLETED"]]);
+      expect(await lanesOf(run.id), "the same run moved from the failed free search to the seat").toEqual([["free_search", "FAILED_OVER"], ["claude_code", "COMPLETED"]]);
     }
     const { run: third } = await runAi(env(), SEARCH_CALL(), { fetchImpl: vendors().fetchImpl });
     await c.stop();
     expect(third.status).toBe("COMPLETED");
-    expect(await lanesOf(third.id), "the free search lane is not asked a third time running").toEqual([["codex", "COMPLETED"]]);
+    expect(await lanesOf(third.id), "the free search lane is not asked a third time running").toEqual([["claude_code", "COMPLETED"]]);
   }, 90_000);
 
   it("a real caller accepts it — searchQuestion returns the seat's answer instead of 'routed to a model that cannot search'", async () => {
-    await awake("codex", true);
-    const c = claimer(["codex"]);
+    await awake("claude_code", true);
+    const c = claimer(["claude_code"]);
     const out = await searchQuestion(env(), MP_ACTOR, "Who sponsors the National Bar Association convention?");
     await c.stop();
     expect(out.ok).toBe(true);
-    expect(out.text).toContain("SEAT SEARCH ANSWER (codex)");
+    expect(out.text).toContain("SEAT SEARCH ANSWER (claude_code)");
   }, 60_000);
 
   it("a seat that did NOT say it can search is never parked a search row — the $0 search lane takes it, and stops by name", async () => {
-    await awake("codex", false);
+    await awake("claude_code", false);
     const v = vendors();
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     expect(run.status).not.toBe("COMPLETED");
@@ -192,8 +192,8 @@ describe("Parker's collision, resolved: Free only, a search call, a seat that ca
   }, 60_000);
 
   it("an answer with NO counted searches is thrown away, and at Free only the run fails rather than accept memory", async () => {
-    await awake("codex", true);
-    const c = claimer(["codex"], { events: 0, answer: "A fluent answer from memory." });
+    await awake("claude_code", true);
+    const c = claimer(["claude_code"], { events: 0, answer: "A fluent answer from memory." });
     const v = vendors();
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
@@ -209,7 +209,7 @@ describe("Parker's collision, resolved: Free only, a search call, a seat that ca
 describe("MODERATE — the ladder for a search call: Codex then Claude Code for routine work, Claude Code then Codex for important work, then the paid search model", () => {
   beforeEach(() => setLever("MODERATE"));
 
-  it("a routine search call leads on Codex, and Claude Code takes it in the same run when Codex is out of usage (6 Nov 2026)", async () => {
+  it("a routine search call (READING) leads on Claude Code, its only Worker seat: Codex is never handed it, even awake; Claude out of usage goes to the paid search model (model plan draft 3)", async () => {
     await awake("claude_code", true);
     await awake("codex", true);
     const c = claimer(["claude_code", "codex"]);
@@ -217,22 +217,24 @@ describe("MODERATE — the ladder for a search call: Codex then Claude Code for 
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status).toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT SEARCH ANSWER (codex)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
+    expect(run.output_text).toContain("SEAT SEARCH ANSWER (claude_code)");
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
     expect(v.models, "no money was spent").toEqual([]);
+    const routing = await t.db.prepare("SELECT explanation FROM ai_run_routing WHERE ai_run_id = ?1").bind(run.id).first<{ explanation: string }>();
+    expect(routing!.explanation).toContain("model_plan_kind=READING");
+    expect(routing!.explanation, "the Mac-only lane is skipped by name").toContain("Skipped agy_gemini");
 
     await t.db.prepare("DELETE FROM subscription_seat_device").run();
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
     await awake("claude_code", true);
     await awake("codex", true);
-    const c2 = claimer(["claude_code", "codex"], { outOfUsage: ["codex"] });
+    const c2 = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
     const v2 = vendors();
     const { run: second } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v2.fetchImpl });
     await c2.stop();
     expect(second.status).toBe("COMPLETED");
-    expect(second.output_text).toContain("SEAT SEARCH ANSWER (claude_code)");
-    expect(c2.handled.map((r) => r.seat)).toEqual(["codex", "claude_code"]);
-    expect(v2.models, "no money was spent").toEqual([]);
+    expect(second.output_text).toContain("PAID SEARCH ANSWER");
+    expect(c2.handled.map((r) => r.seat), "Codex is not in the READING row").toEqual(["claude_code"]);
   }, 90_000);
 
   it("an important search call: Codex takes it when Claude Code is out of usage, in the same run", async () => {
@@ -250,8 +252,8 @@ describe("MODERATE — the ladder for a search call: Codex then Claude Code for 
   }, 60_000);
 
   it("falls through to the paid search model when the seat answers without searching — never to memory", async () => {
-    await awake("codex", true);
-    const c = claimer(["codex"], { events: 0, answer: "From memory." });
+    await awake("claude_code", true);
+    const c = claimer(["claude_code"], { events: 0, answer: "From memory." });
     const v = vendors();
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
@@ -292,15 +294,15 @@ describe("a search seat survives an unavailable paid pin", () => {
     for (const lever of ["MODERATE", "FREE_ONLY"] as const) {
       it(`${lever}: OpenRouter ${how}, a search-capable seat awake — the seat serves the call`, async () => {
         await setLever(lever);
-        await awake("codex", true);
+        await awake("claude_code", true);
         await breakPin(how);
-        const c = claimer(["codex"]);
+        const c = claimer(["claude_code"]);
         const v = vendors();
         const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
         await c.stop();
         await mend();
         expect(run.status).toBe("COMPLETED");
-        expect(run.output_text).toContain("SEAT SEARCH ANSWER (codex)");
+        expect(run.output_text).toContain("SEAT SEARCH ANSWER (claude_code)");
         // At Free only a routine search starts on the $0 search lane (13 Nov 2026), which names no paid model; the
         // seat then serves it. At any lever, no model that costs money was asked.
         expect(v.models.filter(Boolean), "no paid model was asked").toEqual([]);
@@ -311,7 +313,7 @@ describe("a search seat survives an unavailable paid pin", () => {
 
   it("with the pin down and NO search-capable seat, the original block stands", async () => {
     await setLever("MODERATE");
-    await awake("codex", false);
+    await awake("claude_code", false);
     await breakPin("disabled");
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: vendors().fetchImpl });
     await mend();
@@ -321,9 +323,9 @@ describe("a search seat survives an unavailable paid pin", () => {
 
   it("seat-only means seat-only: a seat that answers without searching is NOT backed by a general model", async () => {
     await setLever("MODERATE");
-    await awake("codex", true);
+    await awake("claude_code", true);
     await breakPin("disabled");
-    const c = claimer(["codex"], { events: 0, answer: "From memory." });
+    const c = claimer(["claude_code"], { events: 0, answer: "From memory." });
     const v = vendors();
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
@@ -337,13 +339,13 @@ describe("a search seat survives an unavailable paid pin", () => {
 describe("the owner's stand-down still applies", () => {
   it("a seat she stood down with 'Stop using this one' is not offered a search call", async () => {
     await setLever("MODERATE");
-    await awake("codex", true);
-    await t.db.prepare("UPDATE provider_registry SET paused_until = ?1, paused_reason = 'test', paused_by = 'fu_sequoia_taylor' WHERE provider_key = 'codex'").bind(new Date(Date.now() + 3_600_000).toISOString()).run();
-    const c = claimer(["codex"]);
+    await awake("claude_code", true);
+    await t.db.prepare("UPDATE provider_registry SET paused_until = ?1, paused_reason = 'test', paused_by = 'fu_sequoia_taylor' WHERE provider_key = 'claude_code'").bind(new Date(Date.now() + 3_600_000).toISOString()).run();
+    const c = claimer(["claude_code"]);
     const v = vendors();
     const { run } = await runAi(env(), SEARCH_CALL(), { fetchImpl: v.fetchImpl });
     await c.stop();
-    await t.db.prepare("UPDATE provider_registry SET paused_until = NULL, paused_reason = NULL, paused_by = NULL WHERE provider_key = 'codex'").run();
+    await t.db.prepare("UPDATE provider_registry SET paused_until = NULL, paused_reason = NULL, paused_by = NULL WHERE provider_key = 'claude_code'").run();
     expect(c.handled, "the stood-down seat was never handed the run").toEqual([]);
     expect(run.output_text).toContain("PAID SEARCH ANSWER");
   }, 60_000);
@@ -394,7 +396,7 @@ describe("the queue itself", () => {
 
   it("an ordinary (non-search) row is unaffected: no proof is demanded and none is stored", async () => {
     const { parkRun } = await import("../src/worker/ai/subscriptionSeats");
-    await awake("codex", false);
+    await awake("claude_code", false);
     const id = await parkRun(env(), { seat: "codex", purpose: "answer", prompt: "q", modelAccess: "PRIVATE_MODEL_ONLY" });
     const run = await claimRun(env(), "mac-test", ["codex"]);
     expect(run?.id).toBe(id);
@@ -493,20 +495,21 @@ describe("a seat search is given long enough to finish (wc_bd8b68cb, 14 Nov 2026
   it("Walker's research call (2,500 tokens declared) parks each seat leg with at least the longest measured seat search, never the ~169s token arithmetic gives", async () => {
     // Measured on production subscription_seat_run, 14 Nov: claim to report up to 348s, plus up to ~30s to be claimed.
     const LONGEST_MEASURED_SEARCH_S = 348 + 30;
+    // Two legs: a HIGH_STAKES search (kind 1) leads on Claude Code and hands on to Codex when Claude is out of usage.
     await awake("claude_code", true);
     await awake("codex", true);
-    const c = claimer(["claude_code", "codex"], { outOfUsage: ["codex"] });
+    const c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
     const v = vendors();
     const { run } = await runAi(
       env(),
-      { ...SEARCH_CALL(), purpose: "Walker: West Peek Productions research", budgetContext: { requiresSearch: true, expectedOutputTokens: 2500, preferredModel: SEARCH_MODEL, providerKey: "openrouter" } },
+      { ...SEARCH_CALL(), purpose: "Walker: West Peek Productions research", budgetContext: { requiresSearch: true, expectedOutputTokens: 2500, preferredModel: SEARCH_MODEL, providerKey: "openrouter", kind: "HIGH_STAKES" } },
       { fetchImpl: v.fetchImpl },
     );
     await c.stop();
     expect(run.status).toBe("COMPLETED");
-    expect(run.output_text).toContain("SEAT SEARCH ANSWER (claude_code)");
+    expect(run.output_text).toContain("SEAT SEARCH ANSWER (codex)");
     const legs = ((await t.db.prepare("SELECT seat, max_seconds FROM subscription_seat_run ORDER BY created_at").all()).results ?? []) as Array<{ seat: string; max_seconds: number }>;
-    expect(legs.map((l) => l.seat)).toEqual(["codex", "claude_code"]);
+    expect(legs.map((l) => l.seat)).toEqual(["claude_code", "codex"]);
     for (const leg of legs) {
       expect(leg.max_seconds, `${leg.seat} was given long enough for a real search`).toBeGreaterThanOrEqual(LONGEST_MEASURED_SEARCH_S);
       expect(leg.max_seconds, `${leg.seat} still ends inside the run's own budget`).toBeLessThanOrEqual(480);

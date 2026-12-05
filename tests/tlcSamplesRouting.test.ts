@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { runAi } from "../src/worker/ai/runAi";
 import { TLC_REVISION_BUDGET, tlcRevisionWriter } from "../src/worker/services/tlcSamples";
-import { isImportantWork } from "../src/shared/ai/seatOrder";
+import { seatLed, workClassOf } from "../src/shared/ai/seatOrder";
 import type { Env } from "../src/worker/env";
 import type { Actor } from "../src/worker/services/authorize";
 
@@ -17,8 +17,9 @@ it("a brand-email revision is not marked confidential (nor important), so it may
   expect(call.budgetContext).not.toHaveProperty("important");
   expect(call.budgetContext).toMatchObject({ publicModelApproved: true, judgement: true });
   expect(call.routing).toEqual({ category: "INTELLIGENCE" });
-  // The router's own test of "important" (Claude seat, then Codex, never a free lane) says this is routine work.
-  expect(isImportantWork(TLC_REVISION_BUDGET)).toBe(false);
+  // The router's own kind (model plan draft 3) says this is reading work, free lanes first, never seat-led.
+  expect(workClassOf(TLC_REVISION_BUDGET)).toBe("READING");
+  expect(seatLed(workClassOf(TLC_REVISION_BUDGET))).toBe(false);
   vi.mocked(runAi).mockResolvedValue({ run: { status: "BLOCKED_DEFERRED", output_text: null } } as Awaited<ReturnType<typeof runAi>>);
   expect((await tlcRevisionWriter({} as Env, {} as Actor, "Edit the PDF")).ok).toBe(false);
 });

@@ -136,6 +136,9 @@ export function createChiefWorker(job, signal, deps) {
       route,
       runBrain: () => { fresh(); return deps.runClaude({ job, prompt, model: job.model, cwd: dir, signal: live, resultPath }); },
       runWorker: () => { fresh(); return deps.runCodex({ prompt, cwd: dir, signal: live, resultPath }); },
+      // agy runs only when the caller handed it a launcher (partner-session.mjs hands the real one); none → skipped by name.
+      runAgy: deps.runAgy ? (model) => { fresh(); return deps.runAgy({ prompt, model, cwd: dir, signal: live }); } : undefined,
+      agyReady: deps.agyReady,
       brainSpent: deps.brainSpent ?? (() => null),
       workerSpent: deps.workerSpent ?? (() => null),
       workerUsable: () => (codexCanRead ? (deps.codexUsable?.() ?? { ok: false, why: "Codex was not checked" }) : { ok: false, why: "the task's files are not text Codex can be handed" }),

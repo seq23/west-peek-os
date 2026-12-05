@@ -46,14 +46,18 @@ describe("one runs loop for every BUILD turn", () => {
     expect(calls).toBe(0);
   });
 
-  it("both BUILD paths, one repo and several, settle a needs_runs turn through it (the several-repo path had none)", () => {
+  it("both BUILD paths, one repo and several, settle a needs_runs turn through it: several repos run the one-repo road (#638)", () => {
     const src = readFileSync(new URL("../scripts/duties/web-property-change.mjs", import.meta.url), "utf8");
     const several = src.slice(src.indexOf("async function runSeveral("), src.indexOf("// LAND. The recorded gate passed in run()"));
-    expect(several.length).toBeGreaterThan(1000);
-    expect(several).toMatch(/makeRunSettler\(/);
-    expect(several).toMatch(/if \(result\?\.status === "needs_runs"\) \(\{ result, problem \} = await settleRuns\(result\)\);/);
-    expect(several, "a fix turn after the review may ask for runs too").toMatch(/await reviewBuild\(\{ job, base: prompt, result, names: p\.names,.*settleRuns \}\);/);
+    const build = several.slice(several.indexOf('if (phase === "BUILD") {'));
+    expect(build.length).toBeGreaterThan(1000);
+    // No second copy: the several-repo BUILD has no model turn of its own; each repo is built by run().
+    expect(build).not.toMatch(/runModel\(/);
+    expect(build).not.toMatch(/makeRunSettler\(/);
+    expect(build).toMatch(/await run\(partJobFor\(job, p, parts\), \{ \.\.\.ctx, jobDir: path\.join\(jobDir, p\.repo\) \}\)/);
     const single = src.slice(src.indexOf("let { result, problem } = readResult(existsSync(resultPath)"), src.indexOf("async function runSeveral("));
     expect(single).toMatch(/makeRunSettler\(/);
+    expect(single).toMatch(/if \(result\?\.status === "needs_runs"\) \(\{ result, problem \} = await settleRuns\(result\)\);/);
+    expect(single, "a fix turn after the review may ask for runs too, and a part's review knows the other repos").toMatch(/await reviewBuild\(\{ job, base: prompt, result, names,.*settleRuns, tag: part \? .*otherParts: part\?\.others \?\? \[\] \}\);/);
   });
 });
