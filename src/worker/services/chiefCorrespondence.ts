@@ -74,8 +74,10 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
             object_id: row.effect_id, title: `${seat.employee.name} correspondence`, summary: "Review the exact recipient and message before delivery.",
             payload: { to: args.to, from: employeeSenderAddress(seat.employee.name), subject: args.subject, text: args.text },
             firm_scope: HOME_FIRM_SCOPE, submit: true });
-          await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET approval_id=?2 WHERE id=?1 AND approval_id=?3")
+          const kept = await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET approval_id=?2 WHERE id=?1 AND approval_id=?3")
             .bind(row.id, approval.id, mark).run();
+          // A run that stalled past 10 minutes lost its reservation to another: its late card is withdrawn, never a second one.
+          if (!kept.meta.changes) await withdrawCard(env, approval.id, "Withdrawn: another run already holds this message's card.");
         } catch (err) {
           await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET approval_id=NULL WHERE id=?1 AND approval_id=?2").bind(row.id, mark).run();
           return { ok: false, id: row.id, code: "APPROVAL_REQUEST_FAILED", why: err instanceof Error ? err.message : String(err) };
@@ -175,6 +177,16 @@ const WHY: Record<string, string> = {
   SEND_NOT_STARTED: "The send could not start; nothing went out",
 };
 
+/** An undecided card nobody should act on leaves the queue and stops asking; a decided card is never touched. */
+async function withdrawCard(env: Env, approvalId: string, note: string) {
+  const now = new Date().toISOString();
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare(`UPDATE approval_card SET state='rejected', decided_at=?2, decision_note=?3
+      WHERE id=?1 AND state IN ('drafted','pending_review','revise_requested')`).bind(approvalId, now, note),
+    env.WP_OS_DB.prepare("UPDATE notification SET read_at=?2 WHERE object_type='approval_card' AND object_id=?1 AND read_at IS NULL").bind(approvalId, now),
+  ]);
+}
+
 /** Swap a not-yet-sent draft for new words: a new effect row, the old one denied and its undecided card withdrawn. */
 async function replaceDraft(env: Env, row: Row, chief: string, card: string, payload: string): Promise<boolean> {
   if (row.state !== "PREPARED") return false;
@@ -191,14 +203,7 @@ async function replaceDraft(env: Env, row: Row, chief: string, card: string, pay
   if (!swapped?.meta.changes) return false;
   await env.WP_OS_DB.prepare("UPDATE external_effect_request SET state='DENIED' WHERE id=?1 AND executed_at IS NULL AND state IN ('REQUESTED','APPROVED')")
     .bind(row.effect_id).run();
-  if (row.approval_id?.startsWith("apc_")) {
-    const now = new Date().toISOString();
-    await env.WP_OS_DB.batch([
-      env.WP_OS_DB.prepare(`UPDATE approval_card SET state='rejected', decided_at=?2, decision_note='Withdrawn: replaced by a newer draft.'
-        WHERE id=?1 AND state IN ('drafted','pending_review','revise_requested')`).bind(row.approval_id, now),
-      env.WP_OS_DB.prepare("UPDATE notification SET read_at=?2 WHERE object_type='approval_card' AND object_id=?1 AND read_at IS NULL").bind(row.approval_id, now),
-    ]);
-  }
+  if (row.approval_id?.startsWith("apc_")) await withdrawCard(env, row.approval_id, "Withdrawn: replaced by a newer draft.");
   await appendEvent(env, { eventType: "chief.correspondence_replaced", actorType: "ai_employee", actorId: chief,
     objectType: "chief_correspondence", objectId: row.id, firmScope: HOME_FIRM_SCOPE, payload: { old_effect: row.effect_id, new_effect: effect } });
   return true;

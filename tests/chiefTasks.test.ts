@@ -1269,6 +1269,29 @@ it("a review-card reservation older than 10 minutes is taken over; a fresh one i
   expect(await db.db.prepare("SELECT approval_id FROM chief_correspondence WHERE id=?1").bind(id).first<string>("approval_id")).toMatch(/^apc_/);
 });
 
+it("a stalled run whose reservation was taken over withdraws its late card, so the partner sees one card", async () => {
+  const approvals = await import("../src/worker/services/approvals");
+  const real = approvals.requestApproval;
+  const run = await session("aie_wren", owner.email);
+  let id = "";
+  // While this run waits on its card, another run takes the reservation over and writes its own card.
+  const stall = vi.spyOn(approvals, "requestApproval").mockImplementationOnce(async (...args) => {
+    const winner = await real(...args);
+    await db.db.prepare("UPDATE chief_correspondence SET approval_id=?1 WHERE recipient='stalled@example.test'").bind(winner.id).run();
+    id = winner.id;
+    return real(...args);
+  });
+  try {
+    const stalled = await tool(run, "correspondence", { op: "prepare", to: "stalled@example.test", subject: "TEST fixture", text: "TEST fixture stalled words." });
+    expect(stalled.body).toMatchObject({ ok: true });
+    const effect = (await db.db.prepare("SELECT effect_id FROM chief_correspondence WHERE recipient='stalled@example.test'").first<string>("effect_id"))!;
+    const live = await db.db.prepare("SELECT id FROM approval_card WHERE object_id=?1 AND state='pending_review'").bind(effect).all<{ id: string }>();
+    expect(live.results.map(card => card.id)).toEqual([id]);
+  } finally {
+    stall.mockRestore();
+  }
+});
+
 it.each(["Sequoia", "Scooter"])("%s's chief preserves exact draft words and cannot send through Workspace", async (name) => {
   const partner = name === "Sequoia" ? owner : scooter;
   const chief = name === "Sequoia" ? "aie_wren" : "aie_walker";
