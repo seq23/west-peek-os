@@ -59,7 +59,7 @@ import {
   type LocalJobReport,
   type WebPropertyChangePhase,
 } from "../../shared/work/localJobs";
-import { ITEM_STATE, buildProblems, buildRefusalLine, checkedHolds, heldLabel, partnerWrote, planProblems, refusalLine, reviewRuling, splitOffItems } from "../../shared/work/everyAsk";
+import { ITEM_STATE, boundHolds, buildProblems, buildRefusalLine, checkedHolds, heldLabel, partnerWrote, planProblems, refusalLine, reviewRuling, splitOffItems } from "../../shared/work/everyAsk";
 /** The Mac's spend stop, by its tag (`SPEND_STOP` in scripts/duties/web-property-change.mjs; tests/spendStop.test.ts holds them equal; tests/webPropertyChange.test.ts holds the card). */
 export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
 
@@ -1834,7 +1834,8 @@ export async function applyReport(
    * same branch. A several-repo report that rebuilt nothing (every PR re-observed) carries no items and is not judged again.
    */
   // `other_part` holds only for one of this report's own repos; a single-repo report has none (everyAsk.checkedHolds).
-  if (report.review_holds) report.review_holds = checkedHolds(report.review_holds, (report.parts ?? []).map((p) => String(p.repo ?? "")));
+  // A ruling whose item the review reworded is tied back by the check it quotes (everyAsk.boundHolds, 5 Dec 2026).
+  if (report.review_holds) report.review_holds = boundHolds(checkedHolds(report.review_holds, (report.parts ?? []).map((p) => String(p.repo ?? ""))), report.items);
   if (report.phase === "BUILD" && report.status === "ok" && !(report.parts?.length && report.items === undefined)) {
     const problems = buildProblems({ items: report.items, missingSecrets: report.missing_secrets?.length ?? 0, missingMaterials: report.missing_materials?.length ?? 0, reviewHolds: report.review_holds });
     if (problems.length) {
