@@ -1,0 +1,14 @@
+{
+  "allow": [
+    { "glob": "src/shared/ai/modelOrder.json", "group": "R", "reason": "West Peek OS's chain list by kind, the plan as its router and job runner read it" },
+    { "glob": "src/worker/ai/runAi.ts", "group": "R", "reason": "the router that walks modelOrder.json; its hits are capability tables of which models read PDFs or pictures" },
+    { "glob": "src/worker/ai/providers/*.ts", "group": "D", "reason": "lane adapters: one provider's wire format each, called only by the router" },
+    { "glob": "src/shared/ai/briefServing.ts", "group": "D", "reason": "labels which model wrote a stored report; reads the row, calls nothing" },
+    { "glob": "deployment/model-prices.json", "group": "D", "reason": "price table for the cost ledger, not a caller" },
+    { "glob": "scripts/prices/refresh.mjs", "group": "D", "reason": "refreshes the price table from public price lists, never asks a model" },
+    { "glob": "scripts/validate/no-direct-provider-calls.mjs", "group": "D", "reason": "the repo's own provider-call guard: its patterns name endpoints and SDKs" },
+    { "glob": "scripts/validate/an-instruction-reaches-a-model.mjs", "group": "D", "reason": "validator with fixtures naming model ids, not a caller" },
+    { "glob": "tests/**", "group": "D", "reason": "tests and fakes: stub lanes and fake model ids" },
+    { "glob": "e2e/**", "group": "D", "reason": "end-to-end specs with stubbed model rows, not a caller" }
+  ]
+}
