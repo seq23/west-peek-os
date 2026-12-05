@@ -166,6 +166,28 @@ function sameText(a: string | null | undefined, b: string | null | undefined): b
   return short.length >= 24 && long.startsWith(short);
 }
 
+/**
+ * A RULING IS TIED TO ITS ITEM BY THE CHECK IT QUOTES WHEN THE REVIEW REWORDED THE ITEM (partner tail, 5 Dec 2026,
+ * wc_e1d13d5c). Scooter's Give & Take bundle was built and green; the review held all three post-launch checks of
+ * Network OS item 11 ("by: landing" / "by: partner") but named the item "11. Give & Take opens only after the live
+ * end-to-end TEST run…" where the builder wrote "11. Open Give & Take after the end-to-end TEST run…". Matched on item
+ * text, the bar read "the review ruled on it nowhere" and refused the finished build three times, then blocked the
+ * card on Sequoia. Structure, not keywords: a ruling whose item names no reported item is bound to the ONE reported
+ * item that carries a check of the same text (same repo part first); none or several → left as it was, so nothing
+ * unruled is ever passed.
+ */
+export function boundHolds<H extends ReviewHold>(holds: readonly H[] | null | undefined, items: readonly DoneItem[] | null | undefined): H[] {
+  const list = items ?? [];
+  const repoOf = (s: string | null | undefined): string => /^([a-z0-9][a-z0-9._-]*):\s/i.exec(String(s ?? ""))?.[1]?.toLowerCase() ?? "";
+  return (holds ?? []).map((h) => {
+    if (list.some((i) => sameText(i.item, h.item))) return h;
+    const carrying = list.filter((i) => (h.check === ITEM_STATE ? false : (i.done_when ?? []).some((c) => sameText(c?.check, h.check))));
+    const samePart = carrying.filter((i) => repoOf(i.item) === repoOf(h.item));
+    const pick = samePart.length === 1 ? samePart[0] : samePart.length === 0 && carrying.length === 1 ? carrying[0] : null;
+    return pick ? { ...h, item: String(pick.item ?? "") } : h;
+  });
+}
+
 /** The review's ruling on this item's check, or null when the review ruled on it nowhere. */
 export function reviewRuling(holds: readonly ReviewHold[] | null | undefined, item: string, check: string): ReviewHold | null {
   return (holds ?? []).find((h) => sameText(h.item, item) && sameText(h.check, check)) ?? null;
