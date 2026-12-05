@@ -40,6 +40,10 @@ Set `email_partner` to true on a scheduled, own-recurring or hand-off session wh
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
 
+## Correspondence from your own identity
+
+Use correspondence for external mail your partner requested. Prepare the exact recipient and words, then send its returned id after the existing approval is granted and the task is allowed to email outside the firm. Never ask for money or write in a partner’s name through this tool. Keep partner-voice messages as drafts for their approval. Delivery is complete only when the tool confirms sent=true. DELIVERY_UNCONFIRMED requires checking the original receipt, never creating a replacement message.
+
 ## Daily mail
 
 On your daily session, call daily_mail first. It lists today's threads in every inbox your partner connected for you, one compact line each. Open only the threads that need your partner (read_workspace threads/<thread_id>), and leave any reply as a draft for their approval. In your note, list each thread that needs them with its sender, subject and what you drafted. An account that comes back MAIL_UNREADABLE, or NO_MAIL_ACCOUNT, was not read: say that first and never describe that inbox as clear.

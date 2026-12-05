@@ -103,6 +103,14 @@ server.registerTool("upload_file", {
   },
 }, (args) => request("upload_file", args));
 
+server.registerTool("correspondence", {
+  description: "Prepare an external email from your own agent identity for a partner-authorized task. Never request money, impersonate a partner, or send unrelated mail. prepare requires to, subject and text. The exact message waits for the existing approval and outside-email permissions. send uses the returned id after approval. A receipt with sent=true confirms delivery; DELIVERY_UNCONFIRMED requires investigation, never a replacement send.",
+  inputSchema: {
+    op: z.enum(["prepare", "send"]),
+    to: z.string().email().optional(), subject: z.string().max(160).optional(),
+    text: z.string().max(12000).optional(), id: z.string().optional(),
+  },
+}, (args) => request("correspondence", args));
 server.registerTool("daily_mail", {
   description: "Read today's mail in every inbox your partner connected for you: one compact line per thread (sender, subject, date, snippet, thread_id). Open a thread that needs your partner with read_workspace threads/<thread_id>, and prepare any reply as a draft. An account with ok:false (MAIL_UNREADABLE) or NO_MAIL_ACCOUNT was NOT read: say so first in your note; never report an inbox as clear that this tool did not read.",
   inputSchema: {},

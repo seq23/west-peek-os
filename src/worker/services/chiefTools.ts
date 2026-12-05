@@ -12,6 +12,7 @@ import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
+import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
@@ -76,8 +77,9 @@ const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.
   why: z.string().max(900).optional(),
   options: z.array(z.string().max(300)).max(3).optional(),
 }).strict() }).strict();
+const correspondenceSchema = leaseSchema.extend({ tool: z.literal("correspondence"), args: correspondenceArgs }).strict();
 const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail") }).strict();
-const requestSchema = z.union([dailyMailSchema, saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([correspondenceSchema, dailyMailSchema, saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -145,7 +147,7 @@ async function scootersYes(env: Env, input: Lease): Promise<string | null> {
   return row.source === "PAGE" ? `page:${row.card}` : null;
 }
 
-async function bindYes(env: Env, chief: string, input: Lease, action: unknown): Promise<{ messageId: string | null; refusal: string | null }> {
+async function bindYes(env: Env, chief: string, input: Lease, action: unknown): Promise<{ messageId: string | null; refusal: string | null; hash?: string }> {
   if (chief !== "aie_walker") return { messageId: null, refusal: null };
   const messageId = await scootersYes(env, input);
   if (!messageId) return { messageId: null, refusal: "NO_SCOOTER_YES" };
@@ -153,7 +155,14 @@ async function bindYes(env: Env, chief: string, input: Lease, action: unknown): 
   await env.WP_OS_DB.prepare("INSERT INTO chief_yes_use (message_id, action_hash, chief_id, run_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING")
     .bind(messageId, hash, chief, input.run_id).run();
   const first = await env.WP_OS_DB.prepare("SELECT run_id FROM chief_yes_use WHERE message_id = ?1 AND action_hash = ?2").bind(messageId, hash).first<string>("run_id");
-  return { messageId, refusal: first === input.run_id ? null : "ALREADY_DONE_UNDER_THIS_YES" };
+  return { messageId, hash, refusal: first === input.run_id ? null : "ALREADY_DONE_UNDER_THIS_YES" };
+}
+
+/** An action that did not happen gives Scooter's yes back: only this run's own binding is released. */
+async function releaseYes(env: Env, input: Lease, bound: { messageId: string | null; hash?: string }) {
+  if (!bound.messageId || !bound.hash) return;
+  await env.WP_OS_DB.prepare("DELETE FROM chief_yes_use WHERE message_id = ?1 AND action_hash = ?2 AND run_id = ?3")
+    .bind(bound.messageId, bound.hash, input.run_id).run();
 }
 
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
@@ -357,6 +366,18 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const result = await scanDailyMail(ctx.env, chief, card);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply(JSON.parse(hideApprovalLinks(JSON.stringify(result))), 200);
+    }
+    if (input.tool === "correspondence") {
+      const source = await turnSource(ctx.env, input);
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_TASK_REQUIRED", 403);
+      const bound = await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
+      if (bound.refusal) return refused(bound.refusal, 403);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(input.run_id).first<string>("work_card_id");
+      if (!card) { await releaseYes(ctx.env, input, bound); return refused("PARTNER_TASK_REQUIRED", 403); }
+      const result = await chiefCorrespondence(ctx.env, chief, card, input.args);
+      // Only a message that actually went out uses up his yes; a prepare, a refusal or an unconfirmed send leaves it.
+      if ((result as { sent?: boolean }).sent !== true) await releaseYes(ctx.env, input, bound);
+      return reply(result, result.ok ? 200 : 409);
     }
     if (input.tool === "tell_partner") {
       // Telling a partner is how a hand-off is acted on: the partner decides.

@@ -216,7 +216,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 }
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "schedule_work",
-  "hand_to_chief", "daily_mail", "tell_partner", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
+  "hand_to_chief", "daily_mail", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
   "hand_to_worker", "worker_result", "upload_file"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";

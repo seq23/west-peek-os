@@ -1,4 +1,8 @@
 # Copied from: seq23/boss-os .github/workflows/chief-signoff.yml @ 6d62771ea6b2b60637295bd38eef335bad9f97fa
+# Needs the repo Actions policy "Chief sign-off may use pull_request_target" (id 23344, Settings > Actions >
+# Policies): since 2 Dec 2026 GitHub blocks pull_request_target on public repos by default and every PR run ended
+# in startup_failure. The policy is scoped to this file and allows only pull_request_target and issue_comment. It is
+# safe because this job checks out main only (never the PR head), holds no secrets and can only write a status.
 name: Chief sign-off
 
 on:
