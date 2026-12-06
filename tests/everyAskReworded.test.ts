@@ -40,6 +40,25 @@ describe("a ruling the review worded differently still holds its check (5 Dec 20
     expect(b[0]!.item).toBe(REWORDED);
   });
 
+  it("the 5 Dec evening refusal: item AND check reworded → bound by part + number, then the one unruled check", () => {
+    const site = [
+      { item: "join-west-peek-main: 3. Homepage Join button reads 'Join the other X community members' from Network OS's real live member count", state: "partial", done_when: [{ check: "joinwestpeek.com reads /api/member-count from Network OS", met: true }, { check: "Live member count displays on the preview from Network OS GET /api/intake/member-count", met: false }] },
+      { item: "join-west-peek-main: 4. About tile", state: "done", done_when: [{ check: "About text", met: true }] },
+    ];
+    const rule = [{ item: "join-west-peek-main: 3. Join button 'Join the other X community members' with the live real count", check: "The preview button shows the real count from Network OS", held: true, by: "other_part", why: "The Network OS key is the other part.", part: "west-peek-network-os" }];
+    const raw = checkedHolds(rule, PARTS);
+    expect(buildProblems({ items: site, reviewHolds: raw })).toHaveLength(1);
+    expect(buildProblems({ items: site, reviewHolds: boundHolds(raw, site) })).toEqual([]);
+    // a NOT-held ruling bound the same way still refuses
+    expect(buildProblems({ items: site, reviewHolds: boundHolds(raw.map((h) => ({ ...h, held: false })), site) })).toHaveLength(1);
+    // two unmet checks with no ruling: ambiguous, the check is not bound
+    const two = [{ ...site[0]!, done_when: [...site[0]!.done_when, { check: "a second unmet check", met: false }] }];
+    expect(boundHolds(raw, two)[0]!.check).toBe(rule[0]!.check);
+    // a number two items share in the same part binds nowhere
+    const dup = [...site, { ...site[0]!, item: "join-west-peek-main: 3. Another three" }];
+    expect(boundHolds(raw, dup)[0]!.item).toBe(rule[0]!.item);
+  });
+
   it("a ruling that already names its item exactly is left untouched", () => {
     const h = holds(BUILT);
     expect(boundHolds(h, items())).toEqual(h);

@@ -175,16 +175,40 @@ function sameText(a: string | null | undefined, b: string | null | undefined): b
  * card on Sequoia. Structure, not keywords: a ruling whose item names no reported item is bound to the ONE reported
  * item that carries a check of the same text (same repo part first); none or several → left as it was, so nothing
  * unruled is ever passed.
+ *
+ * WHEN THE REVIEW REWORDS BOTH THE ITEM AND THE CHECK (partner tail, 5 Dec 2026 evening, same card). The review held
+ * site item 3 ("3. Join button … with the live real count" / "The preview button shows the real count from Network
+ * OS", by: other_part) where the builder wrote "3. Homepage Join button reads …" / "Live member count displays on the
+ * preview …". Neither text matched, so the finished build was refused a fourth time. Structure again: the item is
+ * bound by its repo part and its own number ("3."), when exactly one reported item has both; the check is bound only
+ * when, inside that item, exactly one ruling quotes no reported check and exactly one unmet check has no ruling.
+ * Anything else is left as it was.
  */
 export function boundHolds<H extends ReviewHold>(holds: readonly H[] | null | undefined, items: readonly DoneItem[] | null | undefined): H[] {
   const list = items ?? [];
   const repoOf = (s: string | null | undefined): string => /^([a-z0-9][a-z0-9._-]*):\s/i.exec(String(s ?? ""))?.[1]?.toLowerCase() ?? "";
-  return (holds ?? []).map((h) => {
+  const numOf = (s: string | null | undefined): string => /^(?:[a-z0-9][a-z0-9._-]*:\s*)?(\d+[a-z]?)[.)]\s/i.exec(String(s ?? "").trim())?.[1]?.toLowerCase() ?? "";
+  const byItem = (holds ?? []).map((h) => {
     if (list.some((i) => sameText(i.item, h.item))) return h;
     const carrying = list.filter((i) => (h.check === ITEM_STATE ? false : (i.done_when ?? []).some((c) => sameText(c?.check, h.check))));
     const samePart = carrying.filter((i) => repoOf(i.item) === repoOf(h.item));
-    const pick = samePart.length === 1 ? samePart[0] : samePart.length === 0 && carrying.length === 1 ? carrying[0] : null;
+    let pick = samePart.length === 1 ? samePart[0] : samePart.length === 0 && carrying.length === 1 ? carrying[0] : null;
+    if (!pick && carrying.length === 0 && repoOf(h.item) && numOf(h.item)) {
+      const numbered = list.filter((i) => repoOf(i.item) === repoOf(h.item) && numOf(i.item) === numOf(h.item));
+      if (numbered.length === 1) pick = numbered[0];
+    }
     return pick ? { ...h, item: String(pick.item ?? "") } : h;
+  });
+  return byItem.map((h) => {
+    if (h.check === ITEM_STATE) return h;
+    const item = list.find((i) => sameText(i.item, h.item));
+    if (!item) return h;
+    const checks = (item.done_when ?? []).filter((c) => String(c?.check ?? "").trim());
+    if (checks.some((c) => sameText(c.check, h.check))) return h;
+    const mine = byItem.filter((r) => r.check !== ITEM_STATE && sameText(r.item, item.item));
+    const unquoting = mine.filter((r) => !checks.some((c) => sameText(c.check, r.check)));
+    const unruled = checks.filter((c) => c.met !== true && !mine.some((r) => sameText(r.check, c.check)));
+    return unquoting.length === 1 && unruled.length === 1 ? { ...h, check: String(unruled[0]!.check) } : h;
   });
 }
 
