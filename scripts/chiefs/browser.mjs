@@ -108,6 +108,127 @@ export function siteFor(sites, url) {
   return (Array.isArray(sites) ? sites : []).find((site) => site?.origin === origin) ?? null;
 }
 
+const PRIVATE_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|.*\.(?:local|internal|localhost))$/i;
+
+/**
+ * Validate a public HTTPS venue/booking URL (Phase 2/4). Refuses non-HTTPS, credentials in URL,
+ * loopback/private/LAN hosts, and bare IP addresses. Signed-in firm/partner portals are matched
+ * first by `siteFor` and always obey exact-origin rules. Pure.
+ */
+export function isPublicVenueUrl(url) {
+  try {
+    const parsed = new URL(String(url));
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || !host.includes(".") || PRIVATE_HOST_RE.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith("[")) {
+      return null;
+    }
+    return { origin: parsed.origin, mode: "ASK", private: false, publicVenue: true };
+  } catch {
+    return null;
+  }
+}
+
+const CAPTCHA_FRAME_PATTERNS = [
+  /google\.com\/recaptcha/i,
+  /recaptcha\.net\/recaptcha/i,
+  /gstatic\.com\/recaptcha/i,
+  /hcaptcha\.com/i,
+  /challenges\.cloudflare\.com\/turnstile/i,
+  /challenges\.cloudflare\.com\/cdn-cgi\/challenge-platform/i,
+  /\/cdn-cgi\/challenge-platform/i,
+  /arkoselabs\.com/i,
+  /funcaptcha\.com/i,
+  /captcha-delivery\.com/i,
+  /geetest\.com/i,
+];
+
+const CAPTCHA_TEXT_PATTERNS = [
+  /\bjust a moment\.\.\./i,
+  /attention required!\s*\|\s*cloudflare/i,
+  /verify you are human/i,
+  /checking if the site connection is secure/i,
+  /please complete the security check/i,
+  /enable javascript and cookies to continue/i,
+];
+
+export const CAPTCHA_DOM_SELECTORS = Object.freeze([
+  ".g-recaptcha",
+  ".h-captcha",
+  ".cf-turnstile",
+  "[data-sitekey]",
+  "input[name='cf-turnstile-response']",
+  "input[name='g-recaptcha-response']",
+  "input[name='h-captcha-response']",
+  "#challenge-running",
+  "#cf-challenge-running",
+  "#turnstile-wrapper",
+]);
+
+/** Detect CAPTCHA / anti-bot challenge at HTTP response time (e.g. Cloudflare `cf-mitigated`). Pure. */
+export function detectCaptchaResponse({ status = 200, headers = {}, url = "" } = {}) {
+  const lower = Object.fromEntries(Object.entries(headers ?? {}).map(([k, v]) => [String(k).toLowerCase(), String(v ?? "")]));
+  if (lower["cf-mitigated"] && lower["cf-mitigated"].trim() !== "") {
+    return { detected: true, reason: `cf-mitigated: ${lower["cf-mitigated"].trim()}` };
+  }
+  const target = String(url ?? "");
+  if (CAPTCHA_FRAME_PATTERNS.some((re) => re.test(target))) {
+    return { detected: true, reason: "captcha challenge URL" };
+  }
+  if ((status === 403 || status === 503) && /cloudflare/i.test(lower["server"] ?? "") && lower["cf-chl-bypass"]) {
+    return { detected: true, reason: "cloudflare challenge status" };
+  }
+  return { detected: false, reason: null };
+}
+
+/** Detect CAPTCHA / human-verification challenge from page DOM, iframes, title, and body text. Pure. */
+export function detectCaptchaPage({ url = "", title = "", bodyText = "", frameUrls = [], selectors = [] } = {}) {
+  const urls = [String(url ?? ""), ...(Array.isArray(frameUrls) ? frameUrls.map(String) : [])];
+  for (const u of urls) {
+    if (CAPTCHA_FRAME_PATTERNS.some((re) => re.test(u))) {
+      return { detected: true, reason: `captcha frame/url matched (${u.slice(0, 120)})` };
+    }
+  }
+  if (Array.isArray(selectors) && selectors.length > 0) {
+    return { detected: true, reason: `captcha element present (${String(selectors[0]).slice(0, 80)})` };
+  }
+  const combined = `${String(title ?? "")}\n${String(bodyText ?? "").slice(0, 4000)}`;
+  for (const re of CAPTCHA_TEXT_PATTERNS) {
+    if (re.test(combined)) {
+      return { detected: true, reason: `captcha challenge text matched` };
+    }
+  }
+  return { detected: false, reason: null };
+}
+
+const PAYMENT_FRAME_PATTERNS = [
+  /js\.stripe\.com/i,
+  /checkout\.stripe\.com/i,
+  /assets\.braintreegateway\.com/i,
+  /checkoutshopper[^/]*\.adyen\.com/i,
+  /web\.squarecdn\.com/i,
+  /pci-connect\.squareup\.com/i,
+  /paypal\.com\/checkout/i,
+  /accept\.authorize\.net/i,
+  /checkout\.shopify\.com/i,
+];
+
+/** Detect embedded payment processor iframes (hard stop: NEVER_MONEY). Pure. */
+export function isPaymentFrame(frameUrls = []) {
+  return (Array.isArray(frameUrls) ? frameUrls : []).some((u) => PAYMENT_FRAME_PATTERNS.some((re) => re.test(String(u ?? ""))));
+}
+
+const CARD_FIELD_RE = /(?:^|[^a-z])(?:card[-_\s]?num(?:ber)?|cc[-_\s]?num|credit[-_\s]?card|cvv|cvc|csc|security[-_\s]?code|card[-_\s]?exp|expir(?:y|ation))(?=$|[^a-z])/i;
+
+/** Detect payment card inputs by autocomplete or field descriptors (hard stop: NEVER_MONEY). Pure. */
+export function isCardInput(element = {}) {
+  const auto = String(element.auto ?? "").toLowerCase();
+  if (auto.startsWith("cc-") || auto.includes(" cc-")) return true;
+  const descriptors = [element.name, element.aria, element.label, element.title].map((v) => String(v ?? "")).join(" ");
+  return CARD_FIELD_RE.test(descriptors);
+}
+
 /**
  * THE GATE, in code. `read` needs only a listed site (and, if private, a Claude or Codex seat). An action needs a
  * site in Act or Ask mode and a turn allowed to change things; paying is never done; Ask mode, and every effect but
@@ -122,6 +243,9 @@ export function gate({ site, lane, kind, effect = "ordinary", mayChange = false 
   if (!EFFECTS.includes(effect)) return { ok: false, code: "NAME_THE_EFFECT" };
   if (!mayChange) return { ok: false, code: "PARTNER_YES_REQUIRED" };
   if (effect === "pay") return { ok: false, code: "NEVER_MONEY", tell: true };
+  // On a public venue page, ordinary navigation/search/filtering may proceed when partner-authorized,
+  // while submitting, accepting terms, posting, or deleting requires partner confirmation (NEEDS_YOUR_TAP).
+  if (site.publicVenue && effect === "ordinary") return { ok: true };
   if (site.mode === "ASK" || effect !== "ordinary") return { ok: false, code: "NEEDS_YOUR_TAP", approval: true };
   return { ok: true };
 }
@@ -181,6 +305,17 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
   let mayChange = false;
   let fetchedAt = -Infinity;
   let downloads = 0;
+  let publicOrigin = null;
+  let captchaHit = null;
+
+  function resolveSite(list, url) {
+    // Signed-in firm/partner portals ALWAYS take precedence and obey exact-origin rules.
+    const listed = siteFor(list, url);
+    if (listed) return listed;
+    if (!publicOrigin) return null;
+    const pub = isPublicVenueUrl(url);
+    return pub && pub.origin === publicOrigin ? pub : null;
+  }
 
   async function currentSites(force = false) {
     if (!force && sites && now() - fetchedAt < SITES_FRESH_MS) return sites;
@@ -195,7 +330,7 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
 
   async function allowed(url) {
     const list = await currentSites();
-    const site = list ? siteFor(list, url) : null;
+    const site = list ? resolveSite(list, url) : null;
     return Boolean(site) && !(site.private && !PRIVATE_OK_LANES.includes(lane()));
   }
 
@@ -235,6 +370,10 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
           if (/^\s*attachment/i.test(headers["content-disposition"] ?? "") || Number(headers["content-length"] ?? 0) > MAX_RESPONSE_BYTES) {
             return route.abort("accessdenied");
           }
+          const captcha = detectCaptchaResponse({ status, headers, url });
+          if (captcha.detected) {
+            captchaHit = captcha.reason;
+          }
           return await route.fulfill(fixture ?? { response });
         }
       } catch {
@@ -261,24 +400,60 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
     }
   }
 
-  async function text(origin) {
+  async function inspectPageGuards() {
+    if (captchaHit) return { captcha: { detected: true, reason: captchaHit }, frameUrls: [] };
+    if (!page) return { captcha: { detected: false, reason: null }, frameUrls: [] };
+    try {
+      const frameUrls = typeof page.frames === "function" ? page.frames().map((f) => f.url()).filter(Boolean) : [];
+      const info = await page.evaluate((sels) => {
+        const matched = sels.filter((sel) => {
+          try { return Boolean(document.querySelector(sel)); } catch { return false; }
+        });
+        const iframeSrcs = Array.from(document.querySelectorAll("iframe[src]")).map((el) => el.getAttribute("src") ?? "").filter(Boolean);
+        return {
+          title: document.title ?? "",
+          bodyText: (document.body?.innerText ?? "").slice(0, 4000),
+          selectors: matched,
+          iframeSrcs,
+        };
+      }, [...CAPTCHA_DOM_SELECTORS]);
+      const allFrames = [...new Set([...frameUrls, ...(info.iframeSrcs ?? [])])];
+      const captcha = detectCaptchaPage({ url: page.url(), title: info.title, bodyText: info.bodyText, frameUrls: allFrames, selectors: info.selectors });
+      return { captcha, frameUrls: allFrames };
+    } catch {
+      return { captcha: { detected: false, reason: null }, frameUrls: [] };
+    }
+  }
+
+  async function text(site) {
     const body = await page.evaluate(() => document.body?.innerText ?? "");
-    await worker("browser_used", { origin }).catch(() => null);
-    return wrapUntrusted(origin, body);
+    if (!site.publicVenue) await worker("browser_used", { origin: site.origin }).catch(() => null);
+    return wrapUntrusted(site.origin, body);
   }
 
   async function where() {
     const list = await currentSites(true);
     if (!list) return { list: null, site: null };
-    return { list, site: page ? siteFor(list, page.url()) : null };
+    return { list, site: page ? resolveSite(list, page.url()) : null };
   }
 
   return {
-    /** Open a page on a listed site and read it. */
-    async open({ url }) {
+    /** Open a page on a listed site (or public venue URL when public_venue is true) and read it. */
+    async open({ url, public_venue = false }) {
       const list = await currentSites(true);
       if (!list) return refused("SITES_COULD_NOT_CHECK");
-      const verdict = gate({ site: siteFor(list, url), lane: lane(), kind: "read" });
+      captchaHit = null;
+      const listed = siteFor(list, url);
+      let targetSite = listed;
+      if (listed) {
+        publicOrigin = null;
+      } else if (public_venue === true) {
+        targetSite = isPublicVenueUrl(url);
+        publicOrigin = targetSite ? targetSite.origin : null;
+      } else {
+        publicOrigin = null;
+      }
+      const verdict = gate({ site: targetSite, lane: lane(), kind: "read" });
       if (!verdict.ok) return verdict;
       try {
         await open();
@@ -292,10 +467,14 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
         return /BLOCKED_BY_CLIENT/i.test(message) ? refused("BLOCKED_OFF_YOUR_SITES")
           : /ACCESS_DENIED|Download is starting/i.test(message) ? refused("DOWNLOAD_REFUSED") : refused("BROWSER_COULD_NOT_CHECK");
       }
-      const site = siteFor(await currentSites(true) ?? [], page.url());
+      const site = resolveSite(await currentSites(true) ?? [], page.url());
       const landed = gate({ site, lane: lane(), kind: "read" });
       if (!landed.ok) return landed.code === "NOT_ON_YOUR_SITES" ? refused("BLOCKED_OFF_YOUR_SITES") : landed;
-      try { return { ok: true, url: page.url(), page: await text(site.origin) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
+      const guards = await inspectPageGuards();
+      if (guards.captcha.detected) {
+        return refused("CAPTCHA", { reason: guards.captcha.reason, detail: "A CAPTCHA or human-verification challenge appeared. Agents never bypass CAPTCHAs; ask the partner to complete it." });
+      }
+      try { return { ok: true, url: page.url(), page: await text(site) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
     },
 
     /** Read the page that is open now. */
@@ -305,7 +484,11 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       if (!list) return refused("SITES_COULD_NOT_CHECK");
       const verdict = gate({ site, lane: lane(), kind: "read" });
       if (!verdict.ok) return verdict;
-      try { return { ok: true, url: page.url(), page: await text(site.origin) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
+      const guards = await inspectPageGuards();
+      if (guards.captcha.detected) {
+        return refused("CAPTCHA", { reason: guards.captcha.reason, detail: "A CAPTCHA or human-verification challenge appeared. Agents never bypass CAPTCHAs; ask the partner to complete it." });
+      }
+      try { return { ok: true, url: page.url(), page: await text(site) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
     },
 
     /**
@@ -317,10 +500,16 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       if (!ACTIONS.includes(action) || !target || typeof target !== "object") return refused("NAME_THE_ACTION");
       const { list, site } = await where();
       if (!list) return refused("SITES_COULD_NOT_CHECK");
+      const preGuards = await inspectPageGuards();
+      if (preGuards.captcha.detected) {
+        return refused("CAPTCHA", { reason: preGuards.captcha.reason, detail: "A CAPTCHA or human-verification challenge appeared. Agents never bypass CAPTCHAs; ask the partner to complete it." });
+      }
       let verdict = gate({ site, lane: lane(), kind: "act", effect, mayChange });
       const record = { origin: site?.origin ?? null, path: page.url() ? new URL(page.url()).pathname : "/", action, target, value: value ?? null, effect: effect ?? null };
       if (!verdict.ok && verdict.code === "NEVER_MONEY") {
-        await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
+        if (!site?.publicVenue) {
+          await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
+        }
         return refused("NEVER_MONEY", { detail: "Agents never pay. The owner was told what you wanted to pay for." });
       }
       if (!verdict.ok && !verdict.approval) return verdict;
@@ -332,7 +521,10 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
         if (!locator || (await locator.count()) !== 1) return refused("TARGET_NOT_FOUND_ONCE");
         element = await locator.evaluate(describeElement);
         if (element.type === "password" || element.auto.includes("password")) return refused("NEVER_A_PASSWORD");
-        if (element.auto.startsWith("cc-") || element.auto.includes(" cc-")) return refused("NEVER_MONEY");
+        if (isCardInput(element)) return refused("NEVER_MONEY", { detail: "Agents never enter card details or payment holds." });
+        if (isPaymentFrame(preGuards.frameUrls) && (effect === "pay" || effect === "send" || action === "type")) {
+          return refused("NEVER_MONEY", { detail: "A payment processor iframe is present. Agents never pay or enter card holds." });
+        }
       } catch {
         return refused("BROWSER_COULD_NOT_CHECK");
       }
@@ -345,7 +537,9 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       let second = null;
       try { second = deps.judge ? await deps.judge(judgeFacts({ site, url: page.url(), action, target, value, element })) : null; } catch { second = null; }
       if (second === "pay") {
-        await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
+        if (!site?.publicVenue) {
+          await worker("request_approval", { kind: "pay", action: record, what: String(what ?? "").slice(0, 300) }).catch(() => null);
+        }
         return refused("NEVER_MONEY", { detail: "Agents never pay. The owner was told what you wanted to pay for." });
       }
       if (verdict.ok && second !== "ordinary") {
@@ -353,6 +547,9 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
         kind = EFFECTS.includes(second) ? second : "site_action";
       }
       if (verdict.approval) {
+        if (site?.publicVenue) {
+          return refused("NEEDS_YOUR_TAP", { detail: "This action on a public venue page (e.g. accepting terms or submitting) requires partner confirmation." });
+        }
         let used;
         try { used = await worker("use_approval", { kind, action: record }); } catch { used = null; }
         if (!used?.ok) {
@@ -376,9 +573,13 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       } catch {
         return refused("BROWSER_COULD_NOT_CHECK", { detail: "The action may not have happened; check the page before saying it did." });
       }
-      const after = siteFor(await currentSites(true) ?? [], page.url());
+      const after = resolveSite(await currentSites(true) ?? [], page.url());
       if (!after) return refused("BLOCKED_OFF_YOUR_SITES");
-      try { return { ok: true, url: page.url(), page: await text(after.origin) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
+      const postGuards = await inspectPageGuards();
+      if (postGuards.captcha.detected) {
+        return refused("CAPTCHA", { reason: postGuards.captcha.reason, detail: "A CAPTCHA or human-verification challenge appeared. Agents never bypass CAPTCHAs; ask the partner to complete it." });
+      }
+      try { return { ok: true, url: page.url(), page: await text(after) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
     },
 
     /** How many downloads Chrome began (each cancelled at once); the check expects none to begin at all. */

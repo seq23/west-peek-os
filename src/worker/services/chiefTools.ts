@@ -6,7 +6,18 @@ import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
 import { UPLOAD_REQUEST_BYTES, driveUploadRequest } from "../effects/chiefDriveUpload";
-import { boundedText, confinedToFirm, uploadToDrive, readChiefWorkspace, workspaceEvidence, workspaceRequest, workspaceWriteRequest, writeChiefWorkspace } from "../effects/chiefGoogleWorkspace";
+import {
+  boundedText,
+  calendarFreeBusyRequest,
+  confinedToFirm,
+  queryCalendarFreeBusy,
+  uploadToDrive,
+  readChiefWorkspace,
+  workspaceEvidence,
+  workspaceRequest,
+  workspaceWriteRequest,
+  writeChiefWorkspace,
+} from "../effects/chiefGoogleWorkspace";
 import { PARTNER_EMAILS, PARTNERS } from "../../shared/registry/partners";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
@@ -21,6 +32,7 @@ import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAc
 import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
 import { approvalArgs, requestChiefApproval, useChiefApproval } from "./chiefApprovals";
+import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
 
 const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
@@ -46,11 +58,26 @@ const writeSchema = leaseSchema.extend({
   args: z.object({
     service: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
     account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
-    method: z.enum(["POST", "PATCH", "PUT"]),
+    method: z.enum(["POST", "PATCH", "PUT", "DELETE"]),
     path: z.string().min(1).max(512),
     query: z.record(z.union([scalar, z.array(scalar).max(15)])).optional(),
     body: z.record(z.unknown()).optional(),
+    notify_guests: z.boolean().optional(),
   }).strict(),
+}).strict();
+const freeBusySchema = leaseSchema.extend({
+  tool: z.literal("calendar_freebusy"),
+  args: z.object({
+    account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
+    timeMin: z.string().min(10).max(64),
+    timeMax: z.string().min(10).max(64),
+    timeZone: z.string().min(1).max(64).optional(),
+    items: z.array(z.object({ id: z.string().min(1).max(254) }).strict()).min(1).max(25),
+  }).strict(),
+}).strict();
+const chiefAsksSchema = leaseSchema.extend({
+  tool: z.literal("chief_asks"),
+  args: chiefAsksArgs,
 }).strict();
 const workSchema = leaseSchema.extend({ tool: z.enum(["schedule_work", "hand_to_chief", "tell_partner"]), args: z.record(z.unknown()) }).strict();
 const githubSchema = leaseSchema.extend({ tool: z.literal("github"),
@@ -79,7 +106,7 @@ const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.
 }).strict() }).strict();
 const correspondenceSchema = leaseSchema.extend({ tool: z.literal("correspondence"), args: correspondenceArgs }).strict();
 const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail") }).strict();
-const requestSchema = z.union([correspondenceSchema, dailyMailSchema, saveAskSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -426,14 +453,58 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (!made) return refused("GOOGLE_COULD_NOT_UPLOAD", 502);
       return reply({ ok: true, source: "drive", file: made });
     }
+    if (input.tool === "chief_asks") {
+      const mutating = input.args.op !== "list" && input.args.op !== "due";
+      if (mutating) {
+        if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+        const bound = await bindYes(ctx.env, chief, input, { tool: "chief_asks", ...input.args });
+        if (bound.refusal) return refused(bound.refusal, 403);
+        const result = await handleChiefAsksOp(ctx.env, chief, input.args);
+        if (!result.ok) await releaseYes(ctx.env, input, bound);
+        return reply(result, result.ok ? 200 : 400);
+      }
+      const result = await handleChiefAsksOp(ctx.env, chief, input.args);
+      return reply(result, result.ok ? 200 : 400);
+    }
+    if (input.tool === "calendar_freebusy") {
+      const fbReq = calendarFreeBusyRequest(input.args);
+      if (!fbReq) return refused("WORKSPACE_RESOURCE_REQUIRED", 400);
+      const address = input.args.account;
+      const account = await chiefAccountGate(ctx.env, chief, address, "calendar");
+      if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
+      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+      if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
+      if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, "calendar"))?.ref !== account.ref) {
+        return refused("CHIEF_ACCESS_ENDED", 409);
+      }
+      const response = await queryCalendarFreeBusy(fbReq, tokens.access);
+      if (!response.ok) {
+        await response.body?.cancel();
+        return refused("GOOGLE_COULD_NOT_CHECK", 502);
+      }
+      const content = await boundedText(response.body, 240_000);
+      if (content === null) return refused("GOOGLE_NARROW_THE_READ", 502);
+      if (content.includes(tokens.access) || content.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
+      return reply({ ok: true, source: "calendar", timeZone: fbReq.timeZone, evidence: redactInputs([content]).inputs[0] });
+    }
     if (input.tool === "write_workspace") {
-      const { service, account: address, ...change } = input.args;
+      const { service, account: address, notify_guests, ...change } = input.args;
+      const source = await turnSource(ctx.env, input);
+      const partnerDirectedCalendar = service === "calendar" && (source === "EMAIL" || source === "PAGE")
+        && (change.method === "DELETE" || notify_guests === true);
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       const firm = [...PARTNER_EMAILS, ...accounts.map((a) => a.address)].map((a) => a.toLowerCase());
-      const write = workspaceWriteRequest(service, change, firm);
+      const write = workspaceWriteRequest(
+        service,
+        change,
+        firm,
+        partnerDirectedCalendar
+          ? { allowCalendarDelete: true, allowExternalGuests: true, sendUpdatesAll: notify_guests === true || change.method === "DELETE" }
+          : undefined,
+      );
       if (!write) return refused("WORKSPACE_CHANGE_NOT_ALLOWED", 400);
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
-      const bound = await bindYes(ctx.env, chief, input, { service, address, ...change });
+      if (!chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      const bound = await bindYes(ctx.env, chief, input, { service, address, notify_guests: notify_guests ?? false, ...change });
       if (bound.refusal) return refused(bound.refusal, 403);
       const account = await chiefAccountGate(ctx.env, chief, address, service);
       if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
@@ -448,9 +519,9 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
         return refused("OUTSIDE_THE_FIRM", 403);
       }
       const response = await writeChiefWorkspace(write, tokens.access);
-      const content = await boundedText(response.body, 240_000);
+      const content = response.status === 204 ? JSON.stringify({ deleted: true }) : await boundedText(response.body, 240_000);
       await appendEvent(ctx.env, { eventType: "chief.workspace_changed", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
-        objectId: account.ref, payload: { service, method: change.method, path: change.path, ok: response.ok, status: response.status } });
+        objectId: account.ref, payload: { service, method: change.method, path: change.path, ok: response.ok, status: response.status, notify_guests: Boolean(notify_guests) } });
       if (!response.ok || content === null) return refused("GOOGLE_COULD_NOT_CHANGE", 502);
       if (content.includes(tokens.access) || content.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
       return reply({ ok: true, source: service, evidence: redactInputs([content]).inputs[0] });

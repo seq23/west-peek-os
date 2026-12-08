@@ -77,6 +77,34 @@ export interface ExecEmailInput {
    * passes none, and never says it. `actionAsk` is the one way to write the sentence.
    */
   ask?: ActionAsk | null;
+  /**
+   * Plain-English daily spend & activity visibility line for Wren & Walker in the morning executive email
+   * (owner ruling 7 Dec 2026: visibility only, NO hard daily dollar budget cap).
+   */
+  chiefSpendSummary?: string | null;
+}
+
+export interface ChiefDailySpendEntry {
+  chief: "Wren" | "Walker";
+  runs: number;
+  spendUsd: number;
+  seatRuns?: number;
+}
+
+/**
+ * Plain-English 24h spend & activity summary line for Wren and Walker (visibility only — no daily budget cap).
+ * Pure.
+ */
+export function formatChiefSpendSummary(entries: readonly ChiefDailySpendEntry[]): string {
+  const byChief = new Map<string, ChiefDailySpendEntry>(entries.map((e) => [e.chief, e]));
+  const parts = (["Wren", "Walker"] as const).map((name) => {
+    const row = byChief.get(name) ?? { chief: name, runs: 0, spendUsd: 0, seatRuns: 0 };
+    const totalRuns = row.runs + (row.seatRuns ?? 0);
+    const usdText = `$${Math.max(0, row.spendUsd).toFixed(2)}`;
+    const runWord = totalRuns === 0 ? "no runs" : totalRuns === 1 ? "1 run" : `${totalRuns} runs`;
+    return `${name}: ${runWord} (${usdText})`;
+  });
+  return `${parts.join("; ")} in the last 24h — no daily budget cap.`;
 }
 
 export interface ActionAsk {
@@ -257,10 +285,14 @@ export function laidOutProblems(e: RenderedExecEmail): string[] {
 
 export function renderExecEmail(input: ExecEmailInput): RenderedExecEmail {
   if (input.laidOut) return input.laidOut;
-  const sections = normaliseSections(input.sections);
+  const spendLine = (input.chiefSpendSummary ?? "").trim();
+  const rawSections = spendLine
+    ? [...input.sections, { label: "Chief activity (24h)", bullets: [spendLine] }]
+    : input.sections;
+  const sections = normaliseSections(rawSections);
   const said = boldNumbers(oneLine(input.tldr).replace(/^\**\s*TL;DR:?\**\s*/i, ""));
   const tldr = input.ask ? `${actionAskLine(input.ask)} ${said}` : said;
-  const overflow = overflowOf(input.sections, input.details ?? "");
+  const overflow = overflowOf(rawSections, input.details ?? "");
   const joined = [overflow, input.details ?? ""].filter((d) => d.trim()).join("\n\n");
   const details = joined ? breakProseRuns(joined) : "";
   const footer = execFooter(input.employee, input.routedBy);

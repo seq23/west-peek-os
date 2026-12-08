@@ -35,4 +35,9 @@ export function chiefToolCall(
   browserDeps?: Record<string, unknown>,
   workerDeps?: Record<string, unknown>,
 ): ((tool: string, args: unknown) => Promise<any>) & { close(): Promise<void> };
+export function buildSessionPrompt(
+  job: Record<string, unknown>,
+  promptText: string,
+  paths: { workDir: string; resultPath: string },
+): string;
 export function scooterWatchNote(dir: string, now?: number): string;

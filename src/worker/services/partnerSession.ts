@@ -53,6 +53,7 @@ import { createWorkCardInternal, WorkCardError } from "./workCards";
 import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
+import { chiefDailySpendSummary } from "./execEmail";
 
 /** A session is parked again at most this many times before it reports what it has (a loop is not work). */
 export const MAX_SESSION_RUNS = 6;
@@ -693,8 +694,11 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // only to the chief's own partner, once per run, through the same partner-only reply path.
   if (row.source !== "EMAIL" && report.email_partner && report.reply) {
     const who = await whoWorks(env, card.owner_id);
+    const spend = / daily session$/.test(card.title)
+      ? await chiefDailySpendSummary(env, card.firm_scope).then((s) => s.line).catch(() => null)
+      : null;
     await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` },
-      sessionEmail(card.title, report.reply));
+      sessionEmail(card.title, report.reply, spend));
   }
   return finish(env, card.id, report.reply, report.asks, row.source);
 }
@@ -704,14 +708,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
  * "every Monday send me X" arrived as "Wren: done — Wren daily session"). The first paragraph is the TL;DR; the lines
  * after it are the points.
  */
-export function sessionEmail(title: string, reply: string) {
+export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null) {
   const [first = "", ...rest] = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
   const points = rest.flatMap((part) => part.split("\n")).map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
   const what = / daily session$/.test(title) ? "today's note" : title;
   // The email lane needs two labelled sections: the job in its own words, then what the session found.
   return { what, tldr: first.replace(/\s+/g, " ").slice(0, 600), tldrBullets: [] as string[],
     sections: [{ label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
-    details: null };
+    details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}) };
 }
 
 async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string): Promise<SessionOutcome> {
