@@ -201,17 +201,21 @@ server.registerTool("browser_read", {
   inputSchema: {},
 }, () => request("browser_read", {}));
 
-// Read-only listed sites still refuse browser_act in browser.mjs (READ_ONLY_SITE); registering it allows
-// both ACT/ASK listed sites and public venue navigation under all 4 strict hard stops (NEVER_MONEY, NEEDS_YOUR_TAP, NEVER_A_PASSWORD, CAPTCHA).
-server.registerTool("browser_act", {
-  description: "One action on the open page: click, type (value), select (value) or press (value, a key). target is {role, name} (preferred), {label} or {text}, matching exactly one element. effect says what it does in the world: ordinary (navigating, searching, sorting, drafting), send, post, pay, delete, accept_terms or account_settings. Anything but ordinary, and every action on an Ask-me-first site, requires partner confirmation. Paying, card inputs, payment iframes, passwords, and CAPTCHAs are hard stops. Say what you are doing in what.",
-  inputSchema: {
-    action: z.enum(["click", "type", "select", "press"]),
-    target: z.object({ role: z.string().max(40).optional(), name: z.string().max(300).optional(), label: z.string().max(300).optional(), text: z.string().max(300).optional() }).strict(),
-    value: z.string().max(5000).optional(),
-    effect: z.enum(["ordinary", "send", "post", "pay", "delete", "accept_terms", "account_settings"]),
-    what: z.string().min(3).max(300),
-  },
-}, (args) => request("browser_act", args));
+// Read-only sites get no click or type: the tool exists only when a listed site allows actions, and the Mac refuses
+// it on any page whose site is Read only.
+let sites = null;
+try { sites = await callChiefTool(socket, "browser_sites", {}); } catch { sites = null; }
+if (sites?.ok && Array.isArray(sites.sites) && sites.sites.some((site) => site.mode === "ACT" || site.mode === "ASK")) {
+  server.registerTool("browser_act", {
+    description: "One action on the open page: click, type (value), select (value) or press (value, a key). target is {role, name} (preferred), {label} or {text}, matching exactly one element. effect says what it does in the world: ordinary (navigating, searching, sorting, drafting), send, post, pay, delete, accept_terms or account_settings. Anything but ordinary, and every action on an Ask-me-first site, requires partner confirmation. Paying, card inputs, payment iframes, passwords, and CAPTCHAs are hard stops. Say what you are doing in what.",
+    inputSchema: {
+      action: z.enum(["click", "type", "select", "press"]),
+      target: z.object({ role: z.string().max(40).optional(), name: z.string().max(300).optional(), label: z.string().max(300).optional(), text: z.string().max(300).optional() }).strict(),
+      value: z.string().max(5000).optional(),
+      effect: z.enum(["ordinary", "send", "post", "pay", "delete", "accept_terms", "account_settings"]),
+      what: z.string().min(3).max(300),
+    },
+  }, (args) => request("browser_act", args));
+}
 
 await server.connect(new StdioServerTransport());
