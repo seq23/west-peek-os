@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, readChiefRunBudget, run } from "../scripts/duties/partner-session.mjs";
+import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
+import { codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
 describe("chief runner", () => {
@@ -75,6 +76,10 @@ describe("chief runner", () => {
     expect(args).toContain("--setting-sources=");
     expect(args).toContain("--safe-mode");
     const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]!);
+    expect(permissions.allow).toEqual(expect.arrayContaining([
+      "Write(//private/chief-fixture/result-SESSION.json)",
+      "Edit(//private/chief-fixture/result-SESSION.json)",
+    ]));
     expect(permissions.deny).toEqual(expect.arrayContaining(["Bash", "WebFetch", "Agent", "mcp__*"]));
     expect(permissions).toMatchObject({
       blockReadsOutsideWorkingDirectories: true,
@@ -203,6 +208,55 @@ describe("chief runner", () => {
         runCodex: async () => { throw new Error("Codex must be on a subscription"); },
       });
       expect(outcome).toMatchObject({ status: "failed", model_unavailable: true, waits_seconds: 1800 });
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves Codex stdout on non-zero exit so codexSpentUsage detects usage limits and computes reset wait", async () => {
+    const usageEvent = JSON.stringify({
+      type: "error",
+      message: "You've hit your usage limit. Try again in 2 hours.",
+    });
+    const fakeExec = () => {
+      const err = Object.assign(new Error("Command failed: codex"), {
+        code: 1,
+        stdout: `${usageEvent}\n`,
+        stderr: "",
+      });
+      const p = Promise.reject(err) as Promise<never> & {
+        child: { stdin: { on: () => void; end: () => void } };
+      };
+      p.child = { stdin: { on: () => undefined, end: () => undefined } };
+      return p;
+    };
+
+    const turn = await spawnCodex(
+      { prompt: "Check inbox", cwd: "/tmp", resultPath: "/tmp/codex-result-SESSION.json" },
+      fakeExec,
+    );
+    expect(turn.code).toBe(-1);
+    expect(turn.out).toContain("hit your usage limit");
+    expect(codexSpentUsage({ out: turn.out ?? "", err: turn.err ?? "" })).toContain("hit your usage limit");
+
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    try {
+      const outcome = await run(job, { jobDir }, {
+        codexUsable: () => ({ ok: true }),
+        runClaude: async () => ({ code: 1, out: "", err: "Usage limit reached. Resets in 5 hours." }),
+        runCodex: async (opts) => {
+          const r = await spawnCodex(opts, fakeExec);
+          return { code: r.code ?? -1, out: r.out ?? "", err: r.err ?? "" };
+        },
+      });
+      expect(outcome).toMatchObject({
+        status: "failed",
+        model_unavailable: true,
+        routing: [
+          expect.stringContaining("Claude Code was out of subscription usage"),
+          expect.stringContaining("Codex was out of subscription usage"),
+        ],
+      });
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }

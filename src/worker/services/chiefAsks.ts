@@ -365,10 +365,22 @@ export interface DailyChaserResult {
   due: ChiefAskRow[];
 }
 
+function centralDateKey(now: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: CHIEF_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
 /**
  * Daily chaser helper: inspects due `next_chase_at` open asks and due `remind_at` one-off reminders.
  * Strictly respects `operatingStopped` AND `PAUSED` chief wake jobs (`wren_daily_wake`, `walker_daily_wake`)
- * so nothing fires until Sequoia turns them on.
+ * so nothing fires until Sequoia turns them on. Idempotent per ask per Central-time day so repeated
+ * cron ticks never double-chase.
  */
 export async function runChiefDailyChaser(env: Env, opts: { now?: Date } = {}): Promise<DailyChaserResult> {
   const now = opts.now ?? new Date();
@@ -416,14 +428,59 @@ export async function runChiefDailyChaser(env: Env, opts: { now?: Date } = {}): 
     .bind(...activeChiefs, nowIso)
     .all<ChiefAskRow>();
 
-  const due = dueRows ?? [];
-  await appendEvent(env, {
-    eventType: "chief.chaser_checked",
-    actorType: "system",
-    actorId: "chief_daily_chaser",
-    objectType: "chief_asks",
-    objectId: "daily",
-    payload: { active_chiefs: activeChiefs, paused_chiefs: pausedChiefs, due_count: due.length },
-  });
+  const candidates = dueRows ?? [];
+  if (candidates.length === 0) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: "NOTHING_DUE",
+      pausedChiefs,
+      activeChiefs,
+      due: [],
+    };
+  }
+
+  const dayKey = centralDateKey(now);
+  const chaseKeys = candidates.map((row) => `chase:${row.id}:${dayKey}`);
+  const keyPlaceholders = chaseKeys.map((_, i) => `?${i + 1}`).join(", ");
+  const { results: chasedRows } = await env.WP_OS_DB.prepare(
+    `SELECT object_id FROM event_record
+      WHERE event_type = 'chief.chaser_checked'
+        AND object_type = 'chief_asks'
+        AND object_id IN (${keyPlaceholders})`,
+  )
+    .bind(...chaseKeys)
+    .all<{ object_id: string }>();
+  const alreadyChased = new Set((chasedRows ?? []).map((r) => r.object_id));
+  const due = candidates.filter((row) => !alreadyChased.has(`chase:${row.id}:${dayKey}`));
+
+  if (due.length === 0) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: "ALREADY_CHASED_TODAY",
+      pausedChiefs,
+      activeChiefs,
+      due: [],
+    };
+  }
+
+  for (const row of due) {
+    await appendEvent(env, {
+      eventType: "chief.chaser_checked",
+      actorType: "system",
+      actorId: "chief_daily_chaser",
+      objectType: "chief_asks",
+      objectId: `chase:${row.id}:${dayKey}`,
+      payload: {
+        ask_id: row.id,
+        chief: row.chief,
+        kind: row.kind,
+        day: dayKey,
+        active_chiefs: activeChiefs,
+        paused_chiefs: pausedChiefs,
+      },
+    });
+  }
   return { ok: true, skipped: false, pausedChiefs, activeChiefs, due };
 }

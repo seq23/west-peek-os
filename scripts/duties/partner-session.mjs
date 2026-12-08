@@ -300,7 +300,7 @@ export function chiefClaudeArgs({ model, cwd, job, socket }) {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      allow: [`Read(${root}/**)`, `Edit(${result})`, "WebSearch", ...(socket ? CHIEF_MCP_TOOLS.map((name) => `mcp__chief__${name}`) : [])],
+      allow: [`Read(${root}/**)`, `Write(${result})`, `Edit(${result})`, "WebSearch", ...(socket ? CHIEF_MCP_TOOLS.map((name) => `mcp__chief__${name}`) : [])],
       // NO OPEN FETCH WHILE READING MAIL, DRIVE OR LP DATA (hard stop 10): WebSearch sends a query to the search
       // provider, never to a host a mail names; WebFetch, Bash and agents stay denied.
       deny: ["Bash", "WebFetch", "Agent", ...(socket ? [] : ["mcp__*"])],
@@ -451,19 +451,19 @@ async function judgeOnCodex(prompt, signal) {
   }
 }
 
-async function spawnCodex({ prompt, cwd, signal, resultPath, socket }) {
-  const running = runFile("codex", chiefCodexArgs(resultPath, socket), {
+export async function spawnCodex({ prompt, cwd, signal, resultPath, socket }, exec = runFile) {
+  const running = exec("codex", chiefCodexArgs(resultPath, socket), {
     cwd, signal, killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024,
   });
   running.child.stdin.on("error", () => { /* The process can exit before reading stdin. */ });
   running.child.stdin.end(`${prompt}\n\nReturn the result JSON as your final message. It is saved to RESULT_FILE for you.`);
-  let stdout;
+  let stdout, stderr;
   try {
-    ({ stdout } = await running);
+    ({ stdout, stderr } = await running);
   } catch (error) {
-    return { code: -1, out: "", err: error.stderr ?? "" };
+    return { code: -1, out: String(error.stdout ?? ""), err: String(error.stderr ?? "") };
   }
-  for (const line of stdout.split("\n")) {
+  for (const line of String(stdout ?? "").split("\n")) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
     if (event?.type !== "turn.completed") continue;
@@ -472,7 +472,7 @@ async function spawnCodex({ prompt, cwd, signal, resultPath, socket }) {
     if (count >= MAX_TOKENS) return { stopped: "The session reached its token limit." };
     return { code: 0, out: "", err: "" };
   }
-  return { code: -1, out: "", err: "" };
+  return { code: -1, out: String(stdout ?? ""), err: String(stderr ?? "") };
 }
 
 export async function run(job, ctx, dependencies = {}) {
