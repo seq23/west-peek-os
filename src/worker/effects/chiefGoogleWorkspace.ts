@@ -142,7 +142,7 @@ export function readChiefWorkspace({ url, mediaTypes }: NonNullable<ReturnType<t
  *   · nothing published (ask-first list): no Drive permissions or sharing.
  * A path's last segment is checked whole, so "messages/x/delete" can never match "messages/x/modify".
  */
-type WriteMethod = "POST" | "PATCH" | "PUT";
+type WriteMethod = "POST" | "PATCH" | "PUT" | "DELETE";
 type WriteRule = readonly [WriteMethod, RegExp];
 const ID = "[A-Za-z0-9_-]+";
 const CAL = "[A-Za-z0-9._+@-]+";
@@ -159,6 +159,7 @@ const WRITE_RULES: Record<ChiefGoogleService, readonly WriteRule[]> = {
   calendar: [
     ["POST", new RegExp(`^calendars/${CAL}/events$`)],
     ["PATCH", new RegExp(`^calendars/${CAL}/events/${ID}$`)],
+    ["DELETE", new RegExp(`^calendars/${CAL}/events/${ID}$`)],
   ],
   drive: [
     ["POST", /^files$/],
@@ -235,14 +236,31 @@ function plainTextDraft(payload: Record<string, unknown>) {
 }
 const strings = (value: unknown) => (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(String);
 
+export type CalendarWriteOptions = {
+  /** Partner explicitly asked to cancel a meeting (DELETE calendars/primary/events/{id}). */
+  allowCalendarDelete?: boolean;
+  /** Partner explicitly asked to add/move/cancel a meeting with external attendees. */
+  allowExternalGuests?: boolean;
+  /** Partner explicitly asked to notify attendees (sendUpdates=all). */
+  sendUpdatesAll?: boolean;
+};
+
+const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /**
  * The one write a chief may make, or null. Pure: no token is touched before this says yes. `firm` is every address
  * inside the firm (the partners and the chief's connected accounts), lower case. `targets` are the Drive file ids
  * (files, docs, sheets, folders) the write touches, each checked by confinedToFirm before the write.
  */
-export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, query, body }: WorkspaceWrite, firm: readonly string[]) {
+export function workspaceWriteRequest(
+  tool: ChiefGoogleService,
+  { path, method, query, body }: WorkspaceWrite,
+  firm: readonly string[],
+  opts: CalendarWriteOptions = {},
+) {
   if (/[\x00-\x20\x7F#?%\\]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   if (!WRITE_RULES[tool].some(([m, rule]) => m === method && rule.test(path))) return null;
+  if (tool === "calendar" && method === "DELETE" && !opts.allowCalendarDelete) return null;
   const payload = body ?? {};
   if (typeof payload !== "object" || Array.isArray(payload)) return null;
   const targets: string[] = [];
@@ -264,14 +282,28 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
   }
   if (tool === "calendar") {
     if (!path.startsWith("calendars/primary/")) return null;
-    if (Object.keys(payload).some((key) => !EVENT_FIELDS.has(key))) return null;
-    const guests = (payload as { attendees?: unknown }).attendees;
-    if (guests !== undefined && (!Array.isArray(guests) || guests.some((g) => !g || typeof g !== "object" ||
-      !firm.includes(String((g as { email?: unknown }).email ?? "").toLowerCase())))) return null;
-    // An edit reaches every guest already on the event: each one, and its organiser, is checked before the write.
-    if (method === "PATCH") events.push(path.slice("calendars/primary/events/".length));
-    // A new or changed event is seen by anyone her calendar is shared with: that sharing is checked too.
-    events.unshift(CALENDAR_SHARING);
+    if (method !== "DELETE") {
+      if (Object.keys(payload).some((key) => !EVENT_FIELDS.has(key))) return null;
+      const guests = (payload as { attendees?: unknown }).attendees;
+      if (guests !== undefined) {
+        if (!Array.isArray(guests) || guests.length > 50) return null;
+        for (const g of guests) {
+          if (!g || typeof g !== "object") return null;
+          const email = String((g as { email?: unknown }).email ?? "").trim().toLowerCase();
+          if (!SIMPLE_EMAIL_RE.test(email)) return null;
+          if (!opts.allowExternalGuests && !firm.includes(email)) return null;
+        }
+      }
+    }
+    // An edit/cancel reaches every guest already on the event: when external guests are not explicitly
+    // partner-authorized, each attendee and the organizer are checked before the write.
+    if ((method === "PATCH" || method === "DELETE") && !opts.allowExternalGuests) {
+      events.push(path.slice("calendars/primary/events/".length));
+    }
+    // A new or changed event is seen by anyone her calendar is shared with: check sharing unless explicitly partner-authorized.
+    if (!opts.allowExternalGuests) {
+      events.unshift(CALENDAR_SHARING);
+    }
   }
   // A new Doc or Sheet starts empty: a create carries a title and sheet tabs, never cells (a formula would fetch).
   if (tool === "docs" && path === "new" && Object.keys(payload).some((key) => key !== "title")) return null;
@@ -300,9 +332,62 @@ export function workspaceWriteRequest(tool: ChiefGoogleService, { path, method, 
     for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(name, String(item));
   }
   if (tool === "sheets" && path.includes("/values") && !path.endsWith("values:batchUpdate")) url.searchParams.set("valueInputOption", "RAW");
-  // A calendar change notifies no guest: a message to someone outside the firm is never the chief's to send.
-  if (tool === "calendar") url.searchParams.set("sendUpdates", "none");
-  return { url, method: method as WriteMethod, body: JSON.stringify(payload), targets: [...new Set(targets)], events };
+  // By default a calendar change notifies no guest; when the partner explicitly asked to notify guests (Phase 3),
+  // sendUpdates=all notifies internal and external attendees.
+  if (tool === "calendar") url.searchParams.set("sendUpdates", opts.sendUpdatesAll ? "all" : "none");
+  return {
+    url,
+    method: method as WriteMethod,
+    body: method === "DELETE" ? undefined : JSON.stringify(payload),
+    targets: [...new Set(targets)],
+    events,
+  };
+}
+
+export type FreeBusyInput = {
+  timeMin: string;
+  timeMax: string;
+  timeZone?: string;
+  items: readonly { id: string }[];
+};
+
+const MAX_FREEBUSY_SPAN_MS = 31 * 24 * 60 * 60 * 1000;
+
+/**
+ * Validate and build a Google Calendar FreeBusy request (POST /calendar/v3/freeBusy) in Central time
+ * (`America/Chicago` default) so Wren & Walker can find open slots across calendars. Pure.
+ */
+export function calendarFreeBusyRequest(input: FreeBusyInput) {
+  const start = Date.parse(String(input.timeMin ?? ""));
+  const end = Date.parse(String(input.timeMax ?? ""));
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > MAX_FREEBUSY_SPAN_MS) return null;
+  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 25) return null;
+  const items: { id: string }[] = [];
+  for (const item of input.items) {
+    const id = String(item?.id ?? "").trim();
+    if (!id || id.length > 254 || !/^[A-Za-z0-9._+@-]+$/.test(id)) return null;
+    items.push({ id });
+  }
+  const timeZone = String(input.timeZone ?? "America/Chicago").trim() || "America/Chicago";
+  if (!/^[A-Za-z0-9_/-]{1,64}$/.test(timeZone)) return null;
+  return {
+    url: new URL("https://www.googleapis.com/calendar/v3/freeBusy"),
+    body: JSON.stringify({
+      timeMin: new Date(start).toISOString(),
+      timeMax: new Date(end).toISOString(),
+      timeZone,
+      items,
+    }),
+    timeZone,
+  };
+}
+
+export function queryCalendarFreeBusy(req: NonNullable<ReturnType<typeof calendarFreeBusyRequest>>, access: string) {
+  return googleFetch(req.url, {
+    method: "POST",
+    body: req.body,
+    headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json" },
+  });
 }
 
 /**
@@ -351,7 +436,9 @@ export function writeChiefWorkspace({ url, method, body }: NonNullable<ReturnTyp
   if (url.username || url.password || !Object.values(WORKSPACE_APIS).some(([origin, prefix]) => url.origin === origin && (url.pathname + "/").startsWith(prefix))) {
     throw new Error("The Workspace resource is outside the Google API boundary.");
   }
-  return googleFetch(url, { method, body, headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json" } });
+  const headers: Record<string, string> = { authorization: `Bearer ${access}`, accept: "application/json" };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  return googleFetch(url, { method, ...(body !== undefined ? { body } : {}), headers });
 }
 
 /**

@@ -6,7 +6,15 @@ import type { EmailAttachment, EmailSendResult } from "../effects/emailTransport
 import { aiOutboundSwitches } from "../../shared/policy/aiOutbound";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
-import { laidOutProblems, lintExecEmail, renderExecEmail, type ExecEmailInput } from "../../shared/email/execEmail";
+import {
+  formatChiefSpendSummary,
+  laidOutProblems,
+  lintExecEmail,
+  renderExecEmail,
+  type ChiefDailySpendEntry,
+  type ExecEmailInput,
+} from "../../shared/email/execEmail";
+import { COMMITTED_RUN_STATUSES } from "../ai/spend";
 import { recordThreadDelivery, startThread } from "./emailThread";
 import { answerHeaders, messageReference, threadReference } from "../../shared/email/thread";
 import { EmployeeSenderError, employeeSenderHeader } from "../../shared/registry/employeeMail";
@@ -100,6 +108,82 @@ export interface PartnerEmailInput {
    * that retires a mistaken "blocked" note lands under that note, not beside it.
    */
   replyOnThread?: string | null;
+  /**
+   * When true, appends the 24h Wren & Walker spend/activity visibility line to the executive email
+   * (reads existing spend logs only; NO hard daily dollar budget cap).
+   */
+  includeChiefSpend?: boolean;
+}
+
+export interface ChiefDailySpendSummary {
+  entries: ChiefDailySpendEntry[];
+  line: string;
+}
+
+const CHIEF_COMMITTED_STATUS_SQL = COMMITTED_RUN_STATUSES.map((s) => `'${s}'`).join(",");
+const CHIEF_COMMITTED_COST_SQL = `CASE
+  WHEN actual_usage_json IS NOT NULL
+    THEN COALESCE(CAST(json_extract(actual_usage_json, '$.cost_usd') AS REAL), 0)
+  ELSE COALESCE(CAST(json_extract(cost_estimate_json, '$.estimated_cost_usd') AS REAL), 0)
+END`;
+
+/**
+ * Plain-English 24h spend & activity summary for Wren and Walker, reading existing `ai_run` and
+ * `subscription_seat_run` logs. Visibility only — NO hard daily dollar budget cap (owner ruling 7 Dec 2026).
+ */
+export async function chiefDailySpendSummary(
+  env: Env,
+  firmScope = "west-peek",
+  now: Date = new Date(),
+): Promise<ChiefDailySpendSummary> {
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const [aiRows, seatRows] = await Promise.all([
+    env.WP_OS_DB.prepare(
+      `SELECT ai_employee_id,
+              COUNT(*) AS runs,
+              COALESCE(SUM(${CHIEF_COMMITTED_COST_SQL}), 0) AS spend_usd
+         FROM ai_run
+        WHERE firm_scope = ?1
+          AND ai_employee_id IN ('aie_wren', 'aie_walker')
+          AND status IN (${CHIEF_COMMITTED_STATUS_SQL})
+          AND created_at >= ?2
+        GROUP BY ai_employee_id`,
+    )
+      .bind(firmScope, since)
+      .all<{ ai_employee_id: string; runs: number; spend_usd: number }>()
+      .catch(() => ({ results: [] as { ai_employee_id: string; runs: number; spend_usd: number }[] })),
+    env.WP_OS_DB.prepare(
+      `SELECT ai_employee_id,
+              COUNT(*) AS seat_runs
+         FROM subscription_seat_run
+        WHERE firm_scope = ?1
+          AND ai_employee_id IN ('aie_wren', 'aie_walker')
+          AND status IN ('CLAIMED', 'REPORTED')
+          AND created_at >= ?2
+        GROUP BY ai_employee_id`,
+    )
+      .bind(firmScope, since)
+      .all<{ ai_employee_id: string; seat_runs: number }>()
+      .catch(() => ({ results: [] as { ai_employee_id: string; seat_runs: number }[] })),
+  ]);
+
+  const aiMap = new Map((aiRows.results ?? []).map((r) => [r.ai_employee_id, r]));
+  const seatMap = new Map((seatRows.results ?? []).map((r) => [r.ai_employee_id, Number(r.seat_runs ?? 0)]));
+  const entries: ChiefDailySpendEntry[] = (
+    [
+      { id: "aie_wren", chief: "Wren" },
+      { id: "aie_walker", chief: "Walker" },
+    ] as const
+  ).map(({ id, chief }) => {
+    const ai = aiMap.get(id);
+    return {
+      chief,
+      runs: Number(ai?.runs ?? 0),
+      spendUsd: Math.round(Number(ai?.spend_usd ?? 0) * 1_000_000) / 1_000_000,
+      seatRuns: seatMap.get(id) ?? 0,
+    };
+  });
+  return { entries, line: formatChiefSpendSummary(entries) };
 }
 
 export interface PartnerEmailOutcome {
@@ -177,7 +261,11 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
   // its only addressee: a reminder goes only to whoever still has to answer (owner, 9 Nov 2026).
   const to = tlc && !tlcCcKept(input.objectType, input.to) ? tlcAddressed([input.to.trim().toLowerCase()])[0]! : input.to.trim().toLowerCase();
   if (tlc) input = { ...input, cc: (input.cc ?? []).filter((a) => tlcCcKept(input.objectType, a)) };
-  const rendered = renderExecEmail(input.email);
+  const emailInput: ExecEmailInput =
+    input.includeChiefSpend && !input.email.chiefSpendSummary && !input.email.laidOut
+      ? { ...input.email, chiefSpendSummary: (await chiefDailySpendSummary(env, input.firmScope)).line }
+      : input.email;
+  const rendered = renderExecEmail(emailInput);
   const events = input.events ?? { sent: "deliverable.emailed_to_partner", notSent: "deliverable.email_not_sent" };
   const actor = { objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope, actorId: input.actorId ?? "work_sweep", actorType: "system" as const };
 
