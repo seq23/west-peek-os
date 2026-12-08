@@ -16,6 +16,7 @@ import {
   parseCentralDate,
   runChiefDailyChaser,
 } from "../src/worker/services/chiefAsks";
+import { runDueJobs } from "../src/worker/services/jobs";
 import {
   detectCaptchaPage,
   detectCaptchaResponse,
@@ -567,5 +568,38 @@ describe("Phase 5 — Follow-through (chief_asks ledger + dated reminders + dail
     expect(activeRun.pausedChiefs).toEqual(["walker"]);
     expect(activeRun.due).toHaveLength(2);
     expect(activeRun.due.every((row) => row.chief === "wren")).toBe(true);
+
+    // Same Central-time day: idempotent — second call never double-chases
+    const repeatSameDay = await runChiefDailyChaser(env, { now: new Date("2026-12-13T18:00:00Z") });
+    expect(repeatSameDay.skipped).toBe(true);
+    expect(repeatSameDay.reason).toBe("ALREADY_CHASED_TODAY");
+    expect(repeatSameDay.due).toEqual([]);
+
+    // Next Central-time day: still-open asks surface once again
+    const dec14 = new Date("2026-12-14T16:00:00Z");
+    const nextDayRun = await runChiefDailyChaser(env, { now: dec14 });
+    expect(nextDayRun.skipped).toBe(false);
+    expect(nextDayRun.due).toHaveLength(2);
+  });
+
+  it("wires runChiefDailyChaser into the scheduled cron tick (honoring pause state and idempotency)", async () => {
+    const dec8 = new Date("2026-12-08T15:00:00Z");
+    const dec13 = new Date("2026-12-13T16:00:00Z");
+    await handleChiefAsksOp(env, "aie_wren", { op: "remind", subject: "Dec 12 cron reminder", remind_at: "on the 12th" }, dec8);
+
+    // While both chief wakes are PAUSED, the scheduled tick does not chase
+    const pausedTick = await runDueJobs(env, dec13, { limit: 0 });
+    expect(pausedTick.some((r) => r.job_key === "_chief_daily_chaser")).toBe(false);
+
+    // Activate wren_daily_wake -> first tick chases once; second tick on the same day does not double-chase
+    await env.WP_OS_DB.prepare("UPDATE scheduled_job SET status = 'ACTIVE' WHERE job_key = 'wren_daily_wake'").run();
+    const firstTick = await runDueJobs(env, dec13, { limit: 0 });
+    const firstChaser = firstTick.find((r) => r.job_key === "_chief_daily_chaser");
+    expect(firstChaser).toBeDefined();
+    expect(firstChaser?.status).toBe("SWEPT");
+    expect(firstChaser?.summary).toContain("wren");
+
+    const secondTick = await runDueJobs(env, new Date("2026-12-13T17:00:00Z"), { limit: 0 });
+    expect(secondTick.some((r) => r.job_key === "_chief_daily_chaser")).toBe(false);
   });
 });

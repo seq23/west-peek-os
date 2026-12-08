@@ -2,6 +2,10 @@ export function attachmentUrl(origin: string, cardId: string, routePath: string)
 export function chiefClaudeArgs(input: { model: string; cwd: string; job: { employee: { name: string } }; socket?: string }): string[];
 export function judgeClaudeArgs(model?: string): string[];
 export function chiefCodexArgs(output: string, socket?: string): string[];
+export function spawnCodex(
+  opts: { prompt: string; cwd: string; signal?: AbortSignal; resultPath: string; socket?: string | null },
+  exec?: (...args: any[]) => Promise<{ stdout?: string; stderr?: string }> & { child: { stdin: { on: (...args: any[]) => void; end: (...args: any[]) => void } } },
+): Promise<{ code?: number; out?: string; err?: string; stopped?: string }>;
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;
 export function readChiefRunBudget(): (event: Record<string, unknown>) => string | null;
 export function run(

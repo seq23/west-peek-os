@@ -1278,6 +1278,7 @@ export async function runDueJobs(
   await serveArtifactsOnTickSafely(env, now, results);
   // The partner waits ride every tick, a scheduled job due or not: "every 15 minutes" is a promise (22 Nov 2026).
   await sweepWaitsOnTick(env, now, results);
+  await sweepChiefDailyChaserOnTick(env, now, results);
   for (const job of dueFirst) {
     try {
       const { run } = await runJob(env, systemActor, job.id, { trigger: "SCHEDULED", now });
@@ -1367,6 +1368,7 @@ export async function runDueJobsAll(env: Env, now: Date): Promise<Array<{ job_ke
   await serveBriefOnTick(env, now, results);
   await serveArtifactsOnTickSafely(env, now, results);
   await sweepWaitsOnTick(env, now, results);
+  await sweepChiefDailyChaserOnTick(env, now, results);
 
   const due = (
     await env.WP_OS_DB.prepare(
@@ -1440,6 +1442,35 @@ export async function sweepWaitsOnTick(env: Env, now: Date, results: Array<{ job
     if (drive.length) results.push({ job_key: "_drive_watches", status: "SWEPT", summary: drive.map((d) => `${d.folder}: ${d.did}`).join("; ").slice(0, 500) });
   } catch (err) {
     results.push({ job_key: "_drive_watches", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/**
+ * Chief daily chaser on the scheduled tick: surfaces due asks and one-off Central-time reminders
+ * only for chiefs whose wake job is ACTIVE (PAUSED chiefs are skipped) and at most once per ask
+ * per Central-time day. Never throws so a chaser fault cannot break the rest of the tick.
+ */
+async function sweepChiefDailyChaserOnTick(
+  env: Env,
+  now: Date,
+  results: Array<{ job_key: string; status: string; summary: string }>,
+): Promise<void> {
+  try {
+    const { runChiefDailyChaser } = await import("./chiefAsks");
+    const out = await runChiefDailyChaser(env, { now });
+    if (!out.skipped) {
+      results.push({
+        job_key: "_chief_daily_chaser",
+        status: "SWEPT",
+        summary: `checked ${out.activeChiefs.join(", ")}: ${out.due.length} due ask(s)/reminder(s)`,
+      });
+    }
+  } catch (err) {
+    results.push({
+      job_key: "_chief_daily_chaser",
+      status: "ERROR",
+      summary: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
