@@ -160,6 +160,8 @@ describe("a developer email to someone on the thread, copied, in his thread, wit
     await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: half, bytes: 10 }, { filename: "b.png", content: half, bytes: 10 }] }), 413, "attachments_too_large", from);
     await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: "not base64!" }] }), 400, "attachments_invalid", from);
     await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: "ab$=" }] }), 400, "attachments_invalid", from);
+    await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: "" }] }), 400, "attachments_invalid", from);
+    await refused(await reply("wc_dev_reply_big", { attachments: Array.from({ length: 21 }, (_, i) => ({ filename: `${i}.png`, content: PNG })) }), 400, "attachments_invalid", from);
     await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "../etc/passwd", content: PNG }] }), 400, "attachments_invalid", from);
     // Exactly at the cap still goes.
     const exact = Buffer.alloc(OUTBOUND_ATTACHMENTS_MAX_BYTES, 7).toString("base64");

@@ -251,14 +251,14 @@ export function readDeveloperAttachments(raw: unknown): { ok: true; files: Email
     // eslint-disable-next-line no-control-regex
     if (!filename || filename.length > 200 || /[\/\\\x00-\x1f\x7f]/.test(filename) || filename === "." || filename === "..") return bad(`file ${i + 1} needs a plain file name (no folders, no line breaks, at most 200 characters)`);
     const content = typeof a.content === "string" ? a.content.replace(/\s+/g, "") : "";
-    if (!content || content.length % 4 !== 0) return bad(`${filename} is not base64`);
+    if (!content) return bad(`${filename} is empty`);
+    if (content.length % 4 !== 0) return bad(`${filename} is not base64`);
     let size: number;
     try {
       size = atob(content).length;
     } catch {
       return bad(`${filename} is not base64`);
     }
-    if (size === 0) return bad(`${filename} is empty`);
     bytes += size;
     const type = typeof a.contentType === "string" && /^[a-z0-9][\w.+-]*\/[\w.+-]+$/i.test(a.contentType.trim()) ? a.contentType.trim().toLowerCase() : null;
     files.push({ filename, content, ...(type ? { contentType: type } : {}) });
