@@ -109,6 +109,12 @@ export interface PartnerEmailInput {
    */
   replyOnThread?: string | null;
   /**
+   * 9 Dec 2026: the partner's own email this answers (its Message-ID, as `inbound_message.message_id` keeps it), so the
+   * note sits under it in his inbox. Wins over `replyOnThread`. The caller checks the Message-ID first
+   * (`messageReference`); one that is missing or malformed here falls back to `replyOnThread`, as `sendPartnersLetter` does.
+   */
+  answering?: { messageId: string | null; references?: string | null } | null;
+  /**
    * When true, appends the 24h Wren & Walker spend/activity visibility line to the executive email
    * (reads existing spend logs only; NO hard daily dollar budget cap).
    */
@@ -318,9 +324,10 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
 
   let result: EmailSendResult;
   try {
-    const headers = input.replyOnThread
-      ? { References: `${threadReference(input.replyOnThread)} ${thread.headers.References}`, "In-Reply-To": threadReference(input.replyOnThread) }
-      : thread.headers;
+    const headers = (input.answering ? answerHeaders(thread.token, input.answering) : null)
+      ?? (input.replyOnThread
+        ? { References: `${threadReference(input.replyOnThread)} ${thread.headers.References}`, "In-Reply-To": threadReference(input.replyOnThread) }
+        : thread.headers);
     result = await transport(env, { to, cc, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
   } catch (err) {
     result = { sent: false, provider: "resend", detail: err instanceof Error ? err.message : String(err), provider_message_id: null };
