@@ -3,7 +3,7 @@ import { json, type RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import { partnerByEmail, partnerByFirmUserId, partnerFor, type Partner } from "../../shared/registry/partners";
-import { messageReference } from "../../shared/email/thread";
+import { messageReference, replySubject } from "../../shared/email/thread";
 import { previewFirstFor } from "../../shared/work/previewLane";
 import { OUTBOUND_ATTACHMENTS_MAX_BYTES, type EmailAttachment } from "../effects/emailTransport";
 import { readApprovalReply } from "../../shared/work/approvalReply";
@@ -309,9 +309,10 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
   if (!director) return json({ error: "no_developer", detail: "exactly one active developer is required" }, { status: 409 });
   const cardId = ctx.params.id ?? "";
   const body = (await ctx.request.json().catch(() => null)) as { subject?: unknown; text?: unknown; to?: unknown; cc?: unknown; thread?: unknown; attachments?: unknown } | null;
-  const subject = typeof body?.subject === "string" ? body.subject.trim() : "";
+  let subject = typeof body?.subject === "string" ? body.subject.trim() : "";
   const text = typeof body?.text === "string" ? body.text.replace(/\r\n/g, "\n").trim() : "";
-  if (!subject || !text) return json({ error: "invalid_input", detail: "subject and text are required" }, { status: 400 });
+  // With a thread and no subject, the subject is "Re: <his subject>", so his mail client keeps it in the same conversation.
+  if (!text || (!subject && typeof body?.thread !== "string")) return json({ error: "invalid_input", detail: "text is required, and a subject unless thread is given (then it is Re: his subject)" }, { status: 400 });
   if (text.length > DEVELOPER_EMAIL_MAX) return json({ error: "too_long", detail: `the text is over ${DEVELOPER_EMAIL_MAX} characters` }, { status: 400 });
   const stop = (s: DeveloperEmailStop) => json({ error: s.error, detail: s.detail }, { status: s.status });
   if (body?.to !== undefined && (typeof body.to !== "string" || !body.to.trim())) return json({ error: "invalid_input", detail: "to must be one address, a partner's first name, or \"requester\"" }, { status: 400 });
@@ -349,11 +350,16 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
   let threadId: string | null = null;
   if (typeof body?.thread === "string") {
     const want = body.thread.trim().toLowerCase();
-    const rows = await ctx.env.WP_OS_DB.prepare("SELECT id, message_id FROM inbound_message WHERE work_card_id = ?1 AND substr(lower(id), 1, length(?2)) = ?2 LIMIT 2").bind(card.id, want).all<{ id: string; message_id: string }>();
+    const rows = await ctx.env.WP_OS_DB.prepare("SELECT id, message_id, subject FROM inbound_message WHERE work_card_id = ?1 AND substr(lower(id), 1, length(?2)) = ?2 LIMIT 2").bind(card.id, want).all<{ id: string; message_id: string; subject: string | null }>();
     const hits = rows.results ?? [];
     if (hits.length === 0) return json({ error: "thread_not_on_card", detail: `${want.slice(0, 60)} is not a message filed on this card, so it is not answered here` }, { status: 409 });
     if (hits.length > 1) return json({ error: "thread_ambiguous", detail: `${want.slice(0, 60)} matches more than one message on this card; give more of its id` }, { status: 409 });
     if (!messageReference(hits[0]!.message_id)) return json({ error: "thread_cannot_be_answered", detail: `${hits[0]!.id} arrived without a usable Message-ID, so a reply cannot be put under it; send without thread to use the card's own thread` }, { status: 409 });
+    if (!subject) {
+      const re = replySubject(hits[0]!.subject);
+      if (!re) return json({ error: "invalid_input", detail: `${hits[0]!.id} has no subject to answer under; give one` }, { status: 400 });
+      subject = re;
+    }
     answering = { messageId: hits[0]!.message_id };
     threadId = hits[0]!.id;
   }

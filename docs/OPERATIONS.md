@@ -60,8 +60,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   be a partner already on the card's thread (who asked, the partner it names or copies, who wrote a
   message filed on it, or whom it has emailed), else `not_on_thread` / `not_a_partner`;
   `--thread inm_…` answers that message filed on the card (In-Reply-To its Message-ID), else
-  `thread_not_on_card` / `thread_cannot_be_answered`; `--attach <file|folder>` (repeatable; a folder
-  sends its plain files, not dot files or subfolders) is capped at 10 MB decoded in total
+  `thread_not_on_card` / `thread_cannot_be_answered`; with `--thread` a file with no `Subject:` line is
+  all body and goes under `Re: <his subject>` (Gmail keeps one conversation only when the subject
+  matches); `--attach <file|folder>` (repeatable; a folder sends its plain files, not dot files or
+  subfolders, and an empty folder is a stop) is capped at 10 MB decoded in total
   (`attachments_too_large`). A card that holds its email for a preview refuses files and the
   in-thread reply (`preview_would_drop`). A send the mail service refused can be sent again.
 - **Porter's website cards.** A partner's new-subject email about a site joins their open

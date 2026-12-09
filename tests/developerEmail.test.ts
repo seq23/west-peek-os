@@ -106,7 +106,7 @@ async function threadCard(id: string, cols: { requested_by_email?: string | null
   return msg;
 }
 const reply = (id: string, extra: Record<string, unknown>, words = "Scooter,\n\nThe edits are live; screenshots attached.\n\nPorter") =>
-  handleDeveloperEmail({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-email`, { method: "POST", body: JSON.stringify({ subject: "Re: top barz edits", text: words, ...extra }) }), env, identity: MAC, params: { id } } as never);
+  handleDeveloperEmail({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-email`, { method: "POST", body: JSON.stringify({ subject: "Edits are live", text: words, ...extra }) }), env, identity: MAC, params: { id } } as never);
 async function refused(res: Response, status: number, error: string, before: number) {
   expect(res.status).toBe(status);
   expect(((await res.json()) as { error: string }).error).toBe(error);
@@ -128,6 +128,15 @@ describe("a developer email to someone on the thread, copied, in his thread, wit
     expect(mine[0]!.headers.References!.split(" ")).toContain(theirs);
     expect(mine[0]!.attachments).toEqual([{ filename: "home.png", content: PNG, content_type: "image/png" }]);
     expect(mine[0]!.text).toBe("Scooter,\n\nThe edits are live; screenshots attached.\n\nPorter");
+  });
+
+  it("with a thread and no subject, it goes under \"Re: <his subject>\"; without a thread a subject is still required", async () => {
+    const msg = await threadCard("wc_dev_reply_subject");
+    const from = sent.length;
+    const res = await reply("wc_dev_reply_subject", { subject: undefined, thread: msg });
+    expect(res.status).toBe(200);
+    expect(sent.slice(from).map((m) => m.subject)).toEqual(["Re: top barz edits"]);
+    await refused(await reply("wc_dev_reply_subject", { subject: undefined }, "Other words entirely.\n\nPorter"), 400, "invalid_input", from + 1);
   });
 
   it("a To or Cc who is not on the card's thread is refused, even a partner", async () => {
@@ -200,6 +209,11 @@ describe("a developer email to someone on the thread, copied, in his thread, wit
     expect(body).toMatchObject({ subject: "Re: top barz edits", to: "Scooter", cc: ["requester"], thread: "inm_46c82a57" });
     expect(body.attachments.map((a: { filename: string; contentType: string }) => [a.filename, a.contentType])).toEqual([["a.pdf", "application/pdf"], ["b.png", "image/png"]]);
     expect(Buffer.from(body.attachments[1].content, "base64").toString()).toBe("bbb");
+    // With --thread a file with no Subject: line is all body; an empty folder is a stop, never a send without the files.
+    expect(developerEmailBody("Scooter,\n\nDone.\n\nPorter\n", { thread: "inm_46c82a57" })).toEqual({ text: "Scooter,\n\nDone.\n\nPorter", thread: "inm_46c82a57" });
+    const empty = mkdtempSync(join(tmpdir(), "devmail-empty-"));
+    writeFileSync(join(empty, ".DS_Store"), "x");
+    expect(() => developerEmailBody("Subject: Hi\n\nBody", { attach: [empty] })).toThrow(/no files/);
   });
 });
 

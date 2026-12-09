@@ -7,7 +7,8 @@
  *
  * 9 Dec 2026: --to and --cc name a partner ("Scooter", "requester" for whoever asked, or an address) who is already on
  * the card's thread; --thread inm_… answers that message filed on the card, in his own thread; --attach adds a file, or
- * every file in a folder (not its subfolders or dot files). Every check is the Worker's: this only reads and sends.
+ * every file in a folder (not its subfolders or dot files; an empty folder is a stop). With --thread the file may skip the
+ * "Subject:" line and be all body: the reply then goes under "Re: <his subject>", so his mail client keeps one conversation.
  *
  *   npm run -s vault:run -- node scripts/ops/developer-email.mjs wc_… --file <path> [--to Scooter] [--cc requester] [--thread inm_…] [--attach <folder>]
  *
@@ -30,24 +31,29 @@ const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"
 /** The files one --attach names: the file itself, or each plain file directly in the folder, by name. */
 export function attachmentPaths(path) {
   if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path)
+  const files = readdirSync(path)
     .filter((n) => !n.startsWith("."))
     .sort()
     .map((n) => join(path, n))
     .filter((p) => statSync(p).isFile());
+  // A folder that gives nothing is a stop, never an email quietly sent without the files it was meant to carry.
+  if (files.length === 0) throw new Error(`--attach ${path}: the folder has no files to send`);
+  return files;
 }
 
 /** The JSON body for the Worker, from the parsed flags and the email file's text. Pure apart from reading the files. */
 export function developerEmailBody(raw, flags) {
   const text0 = raw.replace(/\r\n/g, "\n");
-  const split = text0.indexOf("\n\n");
-  if (split < 0) throw new Error("the file needs header lines, a blank line, then the body");
-  const subject = (/^Subject:\s*(.+)$/m.exec(text0.slice(0, split)) ?? [])[1]?.trim();
+  // With --thread, a file that does not start with "Subject:" is all body: the Worker answers under "Re: <his subject>".
+  const headed = /^Subject:/i.test(text0) || !flags.thread;
+  const split = headed ? text0.indexOf("\n\n") : -2;
+  if (headed && split < 0) throw new Error("the file needs header lines, a blank line, then the body");
+  const subject = headed ? (/^Subject:\s*(.+)$/im.exec(text0.slice(0, split)) ?? [])[1]?.trim() : undefined;
   const text = text0.slice(split + 2).trim();
-  if (!subject || !text) throw new Error("the file needs a Subject: line and a body");
+  if ((headed && !subject) || !text) throw new Error(flags.thread ? "the file needs a body (and a Subject: line, or none to answer under his subject)" : "the file needs a Subject: line and a body");
   const files = (flags.attach ?? []).flatMap(attachmentPaths);
   return {
-    subject,
+    ...(subject ? { subject } : {}),
     text,
     ...(flags.to ? { to: flags.to } : {}),
     ...(flags.cc?.length ? { cc: flags.cc } : {}),
