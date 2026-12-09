@@ -649,15 +649,30 @@ export async function steerFromReply(
      */
     const closedSite = cardRow?.kind === WEB_PROPERTY_CHANGE_KIND && ["DONE", "CANCELLED"].includes(cardRow.state);
     if (!sessionReply && !alreadyFiled && !takenOver && cardRow && partner && (cardRow.kind !== WEB_PROPERTY_CHANGE_KIND || closedSite)) {
+      /*
+       * A REPLY THAT ASKS FOR A BUILD NAMES ITS SITE BY MEANING TOO (9 Dec 2026, review of #686): the same read is shown the
+       * firm's sites and says which one the reply is about; a signature's link is only a hint. Before, the build was filed
+       * by the hosts written in the reply, signature included, and its Got it named that site.
+       */
+      const { loadRegistry } = await import("./webPropertyRegistry");
+      const { parseWebPropertyAsk, sitesListFor } = await import("../../shared/intake/webPropertyChange");
+      const siteList = await loadRegistry(env).catch(() => undefined);
+      const guess = parseWebPropertyAsk(cardRow.title, written, siteList)?.property_host ?? null;
       const read = await readReplyIntent(
         env,
-        { cardId: cardRow.id, firmScope: thread.firm_scope, text: written, where: replyWhere(cardRow) },
+        {
+          cardId: cardRow.id,
+          firmScope: thread.firm_scope,
+          text: written,
+          where: replyWhere(cardRow),
+          sites: { list: sitesListFor(siteList), hints: `a reply on the job "${cardRow.title.slice(0, 120)}"; the addresses and site names written anywhere in it, signature included, would suggest ${guess ?? "no site"}` },
+        },
         deps.readWords ?? defaultReadReplyIntent,
       );
       wordsRead = read;
       if (read.source === "MODEL" && read.door === "BUILD" && read.kind !== "STOP") {
         const { handBuildToPorter } = await import("./employeeWork");
-        const out = await handBuildToPorter(env, cardRow.id, { words: written, buildIn: read.buildIn ?? null, requestedBy: partner.email, replyOnThread: thread.token });
+        const out = await handBuildToPorter(env, cardRow.id, { words: written, buildIn: read.buildIn ?? null, requestedBy: partner.email, replyOnThread: thread.token, ...(read.sites !== undefined ? { sites: read.sites } : {}) });
         builtFromReply = out.ok;
         /*
          * HIS EMAIL AND ITS ASKS FOLLOW THE BUILD (16 Nov 2026). The first read files a partner's asks on the card his

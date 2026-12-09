@@ -50,7 +50,7 @@ type RunAi = typeof import("../../src/worker/ai/runAi");
  *
  *   vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteReader")).withSiteRead(await orig()));
  *
- * Only the read that is shown a site list is answered here; every other call goes to the real `runAi` unchanged.
+ * Only the read of a new email that is shown a site list is answered here; every other call goes to the real `runAi` unchanged.
  */
 export function withSiteRead(actual: RunAi): RunAi {
   return {
@@ -60,7 +60,9 @@ export function withSiteRead(actual: RunAi): RunAi {
       const list = /\nThe sites:\n([\s\S]*?)\nHints \(not the answer\)/.exec(prompt)?.[1];
       const words = /"""\n([\s\S]*?)\n"""/.exec(prompt)?.[1];
       const hints = /\nHints \(not the answer\): ([^\n]*)/.exec(prompt)?.[1] ?? "";
-      if (list === undefined || words === undefined) return actual.runAi(env, input);
+      // Only the read of a NEW email (the door's, the follow-up router's) is answered here; a reply's read goes on as before.
+      const newEmail = prompt.includes("a new email to the firm's operating system (os@)");
+      if (list === undefined || words === undefined || !newEmail) return actual.runAi(env, input);
       return { run: { id: "run_site_stand_in", status: "COMPLETED", output_text: replyIntent({ intent: "CONTINUE", door: "BUILD", buildIn: "EXISTING", reason: "stand-in read", sites: plainSites(words, list, hints) }), failure_reason: null } } as never;
     }) as RunAi["runAi"],
   };

@@ -445,7 +445,7 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
  * guessed at. Pure.
  */
 export function sitesChosen(hosts: readonly string[] | null | undefined, registry: readonly WebProperty[] = WEB_PROPERTIES): WebProperty[] {
-  const want = new Set((hosts ?? []).map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "")));
+  const want = new Set((hosts ?? []).map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "")));
   return registry.filter((p) => want.has(p.host.toLowerCase()) || (p.aliases ?? []).some((a) => want.has(a.toLowerCase())));
 }
 
@@ -492,6 +492,7 @@ export function readWebPropertyAsk(json: string | null | undefined): WebProperty
       ...(Array.isArray(p.registered) && p.registered.length ? { registered: p.registered.map(String) } : {}),
       ...(p.new_repo === true ? { new_repo: true } : {}),
       ...(typeof p.property_conflict === "string" && p.property_conflict ? { property_conflict: p.property_conflict } : {}),
+      ...(p.site_from === "READ" || p.site_from === "HINT" ? { site_from: p.site_from } : {}),
       ...(p.due && typeof p.due === "object" && typeof p.due.due_at === "string" ? { due: { due_at: p.due.due_at, due_words: String(p.due.due_words ?? ""), priority: p.due.priority === "URGENT" ? "URGENT" : "HIGH" } } : {}),
     };
   } catch {

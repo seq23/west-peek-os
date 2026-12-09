@@ -332,11 +332,11 @@ export async function assignCard(
 export async function handBuildToPorter(
   env: Env,
   cardId: string,
-  fromReply: { words: string; buildIn: "OS" | "EXISTING" | "NEW" | null; requestedBy: string; replyOnThread: string | null } | null = null,
+  fromReply: { words: string; buildIn: "OS" | "EXISTING" | "NEW" | null; requestedBy: string; replyOnThread: string | null; /** The read's sites; absent when the read gave none. */ sites?: string[] } | null = null,
 ): Promise<{ ok: boolean; detail: string; cardId: string | null }> {
   const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(cardId).first<CardRow & { kind: string | null }>();
   if (!card) return { ok: false, detail: "no such card", cardId: null };
-  const { parseWebPropertyAsk, OS_PROPERTY, OS_REPO } = await import("../../shared/intake/webPropertyChange");
+  const { parseWebPropertyAsk, sitesChosen, OS_PROPERTY, OS_REPO } = await import("../../shared/intake/webPropertyChange");
   const { loadRegistry, registryEntryFor, registerNewRepo } = await import("./webPropertyRegistry");
   const { openWebPropertyChange, sendReceived, PORTER_NAME } = await import("./webPropertyChange");
   const os = (await registryEntryFor(env, OS_REPO)) ?? OS_PROPERTY;
@@ -344,7 +344,10 @@ export async function handBuildToPorter(
   if (fromReply) {
     const subject = card.title.replace(/^From [^:]+@[^:]+:\s*/i, "");
     const fresh = fromReply.buildIn === "NEW" ? await registerNewRepo(env, { subject: fromReply.words.split(/\r?\n/)[0]!.slice(0, 80) || subject, requestedBy: fromReply.requestedBy, firmScope: card.firm_scope }) : null;
-    ask = parseWebPropertyAsk(subject, fromReply.words, await loadRegistry(env), fromReply.buildIn === "OS" ? os : (fresh ?? "UNRESOLVED"))!;
+    // THE READ CHOOSES THE SITE (9 Dec 2026): the reply's own read named it; the hosts written (a signature's too) are not consulted.
+    const registry = await loadRegistry(env);
+    ask = parseWebPropertyAsk(subject, fromReply.words, registry, fromReply.buildIn === "OS" ? os : (fresh ?? "UNRESOLVED"), fromReply.sites ? sitesChosen(fromReply.sites, registry) : null)!;
+    ask.site_from = fromReply.sites ? "READ" : "HINT";
     if (fresh && ask.target_repo === fresh.repo) ask.new_repo = true;
   } else {
     const words = `${card.prompt ?? ""}\n${card.description ?? ""}`.trim();
@@ -367,7 +370,8 @@ export async function handBuildToPorter(
   await openWebPropertyChange(env, { cardId: handed.cardId, ask, firmScope: card.firm_scope });
   if (fromReply) {
     await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• A reply asked for a build; Porter is building it as work card ' || ?2 || '. This card carries on as it was.', 1, 16000) WHERE id = ?1").bind(card.id, handed.cardId).run();
-    const target = ask.new_repo ? `its own new repo, seq23/${ask.target_repo}, with a free preview link` : ask.target_repo === OS_REPO ? "inside West Peek OS" : ask.property_host ? ask.property_host : null;
+    // A site only guessed from the words written (the read named none) is never stated as fact in the Got it.
+    const target = ask.new_repo ? `its own new repo, seq23/${ask.target_repo}, with a free preview link` : ask.target_repo === OS_REPO ? "inside West Peek OS" : ask.property_host && ask.site_from === "READ" ? ask.property_host : null;
     await sendReceived(env, handed.cardId, {
       tldr: `Got it — you asked for a build in your reply on "${card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").slice(0, 80)}", so I'm starting it as its own job${target ? `, ${target}` : ""}: "${fromReply.words.replace(/\s+/g, " ").slice(0, 140)}". The ${card.kind === "ARTIFACT" ? "piece" : "work"} you replied on carries on as it was.`,
       replyOnThread: fromReply.replyOnThread,
