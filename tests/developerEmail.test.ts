@@ -7,6 +7,12 @@ import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 // @ts-expect-error — a plain .mjs script, imported for its one pure function
 import { tellPartnerRequest } from "../scripts/ops/tell-partner.mjs";
+// @ts-expect-error — a plain .mjs script, imported for its one pure function
+import { developerEmailBody } from "../scripts/ops/developer-email.mjs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OUTBOUND_ATTACHMENTS_MAX_BYTES } from "../src/worker/effects/emailTransport";
 
 /**
  * THE DEVELOPER'S EMAIL ON ANY JOB, AND "<EMPLOYEE>, TELL <PARTNER>: …" FROM THE MAC (20 Nov 2026, her words: "developer
@@ -15,7 +21,8 @@ import { tellPartnerRequest } from "../scripts/ops/tell-partner.mjs";
 
 let t: TestDb;
 let env: Env;
-const sent: Array<{ to: string[]; subject: string; text: string; cc: string[] }> = [];
+const sent: Array<{ to: string[]; subject: string; text: string; cc: string[]; headers: Record<string, string>; attachments: Array<{ filename: string; content: string; content_type?: string }> }> = [];
+let resendDown = false;
 const SCOOTER = "scooter@westpeek.ventures";
 const SEQUOIA = "sequoia@westpeek.ventures";
 const MAC = { id: "fu_subscription_claimer", email: "subscription-claimer@joinwestpeek.com", fullName: "Mac", status: "ACTIVE", roles: [] as string[], authorityScopes: [] };
@@ -25,8 +32,9 @@ beforeAll(async () => {
   env = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
-      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string; cc?: string[] };
-      sent.push({ to: body.to, subject: body.subject, text: body.text, cc: body.cc ?? [] });
+      if (resendDown) return new Response(JSON.stringify({ message: "upstream down" }), { status: 500 });
+      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string; cc?: string[]; headers?: Record<string, string>; attachments?: Array<{ filename: string; content: string; content_type?: string }> };
+      sent.push({ to: body.to, subject: body.subject, text: body.text, cc: body.cc ?? [], headers: body.headers ?? {}, attachments: body.attachments ?? [] });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
     throw new Error(`unexpected fetch in test: ${String(url)}`);
@@ -76,6 +84,120 @@ describe("the developer's email works on every job, partners only, once", () => 
     expect(sent.length).toBe(from);
     await sessionCard("wc_dev_nobody", {});
     expect((await mail("wc_dev_nobody", "Hi", "Words")).status).toBe(409);
+  });
+});
+
+/*
+ * A REPLY ON HIS THREAD, COPYING WHO ASKED, WITH FILES (9 Dec 2026, the real case inm_46c82a57: a reply to Scooter on the
+ * email he sent, Sequoia copied, the screenshots attached). Every address must already be on the card's thread; every
+ * refusal is a named stop with nothing sent.
+ */
+const PNG = Buffer.from("\x89PNG fake screenshot bytes").toString("base64");
+let inm = 0;
+async function threadCard(id: string, cols: { requested_by_email?: string | null; from?: string | null; preview_first?: number | null; messageId?: string } = {}) {
+  await env.WP_OS_DB.prepare(
+    "INSERT INTO work_card (id, title, state, kind, owner_type, owner_id, created_by, requested_by_email, preview_first, firm_scope) VALUES (?1, 'Top barz edits', 'IN_PROGRESS', 'PARTNER_SESSION', 'AI', 'aie_wesley', 'fu_subscription_claimer', ?2, ?3, 'west-peek')",
+  ).bind(id, cols.requested_by_email ?? SEQUOIA, cols.preview_first ?? null).run();
+  const msg = `inm_${(++inm).toString(16).padStart(8, "0")}-aaaa-4bbb-8ccc-${id.slice(-12).padStart(12, "0").replace(/[^0-9a-f]/g, "0")}`;
+  if (cols.from !== null) {
+    await env.WP_OS_DB.prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, subject, received_at, work_card_id) VALUES (?1, ?2, ?3, ?4, 'top barz edits', '2026-12-09T10:00:00Z', ?5)")
+      .bind(msg, cols.messageId ?? `CAF${inm}@mail.example.com`, `eml/${msg}`, cols.from ?? `Scooter <${SCOOTER}>`, id).run();
+  }
+  return msg;
+}
+const reply = (id: string, extra: Record<string, unknown>, words = "Scooter,\n\nThe edits are live; screenshots attached.\n\nPorter") =>
+  handleDeveloperEmail({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-email`, { method: "POST", body: JSON.stringify({ subject: "Re: top barz edits", text: words, ...extra }) }), env, identity: MAC, params: { id } } as never);
+async function refused(res: Response, status: number, error: string, before: number) {
+  expect(res.status).toBe(status);
+  expect(((await res.json()) as { error: string }).error).toBe(error);
+  expect(sent.length).toBe(before);
+}
+
+describe("a developer email to someone on the thread, copied, in his thread, with files", () => {
+  it("to Scooter (who wrote it), cc the requester, under his message, with the files: exactly that is sent", async () => {
+    const msg = await threadCard("wc_dev_reply_ok");
+    const from = sent.length;
+    const res = await reply("wc_dev_reply_ok", { to: "Scooter", cc: ["requester"], thread: msg.slice(0, 12), attachments: [{ filename: "home.png", content: PNG, contentType: "image/png" }] });
+    expect(res.status).toBe(200);
+    const mine = sent.slice(from);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.to).toEqual([SCOOTER]);
+    expect(mine[0]!.cc).toEqual([SEQUOIA]);
+    const theirs = `<CAF${inm}@mail.example.com>`;
+    expect(mine[0]!.headers["In-Reply-To"]).toBe(theirs);
+    expect(mine[0]!.headers.References!.split(" ")).toContain(theirs);
+    expect(mine[0]!.attachments).toEqual([{ filename: "home.png", content: PNG, content_type: "image/png" }]);
+    expect(mine[0]!.text).toBe("Scooter,\n\nThe edits are live; screenshots attached.\n\nPorter");
+  });
+
+  it("a To or Cc who is not on the card's thread is refused, even a partner", async () => {
+    await threadCard("wc_dev_reply_off", { from: null });
+    const from = sent.length;
+    await refused(await reply("wc_dev_reply_off", { to: "Scooter" }), 409, "not_on_thread", from);
+    await refused(await reply("wc_dev_reply_off", { cc: ["Scooter"] }), 409, "not_on_thread", from);
+  });
+
+  it("an address that is not a partner is refused as To or Cc, even when it wrote on the thread", async () => {
+    await threadCard("wc_dev_reply_stranger", { from: "Vendor <vendor@example.org>" });
+    const from = sent.length;
+    await refused(await reply("wc_dev_reply_stranger", { to: "vendor@example.org" }), 409, "not_a_partner", from);
+    await refused(await reply("wc_dev_reply_stranger", { cc: ["vendor@example.org"] }), 409, "not_a_partner", from);
+  });
+
+  it("a thread from another card, or one with no usable Message-ID, is refused", async () => {
+    const other = await threadCard("wc_dev_reply_other");
+    await threadCard("wc_dev_reply_mine");
+    const from = sent.length;
+    await refused(await reply("wc_dev_reply_mine", { thread: other }), 409, "thread_not_on_card", from);
+    const blind = await threadCard("wc_dev_reply_blind", { messageId: "no-message-id:x" });
+    await refused(await reply("wc_dev_reply_blind", { thread: blind }), 409, "thread_cannot_be_answered", from);
+  });
+
+  it("files over the 10 MB total are refused by their real size; a lying or path-like file is refused", async () => {
+    await threadCard("wc_dev_reply_big");
+    const from = sent.length;
+    const half = Buffer.alloc(OUTBOUND_ATTACHMENTS_MAX_BYTES / 2 + 1, 7).toString("base64");
+    await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: half, bytes: 10 }, { filename: "b.png", content: half, bytes: 10 }] }), 413, "attachments_too_large", from);
+    await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: "not base64!" }] }), 400, "attachments_invalid", from);
+    await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: "ab$=" }] }), 400, "attachments_invalid", from);
+    await refused(await reply("wc_dev_reply_big", { attachments: [{ filename: "../etc/passwd", content: PNG }] }), 400, "attachments_invalid", from);
+    // Exactly at the cap still goes.
+    const exact = Buffer.alloc(OUTBOUND_ATTACHMENTS_MAX_BYTES, 7).toString("base64");
+    expect((await reply("wc_dev_reply_big", { attachments: [{ filename: "a.png", content: exact }] })).status).toBe(200);
+  });
+
+  it("a card that holds its email for a preview refuses files and the in-thread reply rather than dropping them", async () => {
+    const msg = await threadCard("wc_dev_reply_held", { preview_first: 1 });
+    const from = sent.length;
+    await refused(await reply("wc_dev_reply_held", { attachments: [{ filename: "a.png", content: PNG }] }), 409, "preview_would_drop", from);
+    await refused(await reply("wc_dev_reply_held", { thread: msg }), 409, "preview_would_drop", from);
+  });
+
+  it("when the mail service is down nothing is called sent, and the same words go once it is back", async () => {
+    await threadCard("wc_dev_reply_outage");
+    const from = sent.length;
+    resendDown = true;
+    try {
+      const res = await reply("wc_dev_reply_outage", { to: "Scooter" });
+      expect(res.status).toBe(502);
+      expect(((await res.json()) as { ok: boolean }).ok).toBe(false);
+    } finally {
+      resendDown = false;
+    }
+    expect(sent.length).toBe(from);
+    expect((await reply("wc_dev_reply_outage", { to: "Scooter" })).status).toBe(200);
+    expect(sent.length).toBe(from + 1);
+  });
+
+  it("developer-email.mjs sends every file in the folder (not dot files) with the flags it was given", () => {
+    const dir = mkdtempSync(join(tmpdir(), "devmail-"));
+    writeFileSync(join(dir, "b.png"), "bbb");
+    writeFileSync(join(dir, "a.pdf"), "aaa");
+    writeFileSync(join(dir, ".DS_Store"), "x");
+    const body = developerEmailBody("Subject: Re: top barz edits\n\nScooter,\n\nDone.\n\nPorter\n", { to: "Scooter", cc: ["requester"], thread: "inm_46c82a57", attach: [dir] });
+    expect(body).toMatchObject({ subject: "Re: top barz edits", to: "Scooter", cc: ["requester"], thread: "inm_46c82a57" });
+    expect(body.attachments.map((a: { filename: string; contentType: string }) => [a.filename, a.contentType])).toEqual([["a.pdf", "application/pdf"], ["b.png", "image/png"]]);
+    expect(Buffer.from(body.attachments[1].content, "base64").toString()).toBe("bbb");
   });
 });
 

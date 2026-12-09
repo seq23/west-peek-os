@@ -55,7 +55,15 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **The developer's exact email on any job** (`scripts/ops/developer-email.mjs`, `POST
   /api/work-cards/:id/developer-email`, every card kind since 20 Nov 2026): sent as the card's own
   employee, on the job's thread, to the partner who asked, else the partner the card names; a
-  non-partner address, a card naming nobody, or the same words twice is refused.
+  non-partner address, a card naming nobody, or the same words twice is refused. Since 9 Dec 2026:
+  `--to <who>` and `--cc <who>` (repeatable; a partner's first name, an address, or `requester`) must
+  be a partner already on the card's thread (who asked, the partner it names or copies, who wrote a
+  message filed on it, or whom it has emailed), else `not_on_thread` / `not_a_partner`;
+  `--thread inm_…` answers that message filed on the card (In-Reply-To its Message-ID), else
+  `thread_not_on_card` / `thread_cannot_be_answered`; `--attach <file|folder>` (repeatable; a folder
+  sends its plain files, not dot files or subfolders) is capped at 10 MB decoded in total
+  (`attachments_too_large`). A card that holds its email for a preview refuses files and the
+  in-thread reply (`preview_would_drop`). A send the mail service refused can be sent again.
 - **Porter's website cards.** A partner's new-subject email about a site joins their open
   WEB_PROPERTY_CHANGE card for that property (`openSiteCardFor`: one open card per partner per
   property), and a follow-up answers any block. A closed-lid Mac is a wait, never "Blocked". A

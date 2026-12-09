@@ -2,7 +2,10 @@ import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
-import { partnerByEmail, partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
+import { partnerByEmail, partnerByFirmUserId, partnerFor, type Partner } from "../../shared/registry/partners";
+import { messageReference } from "../../shared/email/thread";
+import { previewFirstFor } from "../../shared/work/previewLane";
+import { OUTBOUND_ATTACHMENTS_MAX_BYTES, type EmailAttachment } from "../effects/emailTransport";
 import { readApprovalReply } from "../../shared/work/approvalReply";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
@@ -225,26 +228,136 @@ export function partnerOnCard(card: Pick<DeveloperEmailCard, "requested_by_email
   if (!partner) return { ok: false, reason: `${address.slice(0, 120)} is not one of the two partner addresses; a developer email goes to a partner only` };
   return { ok: true, email: partner.email };
 }
+/** How many files one developer email may carry; the real limit is the decoded total, `OUTBOUND_ATTACHMENTS_MAX_BYTES`. */
+export const DEVELOPER_EMAIL_MAX_FILES = 20;
+
+export type DeveloperEmailStop = { ok: false; status: number; error: string; detail: string };
+
+/**
+ * The files a developer email carries, checked from the bytes themselves (9 Dec 2026). Every size is the DECODED length
+ * of the base64 the caller sent, never a size it claims; a name that could be a path, a header break or nothing is
+ * refused; the total over `OUTBOUND_ATTACHMENTS_MAX_BYTES` is a named stop before anything is sent. Pure.
+ */
+export function readDeveloperAttachments(raw: unknown): { ok: true; files: EmailAttachment[]; bytes: number } | DeveloperEmailStop {
+  if (raw === undefined || raw === null) return { ok: true, files: [], bytes: 0 };
+  const bad = (detail: string): DeveloperEmailStop => ({ ok: false, status: 400, error: "attachments_invalid", detail });
+  if (!Array.isArray(raw)) return bad("attachments must be a list of { filename, content (base64), contentType? }");
+  if (raw.length > DEVELOPER_EMAIL_MAX_FILES) return bad(`${raw.length} files; one email carries at most ${DEVELOPER_EMAIL_MAX_FILES}`);
+  const files: EmailAttachment[] = [];
+  let bytes = 0;
+  for (const [i, item] of raw.entries()) {
+    const a = (item ?? {}) as { filename?: unknown; content?: unknown; contentType?: unknown };
+    const filename = typeof a.filename === "string" ? a.filename.trim() : "";
+    // eslint-disable-next-line no-control-regex
+    if (!filename || filename.length > 200 || /[\/\\\x00-\x1f\x7f]/.test(filename) || filename === "." || filename === "..") return bad(`file ${i + 1} needs a plain file name (no folders, no line breaks, at most 200 characters)`);
+    const content = typeof a.content === "string" ? a.content.replace(/\s+/g, "") : "";
+    if (!content || content.length % 4 !== 0) return bad(`${filename} is not base64`);
+    let size: number;
+    try {
+      size = atob(content).length;
+    } catch {
+      return bad(`${filename} is not base64`);
+    }
+    if (size === 0) return bad(`${filename} is empty`);
+    bytes += size;
+    const type = typeof a.contentType === "string" && /^[a-z0-9][\w.+-]*\/[\w.+-]+$/i.test(a.contentType.trim()) ? a.contentType.trim().toLowerCase() : null;
+    files.push({ filename, content, ...(type ? { contentType: type } : {}) });
+  }
+  if (bytes > OUTBOUND_ATTACHMENTS_MAX_BYTES) {
+    return { ok: false, status: 413, error: "attachments_too_large", detail: `the files total ${bytes} bytes; one email carries at most ${OUTBOUND_ATTACHMENTS_MAX_BYTES} (10 MB). Send fewer, or share the rest from Drive and put the link in the text` };
+  }
+  return { ok: true, files, bytes };
+}
+
+/** The bare address in a From value ("Name <a@b>" or "a@b"), lower case. Pure. */
+function bareAddress(value: string | null | undefined): string {
+  const v = (value ?? "").trim();
+  return ((/<([^<>\s]+@[^<>\s]+)>/.exec(v) ?? [])[1] ?? v).trim().toLowerCase();
+}
+
+/**
+ * EVERYONE ALREADY ON THIS CARD'S THREAD (9 Dec 2026): who asked, the partner the card names, the partners the card copies,
+ * whoever wrote the messages filed on it, and whoever the card has already emailed. A developer email's explicit To and every
+ * Cc must be in here AND be one of the two partners (`sendPartnerEmail` re-checks the second), so it never reaches somebody
+ * new: no address is ever taken from the request on its own word.
+ */
+export async function threadParties(env: Env, card: Pick<DeveloperEmailCard, "id" | "requested_by_email" | "secondary_partner_email" | "result_recipient">): Promise<Set<string>> {
+  const { ccOfCard } = await import("./ccPartners");
+  const wrote = await env.WP_OS_DB.prepare("SELECT from_address AS a FROM inbound_message WHERE work_card_id = ?1").bind(card.id).all<{ a: string | null }>();
+  const told = await env.WP_OS_DB.prepare("SELECT sent_to AS a FROM work_card_notice WHERE work_card_id = ?1 AND sent = 1").bind(card.id).all<{ a: string | null }>();
+  const all = [card.requested_by_email, card.secondary_partner_email, card.result_recipient, ...(await ccOfCard(env, card.id)), ...(wrote.results ?? []).map((r) => r.a), ...(told.results ?? []).map((r) => r.a)];
+  return new Set(all.map(bareAddress).filter((a) => a.includes("@")));
+}
+
+/**
+ * One named recipient: "requester" (who asked for the job), a partner's first name, or an address. It must be a partner
+ * and already on the thread. Pure apart from the set it is handed.
+ */
+export function namedRecipient(value: string, card: Pick<DeveloperEmailCard, "requested_by_email">, parties: ReadonlySet<string>, as: "to" | "cc"): { ok: true; email: string } | DeveloperEmailStop {
+  const v = value.trim();
+  const raw = v.toLowerCase() === "requester" ? (card.requested_by_email ?? "").trim() : v;
+  if (!raw) return { ok: false, status: 409, error: "no_requester", detail: `${as} "requester": nobody asked for this job by email` };
+  const partner = partnerFor(raw);
+  if (!partner) return { ok: false, status: 409, error: "not_a_partner", detail: `${as} ${raw.slice(0, 120)} is not one of the two partners; a developer email goes to a partner only` };
+  if (!parties.has(partner.email)) return { ok: false, status: 409, error: "not_on_thread", detail: `${as} ${partner.firstName} is not on this card's thread (nobody by that address asked, wrote, was copied or was emailed on it), so nothing is sent` };
+  return { ok: true, email: partner.email };
+}
+
 export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response> {
   if (ctx.identity?.email.toLowerCase() !== SUBSCRIPTION_CLAIMER_EMAIL) return json({ error: "forbidden", detail: "this door is the Mac's own identity only" }, { status: 403 });
   const director = await soleDeveloper(ctx.env);
   if (!director) return json({ error: "no_developer", detail: "exactly one active developer is required" }, { status: 409 });
   const cardId = ctx.params.id ?? "";
-  const body = (await ctx.request.json().catch(() => null)) as { subject?: unknown; text?: unknown } | null;
+  const body = (await ctx.request.json().catch(() => null)) as { subject?: unknown; text?: unknown; to?: unknown; cc?: unknown; thread?: unknown; attachments?: unknown } | null;
   const subject = typeof body?.subject === "string" ? body.subject.trim() : "";
   const text = typeof body?.text === "string" ? body.text.replace(/\r\n/g, "\n").trim() : "";
   if (!subject || !text) return json({ error: "invalid_input", detail: "subject and text are required" }, { status: 400 });
   if (text.length > DEVELOPER_EMAIL_MAX) return json({ error: "too_long", detail: `the text is over ${DEVELOPER_EMAIL_MAX} characters` }, { status: 400 });
+  const stop = (s: DeveloperEmailStop) => json({ error: s.error, detail: s.detail }, { status: s.status });
+  if (body?.to !== undefined && (typeof body.to !== "string" || !body.to.trim())) return json({ error: "invalid_input", detail: "to must be one address, a partner's first name, or \"requester\"" }, { status: 400 });
+  if (body?.cc !== undefined && (!Array.isArray(body.cc) || body.cc.length > 10 || body.cc.some((c) => typeof c !== "string" || !c.trim()))) return json({ error: "invalid_input", detail: "cc must be a list of addresses, partner first names or \"requester\"" }, { status: 400 });
+  if (body?.thread !== undefined && (typeof body.thread !== "string" || !/^inm_[0-9a-f][0-9a-f-]{7,}$/i.test(body.thread.trim()))) return json({ error: "invalid_input", detail: "thread must be an inbound message id (inm_ and at least 8 characters of it)" }, { status: 400 });
+  const files = readDeveloperAttachments(body?.attachments);
+  if (!files.ok) return stop(files);
   const card = await ctx.env.WP_OS_DB.prepare(
     `SELECT wc.id, wc.kind, wc.title, wc.firm_scope, wc.requested_by_email, wc.secondary_partner_email, wc.result_recipient, wc.preview_first, wc.preview_owner_id,
             e.name AS employee
        FROM work_card wc LEFT JOIN ai_employee e ON e.id = wc.owner_id AND wc.owner_type = 'AI' WHERE wc.id = ?1`,
   ).bind(cardId).first<DeveloperEmailCard>();
   if (!card) return json({ error: "not_found" }, { status: 404 });
-  const who = partnerOnCard(card);
-  if (!who.ok) return json({ error: "no_partner", detail: who.reason }, { status: 409 });
-  const to = who.email;
-  const { alreadyTold, recordNotice, threadRootFor } = await import("./requestReply");
+  // WHO: the one who asked by default (unchanged); an explicit To or any Cc only from the people already on the thread.
+  let to: string;
+  const cc: string[] = [];
+  const named = typeof body?.to === "string" || (Array.isArray(body?.cc) && body.cc.length > 0);
+  const parties = named ? await threadParties(ctx.env, card) : new Set<string>();
+  if (typeof body?.to === "string") {
+    const r = namedRecipient(body.to, card, parties, "to");
+    if (!r.ok) return stop(r);
+    to = r.email;
+  } else {
+    const who = partnerOnCard(card);
+    if (!who.ok) return json({ error: "no_partner", detail: who.reason }, { status: 409 });
+    to = who.email;
+  }
+  for (const c of (body?.cc as string[] | undefined) ?? []) {
+    const r = namedRecipient(c, card, parties, "cc");
+    if (!r.ok) return stop(r);
+    if (r.email !== to && !cc.includes(r.email)) cc.push(r.email);
+  }
+  // IN THREAD: the partner's own email on THIS card, answered by its Message-ID, so the reply sits under what he wrote.
+  let answering: { messageId: string } | null = null;
+  let threadId: string | null = null;
+  if (typeof body?.thread === "string") {
+    const want = body.thread.trim().toLowerCase();
+    const rows = await ctx.env.WP_OS_DB.prepare("SELECT id, message_id FROM inbound_message WHERE work_card_id = ?1 AND substr(lower(id), 1, length(?2)) = ?2 LIMIT 2").bind(card.id, want).all<{ id: string; message_id: string }>();
+    const hits = rows.results ?? [];
+    if (hits.length === 0) return json({ error: "thread_not_on_card", detail: `${want.slice(0, 60)} is not a message filed on this card, so it is not answered here` }, { status: 409 });
+    if (hits.length > 1) return json({ error: "thread_ambiguous", detail: `${want.slice(0, 60)} matches more than one message on this card; give more of its id` }, { status: 409 });
+    if (!messageReference(hits[0]!.message_id)) return json({ error: "thread_cannot_be_answered", detail: `${hits[0]!.id} arrived without a usable Message-ID, so a reply cannot be put under it; send without thread to use the card's own thread` }, { status: 409 });
+    answering = { messageId: hits[0]!.message_id };
+    threadId = hits[0]!.id;
+  }
+  const { alreadyTold, recordNotice, threadRootFor, SEND_FAILED } = await import("./requestReply");
   const { sendOrPreview } = await import("./previewApproval");
   const { doneReplyLaneFor } = await import("./kindRules");
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${subject}\n${text}`)))).slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -254,8 +367,13 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
   const html = text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("\n");
   // Through the lane like every employee's email: the card's "Show me first?" tick still means what it says.
   const lane = await doneReplyLaneFor(ctx.env, { kind: card.kind, preview_first: card.preview_first, preview_owner_id: card.preview_owner_id }, { kind: "PREVIEW" });
+  // A preview carries neither files nor the reply-to header, so a held email would quietly lose them: refused instead.
+  if ((files.files.length > 0 || answering) && previewFirstFor({ recipient: to, cardAsked: lane.cardAsked ?? null, byRule: lane.becauseOfRule === true }).previewFirst) {
+    return json({ error: "preview_would_drop", detail: "this card holds its emails for a preview first, and a preview carries neither attachments nor the reply under his message; send without them, or clear the card's Show me first" }, { status: 409 });
+  }
   const out = await sendOrPreview(ctx.env, {
     to,
+    ...(cc.length ? { cc } : {}),
     email: { employee: card.employee ?? "Porter", what: card.title, tldr: subject, sections: [], laidOut: { subject, text, html } },
     objectType: "work_card",
     objectId: card.id,
@@ -269,10 +387,15 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
     requestedByEmail: to,
     what: card.title,
     replyOnThread: await threadRootFor(ctx.env, card.id),
+    ...(answering ? { answering } : {}),
+    ...(files.files.length ? { attachments: files.files } : {}),
   });
-  await recordNotice(ctx.env, { cardId: card.id, kind: "PREVIEW", cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: `${director.label}: ${out.reason}`.slice(0, 500), firmScope: card.firm_scope });
-  await appendEvent(ctx.env, { eventType: "work_card.developer_email", actorType: "firm_user", actorId: ctx.identity.id, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { to, subject, sent: out.sent, previewed: out.previewed, reason: out.reason, thread: out.threadToken ?? null, via: "partner tail (Claude)" } });
-  return json({ ok: out.sent, previewed: out.previewed, to, subject, detail: out.reason, thread: out.threadToken ?? null }, { status: out.sent || out.previewed ? 200 : 502 });
+  // A send the mail service refused is recorded as failed, so the same words can go again once it is fixed.
+  const failed = !out.sent && !out.previewed;
+  await recordNotice(ctx.env, { cardId: card.id, kind: "PREVIEW", cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: `${failed ? SEND_FAILED : ""}${director.label}: ${out.reason}`.slice(0, 500), firmScope: card.firm_scope });
+  const filed = files.files.map((f) => f.filename);
+  await appendEvent(ctx.env, { eventType: "work_card.developer_email", actorType: "firm_user", actorId: ctx.identity.id, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { to, cc, subject, sent: out.sent, previewed: out.previewed, reason: out.reason, thread: out.threadToken ?? null, answering: threadId, attachments: filed, attachment_bytes: files.bytes, via: "partner tail (Claude)" } });
+  return json({ ok: out.sent, previewed: out.previewed, to, cc, subject, detail: out.reason, thread: out.threadToken ?? null, answering: threadId, attachments: filed }, { status: out.sent || out.previewed ? 200 : 502 });
 }
 
 /** The partner the Mac acts for when it opens work: the one active developer, or null when there is not exactly one. */

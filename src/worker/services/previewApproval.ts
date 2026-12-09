@@ -376,6 +376,8 @@ export interface SendOrPreviewInput {
   what?: string;
   /** 21 Sep 2026: an earlier note's thread token, so this message threads under it in the partner's inbox. */
   replyOnThread?: string | null;
+  /** 9 Dec 2026: the partner's own email this answers, on a direct send (see `PartnerEmailInput.answering`). */
+  answering?: { messageId: string | null; references?: string | null } | null;
   /**
    * THIS IS FINISHED WORK (a DONE email, or a site change's PREVIEW) — so the partners the requester
    * asked to cc on the card (`work_card.cc_emails`, 0239) are copied, read here from `workCardId`
@@ -440,6 +442,7 @@ export async function sendOrPreview(env: Env, input: SendOrPreviewInput): Promis
       cardKind: input.cardKind ?? null,
       events: input.events,
       replyOnThread: input.replyOnThread ?? null,
+      ...(input.answering ? { answering: input.answering } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
     return { sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null };
