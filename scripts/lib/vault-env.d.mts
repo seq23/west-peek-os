@@ -4,6 +4,12 @@ export declare function vaultRunEnv(base: Record<string, string | undefined>, in
 export declare function vaultNames(manifestPath?: string, mappingPath?: string): Set<string>;
 export declare function claudeChildEnv(base: Record<string, string | undefined>, onStripped?: (names: string[]) => void, known?: Set<string>): Record<string, string>;
 export declare const SEAT_TOKEN_VAR: "WP_CLAUDE_CODE_OAUTH_TOKEN";
+export declare const SEAT_TOKEN_MISSING: "WP_SEAT_TOKEN_MISSING";
+export declare const SEAT_TOKEN_MISSING_WHY: string;
+export declare class SeatTokenMissing extends Error {
+  code: "WP_SEAT_TOKEN_MISSING";
+}
+export declare function seatTokenPresent(source?: Record<string, string | undefined>): boolean;
 export declare function claudeSeatEnv(base: Record<string, string | undefined>, onStripped?: (names: string[]) => void, known?: Set<string>, tokenSource?: Record<string, string | undefined>): Record<string, string>;
 export declare function seatAccountNote(env: Record<string, string | undefined>): string;
 export declare function strippedNote(names: readonly string[]): string;

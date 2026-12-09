@@ -205,7 +205,8 @@ export function adapterFor(
   }
   if (candidate.providerKey === "anthropic") {
     return {
-      adapter: createAnthropicAdapter({ baseUrl, model: candidate.model, apiKey: key, fetchImpl }),
+      // info@westpeek's key first; seq.taylor's only on a credit or usage-limit error from it (never when it is missing).
+      adapter: createAnthropicAdapter({ baseUrl, model: candidate.model, apiKey: key, backupApiKey: key ? (env as { WP_ANTHROPIC_API_KEY_SEQ?: string }).WP_ANTHROPIC_API_KEY_SEQ?.trim() || undefined : undefined, fetchImpl }),
       credentialConfigured: configured,
     };
   }

@@ -77,21 +77,43 @@ export function claudeChildEnv(base, onStripped, known = vaultNames()) {
  * own account so the sign-in stops deciding ... West Peek OS on a West Peek plan token"). A `claude` CLI
  * child gets `claudeChildEnv` plus exactly ONE credential: the West Peek plan token (vault
  * WP_CLAUDE_CODE_OAUTH_TOKEN, made with `claude setup-token` on info@westpeek.ventures) as
- * CLAUDE_CODE_OAUTH_TOKEN. Without it the CLI falls back to the Mac's own login, as before. The token
- * is read from `tokenSource` (default `base`) so a caller that narrows `base` first still passes it.
- * Codex children never use this: they get `claudeChildEnv` alone.
+ * CLAUDE_CODE_OAUTH_TOKEN. The token is read from `tokenSource` (default `base`) so a caller that
+ * narrows `base` first still passes it. Codex children never use this: they get `claudeChildEnv` alone.
+ *
+ * NO TOKEN, NO RUN (her words 9 Dec 2026: "the work needs to all flow via the info@westpeek usage"). Until
+ * then a missing token fell back to the Mac's own login (seq.taylor), a silent bill to the wrong account.
+ * Now it throws `SeatTokenMissing` (code WP_SEAT_TOKEN_MISSING) before any child starts; every caller
+ * turns it into a named failure it reports, never a run on the Mac login.
  */
 export const SEAT_TOKEN_VAR = "WP_CLAUDE_CODE_OAUTH_TOKEN";
+export const SEAT_TOKEN_MISSING = "WP_SEAT_TOKEN_MISSING";
+export const SEAT_TOKEN_MISSING_WHY = `${SEAT_TOKEN_MISSING}: ${SEAT_TOKEN_VAR} is not in this process's environment, so no claude run starts (it would bill this Mac's own login, not info@westpeek). Vault it (npm run vault:set ${SEAT_TOKEN_VAR}) and restart the job.`;
+
+/** The named stop a caller reports. `code` is WP_SEAT_TOKEN_MISSING. */
+export class SeatTokenMissing extends Error {
+  constructor() {
+    super(SEAT_TOKEN_MISSING_WHY);
+    this.name = "SeatTokenMissing";
+    this.code = SEAT_TOKEN_MISSING;
+  }
+}
+
+/** True when `source` carries West Peek's plan token (non-blank). Names only, never the value. */
+export function seatTokenPresent(source = process.env) {
+  const token = source?.[SEAT_TOKEN_VAR];
+  return typeof token === "string" && token.trim().length > 0;
+}
+
 export function claudeSeatEnv(base, onStripped, known = vaultNames(), tokenSource = base) {
+  if (!seatTokenPresent(tokenSource)) throw new SeatTokenMissing();
   const out = claudeChildEnv(base, onStripped, known);
-  const token = tokenSource?.[SEAT_TOKEN_VAR];
-  if (typeof token === "string" && token.trim()) out.CLAUDE_CODE_OAUTH_TOKEN = token.trim();
+  out.CLAUDE_CODE_OAUTH_TOKEN = tokenSource[SEAT_TOKEN_VAR].trim();
   return out;
 }
 
 /** Which account a `claude` child bills, for the run's log line. Names the account, never the value. */
 export function seatAccountNote(env) {
-  return env?.CLAUDE_CODE_OAUTH_TOKEN ? "claude seat account: West Peek plan token (WP_CLAUDE_CODE_OAUTH_TOKEN)" : "claude seat account: this Mac's own Claude login (no WP_CLAUDE_CODE_OAUTH_TOKEN in the vault)";
+  return env?.CLAUDE_CODE_OAUTH_TOKEN ? "claude seat account: West Peek plan token (WP_CLAUDE_CODE_OAUTH_TOKEN, info@westpeek)" : `claude seat account: none (${SEAT_TOKEN_MISSING})`;
 }
 
 /** One line for a job log or a failure reason: which names the model was not given. Names only. */

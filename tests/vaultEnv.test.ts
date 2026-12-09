@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SEAT_TOKEN_VAR, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, vaultNames, vaultRunEnv } from "../scripts/lib/vault-env.mjs";
+import { SEAT_TOKEN_MISSING, SEAT_TOKEN_VAR, SeatTokenMissing, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote, vaultNames, vaultRunEnv } from "../scripts/lib/vault-env.mjs";
 
 /**
  * A MODEL NEVER SEES THE VAULT (23 Sep 2026). The Mac claimers run under `vault.mjs run --`; the
@@ -56,13 +56,22 @@ describe("the model's child environment", () => {
     for (const [name, value] of Object.entries(ordinary)) expect(seen[name]).toBe(value);
   });
 
-  it("without the token (absent or blank) the claude child gets exactly what it got before: the Mac's own login decides", () => {
+  it("without the token (absent or blank) no claude env is made at all: the named stop WP_SEAT_TOKEN_MISSING, never the Mac's own login (seq.taylor)", () => {
     for (const token of [undefined, "", "   "]) {
       const injected: Record<string, string> = { ...vaulted, ...(token === undefined ? {} : { [SEAT_TOKEN_VAR]: token }) };
-      const underVault = vaultRunEnv({ ...ordinary }, injected);
-      expect(claudeSeatEnv(underVault, undefined, new Set())).toEqual(claudeChildEnv(underVault, undefined, new Set()));
-      expect(childEnv(claudeSeatEnv(underVault, undefined, new Set()))).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+      const underVault = vaultRunEnv({ ...ordinary, CLAUDE_CODE_OAUTH_TOKEN: "seq_login_planted" }, injected);
+      let thrown: unknown = null;
+      try {
+        claudeSeatEnv(underVault, undefined, new Set());
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(SeatTokenMissing);
+      expect((thrown as { code?: string }).code).toBe(SEAT_TOKEN_MISSING);
+      // A narrowed env with the token only in the full one is the same rule: the full one is what is read.
+      expect(() => claudeSeatEnv({ PATH: ordinary.PATH }, undefined, new Set(), underVault)).toThrow(SEAT_TOKEN_MISSING);
     }
+    expect(seatAccountNote({})).toContain(SEAT_TOKEN_MISSING);
   });
 
   it("a caller that narrows the environment first still passes the token from the full one (Porter's partner sessions)", () => {

@@ -53,7 +53,7 @@ import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { codexOnSubscription, codexSeatUsable } from "../lib/codex-seat.mjs";
 import { attachmentNote, capabilitiesFromProof, claudeAttachArgs, codexAttachArgs, missingCapability, readProof, safeFileName } from "../lib/seat-attachments.mjs";
 import { claudeSearchArgs, codexSearchArgs, parseClaudeSearch, parseCodexSearch, searchOutcome } from "../lib/seat-search.mjs";
-import { VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote } from "../lib/vault-env.mjs";
+import { SEAT_TOKEN_MISSING, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote } from "../lib/vault-env.mjs";
 import { repoHead, restartIfRepoMoved } from "./local-job-claimer.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 
@@ -274,8 +274,15 @@ async function runOnSeat(seat, prompt, { search = false, files = null, cwd = und
       : cfg.args(prompt);
   // 9 Dec 2026: the Claude seat runs on West Peek's own plan token when the vault holds it (claudeSeatEnv);
   // Codex gets the plain strip. The account is logged, never the value.
+  // No plan token is a named stop (WP_SEAT_TOKEN_MISSING), reported as the run's failure: never a run on the Mac login.
   const onStripped = (names) => names.length && console.log(`seat run: withheld ${names.join(", ")}`);
-  const env = seat === "claude_code" ? claudeSeatEnv(process.env, onStripped) : claudeChildEnv(process.env, onStripped);
+  let env;
+  try {
+    env = seat === "claude_code" ? claudeSeatEnv(process.env, onStripped) : claudeChildEnv(process.env, onStripped);
+  } catch (e) {
+    console.error(`seat run: ${e instanceof Error ? e.message : String(e)}`);
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
   if (seat === "claude_code") console.log(`seat run: ${seatAccountNote(env)}`);
   return new Promise((resolve) => {
     const child = spawn(cfg.bin, args, {
@@ -532,7 +539,7 @@ async function main() {
 }
 
 /** No network, no CLIs, no seats. Just the two parsers that decide whether a run succeeded. */
-function selfTest() {
+async function selfTest() {
   const cases = [
     ["single block is returned whole", () => extractAnswer("lane is alive") === "lane is alive"],
     ["the last block wins over a preamble", () => extractAnswer("thinking...\n\nlane is alive") === "lane is alive"],
@@ -563,7 +570,8 @@ function selfTest() {
     ["the Claude seat spawns on claudeSeatEnv and Codex on the plain claudeChildEnv", () => /seat === "claude_code" \? claudeSeatEnv\(process\.env\b[^:]*: claudeChildEnv\(process\.env\b/.test(readFileSync(fileURLToPath(import.meta.url), "utf8").split("function runOnSeat")[1]?.split("\n}\n")[0] ?? "")],
     // 9 Dec 2026: West Peek's plan token. The ONE name a Claude seat may hold is CLAUDE_CODE_OAUTH_TOKEN, and only from WP_CLAUDE_CODE_OAUTH_TOKEN.
     ["with West Peek's plan token vaulted the Claude seat gets exactly CLAUDE_CODE_OAUTH_TOKEN (that value) and the ordinary environment, no other key", () => { const e = claudeSeatEnv({ PATH: "/bin", HOME: "/h", [VAULT_INJECTED_VAR]: "ANTHROPIC_API_KEY,OPENAI_API_KEY,WP_CLAUDE_CODE_OAUTH_TOKEN,WP_ANTHROPIC_API_KEY", ANTHROPIC_API_KEY: "sk", OPENAI_API_KEY: "ok", WP_ANTHROPIC_API_KEY: "wk", CLAUDE_CODE_OAUTH_TOKEN: "seq-login", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set()); return Object.keys(e).sort().join() === "CLAUDE_CODE_OAUTH_TOKEN,HOME,PATH" && e.CLAUDE_CODE_OAUTH_TOKEN === "wp-tok"; }],
-    ["without the plan token the Claude seat runs on the Mac's own login, as before (no auth variable at all)", () => { const e = claudeSeatEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "sk", CLAUDE_CODE_OAUTH_TOKEN: "seq-login", WP_CLAUDE_CODE_OAUTH_TOKEN: "  " }, undefined, new Set()); return Object.keys(e).sort().join() === "HOME,PATH" && /Mac's own Claude login/.test(seatAccountNote(e)); }],
+    ["without the plan token no Claude seat env is made: the named stop WP_SEAT_TOKEN_MISSING, never the Mac's own login", () => { for (const t of [undefined, "", "  "]) { try { claudeSeatEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "sk", CLAUDE_CODE_OAUTH_TOKEN: "seq-login", ...(t === undefined ? {} : { WP_CLAUDE_CODE_OAUTH_TOKEN: t }) }, undefined, new Set()); return false; } catch (e) { if (e?.code !== SEAT_TOKEN_MISSING) return false; } } return true; }],
+    ["a claimed Claude run with no plan token fails by name before any child starts (the real runOnSeat path)", async () => { const had = process.env.WP_CLAUDE_CODE_OAUTH_TOKEN; delete process.env.WP_CLAUDE_CODE_OAUTH_TOKEN; try { const r = await runOnSeat("claude_code", "ping", { maxSeconds: 5 }); return r.ok === false && r.error.startsWith(SEAT_TOKEN_MISSING); } finally { if (had !== undefined) process.env.WP_CLAUDE_CODE_OAUTH_TOKEN = had; } }],
     ["the run's log line names West Peek's plan, never the token value", () => { const n = seatAccountNote(claudeSeatEnv({ WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-secret-value" }, undefined, new Set())); return /West Peek plan token/.test(n) && !n.includes("wp-secret-value"); }],
     ["a Codex child never gets the Claude plan token", () => !("CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set())) && !("WP_CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set()))],
   ];
@@ -571,7 +579,7 @@ function selfTest() {
   for (const [name, fn] of cases) {
     let ok = false;
     try {
-      ok = fn() === true;
+      ok = (await fn()) === true;
     } catch {
       ok = false;
     }
