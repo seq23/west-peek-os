@@ -61,7 +61,8 @@ export function claudeChildEnv(base, onStripped, known = vaultNames()) {
   const stripped = [];
   for (const [k, v] of Object.entries(base ?? {})) {
     if (k === VAULT_INJECTED_VAR) continue;
-    if (vaulted.has(k) || /^ANTHROPIC_/i.test(k) || /^CLAUDE_(API|AUTH|CODE_OAUTH|CODE_USE|CODE_API|OAUTH|TOKEN)/i.test(k)) {
+    // 9 Dec 2026: the WP_-prefixed West Peek credentials too, even when no vault record names them.
+    if (vaulted.has(k) || /^(?:WP_)?ANTHROPIC_/i.test(k) || /^(?:WP_)?CLAUDE_(API|AUTH|CODE_OAUTH|CODE_USE|CODE_API|OAUTH|TOKEN)/i.test(k)) {
       stripped.push(k);
       continue;
     }
@@ -69,6 +70,28 @@ export function claudeChildEnv(base, onStripped, known = vaultNames()) {
   }
   onStripped?.(stripped.sort());
   return out;
+}
+
+/**
+ * 9 Dec 2026 — WEST PEEK'S OWN PLAN, NOT WHOEVER IS SIGNED IN (her words 9 Dec: "tie each system to its
+ * own account so the sign-in stops deciding ... West Peek OS on a West Peek plan token"). A `claude` CLI
+ * child gets `claudeChildEnv` plus exactly ONE credential: the West Peek plan token (vault
+ * WP_CLAUDE_CODE_OAUTH_TOKEN, made with `claude setup-token` on info@westpeek.ventures) as
+ * CLAUDE_CODE_OAUTH_TOKEN. Without it the CLI falls back to the Mac's own login, as before. The token
+ * is read from `tokenSource` (default `base`) so a caller that narrows `base` first still passes it.
+ * Codex children never use this: they get `claudeChildEnv` alone.
+ */
+export const SEAT_TOKEN_VAR = "WP_CLAUDE_CODE_OAUTH_TOKEN";
+export function claudeSeatEnv(base, onStripped, known = vaultNames(), tokenSource = base) {
+  const out = claudeChildEnv(base, onStripped, known);
+  const token = tokenSource?.[SEAT_TOKEN_VAR];
+  if (typeof token === "string" && token.trim()) out.CLAUDE_CODE_OAUTH_TOKEN = token.trim();
+  return out;
+}
+
+/** Which account a `claude` child bills, for the run's log line. Names the account, never the value. */
+export function seatAccountNote(env) {
+  return env?.CLAUDE_CODE_OAUTH_TOKEN ? "claude seat account: West Peek plan token (WP_CLAUDE_CODE_OAUTH_TOKEN)" : "claude seat account: this Mac's own Claude login (no WP_CLAUDE_CODE_OAUTH_TOKEN in the vault)";
 }
 
 /** One line for a job log or a failure reason: which names the model was not given. Names only. */

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { loadRoles, spawnAgy } from "../lib/model-roles.mjs";
-import { claudeChildEnv } from "../lib/vault-env.mjs";
+import { claudeSeatEnv } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
@@ -361,7 +361,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket }) {
     if (signal.aborted) return resolve({ code: -1, out: "", err: "", stopped: "The session was stopped before it started." });
     const args = chiefClaudeArgs({ model, cwd, job, socket });
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
-      env: claudeChildEnv(chiefChildEnvironment(process.env)) });
+      env: claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
     let out = "";
     let err = "";
     let stopped;
@@ -426,7 +426,7 @@ async function judgeOnClaude(prompt, model, signal) {
   const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
   try {
     const running = runFile("claude", judgeClaudeArgs(model), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
-      killSignal: "SIGKILL", env: claudeChildEnv(chiefChildEnvironment(process.env)), maxBuffer: 1024 * 1024 });
+      killSignal: "SIGKILL", env: claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env), maxBuffer: 1024 * 1024 });
     running.child.stdin.on("error", () => {});
     running.child.stdin.end(prompt);
     const event = JSON.parse((await running).stdout);

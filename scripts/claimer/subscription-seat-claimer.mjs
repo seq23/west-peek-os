@@ -53,7 +53,7 @@ import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { codexOnSubscription, codexSeatUsable } from "../lib/codex-seat.mjs";
 import { attachmentNote, capabilitiesFromProof, claudeAttachArgs, codexAttachArgs, missingCapability, readProof, safeFileName } from "../lib/seat-attachments.mjs";
 import { claudeSearchArgs, codexSearchArgs, parseClaudeSearch, parseCodexSearch, searchOutcome } from "../lib/seat-search.mjs";
-import { VAULT_INJECTED_VAR, claudeChildEnv } from "../lib/vault-env.mjs";
+import { VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote } from "../lib/vault-env.mjs";
 import { repoHead, restartIfRepoMoved } from "./local-job-claimer.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 
@@ -272,6 +272,11 @@ async function runOnSeat(seat, prompt, { search = false, files = null, cwd = und
         ? codexSearchArgs(prompt)
         : claudeSearchArgs(prompt)
       : cfg.args(prompt);
+  // 9 Dec 2026: the Claude seat runs on West Peek's own plan token when the vault holds it (claudeSeatEnv);
+  // Codex gets the plain strip. The account is logged, never the value.
+  const onStripped = (names) => names.length && console.log(`seat run: withheld ${names.join(", ")}`);
+  const env = seat === "claude_code" ? claudeSeatEnv(process.env, onStripped) : claudeChildEnv(process.env, onStripped);
+  if (seat === "claude_code") console.log(`seat run: ${seatAccountNote(env)}`);
   return new Promise((resolve) => {
     const child = spawn(cfg.bin, args, {
       ...(cwd ? { cwd } : {}),
@@ -282,7 +287,7 @@ async function runOnSeat(seat, prompt, { search = false, files = null, cwd = und
       // ANTHROPIC_API_KEY and OPENAI_API_KEY (either CLI would prefer a key over the subscription
       // and bill per token) and every other secret besides; the ONE shared claudeChildEnv removes
       // them (scripts/lib/vault-env.mjs, the same function Porter's jobs use).
-      env: claudeChildEnv(process.env, (names) => names.length && console.log(`seat run: withheld ${names.join(", ")}`)),
+      env,
     });
     let out = "";
     let err = "";
@@ -555,7 +560,12 @@ function selfTest() {
     ["search: a Claude weekly-limit stream has no answer and its notice is found", () => { const p = parseClaudeSearch(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../tests/fixtures/claude-weekly-limit-stream.jsonl"), "utf8")); return p.answer === "" && detectUsageLimit({ stdout: p.errorText }).limited; }],
     ["a run is stopped at the row's own max_seconds plus grace (a 450 s deck edit is not killed at 150 s)", () => runTimeoutMs(450) === 480_000 && runTimeoutMs(78) === 108_000],
     ["a row with no max_seconds gets the router's longest attempt, never zero", () => runTimeoutMs(undefined) === 480_000 && runTimeoutMs(0) === 480_000],
-    ["the seat spawn goes through the shared claudeChildEnv", () => /env:\s*claudeChildEnv\(process\.env\b/.test(readFileSync(fileURLToPath(import.meta.url), "utf8").split("function runOnSeat")[1]?.split("\n}\n")[0] ?? "")],
+    ["the Claude seat spawns on claudeSeatEnv and Codex on the plain claudeChildEnv", () => /seat === "claude_code" \? claudeSeatEnv\(process\.env\b[^:]*: claudeChildEnv\(process\.env\b/.test(readFileSync(fileURLToPath(import.meta.url), "utf8").split("function runOnSeat")[1]?.split("\n}\n")[0] ?? "")],
+    // 9 Dec 2026: West Peek's plan token. The ONE name a Claude seat may hold is CLAUDE_CODE_OAUTH_TOKEN, and only from WP_CLAUDE_CODE_OAUTH_TOKEN.
+    ["with West Peek's plan token vaulted the Claude seat gets exactly CLAUDE_CODE_OAUTH_TOKEN (that value) and the ordinary environment, no other key", () => { const e = claudeSeatEnv({ PATH: "/bin", HOME: "/h", [VAULT_INJECTED_VAR]: "ANTHROPIC_API_KEY,OPENAI_API_KEY,WP_CLAUDE_CODE_OAUTH_TOKEN,WP_ANTHROPIC_API_KEY", ANTHROPIC_API_KEY: "sk", OPENAI_API_KEY: "ok", WP_ANTHROPIC_API_KEY: "wk", CLAUDE_CODE_OAUTH_TOKEN: "seq-login", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set()); return Object.keys(e).sort().join() === "CLAUDE_CODE_OAUTH_TOKEN,HOME,PATH" && e.CLAUDE_CODE_OAUTH_TOKEN === "wp-tok"; }],
+    ["without the plan token the Claude seat runs on the Mac's own login, as before (no auth variable at all)", () => { const e = claudeSeatEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "sk", CLAUDE_CODE_OAUTH_TOKEN: "seq-login", WP_CLAUDE_CODE_OAUTH_TOKEN: "  " }, undefined, new Set()); return Object.keys(e).sort().join() === "HOME,PATH" && /Mac's own Claude login/.test(seatAccountNote(e)); }],
+    ["the run's log line names West Peek's plan, never the token value", () => { const n = seatAccountNote(claudeSeatEnv({ WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-secret-value" }, undefined, new Set())); return /West Peek plan token/.test(n) && !n.includes("wp-secret-value"); }],
+    ["a Codex child never gets the Claude plan token", () => !("CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set())) && !("WP_CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set()))],
   ];
   let failed = 0;
   for (const [name, fn] of cases) {

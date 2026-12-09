@@ -67,7 +67,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
-import { VAULT_INJECTED_VAR, claudeChildEnv, envForRepoRun, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
+import { VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
 import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
@@ -1132,8 +1132,9 @@ function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine }) {
       ...addDirs.flatMap((d) => ["--add-dir", d]),
     ];
     let withheld = [];
-    const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeChildEnv(process.env, (names) => (withheld = names)) });
+    const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeSeatEnv(process.env, (names) => (withheld = names)) });
     onLine?.(strippedNote(withheld));
+    onLine?.(seatAccountNote(claudeSeatEnv(process.env, undefined, new Set())));
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => {
