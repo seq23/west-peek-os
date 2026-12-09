@@ -405,9 +405,17 @@ export async function remindRequesterByEmail(
  * with an apology folded in). Says what was understood and what comes next.
  */
 export async function sendReceived(env: Env, cardId: string, input: { tldr?: string | null; replyOnThread?: string | null } = {}): Promise<{ sent: boolean; reason: string }> {
-  const card = await env.WP_OS_DB.prepare("SELECT id, title, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id, created_at FROM work_card WHERE id = ?1").bind(cardId).first<WebPropertyChangeCard>();
+  const card = await env.WP_OS_DB.prepare("SELECT id, title, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id, created_at, request_json FROM work_card WHERE id = ?1").bind(cardId).first<WebPropertyChangeCard>();
   const row = await readWebPropertyChange(env, cardId);
   if (!card || !row) return { sent: false, reason: "no such web property change" };
+  /*
+   * THE DOOR'S SITE IS A GUESS UNTIL THE FIRST READ (9 Dec 2026, wc_875da6aa): "topbarz edits from scooter" was filed
+   * under westpeek.ventures because her signature links it, and "Got it" told her so as fact; the first read moved it to
+   * voting.topbarz.xyz five minutes later. When the address and the words disagree (`property_conflict`), "Got it" says
+   * both and that the site is confirmed before any plan.
+   */
+  const conflict = readWebPropertyAsk(card.request_json)?.property_conflict ?? null;
+  const otherSite = conflict ? /the words also named (.+)\.$/.exec(conflict)?.[1] ?? null : null;
   const attachments = await attachmentsFor(env, cardId);
   const parts = await readParts(env, cardId);
   // The plain title (porterContext): the partner's subject, never the brief cut off mid-word.
@@ -430,7 +438,7 @@ export async function sendReceived(env: Env, cardId: string, input: { tldr?: str
       {
         label: "What I understood",
         bullets: [
-          `Property: ${row.target_repo === UNRESOLVED_REPO ? "unresolved — I'll ask" : row.property_host ?? row.target_repo}${assumption ? ` (${assumption})` : ""}`,
+          `Property: ${row.target_repo === UNRESOLVED_REPO ? "unresolved — I'll ask" : row.property_host ?? row.target_repo}${assumption ? ` (${assumption})` : ""}${otherSite ? ` — your words also named ${otherSite}; I settle which one from your whole email before I plan anything` : ""}`,
           ...(parts.length
             ? [`Repos: ${parts.map((p) => `${p.repo} (${p.property_host})`).join("; ")} — one job, one PR in each, and they land together or not at all`]
             : []),
@@ -3562,6 +3570,10 @@ async function retargetByFirstRead(env: Env, card: WebPropertyChangeCard, row: W
   const ask = readWebPropertyAsk(card.request_json) ?? null;
   if (!ask) return row;
   await openWebPropertyChange(env, { cardId: card.id, ask: { ...ask, target_repo: named.repo, property_host: named.host, site: named.site, property_unresolved: false, parts: undefined }, firmScope: card.firm_scope });
+  // The card's title named the door's site ("Change westpeek.ventures: …"); it names the one he meant now.
+  if (row.property_host && card.title.startsWith(`Change ${row.property_host}:`)) {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET title = ?2 WHERE id = ?1").bind(card.id, `Change ${named.host}:${card.title.slice(`Change ${row.property_host}:`.length)}`).run();
+  }
   await appendFinding(env, card.id, await logDecision(env, card, { what: "the site", read, firstRead: named.host, keyword: current }));
   return (await readWebPropertyChange(env, card.id)) ?? row;
 }
