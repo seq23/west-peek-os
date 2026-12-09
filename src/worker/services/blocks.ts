@@ -276,10 +276,14 @@ export interface SeatWait {
  * testable. A search call needs a machine that declared "web_search"; any other call takes any machine.
  */
 export function seatThatCouldServe(rows: readonly DeviceRow[], searchCall: boolean, now: Date): SeatWait | null {
+  // ONE SEAT, ONE PLAN, ONE LIMIT (9 Dec 2026, wc_1d6a2b09): when any machine on a seat says its usage is spent, the whole seat is
+  // out. Judged per row, the local-jobs claimer (never marked spent) kept a spent Claude Code seat looking usable, so the card said
+  // "did not answer in time, trying again in 10 minutes" while the weekly limit ran to Dec 11. Same lesson as seatVerdict (22 Oct).
+  const spentSeats = new Set(rows.filter((r) => isSeat(r.seat) && isExhausted(r, now)).map((r) => r.seat));
   const usable = rows
     .filter((r) => isSeat(r.seat))
     .filter((r) => !searchCall || deviceCanSearch(r))
-    .filter((r) => !isExhausted(r, now))
+    .filter((r) => !spentSeats.has(r.seat))
     .filter((r) => {
       const age = now.getTime() - Date.parse(r.last_seen_at);
       return Number.isFinite(age) && age <= SEAT_STILL_OURS_MS;
@@ -294,6 +298,15 @@ export function seatThatCouldServe(rows: readonly DeviceRow[], searchCall: boole
   };
 }
 
+/** When every seat is out of usage, the plain sentence for the card: which seats, and when the first one is back. Null when none is spent. */
+export function seatsOutOfUsageSaid(rows: readonly DeviceRow[], now: Date): string | null {
+  const spent = rows.filter((r) => isSeat(r.seat) && isExhausted(r, now));
+  if (spent.length === 0) return null;
+  const names = [...new Set(spent.map((r) => SEAT_REGISTRY[r.seat as keyof typeof SEAT_REGISTRY].displayName))].join(" and ");
+  const first = Math.min(...spent.map((r) => Date.parse(r.exhausted_until ?? "")));
+  return `the ${names} plan${names.includes(" and ") ? "s are" : " is"} out of usage until about ${new Date(first).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
 /** The firm's seats, read once. Never throws: an unreadable table reads as "no seat", the old behaviour. */
 export async function seatToWaitFor(env: Env, searchCall: boolean, now: Date = new Date()): Promise<SeatWait | null> {
   try {
@@ -303,7 +316,12 @@ export async function seatToWaitFor(env: Env, searchCall: boolean, now: Date = n
           "SELECT seat, device_id, hostname, agent_version, last_seen_at, exhausted_until, exhausted_reason, capabilities_json FROM subscription_seat_device",
         ).all<DeviceRow>()
       ).results ?? [];
-    return seatThatCouldServe(rows, searchCall, now);
+    const serve = seatThatCouldServe(rows, searchCall, now);
+    if (serve || searchCall) return serve;
+    // No seat can answer because every plan is spent: say so, with the reset time, instead of "did not answer in time".
+    const spent = seatsOutOfUsageSaid(rows, now);
+    const first = rows.find((r) => isSeat(r.seat) && isExhausted(r, now));
+    return spent && first && isSeat(first.seat) ? { seat: first.seat, said: spent } : null;
   } catch {
     return null;
   }
