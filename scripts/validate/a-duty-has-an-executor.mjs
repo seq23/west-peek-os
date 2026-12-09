@@ -212,11 +212,16 @@ export function check(files) {
       for (const sp of spawns) {
         const who = /spawn\(\s*"codex"/.test(sp) ? "codex" : "claude";
         if (/env:\s*process\.env\b/.test(sp)) violations.push(`${e.script} spawns ${who} with env: process.env — the vault's API key would take precedence over her seat and bill the API`);
-        if (!/env:\s*claudeChildEnv\(/.test(sp)) violations.push(`${e.script} spawns ${who} without claudeChildEnv() — the model would see the vault and her API key`);
+        // 9 Dec 2026: claude runs on West Peek's plan token through claudeSeatEnv (the same strip plus that one token); codex on claudeChildEnv.
+        const helper = who === "claude" ? "claudeSeatEnv" : "claudeChildEnv";
+        if (!new RegExp(`env:\\s*${helper}\\(`).test(sp)) violations.push(`${e.script} spawns ${who} without ${helper}() — the model would see the vault and her API key${who === "claude" ? ", or bill whichever account the Mac is signed into" : ""}`);
       }
       // 23 Sep 2026: the strip is the vault's own list of names, through ONE shared helper; a local copy is a second list.
-      if (!/import\s*\{[^}]*\bclaudeChildEnv\b[^}]*\}\s*from\s*"\.\.\/lib\/vault-env\.mjs"/.test(script.stripped)) violations.push(`${e.script} does not import claudeChildEnv from scripts/lib/vault-env.mjs — the strip must come from the one shared helper`);
-      if (/function\s+claudeChildEnv\b/.test(script.stripped)) violations.push(`${e.script} defines its own claudeChildEnv — a second list; import the shared helper`);
+      for (const helper of ["claudeChildEnv", "claudeSeatEnv"]) {
+        if (!new RegExp(`env:\\s*${helper}\\(`).test(script.stripped)) continue;
+        if (!new RegExp(`import\\s*\\{[^}]*\\b${helper}\\b[^}]*\\}\\s*from\\s*"\\.\\.\\/lib\\/vault-env\\.mjs"`).test(script.stripped)) violations.push(`${e.script} does not import ${helper} from scripts/lib/vault-env.mjs — the strip must come from the one shared helper`);
+      }
+      for (const helper of ["claudeChildEnv", "claudeSeatEnv"]) if (new RegExp(`function\\s+${helper}\\b`).test(script.stripped)) violations.push(`${e.script} defines its own ${helper} — a second list; import the shared helper`);
     }
     if (duties[e.kind] !== e.script) violations.push(`the Mac claimer's DUTIES maps ${e.kind} → ${duties[e.kind] ?? "(nothing)"}, but the registry says ${e.script}`);
     const dispatched = new RegExp(`card\\.kind\\s*===\\s*(?:"${e.kind}"|${e.kind}_KIND)`).test(files.sweep);
@@ -290,11 +295,13 @@ function selfTest() {
   const rawEnv = check({ ...files, dutyScripts: { ...files.dutyScripts, [scriptRel]: { ...files.dutyScripts[scriptRel], stripped: files.dutyScripts[scriptRel].stripped.replace("env: claudeChildEnv(process.env, (names) => (withheld = names))", "env: process.env") } } });
   say(rawEnv.violations.some((v) => /env: process\.env/.test(v)), "a model spawn that passes process.env straight through (the vault's API key) is caught");
   // Each CLI on its own: the first occurrence in the script is now the Codex spawn, the LAST is Claude's.
-  const envCall = "env: claudeChildEnv(process.env, (names) => (withheld = names))";
+  const envCall = "env: claudeSeatEnv(process.env, (names) => (withheld = names))";
   const stripped0 = files.dutyScripts[scriptRel].stripped;
   const lastAt = stripped0.lastIndexOf(envCall);
   const rawClaude = lastAt < 0 ? null : check({ ...files, dutyScripts: { ...files.dutyScripts, [scriptRel]: { ...files.dutyScripts[scriptRel], stripped: `${stripped0.slice(0, lastAt)}env: process.env${stripped0.slice(lastAt + envCall.length)}` } } });
   say(rawClaude !== null && rawClaude.violations.some((v) => /spawns claude with env: process\.env/.test(v)), "a claude spawn that passes process.env straight through is caught");
+  const loginClaude = lastAt < 0 ? null : check({ ...files, dutyScripts: { ...files.dutyScripts, [scriptRel]: { ...files.dutyScripts[scriptRel], stripped: `${stripped0.slice(0, lastAt)}env: claudeChildEnv(process.env, (names) => (withheld = names))${stripped0.slice(lastAt + envCall.length)}` } } });
+  say(loginClaude !== null && loginClaude.violations.some((v) => /spawns claude without claudeSeatEnv/.test(v)), "a claude spawn without West Peek's plan token (claudeChildEnv instead of claudeSeatEnv) is caught");
   say(rawEnv.violations.some((v) => /spawns codex with env: process\.env/.test(v)), "a codex spawn that passes process.env straight through is caught");
   const noStrip = check({ ...files, dutyScripts: { ...files.dutyScripts, [scriptRel]: { ...files.dutyScripts[scriptRel], stripped: files.dutyScripts[scriptRel].stripped.replace(/import \{[^}]*claudeChildEnv[^}]*\} from "\.\.\/lib\/vault-env\.mjs";/, "const VAULT_INJECTED_VAR = 'X'; const strippedNote = String; const envForRepoRun = (b) => b; const vaultLookup = () => ({}); function claudeChildEnv(b) { return { ...b }; }") } } });
   say(noStrip.violations.some((v) => /does not import claudeChildEnv/.test(v)) && noStrip.violations.some((v) => /defines its own claudeChildEnv/.test(v)), "a duty script with its own env copy instead of the shared vault strip is caught");

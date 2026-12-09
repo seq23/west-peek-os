@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { VAULT_INJECTED_VAR, claudeChildEnv, vaultNames, vaultRunEnv } from "../scripts/lib/vault-env.mjs";
+import { SEAT_TOKEN_VAR, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, vaultNames, vaultRunEnv } from "../scripts/lib/vault-env.mjs";
 
 /**
  * A MODEL NEVER SEES THE VAULT (23 Sep 2026). The Mac claimers run under `vault.mjs run --`; the
@@ -36,5 +36,43 @@ describe("the model's child environment", () => {
     const names = vaultNames(join(dir, "manifest.json"), join(dir, "mapping.json"));
     const old = claudeChildEnv({ ...ordinary, RESEND_API_KEY: "re_planted", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: "{}", NOT_IN_VAULT_ALIAS: "kept" }, undefined, names);
     expect(Object.keys(old).sort()).toEqual([...Object.keys(ordinary), "NOT_IN_VAULT_ALIAS"].sort());
+  });
+
+  /*
+   * 9 Dec 2026 — WEST PEEK'S OWN PLAN (her words: "tie each system to its own account so the sign-in stops
+   * deciding"). A `claude` child holds ONE credential: the West Peek plan token, as CLAUDE_CODE_OAUTH_TOKEN.
+   */
+  const childEnv = (env: Record<string, string>) =>
+    JSON.parse(execFileSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { env }).toString()) as Record<string, string>;
+  const ordinary = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/Users/someone", LANG: "en_US.UTF-8" };
+  const vaulted = { RESEND_API_KEY: "re_planted", ANTHROPIC_API_KEY: "sk_planted", WP_ANTHROPIC_API_KEY: "wpk_planted" };
+
+  it("with West Peek's plan token in the vault, the claude child holds exactly CLAUDE_CODE_OAUTH_TOKEN = that token, and no other vaulted value", () => {
+    const underVault = vaultRunEnv({ ...ordinary, CLAUDE_CODE_OAUTH_TOKEN: "seq_login_planted" }, { ...vaulted, [SEAT_TOKEN_VAR]: "wp_plan_token" });
+    const seen = childEnv(claudeSeatEnv(underVault, undefined, new Set()));
+    expect(seen.CLAUDE_CODE_OAUTH_TOKEN).toBe("wp_plan_token");
+    expect(seen).not.toHaveProperty(SEAT_TOKEN_VAR);
+    expect(Object.values(seen).some((v) => v.endsWith("_planted")), "another vaulted or login VALUE reached the child").toBe(false);
+    for (const [name, value] of Object.entries(ordinary)) expect(seen[name]).toBe(value);
+  });
+
+  it("without the token (absent or blank) the claude child gets exactly what it got before: the Mac's own login decides", () => {
+    for (const token of [undefined, "", "   "]) {
+      const injected: Record<string, string> = { ...vaulted, ...(token === undefined ? {} : { [SEAT_TOKEN_VAR]: token }) };
+      const underVault = vaultRunEnv({ ...ordinary }, injected);
+      expect(claudeSeatEnv(underVault, undefined, new Set())).toEqual(claudeChildEnv(underVault, undefined, new Set()));
+      expect(childEnv(claudeSeatEnv(underVault, undefined, new Set()))).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+    }
+  });
+
+  it("a caller that narrows the environment first still passes the token from the full one (Porter's partner sessions)", () => {
+    const full = { ...ordinary, [SEAT_TOKEN_VAR]: "wp_plan_token", RESEND_API_KEY: "re_planted" };
+    const e = claudeSeatEnv({ PATH: ordinary.PATH, HOME: ordinary.HOME }, undefined, new Set(), full);
+    expect(Object.keys(e).sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH"]);
+  });
+
+  it("the West Peek API key and plan token never ride through under their own names, even with no vault record of them", () => {
+    const e = claudeChildEnv({ PATH: "/bin", WP_ANTHROPIC_API_KEY: "wpk", [SEAT_TOKEN_VAR]: "tok" }, undefined, new Set());
+    expect(Object.keys(e)).toEqual(["PATH"]);
   });
 });

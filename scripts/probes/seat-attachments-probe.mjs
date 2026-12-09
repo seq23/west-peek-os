@@ -31,7 +31,7 @@ import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
-import { claudeChildEnv } from "../lib/vault-env.mjs";
+import { claudeChildEnv, claudeSeatEnv } from "../lib/vault-env.mjs";
 import { claudeAttachArgs, codexAttachArgs, mergeProof, proofPath, readProof, writeProof } from "../lib/seat-attachments.mjs";
 
 export const PDF_CODE_WORD = "ZEBRA-7421";
@@ -145,7 +145,7 @@ function runCli(bin, args, cwd) {
     let done = false;
     let child;
     try {
-      child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: claudeChildEnv(process.env) });
+      child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: bin === "claude" ? claudeSeatEnv(process.env) : claudeChildEnv(process.env) });
     } catch (e) {
       resolve({ started: false, out: "", err: String(e?.message ?? e) });
       return;

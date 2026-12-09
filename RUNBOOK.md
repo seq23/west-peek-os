@@ -99,6 +99,15 @@ export goes to the partner's Drive only. The full numbered list with code anchor
   runs PLAN / BUILD / LAND; `scripts/drive/pull.mjs` maps a Drive package, `scripts/drive/push.mjs`
   shares a file with a partner.
 - **Vault**: `~/.west-peek-os/vault/` (`npm run vault:*`); names only in this repo.
+- **Which Claude account the Mac's `claude` runs bill (9 Dec 2026)**: West Peek's own plan, never
+  whoever the Mac is signed into. Every `claude` child (the seat claimer's `claude_code` seat, Porter's
+  PLAN / BUILD, partner sessions, the attachments probe) gets `claudeSeatEnv` (`scripts/lib/vault-env.mjs`):
+  the usual strip plus vault `WP_CLAUDE_CODE_OAUTH_TOKEN` (made with `claude setup-token` on
+  info@westpeek.ventures) as `CLAUDE_CODE_OAUTH_TOKEN`, and no other credential. Token absent or blank:
+  the Mac's own login, as before. Each seat run logs `claude seat account: …` (names the account, never
+  the value). After `vault:set WP_CLAUDE_CODE_OAUTH_TOKEN`, restart the seat claimer so it reads it:
+  `launchctl kickstart -k gui/$(id -u)/ventures.westpeek.os.seat-claimer`. Codex children never get it.
+  The direct API lane uses the Worker secret `WP_ANTHROPIC_API_KEY` (same West Peek account).
 - **Outbound email**: every West Peek sending path, where it runs and how to pause it, is in
   [docs/OUTBOUND_EMAIL_MAP.md](docs/OUTBOUND_EMAIL_MAP.md). A new sender in this repo fails
   `tests/outboundEmailMap.test.ts` until it has a row.
