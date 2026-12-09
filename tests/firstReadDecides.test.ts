@@ -346,6 +346,25 @@ describe("re-target the property (#542)", () => {
     expect((await decisionsLogged(id)).find((d) => d.what === "the site")).toMatchObject({ used: "FIRST_READ", first_read: "westpeekproductions.com", keyword: "voting.topbarz.xyz" });
   });
 
+  /*
+   * 9 Dec 2026 (wc_875da6aa): "topbarz edits from scooter", her own words, signed with a signature that links
+   * westpeek.ventures. The door filed it under the ventures site; the first read moved it to Top Barz. "Got it" must not
+   * state the door's guess as fact, and the card must not keep the wrong site in its title.
+   */
+  it("a signature's site vs the words: Got it names both, and the first read's re-target renames the card", async () => {
+    const before = sent.length;
+    const id = await opened("topbarz edits from scooter", "get in line button needs to be a square not an oval to be consistent\n\n/booth needs rename to /upload\n\nSequoia Taylor\nGeneral Partner\nWest Peek Ventures <https://westpeek.ventures>\nDisclosures <https://westpeek.ventures/disclosures>");
+    expect((await readWebPropertyChange(env, id))!.property_host, "the door's guess").toBe("westpeek.ventures");
+    const gotIt = sent.slice(before).find((m) => /Got it/i.test(m.subject));
+    expect(gotIt?.text, "Got it says the words named another site").toMatch(/voting\.topbarz\.xyz/);
+    await hisEmail(id, new Date(Date.now() - 60_000).toISOString(), { kind: "change", property: "voting.topbarz.xyz" });
+    await tickFor(id);
+    expect((await readWebPropertyChange(env, id))!.target_repo).toBe("topbarz-voting");
+    const title = String((await card(id)).title);
+    expect(title).toMatch(/voting\.topbarz\.xyz/);
+    expect(title).not.toMatch(/westpeek\.ventures/);
+  });
+
   it("with no first read the plan is not parked for ten minutes; then it goes where the keywords put it", async () => {
     const id = await opened("fr site fallback", `${REQUEST}site02`);
     const inm = await hisEmail(id, new Date().toISOString());
