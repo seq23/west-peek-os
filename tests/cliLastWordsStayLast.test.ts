@@ -34,7 +34,8 @@ describe("a spent CLI is read as spent, however many names were withheld", () =>
       expect(at, fn).toBeGreaterThan(0);
       const body = src.slice(at, src.indexOf("\n}\n", at));
       expect(body, fn).not.toMatch(/err:\s*`\$\{err\}[^`]*strippedNote/);
-      expect((body.match(/resolve\(cliResult\(/g) ?? []).length, fn).toBe(2);
+      // Two ends of a child (error, close); spawnClaude has a third, before any child: the named stop WP_SEAT_TOKEN_MISSING (9 Dec 2026).
+      expect((body.match(/resolve\(cliResult\(/g) ?? []).length, fn).toBe(fn === "function spawnClaude(" ? 3 : 2);
     }
   });
 });
