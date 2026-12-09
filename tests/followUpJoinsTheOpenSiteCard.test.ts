@@ -9,6 +9,9 @@ import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 import { NEW_EMAIL_NOTE_PREFIX, stripLateThreadPrefix } from "../src/shared/work/approvalReply";
 
+// The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
+vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+
 /**
  * ONE OPEN WEBSITE CARD PER PARTNER PER REPO (28 Sep 2026).
  *

@@ -1228,6 +1228,8 @@ export async function openAssignmentCard(
   const readChose = read.source === "MODEL" && read.sites !== undefined;
   let web = readChose ? parseWebPropertyAsk(input.subject, written, registry, null, sitesChosen(read.sites, registry)) : hint;
   if (web && isWebPropertyChange(web)) web.site_from = readChose ? "READ" : "HINT";
+  // One line a door read in the Worker's logs, so production proves which site was chosen and how, with no sign-in.
+  console.log(`site_read: ${readChose ? "READ" : "HINT"} card ${card.id} chose ${readChose ? (read.sites ?? []).join(", ") || "none" : "-"} hint ${hint?.property_host ?? "none"}`);
   await appendEvent(env, {
     eventType: "inbound_email.site_read",
     actorType: "system",
@@ -1258,8 +1260,10 @@ export async function openAssignmentCard(
   if (web && registeredNow.length) web.registered = registeredNow;
   if (web) {
     let assumedFrom: string | null = null;
-    // Something new is never assumed to be the site he had Porter on last week.
-    if (web.property_unresolved && !web.target_repo && read?.buildIn !== "NEW") {
+    // Something new is never assumed to be the site he had Porter on last week; nor is a site the read named that is not
+    // registered yet (9 Dec 2026: a Top Barz page asked before Top Barz was registered went to his last fund-site job).
+    const readNamedUnlisted = readChose && (read.sites ?? []).length > 0;
+    if (web.property_unresolved && !web.target_repo && read?.buildIn !== "NEW" && !readNamedUnlisted) {
       const recent = await env.WP_OS_DB.prepare(
         `SELECT w.property_host, w.target_repo, c.id, c.created_at
            FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id

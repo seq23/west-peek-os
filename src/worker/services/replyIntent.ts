@@ -161,7 +161,7 @@ export const REPLY_INTENT_OUTPUT = structuredOutput(
     changes: z.string().nullable().describe("the instructions, corrections or answers to apply, in the partner's own words, or null"),
     question: z.string().nullable().describe("the one question asked, or null"),
     reason: z.string().describe("one short sentence"),
-    sites: z.array(z.string()).optional().describe("only when a list of the firm's sites is shown: the host of each site the whole email is about, exactly as listed; empty when it is about none of them"),
+    sites: z.array(z.string()).optional().describe("only when a list of the firm's sites is shown: the host of each site the whole email is about, exactly as listed (an unlisted site the email itself is about: its host as written); empty when it is about none of them"),
   }),
 );
 
@@ -258,7 +258,7 @@ export function partnerWordsPrompt(input: PartnerWordsInput): string {
     (input.sites
       ? "3. sites, which of the firm's sites or apps the email is about (one or several, or none). Decide from the MEANING of the whole email: its subject, its body, the people, events and projects it names (a person or project belongs to the site that serves them), and any link in the body. " +
         "Who sent it, the address it was sent to, an email signature and a link in a signature are hints only, never the answer: a partner of the fund writes about every site. " +
-        "Answer each with its host exactly as listed; an empty list when it is about none of them or you cannot tell.\n" +
+        "Answer each with its host exactly as listed. A site that is not listed but that the email itself is about (its host written in the subject or body, never only in a signature) is answered by that host as written. An empty list when it is about none of them or you cannot tell.\n" +
         `The sites:\n${input.sites.list}\n` +
         `Hints (not the answer): ${input.sites.hints}\n\n`
       : "") +
@@ -331,7 +331,8 @@ const recentBy = new WeakMap<ReplyIntentReader, Map<string, { at: number; read: 
 export async function readReplyIntent(env: Env, input: PartnerWordsInput, reader: ReplyIntentReader = defaultReadReplyIntent): Promise<ReplyIntent> {
   let recent = recentBy.get(reader);
   if (!recent) recentBy.set(reader, (recent = new Map()));
-  const key = `${input.cardId}\u0000${input.where ?? ""}\u0000${input.sites ? "sites" : ""}\u0000${input.text}`;
+  // The sites list and its hints are part of what was asked: a changed profile or open job is a new question.
+  const key = `${input.cardId}\u0000${input.where ?? ""}\u0000${input.sites ? `${input.sites.list}\u0000${input.sites.hints}` : ""}\u0000${input.text}`;
   const now = Date.now();
   const hit = recent.get(key);
   if (hit && now - hit.at < READ_KEEP_MS) return hit.read;

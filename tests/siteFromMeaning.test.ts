@@ -98,6 +98,15 @@ describe("the site an email is about comes from the read of the whole email", ()
     expect(job?.property_host ?? null).not.toBe("westpeek.ventures");
   });
 
+  it("a site the read names that is not registered yet is never swapped for the site of her last job", async () => {
+    // Her fund-site job from this week is on record; this email is about a site nobody registered.
+    await door("Fund page copy", "Update the fund site's team section." + SIGNATURE, readerChoosing(["westpeek.ventures"]));
+    const { job } = await door("contest page", "Build an entry page on culturecon-contest.xyz for the contest." + SIGNATURE, readerChoosing(["culturecon-contest.xyz"]));
+    expect(job).not.toBeNull();
+    expect(job?.property_host ?? null, "not the site she had Porter on last").not.toBe("westpeek.ventures");
+    expect(job?.title).not.toMatch(/westpeek\.ventures/);
+  });
+
   it("no reader answered: the guess is only a hint, and the door sends NO Got it (the first read's Got it comes after a real read)", async () => {
     const { job, gotIts } = await door("topbarz edits from scooter", TOPBARZ_EDITS, noReader);
     expect(job).not.toBeNull();

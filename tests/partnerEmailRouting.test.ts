@@ -14,6 +14,9 @@ import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { threadReference } from "../src/shared/email/thread";
 import { WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 
+// The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
+vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+
 /**
  * EVERY PARTNER EMAIL LANDS IN ONE RIGHT PLACE (9 Oct 2026; owner-approved rules 1a–1e, 2, 3, 4).
  *
@@ -376,7 +379,9 @@ describe("the three incidents of 8–9 Oct 2026", () => {
     const refused = (await (a.status === 409 ? a : b).json()) as { error?: string };
     expect(refused.error, "refused BECAUSE a re-read of the same message was already running").toBe("already_rereading");
     const created = (await newCardsSince(startedAt)).filter((c) => /voting\.topbarz\.xyz/.test(c.title));
-    expect(created.length, "one card for the request").toBe(1);
+    // The read decides it is a build (9 Dec 2026), so the request is the door's card and the one Porter job it hands on: one of each, never two.
+    expect(created.filter((c) => c.kind !== "WEB_PROPERTY_CHANGE").length, "one card for the request").toBe(1);
+    expect(created.filter((c) => c.kind === "WEB_PROPERTY_CHANGE").length, "one Porter job for the request").toBe(1);
     const toHim = sent.slice(sentBefore).filter((m) => m.to === SCOOTER).map((m) => m.subject);
     expect(toHim.length, "no email of the pair was sent twice").toBe(new Set(toHim).size);
     // And once the window has passed, a deliberate re-read is allowed again.

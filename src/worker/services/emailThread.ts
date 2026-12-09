@@ -160,6 +160,7 @@ const NOT_A_REPLY: SteerFromReply = { steered: false, thread: null, written: "",
 export async function openSiteCardFor(
   env: Env,
   message: { fromHeader: string | null; authenticationResults: string | null; subject: string; raw: string; mail?: Mail | null },
+  readWords: ReplyIntentReader = defaultReadReplyIntent,
 ): Promise<{ thread: EmailThreadRow; cardId: string; targetRepo: string | null } | null> {
   /*
    * THE WHOLE RULE NOW LIVES IN services/emailRouting.ts (9 Oct 2026, rules 1c/1d): a named site —
@@ -167,7 +168,7 @@ export async function openSiteCardFor(
    * the open card for THAT site; no site named joins his one open job unless the email says it is
    * new; several open jobs need the words to match one clearly, else he is asked once.
    */
-  const d = await siteCardDecision(env, message);
+  const d = await siteCardDecision(env, message, null, readWords);
   return d.kind === "JOIN" ? { thread: d.thread, cardId: d.cardId, targetRepo: d.targetRepo } : null;
 }
 
@@ -375,7 +376,7 @@ export async function steerFromReply(
    */
   let followUp: { cardId: string; subject: string } | null = null;
   if (!thread && tokens.length === 0) {
-    const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null);
+    const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, deps.readWords ?? defaultReadReplyIntent);
     if (decision.kind === "JOIN") {
       thread = decision.thread;
       followUp = { cardId: decision.thread.object_id, subject: message.subject };

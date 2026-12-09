@@ -28,6 +28,9 @@ import { liveAddressLine, handleGetRequestAttachment, handleReingestStoredEmail,
 import { readFileSync } from "node:fs";
 import { SECRET_BY_EMAIL } from "../src/shared/work/porterWaits";
 
+// The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
+vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+
 /**
  * PORTER CHANGES A WEB PROPERTY FROM HER MAC (20 Sep 2026, Plan A).
  *
