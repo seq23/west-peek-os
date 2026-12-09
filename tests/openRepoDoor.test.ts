@@ -16,6 +16,9 @@ import { PORTER_WAITS, PORTER_WAIT_KINDS, SECRET_BY_EMAIL, WAIT_TEXT_FORBIDDEN, 
 import { dueTimeIn } from "../src/shared/intake/dueTime";
 import { blockCard } from "../src/worker/services/blocks";
 
+// The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
+vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+
 /**
  * THE THREE DOORS OF 0253 (owner, 6 Oct 2026), proven end to end:
  *   · an open repo registry — a partner's email registers a GitHub repo and the job proceeds; the

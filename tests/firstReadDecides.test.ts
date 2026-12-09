@@ -14,6 +14,10 @@ import { threadReference } from "../src/shared/email/thread";
 import type { FirstReadDecision } from "../src/worker/services/partnerUnderstood";
 import { decideReplyWords, sendPartsWhereTheyBelong, otherOpenJobs, otherJobsText } from "../src/worker/services/firstReadDecides";
 import { parseUnderstood } from "../src/worker/services/partnerUnderstood";
+import { readsSites } from "./helpers/siteReader";
+
+// The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
+vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
 
 /**
  * THE FIRST READ DECIDES (owner ruling, 19 Nov 2026). Claude's first read of a partner email is the authority for what
@@ -29,6 +33,9 @@ const sent: Array<{ to: string; subject: string; text: string }> = [];
 const SCOOTER = "scooter@westpeek.ventures";
 const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 const FOLDER = "1AbCdEfGhIjKlMnOpQrStUv";
+const SIGNED_TOPBARZ = "get in line button needs to be a square not an oval to be consistent\n\n/booth needs rename to /upload\n\nSequoia Taylor\nGeneral Partner\nWest Peek Ventures <https://westpeek.ventures>\nDisclosures <https://westpeek.ventures/disclosures>";
+/** No reader answered at the door: every lane out (the shape `replyReaderOver` returns then). */
+const noReader: ReplyIntentReader = async (_e, input) => ({ kind: "CONTINUE", changes: input.text, question: null, reading: { kind: "ANSWERS", text: input.text }, approves: false, source: "FALLBACK", door: null, seat: null, nothing: false, reason: "no reader answered", aiRunId: null });
 
 let clock = Date.now();
 const nextTickTime = (): Date => new Date((clock += 3 * 60_000));
@@ -121,14 +128,15 @@ async function aged(cardId: string, inm: string, minutes: number): Promise<void>
   await env.WP_OS_DB.prepare("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1").bind(inm, ago(minutes)).run();
 }
 
-async function opened(subject: string, raw: string): Promise<string> {
-  const chiefId = await openAssignmentCard(env, { subject, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw, limits: EMAILED_TASK_LIMITS, emlKey: null });
+async function opened(subject: string, raw: string, readWords?: ReplyIntentReader): Promise<string> {
+  const chiefId = await openAssignmentCard(env, { subject, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw, limits: EMAILED_TASK_LIMITS, emlKey: null, ...(readWords ? { readWords } : {}) });
   return /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
 }
 
 /** A job at its preview, waiting on his word: the plan approved by the request, a green build, one preview sent. */
 async function atPreview(subject: string): Promise<{ id: string; token: string }> {
-  const id = await opened(subject, `${subject}: westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 6)}`);
+  // Every preview job here is a westpeek.ventures job; the subject is only its label ("el topbarz holiday"), so the read says so.
+  const id = await opened(subject, `${subject}: westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 6)}`, readsSites(["westpeek.ventures"]));
   await tickFor(id);
   await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "what the partner asked for", how: "build", done_when: ["it works on the preview"] }], document: "# Plan", decided: [], asks: [{ question: "Lift the orange?", recommended: "Yes." }], publish_ready: true, placeholders: [] });
   await tickFor(id);
@@ -351,12 +359,22 @@ describe("re-target the property (#542)", () => {
    * westpeek.ventures. The door filed it under the ventures site; the first read moved it to Top Barz. "Got it" must not
    * state the door's guess as fact, and the card must not keep the wrong site in its title.
    */
-  it("a signature's site vs the words: Got it names both, and the first read's re-target renames the card", async () => {
+  it("a signature's site vs the words: the door's read files it under Top Barz, and its Got it names Top Barz, never the signature's site", async () => {
     const before = sent.length;
-    const id = await opened("topbarz edits from scooter", "get in line button needs to be a square not an oval to be consistent\n\n/booth needs rename to /upload\n\nSequoia Taylor\nGeneral Partner\nWest Peek Ventures <https://westpeek.ventures>\nDisclosures <https://westpeek.ventures/disclosures>");
-    expect((await readWebPropertyChange(env, id))!.property_host, "the door's guess").toBe("westpeek.ventures");
+    const id = await opened("topbarz edits from scooter", SIGNED_TOPBARZ);
+    expect((await readWebPropertyChange(env, id))!.property_host, "the read's site").toBe("voting.topbarz.xyz");
     const gotIt = sent.slice(before).find((m) => /Got it/i.test(m.subject));
-    expect(gotIt?.text, "Got it says the words named another site").toMatch(/voting\.topbarz\.xyz/);
+    // The site it states is the read's; her own words (signature and all) are quoted back below it, as written.
+    expect(gotIt?.text, "Got it names the site the email is about").toMatch(/Property: voting\.topbarz\.xyz\n/);
+    expect(gotIt?.text.replace(/• Your words: .*/g, ""), "and never the signature's").not.toMatch(/westpeek\.ventures/);
+    expect(String((await card(id)).title)).not.toMatch(/westpeek\.ventures/);
+  });
+
+  it("no door read: the signature's guess sends no Got it, and the first read's re-target renames the card", async () => {
+    const before = sent.length;
+    const id = await opened("topbarz edits from scooter", SIGNED_TOPBARZ, noReader);
+    expect((await readWebPropertyChange(env, id))!.property_host, "the door's guess").toBe("westpeek.ventures");
+    expect(sent.slice(before).find((m) => /Got it/i.test(m.subject)), "no Got it states a guess as fact").toBeUndefined();
     await hisEmail(id, new Date(Date.now() - 60_000).toISOString(), { kind: "change", property: "voting.topbarz.xyz" });
     await tickFor(id);
     expect((await readWebPropertyChange(env, id))!.target_repo).toBe("topbarz-voting");

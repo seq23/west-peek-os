@@ -47,6 +47,7 @@ export function replyIntent(o: {
   changes?: string | null;
   question?: string | null;
   reason?: string;
+  sites?: string[];
 } = {}): string {
   return JSON.stringify({ intent: "CONTINUE", approval: "NONE", door: "ANSWER", seat: null, buildIn: null, changes: null, question: null, reason: "test", ...o });
 }

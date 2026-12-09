@@ -17,6 +17,9 @@ import { purgeNoActionCards } from "../src/worker/services/noActionPurge";
 import type { SweepCard } from "../src/worker/services/workSweep";
 import { parseQuestionAnswer, type QuestionAnswerer } from "../src/worker/services/questionRouting";
 
+// The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
+vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+
 /**
  * ADDENDUM 10/11/11.1 (22 Sep 2026): banter and plain questions do not reach the Mac, and the
  * sender's own chief of staff banters back before a caught card resolves.

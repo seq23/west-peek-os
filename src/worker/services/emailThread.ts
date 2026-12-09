@@ -160,6 +160,7 @@ const NOT_A_REPLY: SteerFromReply = { steered: false, thread: null, written: "",
 export async function openSiteCardFor(
   env: Env,
   message: { fromHeader: string | null; authenticationResults: string | null; subject: string; raw: string; mail?: Mail | null },
+  readWords: ReplyIntentReader = defaultReadReplyIntent,
 ): Promise<{ thread: EmailThreadRow; cardId: string; targetRepo: string | null } | null> {
   /*
    * THE WHOLE RULE NOW LIVES IN services/emailRouting.ts (9 Oct 2026, rules 1c/1d): a named site —
@@ -167,7 +168,7 @@ export async function openSiteCardFor(
    * the open card for THAT site; no site named joins his one open job unless the email says it is
    * new; several open jobs need the words to match one clearly, else he is asked once.
    */
-  const d = await siteCardDecision(env, message);
+  const d = await siteCardDecision(env, message, null, readWords);
   return d.kind === "JOIN" ? { thread: d.thread, cardId: d.cardId, targetRepo: d.targetRepo } : null;
 }
 
@@ -375,7 +376,7 @@ export async function steerFromReply(
    */
   let followUp: { cardId: string; subject: string } | null = null;
   if (!thread && tokens.length === 0) {
-    const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null);
+    const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, deps.readWords ?? defaultReadReplyIntent);
     if (decision.kind === "JOIN") {
       thread = decision.thread;
       followUp = { cardId: decision.thread.object_id, subject: message.subject };
@@ -648,15 +649,30 @@ export async function steerFromReply(
      */
     const closedSite = cardRow?.kind === WEB_PROPERTY_CHANGE_KIND && ["DONE", "CANCELLED"].includes(cardRow.state);
     if (!sessionReply && !alreadyFiled && !takenOver && cardRow && partner && (cardRow.kind !== WEB_PROPERTY_CHANGE_KIND || closedSite)) {
+      /*
+       * A REPLY THAT ASKS FOR A BUILD NAMES ITS SITE BY MEANING TOO (9 Dec 2026, review of #686): the same read is shown the
+       * firm's sites and says which one the reply is about; a signature's link is only a hint. Before, the build was filed
+       * by the hosts written in the reply, signature included, and its Got it named that site.
+       */
+      const { loadRegistry } = await import("./webPropertyRegistry");
+      const { parseWebPropertyAsk, sitesListFor } = await import("../../shared/intake/webPropertyChange");
+      const siteList = await loadRegistry(env).catch(() => undefined);
+      const guess = parseWebPropertyAsk(cardRow.title, written, siteList)?.property_host ?? null;
       const read = await readReplyIntent(
         env,
-        { cardId: cardRow.id, firmScope: thread.firm_scope, text: written, where: replyWhere(cardRow) },
+        {
+          cardId: cardRow.id,
+          firmScope: thread.firm_scope,
+          text: written,
+          where: replyWhere(cardRow),
+          sites: { list: sitesListFor(siteList), hints: `a reply on the job "${cardRow.title.slice(0, 120)}"; the addresses and site names written anywhere in it, signature included, would suggest ${guess ?? "no site"}` },
+        },
         deps.readWords ?? defaultReadReplyIntent,
       );
       wordsRead = read;
       if (read.source === "MODEL" && read.door === "BUILD" && read.kind !== "STOP") {
         const { handBuildToPorter } = await import("./employeeWork");
-        const out = await handBuildToPorter(env, cardRow.id, { words: written, buildIn: read.buildIn ?? null, requestedBy: partner.email, replyOnThread: thread.token });
+        const out = await handBuildToPorter(env, cardRow.id, { words: written, buildIn: read.buildIn ?? null, requestedBy: partner.email, replyOnThread: thread.token, ...(read.sites !== undefined ? { sites: read.sites } : {}) });
         builtFromReply = out.ok;
         /*
          * HIS EMAIL AND ITS ASKS FOLLOW THE BUILD (16 Nov 2026). The first read files a partner's asks on the card his

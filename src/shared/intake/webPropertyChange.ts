@@ -127,6 +127,11 @@ export interface WebPropertyAsk {
   drive_file_url: string | null;
   property_host: string | null;
   target_repo: string | null;
+  /**
+   * Who chose the site (9 Dec 2026): READ, the door's model read of the whole email; HINT, no reader answered and the
+   * addresses or words guessed it, so no "Got it" goes from the door and the first read settles it. Absent on older cards.
+   */
+  site_from?: "READ" | "HINT";
   site: string | null;
   /** The request as written, so the runner works from the partner's own words. */
   ask: string;
@@ -381,7 +386,7 @@ export function previewFirstIn(text: string): string | null {
  * reader gave (West Peek OS itself for a screen inside the OS), or is UNRESOLVED and Porter's job
  * settles it. Every other field is still read from the partner's own written words.
  */
-export function parseWebPropertyAsk(subject: string, body: string, registry: readonly WebProperty[] = WEB_PROPERTIES, readAsBuild: WebProperty | "UNRESOLVED" | null = null): WebPropertyAsk | null {
+export function parseWebPropertyAsk(subject: string, body: string, registry: readonly WebProperty[] = WEB_PROPERTIES, readAsBuild: WebProperty | "UNRESOLVED" | null = null, chosen: readonly WebProperty[] | null = null): WebPropertyAsk | null {
   const text = `${subject}\n${body}`.replace(/\r/g, "");
   const written = writtenPart(text);
   const folder = FOLDER_LINK.exec(written);
@@ -397,10 +402,15 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
    * ask; then a host in the body; then the distinctive words. When the words name a different property than
    * the address, the address wins and the disagreement is kept on the request (`property_conflict`).
    */
-  const subjectHosts = hostsNamedIn(writtenPart(subject.replace(/\r/g, "")), registry);
-  const named = subjectHosts.length ? subjectHosts : propertiesIn(written, registry);
-  const byWords = wordsNamedIn(written, registry);
-  const fromAddress = subjectHosts.length > 0 || hostsNamedIn(written, registry).length > 0;
+  /*
+   * THE READ CHOOSES (9 Dec 2026, wc_875da6aa): when the door's model read of the whole email has chosen the sites
+   * (`chosen`, from `sitesChosen`), they are the job's, and the addresses and words below are not consulted. A
+   * signature linking westpeek.ventures filed "topbarz edits from scooter" under the fund site.
+   */
+  const subjectHosts = chosen ? [] : hostsNamedIn(writtenPart(subject.replace(/\r/g, "")), registry);
+  const named = chosen ? registry.filter((p) => chosen.includes(p)) : subjectHosts.length ? subjectHosts : propertiesIn(written, registry);
+  const byWords = chosen ? [] : wordsNamedIn(written, registry);
+  const fromAddress = !chosen && (subjectHosts.length > 0 || hostsNamedIn(written, registry).length > 0);
   const outvoted = fromAddress ? byWords.filter((p) => !named.includes(p)) : [];
   const parts = partsFor(named, ask, registry);
   const property: WebProperty | null = parts.length
@@ -428,6 +438,20 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
     preview_first: previewFirstIn(written),
     ...(outvoted.length ? { property_conflict: `The address written (${named.map((p) => p.host).join(", ")}) was used; the words also named ${outvoted.map((p) => p.host).join(", ")}.` } : {}),
   };
+}
+
+/**
+ * The registry rows a model read chose, by host or alias as listed. A host the reader made up is dropped, never
+ * guessed at. Pure.
+ */
+export function sitesChosen(hosts: readonly string[] | null | undefined, registry: readonly WebProperty[] = WEB_PROPERTIES): WebProperty[] {
+  const want = new Set((hosts ?? []).map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "")));
+  return registry.filter((p) => want.has(p.host.toLowerCase()) || (p.aliases ?? []).some((a) => want.has(a.toLowerCase())));
+}
+
+/** The registry as the door's reader is shown it: one line a site, the names people use for it. Pure. */
+export function sitesListFor(registry: readonly WebProperty[] = WEB_PROPERTIES): string {
+  return registry.map((p) => `- ${p.host} (repo ${p.repo})${p.words.length ? `: also called ${p.words.slice(0, 8).map((w) => `"${w}"`).join(", ")}` : ""}`).join("\n");
 }
 
 /** The lines above any quoted original ("> …" or "On … wrote:"). */
@@ -468,6 +492,7 @@ export function readWebPropertyAsk(json: string | null | undefined): WebProperty
       ...(Array.isArray(p.registered) && p.registered.length ? { registered: p.registered.map(String) } : {}),
       ...(p.new_repo === true ? { new_repo: true } : {}),
       ...(typeof p.property_conflict === "string" && p.property_conflict ? { property_conflict: p.property_conflict } : {}),
+      ...(p.site_from === "READ" || p.site_from === "HINT" ? { site_from: p.site_from } : {}),
       ...(p.due && typeof p.due === "object" && typeof p.due.due_at === "string" ? { due: { due_at: p.due.due_at, due_words: String(p.due.due_words ?? ""), priority: p.due.priority === "URGENT" ? "URGENT" : "HIGH" } } : {}),
     };
   } catch {

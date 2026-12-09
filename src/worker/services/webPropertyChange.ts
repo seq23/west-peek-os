@@ -414,7 +414,10 @@ export async function sendReceived(env: Env, cardId: string, input: { tldr?: str
    * voting.topbarz.xyz five minutes later. When the address and the words disagree (`property_conflict`), "Got it" says
    * both and that the site is confirmed before any plan.
    */
-  const conflict = readWebPropertyAsk(card.request_json)?.property_conflict ?? null;
+  const filed = readWebPropertyAsk(card.request_json);
+  const conflict = filed?.property_conflict ?? null;
+  // A SITE ONLY GUESSED FROM THE WORDS WRITTEN (no read named one) IS NEVER STATED AS FACT (9 Dec 2026, review of #686).
+  const guessed = filed?.site_from === "HINT";
   const otherSite = conflict ? /the words also named (.+)\.$/.exec(conflict)?.[1] ?? null : null;
   const attachments = await attachmentsFor(env, cardId);
   const parts = await readParts(env, cardId);
@@ -438,7 +441,7 @@ export async function sendReceived(env: Env, cardId: string, input: { tldr?: str
       {
         label: "What I understood",
         bullets: [
-          `Property: ${row.target_repo === UNRESOLVED_REPO ? "unresolved — I'll ask" : row.property_host ?? row.target_repo}${assumption ? ` (${assumption})` : ""}${otherSite ? ` — your words also named ${otherSite}; I settle which one from your whole email before I plan anything` : ""}`,
+          guessed ? "Property: not settled yet — I confirm which site from your whole email before I plan anything" : `Property: ${row.target_repo === UNRESOLVED_REPO ? "unresolved — I'll ask" : row.property_host ?? row.target_repo}${assumption ? ` (${assumption})` : ""}${otherSite ? ` — your words also named ${otherSite}; I settle which one from your whole email before I plan anything` : ""}`,
           ...(parts.length
             ? [`Repos: ${parts.map((p) => `${p.repo} (${p.property_host})`).join("; ")} — one job, one PR in each, and they land together or not at all`]
             : []),

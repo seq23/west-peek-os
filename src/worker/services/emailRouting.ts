@@ -2,7 +2,8 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import type { EmailThreadRow } from "../../shared/email/thread";
 import { mailAuthority } from "../../shared/intake/partnerAuthority";
-import { addresseeIn, namedSiteHostsIn, parseWebPropertyAsk, type WebProperty } from "../../shared/intake/webPropertyChange";
+import { addresseeIn, parseWebPropertyAsk, sitesChosen, sitesListFor, WEB_PROPERTIES, type WebProperty } from "../../shared/intake/webPropertyChange";
+import { defaultReadReplyIntent, readReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { partnerByEmail } from "../../shared/registry/partners";
 import { BIG_MAIL_BYTES, mailOf, oneBigMailAtATime, readMail, type Mail } from "../effects/mail";
@@ -22,8 +23,9 @@ import { ACTION_REQUIRED } from "../../shared/email/execEmail";
  *   1a  a REPLY to one of our threads steers that thread's card — or the card it was merged into
  *       (`survivorOf`), never a dead one. (emailThread.ts#steerFromReply)
  *   1b  a NEW email is never recorded as the answer to a BLOCKED card. (emailThread.ts, NEW_EMAIL_NOTE_PREFIX)
- *   1c  a NEW email joins an open card only when it is about the same thing — the same site (named, or
- *       called by the name his profile says he uses), else the one open job when he names no site and
+ *   1c  a NEW email joins an open card only when it is about the same thing — the same site (the model's read
+ *       of the whole email says which; since 9 Dec 2026 the hosts written in it, a signature's included, and
+ *       the names his profile says he uses are only hints to that read), else the one open job when he names no site and
  *       does not say it is new, else the open job his words clearly match. Otherwise it is a new card.
  *       No closed list: a host nobody registered is still a site, and a new one opens a new card.
  *   1d  UNCLEAR (several open jobs, no site named, no clear match) → Porter asks him ONCE which job it
@@ -137,6 +139,7 @@ export async function siteCardDecision(
   env: Env,
   message: { fromHeader: string | null; authenticationResults: string | null; subject: string; raw: string; mail?: Mail | null },
   routeAs: RouteAs | null = null,
+  readWords: ReplyIntentReader = defaultReadReplyIntent,
 ): Promise<SiteDecision> {
   const authority = mailAuthority({ fromHeader: message.fromHeader, authenticationResults: message.authenticationResults });
   if (!authority.isAssignment || !authority.partnerAddress) return { kind: "NOT_SITE_MAIL" };
@@ -182,25 +185,60 @@ export async function siteCardDecision(
       return thread ? { kind: "JOIN", cardId: card.id, thread, targetRepo: card.target_repo, why } : { kind: "NEW", why: "the matching job has no conversation with him to join" };
     };
 
-    // ── A SITE NAMED: by its host (registered or not), or by the name his profile says he uses ──
+    // ── WHICH SITE IT IS ABOUT: THE READ OF THE WHOLE EMAIL, NEVER THE ADDRESSES IN IT ──
     /*
-     * EVERY SITE HE WRITES MUST BE THE JOB'S (17 Nov 2026). Scooter's "Google Analytics for the three sites" named
-     * westpeekproductions.com, joinwestpeek.com and westpeek.ventures; it joined the Productions rebuild (one of the
-     * three) because ANY shared host was enough. The two live sites' tags were then a steer on a build scoped to
-     * sites/productions, behind that site's publish hold. A host he writes out (registered or not) that the open job is
-     * not for makes it a new job; a profile alias ("Top Barz") still only picks a card, never widens one.
+     * THE SITE FROM MEANING (her words 9 Dec 2026: "any email i send it needs to read and be intelligent and figure out
+     * which site we are referring to it doesnt matter who emails about what site"; inm_46c82a57). Hosts written anywhere,
+     * a signature's link included, decided this join: her "topbarz edits" email, signed "West Peek Ventures
+     * <https://westpeek.ventures>", would join an open fund-site job. The one plain-words read now chooses the sites from
+     * the whole email; the hosts written, the profile's names and the open jobs are hints in its prompt, never the answer.
+     * No reader answered: he is asked which job (UNCLEAR), never joined or split on a guess from addresses.
      */
-    const written = new Set([...hostsOf(ask?.property_host), ...namedSiteHostsIn(message.subject, body, registry)]);
-    const named = new Set([...written, ...aliasHosts]);
-    if (named.size > 0) {
-      const same = open.filter((c) => hostsOf(c.property_host).some((h) => named.has(h)));
+    const list = registry ?? WEB_PROPERTIES;
+    const read = await readReplyIntent(
+      env,
+      {
+        cardId: `route:${partner}`,
+        firmScope: "west-peek",
+        text: `${message.subject}\n\n${body}`.trim(),
+        where: "a new email to the firm's operating system (os@) from a partner who has open website jobs; it may be a follow-up on one of them",
+        sites: {
+          list: sitesListFor(list),
+          hints: [
+            `sent by ${partner}`,
+            `the addresses and site names written anywhere in it, signature included, would suggest ${hostsOf(ask?.property_host).join(", ") || "no site"}`,
+            profile?.aliases.length ? `the names he uses for sites (his profile): ${profile.aliases.map((a) => `${a.words.map((w) => `"${w}"`).join(", ")} means ${a.host}`).join("; ")}` : null,
+            `his open website jobs are for ${[...new Set(open.flatMap((c) => hostsOf(c.property_host)))].join(", ")}`,
+          ]
+            .filter(Boolean)
+            .join("; "),
+        },
+      },
+      readWords,
+    );
+    console.log(`site_follow_up_read: ${read.source === "MODEL" && read.sites !== undefined ? "READ" : "NO_READER"} chose ${(read.sites ?? []).join(", ") || "none"} open ${open.length}`);
+    if (read.source !== "MODEL" || read.sites === undefined) {
+      return { kind: "UNCLEAR", partner, candidates: open.slice(0, 4).map((c) => ({ cardId: c.id, label: candidateLabel(c), host: hostsOf(c.property_host)[0] ?? null })) };
+    }
+    /*
+     * EVERY SITE THE EMAIL IS ABOUT MUST BE THE JOB'S (17 Nov 2026). Scooter's "Google Analytics for the three sites"
+     * joined the Productions rebuild (one of the three) because ANY shared site was enough. A site the email is about
+     * that the open job is not for makes it a new job.
+     */
+    const hostsRead = (h: string) => {
+      const listed = sitesChosen([h], list)[0];
+      return hostsOf(listed ? listed.host : h);
+    };
+    const written = new Set(read.sites.flatMap(hostsRead));
+    if (written.size > 0) {
+      const same = open.filter((c) => hostsOf(c.property_host).some((h) => written.has(h)));
       const whole = same.filter((c) => [...written].every((h) => hostsOf(c.property_host).includes(h)));
-      if (whole.length > 0) return join(whole[0]!, `it names ${[...named].join(", ")}, the site of this open job`);
+      if (whole.length > 0) return join(whole[0]!, `the read says it is about ${[...written].join(", ")}, the site of this open job`);
       if (same.length > 0) {
         const beyond = [...written].filter((h) => !hostsOf(same[0]!.property_host).includes(h));
-        return { kind: "NEW", why: `it names ${beyond.join(", ")} as well, which the open job for ${hostsOf(same[0]!.property_host).join(", ")} is not for` };
+        return { kind: "NEW", why: `the read says it is about ${beyond.join(", ")} as well, which the open job for ${hostsOf(same[0]!.property_host).join(", ")} is not for` };
       }
-      return { kind: "NEW", why: `it names ${[...named].join(", ")}, which no open job is for` };
+      return { kind: "NEW", why: `the read says it is about ${[...written].join(", ")}, which no open job is for` };
     }
     // ── NO SITE NAMED ──
     if (SAYS_NEW.test(`${message.subject}\n${body}`)) return { kind: "NEW", why: "it says it is a new job" };
