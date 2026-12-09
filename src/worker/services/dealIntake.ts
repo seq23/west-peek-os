@@ -1,9 +1,9 @@
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { PARTNER_WORDS_ON_CARD, statedCut } from "./partnerWords";
 import { parsePartnerMessageAsk, partnerMessageTitle, toldNames } from "../../shared/intake/partnerMessage";
-import { addresseeIn, isWebPropertyChange, OS_PROPERTY, OS_REPO, parseWebPropertyAsk, partsFromHosts, registrationsIn } from "../../shared/intake/webPropertyChange";
+import { addresseeIn, isWebPropertyChange, OS_PROPERTY, OS_REPO, parseWebPropertyAsk, partsFromHosts, registrationsIn, sitesChosen, sitesListFor } from "../../shared/intake/webPropertyChange";
 import { loadRegistry, registerFromEmail, registerNewRepo, registryEntryFor } from "./webPropertyRegistry";
-import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
+import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader, type SiteChoice } from "./replyIntent";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { mailOf, topHeadersOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
@@ -1211,22 +1211,45 @@ export async function openAssignmentCard(
     registeredNow = out.registered;
     if (out.registered.length) registry = await loadRegistry(env);
   }
-  let web = parseWebPropertyAsk(input.subject, written, registry);
+  /*
+   * THE SITE FROM MEANING, NEVER FROM WHO SENT IT (her words 9 Dec 2026: "any email i send it needs to read and be
+   * intelligent and figure out which site we are referring to it doesnt matter who emails about what site"; real case
+   * wc_875da6aa / inm_46c82a57). "topbarz edits from scooter" was filed under westpeek.ventures because her signature
+   * links it, and the door's "Got it" said so. Now the one plain-words read at this door reads the whole email and
+   * chooses the site from the registry; the addresses, the signature and the word lists are only hints in its prompt.
+   * No reader answered: the guess is filed as a HINT, the door sends no "Got it", and the first read (the sweep's,
+   * with its ten-minute wait) settles the site and sends the Got it after a real read.
+   */
+  const hint = parseWebPropertyAsk(input.subject, written, registry);
+  const read: ReplyIntent = await readPlainWords(env, card.id, input, written, {
+    list: sitesListFor(registry),
+    hints: `sent by ${input.partnerAddress}, to the firm's front door os@joinwestpeek.com; the addresses and site names written anywhere in it, signature included, would suggest ${hint?.property_host ?? "no site"}`,
+  });
+  const readChose = read.source === "MODEL" && read.sites !== undefined;
+  let web = readChose ? parseWebPropertyAsk(input.subject, written, registry, null, sitesChosen(read.sites, registry)) : hint;
+  if (web && isWebPropertyChange(web)) web.site_from = readChose ? "READ" : "HINT";
+  await appendEvent(env, {
+    eventType: "inbound_email.site_read",
+    actorType: "system",
+    actorId: "inbound_email",
+    objectType: "work_card",
+    objectId: card.id,
+    firmScope: FIRM_SCOPE,
+    payload: { chose: readChose ? (read.sites ?? []) : null, hint: hint?.property_host ?? null, used: readChose ? "READ" : "HINT", reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
+  }).catch(() => undefined);
   /*
    * ONE BUILD DOOR (13 Nov 2026). No property named: the plain-words reader decides. A build of any
    * kind — a site, app, dashboard or tool, outside the OS or inside it — goes to Porter's job, under the
    * same v1.0 bar, never to a panel report or a chief's search loop. Inside the OS it is a change to
    * West Peek OS's own repo; anything else is unresolved and Porter's PLAN settles where it lives.
    */
-  let read: ReplyIntent | null = null;
   if (!isWebPropertyChange(web)) {
-    read = await readPlainWords(env, card.id, input, written);
     if (read.door === "BUILD") {
       const os = read.buildIn === "OS" ? ((await registryEntryFor(env, OS_REPO)) ?? OS_PROPERTY) : null;
       // Something that does not exist yet gets its own new seq23 repo with a free Pages preview.
       const fresh = !os && read.buildIn === "NEW" ? await registerNewRepo(env, { subject: input.subject, requestedBy: input.partnerAddress, firmScope: FIRM_SCOPE }) : null;
       if (fresh) registry = await loadRegistry(env);
-      web = parseWebPropertyAsk(input.subject, written, registry, os ?? fresh ?? "UNRESOLVED");
+      web = parseWebPropertyAsk(input.subject, written, registry, os ?? fresh ?? "UNRESOLVED", readChose ? [] : null);
       if (web && fresh && web.target_repo === fresh.repo) {
         web.new_repo = true;
       }
@@ -1295,7 +1318,8 @@ export async function openAssignmentCard(
         // "got it, I'm on it", what was understood, what comes next — once (her decision, 21 Sep).
         await env.WP_OS_DB.prepare("UPDATE request_attachment SET work_card_id = ?2 WHERE work_card_id = ?1").bind(card.id, handed.cardId).run();
         const { sendReceived } = await import("./webPropertyChange");
-        await sendReceived(env, handed.cardId, { tldr: [input.receivedTldr, registeredNow.length ? `Registered ${registeredNow.join(", ")} as a repo I may work on; it is cloned on the Mac if it is not there yet.` : null, web.new_repo ? `This is something new, so it gets its own repo, seq23/${web.target_repo}, with a free preview link.` : null].filter(Boolean).join(" ") || null, replyOnThread: input.replyOnThread ?? null });
+        // NO "GOT IT" BEFORE THE READ DECIDES (9 Dec 2026): a site only guessed (no reader answered) waits for the first read's Got it.
+        if (web.site_from !== "HINT") await sendReceived(env, handed.cardId, { tldr: [input.receivedTldr, registeredNow.length ? `Registered ${registeredNow.join(", ")} as a repo I may work on; it is cloned on the Mac if it is not there yet.` : null, web.new_repo ? `This is something new, so it gets its own repo, seq23/${web.target_repo}, with a free preview link.` : null].filter(Boolean).join(" ") || null, replyOnThread: input.replyOnThread ?? null });
         await env.WP_OS_DB.prepare(
           "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• Handed to Porter as work card ' || ?2 || ': a web property change, worked on the Mac.', 1, 16000) WHERE id = ?1",
         )
@@ -1316,9 +1340,9 @@ export async function openAssignmentCard(
 }
 
 /** The one reader, at the front door: the subject and what the partner wrote. */
-async function readPlainWords(env: Env, cardId: string, input: { subject: string; readWords?: ReplyIntentReader }, written: string): Promise<ReplyIntent> {
+async function readPlainWords(env: Env, cardId: string, input: { subject: string; readWords?: ReplyIntentReader }, written: string, sites?: SiteChoice): Promise<ReplyIntent> {
   const words = `${strippedSubject(input.subject)}\n\n${written}`.trim();
-  return readReplyIntent(env, { cardId, firmScope: FIRM_SCOPE, text: words, where: "a new email to the firm's operating system (os@), not a reply; no job is open for it yet" }, input.readWords ?? defaultReadReplyIntent);
+  return readReplyIntent(env, { cardId, firmScope: FIRM_SCOPE, text: words, where: "a new email to the firm's operating system (os@), not a reply; no job is open for it yet", ...(sites ? { sites } : {}) }, input.readWords ?? defaultReadReplyIntent);
 }
 
 /**
