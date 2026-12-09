@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { loadRoles, spawnAgy } from "../lib/model-roles.mjs";
-import { claudeSeatEnv } from "../lib/vault-env.mjs";
+import { SEAT_TOKEN_MISSING_WHY, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
@@ -360,6 +360,8 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket }) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ code: -1, out: "", err: "", stopped: "The session was stopped before it started." });
     const args = chiefClaudeArgs({ model, cwd, job, socket });
+    // No West Peek plan token: the named stop WP_SEAT_TOKEN_MISSING, never a session on the Mac login.
+    if (!seatTokenPresent(process.env)) return resolve({ code: -1, out: "", err: SEAT_TOKEN_MISSING_WHY, stopped: SEAT_TOKEN_MISSING_WHY });
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
       env: claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
     let out = "";

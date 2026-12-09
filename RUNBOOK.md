@@ -103,11 +103,20 @@ export goes to the partner's Drive only. The full numbered list with code anchor
   whoever the Mac is signed into. Every `claude` child (the seat claimer's `claude_code` seat, Porter's
   PLAN / BUILD, partner sessions, the attachments probe) gets `claudeSeatEnv` (`scripts/lib/vault-env.mjs`):
   the usual strip plus vault `WP_CLAUDE_CODE_OAUTH_TOKEN` (made with `claude setup-token` on
-  info@westpeek.ventures) as `CLAUDE_CODE_OAUTH_TOKEN`, and no other credential. Token absent or blank:
-  the Mac's own login, as before. Each seat run logs `claude seat account: …` (names the account, never
+  info@westpeek.ventures) as `CLAUDE_CODE_OAUTH_TOKEN`, and no other credential. Token absent or blank
+  (9 Dec 2026, her words "the work needs to all flow via the info@westpeek usage"): no `claude` child
+  starts; the run fails with the named stop `WP_SEAT_TOKEN_MISSING` (never the Mac's own seq.taylor
+  login). Each seat run logs `claude seat account: …` (names the account, never
   the value). After `vault:set WP_CLAUDE_CODE_OAUTH_TOKEN`, restart the seat claimer so it reads it:
   `launchctl kickstart -k gui/$(id -u)/ventures.westpeek.os.seat-claimer`. Codex children never get it.
   The direct API lane uses the Worker secret `WP_ANTHROPIC_API_KEY` (same West Peek account).
+- **Two keys on the direct Claude lane (9 Dec 2026)**: `WP_ANTHROPIC_API_KEY` (info@westpeek, $100/month)
+  answers first; `WP_ANTHROPIC_API_KEY_SEQ` (seq.taylor, $200/month) only when the first is refused for
+  credit or a usage limit (`isCreditError`, `src/worker/ai/providers/anthropic.ts`), never on a rate
+  limit or an outage, never when the West Peek key is missing. The $75 monthly `firm_spend_budget` cap
+  applies whichever key answers. Set the backup only through THIS repo's vault (boss-os `vault:run`
+  strips `WP_` names): `npm run -s vault:run -- sh -c '…wrangler secret put WP_ANTHROPIC_API_KEY_SEQ --env production'`
+  after checking the value's length, never printing it.
 - **Outbound email**: every West Peek sending path, where it runs and how to pause it, is in
   [docs/OUTBOUND_EMAIL_MAP.md](docs/OUTBOUND_EMAIL_MAP.md). A new sender in this repo fails
   `tests/outboundEmailMap.test.ts` until it has a row.

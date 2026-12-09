@@ -42,6 +42,12 @@ export interface Env {
    * at all.
    */
   WP_ANTHROPIC_API_KEY?: string;
+  /**
+   * THE BACKUP KEY (her words 9 Dec 2026: "the direct claude api lane can be one for seq.taylor's $200 monthly api and
+   * info@westpeek's free monthly credits"): seq.taylor's Anthropic key, read ONLY when WP_ANTHROPIC_API_KEY (info@westpeek)
+   * answers with a credit or usage-limit error (providers/anthropic.ts). Never read when the West Peek key is missing.
+   */
+  WP_ANTHROPIC_API_KEY_SEQ?: string;
   /** Google Gemini. Unrelated to GOOGLE_OAUTH_CLIENT_ID/SECRET, which are the calendar client. */
   GEMINI_API_KEY?: string;
   /** West Peek OS's own Gemini key (its own Google Cloud project and free quota). Read before GEMINI_API_KEY. */

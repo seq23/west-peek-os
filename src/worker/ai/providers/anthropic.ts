@@ -20,11 +20,20 @@ import { finishReasonFrom } from "./finishReason";
  * rate — recorded as `cost_source: catalogue_rate`, never as a free run.
  *
  * Fail-closed: no key → `credential_missing:anthropic` before any network attempt.
+ *
+ * TWO KEYS, ONE ORDER (her words 9 Dec 2026: "the direct claude api lane can be one for seq.taylor's $200 monthly api
+ * and info@westpeek's free monthly credits"). `apiKey` is info@westpeek's (WP_ANTHROPIC_API_KEY) and is always tried
+ * first. `backupApiKey` (WP_ANTHROPIC_API_KEY_SEQ, seq.taylor) is tried only when that first answer is a credit or
+ * usage-limit refusal (`isCreditError`): never on a rate limit, an outage or a bad request, and never when the first
+ * key is missing (that stays `credential_missing`). The firm's $75 monthly cap (firm_spend_budget) is checked by runAi
+ * before any call, whichever key answers.
  */
 export interface AnthropicOptions {
   baseUrl: string;
   model: string;
   apiKey?: string;
+  /** Tried only after `apiKey` is refused for credit or a usage limit. */
+  backupApiKey?: string;
   /** Injectable fetch — tests always pass a stub. */
   fetchImpl?: typeof fetch;
   /** Overridable so a test can prove the timeout path without waiting a minute. */
@@ -36,70 +45,100 @@ export const ANTHROPIC_PROVIDER_KEY = "anthropic";
 /** The dated API version header Anthropic requires on every request. */
 const ANTHROPIC_VERSION = "2023-06-01";
 
+/**
+ * Is this refusal about the ACCOUNT's money (credit spent, a usage or spend limit reached), the one case the backup key
+ * may answer? Anthropic says so in words on a 400/402/403/429 ("Your credit balance is too low…", "You have reached your
+ * specified API usage limits…"). A per-minute rate limit is not: it is the same on either key's org for a moment, and
+ * moving it to her personal key would bill her for a wait. Pure.
+ */
+export function isCreditError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const m = /^provider_http_(\d{3}):?(.*)$/s.exec(msg);
+  if (!m || !["400", "402", "403", "429"].includes(m[1]!)) return false;
+  const words = m[2]!.toLowerCase();
+  if (/rate.?limit|per.?minute|requests per|tokens per/.test(words) && !/credit|billing/.test(words)) return false;
+  return /credit balance|purchase credits|plans? (?:&|and) billing|billing|usage limits?|spend(?:ing)? limit|quota|insufficient.?(?:funds|credit)/.test(words);
+}
+
 export function createAnthropicAdapter(options: AnthropicOptions): ProviderAdapter {
   const doFetch = options.fetchImpl ?? fetch;
   return {
     async complete(req: ProviderRequest): Promise<ProviderResponse> {
       if (!options.apiKey) throw new Error("credential_missing:anthropic");
-
-      const model = req.model ?? options.model;
-      const content: Array<Record<string, unknown>> = [{ type: "text", text: req.inputs.join("\n\n") }];
-      for (const img of req.images ?? []) {
-        content.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.dataBase64 } });
+      try {
+        return await callWith(options.apiKey, req);
+      } catch (err) {
+        if (!options.backupApiKey || !isCreditError(err)) throw err;
+        // Names only: which account answered goes to the log, never a key.
+        console.warn(`anthropic: WP_ANTHROPIC_API_KEY (info@westpeek) refused for credit or a usage limit; this call goes to WP_ANTHROPIC_API_KEY_SEQ (seq.taylor). ${err instanceof Error ? err.message.slice(0, 160) : ""}`);
+        try {
+          return await callWith(options.backupApiKey, req);
+        } catch (second) {
+          const why = second instanceof Error ? second.message : String(second);
+          throw new Error(`${why} (after WP_ANTHROPIC_API_KEY was refused: ${err instanceof Error ? err.message.slice(0, 120) : String(err)})`);
+        }
       }
-      for (const doc of req.documents ?? []) {
-        content.push({ type: "document", source: { type: "base64", media_type: doc.mediaType, data: doc.dataBase64 } });
-      }
-
-      const res = await doFetch(`${options.baseUrl.replace(/\/$/, "")}/v1/messages`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": options.apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        // A request that never answers must become a failure the router can act on, not a hang.
-        // An explicit adapter override wins, so a test can still prove the timeout path in
-        // milliseconds; production never sets one, so the per-call deadline governs there.
-        signal: AbortSignal.timeout(options.timeoutMs ?? req.deadlineMs ?? PROVIDER_TIMEOUT_MS),
-        body: JSON.stringify({
-          model,
-          // THE SHARED CEILING, not a number of this adapter's own. 4096 stood here and is below what
-          // the daily brief asks for (8000); a reply cut off at a ceiling nobody linked to the
-          // callers looks like a bad model rather than a truncation. See `outputCeiling.ts`.
-          max_tokens: Math.min(req.maxOutputTokens ?? PROVIDER_MAX_OUTPUT_TOKENS, PROVIDER_MAX_OUTPUT_TOKENS),
-          system: `West Peek OS governed task: ${req.purpose}`,
-          messages: [{ role: "user", content }],
-          // A shaped answer is decoded to its JSON schema (structured outputs), never only asked for in the prompt.
-          ...(req.responseSchema ? { output_config: { format: { type: "json_schema", schema: req.responseSchema.schema } } } : {}),
-        }),
-      });
-      if (!res.ok) throw await providerHttpError(res);
-
-      const body = (await res.json()) as {
-        model?: string;
-        stop_reason?: string | null;
-        content?: Array<{ type?: string; text?: string }>;
-        usage?: { input_tokens?: number; output_tokens?: number };
-      };
-      const text = (body.content ?? [])
-        .filter((b) => b.type === "text" && typeof b.text === "string")
-        .map((b) => b.text as string)
-        .join("");
-      if (!text) throw new Error("provider_malformed_response");
-
-      return {
-        text,
-        // Anthropic's stop_reason: "max_tokens" is the cap; "end_turn" / "stop_sequence" are stops.
-        finishReason: finishReasonFrom(body.stop_reason),
-        model: body.model ?? model,
-        usage: {
-          inputTokens: body.usage?.input_tokens ?? 0,
-          outputTokens: body.usage?.output_tokens ?? 0,
-          // Anthropic bills out of band and reports no price on the response.
-          costUsd: 0,
-        },
-      };
     },
   };
+
+  async function callWith(apiKey: string, req: ProviderRequest): Promise<ProviderResponse> {
+    const model = req.model ?? options.model;
+    const content: Array<Record<string, unknown>> = [{ type: "text", text: req.inputs.join("\n\n") }];
+    for (const img of req.images ?? []) {
+      content.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.dataBase64 } });
+    }
+    for (const doc of req.documents ?? []) {
+      content.push({ type: "document", source: { type: "base64", media_type: doc.mediaType, data: doc.dataBase64 } });
+    }
+
+    const res = await doFetch(`${options.baseUrl.replace(/\/$/, "")}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+      },
+      // A request that never answers must become a failure the router can act on, not a hang.
+      // An explicit adapter override wins, so a test can still prove the timeout path in
+      // milliseconds; production never sets one, so the per-call deadline governs there.
+      signal: AbortSignal.timeout(options.timeoutMs ?? req.deadlineMs ?? PROVIDER_TIMEOUT_MS),
+      body: JSON.stringify({
+        model,
+        // THE SHARED CEILING, not a number of this adapter's own. 4096 stood here and is below what
+        // the daily brief asks for (8000); a reply cut off at a ceiling nobody linked to the
+        // callers looks like a bad model rather than a truncation. See `outputCeiling.ts`.
+        max_tokens: Math.min(req.maxOutputTokens ?? PROVIDER_MAX_OUTPUT_TOKENS, PROVIDER_MAX_OUTPUT_TOKENS),
+        system: `West Peek OS governed task: ${req.purpose}`,
+        messages: [{ role: "user", content }],
+        // A shaped answer is decoded to its JSON schema (structured outputs), never only asked for in the prompt.
+        ...(req.responseSchema ? { output_config: { format: { type: "json_schema", schema: req.responseSchema.schema } } } : {}),
+      }),
+    });
+    if (!res.ok) throw await providerHttpError(res);
+
+    const body = (await res.json()) as {
+      model?: string;
+      stop_reason?: string | null;
+      content?: Array<{ type?: string; text?: string }>;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+    const text = (body.content ?? [])
+      .filter((b) => b.type === "text" && typeof b.text === "string")
+      .map((b) => b.text as string)
+      .join("");
+    if (!text) throw new Error("provider_malformed_response");
+
+    return {
+      text,
+      // Anthropic's stop_reason: "max_tokens" is the cap; "end_turn" / "stop_sequence" are stops.
+      finishReason: finishReasonFrom(body.stop_reason),
+      model: body.model ?? model,
+      usage: {
+        inputTokens: body.usage?.input_tokens ?? 0,
+        outputTokens: body.usage?.output_tokens ?? 0,
+        // Anthropic bills out of band and reports no price on the response.
+        costUsd: 0,
+      },
+    };
+  }
 }

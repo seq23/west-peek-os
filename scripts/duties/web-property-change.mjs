@@ -67,7 +67,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
-import { VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
+import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
 import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
@@ -1132,6 +1132,11 @@ function spawnClaude({ prompt, model, cwd, addDirs, signal, onLine }) {
       ...addDirs.flatMap((d) => ["--add-dir", d]),
     ];
     let withheld = [];
+    // No West Peek plan token: the named stop WP_SEAT_TOKEN_MISSING as the job's failure, never a run on the Mac login.
+    if (!seatTokenPresent(process.env)) {
+      onLine?.(SEAT_TOKEN_MISSING_WHY);
+      return resolve(cliResult(-1, "", SEAT_TOKEN_MISSING_WHY, []));
+    }
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: claudeSeatEnv(process.env, (names) => (withheld = names)) });
     onLine?.(strippedNote(withheld));
     onLine?.(seatAccountNote(claudeSeatEnv(process.env, undefined, new Set())));
