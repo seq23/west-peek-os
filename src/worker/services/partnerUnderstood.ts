@@ -117,7 +117,8 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
  * sending things....sorting is fine for a cheaper model but not the first read so we can route things to the proper
  * agent"). One call down the model plan's `first_read` kind (boss-os chains.json): Claude seat (sonnet) → agy Claude
  * (Mac only, skipped by name on the Worker) → Claude API (sonnet) → agy Gemini (Mac only) → Codex. No free lane is in
- * that kind. Real LP data is moved by the fence in runAi to the plan's own `wpos_lp` kind, never by this list.
+ * that kind. With LP or deal text (the fence in runAi, or a caller's confidential flag) it stays a first read and runs
+ * on Claude alone: a Claude seat or West Peek's own Claude API key (seatOrder `claudeOnly`), never Codex, masked or not.
  *
  * REGRESSION FIXED HERE: #657 (92a55a69, 4 Dec 2026) put this reader on kind 3 READING (free Gemini first) and kept two
  * free readers behind it (Workers AI, masked free Gemini), so from 4 Dec every partner email was first read by free

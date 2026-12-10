@@ -348,7 +348,7 @@ export interface RunAiBudgetContext {
    * THE KIND OF WORK (model plan draft 3, 4 Dec 2026): HIGH_STAKES, HARD_INTERNAL, READING or BULK_WRITING, when the
    * caller knows it. Never LP: real LP data is decided by the fence alone, and no caller can name its way out of it.
    */
-  kind?: "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING";
+  kind?: "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "FIRST_READ";
   /** Set ONLY by runAi's own masked pass for the LP row: free lanes only, on text the fence already cleared. */
   lpMaskedPass?: boolean;
   /**

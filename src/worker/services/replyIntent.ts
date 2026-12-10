@@ -26,8 +26,8 @@ import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
  *
  * THE MODEL READS FIRST, EVERY TIME (owner ruling, 19 Nov 2026; built 22 Nov 2026, olp_m81kzjdzesdbq3dn). Every
  * partner or owner reply, "approved" included, goes to the first-read ladder in her order (partnerUnderstood.ts
- * FIRST_READERS: her Claude seat, then Codex, then Cloudflare Workers AI, then free Gemini with committed LPs and deal
- * terms masked), which answers in one JSON shape (REPLY_INTENT_OUTPUT). The exact-word lists (approvalReply.ts) run
+ * FIRST_READERS: the first_read kind, Claude first and no free model; with LP or deal text Claude alone, seatOrder
+ * `claudeOnly`), which answers in one JSON shape (REPLY_INTENT_OUTPUT). The exact-word lists (approvalReply.ts) run
  * only when no reader answered, and that is written to the event spine (`partner_reply.keywords_last_resort`).
  * There was a keyword fast path in front of the model; it is gone.
  *

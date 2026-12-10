@@ -634,8 +634,9 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
   });
 
   /*
-   * LP OR DEAL TEXT IN MAIL WAS READ BY CLAUDE ALONE (coordinator's decision 10 Dec 2026). Every run marked as reading
-   * LP mail in the last 7 days must have been sent to a Claude lane, or to none: one on any other lane is a leak.
+   * LP OR DEAL TEXT IN A MAIL FIRST READ WAS READ BY CLAUDE ALONE (coordinator's decision 10 Dec 2026). Every first read
+   * marked as carrying LP text in the last 7 days must have been sent to a Claude lane, or to none: any other is a leak.
+   * Only first reads carry the mark: asks-at-done, the instruction interpreter and chief drafts are not watched here.
    */
   const claudeKeys = [...CLAUDE_LANE_KEYS];
   const lpMailOff = await one<{ n: number; example: string | null }>(
@@ -651,13 +652,13 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
   );
   checks.push({
     key: "lp_mail_off_claude",
-    label: "LP mail read by Claude alone",
+    label: "LP mail first reads by Claude alone",
     state: lpMailOff === null ? "DEGRADED" : lpMailOff.n > 0 ? "DOWN" : "OK",
     reading: lpMailOff === null
       ? "could not be read"
       : lpMailOff.n > 0
-        ? `${lpMailOff.n} read${lpMailOff.n === 1 ? "" : "s"} of LP or deal text in mail (e.g. ${lpMailOff.example}) went to a lane that is not Claude in the last 7 days`
-        : "every read of LP or deal text in mail in the last 7 days was on Claude, or on no lane",
+        ? `${lpMailOff.n} first read${lpMailOff.n === 1 ? "" : "s"} of LP or deal text in mail (e.g. ${lpMailOff.example}) went to a lane that is not Claude in the last 7 days`
+        : "every first read of LP or deal text in mail in the last 7 days was on Claude, or on no lane",
     remedy: lpMailOff && lpMailOff.n > 0
       ? "LP text reached a model that is not Claude: read the run's routing attempts, stop the lane, and tell her which text went where."
       : undefined,
