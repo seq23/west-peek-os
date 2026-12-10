@@ -444,9 +444,10 @@ through three lenses:
 A finding is `blocking` when it breaks the Definition of done or leaves an ask unmet; anything else is a note.
 Do not block on taste.
 
-**Rule on every check the builder did not meet.** For each `done_when` check with `"met": false` in THE BUILDER'S
-RESULT (and each item reported `partial` or `not_done` whose checks are all met: use `"check": "state"`), write one
-`holds` row, copying the item and check text exactly. The OS accepts an unmet check ONLY when you rule it held, and
+**Rule on every check the builder did not meet.** THE CHECKS TO RULE ON (in the context) numbers each one the script
+found in THE BUILDER'S RESULT: U1, U2, ... Write one `holds` row for EACH id, with that `"id"`; the script fills in
+the builder's exact item and check, so rule on that list and no other (never an earlier round's wording, a PR
+description or the plan). The OS accepts an unmet check ONLY when you rule it held, and
 it shows him your `why` in the preview email, so write it to him in one plain sentence. `"held": true` only when THIS
 job could not finish it, with `by`:
 - `"partner"`: it needs a decision, answer, file or approval only he can give: he kept the step for himself in his
@@ -466,7 +467,7 @@ Write ONE JSON object to REVIEW_PATH (in the context):
 ```json
 { "summary": "<one line>",
   "findings": [{ "lens": "engineer" | "ux" | "pm", "finding": "<what is wrong and where, specific enough to fix>", "blocking": true }],
-  "holds": [{ "item": "<item, exactly>", "check": "<check, exactly>", "held": true, "by": "partner" | "landing" | "another_job" | "other_part" | "runbook", "why": "<one sentence to him>", "on_card": "<wc_… only for another_job already on an open card>", "part": "<repo, only for other_part>" }] }
+  "holds": [{ "id": "U1", "held": true, "by": "partner" | "landing" | "another_job" | "other_part" | "runbook", "why": "<one sentence to him>", "on_card": "<wc_… only for another_job already on an open card>", "part": "<repo, only for other_part>" }] }
 ```
 `"findings": []` when it is finished; `"holds": []` when every check is met. Blocking findings go back to the builder; after two fix rounds they stop the
 job by name and a person looks.

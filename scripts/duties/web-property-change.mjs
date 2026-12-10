@@ -771,13 +771,47 @@ export const HOLD_BY = ["partner", "landing", "another_job", "other_part", "runb
  * planned against "join-west-peek-main + west-peek-network-os" and failed twice. It is held only when `part` names one of
  * `otherParts` (the job's other repos); anything else is NOT held and goes back to the builder.
  */
-export function readReview(text, { otherParts = [] } = {}) {
+/**
+ * THE REVIEW RULES ON CHECKS BY THE NUMBER THE SCRIPT GAVE THEM, NEVER BY RETYPED TEXT (partner tail, 5 Dec 2026,
+ * wc_e1d13d5c). Scooter's Give & Take bundle was finished and green four times on 4-5 Dec, and each time the bar
+ * refused it: the review held every post-launch check, but wrote the item and check in other words (an earlier
+ * round's wording it found outside its prompt), so the Worker matched no ruling to the builder's own item. The script
+ * now numbers every unmet check of the result it hands the reviewer (U1, U2, ...); the reviewer answers with `id`, and
+ * `readReview` writes the builder's exact item and check onto the ruling. A ruling with no known id keeps its own text.
+ */
+export function unmetChecks(result) {
+  const out = [];
+  for (const i of Array.isArray(result?.items) ? result.items : []) {
+    const item = String(i?.item ?? "").trim();
+    if (!item) continue;
+    const checks = (Array.isArray(i?.done_when) ? i.done_when : []).filter((c) => String(c?.check ?? "").trim());
+    const open = checks.filter((c) => c.met !== true);
+    if (open.length) for (const c of open) out.push({ id: `U${out.length + 1}`, item, check: String(c.check).trim() });
+    else if (checks.length && i?.state !== "done") out.push({ id: `U${out.length + 1}`, item, check: "state" });
+  }
+  return out.slice(0, 60);
+}
+
+/** The reviewer's numbered list of what to rule on; empty when every check is met. */
+export function unmetBlock(unmet) {
+  if (!unmet.length) return "";
+  return `\n\nTHE CHECKS TO RULE ON (one \`holds\` row for EACH id below; give its \`id\`, the script fills in the item and check):\n${unmet.map((u) => `${u.id} · item: ${u.item} · check: ${u.check}`).join("\n")}`;
+}
+
+export function readReview(text, { otherParts = [], unmet = [] } = {}) {
   try {
     const j = JSON.parse(String(text ?? ""));
     if (!j || typeof j !== "object" || !Array.isArray(j.findings)) return null;
+    const byId = new Map(unmet.map((u) => [u.id, u]));
+    const pinned = (h) => {
+      const u = byId.get(String(h?.id ?? "").trim().toUpperCase());
+      return u ? { ...h, item: u.item, check: u.check } : h;
+    };
     const findings = j.findings.filter((f) => f && typeof f === "object" && String(f.finding ?? "").trim()).map((f) => ({ lens: String(f.lens ?? "").slice(0, 20), finding: String(f.finding).slice(0, 600), blocking: f.blocking === true }));
     const holds = (Array.isArray(j.holds) ? j.holds : [])
-      .filter((h) => h && typeof h === "object" && String(h.item ?? "").trim() && String(h.check ?? "").trim())
+      .filter((h) => h && typeof h === "object")
+      .map(pinned)
+      .filter((h) => String(h.item ?? "").trim() && String(h.check ?? "").trim())
       .slice(0, 60)
       .map((h) => {
         const by = String(h.by ?? "").trim();
@@ -960,12 +994,13 @@ async function reviewBuild({ job, base, result, names, jobDir, packageDir, resul
   const out = await reviewAndFix({
     review: async (round) => {
       rmSync(reviewPath(round), { force: true });
-      const prompt = `${base}\n\nTHIS RUN IS PHASE REVIEW, NOT BUILD: follow "## Phase REVIEW" only. Do not edit the worktree.\nREVIEW_PATH: ${reviewPath(round)}\nTHE BUILDER'S RESULT: ${JSON.stringify(latest).slice(0, 12000)}${hisFilesBlock(hisFilesOnBranch(names.worktree, path.join(packageDir, "attachments")))}`;
+      const unmet = unmetChecks(latest);
+      const prompt = `${base}\n\nTHIS RUN IS PHASE REVIEW, NOT BUILD: follow "## Phase REVIEW" only. Do not edit the worktree.\nREVIEW_PATH: ${reviewPath(round)}\nTHE BUILDER'S RESULT: ${JSON.stringify(latest).slice(0, 12000)}${unmetBlock(unmet)}${hisFilesBlock(hisFilesOnBranch(names.worktree, path.join(packageDir, "attachments")))}`;
       writeFileSync(path.join(jobDir, `prompt-REVIEW${tag}-${round + 1}.md`), prompt);
       progress(`fresh-eyes review${tag ? ` of ${tag.slice(1)}` : ""}, round ${round + 1}`);
       const r = await runReview({ job, prompt, model: job.model, cwd: names.worktree, addDirs: [jobDir, packageDir].filter(existsSync), jobDir, materialDirs: [jobDir, packageDir], signal: ctx.signal, onLine: progress });
       writeFileSync(path.join(jobDir, `claude-REVIEW${tag}-${round + 1}.out`), `${r.out}\n--- stderr ---\n${r.err}`);
-      const verdict = existsSync(reviewPath(round)) ? readReview(readFileSync(reviewPath(round), "utf8"), { otherParts }) : null;
+      const verdict = existsSync(reviewPath(round)) ? readReview(readFileSync(reviewPath(round), "utf8"), { otherParts, unmet }) : null;
       const spent = spentReport("BUILD", r, verdict);
       return spent ? { report: spent } : { verdict };
     },
