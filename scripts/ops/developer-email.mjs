@@ -5,8 +5,8 @@
  * (src/worker/services/developerDirection.ts). The file is "Subject: …" (other header lines ignored), a blank
  * line, then the body sent exactly. By default the Worker sends to the partner who asked and nobody else.
  *
- * 9 Dec 2026: --to and --cc name a partner ("Scooter", "requester" for whoever asked, or an address) who is already on
- * the card's thread; --thread inm_… answers that message filed on the card, in his own thread; --attach adds a file, or
+ * 9 Dec 2026: --to and --cc name a partner ("Scooter", "requester" for whoever asked, or an address), on or off
+ * the card's thread (her ruling 9 Dec 2026: when she asks, just send); --thread inm_… answers that message filed on the card, in his own thread; --attach adds a file, or
  * every file in a folder (not its subfolders or dot files; an empty folder is a stop). With --thread the file may skip the
  * "Subject:" line and be all body: the reply then goes under "Re: <his subject>", so his mail client keeps one conversation.
  *
