@@ -21,8 +21,8 @@
  */
 import ORDER_TABLE from "./modelOrder.json";
 
-export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "LP";
-export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "LP"]);
+export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "FIRST_READ" | "LP";
+export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "FIRST_READ", "LP"]);
 
 export interface LaneStep { lane: string; model?: string; masked_only?: boolean }
 interface LaneDef { company: string; where: string; worker?: string; mac?: string; free?: boolean; agy_group?: string; hook?: string }
@@ -100,11 +100,39 @@ export function isPrivateWork(m: ImportanceMarkers): boolean {
  * everything else (first reads, interpretation, sorting) → READING.
  */
 export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interpretation?: boolean; kind?: string | null }): WorkClass {
+  /*
+   * A FIRST READ STAYS A FIRST READ, LP TEXT OR NOT (her ruling 9 Dec 2026, "stupid models shouldnt get the first
+   * read"; coordinator's call 10 Dec 2026). As "LP" it took the LP row's masked free pass, so a deal-terms email was
+   * first read by a free model. Its own row has no free lane; private content is still fenced by step 4d, and its
+   * Claude API step runs on West Peek's key only.
+   */
+  if (m.kind === "FIRST_READ") return "FIRST_READ";
   if (isPrivateWork(m)) return "LP";
-  if (m.kind && (WORK_KINDS as readonly string[]).includes(m.kind) && m.kind !== "LP") return m.kind as WorkClass;
+  // THE PLAN'S RULE: an unknown kind is refused, never read on another kind's order (boss-os models/README.md).
+  if (m.kind != null && m.kind !== "" && !(WORK_KINDS as readonly string[]).includes(m.kind)) throw new Error(`${UNKNOWN_KIND}:${String(m.kind).slice(0, 40)} is not a kind in the model plan`);
+  if (m.kind && m.kind !== "LP") return m.kind as WorkClass;
   if (m.important === true) return "HIGH_STAKES";
   return m.seatFirst === true ? "BULK_WRITING" : "READING";
 }
+
+/** The named stop for a kind the plan does not have. */
+export const UNKNOWN_KIND = "UNKNOWN_KIND";
+
+/**
+ * LP OR DEAL TEXT IN MAIL IS READ BY CLAUDE ALONE (coordinator's decision 10 Dec 2026, under her ask "Claude reads every
+ * email first"; private-data rule: LP and deal text never reaches a free or other-vendor model). A first read (a reply's
+ * read is one too) whose text the fence marks as LP data, or whose caller declared it confidential, runs only on a Claude
+ * seat or West Peek's own Claude API key inside the caps: never agy Gemini, never the Codex seat, never a free model,
+ * masked or not. With neither free the run is refused by name (`LP_SEAT_WAIT`) and nothing is sent to any model. Non-LP
+ * first reads keep the whole first_read row.
+ * The Worker provider keys of Claude: the Claude Code seat and Anthropic direct (the plan's claude_api step).
+ */
+export const CLAUDE_LANE_KEYS: ReadonlySet<string> = new Set(["claude_code", "anthropic"]);
+export function claudeOnly(kind: WorkClass, privateWork: boolean): boolean {
+  return kind === "FIRST_READ" && privateWork;
+}
+/** Why a seat of the first_read row took no part in a read of LP or deal text. */
+export const NOT_CLAUDE_FOR_LP_MAIL = "LP or deal text in mail is read by Claude alone (a Claude seat or West Peek's own Claude API key), so this seat took no part in this call";
 
 /** Why a seat took no part in a call whose kind does not list it. */
 export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the Worker (model plan draft 3), so it took no part in this call";
@@ -113,11 +141,12 @@ export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the
  * Seat verdicts in her order: the seats this class may use, in order; any other seat is marked as taking no part,
  * with the reason, so the run's explanation still names it.
  */
-export function orderSeats<T extends { seat: string; available: boolean; reason: string }>(verdicts: readonly T[], workClass: WorkClass): T[] {
-  const order = MODEL_ORDER[workClass].seats;
+export function orderSeats<T extends { seat: string; available: boolean; reason: string }>(verdicts: readonly T[], workClass: WorkClass, opts: { claudeOnly?: boolean } = {}): T[] {
+  const row = MODEL_ORDER[workClass].seats;
+  const order = opts.claudeOnly === true ? row.filter((s) => CLAUDE_LANE_KEYS.has(s)) : row;
   const rank = (s: string) => (order.indexOf(s) < 0 ? order.length : order.indexOf(s));
   return [...verdicts]
-    .map((v) => (order.includes(v.seat) ? v : { ...v, available: false, reason: SEAT_NOT_IN_KIND }))
+    .map((v) => (order.includes(v.seat) ? v : { ...v, available: false, reason: row.includes(v.seat) ? NOT_CLAUDE_FOR_LP_MAIL : SEAT_NOT_IN_KIND }))
     .sort((a, b) => rank(a.seat) - rank(b.seat));
 }
 

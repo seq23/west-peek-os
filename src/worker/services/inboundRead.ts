@@ -21,7 +21,6 @@ import { structuredOutput } from "../ai/structuredOutput";
 /** The read's shape at the AI boundary: lanes that take a schema are held to it, every answer is checked against it. */
 export const INBOUND_READ_OUTPUT = structuredOutput("inbound_read", INBOUND_READ_SHAPE);
 
-const byName = (names: readonly string[]): Reader[] => names.map((n) => FIRST_READERS.find((r) => r.name === n)!).filter(Boolean);
 export type InboundSenderClass = "PARTNER" | "COMMITTED_LP" | "ANYONE";
 
 /** Who sent it, for the reader order. A committed LP is never a free route; unreadable records count as one. */
@@ -29,8 +28,9 @@ export async function inboundLadder(env: Env, input: { from: string; subject: st
   const address = (addressIn(input.from) ?? input.from).trim().toLowerCase();
   if (partnerByEmail(address)) return { sender: "PARTNER", readers: [...FIRST_READERS] };
   const lps = await committedLps(env, input.firmScope);
-  if (!lps.readable || committedLpNamedIn([input.from, input.subject, input.words], lps.names)) return { sender: "COMMITTED_LP", readers: byName(["SEAT"]) };
-  return { sender: "ANYONE", readers: byName(["GEMINI", "SEAT", "WORKERS_AI"]) };
+  // Every sender's first read is the plan's first_read kind (her ruling 9 Dec 2026); a committed LP's is declared LP data.
+  if (!lps.readable || committedLpNamedIn([input.from, input.subject, input.words], lps.names)) return { sender: "COMMITTED_LP", readers: [...FIRST_READERS] };
+  return { sender: "ANYONE", readers: [...FIRST_READERS] };
 }
 
 export async function readInbound(
@@ -40,7 +40,7 @@ export async function readInbound(
 ): Promise<{ read: InboundRead | null; tried: string[]; sender: InboundSenderClass }> {
   const ladder = await inboundLadder(env, input);
   // A committed LP's email reaches her seat alone, whatever readers a caller hands in.
-  const readers = (stub ?? ladder.readers).filter((r) => ladder.sender !== "COMMITTED_LP" || r.name === "SEAT");
+  const readers = (stub ?? ladder.readers).filter((r) => ladder.sender !== "COMMITTED_LP" || r.name === "FIRST_READ" || r.name === "SEAT");
   const sender = ladder.sender;
   const tried: string[] = [];
   if (!input.words.trim()) return { read: null, tried: ["no words to read"], sender };

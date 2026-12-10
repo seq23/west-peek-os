@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
 import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { CLAUDE_LANE_KEYS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, claudeOnly, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
@@ -804,6 +804,8 @@ interface RunRecordInput {
 /** See `RunRecordInput.wireFence`. */
 export interface WireFence {
   lpRow: boolean;
+  /** LP or deal text in a mail read (seatOrder `claudeOnly`): only a Claude lane may be sent it. */
+  claudeOnly?: boolean;
   names: readonly string[];
   /** Every name, contact word and initials of a committed LP in the records: masked before any free-lane call. */
   maskNames?: readonly string[];
@@ -821,6 +823,7 @@ export interface WireFence {
 export function wireDoorRefusal(req: ProviderRequest, providerKey: string | null | undefined, fence: WireFence | undefined): string | null {
   if (providerKey === "local") return null;
   if (!fence) return "lp_wire_door:this request was never fenced, so it cannot be shown to carry no LP data";
+  if (fence.claudeOnly === true && !CLAUDE_LANE_KEYS.has(providerKey ?? "")) return `${LP_MAIL_CLAUDE_ONLY}:${providerKey ?? "unknown"} is not Claude, and LP or deal text in mail is read by Claude alone; nothing was sent`;
   if (fence.lpRow) return null;
   const verdict = lpFence({ inputs: promptTexts(req), committedLpNames: [...fence.names], committedLpSurnames: [...fence.surnames], committedLpListReadable: fence.readable });
   return verdict.lpData ? `lp_wire_door:${verdict.revokedBy ?? "lp_data"}:a prompt field carries LP data the run was not classified for; nothing was sent` : null;
@@ -1979,7 +1982,11 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
-  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  // A private first read keeps its own kind (workClassOf) but its lanes are chosen for LP data by step 4d, so it is an LP row at the wire.
+  const lpRow = workClass === "LP" || (workClass === "FIRST_READ" && isPrivateWork({ publicModelApproved: contentClass.publicModelApproved, confidential: input.budgetContext?.confidential }));
+  // LP or deal text in a mail read: Claude alone (seatOrder `claudeOnly`), held again at the wire door.
+  const claudeOnlyRead = claudeOnly(workClass, lpRow);
+  baseRec = { ...baseRec, wireFence: { lpRow, claudeOnly: claudeOnlyRead, names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;
@@ -2391,7 +2398,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
               ? { ...a, available: false, reason: `the ${SEAT_REGISTRY[a.seat].displayName} seat is awake but its claimer has not proved it can read ${fileKinds.map((k) => (k === "image" ? "a picture" : "a document")).join(" and ")} on this machine, so it took no part in this call` }
               : a,
           )
-        : await allSeatAvailability(env, now), workClass);
+        : await allSeatAvailability(env, now), workClass, { claudeOnly: claudeOnlyRead });
   const awakeSeatKeys = new Set(seatAvailability.filter((a) => a.available).map((a) => a.seat as string));
   /*
    * IMPORTANT WORK THAT HAS WAITED LONG ENOUGH (owner, 5 Nov 2026). Set below when non-confidential important work
@@ -2399,6 +2406,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   let seatWaitFallbackNote = "";
   let lpApiLane = false;
+  let firstReadApiLane = false;
   if (behaviour.freeOnly) {
     // Private content: LP names of COMMITTED LPs, deal terms, fund figures, or a call marked confidential.
     const privateContent = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
@@ -2433,7 +2441,24 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         (requiresSearch && !privateContent && o.provider.provider_key === FREE_SEARCH_PROVIDER_KEY),
     );
     let seatWaitDetail = "";
-    if (freeAdequate.length === 0 && important && !privateContent) {
+    /*
+     * THE FIRST READ MAY USE WEST PEEK'S OWN CLAUDE API KEY AT FREE ONLY (coordinator's call 10 Dec 2026, logged, under
+     * her ask "Wren and Walker turned on with West Peek's own Claude usage"). With no Claude seat free right now, the
+     * first_read kind's own claude_api step carries the read: Anthropic direct, West Peek's key only (never seq.taylor's:
+     * westPeekKeyOnly below), inside the policy's per-run and daily caps (checked below like any paid run). A free model
+     * never gets a first read (her ruling 9 Dec 2026): with no West Peek key it waits for a seat.
+     */
+    if (freeAdequate.length === 0 && workClass === "FIRST_READ" && !requiresSearch) {
+      const api = options
+        .filter((o) => o.provider.provider_key === ANTHROPIC_PROVIDER_KEY && credentialConfigured(env, ANTHROPIC_PROVIDER_KEY))
+        .filter((o) => !isInterpretation || o.pricing.supports_reasoning === 1);
+      if (api.length > 0) {
+        freeAdequate = api;
+        firstReadApiLane = true;
+        seatWaitFallbackNote = ` ${FIRST_READ_API_LANE}: no Claude seat is free for this first read, so West Peek's own Claude API key carries it (never a free model, never seq.taylor's key), inside the per-run and daily caps.`;
+      }
+    }
+    if (freeAdequate.length === 0 && important && !privateContent && workClass !== "FIRST_READ") {
       /*
        * NON-CONFIDENTIAL IMPORTANT WORK DOES NOT WAIT FOR EVER (owner, 5 Nov 2026). With neither seat free it waits
        * at most `max_wait_minutes` of the owner's per-task quality floor (default 2 hours), then the best free model
@@ -2494,7 +2519,10 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         return {
           run: await blocked(
             "PREFLIGHT_BLOCKED",
-            privateContent
+            claudeOnlyRead
+              ? `${LP_SEAT_WAIT} (LP or deal text in mail: a Claude seat, then West Peek's own Claude API key, nothing else) and neither ` +
+                  `is free right now. Purpose: ${input.purpose}. No other model may read it in any form, so nothing was sent to any model.`
+              : privateContent
               ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
               : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
@@ -2529,6 +2557,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     }));
     freeOnlyNote = lpApiLane
       ? ` The lever is set to Free only; this LP work's seats are spent, so West Peek's own Claude API key carries it.`
+      : firstReadApiLane
+      ? ` The lever is set to Free only; no Claude seat is free for this first read, so West Peek's own Claude API key carries it.`
       : ` The lever is set to Free only, so only models costing nothing were candidates` +
       (isProtected ? `, and this protected call found one — the subscription seats lead at full quality, and a free lane that is weaker than the call wants writes a degraded-quality warning on the deliverable.` : `.`);
   }
@@ -2565,6 +2595,16 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         estimatedCostUsd: 0,
         baseUrl: o.provider.base_url,
       }));
+  }
+  /*
+   * THE FIRST READ TAKES ONLY ITS OWN CLAUDE API STEP BEHIND THE SEATS (her ruling 9 Dec 2026, "stupid models
+   * shouldnt get the first read"; the first_read kind). Only that kind: HIGH_STAKES and HARD_INTERNAL also have no free
+   * lane but keep their paid search model and other paid lanes. Whatever else the spend lever would allow (a
+   * cheaper paid lane at OpenRouter, a free model) is not a step of that kind, so it is never a candidate: the seats,
+   * then West Peek's own Claude API key (info@westpeek, pool "westpeek"), then the run says no lane was free.
+   */
+  if (!behaviour.freeOnly && workClass === "FIRST_READ" && kindLanes(workClass).some((s) => s.lane === "claude_api")) {
+    routingCandidates = routingCandidates.filter((c) => isSeat(c.providerKey) || c.providerKey === ANTHROPIC_PROVIDER_KEY);
   }
   const requiredModel = input.budgetContext?.requireModel;
   let requiredNote = "";
@@ -3113,12 +3153,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   const denyDataCollection = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
   /*
-   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker) and on every run whose text may not be
+   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker), on every first read, and on every run whose text may not be
    * trained on (LP or deal text, at every spend setting; coordinator ruling 9 Dec 2026): seq.taylor's
    * Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED (a named
    * event below) and the chain moves to the next West Peek lane.
    */
-  const westPeekKeyOnly = denyDataCollection || lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
+  const westPeekKeyOnly = denyDataCollection || lpApiLane || (input.budgetContext?.kind as string | undefined) === "FIRST_READ" || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.
@@ -3510,7 +3550,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   explanation += seatNote + requiredNote;
   // THE KIND, AND EVERY LANE OF IT THE WORKER SKIPS, BY NAME (model plan draft 3).
-  explanation += ` model_plan_kind=${workClass}.` + workerSkips(workClass).map((x) => ` Skipped ${x.lane}: ${x.reason}.`).join("");
+  // The mark the production audit reads: every LP mail read since this rule must sit on a Claude lane.
+  explanation += ` model_plan_kind=${workClass}.` + (claudeOnlyRead ? ` ${LP_MAIL_CLAUDE_ONLY}=1: LP or deal text in mail, read by Claude alone.` : "") + workerSkips(workClass).map((x) => ` Skipped ${x.lane}: ${x.reason}.`).join("");
   if (lead && lead !== seatLanes[0] && seatLanes.length > 0 && MODEL_ORDER[workClass].free === "FIRST") {
     explanation +=
       ` A free lane is tried first for this routine call (${lead.candidate.providerKey}/${lead.candidate.model}); if the free lanes ` +
@@ -3600,6 +3641,9 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
 
 /** The named note when LP work with its seats spent runs on West Peek's own Claude API key (coordinator ruling 9 Dec 2026). */
 export const LP_API_LANE = "lp_api_lane";
+export const FIRST_READ_API_LANE = "first_read_api_lane";
+/** The mark on a run's routing explanation when it read LP or deal text in mail (seatOrder `claudeOnly`). */
+export const LP_MAIL_CLAUDE_ONLY = "lp_mail_claude_only";
 
 /** No seat of the row is free, and at least one is out of usage (a spent plan, not a Mac asleep). Empty: false. */
 export function lpSeatsSpent(availability: ReadonlyArray<{ available: boolean; exhausted?: boolean }>): boolean {

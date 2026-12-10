@@ -1,5 +1,5 @@
 import { firstRead } from "./helpers/aiShapes";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { FIRST_READERS, FIRST_READ_WAIT_MINUTES, UNDERSTOOD_OUTPUT, maskedFreeRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
@@ -11,6 +11,7 @@ import { handOffUnreadableMail } from "../src/worker/effects/inboundEmail";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { systemIdentity } from "../src/worker/services/dealIntake";
 import { recordHeartbeat } from "../src/worker/ai/subscriptionSeats";
+import { runAi } from "../src/worker/ai/runAi";
 
 /**
  * EVERY PARTNER EMAIL GETS A FIRST READ (15 Nov 2026, west-peek-ventures brain: "Every partner email to os@ gets a
@@ -220,27 +221,84 @@ describe("the reader ladder, through the real router", () => {
 
   const routed = (extra: Partial<Env>): Env => makeTestEnv(t.db, { GEMINI_API_KEY: "g", ...extra } as Partial<Env>);
 
-  it("partner mail is READING (kind 3, draft 3): free Gemini first; with Gemini spent the same chain hands it to Workers AI, and the seats out of usage are never waited on", async () => {
-    geminiDown = true;
-    await t.db.prepare("DELETE FROM provider_lane_health").run();
-    const seen: string[] = [];
-    const ai = { run: async (model: string) => { seen.push(model); return { response: firstRead({ asks: ["Hide the venue fields for a livestream."], holds: ["Preview first, nothing live until I say so."], next: "On it." }) }; } };
-    const out = await understand(routed({ AI: ai as unknown as Env["AI"] }), { subject: "venue", written: "Hide the venue fields for a livestream. Preview first, nothing live until I say so.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
-    expect(out.brief.reader).toBe("WORKERS_AI");
-    expect(seen.length).toBe(1);
-    expect(out.asks).toEqual(["Hide the venue fields for a livestream."]);
-    expect(out.brief.holds).toEqual(["Preview first, nothing live until I say so."]);
-    geminiDown = false;
-    expect(geminiCalls.length, "free Gemini, the READING row's first lane, was asked first").toBeGreaterThan(0);
-    const routing = await t.db.prepare("SELECT explanation FROM ai_run_routing WHERE ai_run_id = ?1").bind(out.runIds[0]).first<{ explanation: string }>();
-    expect(routing?.explanation ?? "").toContain("model_plan_kind=READING");
+  /*
+   * THE FIRST READ IS CLAUDE'S (her ruling 9 Dec 2026: "stupid models shouldnt get the first read when we are sending
+   * things"). Rewritten from "free Gemini first" (#657, 4 Dec), at
+   * least as strictly: every free lane is a spy that must never be called, for any sender or any text.
+   */
+  const claude = (said: () => string) => {
+    const bodies: string[] = [];
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      if (u.includes("api.anthropic.com")) {
+        bodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({ model: "claude-sonnet-5", content: [{ type: "text", text: said() }], usage: { input_tokens: 10, output_tokens: 10 }, stop_reason: "end_turn" }), { status: 200 });
+      }
+      return prev(url, init);
+    });
+    return { bodies, restore: () => vi.stubGlobal("fetch", prev) };
+  };
+  const freeSpy = () => ({ run: vi.fn(async () => ({ response: firstRead({ asks: ["a free model answered"] }) })) });
+  // Production's lever is FREE_ONLY (budget_policy, set 29 Sep 2026, read 10 Dec); there no paid step runs, so the paid-step cases set MODERATE.
+  let levers = 0;
+  const lever = (to: string) => t.db.prepare(
+    `INSERT INTO budget_policy (id, firm_scope, cost_mode, privacy_mode, daily_cap_usd, per_run_cap_usd, honours_pins, prefers_frontier, spend_lever, defer_non_critical, set_by)
+     VALUES (?1, 'west-peek', 'NORMAL', 'FRONTIER', 500, 500, 1, 0, ?2, 0, 'fu_sequoia_taylor')`).bind(`bp_first_read_${++levers}`, to).run();
+  const withClaude = (extra: Partial<Env> = {}) => routed({ WP_ANTHROPIC_API_KEY: "ant-key", WP_GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "or", ...extra });
+  const runRow = (id: string) => t.db.prepare("SELECT r.ai_employee_id AS chief, p.provider_key AS lane, g.explanation FROM ai_run r JOIN provider_registry p ON p.id = r.provider_id LEFT JOIN ai_run_routing g ON g.ai_run_id = r.id WHERE r.id = ?1").bind(id).first<{ chief: string | null; lane: string; explanation: string | null }>();
+
+  it("with the seats out, Claude API reads it on the first_read kind, and no free lane (Gemini, Workers AI, OpenRouter) is ever asked", async () => {
+    await lever("MODERATE");
+    onTestFinished(async () => { await lever("FREE_ONLY"); });
+    const ai = freeSpy();
+    const api = claude(() => firstRead({ asks: ["Hide the venue fields for a livestream."], holds: ["Preview first, nothing live until I say so."], next: "On it." }));
+    const before = geminiCalls.length;
+    try {
+      const out = await understand(withClaude({ AI: ai as unknown as Env["AI"] }), { subject: "venue", written: "Hide the venue fields for a livestream. Preview first, nothing live until I say so.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
+      expect(out.asks).toEqual(["Hide the venue fields for a livestream."]);
+      expect(out.brief.holds).toEqual(["Preview first, nothing live until I say so."]);
+      expect(api.bodies.length, "Claude API read it").toBe(1);
+      const row = (await runRow(out.runIds[0]!))!;
+      expect(row.lane).toBe("anthropic");
+      expect(row.explanation ?? "").toContain("model_plan_kind=FIRST_READ");
+    } finally { api.restore(); }
+    expect(geminiCalls.length, "free Gemini was never asked").toBe(before);
+    expect(ai.run, "Workers AI was never asked").not.toHaveBeenCalled();
   });
 
-  /*
-   * MASKED, NEVER BLOCKED (owner ruling, 19 Nov 2026). Gemini reads every partner email; deal terms and committed LPs'
-   * names are stood in for before the request and put back in the brief. Rewritten from "never reaches Gemini" to the
-   * new truth, at least as strictly: the request body is read and must carry none of them.
-   */
+  it("a first read whose West Peek key is out of credit never sends seq.taylor's key", async () => {
+    await lever("MODERATE");
+    onTestFinished(async () => { await lever("FREE_ONLY"); });
+    const keys: string[] = [];
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      if (!u.includes("api.anthropic.com")) return prev(url, init);
+      const key = new Headers(init?.headers).get("x-api-key") ?? "";
+      keys.push(key);
+      if (key === "seq-key") return new Response(JSON.stringify({ model: "claude-sonnet-5-5", content: [{ type: "text", text: firstRead({ asks: ["Send the deck."] }) }], usage: { input_tokens: 10, output_tokens: 10 }, stop_reason: "end_turn" }), { status: 200 });
+      return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }), { status: 400 });
+    });
+    try {
+      await understand(withClaude({ WP_ANTHROPIC_API_KEY_SEQ: "seq-key" } as Partial<Env>), { subject: "deck", written: "Send the deck.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
+      expect(keys.length, "West Peek's key was asked").toBeGreaterThan(0);
+      expect(keys).not.toContain("seq-key");
+    } finally { vi.stubGlobal("fetch", prev); }
+  });
+
+  it("with every Claude lane out the first read ends with no model read (the OS's own), never a free model", async () => {
+    await lever("MODERATE");
+    onTestFinished(async () => { await lever("FREE_ONLY"); });
+    const ai = freeSpy();
+    const before = geminiCalls.length;
+    const out = await understand(routed({ AI: ai as unknown as Env["AI"], WP_GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "or" }), { subject: "pipeline", written: "Keep this pipeline studio-only.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
+    expect(out.via).not.toBe("MODEL");
+    expect(out.brief.reader).toBeNull();
+    expect(geminiCalls.length).toBe(before);
+    expect(ai.run).not.toHaveBeenCalled();
+  });
+
   /*
    * A MODEL THE VENDOR RETIRED IS TRIED ONCE, NEVER AGAIN (partner tail, 2 Dec 2026, TLC-4Z98SV). Cloudflare retired
    * qwen3-30b on 20 Nov; it stayed ACTIVE, and the read of the owner's "Approve all" stopped on its last rung with
@@ -248,7 +306,16 @@ describe("the reader ladder, through the real router", () => {
    */
   it("a Workers AI model Cloudflare says is deprecated leaves the catalogue, and the next read never asks it", async () => {
     const QWEN = "@cf/qwen/qwen3-30b-a3b-fp8";
-    // Free Gemini leads READING (draft 3); it is spent here so the chain reaches Workers AI's models.
+    // Free Gemini leads READING (draft 3); it is spent here so the chain reaches Workers AI's models. READING is no
+    // longer the first read's kind (9 Dec 2026), so this reads on READING itself, on the account's own binding.
+    const workersAiReader: Reader = {
+      name: "WORKERS_AI",
+      read: async (e, input) => {
+        const { run } = await runAi(e, { purpose: input.purpose, actor: { type: "AI", roles: [], firmScopes: [input.firmScope] } as never, inputs: [input.prompt], ...(input.output ? { output: input.output } : {}), sensitivity: "INTERNAL" as never, budgetContext: { judgement: true, neverPaid: true, kind: "READING", ownBinding: true, providerKey: "workers_ai" }, routing: { category: "OPERATIONS" } });
+        return { ok: run.status === "COMPLETED", text: run.output_text ?? "", detail: run.failure_reason ?? run.status, runId: run.id };
+      },
+    };
+    onTestFinished(() => { geminiDown = false; });
     geminiDown = true;
     await t.db.prepare("UPDATE provider_model SET status = 'ACTIVE' WHERE model = ?1").bind(QWEN).run();
     await t.db.prepare("DELETE FROM provider_lane_health").run();
@@ -261,7 +328,7 @@ describe("the reader ladder, through the real router", () => {
       },
     };
     const reads = (): Promise<unknown> =>
-      understand(routed({ AI: ai as unknown as Env["AI"] }), { subject: "venue", written: "Hide the venue fields for a livestream.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
+      understand(routed({ AI: ai as unknown as Env["AI"] }), { subject: "venue", written: "Hide the venue fields for a livestream.", read: [workersAiReader], employeeId: null, firmScope: "west-peek" });
     await reads();
     expect(seen, "the chain reached the retired model").toContain(QWEN);
     const row = await t.db.prepare("SELECT status FROM provider_model WHERE model = ?1").bind(QWEN).first<{ status: string }>();
@@ -282,48 +349,6 @@ describe("the reader ladder, through the real router", () => {
     expect(seen.length, "Workers AI was still asked on the second read").toBeGreaterThan(0);
     expect(seen).not.toContain(QWEN);
     geminiDown = false;
-  });
-
-  it("an email carrying a deal term is read by free Gemini with the terms masked, and the brief has them back", async () => {
-    const before = geminiCalls.length;
-    geminiAnswer = (body) => {
-      const sheet = /\[deal term \d+\]/.exec(body)?.[0] ?? "?";
-      return firstRead({ asks: [`Send the ${sheet} summary to the founder.`] });
-    };
-    const out = await understand(routed({}), { subject: "terms", written: "Send the term sheet summary to the founder. Keep the pre-money out of it.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
-    geminiAnswer = null;
-    expect(geminiCalls.length - before, "Gemini read it").toBe(1);
-    const body = geminiCalls.at(-1)!;
-    expect(body).not.toMatch(/term sheet/i);
-    expect(body).not.toMatch(/pre-?money/i);
-    expect(body).toMatch(/\[deal term 1\]/);
-    expect(out.brief.reader).toBe("GEMINI");
-    expect(out.asks, "the stand-in is mapped back to his words").toContain("Send the term sheet summary to the founder.");
-  });
-
-  it("a committed LP's name never appears in the Gemini request body, and the brief carries it back", async () => {
-    await t.db.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_masked', 'Quillfeather Family Office', 'FAMILY_OFFICE', 'COMMITTED', 'test')").run();
-    const before = geminiCalls.length;
-    geminiAnswer = (body) => {
-      const who = /\[Investor [A-Z]+\]/.exec(body)?.[0] ?? "?";
-      return firstRead({ asks: [`Add ${who} to the welcome page.`], holds: [`Nothing live until I say so.`] });
-    };
-    const written = "Add Quillfeather Family Office to the welcome page. Nothing live until I say so.";
-    const out = await understand(routed({}), { subject: "welcome", written, read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
-    geminiAnswer = null;
-    await t.db.prepare("DELETE FROM lp_record WHERE id = 'lpr_masked'").run();
-    expect(geminiCalls.length - before, "Gemini read it, masked").toBe(1);
-    expect(geminiCalls.at(-1)!).not.toMatch(/quillfeather/i);
-    expect(geminiCalls.at(-1)!).toContain("[Investor A]");
-    expect(out.brief.reader).toBe("GEMINI");
-    expect(out.asks).toEqual(["Add Quillfeather Family Office to the welcome page."]);
-  });
-
-  it("free Gemini reads an email the privacy router clears, when Claude, Codex and Workers AI are out", async () => {
-    const before = geminiCalls.length;
-    const out = await understand(routed({}), { subject: "pipeline", written: "Keep this pipeline studio-only.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek" });
-    expect(out.brief.reader).toBe("GEMINI");
-    expect(geminiCalls.length - before).toBe(1);
   });
 
   it("routes ordinary chief text unchanged and masks actual committed LPs and deal figures in the provider request", async () => {
