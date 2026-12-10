@@ -462,6 +462,25 @@ export async function clearSeatExhaustion(env: Env, seat: string, _deviceId?: st
   )
     .bind(seat)
     .run();
+  await wakeCardsWaitingOnSeat(env);
+}
+
+/**
+ * A SEAT ANSWERED, SO CARDS SLEEPING UNTIL ITS RESET MAY GO NOW (coordinator ruling 9 Dec 2026). Only cards the sweep put
+ * to sleep on a seat (their waiting_for starts with SEAT_WAIT_PREFIX) and only ones still waiting: their wait ends now.
+ */
+/** How a card waiting on a seat starts its waiting_for line (workSweep writes it); wakeCardsWaitingOnSeat finds them by it. */
+export const SEAT_WAIT_PREFIX = "Waiting for the subscription seat";
+
+export async function wakeCardsWaitingOnSeat(env: Env, now: Date = new Date()): Promise<void> {
+  const at = now.toISOString();
+  await env.WP_OS_DB.prepare(
+    `UPDATE work_card SET waiting_until = ?1, lease_until = ?1
+      WHERE state IN ('OPEN', 'IN_PROGRESS') AND waiting_for LIKE ?2 AND waiting_until > ?1`,
+  )
+    .bind(at, `${SEAT_WAIT_PREFIX}%`)
+    .run()
+    .catch(() => undefined);
 }
 
 export interface SeatRunRow {

@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
-import { WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
+import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { LANES, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
@@ -480,6 +480,8 @@ export const MAX_DOCUMENTS_PER_RUN = 1;
  * that does one does not necessarily do the other.
  */
 const DOCUMENT_CAPABLE_MODELS: ReadonlySet<string> = new Set([
+  // Anthropic direct (migration 0326, West Peek's own key): the adapter sends PDFs as `document` blocks.
+  "claude-sonnet-5-5",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-opus-5",
   "anthropic/claude-sonnet-4",
@@ -516,6 +518,8 @@ const MAX_IMAGES_PER_RUN = 4;
  * review of a page the model never saw.
  */
 const VISION_CAPABLE_MODELS: ReadonlySet<string> = new Set([
+  // Anthropic direct (migration 0326): the adapter sends pictures as `image` blocks.
+  "claude-sonnet-5-5",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-opus-5",
   "anthropic/claude-sonnet-4",
@@ -2394,6 +2398,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * falls back to a free lane after waiting for a seat; recorded on the run's routing explanation.
    */
   let seatWaitFallbackNote = "";
+  let lpApiLane = false;
   if (behaviour.freeOnly) {
     // Private content: LP names of COMMITTED LPs, deal terms, fund figures, or a call marked confidential.
     const privateContent = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
@@ -2465,6 +2470,25 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       }
     }
 
+    /*
+     * LP WORK WITH ITS SEATS SPENT RUNS ON WEST PEEK'S OWN CLAUDE API KEY (coordinator ruling 9 Dec 2026, logged; her ask
+     * the same day: "west peek has its own claude usage ... we have credits for them to run"). wc_1d6a2b09 waited 36 hours
+     * at Free only because the LP row's seats were out and nothing else may carry LP data. When no seat of the row is
+     * free and at least one is out of usage (not merely a Mac asleep), the plan's claude_api step carries it: Anthropic
+     * direct (no training on customer content), West Peek's key only (never seq.taylor's), inside the policy's own caps
+     * (per run and per day, checked below like any paid run). Never a search call: that lane does not search.
+     */
+    if (freeAdequate.length === 0 && important && privateContent && !requiresSearch && lpSeatsSpent(seatAvailability)) {
+      const api = options
+        .filter((o) => o.provider.provider_key === ANTHROPIC_PROVIDER_KEY && credentialConfigured(env, ANTHROPIC_PROVIDER_KEY))
+        .filter((o) => !isInterpretation || o.pricing.supports_reasoning === 1);
+      if (api.length > 0) {
+        freeAdequate = api;
+        lpApiLane = true;
+        seatWaitFallbackNote = ` ${LP_API_LANE}: this is LP work, no seat of its row is free and one is out of usage, so West Peek's own Claude API key carries it (never a free lane, never seq.taylor's key), inside the per-run and daily caps.`;
+      }
+    }
+
     if (freeAdequate.length === 0) {
       if (important) {
         return {
@@ -2499,11 +2523,13 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       providerId: o.provider.id,
       providerKey: o.provider.provider_key,
       model: o.pricing.model,
-      estimatedCostUsd: 0,
+      // The LP API lane is paid: its own estimate, so the caps below judge the real price.
+      estimatedCostUsd: lpApiLane ? estimateFor(o) : 0,
       baseUrl: o.provider.base_url,
     }));
-    freeOnlyNote =
-      ` The lever is set to Free only, so only models costing nothing were candidates` +
+    freeOnlyNote = lpApiLane
+      ? ` The lever is set to Free only; this LP work's seats are spent, so West Peek's own Claude API key carries it.`
+      : ` The lever is set to Free only, so only models costing nothing were candidates` +
       (isProtected ? `, and this protected call found one — the subscription seats lead at full quality, and a free lane that is weaker than the call wants writes a degraded-quality warning on the deliverable.` : `.`);
   }
   /*
@@ -3091,7 +3117,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * ruling 9 Dec 2026): seq.taylor's Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED
    * (a named event below) and the chain moves to the next West Peek lane.
    */
-  const westPeekKeyOnly = chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
+  const westPeekKeyOnly = lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.
@@ -3569,4 +3595,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     });
   }
   return { run };
+}
+
+/** The named note when LP work with its seats spent runs on West Peek's own Claude API key (coordinator ruling 9 Dec 2026). */
+export const LP_API_LANE = "lp_api_lane";
+
+/** No seat of the row is free, and at least one is out of usage (a spent plan, not a Mac asleep). Empty: false. */
+export function lpSeatsSpent(availability: ReadonlyArray<{ available: boolean; exhausted?: boolean }>): boolean {
+  return availability.length > 0 && availability.every((a) => !a.available) && availability.some((a) => a.exhausted === true);
 }

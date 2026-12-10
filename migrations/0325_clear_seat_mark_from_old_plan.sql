@@ -6,4 +6,4 @@
 -- clears the one left over. Self-correcting: if West Peek's plan is really spent, the next claim marks it again.
 UPDATE subscription_seat_device SET exhausted_until = NULL, exhausted_reason = NULL
  WHERE seat = 'claude_code' AND exhausted_until IS NOT NULL AND exhausted_reason LIKE '%weekly limit%';
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0326_clear_seat_mark_from_old_plan');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0325_clear_seat_mark_from_old_plan');

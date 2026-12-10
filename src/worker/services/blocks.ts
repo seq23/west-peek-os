@@ -264,11 +264,14 @@ export async function currentSpendState(env: Env, firmScope: string, now: Date =
  */
 export const SEAT_STILL_OURS_MS = 24 * 60 * 60_000;
 export const SEAT_WAIT_MINUTES = 10;
+export { SEAT_WAIT_PREFIX } from "../ai/subscriptionSeats";
 
 export interface SeatWait {
   seat: string;
   /** Plain words: which seat, on which machine, last seen how long ago. */
   said: string;
+  /** Set only when every seat that could serve is out of usage: the earliest known reset (ISO). The card sleeps till then. */
+  resetAt?: string;
 }
 
 /**
@@ -321,7 +324,9 @@ export async function seatToWaitFor(env: Env, searchCall: boolean, now: Date = n
     // No seat can answer because every plan is spent: say so, with the reset time, instead of "did not answer in time".
     const spent = seatsOutOfUsageSaid(rows, now);
     const first = rows.find((r) => isSeat(r.seat) && isExhausted(r, now));
-    return spent && first && isSeat(first.seat) ? { seat: first.seat, said: spent } : null;
+    if (!spent || !first || !isSeat(first.seat)) return null;
+    const resets = rows.filter((r) => isSeat(r.seat) && isExhausted(r, now)).map((r) => Date.parse(r.exhausted_until ?? "")).filter(Number.isFinite);
+    return { seat: first.seat, said: spent, ...(resets.length ? { resetAt: new Date(Math.min(...resets)).toISOString() } : {}) };
   } catch {
     return null;
   }
