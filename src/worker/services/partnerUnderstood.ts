@@ -9,6 +9,7 @@ import { committedLpNamedIn, committedLps } from "../ai/committedLps";
 import { credentialConfigured } from "../../shared/ai/providerCredentials";
 import { NO_MODEL_READER, central } from "../../shared/intake/inboundRead";
 import { partnerByEmail } from "../../shared/registry/partners";
+import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { centralDay } from "../../shared/work/partnerBackBy";
 import { readMail } from "../effects/mail";
@@ -46,13 +47,13 @@ const MAX_ASKS = 12;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
 /** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
-export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean }) => Promise<ReadOut>;
+export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null }) => Promise<ReadOut>;
 /**
  * What one reader gave back. `reader` names who answered (CLAUDE, CODEX, WORKERS_AI, GEMINI). `out` says the reader
  * was not there to ask (usage spent, Mac asleep, no binding, the privacy router refused it): not a failed read, so
  * nobody waits on it.
  */
-export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean }
+export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean; chief?: string | null }
 export interface Reader { name: string; read: SeatRead }
 
 /**
@@ -86,12 +87,13 @@ const OUT_STATUSES = new Set(["PREFLIGHT_BLOCKED", "BUDGET_BLOCKED", "EGRESS_BLO
 const READER_OF: Record<string, string> = { claude_code: "CLAUDE", codex: "CODEX", workers_ai: "WORKERS_AI", google_free: "GEMINI" };
 
 /** One first-read call through the one AI boundary, reported as a reader's answer. Never throws. */
-async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sensitivity: string; budgetContext: Record<string, unknown> }): Promise<ReadOut> {
+async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sensitivity: string; budgetContext: Record<string, unknown>; aiEmployeeId?: string }): Promise<ReadOut> {
   try {
     const actor: Actor = { type: "AI", ...(input.employeeId ? { aiEmployeeId: input.employeeId } : {}), roles: [], firmScopes: [input.firmScope] } as Actor;
     const { run } = await runAi(env, {
       purpose: input.purpose,
       actor,
+      ...(ask.aiEmployeeId ? { aiEmployeeId: ask.aiEmployeeId } : {}),
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: ask.sensitivity as never,
@@ -124,9 +126,67 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
  * models. `neverPaid: false`: the plan's Claude API step is a step of this kind, not something to skip.
  */
 export const FIRST_READ_KIND = "FIRST_READ";
-export const FIRST_READERS: readonly Reader[] = [
-  { name: "FIRST_READ", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, neverPaid: false } }) },
-];
+
+/** The named event when the chief's own read had an issue and a plain Claude first read took its place. */
+export const CHIEF_READ_FELL_BACK = "CHIEF_READ_FELL_BACK";
+export type ChiefId = "aie_wren" | "aie_walker";
+
+/**
+ * WHICH CHIEF READS IT (her ruling 9 Dec 2026: "why those full fledged agents in charge arent the ones answering the
+ * first read emails anyway ? ... walker for scooter and wren for me at west peek os"). Decided by who sent it, which is
+ * structure, never by guessing what it is about: Scooter's mail is Walker's; everything else is Wren's, who manages
+ * every West Peek OS agent and routes Top Barz or Productions mail to Walker in her read (`decision.handOffTo`).
+ */
+export function chiefFor(from: string | null | undefined): ChiefId {
+  return partnerByEmail(addressOf(from ?? ""))?.firmUserId === "fu_scooter_taylor" ? "aie_walker" : "aie_wren";
+}
+const addressOf = (from: string) => (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
+
+/** The chief's role and the team they route to, read from the roster. Throws CHIEF_OFF when that chief is not ACTIVE. */
+export async function chiefPreamble(env: Env, chief: ChiefId, firmScope: string): Promise<string> {
+  const me = await env.WP_OS_DB.prepare("SELECT name, role, status FROM ai_employee WHERE id = ?1").bind(chief).first<{ name: string; role: string; status: string }>();
+  if (!me || me.status !== "ACTIVE") throw new Error(`CHIEF_OFF: ${chief} is ${me?.status ?? "not on the roster"}`);
+  const team = ((await env.WP_OS_DB.prepare("SELECT name, role FROM ai_employee WHERE status = 'ACTIVE' AND firm_scope = ?1 ORDER BY name").bind(firmScope).all<{ name: string; role: string }>()).results ?? [])
+    .filter((t) => t.name !== me.name).map((t) => `- ${t.name}: ${t.role}`);
+  const scooter = chief === "aie_walker"
+    ? "You work for Scooter. You may read and route anything, but nothing goes out and nothing on Top Barz or West Peek Productions changes without Scooter's typed yes."
+    : "You work for Sequoia and manage every West Peek OS agent. Mail about Top Barz or West Peek Productions is Walker's: route it to Walker.";
+  return [
+    personaPrompt(me.name, me.role),
+    "You read this email first, before anything is done with it.",
+    scooter,
+    "Read the whole email, decide what it is about (including which site or property, from what it says, never from a signature or who sent it), and say who handles it: one agent below by name, or yourself.",
+    team.length ? `The team:\n${team.join("\n")}` : "",
+    "",
+  ].filter((l, i, a) => l !== "" || i === a.length - 1).join("\n");
+}
+
+const plainFirstRead = (env: Env, input: Parameters<SeatRead>[1], aiEmployeeId?: string) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, neverPaid: false }, ...(aiEmployeeId ? { aiEmployeeId } : {}) });
+
+/**
+ * ONE READ, AS THE CHIEF (her ruling 9 Dec 2026). The chief reads with their role and team on the first_read kind; it is
+ * one call, never a cheap read plus a chief call. ANY issue with the chief's read (chief off, an error, a timeout, a
+ * reply with nothing readable in it) gives the same mail a plain Claude first read on the same kind, and the named
+ * event CHIEF_READ_FELL_BACK records why ("if there is ever an issue with them then it should have a fallback to just
+ * first read claude"). The fallback is the first_read kind too: never a free model.
+ */
+export const chiefFirstRead: SeatRead = async (env, input) => {
+  const chief = chiefFor(input.from);
+  let reason: string;
+  try {
+    const preamble = await chiefPreamble(env, chief, input.firmScope);
+    const out = await plainFirstRead(env, { ...input, prompt: `${preamble}\n${input.prompt}`, employeeId: chief }, chief);
+    if (out.ok && out.text.trim()) return { ...out, chief };
+    reason = out.ok ? `unreadable: ${out.detail}` : out.detail;
+  } catch (err) {
+    reason = err instanceof Error ? err.message : String(err);
+  }
+  await appendEvent(env, { eventType: CHIEF_READ_FELL_BACK, actorType: "system", actorId: "first_read", objectType: "ai_employee", objectId: chief, firmScope: input.firmScope, payload: { chief, reason: reason.slice(0, 300), purpose: input.purpose } }).catch(() => undefined);
+  console.warn(`${CHIEF_READ_FELL_BACK}: ${chief} (${reason.slice(0, 200)}); a plain Claude first read takes it`);
+  return { ...(await plainFirstRead(env, input)), chief: null };
+};
+
+export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];
 
 /**
  * GEMINI READS EVERY PARTNER EMAIL, MASKED (owner ruling, 19 Nov 2026). Before the call, committed LPs' names and deal
@@ -478,7 +538,7 @@ export interface Brief {
 
 export async function understand(
   env: Env,
-  input: { subject: string; written: string; read: SeatRead | readonly Reader[]; employeeId: string | null; firmScope: string; files?: readonly string[]; known?: string; standingHolds?: readonly string[]; today?: string; wrote?: Date },
+  input: { subject: string; written: string; read: SeatRead | readonly Reader[]; employeeId: string | null; firmScope: string; files?: readonly string[]; known?: string; standingHolds?: readonly string[]; today?: string; wrote?: Date; from?: string | null },
 ): Promise<{ none: boolean; asks: string[]; noted: string[]; next: string; via: "STRUCTURE" | "MODEL" | "FALLBACK"; runId: string | null; runIds: string[]; brief: Brief; readerFailed: boolean; readersTried: string[] }> {
   const { written } = input;
   const fileNames = [...(input.files ?? [])];
@@ -506,7 +566,7 @@ export async function understand(
   let reader: string | null = null;
   if (written) {
     for (const r of ladder) {
-      const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT });
+      const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT, from: input.from ?? null });
       if (out.runId) runIds.push(out.runId);
       readersTried.push(`${r.name}: ${out.ok ? "read it" : out.out ? `out (${out.detail.slice(0, 120)})` : `failed (${out.detail.slice(0, 120)})`}`);
       if (!out.ok) {
@@ -968,7 +1028,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const { otherOpenJobs, otherJobsText } = await import("./firstReadDecides");
   const others = isReply ? otherJobsText(await otherOpenJobs(env, row.card_id, partner.email), row.title) : "";
   if (others) known.text = [known.text, others].filter(Boolean).join("\n\n");
-  const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at) });
+  const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at), from: partner.email });
   /*
    * A READER WAS THERE AND FAILED: WAIT FOR IT (15 Nov 2026). Up to FIRST_READ_WAIT_MINUTES from his email the row stays
    * claimed and the next tick reads it again; the employee waits too (`claimNextCard`). Past that, or when no reader

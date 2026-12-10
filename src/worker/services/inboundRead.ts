@@ -47,7 +47,7 @@ export async function readInbound(
   const prompt = inboundReadPrompt(input);
   for (const r of readers) {
     // An email from a committed LP (or with the LP list unreadable) is declared real LP data: never masked out.
-    const out = await r.read(env, { prompt, firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the read of an inbound email: who sent it, what they ask, what we owe", output: INBOUND_READ_OUTPUT, confidential: sender === "COMMITTED_LP" });
+    const out = await r.read(env, { prompt, firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the read of an inbound email: who sent it, what they ask, what we owe", output: INBOUND_READ_OUTPUT, confidential: sender === "COMMITTED_LP", from: input.from });
     if (!out.ok) {
       tried.push(`${r.name}: ${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`);
       // A firm in LOCAL or LOCKDOWN privacy has no model reader at all: the next one would only say so again.

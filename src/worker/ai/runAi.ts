@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
 import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
@@ -2565,6 +2565,15 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         estimatedCostUsd: 0,
         baseUrl: o.provider.base_url,
       }));
+  }
+  /*
+   * A KIND THE PLAN GIVES NO FREE LANE TAKES ONLY ITS OWN CLAUDE API STEP BEHIND THE SEATS (her ruling 9 Dec 2026,
+   * "stupid models shouldnt get the first read"; the first_read kind). Whatever else the spend lever would allow (a
+   * cheaper paid lane at OpenRouter, a free model) is not a step of that kind, so it is never a candidate: the seats,
+   * then West Peek's own Claude API key (info@westpeek, pool "westpeek"), then the run says no lane was free.
+   */
+  if (!behaviour.freeOnly && workClass !== "LP" && MODEL_ORDER[workClass].free === "NEVER" && kindLanes(workClass).some((s) => s.lane === "claude_api")) {
+    routingCandidates = routingCandidates.filter((c) => isSeat(c.providerKey) || c.providerKey === ANTHROPIC_PROVIDER_KEY);
   }
   const requiredModel = input.budgetContext?.requireModel;
   let requiredNote = "";
