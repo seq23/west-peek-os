@@ -1979,9 +1979,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
-  // A private first read keeps its own kind (workClassOf) but its lanes are chosen for LP data by step 4d, so it is an LP row at the wire.
-  const lpRow = workClass === "LP" || (workClass === "FIRST_READ" && isPrivateWork({ publicModelApproved: contentClass.publicModelApproved, confidential: input.budgetContext?.confidential }));
-  baseRec = { ...baseRec, wireFence: { lpRow, names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  // The first_read kind has no free lane, so like the LP row its requests pass the wire door as they are.
+  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;

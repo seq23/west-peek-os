@@ -100,12 +100,7 @@ export function isPrivateWork(m: ImportanceMarkers): boolean {
  * everything else (first reads, interpretation, sorting) → READING.
  */
 export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interpretation?: boolean; kind?: string | null }): WorkClass {
-  /*
-   * A FIRST READ STAYS A FIRST READ, LP TEXT OR NOT (her ruling 9 Dec 2026, "stupid models shouldnt get the first
-   * read"; coordinator's call 10 Dec 2026). As "LP" it took the LP row's masked free pass, so a deal-terms email was
-   * first read by a free model. Its own row has no free lane; private content is still fenced by step 4d, and its
-   * Claude API step runs on West Peek's key only.
-   */
+  // A first read is the first_read kind whatever the email says (her ruling 9 Dec 2026, "stupid models shouldnt get the first read").
   if (m.kind === "FIRST_READ") return "FIRST_READ";
   if (isPrivateWork(m)) return "LP";
   // THE PLAN'S RULE: an unknown kind is refused, never read on another kind's order (boss-os models/README.md).
