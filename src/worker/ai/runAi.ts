@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
+import { CLAUDE_SPEND_UNRECORDED } from "./providers/claudePool";
 import { ANTHROPIC_KEY_FAILOVER, ANTHROPIC_PROVIDER_KEY, BACKUP_KEY_NAME, PRIMARY_KEY_NAME, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { BACKUP_SEATS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, modelRow, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
@@ -1063,9 +1064,22 @@ async function executeAttempt(
       firmScope: rec.firmScope,
       payload: { purpose: rec.input.purpose, employee: rec.input.aiEmployeeId ?? null, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, from: PRIMARY_KEY_NAME, to: BACKUP_KEY_NAME, outcome, reason: reason.slice(0, 300) },
     }).catch(() => undefined);
+  // A billed Claude call whose spend row Boss OS's pool did not take: named on the run the day it happens, so the pool's
+  // total is known to be short (never a quiet undercount). Key name and the row id only; a failed write never fails the run.
+  const spendUnrecordedEvent = (detail: string) =>
+    appendEvent(env, {
+      eventType: CLAUDE_SPEND_UNRECORDED,
+      actorType: actorTypeForEvent(rec.input.actor),
+      actorId: actorIdOf(rec.input.actor),
+      objectType: "ai_run",
+      objectId: running.id,
+      firmScope: rec.firmScope,
+      payload: { purpose: rec.input.purpose, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, detail: detail.slice(0, 300) },
+    }).catch(() => undefined);
   try {
     const sent = await adapter.complete(request);
     if (sent.keyFailover) await keyFailoverEvent("answered", sent.keyFailover.reason);
+    if (sent.poolSpend && !sent.poolSpend.recorded) await spendUnrecordedEvent(`${sent.poolSpend.key} ${sent.poolSpend.id}: ${sent.poolSpend.why ?? "not written"}`);
     const response = masked.ok && masked.restore ? { ...sent, text: restoreModelText(sent.text, masked.restore) } : sent;
     /*
      * ── A REPLY THAT STOPPED AT ITS CAP IS NOT A COMPLETION (19 Sep 2026) ────────────────────────
@@ -1162,6 +1176,7 @@ async function executeAttempt(
     const reason = err instanceof Error ? err.message : String(err);
     attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "FAILED", detail: reason, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
     if (reason.includes(`[${ANTHROPIC_KEY_FAILOVER}:`)) await keyFailoverEvent("failed", reason);
+    if (reason.includes(`[${CLAUDE_SPEND_UNRECORDED}:`)) await spendUnrecordedEvent(reason);
     if (reason.includes(WEST_PEEK_KEY_REFUSED)) {
       // Named, so a spent West Peek key is seen the day it happens (never a quiet move to another account's key).
       await appendEvent(env, {

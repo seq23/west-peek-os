@@ -134,6 +134,13 @@ export interface Env {
   WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON?: string;
   /** NeverBounce key for checking a brand address before Wynn's first email (TLC). Vault name NEVERBOUNCE_API_KEY; aliased. */
   WP_OS_NEVERBOUNCE_API_KEY?: string;
+  /**
+   * The Boss OS Claude API pool (ai/providers/claudePool.ts): a service binding to the boss-os Worker, asked before
+   * every direct Claude call and told after every billed one. Absent: every direct Claude call is refused (fail closed).
+   */
+  WP_OS_BOSS_LEDGER?: Fetcher;
+  /** Bearer for that pool: Boss OS's BOSS_LEDGER_TOKEN_WESTPEEK, pinned to scope west-peek. Same name in the vault. */
+  WP_OS_BOSS_LEDGER_TOKEN?: string;
   /** Boss OS Open Loops intake token (services/openLoops.ts): it can only post named stops. Vault name BOSS_OPEN_LOOPS_TOKEN; aliased. */
   WP_OS_BOSS_OPEN_LOOPS_TOKEN?: string;
   /** Boss OS Open Loops intake URL (seq23/boss-os docs/open-loops.md). Configuration; unset = nothing is reported. */

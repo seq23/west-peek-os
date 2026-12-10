@@ -102,6 +102,11 @@ export interface ProviderResponse {
    * (the Anthropic lane, seq.taylor's key). runAi writes it as the named event ANTHROPIC_KEY_FAILOVER. Key NAMES only.
    */
   keyFailover?: { from: string; to: string; reason: string };
+  /**
+   * Set only on the direct Claude lane: the one spend row this billed call posted to the Boss OS pool (claudePool.ts).
+   * `recorded: false` is written by runAi as the named event CLAUDE_SPEND_UNRECORDED. Key NAMES only.
+   */
+  poolSpend?: { recorded: boolean; id: string; key: "westpeek" | "seq"; why?: string };
 }
 
 export interface ProviderAdapter {

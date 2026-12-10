@@ -5,6 +5,7 @@ import { createOpenRouterAdapter } from "./providers/openRouter";
 import { createWorkersAiAdapter, type WorkersAiBinding } from "./providers/workersAi";
 import { createFireworksAdapter } from "./providers/fireworks";
 import { createAnthropicAdapter } from "./providers/anthropic";
+import { claudePoolFrom } from "./providers/claudePool";
 import { createOpenAiChatAdapter } from "./providers/openAiChat";
 import { createGoogleAdapter } from "./providers/google";
 import { createPerplexityAdapter } from "./providers/perplexity";
@@ -213,7 +214,7 @@ export function adapterFor(
     return {
       // info@westpeek's key first; seq.taylor's only on a credit or usage-limit error from it (never when it is missing).
       // A chief's run, a first read, LP or deal text, or the LP API lane never reaches seq.taylor's key (westPeekKeyOnly): its credit refusal is named instead.
-      adapter: createAnthropicAdapter({ baseUrl, model: candidate.model, apiKey: key, ...(opts.westPeekKeyOnly ? { westPeekKeyOnly: true } : { backupApiKey: key ? (env as { WP_ANTHROPIC_API_KEY_SEQ?: string }).WP_ANTHROPIC_API_KEY_SEQ?.trim() || undefined : undefined }), fetchImpl }),
+      adapter: createAnthropicAdapter({ baseUrl, model: candidate.model, apiKey: key, ...(opts.westPeekKeyOnly ? { westPeekKeyOnly: true } : { backupApiKey: key ? (env as { WP_ANTHROPIC_API_KEY_SEQ?: string }).WP_ANTHROPIC_API_KEY_SEQ?.trim() || undefined : undefined }), pool: claudePoolFrom(env), fetchImpl }),
       credentialConfigured: configured,
     };
   }
