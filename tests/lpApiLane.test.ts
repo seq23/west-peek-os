@@ -14,7 +14,7 @@ let t: TestDb;
 const ACTOR: Actor = { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] };
 const env = (extra: Partial<Env> = {}): Env => makeTestEnv(t.db, { WP_ANTHROPIC_API_KEY: "wp-key", WP_ANTHROPIC_API_KEY_SEQ: "seq-key", ...extra } as Partial<Env>);
 
-async function lever(spend: "FREE_ONLY" | "MODERATE", perRunCap = 0.75, dailyCap = 2.5): Promise<void> {
+async function lever(spend: "FREE_ONLY" | "MODERATE" | "OPEN", perRunCap = 0.75, dailyCap = 2.5): Promise<void> {
   await t.db
     .prepare(
       `INSERT INTO budget_policy (id, firm_scope, cost_mode, privacy_mode, daily_cap_usd, per_run_cap_usd, honours_pins, prefers_frontier, spend_lever, defer_non_critical, set_by)
@@ -119,6 +119,20 @@ describe("LP work whose seats are spent, at Free only", () => {
     expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
     expect(v.keys).toEqual([]);
   });
+});
+
+describe("LP text never reaches seq.taylor's key, at every spend setting", () => {
+  for (const spend of ["FREE_ONLY", "MODERATE", "OPEN"] as const) {
+    it(`${spend}: a non-chief's LP run whose West Peek key is out of credit never sends seq.taylor's key`, async () => {
+      await lever(spend);
+      await seats("both spent");
+      const v = anthropic("no credit");
+      const { run } = await runAi(env(), lpCall(), { fetchImpl: v.fetchImpl });
+      expect(run.status).not.toBe("COMPLETED");
+      expect(v.keys.length, "West Peek's key was asked").toBeGreaterThan(0);
+      expect(v.keys).not.toContain("seq-key");
+    });
+  }
 });
 
 describe("lpSeatsSpent", () => {

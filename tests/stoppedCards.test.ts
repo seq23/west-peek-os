@@ -828,6 +828,17 @@ describe("a card whose seats are all spent sleeps until the reset", () => {
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
   });
 
+  it("work that is not LP keeps the 10-minute retry with every seat spent, so its free fallback after the wait limit still reaches it", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
+    await spent("claude_code", 40);
+    await spent("codex", 30);
+    const id = await card("Preston: a partner memo", "aie_preston");
+    const notLp = "seat_wait_important_work:this is HIGH_STAKES work (Claude Code seat, then Codex seat) and no seat it may use is free right now. Purpose: Preston working.";
+    expect((await sweepOnce(env, T0, { general: refusedRunner(id, notLp, "prov_anthropic") })).outcome).toBe("WAITING_ON_SEAT");
+    expect(Date.parse(String((await row(id)).waiting_until))).toBe(T0.getTime() + 10 * 60_000);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
   it("a seat that comes back within 10 minutes keeps the 10-minute retry", async () => {
     await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
     await spent("claude_code", 0.05);

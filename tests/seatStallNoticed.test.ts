@@ -59,6 +59,21 @@ describe("the health sweep calls a card down when it waits on a seat with nothin
     expect((await check())?.state, "a seat run was made for it").toBe("OK");
   });
 
+  it("a card asleep until a spent plan resets, more than the alarm hours away, is down from its first sighting; a short sleep is not", async () => {
+    const sleep = (id: string, hoursAhead: number) =>
+      t.db.prepare("UPDATE work_card SET waiting_until = ?2, waiting_for = ?3 WHERE id = ?1")
+        .bind(id, new Date(Date.now() + hoursAhead * 3_600_000).toISOString(), "Waiting for the subscription seat: every seat is spent, so this waits for the reset.").run();
+    await seed("wc_nap");
+    await sleep("wc_nap", 0.2);
+    expect((await check())?.state, "a 10-minute retry is not down").toBe("OK");
+    await seed("wc_asleep");
+    await sleep("wc_asleep", SEAT_WAIT_ALARM_HOURS + 20);
+    const down = await check();
+    expect(down?.state).toBe("DOWN");
+    expect(down?.reading).toContain("wc_asleep");
+    await t.db.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id IN ('wc_nap', 'wc_asleep')").run();
+  });
+
   it("a short wait, or a card that is done, is not down", async () => {
     await seed("wc_short");
     await waited("wc_short", 1);

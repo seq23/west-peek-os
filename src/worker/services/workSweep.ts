@@ -15,7 +15,7 @@ import { deckStillBeingRead, workCard } from "./employeeWork";
 import { runBeganAt } from "./liveSearch";
 import { SEAT_WAIT_MINUTES, SEAT_WAIT_PREFIX, SPEND_SETTING_LANE, SPEND_SETTING_NAME, blockCard, currentSpendState, isSearchCallRefusal, releaseSpendSettingBlocks, resurfaceStaleBlocks, seatToWaitFor, spendStateJson, type StoredBlock } from "./blocks";
 import { resurfaceStalePreviews } from "./previewApproval";
-import { isSeatWait } from "../../shared/ai/seatOrder";
+import { isLpSeatWait, isSeatWait } from "../../shared/ai/seatOrder";
 import { SEAT_UNAVAILABLE } from "../ai/subscriptionSeats";
 import { STEPS_PER_TICK } from "../../shared/work/employeeLoop";
 import { attemptsAllowedFor, isLaneFailure, readLaneFailure, type LaneFailure } from "../../shared/ai/laneFailure";
@@ -1135,11 +1135,14 @@ export async function sweepOnce(
           : null);
     if (seat) {
       /*
-       * A SPENT PLAN WAITS FOR ITS RESET, NOT 10 MINUTES (coordinator ruling 9 Dec 2026; wc_1d6a2b09 was re-queued 192
-       * times in 36 hours against a seat that could not answer). When every seat that could serve is out of usage, the
-       * card sleeps until the earliest known reset; a real answer on any seat wakes it sooner (wakeCardsWaitingOnSeat).
+       * LP WORK ON A SPENT PLAN WAITS FOR ITS RESET, NOT 10 MINUTES (coordinator ruling 9 Dec 2026; wc_1d6a2b09 was
+       * re-queued 192 times in 36 hours against a seat that could not answer). Only LP work sleeps: it has no free lane to
+       * fall back to. When every seat that could serve is out of usage, it sleeps until the earliest known reset; a real
+       * answer on any seat wakes it sooner (wakeCardsWaitingOnSeat). Other work keeps the short retry, so runAi's free
+       * fallback after its wait limit still reaches it.
        */
-      const resetAt = seat.resetAt && Date.parse(seat.resetAt) > now.getTime() + SEAT_WAIT_MINUTES * 60_000 ? seat.resetAt : null;
+      const lpWait = isLpSeatWait(`${lane.raw} ${detail}`);
+      const resetAt = lpWait && seat.resetAt && Date.parse(seat.resetAt) > now.getTime() + SEAT_WAIT_MINUTES * 60_000 ? seat.resetAt : null;
       const until = resetAt ?? new Date(now.getTime() + SEAT_WAIT_MINUTES * 60_000).toISOString();
       const line = resetAt
         ? `${SEAT_WAIT_PREFIX}: ${seat.said}, so this waits for the reset and tries again by itself at ${resetAt.slice(0, 16).replace("T", " ")} UTC, or sooner if a seat answers first.`

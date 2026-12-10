@@ -34,7 +34,7 @@ export interface AnthropicOptions {
   apiKey?: string;
   /** Tried only after `apiKey` is refused for credit or a usage limit. */
   backupApiKey?: string;
-  /** West Peek's key only (a chief's run or a first read): a credit refusal is named WEST_PEEK_KEY_REFUSED, never moved. */
+  /** West Peek's key only (a chief's run, LP or deal text, or the LP API lane): a credit refusal is named WEST_PEEK_KEY_REFUSED, never moved. */
   westPeekKeyOnly?: boolean;
   /** Injectable fetch — tests always pass a stub. */
   fetchImpl?: typeof fetch;
@@ -46,7 +46,7 @@ export const ANTHROPIC_PROVIDER_KEY = "anthropic";
 
 /**
  * The named failover when West Peek's key is refused for credit on a run that may use no other account's key (a
- * chief's run, a first read). The provider_http_ text stays in front so the chain still reads it as an outage.
+ * chief's run, LP or deal text, the LP API lane). The provider_http_ text stays in front so the chain still reads it as an outage.
  */
 export const WEST_PEEK_KEY_REFUSED = "WEST_PEEK_KEY_REFUSED";
 
@@ -77,7 +77,7 @@ export function createAnthropicAdapter(options: AnthropicOptions): ProviderAdapt
         return await callWith(options.apiKey, req);
       } catch (err) {
         if (options.westPeekKeyOnly && isCreditError(err)) {
-          throw new Error(`${err instanceof Error ? err.message : String(err)} [${WEST_PEEK_KEY_REFUSED}: info@westpeek's key refused for credit; a chief's run or first read never moves to seq.taylor's key]`);
+          throw new Error(`${err instanceof Error ? err.message : String(err)} [${WEST_PEEK_KEY_REFUSED}: West Peek's key refused for credit; a chief's run or LP or deal text never moves to seq.taylor's key]`);
         }
         if (!options.backupApiKey || !isCreditError(err)) throw err;
         // Names only: which account answered goes to the log, never a key.

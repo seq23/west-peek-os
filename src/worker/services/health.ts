@@ -7,6 +7,7 @@ import { ago, summarise, worstOf, type HealthCheck } from "../../shared/health/c
 import { browserConfigured } from "../effects/browserClient";
 import { STALE_AFTER_MINUTES } from "./dailyIntelligence";
 import { dailySpendUsd, workersAiConfigured } from "../ai/runAi";
+import { SEAT_WAIT_PREFIX } from "../ai/subscriptionSeats";
 import { actionName } from "../../shared/help/actionNames";
 
 /**
@@ -594,7 +595,9 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
    * NO CARD WAITS ON A SEAT WITH NOTHING RUNNING FOR IT (wc_1d6a2b09, 8-10 Dec 2026). The sweep re-queued an LP card
    * every 10 minutes for 36 hours ("tries again by itself"), each try a seat wait, and no seat run was ever dispatched
    * for it. A card still waiting on a seat SEAT_WAIT_ALARM_HOURS after its first wait, with no seat run made for it in
-   * that time, is down: the health sweep escalates it to the partners on its second sighting.
+   * that time, is down: the health sweep escalates it to the partners on its second sighting. A card asleep on a spent
+   * plan (LP work sleeps until the reset, workSweep) with more than SEAT_WAIT_ALARM_HOURS still to sleep counts too, from
+   * its first sighting, so the partners hear of it within hours rather than at the reset.
    */
   const alarmSince = new Date(Date.now() - SEAT_WAIT_ALARM_HOURS * 3_600_000).toISOString();
   const recent = new Date(Date.now() - 3_600_000).toISOString();
@@ -607,10 +610,13 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
                      AND e.event_type = 'work_card.waiting_for_seat' AND e.created_at >= ?2)
         AND EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
                      AND e.event_type = 'work_card.waiting_for_seat' AND e.created_at <= ?1 AND e.created_at >= ?3)
-        AND NOT EXISTS (SELECT 1 FROM subscription_seat_run r WHERE r.work_card_id = c.id AND r.created_at >= ?1)`,
+        AND NOT EXISTS (SELECT 1 FROM subscription_seat_run r WHERE r.work_card_id = c.id AND r.created_at >= ?1)
+         OR c.state IN ('OPEN', 'IN_PROGRESS') AND c.waiting_for LIKE ?4 AND c.waiting_until > ?5`,
     alarmSince,
     recent,
     weekAgo,
+    `${SEAT_WAIT_PREFIX}%`,
+    new Date(Date.now() + SEAT_WAIT_ALARM_HOURS * 3_600_000).toISOString(),
   );
   checks.push({
     key: "cards_stalled_on_seat",
@@ -619,7 +625,7 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
     reading: seatStalled === null
       ? "could not be read"
       : seatStalled.n > 0
-        ? `${seatStalled.n} card${seatStalled.n === 1 ? "" : "s"} (e.g. ${seatStalled.example}) still waiting on a seat after ${SEAT_WAIT_ALARM_HOURS} hours with no seat run made for ${seatStalled.n === 1 ? "it" : "them"}`
+        ? `${seatStalled.n} card${seatStalled.n === 1 ? "" : "s"} (e.g. ${seatStalled.example}) waiting on a seat ${SEAT_WAIT_ALARM_HOURS}+ hours (already, or asleep until a spent plan resets) with no seat run made for ${seatStalled.n === 1 ? "it" : "them"}`
         : `no card has waited on a seat for ${SEAT_WAIT_ALARM_HOURS} hours with nothing running`,
     remedy: seatStalled && seatStalled.n > 0
       ? "Every retry is refused before any seat is asked. Check subscription_seat_device for a spent mark that no longer holds, and the card's lane."

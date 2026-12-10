@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
 import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { LANES, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
@@ -2495,7 +2495,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
           run: await blocked(
             "PREFLIGHT_BLOCKED",
             privateContent
-              ? `${SEAT_WAIT_CODE}:this is real LP data (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
+              ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
               : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
@@ -3113,11 +3113,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   const denyDataCollection = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
   /*
-   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker), LP-private ones included (coordinator
-   * ruling 9 Dec 2026): seq.taylor's Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED
-   * (a named event below) and the chain moves to the next West Peek lane.
+   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker) and on every run whose text may not be
+   * trained on (LP or deal text, at every spend setting; coordinator ruling 9 Dec 2026): seq.taylor's
+   * Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED (a named
+   * event below) and the chain moves to the next West Peek lane.
    */
-  const westPeekKeyOnly = lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
+  const westPeekKeyOnly = denyDataCollection || lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.
