@@ -15,6 +15,8 @@ export function run(
     card: { id: string };
     request?: string;
     attachments?: { id: string; filename: string; path: string }[];
+    /** Her agy and Codex switch as the Worker stamped it at the claim; anything but true is off. */
+    backup_lanes_on?: boolean;
   },
   ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown> },
   dependencies?: {
