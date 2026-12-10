@@ -1,5 +1,3 @@
-import { committedLpNamedIn, privateModelOnlyPatterns } from "../../shared/ai/contentClass";
-import { FIGURE_PHRASE_SOURCE, fundFigureIn } from "../../shared/ai/lpFence.mjs";
 
 /**
  * Credential scrub (P4): no credentials in LLM context, ever.
@@ -110,37 +108,16 @@ export interface MaskResult {
 
 const letters = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : `${letters(Math.floor(i / 26) - 1)}${String.fromCharCode(65 + (i % 26))}`);
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** A stated sum of money ("$2.5M", "$250,000", "$3 million"): a deal term wherever it appears. */
-const AMOUNT = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:[kmb]n?|mm|million|billion|thousand))?\b/gi;
-const DEAL_FIGURE = /\b\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent\b|bps\b|basis points?\b|[kmb]n?\b|mm\b|million\b|billion\b|thousand\b|x\b))?/gi;
-/**
- * A figure as ONE phrase, written or spoken ("twelve point five million", "two and a half million", "half a million",
- * "1 point 2 million", "1.2bn", "twenty percent"): masked whole, so no part of it is left beside its stand-in (third
- * review of PR #657, F4). The phrase is defined once, in shared/ai/lpFence.mjs, where the fence reads it too.
- */
-const WORD_FIGURE = new RegExp(FIGURE_PHRASE_SOURCE, "giu");
-const STAND_IN = /\[(?:Investor [A-Z]+|Company [A-Z]+|amount \d+|deal term \d+)\]/g;
-const WITH_STAND_INS = new RegExp(`(${STAND_IN.source})`, "g");
-const DEAL_AMOUNT = new RegExp(`${AMOUNT.source}|${WORD_FIGURE.source}|${DEAL_FIGURE.source}`, "giu");
+const STAND_IN = /\[Investor [A-Z]+\]/g;
 
 /**
- * MASKED, NEVER BLOCKED (owner ruling, 19 Nov 2026): the free Gemini first read reads every partner email, with the
- * names of COMMITTED LPs and the deal terms replaced by stand-ins before the call ("[Investor A]", "[amount 1]",
- * "[deal term 1]") and put back in what it wrote afterwards. Built on `redactInputs`, so a credential is still cut out
- * one way. The caller fails closed: when the committed-LP records cannot be read it never calls this, and it checks
- * the masked text names no committed LP before anything is sent. Pure.
+ * MASKING IS NAMES ONLY (her rulings: "maksing is not complicated - just mask names only", 10 Dec 2026; owner, 4 Dec
+ * 2026: "the names and initials are enough"). Every name, contact word and initials the caller passes is replaced by a
+ * stand-in ("[Investor A]") and put back in what the model wrote; nothing else is masked (no figure, deal term or
+ * company). Built on `redactInputs`, so a credential is still cut out one way. Text that still reads as private once
+ * its names are masked is the fence's question, never the mask's: callers skip the free lane for it. Pure.
  */
-export function maskPrivateInputs(
-  inputs: string[],
-  committedLpNames: readonly string[],
-  onlyPrivate = false,
-  /** The LP row's masked step (runAi): portfolio companies, replaced by "[Company A]". Other callers pass none. */
-  /**
-   * `namesOnly`: replace committed LPs' names, contacts and initials and nothing else (no figure, deal term or company):
-   * the mask every free-lane call gets at the wire door (owner, 4 Dec 2026: "the names and initials are enough").
-   */
-  opts: { companies?: readonly string[]; allFigures?: boolean; namesOnly?: boolean } = {},
-): MaskResult {
+export function maskPrivateInputs(inputs: string[], names: readonly string[]): MaskResult {
   const back = new Map<string, string>();
   let count = 0;
   // Text masked once already (a masked pass, maskedFreeRead) keeps its stand-ins: new ones are lettered after them, so
@@ -148,28 +125,11 @@ export function maskPrivateInputs(
   const seen = inputs.join("\n");
   const investorOffset = Math.max(-1, ...[...seen.matchAll(/\[Investor ([A-Z]+)\]/g)].map((m) => [...m[1]!].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1)) + 1;
   // Two letters is enough for a contact's surname ("Wu", "Ng"): over-masking costs nothing here, a missed name would leave.
-  const names = [...new Set(committedLpNames.map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 2))].sort((a, b) => b.length - a.length);
+  const sorted = [...new Set(names.map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 2))].sort((a, b) => b.length - a.length);
   const investor = new Map<string, string>();
-  let amounts = 0;
-  let terms = 0;
-  const companies = [...new Set((opts.companies ?? []).map((n) => n.trim().replace(/\s+/g, " ")).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
-  const company = new Map<string, string>();
-  // Text naming a committed LP or carrying a deal term has EVERY figure masked (bare numbers, "4.6M", "2M", percentages).
-  // The LP row's masked step (`allFigures`) is LP data by definition: every figure goes, whatever the text names.
-  const deal =
-    opts.allFigures === true ||
-    committedLpNamedIn(inputs, names) !== null ||
-    fundFigureIn(inputs) ||
-    inputs.some((input) => privateModelOnlyPatterns.some((marker) => marker.test(input)));
-  const maskAmount = (said: string) => {
-    const tag = `[amount ${++amounts}]`;
-    back.set(tag, said);
-    count += 1;
-    return tag;
-  };
   const out = redactInputs(inputs).inputs.map((input) => {
     let text = input;
-    for (const name of names) {
+    for (const name of sorted) {
       const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escape(name).replace(/ /g, "\\s+")})(?=$|[^\\p{L}\\p{N}])`, "giu");
       text = text.replace(re, (_m: string, lead: string, said: string) => {
         let tag = investor.get(name.toLowerCase());
@@ -182,44 +142,9 @@ export function maskPrivateInputs(
         return `${lead}${tag}`;
       });
     }
-    if (opts.namesOnly === true) return text;
-    for (const name of companies) {
-      const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escape(name).replace(/ /g, "\\s+")})(?=$|[^\\p{L}\\p{N}])`, "giu");
-      text = text.replace(re, (_m: string, lead: string, said: string) => {
-        let tag = company.get(name.toLowerCase());
-        if (!tag) {
-          tag = `[Company ${letters(company.size)}]`;
-          company.set(name.toLowerCase(), tag);
-          back.set(tag, said);
-        }
-        count += 1;
-        return `${lead}${tag}`;
-      });
-    }
-    // Deal phrases can contain figures themselves (for example, a stated carry percentage).
-    for (const marker of privateModelOnlyPatterns) {
-      const global = new RegExp(marker.source, marker.flags.includes("g") ? marker.flags : `${marker.flags}g`);
-      text = text.replace(global, (said: string) => {
-        const tag = `[deal term ${++terms}]`;
-        back.set(tag, said);
-        count += 1;
-        return tag;
-      });
-    }
-    // Preserve generated stand-ins while masking nearby deal figures, including those without a dollar sign.
-    if (deal || !onlyPrivate) {
-      text = text.split(WITH_STAND_INS)
-        .map((part, index) => index % 2 ? part : part.replace(deal ? DEAL_AMOUNT : AMOUNT, maskAmount))
-        .join("");
-    }
     return text;
   });
   return { inputs: out, count, restore: (text: string) => text.replace(STAND_IN, (tag) => back.get(tag) ?? tag) };
-}
-
-/** A figure masking left behind, outside its own stand-ins (the LP row's masked step checks this before any free lane). */
-export function figureLeftIn(texts: readonly string[]): boolean {
-  return texts.some((t) => new RegExp(DEAL_AMOUNT.source, "iu").test(t.replace(STAND_IN, " ").replace(/\[REDACTED:[^\]]*\]/g, " ")));
 }
 
 /**

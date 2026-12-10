@@ -196,8 +196,8 @@ export const chiefFirstRead: SeatRead = async (env, input) => {
 export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];
 
 /**
- * GEMINI READS EVERY PARTNER EMAIL, MASKED (owner ruling, 19 Nov 2026). Before the call, committed LPs' names and deal
- * terms are replaced by stand-ins (`maskPrivateInputs`: "[Investor A]", "[amount 1]", "[deal term 1]"); the answer is
+ * A FREE LANE'S READ, MASKED (owner ruling, 19 Nov 2026; names only, 10 Dec 2026). Before the call, committed LPs'
+ * names are replaced by stand-ins (`maskPrivateInputs`: "[Investor A]"); the answer is
  * mapped back before it is parsed, so the brief carries his own words. FAILS CLOSED: if the commitment records cannot
  * be read, or the masked text still names a committed LP, Gemini is skipped (an `out` reader), never sent unmasked.
  * The router's own check stays behind it: a marker the mask missed is still refused before any request is formed.
@@ -214,8 +214,8 @@ export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], p
   try {
     const committed = await committedLps(env, input.firmScope);
     if (!committed.readable) return { ok: false, text: "", detail: "masking could not run (the committed-LP records are unreadable)", out: true };
-    // Only real LP data is masked (model plan draft 3): a message naming no committed LP and no deal term goes as written.
-    masked = maskPrivateInputs([input.prompt], committed.names, true);
+    // Names only (her ruling 10 Dec 2026, "just mask names only"): a message naming no committed LP goes as written.
+    masked = maskPrivateInputs([input.prompt], committed.names);
     if (committedLpNamedIn(masked.inputs, committed.names)) return { ok: false, text: "", detail: "masking left a committed LP's name", out: true };
   } catch {
     return { ok: false, text: "", detail: "masking could not run", out: true };

@@ -12,7 +12,7 @@ import { SEAT_WAIT_DEFAULT_MINUTES, freeLaneMeetsFloor, qualityRank, seatWaitSta
 import { createMockLocalAdapter, MOCK_LOCAL_MODEL } from "./providers/mockLocal";
 import type { ProviderAdapter } from "./providers/types";
 import { firmNoticesBlock } from "./firmNotices";
-import { figureLeftIn, maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
+import { maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
 import { LP_DATA_MARKERS, lpFence } from "../../shared/ai/lpFence.mjs";
 import { promptTexts } from "./promptTexts";
 import type { ProviderRequest } from "./providers/types";
@@ -840,7 +840,7 @@ export function freeLaneNameMask(
   if (!providerKey || !FREE_WORKER_KEYS.has(providerKey) || alreadyMasked) return { ok: true, request: req, restore: null };
   if (!fence || fence.readable !== true) return { ok: false, refusal: "free_lane_name_mask:the committed-LP records could not be read, so names cannot be masked; nothing was sent" };
   try {
-    const m = maskPrivateInputs([req.purpose, ...req.inputs], fence.maskNames ?? fence.names, true, { namesOnly: true });
+    const m = maskPrivateInputs([req.purpose, ...req.inputs], fence.maskNames ?? fence.names);
     const [purpose, ...inputs] = m.inputs;
     if (purpose === undefined || inputs.length !== req.inputs.length) throw new Error("mask shape");
     return { ok: true, request: { ...req, purpose, inputs }, restore: m.count > 0 ? m.restore : null };
@@ -1389,16 +1389,15 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   const maskNames = committed.maskNames ?? committed.names;
   try {
     // THE PURPOSE IS MASKED WITH THE BODY, in one pass so its stand-ins match (third review, F1: every adapter sends
-    // the purpose as its system prompt). Every figure goes: this is LP data by definition.
-    masked = maskPrivateInputs([runInput.purpose, ...runInput.inputs], maskNames, false, { companies: committed.companyNames ?? [], allFigures: true });
+    // the purpose as its system prompt). Names only (her ruling 10 Dec 2026, "just mask names only").
+    masked = maskPrivateInputs([runInput.purpose, ...runInput.inputs], maskNames);
   } catch {
     return skip("masking could not run");
   }
-  // The masked text must clear THE SAME FENCE on its own before any free lane is asked, with every name masking knew,
-  // and keep no figure outside its stand-ins.
-  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames, ...(committed.companyNames ?? [])], committedLpSurnames: committed.surnames ?? [], committedLpListReadable: true });
-  if (check.lpData) return skip(`masking left LP data (${check.revokedBy})`);
-  if (figureLeftIn(masked.inputs)) return skip("masking left a figure");
+  // The masked text must clear THE SAME FENCE on its own before any free lane is asked: text still private once its
+  // names are masked (a deal term, a fund figure) stays off the free lanes, since only names are masked.
+  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames], committedLpSurnames: committed.surnames ?? [], committedLpListReadable: true });
+  if (check.lpData) return skip(`masking left LP data (${check.revokedBy}): only names are masked`);
   const [maskedPurpose, ...maskedInputs] = masked.inputs;
   if (!maskedPurpose || maskedInputs.length !== runInput.inputs.length) return skip("masking could not run");
   const second = await runAiOnce(
