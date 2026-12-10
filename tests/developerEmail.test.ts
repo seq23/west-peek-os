@@ -139,11 +139,12 @@ describe("a developer email to someone on the thread, copied, in his thread, wit
     await refused(await reply("wc_dev_reply_subject", { subject: undefined }, "Other words entirely.\n\nPorter"), 400, "invalid_input", from + 1);
   });
 
-  it("a To or Cc who is not on the card's thread is refused, even a partner", async () => {
+  it("a partner not yet on the card's thread can be the To (her ruling 9 Dec 2026: when she asks, just send)", async () => {
     await threadCard("wc_dev_reply_off", { from: null });
     const from = sent.length;
-    await refused(await reply("wc_dev_reply_off", { to: "Scooter" }), 409, "not_on_thread", from);
-    await refused(await reply("wc_dev_reply_off", { cc: ["Scooter"] }), 409, "not_on_thread", from);
+    const res = await reply("wc_dev_reply_off", { to: "Scooter", cc: ["requester"] });
+    expect(res.status).toBe(200);
+    expect(sent.length).toBe(from + 1);
   });
 
   it("an address that is not a partner is refused as To or Cc, even when it wrote on the thread", async () => {

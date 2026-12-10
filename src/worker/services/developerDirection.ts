@@ -269,37 +269,17 @@ export function readDeveloperAttachments(raw: unknown): { ok: true; files: Email
   return { ok: true, files, bytes };
 }
 
-/** The bare address in a From value ("Name <a@b>" or "a@b"), lower case. Pure. */
-function bareAddress(value: string | null | undefined): string {
-  const v = (value ?? "").trim();
-  return ((/<([^<>\s]+@[^<>\s]+)>/.exec(v) ?? [])[1] ?? v).trim().toLowerCase();
-}
-
 /**
- * EVERYONE ALREADY ON THIS CARD'S THREAD (9 Dec 2026): who asked, the partner the card names, the partners the card copies,
- * whoever wrote the messages filed on it, and whoever the card has already emailed. A developer email's explicit To and every
- * Cc must be in here AND be one of the two partners (`sendPartnerEmail` re-checks the second), so it never reaches somebody
- * new: no address is ever taken from the request on its own word.
+ * One named recipient: "requester" (who asked for the job), a partner's first name, or an address. It must be a partner;
+ * it need not be on the card's thread already (her ruling 9 Dec 2026: "if me the developer and another partner says email
+ * someone u should just do it"; this door is the Mac's own identity, so the developer asked). Pure.
  */
-export async function threadParties(env: Env, card: Pick<DeveloperEmailCard, "id" | "requested_by_email" | "secondary_partner_email" | "result_recipient">): Promise<Set<string>> {
-  const { ccOfCard } = await import("./ccPartners");
-  const wrote = await env.WP_OS_DB.prepare("SELECT from_address AS a FROM inbound_message WHERE work_card_id = ?1").bind(card.id).all<{ a: string | null }>();
-  const told = await env.WP_OS_DB.prepare("SELECT sent_to AS a FROM work_card_notice WHERE work_card_id = ?1 AND sent = 1").bind(card.id).all<{ a: string | null }>();
-  const all = [card.requested_by_email, card.secondary_partner_email, card.result_recipient, ...(await ccOfCard(env, card.id)), ...(wrote.results ?? []).map((r) => r.a), ...(told.results ?? []).map((r) => r.a)];
-  return new Set(all.map(bareAddress).filter((a) => a.includes("@")));
-}
-
-/**
- * One named recipient: "requester" (who asked for the job), a partner's first name, or an address. It must be a partner
- * and already on the thread. Pure apart from the set it is handed.
- */
-export function namedRecipient(value: string, card: Pick<DeveloperEmailCard, "requested_by_email">, parties: ReadonlySet<string>, as: "to" | "cc"): { ok: true; email: string } | DeveloperEmailStop {
+export function namedRecipient(value: string, card: Pick<DeveloperEmailCard, "requested_by_email">, as: "to" | "cc"): { ok: true; email: string } | DeveloperEmailStop {
   const v = value.trim();
   const raw = v.toLowerCase() === "requester" ? (card.requested_by_email ?? "").trim() : v;
   if (!raw) return { ok: false, status: 409, error: "no_requester", detail: `${as} "requester": nobody asked for this job by email` };
   const partner = partnerFor(raw);
   if (!partner) return { ok: false, status: 409, error: "not_a_partner", detail: `${as} ${raw.slice(0, 120)} is not one of the two partners; a developer email goes to a partner only` };
-  if (!parties.has(partner.email)) return { ok: false, status: 409, error: "not_on_thread", detail: `${as} ${partner.firstName} is not on this card's thread (nobody by that address asked, wrote, was copied or was emailed on it), so nothing is sent` };
   return { ok: true, email: partner.email };
 }
 
@@ -326,13 +306,11 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
        FROM work_card wc LEFT JOIN ai_employee e ON e.id = wc.owner_id AND wc.owner_type = 'AI' WHERE wc.id = ?1`,
   ).bind(cardId).first<DeveloperEmailCard>();
   if (!card) return json({ error: "not_found" }, { status: 404 });
-  // WHO: the one who asked by default (unchanged); an explicit To or any Cc only from the people already on the thread.
+  // WHO: the one who asked by default (unchanged); an explicit To or any Cc names a partner (on the thread or not).
   let to: string;
   const cc: string[] = [];
-  const named = typeof body?.to === "string" || (Array.isArray(body?.cc) && body.cc.length > 0);
-  const parties = named ? await threadParties(ctx.env, card) : new Set<string>();
   if (typeof body?.to === "string") {
-    const r = namedRecipient(body.to, card, parties, "to");
+    const r = namedRecipient(body.to, card, "to");
     if (!r.ok) return stop(r);
     to = r.email;
   } else {
@@ -341,7 +319,7 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
     to = who.email;
   }
   for (const c of (body?.cc as string[] | undefined) ?? []) {
-    const r = namedRecipient(c, card, parties, "cc");
+    const r = namedRecipient(c, card, "cc");
     if (!r.ok) return stop(r);
     if (r.email !== to && !cc.includes(r.email)) cc.push(r.email);
   }
