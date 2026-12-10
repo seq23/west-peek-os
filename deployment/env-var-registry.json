@@ -249,6 +249,16 @@
       "required": false,
       "purpose": "Boss OS Open Loops intake URL, as seq23/boss-os docs/open-loops.md names it. Kept out of source (Boss OS is another business). Absent: nothing is reported to Open Loops."
     },
+    "WP_OS_BOSS_LEDGER": {
+      "kind": "binding",
+      "required": false,
+      "purpose": "Service binding to the boss-os Worker: the Claude API pool (GET /api/boss/model-ledger/claude-api?scope=west-peek before every direct Claude call, POST .../spend after every billed one). Absent or failing: every direct Claude call is refused as claude_pool_refused:CLAUDE_POOL_UNREAD and the chain moves on."
+    },
+    "WP_OS_BOSS_LEDGER_TOKEN": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "Bearer for the Boss OS Claude API pool: Boss OS's BOSS_LEDGER_TOKEN_WESTPEEK, pinned to scope west-peek (vault name WP_OS_BOSS_LEDGER_TOKEN). Absent: every direct Claude call is refused (fail closed)."
+    },
     "WP_OS_BOSS_BRAINS": {
       "kind": "binding",
       "required": false,
