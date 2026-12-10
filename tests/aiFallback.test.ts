@@ -513,3 +513,45 @@ describe("a model the vendor retired", () => {
   });
 });
 
+
+describe("a chief's run stays on West Peek's own key (coordinator ruling 9 Dec 2026)", () => {
+  it("Wren's run: West Peek's key out of credit is WEST_PEEK_KEY_REFUSED on record and seq.taylor's key is never sent", async () => {
+    const keys: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (new URL(url).host === "openrouter.ai") return openRouterDown(503)();
+      const key = new Headers(init?.headers).get("x-api-key") ?? "";
+      keys.push(key);
+      if (key === "seq-key") return anthropicAnswers("answered on seq.taylor's key")();
+      return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }), { status: 400 });
+    }) as unknown as typeof fetch;
+    const env = makeTestEnv(t.db, { OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key", WP_ANTHROPIC_API_KEY_SEQ: "seq-key" } as Partial<Env>);
+    const { run } = await runAi(
+      env,
+      { purpose: "drafting for a partner", actor: { ...MP_ACTOR }, aiEmployeeId: "aie_wren", inputs: ["draft the summary"], sensitivity: "INTERNAL", budgetContext: { providerKey: "openrouter", preferredModel: PRIMARY_MODEL } },
+      { fetchImpl },
+    );
+    expect(keys, "West Peek's own key was asked").toContain("ant-key");
+    expect(keys, "seq.taylor's key never sent on a chief's run").not.toContain("seq-key");
+    expect(run.output_text ?? "").not.toContain("seq.taylor");
+    expect(run.status).not.toBe("COMPLETED");
+    const named = await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'WEST_PEEK_KEY_REFUSED' AND object_id = ?1").bind(run.id).first<{ n: number }>();
+    expect(named!.n, "the named event for the refused key").toBe(1);
+  });
+
+  it("the same run for nobody's chief still has seq.taylor's key as the credit backup (#685 unchanged)", async () => {
+    const keys: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (new URL(url).host === "openrouter.ai") return openRouterDown(503)();
+      const key = new Headers(init?.headers).get("x-api-key") ?? "";
+      keys.push(key);
+      if (key === "seq-key") return anthropicAnswers("answered on the backup key")();
+      return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }), { status: 400 });
+    }) as unknown as typeof fetch;
+    const env = makeTestEnv(t.db, { OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key", WP_ANTHROPIC_API_KEY_SEQ: "seq-key" } as Partial<Env>);
+    const { run } = await runPinned(env, fetchImpl);
+    expect(keys).toEqual(["ant-key", "seq-key"]);
+    expect(run.status).toBe("COMPLETED");
+  });
+});

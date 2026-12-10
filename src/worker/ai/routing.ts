@@ -128,6 +128,12 @@ export interface AdapterOptions {
    * THIS CALL, not about the deployment, and every adapter built for one run must agree about it.
    */
   denyDataCollection?: boolean;
+  /**
+   * TRUE FOR A CHIEF'S RUN (Wren, Walker) AND EVERY FIRST READ (coordinator ruling 9 Dec 2026): West Peek's own key
+   * only. A credit or usage-limit refusal of WP_ANTHROPIC_API_KEY is NOT moved to seq.taylor's key; it fails as
+   * `WEST_PEEK_KEY_REFUSED`, runAi records the named event and the chain goes on to the next West Peek lane.
+   */
+  westPeekKeyOnly?: boolean;
 }
 
 export function adapterFor(
@@ -206,7 +212,8 @@ export function adapterFor(
   if (candidate.providerKey === "anthropic") {
     return {
       // info@westpeek's key first; seq.taylor's only on a credit or usage-limit error from it (never when it is missing).
-      adapter: createAnthropicAdapter({ baseUrl, model: candidate.model, apiKey: key, backupApiKey: key ? (env as { WP_ANTHROPIC_API_KEY_SEQ?: string }).WP_ANTHROPIC_API_KEY_SEQ?.trim() || undefined : undefined, fetchImpl }),
+      // A chief's run or a first read never reaches seq.taylor's key (westPeekKeyOnly): its credit refusal is named instead.
+      adapter: createAnthropicAdapter({ baseUrl, model: candidate.model, apiKey: key, ...(opts.westPeekKeyOnly ? { westPeekKeyOnly: true } : { backupApiKey: key ? (env as { WP_ANTHROPIC_API_KEY_SEQ?: string }).WP_ANTHROPIC_API_KEY_SEQ?.trim() || undefined : undefined }), fetchImpl }),
       credentialConfigured: configured,
     };
   }

@@ -77,7 +77,7 @@
     "WP_ANTHROPIC_API_KEY_SEQ": {
       "kind": "secret",
       "required": false,
-      "purpose": "seq.taylor's Anthropic key ($200/month), the BACKUP on the direct Claude lane: read only when WP_ANTHROPIC_API_KEY (info@westpeek) is refused for credit or a usage limit (providers/anthropic.ts isCreditError); never when the West Peek key is missing (her words 9 Dec 2026)."
+      "purpose": "seq.taylor's Anthropic key ($200/month), the BACKUP on the direct Claude lane: read only when WP_ANTHROPIC_API_KEY (info@westpeek) is refused for credit or a usage limit (providers/anthropic.ts isCreditError); never when the West Peek key is missing (her words 9 Dec 2026); never on a chief's run (Wren, Walker) or a first read, which fail as WEST_PEEK_KEY_REFUSED instead (coordinator ruling 9 Dec 2026)."
     },
     "GEMINI_API_KEY": {
       "kind": "secret",

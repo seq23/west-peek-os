@@ -1,5 +1,7 @@
 import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
+import { WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
+import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { LANES, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
@@ -1141,6 +1143,18 @@ async function executeAttempt(
     // Manual fallback: provider failure is visible, never silently discarded (§3.5).
     const reason = err instanceof Error ? err.message : String(err);
     attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "FAILED", detail: reason, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
+    if (reason.includes(WEST_PEEK_KEY_REFUSED)) {
+      // Named, so a spent West Peek key is seen the day it happens (never a quiet move to another account's key).
+      await appendEvent(env, {
+        eventType: WEST_PEEK_KEY_REFUSED,
+        actorType: actorTypeForEvent(rec.input.actor),
+        actorId: actorIdOf(rec.input.actor),
+        objectType: "ai_run",
+        objectId: running.id,
+        firmScope: rec.firmScope,
+        payload: { purpose: rec.input.purpose, employee: rec.input.aiEmployeeId ?? null, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, next: "the next West Peek lane; never seq.taylor's key", reason: reason.slice(0, 300) },
+      }).catch(() => undefined);
+    }
 
     // Policy-authorized fallback: retry the NEXT candidate against the same run row, so one unit
     // of governed work stays one run. The failed attempt is preserved in the routing record —
@@ -3072,6 +3086,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * mislabelled card still ends up here.
    */
   const denyDataCollection = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
+  /*
+   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker), LP-private ones included (coordinator
+   * ruling 9 Dec 2026): seq.taylor's Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED
+   * (a named event below) and the chain moves to the next West Peek lane.
+   */
+  const westPeekKeyOnly = chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.
@@ -3222,7 +3242,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       };
       freeLanes.push({
         candidate,
-        adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection }).adapter,
+        adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
         engageOn: "OUTAGE",
         estimate: {
           ...estimate,
@@ -3236,7 +3256,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     }
   }
 
-  const { adapter } = adapterFor(env, head, deps.fetchImpl, { denyDataCollection });
+  const { adapter } = adapterFor(env, head, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly });
   const allowFallback = routePolicy?.allow_fallback === 1;
   /*
    * ── A FALLBACK THAT IS ACTUALLY THERE ─────────────────────────────────────────────────────
@@ -3289,7 +3309,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     };
     outageFallbacks.push({
       candidate,
-      adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection }).adapter,
+      adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
       engageOn: "OUTAGE",
       // The same model, so the same rates. Only the provider key differs.
       estimate: { ...estimate, provider_key: candidate.providerKey, model: candidate.model },
@@ -3299,7 +3319,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   const policyFallbacks: FallbackOption[] = allowFallback
     ? ordered.slice(1).map((c) => ({
         candidate: c,
-        adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection }).adapter,
+        adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
         engageOn: "ANY" as const,
       }))
     : [];
@@ -3367,7 +3387,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     const option = options.find((o) => o.provider.id === c.providerId && o.pricing.model === c.model);
     return {
       candidate: c,
-      adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection }).adapter,
+      adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
       engageOn: "OUTAGE" as const,
       // Priced at ITS OWN rates, never the head's. A recovery that bills the partner for the model
       // that failed is a second defect wearing the first one's clothes.
