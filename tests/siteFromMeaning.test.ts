@@ -107,11 +107,16 @@ describe("the site an email is about comes from the read of the whole email", ()
     expect(job?.title).not.toMatch(/westpeek\.ventures/);
   });
 
-  it("no reader answered: the guess is only a hint, and the door sends NO Got it (the first read's Got it comes after a real read)", async () => {
-    const { job, gotIts } = await door("topbarz edits from scooter", TOPBARZ_EDITS, noReader);
-    expect(job).not.toBeNull();
-    expect(JSON.parse(job!.request_json).site_from).toBe("HINT");
+  it("no reader answered: nothing is acted on (no job on the signature's site, no hand-off, no Got it); it waits for a read on the chief's desk", async () => {
+    const { chief, job, gotIts } = await door("topbarz edits from scooter", TOPBARZ_EDITS, noReader);
+    expect(job, "no job is opened on a guessed site").toBeNull();
     expect(gotIts).toBe(0);
+    const held = await env.WP_OS_DB.prepare("SELECT owner_id, state, next_action FROM work_card WHERE id = ?1").bind(chief).first<{ owner_id: string; state: string; next_action: string | null }>();
+    expect(held?.owner_id, "still the chief's").toBe("aie_wren");
+    expect(held?.state, "not handed on or closed").not.toBe("DONE");
+    expect(held?.next_action ?? "").toMatch(/waiting for a model to read/i);
+    const handed = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE assigned_from_card_id = ?1").bind(chief).first<{ n: number }>();
+    expect(handed?.n, "nobody was handed it").toBe(0);
   });
 
   it("the prompt names the list and calls the sender, the address and the signature hints, never the answer", () => {

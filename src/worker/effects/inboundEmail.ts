@@ -2021,7 +2021,8 @@ export async function dryReadMessage(env: Env, raw: string, deps: { read?: impor
     voice_notes: voice.heard,
     drive_files: { filed: drive.filed, heard: drive.heard },
     unopened,
-    got_it: understood.none ? null : gotItEmail({ employee, subject, asks: understood.asks, next: gotItNext(cardRow?.held_reason, understood.next), unopened, noted: understood.noted, filed, holds: understood.brief.holds }),
+    // No Got it before a model has read it (10 Dec 2026): the sweep holds the email until one has.
+    got_it: understood.none || !understood.brief.reader ? null : gotItEmail({ employee, subject, asks: understood.asks, next: gotItNext(cardRow?.held_reason, understood.next), unopened, noted: understood.noted, filed, holds: understood.brief.holds }),
   };
 }
 

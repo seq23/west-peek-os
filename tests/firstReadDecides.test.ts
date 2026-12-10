@@ -291,23 +291,22 @@ describe("hand-off refusal (#546)", () => {
     expect(logged.filter((d) => d.keyword !== null && d.used === "FIRST_READ"), "nothing the word lists read beside a first read").toEqual([]);
   });
 
-  it("'Hand this to Bob.' with no first read: nothing is said at the door or before the wait; then the keywords refuse it", async () => {
+  it("'Hand this to Bob.' with no first read: nothing is said or done at the door, before the wait or after it; the word lists never decide in the read's place", async () => {
     const p = await atPreview("fr bob");
     const before = sent.length;
     const inm = await replies(p, "Hand this to Bob.");
     expect(notHandedOff(before), "the door does not refuse before the first read").toHaveLength(0);
     expect(await sweepWouldStart(p.id)).toBe(false);
-    expect(notHandedOff(before)).toHaveLength(0);
     await aged(p.id, inm, 11);
-    // The first-read step finds no reader answered within the ten minutes: the keywords decide, logged. (Older emails
-    // in the store are read first, a few a tick, so tick until his has settled.)
-    for (let i = 0; i < 10 && !(await env.WP_OS_DB.prepare("SELECT 1 AS x FROM partner_understood WHERE inbound_message_id = ?1 AND state <> 'CLAIMED'").bind(inm).first()); i++) {
-      await sweepOnce(env, new Date(), RUNNERS);
-    }
-    expect(notHandedOff(before), "refused once the wait is over").toHaveLength(1);
-    expect((await card(p.id)).state, "a hand-off is never the answer: the preview still waits on him").toBe("BLOCKED");
+    // Past the old ten-minute fallback, ticks with no reader answering (her 10 Dec ruling: nothing acted on before the read).
+    for (let i = 0; i < 4; i++) await sweepOnce(env, new Date(), RUNNERS);
+    const row = await env.WP_OS_DB.prepare("SELECT state, detail FROM partner_understood WHERE inbound_message_id = ?1").bind(inm).first<{ state: string; detail: string }>();
+    expect(row?.state, "still waiting for a reader").toBe("CLAIMED");
+    expect(row?.detail).toMatch(/^WAITING_FOR_READER/);
+    expect(notHandedOff(before), "nothing refused on the word lists").toHaveLength(0);
+    expect(await sweepWouldStart(p.id), "the card is not started").toBe(false);
     expect((await readWebPropertyChange(env, p.id))!.land_approved_at, "and nothing lands").toBeNull();
-    expect((await decisionsLogged(p.id)).find((d) => d.what === "the hand-off")).toMatchObject({ used: "KEYWORD", keyword: "hand to Bob" });
+    expect((await decisionsLogged(p.id)).find((d) => d.what === "the hand-off"), "no keyword decision taken").toBeUndefined();
   });
 });
 
@@ -370,17 +369,15 @@ describe("re-target the property (#542)", () => {
     expect(String((await card(id)).title)).not.toMatch(/westpeek\.ventures/);
   });
 
-  it("no door read: the signature's guess sends no Got it, and the first read's re-target renames the card", async () => {
+  it("no door read: no job is opened on the signature's guess and no Got it goes; the email waits on the chief's desk for a read", async () => {
     const before = sent.length;
-    const id = await opened("topbarz edits from scooter", SIGNED_TOPBARZ, noReader);
-    expect((await readWebPropertyChange(env, id))!.property_host, "the door's guess").toBe("westpeek.ventures");
+    const chiefId = await openAssignmentCard(env, { subject: "topbarz edits from scooter", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: SIGNED_TOPBARZ, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: noReader });
+    const chief = await card(chiefId);
+    expect(String(chief.description ?? ""), "never handed to Porter on a guess").not.toMatch(/Handed to Porter/);
+    expect(String(chief.next_action ?? "")).toMatch(/waiting for a model to read/i);
+    const jobs = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE assigned_from_card_id = ?1").bind(chiefId).first<{ n: number }>();
+    expect(jobs?.n, "no job opened").toBe(0);
     expect(sent.slice(before).find((m) => /Got it/i.test(m.subject)), "no Got it states a guess as fact").toBeUndefined();
-    await hisEmail(id, new Date(Date.now() - 60_000).toISOString(), { kind: "change", property: "voting.topbarz.xyz" });
-    await tickFor(id);
-    expect((await readWebPropertyChange(env, id))!.target_repo).toBe("topbarz-voting");
-    const title = String((await card(id)).title);
-    expect(title).toMatch(/voting\.topbarz\.xyz/);
-    expect(title).not.toMatch(/westpeek\.ventures/);
   });
 
   it("with no first read the plan is not parked for ten minutes; then it goes where the keywords put it", async () => {

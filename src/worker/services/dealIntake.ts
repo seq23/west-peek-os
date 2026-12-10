@@ -1240,7 +1240,21 @@ export async function openAssignmentCard(
     payload: { chose: readChose ? (read.sites ?? []) : null, hint: hint?.property_host ?? null, used: readChose ? "READ" : "HINT", reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
   }).catch(() => undefined);
   /*
-   * ONE BUILD DOOR (13 Nov 2026). No property named: the plain-words reader decides. A build of any
+   * NOTHING ACTED ON BEFORE THE READ (her ruling 10 Dec 2026). No model read this email at the door (every reader out or
+   * failed): no job is opened on a guessed site, nobody is handed it and no Got it goes. It stays on the chief of staff's
+   * desk, and the card is not started until the first read (partnerUnderstood.ts, read again every tick) has read it;
+   * the chief then works it from that read. Replaces the door's old HINT path, which opened Porter's job on the
+   * signature's site and let the keywords decide it ten minutes later.
+   */
+  if (read.source !== "MODEL") {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2 WHERE id = ?1")
+      .bind(card.id, "Waiting for a model to read this email. Nothing has been done with it yet: it is read again every few minutes, and the work starts from that read.")
+      .run();
+    return card.id;
+  }
+
+  /*
+   * ONE BUILD DOOR (13 Nov 2026). No property named: the plain-words read decides. A build of any
    * kind — a site, app, dashboard or tool, outside the OS or inside it — goes to Porter's job, under the
    * same v1.0 bar, never to a panel report or a chief's search loop. Inside the OS it is a change to
    * West Peek OS's own repo; anything else is unresolved and Porter's PLAN settles where it lives.

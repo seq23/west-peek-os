@@ -245,7 +245,9 @@ function restoreStrings(value: unknown, restore: (s: string) => string): unknown
 /** How long the employee waits for the first read before it starts from the OS's own read (her ruling: ten minutes). */
 export const FIRST_READ_WAIT_MINUTES = 10;
 /** The mark on a claimed row whose readers were there and failed: the next tick reads it again. */
-const WAITING_FOR_READER = "WAITING_FOR_READER";
+export const WAITING_FOR_READER = "WAITING_FOR_READER";
+/** How long an email no model has read is kept waiting for one (read again every tick, and the card not started). */
+export const UNREAD_HELD_DAYS = 7;
 
 /** His holds, from his own sentences (the OS's read when no reader answered): "preview first", "nothing live", … Pure. */
 const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t (?:go live|publish|push|ship|deploy|merge|send)|do not (?:go live|publish|push|ship|deploy|merge|send)|hold off|wait for (?:my|me)|no (?:client|customer) names?|without (?:my |a |his |her )?(?:written )?(?:ok|okay|approval|sign-?off|consent|permission)|until I (?:say|approve|ok)|before (?:it|anything) goes live)\b/i;
@@ -948,14 +950,18 @@ export async function sendUnderstoodReplies(env: Env, now: Date, read: SeatRead 
                       AND k.created_at >= m.received_at AND k.created_at <= strftime('%Y-%m-%dT%H:%M:%fZ', m.received_at, '+10 minutes')
                     ORDER BY k.created_at DESC LIMIT 1),
                   m.work_card_id)
-          WHERE m.received_at >= ?1 AND m.received_at <= ?2
+          WHERE m.received_at <= ?2
+            -- New mail inside the window; or, up to a week, mail no model has read yet (nothing is acted on before the
+            -- read, 10 Dec 2026), whatever its age: it is read again every tick until a model is free.
+            AND (m.received_at >= ?1 OR (m.received_at >= ?4 AND EXISTS (SELECT 1 FROM partner_understood w WHERE w.inbound_message_id = m.id AND w.state = 'CLAIMED' AND w.detail LIKE '${WAITING_FOR_READER}%')))
             AND json_extract(m.mail_authority_json, '$.partner') IS NOT NULL
             -- Not answered yet, or claimed and waiting for a reader that was there and failed (read again).
             AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND NOT (u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%'))
-          ORDER BY m.received_at ASC
+          -- New mail before mail already waiting, so one long wait never holds a fresh email back.
+          ORDER BY EXISTS (SELECT 1 FROM partner_understood x WHERE x.inbound_message_id = m.id) ASC, m.received_at ASC
           LIMIT ?3`,
       )
-        .bind(since, until, UNDERSTOOD_PER_TICK)
+        .bind(since, until, UNDERSTOOD_PER_TICK, new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
         .all<Candidate>()
     ).results ?? [];
   } catch (err) {
@@ -1038,14 +1044,15 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   if (others) known.text = [known.text, others].filter(Boolean).join("\n\n");
   const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at), from: partner.email });
   /*
-   * A READER WAS THERE AND FAILED: WAIT FOR IT (15 Nov 2026). Up to FIRST_READ_WAIT_MINUTES from his email the row stays
-   * claimed and the next tick reads it again; the employee waits too (`claimNextCard`). Past that, or when no reader
-   * was there at all, the Got it and the brief come from the OS's own read, now.
+   * NOTHING IS ACTED ON BEFORE A MODEL HAS READ IT (her ruling 10 Dec 2026: "nothing acted on before the read"). No
+   * model read his words (every reader out or failed, whatever the age): the row stays claimed and the next tick reads
+   * it again; the card waits too (`claimNextCard`), no Got it goes and no brief or decision is saved, so no word list
+   * ever acts in the read's place. Past FIRST_READ_WAIT_MINUTES she is told (`raiseUnacknowledgedMail`). Replaces the
+   * old fallback that settled from the OS's own read after ten minutes. An email with no words has nothing to read.
    */
-  const ageMinutes = (now.getTime() - Date.parse(row.received_at)) / 60_000;
-  if (!understood.brief.reader && understood.readerFailed && ageMinutes < FIRST_READ_WAIT_MINUTES) {
+  if (!understood.brief.reader && written.trim()) {
     await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1")
-      .bind(row.id, `${WAITING_FOR_READER}: ${understood.readersTried.join("; ")}`.slice(0, 400))
+      .bind(row.id, `${WAITING_FOR_READER}: ${understood.readersTried.join("; ") || "no reader"}`.slice(0, 400))
       .run();
     return false;
   }
@@ -1283,6 +1290,20 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
         dedupeKey: `partner_email_no_got_it:${m.id}`,
         title: `No "Got it" went to a partner within ${UNACKNOWLEDGED_MINUTES} minutes`,
         body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. It was read and placed on the card, but no Got it has gone.`,
+        objectId: m.id,
+      });
+      raised += 1;
+    }
+    // 4 · NO MODEL HAS READ IT (10 Dec 2026): held, nothing done with it, past FIRST_READ_WAIT_MINUTES. Once per email.
+    const unread = (await env.WP_OS_DB.prepare(
+      `SELECT m.id, m.work_card_id, m.from_address, m.subject, u.detail FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
+        WHERE u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%' AND m.received_at < ?1 AND m.received_at >= ?2 LIMIT 10`,
+    ).bind(new Date(now.getTime() - FIRST_READ_WAIT_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string | null; from_address: string; subject: string; detail: string }>()).results ?? [];
+    for (const m of unread) {
+      await raiseUnreadMail(env, {
+        dedupeKey: `partner_email_no_model_read:${m.id}`,
+        title: "No model has read a partner email yet: nothing has been done with it",
+        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}"${m.work_card_id ? `, on card ${m.work_card_id}` : ""}. No Got it has gone and the work has not started; it is read again every few minutes and acted on only after a model has read it. Readers tried: ${m.detail.replace(`${WAITING_FOR_READER}: `, "").slice(0, 300)}`,
         objectId: m.id,
       });
       raised += 1;

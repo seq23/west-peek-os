@@ -180,7 +180,7 @@ function sweepContext(env: Env, firmScope: string): RouteContext {
  */
 export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | null> {
   const nowIso = now.toISOString();
-  const { UNDERSTOOD_WINDOW_MINUTES } = await import("./partnerUnderstood");
+  const { UNDERSTOOD_WINDOW_MINUTES, UNREAD_HELD_DAYS, WAITING_FOR_READER } = await import("./partnerUnderstood");
   const candidate = await env.WP_OS_DB.prepare(
     `SELECT id, title, kind, owner_id, state, COALESCE(work_attempts, 0) AS work_attempts, firm_scope,
             requested_by_email, preview_first, result_recipient, preview_owner_id,
@@ -214,21 +214,25 @@ export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | nu
         )
         -- THE FIRST READ COMES FIRST (15 Nov 2026, her ruling). A card with a partner email from the last ten minutes
         -- whose first read has not settled (no Got it row yet, or claimed and waiting for a reader) is not started:
-        -- the employee starts from the brief. Past ten minutes the first read settles from the OS's own read; with no
-        -- reader at all the Got it lane settles at once, so nothing waits (services/partnerUnderstood.ts).
+        -- the employee starts from the brief (services/partnerUnderstood.ts).
         -- SETTLED, NOT TEN MINUTES OLD (20 Nov 2026): the first read now also decides what his reply says about the card
         -- (hand-off, take-back, cc: firstReadDecides.ts#decideReplyWords), so a card is never started on a reply the
         -- first-read step has not reached yet (a few a tick, oldest first). The bound is the step's own window.
+        -- NOTHING ACTED ON BEFORE THE READ (10 Dec 2026): an email no model has read yet (its row claimed and waiting for a
+        -- reader) holds its card at any age up to UNREAD_HELD_DAYS, never only ten or thirty minutes.
         AND NOT EXISTS (
           SELECT 1 FROM inbound_message m
            WHERE m.work_card_id = work_card.id AND json_extract(m.mail_authority_json, '$.partner') IS NOT NULL
-             AND m.received_at >= ?3 AND m.received_at <= ?4
-             AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND u.state <> 'CLAIMED')
+             AND m.received_at <= ?4
+             AND (
+               (m.received_at >= ?3 AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND u.state <> 'CLAIMED'))
+               OR (m.received_at >= ?5 AND EXISTS (SELECT 1 FROM partner_understood w WHERE w.inbound_message_id = m.id AND w.state = 'CLAIMED' AND w.detail LIKE '${WAITING_FOR_READER}%'))
+             )
         )
       ORDER BY created_at ASC
       LIMIT 1`,
   )
-    .bind(nowIso, MAX_WORK_ATTEMPTS, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString())
+    .bind(nowIso, MAX_WORK_ATTEMPTS, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
     .first<SweepCard>();
   if (!candidate) return null;
   const lease = new Date(now.getTime() + LEASE_MINUTES * 60_000).toISOString();
