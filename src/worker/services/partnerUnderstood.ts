@@ -10,6 +10,7 @@ import { credentialConfigured } from "../../shared/ai/providerCredentials";
 import { NO_MODEL_READER, central } from "../../shared/intake/inboundRead";
 import { partnerByEmail } from "../../shared/registry/partners";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
+import { chiefOfStaffFor } from "../../shared/work/chiefOfStaff";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { centralDay } from "../../shared/work/partnerBackBy";
 import { readMail } from "../effects/mail";
@@ -138,7 +139,9 @@ export type ChiefId = "aie_wren" | "aie_walker";
  * every West Peek OS agent and routes Top Barz or Productions mail to Walker in her read (`decision.handOffTo`).
  */
 export function chiefFor(from: string | null | undefined): ChiefId {
-  return partnerByEmail(addressOf(from ?? ""))?.firmUserId === "fu_scooter_taylor" ? "aie_walker" : "aie_wren";
+  // The partner's own chief of staff from the roster (Scooter's is Walker); anyone else, or no partner, is Wren's.
+  const partner = partnerByEmail(addressOf(from ?? ""));
+  return partner && chiefOfStaffFor(partner.fullName) === "Walker" ? "aie_walker" : "aie_wren";
 }
 const addressOf = (from: string) => (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
 
