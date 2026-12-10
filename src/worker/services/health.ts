@@ -6,7 +6,8 @@ import { ago, summarise, worstOf, type HealthCheck } from "../../shared/health/c
 // Reading them through their owning module keeps the one cast in the one file that owns it.
 import { browserConfigured } from "../effects/browserClient";
 import { STALE_AFTER_MINUTES } from "./dailyIntelligence";
-import { dailySpendUsd, workersAiConfigured } from "../ai/runAi";
+import { LP_MAIL_CLAUDE_ONLY, dailySpendUsd, workersAiConfigured } from "../ai/runAi";
+import { CLAUDE_LANE_KEYS } from "../../shared/ai/seatOrder";
 import { SEAT_WAIT_PREFIX } from "../ai/subscriptionSeats";
 import { actionName } from "../../shared/help/actionNames";
 
@@ -629,6 +630,36 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
         : `no card has waited on a seat for ${SEAT_WAIT_ALARM_HOURS} hours with nothing running`,
     remedy: seatStalled && seatStalled.n > 0
       ? "Every retry is refused before any seat is asked. Check subscription_seat_device for a spent mark that no longer holds, and the card's lane."
+      : undefined,
+  });
+
+  /*
+   * LP OR DEAL TEXT IN MAIL WAS READ BY CLAUDE ALONE (coordinator's decision 10 Dec 2026). Every run marked as reading
+   * LP mail in the last 7 days must have been sent to a Claude lane, or to none: one on any other lane is a leak.
+   */
+  const claudeKeys = [...CLAUDE_LANE_KEYS];
+  const lpMailOff = await one<{ n: number; example: string | null }>(
+    "ai_run_routing",
+    `SELECT COUNT(*) AS n, MIN(r.id) AS example FROM ai_run r
+       JOIN ai_run_routing g ON g.ai_run_id = r.id
+       LEFT JOIN provider_registry p ON p.id = r.provider_id
+      WHERE r.created_at >= ?1 AND g.explanation LIKE ?2 AND r.provider_id IS NOT NULL
+        AND (p.provider_key IS NULL OR p.provider_key NOT IN (${claudeKeys.map((_, i) => `?${i + 3}`).join(", ")}))`,
+    weekAgo,
+    `%${LP_MAIL_CLAUDE_ONLY}=1%`,
+    ...claudeKeys,
+  );
+  checks.push({
+    key: "lp_mail_off_claude",
+    label: "LP mail read by Claude alone",
+    state: lpMailOff === null ? "DEGRADED" : lpMailOff.n > 0 ? "DOWN" : "OK",
+    reading: lpMailOff === null
+      ? "could not be read"
+      : lpMailOff.n > 0
+        ? `${lpMailOff.n} read${lpMailOff.n === 1 ? "" : "s"} of LP or deal text in mail (e.g. ${lpMailOff.example}) went to a lane that is not Claude in the last 7 days`
+        : "every read of LP or deal text in mail in the last 7 days was on Claude, or on no lane",
+    remedy: lpMailOff && lpMailOff.n > 0
+      ? "LP text reached a model that is not Claude: read the run's routing attempts, stop the lane, and tell her which text went where."
       : undefined,
   });
 

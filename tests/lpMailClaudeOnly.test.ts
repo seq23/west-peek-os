@@ -6,6 +6,7 @@ import { LP_MAIL_CLAUDE_ONLY, runAi, wireDoorRefusal, type RunAiInput } from "..
 import { claimRun, markSeatExhausted, recordHeartbeat, reportRun, type Seat } from "../src/worker/ai/subscriptionSeats";
 import { LP_SEAT_WAIT, NOT_CLAUDE_FOR_LP_MAIL, orderSeats } from "../src/shared/ai/seatOrder";
 import { FIRST_READERS, understand } from "../src/worker/services/partnerUnderstood";
+import { runHealthChecks } from "../src/worker/services/health";
 
 /*
  * LP OR DEAL TEXT IN MAIL IS READ BY CLAUDE ALONE (coordinator's decision 10 Dec 2026, under her ask "Claude reads every
@@ -222,5 +223,22 @@ describe("the wire door and the seat order hold the rule on their own", () => {
     expect(lp.map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", false]]);
     expect(lp[1]!.reason).toBe(NOT_CLAUDE_FOR_LP_MAIL);
     expect(orderSeats(verdicts, "FIRST_READ").every((v) => v.available)).toBe(true);
+  });
+});
+
+describe("the health page says whether LP mail stayed on Claude (diagnostics sweep)", () => {
+  const check = async (e: Env = env()) => (await runHealthChecks(e)).find((c) => c.key === "lp_mail_off_claude");
+  it("OK while every marked read is on Claude; DOWN, naming the run, once one is on another lane; DEGRADED when it cannot be read", async () => {
+    expect((await check())?.state).toBe("OK");
+    const id = `air_lpmail_${crypto.randomUUID()}`;
+    await t.db.prepare("INSERT INTO ai_run (id, purpose, actor_type, actor_id, capability_requirement, sensitivity, privacy_mode, cost_mode, provider_id, model, status, cost_estimate_json, input_hash, trace_id, firm_scope, created_at) VALUES (?1, 'TEST read', 'SYSTEM', 'test', 'TEXT', 'INTERNAL', 'FRONTIER', 'NORMAL', 'prov_google_free', 'gemini', 'COMPLETED', '{}', 'h', 'trc_test', 'west-peek', ?2)").bind(id, new Date().toISOString()).run();
+    await t.db.prepare("INSERT INTO ai_run_routing (ai_run_id, task_class, selected_provider_key, selected_model, attempts_json, fallback_used, explanation, created_at) VALUES (?1, 'first-read', 'google_free', 'gemini', '[]', 0, ?2, ?3)").bind(id, ` model_plan_kind=FIRST_READ. ${LP_MAIL_CLAUDE_ONLY}=1: test.`, new Date().toISOString()).run();
+    const down = await check();
+    expect(down?.state).toBe("DOWN");
+    expect(down?.reading).toContain(id);
+    await t.db.prepare("DELETE FROM ai_run_routing WHERE ai_run_id = ?1").bind(id).run();
+    await t.db.prepare("DELETE FROM ai_run WHERE id = ?1").bind(id).run();
+    const broken = new Proxy(t.db, { get: (db, k) => (k === "prepare" ? (sql: string) => { if (sql.includes("ai_run_routing g")) throw new Error("D1 down"); return db.prepare(sql); } : Reflect.get(db, k)) });
+    expect((await check(makeTestEnv(broken as never, KEYS as Partial<Env>)))?.state).toBe("DEGRADED");
   });
 });
