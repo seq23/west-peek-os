@@ -553,5 +553,38 @@ describe("a chief's run stays on West Peek's own key (coordinator ruling 9 Dec 2
     const { run } = await runPinned(env, fetchImpl);
     expect(keys).toEqual(["ant-key", "seq-key"]);
     expect(run.status).toBe("COMPLETED");
+    // The move onto seq.taylor's key is a named event on this run, never only a console line (10 Dec 2026).
+    const ev = await t.db.prepare("SELECT payload_json FROM event_record WHERE event_type = 'ANTHROPIC_KEY_FAILOVER' AND object_id = ?1").bind(run.id).all<{ payload_json: string }>();
+    expect(ev.results.length, "one ANTHROPIC_KEY_FAILOVER event").toBe(1);
+    const payload = JSON.parse(ev.results[0]!.payload_json) as Record<string, unknown>;
+    expect(payload).toMatchObject({ from: "WP_ANTHROPIC_API_KEY", to: "WP_ANTHROPIC_API_KEY_SEQ", outcome: "answered" });
+    expect(ev.results[0]!.payload_json, "key names only, never key text").not.toMatch(/ant-key|seq-key/);
+  });
+
+  it("both keys refused: the failover is still a named event, the run is not COMPLETED", async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (new URL(url).host === "openrouter.ai") return openRouterDown(503)();
+      return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }), { status: 400 });
+    }) as unknown as typeof fetch;
+    const env = makeTestEnv(t.db, { OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key", WP_ANTHROPIC_API_KEY_SEQ: "seq-key" } as Partial<Env>);
+    const { run } = await runPinned(env, fetchImpl);
+    expect(run.status).not.toBe("COMPLETED");
+    const ev = await t.db.prepare("SELECT payload_json FROM event_record WHERE event_type = 'ANTHROPIC_KEY_FAILOVER' AND object_id = ?1").bind(run.id).all<{ payload_json: string }>();
+    expect(ev.results.length).toBe(1);
+    expect(JSON.parse(ev.results[0]!.payload_json)).toMatchObject({ outcome: "failed" });
+    expect(ev.results[0]!.payload_json).not.toMatch(/ant-key|seq-key/);
+  });
+
+  it("no backup key: a credit refusal writes no failover event", async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (new URL(url).host === "openrouter.ai") return openRouterDown(503)();
+      return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }), { status: 400 });
+    }) as unknown as typeof fetch;
+    const env = makeTestEnv(t.db, { OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key" } as Partial<Env>);
+    const { run } = await runPinned(env, fetchImpl);
+    const ev = await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'ANTHROPIC_KEY_FAILOVER' AND object_id = ?1").bind(run.id).first<{ n: number }>();
+    expect(ev!.n).toBe(0);
   });
 });

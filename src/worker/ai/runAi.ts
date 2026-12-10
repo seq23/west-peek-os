@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
-import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
+import { ANTHROPIC_KEY_FAILOVER, ANTHROPIC_PROVIDER_KEY, BACKUP_KEY_NAME, PRIMARY_KEY_NAME, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { BACKUP_SEATS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, modelRow, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
@@ -1051,8 +1051,21 @@ async function executeAttempt(
       .run();
     return (await env.WP_OS_DB.prepare("SELECT * FROM ai_run WHERE id = ?1").bind(running.id).first<AIRunRow>())!;
   }
+  // West Peek's key refused for credit and the call moved to seq.taylor's key: a named event on this run, answered or
+  // not, so the day her own key paid is on record (10 Dec 2026). Key names only; a failed write never fails the run.
+  const keyFailoverEvent = (outcome: "answered" | "failed", reason: string) =>
+    appendEvent(env, {
+      eventType: ANTHROPIC_KEY_FAILOVER,
+      actorType: actorTypeForEvent(rec.input.actor),
+      actorId: actorIdOf(rec.input.actor),
+      objectType: "ai_run",
+      objectId: running.id,
+      firmScope: rec.firmScope,
+      payload: { purpose: rec.input.purpose, employee: rec.input.aiEmployeeId ?? null, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, from: PRIMARY_KEY_NAME, to: BACKUP_KEY_NAME, outcome, reason: reason.slice(0, 300) },
+    }).catch(() => undefined);
   try {
     const sent = await adapter.complete(request);
+    if (sent.keyFailover) await keyFailoverEvent("answered", sent.keyFailover.reason);
     const response = masked.ok && masked.restore ? { ...sent, text: restoreModelText(sent.text, masked.restore) } : sent;
     /*
      * ── A REPLY THAT STOPPED AT ITS CAP IS NOT A COMPLETION (19 Sep 2026) ────────────────────────
@@ -1148,6 +1161,7 @@ async function executeAttempt(
     // Manual fallback: provider failure is visible, never silently discarded (§3.5).
     const reason = err instanceof Error ? err.message : String(err);
     attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "FAILED", detail: reason, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
+    if (reason.includes(`[${ANTHROPIC_KEY_FAILOVER}:`)) await keyFailoverEvent("failed", reason);
     if (reason.includes(WEST_PEEK_KEY_REFUSED)) {
       // Named, so a spent West Peek key is seen the day it happens (never a quiet move to another account's key).
       await appendEvent(env, {

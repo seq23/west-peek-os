@@ -50,6 +50,15 @@ export const ANTHROPIC_PROVIDER_KEY = "anthropic";
  */
 export const WEST_PEEK_KEY_REFUSED = "WEST_PEEK_KEY_REFUSED";
 
+/**
+ * The named event when West Peek's key is refused for credit and the call moves to seq.taylor's key
+ * (WP_ANTHROPIC_API_KEY_SEQ), whether that second key answers or not. runAi writes it to event_record on the ai_run,
+ * so she sees each day her own key paid (10 Dec 2026; it was a console line only). Key names, never key text.
+ */
+export const ANTHROPIC_KEY_FAILOVER = "ANTHROPIC_KEY_FAILOVER";
+export const PRIMARY_KEY_NAME = "WP_ANTHROPIC_API_KEY";
+export const BACKUP_KEY_NAME = "WP_ANTHROPIC_API_KEY_SEQ";
+
 /** The dated API version header Anthropic requires on every request. */
 const ANTHROPIC_VERSION = "2023-06-01";
 
@@ -80,13 +89,14 @@ export function createAnthropicAdapter(options: AnthropicOptions): ProviderAdapt
           throw new Error(`${err instanceof Error ? err.message : String(err)} [${WEST_PEEK_KEY_REFUSED}: West Peek's key refused for credit; a chief's run or LP or deal text never moves to seq.taylor's key]`);
         }
         if (!options.backupApiKey || !isCreditError(err)) throw err;
-        // Names only: which account answered goes to the log, never a key.
-        console.warn(`anthropic: WP_ANTHROPIC_API_KEY (info@westpeek) refused for credit or a usage limit; this call goes to WP_ANTHROPIC_API_KEY_SEQ (seq.taylor). ${err instanceof Error ? err.message.slice(0, 160) : ""}`);
+        // Names only: which account answered rides on the answer (or the error) as ANTHROPIC_KEY_FAILOVER, never a key.
+        const reason = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
         try {
-          return await callWith(options.backupApiKey, req);
+          const answer = await callWith(options.backupApiKey, req);
+          return { ...answer, keyFailover: { from: PRIMARY_KEY_NAME, to: BACKUP_KEY_NAME, reason } };
         } catch (second) {
           const why = second instanceof Error ? second.message : String(second);
-          throw new Error(`${why} (after WP_ANTHROPIC_API_KEY was refused: ${err instanceof Error ? err.message.slice(0, 120) : String(err)})`);
+          throw new Error(`${why} (after ${PRIMARY_KEY_NAME} was refused: ${reason.slice(0, 120)}) [${ANTHROPIC_KEY_FAILOVER}: ${PRIMARY_KEY_NAME} refused for credit; ${BACKUP_KEY_NAME} also failed]`);
         }
       }
     },
