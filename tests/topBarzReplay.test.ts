@@ -88,7 +88,7 @@ describe("inm_46c82a57 replayed: nothing is acted on before the read, and the re
       prompts.push(input.prompt);
       return {
         ok: true, detail: "ok", reader: "CLAUDE",
-        text: firstRead({ asks: ["google flow logo change", "get in line button needs to be a square not an oval to be consistent", "when switching people in and out of booth ------ timing mismatch"], next: "Porter plans the Top Barz edits.", decision: { kind: "change", property: "voting.topbarz.xyz", changes: true } }),
+        text: firstRead({ asks: ["google flow logo change", "get in line button needs to be a square not an oval to be consistent", "when switching people in and out of booth ------ timing mismatch"], next: "Porter plans the Top Barz edits.", decision: { kind: "change", property: "voting.topbarz.xyz" } }),
       };
     };
     const out = await dryReadMessage(env, RAW, { read: claude });
