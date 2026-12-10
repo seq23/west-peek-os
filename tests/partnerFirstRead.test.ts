@@ -393,7 +393,7 @@ describe("the reader ladder, through the real router", () => {
     geminiDown = false;
   });
 
-  it("routes ordinary chief text unchanged and masks actual committed LPs and deal figures in the provider request", async () => {
+  it("routes ordinary chief text unchanged, masks a committed LP's name (names only), and never sends a deal term to the free lane", async () => {
     await t.db.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_chief_masked', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test')").run();
     const read = (prompt: string) => maskedFreeRead(routed({ WP_GEMINI_API_KEY: "fixture-key" }), { prompt, firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" }, "google_free", "chief-draft");
     try {
@@ -402,10 +402,13 @@ describe("the reader ladder, through the real router", () => {
       expect(geminiCalls.at(-1)).toContain(everyday);
       const before = geminiCalls.length;
       geminiAnswer = () => "Draft for [Investor A].";
-      expect(await read("Summarize the term sheet for Larkspur Lantern Holdings. It calls for a management fee of 1.75%.")).toMatchObject({ ok: true, text: "Draft for Larkspur Lantern Holdings." });
+      expect(await read("Draft a thank-you to Larkspur Lantern Holdings for hosting the dinner.")).toMatchObject({ ok: true, text: "Draft for Larkspur Lantern Holdings." });
       expect(geminiCalls.length).toBe(before + 1);
       expect(geminiCalls.at(-1)).toContain("[Investor A]");
-      expect(geminiCalls.at(-1)).not.toMatch(/Larkspur|term sheet|management fee|1\.75/i);
+      expect(geminiCalls.at(-1)).not.toMatch(/Larkspur/i);
+      // A deal term is not masked (names only), so the router refuses it before any request is formed.
+      expect(await read("Summarize the term sheet for Larkspur Lantern Holdings. It calls for a management fee of 1.75%.")).toMatchObject({ ok: false });
+      expect(geminiCalls.length, "no free-lane call for deal terms").toBe(before + 1);
     } finally {
       geminiAnswer = null;
       await t.db.prepare("DELETE FROM lp_record WHERE id = 'lpr_chief_masked'").run();

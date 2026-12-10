@@ -262,13 +262,13 @@ describe("chief runner", () => {
     }
   });
 
-  it("masks marked deal figures, restores their meaning and leaves everyday text alone", () => {
+  it("masks names only (her ruling 10 Dec 2026): the name becomes a stand-in and comes back; figures and everyday text are left as written", () => {
     const everyday = "Sort the $25 event tickets and group the last 8 responses.";
-    expect(maskPrivateInputs([everyday], [], true).inputs).toEqual([everyday]);
+    expect(maskPrivateInputs([everyday], []).inputs).toEqual([everyday]);
     const fund = "Larkspur Lantern Holdings: the term sheet lists a management fee of 1.75% and post-money of $7.5M.";
-    const masked = maskPrivateInputs([fund], ["Larkspur Lantern Holdings"], true);
-    expect(masked.inputs[0]).not.toMatch(/Larkspur|term sheet|management fee|1\.75|7\.5|post-money/i);
+    const masked = maskPrivateInputs([fund], ["Larkspur Lantern Holdings"]);
+    expect(masked.inputs[0]).not.toMatch(/Larkspur/i);
+    expect(masked.inputs[0], "figures and deal words are not masked").toMatch(/management fee of 1\.75% and post-money of \$7\.5M/);
     expect(masked.restore(masked.inputs[0]!)).toBe(fund);
-    expect(maskPrivateInputs(["Larkspur Lantern Holdings put in $7.5M."], ["Larkspur Lantern Holdings"], true).inputs[0]).not.toMatch(/Larkspur|7\.5/);
   });
 });

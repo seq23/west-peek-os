@@ -271,15 +271,13 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     }
   }, 60_000);
 
-  it("text carrying a commitment amount reaches a training-permitting lane only masked: no deal term, no figure, and the answer comes back with them restored", async () => {
+  it("text carrying a commitment amount never reaches a training-permitting lane: only names are masked, so the masked step is skipped and the run waits for a seat", async () => {
     const v = vendors();
     const { run } = await runAi(env(), { ...NAMES_COMMITTED_LP(), inputs: ["Follow up with the prospect: their commitment amount is 2m."] }, { fetchImpl: v.fetchImpl });
-    const sent = v.seen.bodies.join("\n");
-    expect(v.seen.calls.length, "the masked free step was asked").toBeGreaterThan(0);
-    expect(sent).not.toMatch(/commitment amount/i);
-    expect(sent).not.toMatch(/\b2m\b/i);
-    expect(sent).toContain("[deal term 1]");
-    if (run.status !== "COMPLETED") expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
+    expect(v.seen.bodies.join("\n")).not.toMatch(/commitment amount|\b2m\b/i);
+    expect(v.seen.calls, "no vendor was asked: a deal term is never masked, so it never goes to a free lane").toEqual([]);
+    expect(run.status).not.toBe("COMPLETED");
+    expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:/);
   }, 60_000);
 
   it("the Mac treats a job that names a committed LP or carries deal terms as private, and prospect and brand work as not", () => {

@@ -200,7 +200,7 @@ export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chi
  * names are replaced by stand-ins (`maskPrivateInputs`: "[Investor A]"); the answer is
  * mapped back before it is parsed, so the brief carries his own words. FAILS CLOSED: if the commitment records cannot
  * be read, or the masked text still names a committed LP, Gemini is skipped (an `out` reader), never sent unmasked.
- * The router's own check stays behind it: a marker the mask missed is still refused before any request is formed.
+ * Figures and deal terms are not masked: the router's own check refuses them before any request is formed.
  */
 export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free", use: "mail" | "chief-draft" = "mail"): Promise<ReadOut> {
   // Text tied to a committed LP was declared private by its caller: no mask can be shown to cover it.
