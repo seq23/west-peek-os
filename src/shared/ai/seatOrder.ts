@@ -21,8 +21,8 @@
  */
 import ORDER_TABLE from "./modelOrder.json";
 
-export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "LP";
-export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "LP"]);
+export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "FIRST_READ" | "LP";
+export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "FIRST_READ", "LP"]);
 
 export interface LaneStep { lane: string; model?: string; masked_only?: boolean }
 interface LaneDef { company: string; where: string; worker?: string; mac?: string; free?: boolean; agy_group?: string; hook?: string }
@@ -101,10 +101,15 @@ export function isPrivateWork(m: ImportanceMarkers): boolean {
  */
 export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interpretation?: boolean; kind?: string | null }): WorkClass {
   if (isPrivateWork(m)) return "LP";
-  if (m.kind && (WORK_KINDS as readonly string[]).includes(m.kind) && m.kind !== "LP") return m.kind as WorkClass;
+  // THE PLAN'S RULE: an unknown kind is refused, never read on another kind's order (boss-os models/README.md).
+  if (m.kind != null && m.kind !== "" && !(WORK_KINDS as readonly string[]).includes(m.kind)) throw new Error(`${UNKNOWN_KIND}:${String(m.kind).slice(0, 40)} is not a kind in the model plan`);
+  if (m.kind && m.kind !== "LP") return m.kind as WorkClass;
   if (m.important === true) return "HIGH_STAKES";
   return m.seatFirst === true ? "BULK_WRITING" : "READING";
 }
+
+/** The named stop for a kind the plan does not have. */
+export const UNKNOWN_KIND = "UNKNOWN_KIND";
 
 /** Why a seat took no part in a call whose kind does not list it. */
 export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the Worker (model plan draft 3), so it took no part in this call";

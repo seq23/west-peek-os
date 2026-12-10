@@ -45,6 +45,13 @@
       { "lane": "claude_seat", "model": "sonnet" },
       { "lane": "claude_api", "model": "sonnet" }
     ] },
+    "FIRST_READ": { "kind": "first_read", "lanes": [
+      { "lane": "claude_seat", "model": "sonnet" },
+      { "lane": "agy_claude", "model": "claude-sonnet-5-5-high" },
+      { "lane": "claude_api", "model": "sonnet" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
+      { "lane": "codex_seat" }
+    ] },
     "LP": { "kind": "LP", "second_opinion": true, "lanes": [
       { "lane": "claude_seat", "model": "opus" },
       { "lane": "codex_seat" },

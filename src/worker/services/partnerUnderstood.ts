@@ -113,16 +113,19 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
 }
 
 /**
- * THE FIRST READ'S READERS (model plan draft 3, 4 Dec 2026; reading work, kind 3). "SEAT" is one call down the whole
- * READING chain (free Gemini → Workers AI → OpenRouter free → Claude), and the fence in runAi decides: mail naming a
- * committed LP or carrying a deal term takes the LP row (Claude, Codex, then free lanes on masked text only). Then
- * Workers AI on its own binding, and free Gemini through `maskedFreeRead`, which masks only real LP data; then no
- * first read at all. The reader names are kept: inboundRead orders them by who sent the message.
+ * THE FIRST READ OF EVERY INBOUND EMAIL (her ruling 9 Dec 2026: "stupid models shouldnt get the first read when we are
+ * sending things....sorting is fine for a cheaper model but not the first read so we can route things to the proper
+ * agent"). One call down the model plan's `first_read` kind (boss-os chains.json): Claude seat (sonnet) → agy Claude
+ * (Mac only, skipped by name on the Worker) → Claude API (sonnet) → agy Gemini (Mac only) → Codex. No free lane is in
+ * that kind. Real LP data is moved by the fence in runAi to the plan's own `wpos_lp` kind, never by this list.
+ *
+ * REGRESSION FIXED HERE: #657 (92a55a69, 4 Dec 2026) put this reader on kind 3 READING (free Gemini first) and kept two
+ * free readers behind it (Workers AI, masked free Gemini), so from 4 Dec every partner email was first read by free
+ * models. `neverPaid: false`: the plan's Claude API step is a step of this kind, not something to skip.
  */
+export const FIRST_READ_KIND = "FIRST_READ";
 export const FIRST_READERS: readonly Reader[] = [
-  { name: "SEAT", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: "READING" } }) },
-  { name: "WORKERS_AI", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: "READING", ownBinding: true, providerKey: "workers_ai" } }) },
-  { name: "GEMINI", read: (env, input) => maskedFreeRead(env, input, "google_free") },
+  { name: "FIRST_READ", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, neverPaid: false } }) },
 ];
 
 /**
