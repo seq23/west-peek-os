@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adapterFor } from "../src/worker/ai/routing";
 import { claudePoolFrom } from "../src/worker/ai/providers/claudePool";
+import { createAnthropicAdapter } from "../src/worker/ai/providers/anthropic";
 import { isProviderOutage, outageKind, shouldBackOff } from "../src/shared/ai/providerFailure";
 import type { Env } from "../src/worker/env";
 import { fakeLedger, ledgerEnv, POOL_YES, type FakeLedger } from "./helpers/claudePool";
@@ -98,6 +99,14 @@ describe("the pool's per-key answer decides which key may be sent", () => {
     const a = anthropic({ wp: ok, seq: ok });
     const err = await build(ledger, BOTH, a, { westPeekKeyOnly: true }).complete(req).catch((e: Error) => e);
     expect(String(err)).toMatch(/claude_pool_refused:CLAUDE_API_CAP/);
+    expect(a.keys).toEqual([]);
+  });
+
+  it("the adapter itself, even if handed her key beside westPeekKeyOnly, never moves a chief's run onto it at the pool's westpeek stop", async () => {
+    const ledger = fakeLedger({ answer: poolSays({ keys: { westpeek: { allow: false, stop: "CLAUDE_API_CAP" }, seq: { allow: true, stop: null } } }) });
+    const a = anthropic({ wp: ok, seq: ok });
+    const adapter = createAnthropicAdapter({ baseUrl: "https://api.anthropic.test", model: "claude-sonnet-5-5", apiKey: "wp", backupApiKey: "seq", westPeekKeyOnly: true, pool: claudePoolFrom(ledgerEnv(ledger)), fetchImpl: a.fetchImpl });
+    await expect(adapter.complete(req)).rejects.toThrow(/claude_pool_refused:CLAUDE_API_CAP/);
     expect(a.keys).toEqual([]);
   });
 
