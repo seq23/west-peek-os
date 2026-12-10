@@ -28,7 +28,7 @@ import { readFileSync } from "node:fs";
  * Every LP, person and firm named here is made up.
  */
 
-const fence = vi.hoisted(() => ({ committedUnreadable: false, maskThrows: false, maskMisses: false, maskKeepsFigures: false, classifierBlind: false }));
+const fence = vi.hoisted(() => ({ committedUnreadable: false, maskThrows: false, maskMisses: false, classifierBlind: false }));
 
 // A classifier that misses a field (the bug class of the third review, F1): it calls everything public. The wire door
 // must still refuse, on the exact request, before any vendor is asked.
@@ -58,7 +58,6 @@ vi.mock("../src/worker/ai/scrub", async (importOriginal) => {
       if (fence.maskThrows) throw new Error("masking blew up");
       const out = real.maskPrivateInputs(...args);
       // A mask that misses: it reports success but hands back the text unchanged.
-      if (fence.maskKeepsFigures) return { ...out, inputs: out.inputs.map((t) => t.replace(/\[amount \d+\]/g, (tag) => out.restore(tag))) };
       return fence.maskMisses ? { ...out, inputs: [...args[0]] } : out;
     },
   };
@@ -68,9 +67,16 @@ let t: TestDb;
 const ACTOR: Actor = { type: "HUMAN", firmUserId: "fu_pat_example", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] };
 const env = (): Env => makeTestEnv(t.db, { OPENROUTER_API_KEY: "or", GEMINI_API_KEY: "g" });
 
-/** A made-up committed LP, a deal term and an amount: the three things the masked step must never let out. */
+/**
+ * A made-up committed LP. Masking is names only (her ruling 10 Dec 2026, "just mask names only"): LP text naming the LP
+ * goes to a free lane with the name masked; LP text that also carries a deal term or an amount never goes to a free lane
+ * at all, since figures are not masked.
+ */
 const LP_NAME = "Quillfeather Harbor Trust";
-const LP_TEXT = `Draft a thank-you note to ${LP_NAME}; their commitment amount is $2.5M.`;
+const LP_TEXT = `Draft a thank-you note to ${LP_NAME} for the call last week.`;
+const DEAL_TEXT = `Draft a thank-you note to ${LP_NAME}; their commitment amount is $2.5M.`;
+/** The masked step's refusal when text is still private once its names are masked. */
+const ONLY_NAMES = /^masking left LP data \(.*\): only names are masked$/;
 const FUND_SIDE_MACHINE = MACHINE_REGISTRY.find((m) => FUND_SIDE_MACHINE_KEYS.has(m.key))!.id;
 
 const LP_CALL = (extra: Partial<RunAiInput> = {}): RunAiInput => ({
@@ -176,7 +182,6 @@ beforeEach(async () => {
   fence.committedUnreadable = false;
   fence.maskThrows = false;
   fence.maskMisses = false;
-  fence.maskKeepsFigures = false;
   fence.classifierBlind = false;
   // No seat is awake: the LP row's seats cannot take it, so the masked step is the only way on.
   await t.db.prepare("DELETE FROM subscription_seat_device").run();
@@ -188,7 +193,7 @@ beforeEach(async () => {
 });
 
 describe("the LP row's masked step (model plan draft 3)", () => {
-  it("a free lane sees only stand-ins: no LP name, no deal term, no amount; the answer comes back with the name restored", async () => {
+  it("a free lane sees only stand-ins for names: the LP's name never leaves; the answer comes back with the name restored", async () => {
     const v = vendors();
     const { run } = await runAi(env(), LP_CALL(), { fetchImpl: v.fetchImpl });
     expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
@@ -238,12 +243,11 @@ describe("the masked step fails closed: no free lane is asked at all", () => {
     expectSeatWait(run);
   }, 60_000);
 
-  it("2c. a mask that masks every name but leaves a figure behind: nothing goes out", async () => {
-    fence.maskKeepsFigures = true;
+  it("2c. names masked but a deal term and an amount still in the text (only names are masked): nothing goes out", async () => {
     const v = vendors();
-    const { run } = await runAi(env(), LP_CALL(), { fetchImpl: v.fetchImpl });
+    const { run } = await runAi(env(), LP_CALL({ inputs: [DEAL_TEXT] }), { fetchImpl: v.fetchImpl });
     expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
-    expectSkipped(/^masking left a figure$/);
+    expectSkipped(ONLY_NAMES);
     expectSeatWait(run);
   }, 60_000);
 
@@ -323,13 +327,13 @@ describe("F1: committed-LP text is spotted by its short name, a contact, an emai
     await t.db.prepare("INSERT OR IGNORE INTO person (id, full_name, email, organization) VALUES ('per_quill', ?1, ?2, ?3)").bind(CONTACT, `dana@${LP_DOMAIN}`, LP_NAME).run();
   });
 
-  it("the reviewer's repro: a short name, a contact and a bare amount never reach a vendor raw", async () => {
+  it("the reviewer's repro: a short name, a contact and a bare amount never reach a vendor (the amount keeps it off every free lane)", async () => {
     const v = vendors();
     const { run } = await runAi(env(), LP_CALL({ inputs: ["Close-out from our call with Quillfeather: Dana Reyes confirmed they are in for 2M at first close, wiring next week."] }), { fetchImpl: v.fetchImpl });
     expectNoLpIdentity(v.seen);
-    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
-    expect(v.seen.bodies.join("\n"), "stand-ins went out in their place").toMatch(/\[Investor [A-Z]+\][\s\S]*\[amount 1\]/);
-    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+    expect(v.seen.bodies, "no vendor of any kind was asked").toEqual([]);
+    expectSkipped(ONLY_NAMES);
+    expectSeatWait(run);
   }, 60_000);
 
   it("a contact's first name alone, in LP text, is masked too", async () => {
@@ -430,7 +434,7 @@ describe("F1: the partner-mail readers honour a committed-LP declaration", () =>
   }, 60_000);
 });
 
-describe("F2: declared-private text is never masked out, and the LP row's masked step masks every figure and company", () => {
+describe("F2: declared-private text is never masked out, and LP text with figures never reaches a free lane (names only are masked)", () => {
   beforeAll(async () => {
     await t.db.prepare("INSERT OR IGNORE INTO canonical_company (id, canonical_name, created_by) VALUES ('co_acme', ?1, 'fu_pat_example')").bind(PORTFOLIO).run();
     await t.db.prepare("INSERT OR IGNORE INTO portfolio_update (id, company_id, received_at, source, created_by) VALUES ('pu_acme', 'co_acme', '2026-11-30', 'EMAIL', 'fu_pat_example')").run();
@@ -448,29 +452,19 @@ describe("F2: declared-private text is never masked out, and the LP row's masked
     expect(run.status).not.toBe("COMPLETED");
   }, 60_000);
 
-  it("LP text the fence found: every bare figure, percentage and portfolio company is masked before a free lane", async () => {
-    const v = vendors();
-    const { run } = await runAi(
-      env(),
-      LP_CALL({ inputs: [`${LP_NAME} asked for the quarter: called 4,200,000 of 10,000,000; NAV 4.6M. Acme Robotics revenue 1.2M, up 30%.`] }),
-      { fetchImpl: v.fetchImpl },
-    );
-    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
-    expectNoLpIdentity(v.seen);
-    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
-  }, 60_000);
-
-  it("LP text the fence found: figures written in words, k/m shorthand and bare digits are masked before a free lane", async () => {
-    const v = vendors();
-    const { run } = await runAi(
-      env(),
-      LP_CALL({ inputs: [`${LP_NAME} is in for two million, maybe half a million more; fees of fifty thousand, twenty percent carry; also 2.5m, 250k and 1,000,000.`] }),
-      { fetchImpl: v.fetchImpl },
-    );
-    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
-    expect(v.seen.bodies.join("\n"), "no figure in words or shorthand left").not.toMatch(/two million|half a million|fifty thousand|twenty percent|2\.5m|250k|1,000,000/i);
-    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
-  }, 60_000);
+  it("LP text with figures (bare, percentages, in words, k/m shorthand) and a portfolio company: figures are never masked, so no free lane is asked", async () => {
+    for (const text of [
+      `${LP_NAME} asked for the quarter: called 4,200,000 of 10,000,000; NAV 4.6M. Acme Robotics revenue 1.2M, up 30%.`,
+      `${LP_NAME} is in for two million, maybe half a million more; fees of fifty thousand, twenty percent carry; also 2.5m, 250k and 1,000,000.`,
+    ]) {
+      logSpy.mockClear();
+      const v = vendors();
+      const { run } = await runAi(env(), LP_CALL({ inputs: [text] }), { fetchImpl: v.fetchImpl });
+      expect(v.seen.bodies, `no vendor of any kind was asked: ${text}`).toEqual([]);
+      expectSkipped(ONLY_NAMES);
+      expectSeatWait(run);
+    }
+  }, 120_000);
 
   it("the masked pass reaches only the plan's free lanes: a paid lane whose terms permit training is never asked", async () => {
     // A paid OpenRouter lane marked training-permitted, the free lanes stood down, and the lever open to paid lanes.
@@ -506,9 +500,9 @@ describe("the masked pass's lane rule is the plan's free lanes, by name", () => 
 });
 
 describe("outage: the committed-LP records fail closed at the source", () => {
-  it("a contacts or portfolio read that throws makes the whole list unreadable (every LP-row call then stops)", async () => {
+  it("a contacts or people read that throws makes the whole list unreadable (every LP-row call then stops)", async () => {
     const { committedLps } = await vi.importActual<typeof import("../src/worker/ai/committedLps")>("../src/worker/ai/committedLps");
-    for (const broken of ["lp_contact_link", "person", "canonical_company"]) {
+    for (const broken of ["lp_contact_link", "person"]) {
       const real = env();
       const db = real.WP_OS_DB;
       const flaky = { ...real, WP_OS_DB: { prepare: (sql: string) => (sql.includes(broken) ? { bind: () => ({ all: async () => { throw new Error("D1 down"); } }) } : db.prepare(sql)) } } as unknown as Env;
@@ -602,14 +596,30 @@ describe("third review: purpose, titled surnames, fund figures and spoken figure
     expect(v.seen.bodies.join("\n"), "it went out as LP work, masked").toMatch(/\[Investor [A-Z]+\]/);
   }, 60_000);
 
-  it("F2 repro: a contact's surname after an honorific is LP data, and the surname and the amount are masked", async () => {
+  it("F2/F3 repros: a titled surname with an amount, fund figures with no marker phrase: LP data, and with figures left in (names only are masked) no free lane is asked", async () => {
+    for (const text of [
+      "Call with Ms. Reyes: they will wire 2M next week.",
+      "Fund I quarter: called 4,200,000 of 10,000,000 committed; NAV 4.6M.",
+      "Fund I update: our LPs have committed $12M so far against a $25M target.",
+    ]) {
+      logSpy.mockClear();
+      const v = vendors();
+      const { run } = await runAi(env(), LP_CALL({ inputs: [text] }), { fetchImpl: v.fetchImpl });
+      expect(v.seen.bodies, `no vendor of any kind was asked: ${text}`).toEqual([]);
+      expectSkipped(ONLY_NAMES);
+      expectSeatWait(run);
+    }
+  }, 120_000);
+
+  it("F4 under names-only: once the name is masked the fence no longer finds LP data, so the free lane gets the sentence with the name masked and the figure as written", async () => {
     const v = vendors();
-    await runAi(env(), LP_CALL({ inputs: ["Call with Ms. Reyes: they will wire 2M next week."] }), { fetchImpl: v.fetchImpl });
+    const { run } = await runAi(env(), LP_CALL({ inputs: ["Quillfeather can go to twelve point five million."] }), { fetchImpl: v.fetchImpl });
     const sent = v.seen.bodies.join("\n");
     expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
-    expect(sent, "stand-ins went out in their place").toMatch(/Ms\. \[Investor [A-Z]+\][\s\S]*\[amount 1\]/);
-    expect(sent).not.toMatch(/Reyes/i);
-    expect(sent).not.toMatch(/\b2M\b/);
+    expect(sent).not.toMatch(/Quillfeather/i);
+    expect(sent, "the name went out as a stand-in, nothing else changed").toMatch(/\[Investor A\] can go to twelve point five million\./);
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
+    expect(run.output_text ?? "").toContain("Quillfeather");
   }, 60_000);
 
   it("F2 from the records alone: 'Ms. Reyes' with no figure and no LP word is LP data, and the surname is masked", async () => {
@@ -619,29 +629,6 @@ describe("third review: purpose, titled surnames, fund figures and spoken figure
     expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
     expect(sent).not.toMatch(/Reyes/i);
     expect(sent, "it went out as LP work, masked").toMatch(/Ms\. \[Investor [A-Z]+\]/);
-  }, 60_000);
-
-  it("F3 repro: fund figures with no marker phrase are LP data, and every figure is masked", async () => {
-    for (const text of [
-      "Fund I quarter: called 4,200,000 of 10,000,000 committed; NAV 4.6M.",
-      "Fund I update: our LPs have committed $12M so far against a $25M target.",
-    ]) {
-      const v = vendors();
-      await runAi(env(), LP_CALL({ inputs: [text] }), { fetchImpl: v.fetchImpl });
-      expect(v.seen.bodies.length, `the masked free step was really asked: ${text}`).toBeGreaterThan(0);
-      expect(v.seen.bodies.join("\n"), text).not.toMatch(/4,200,000|10,000,000|4\.6M|\$?12M|\$?25M/);
-      expect(v.seen.bodies.join("\n"), "the figures went out as stand-ins").toMatch(/\[amount 1\][\s\S]*\[amount 2\]/);
-    }
-  }, 120_000);
-
-  it("F4 repro: a spoken figure is masked whole, and the masked reader still gets a usable sentence", async () => {
-    const v = vendors();
-    const { run } = await runAi(env(), LP_CALL({ inputs: ["Quillfeather can go to twelve point five million."] }), { fetchImpl: v.fetchImpl });
-    const sent = v.seen.bodies.join("\n");
-    expect(v.seen.bodies.length, "the masked free step was really asked").toBeGreaterThan(0);
-    expect(sent).not.toMatch(/twelve|point|five|million/i);
-    expect(sent, "one stand-in for the whole phrase, the sentence kept").toMatch(/\[Investor A\] can go to \[amount 1\]\./);
-    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
   }, 60_000);
 });
 
@@ -768,18 +755,17 @@ describe("third review F3: fund figures are LP data with or without a marker phr
   });
 });
 
-describe("third review F4: a spoken figure is one phrase, masked whole, and the reader keeps a usable sentence", () => {
-  const masked = (text: string): string => maskPrivateInputs([text], ["Quillfeather"], false, { allFigures: true }).inputs[0]!;
-  it("each phrase becomes one stand-in and nothing of it is left", () => {
-    expect(masked("Quillfeather can go to twelve point five million.")).toBe("[Investor A] can go to [amount 1].");
-    expect(masked("Quillfeather is in for two and a half million.")).toBe("[Investor A] is in for [amount 1].");
-    expect(masked("Quillfeather wants half a million more.")).toBe("[Investor A] wants [amount 1] more.");
-    expect(masked("Quillfeather said 1 point 2 million, maybe 1.2bn.")).toBe("[Investor A] said [amount 1], maybe [amount 2].");
-    expect(masked("Quillfeather asked for twenty percent of the round.")).toBe("[Investor A] asked for [amount 1] of the round.");
+describe("masking is names only (her ruling 10 Dec 2026): figures, deal terms and companies are left as written", () => {
+  const masked = (text: string): string => maskPrivateInputs([text], ["Quillfeather"]).inputs[0]!;
+  it("only the name becomes a stand-in", () => {
+    expect(masked("Quillfeather can go to twelve point five million.")).toBe("[Investor A] can go to twelve point five million.");
+    expect(masked("Quillfeather said 1.2bn; carried interest 20%; Acme Robotics revenue 1.2M.")).toBe("[Investor A] said 1.2bn; carried interest 20%; Acme Robotics revenue 1.2M.");
+    expect(masked("Nothing private here: 40 seats on Dec 4.")).toBe("Nothing private here: 40 seats on Dec 4.");
   });
-  it("the restore puts the whole phrase back", () => {
-    const m = maskPrivateInputs(["Quillfeather can go to twelve point five million."], ["Quillfeather"], false, { allFigures: true });
-    expect(m.restore("Thanks [Investor A], [amount 1] noted.")).toBe("Thanks Quillfeather, twelve point five million noted.");
+  it("the restore puts the name back", () => {
+    const m = maskPrivateInputs(["Quillfeather can go to twelve point five million."], ["Quillfeather"]);
+    expect(m.count).toBe(1);
+    expect(m.restore("Thanks [Investor A], noted.")).toBe("Thanks Quillfeather, noted.");
   });
 });
 

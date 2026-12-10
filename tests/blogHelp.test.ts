@@ -19,6 +19,23 @@ import {
 } from "../src/worker/services/blogHelp";
 import { lintExecEmail } from "../src/shared/email/execEmail";
 
+/*
+ * A model reads each new email at the door (her ruling 10 Dec 2026: nothing is acted on before a model has read it).
+ * Only the door's read of a new email is answered here (a question for the chief, no site); every other call is the real runAi.
+ */
+vi.mock("../src/worker/ai/runAi", async (orig) => {
+  const actual = await orig<typeof import("../src/worker/ai/runAi")>();
+  const { replyIntent } = await import("./helpers/aiShapes");
+  return {
+    ...actual,
+    runAi: (async (e: Parameters<typeof actual.runAi>[0], input: Parameters<typeof actual.runAi>[1]) => {
+      const prompt = (input as { inputs?: string[] }).inputs?.join("\n") ?? "";
+      if (!prompt.includes("a new email to the firm's operating system (os@)")) return actual.runAi(e, input);
+      return { run: { id: "run_door_read", status: "COMPLETED", output_text: replyIntent({ intent: "CONTINUE", door: "ANSWER", reason: "a model read it" }), failure_reason: null } } as never;
+    }) as typeof actual.runAi,
+  };
+});
+
 /** Chief mail keeps the original words. Existing, typed blog cards still render and deliver. */
 let t: TestDb;
 let env: Env;

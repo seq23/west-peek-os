@@ -54,9 +54,13 @@ const awake = (seat: Seat, canSearch: boolean): Promise<void> =>
   recordHeartbeat(env(), { seat, deviceId: "mac-test", hostname: "her-mac", ...(canSearch ? { capabilities: [SEAT_SEARCH_CAPABILITY] } : { capabilities: [] }) });
 
 /** Every vendor call recorded; the search model answers with text a test can recognise. */
-function vendors(): { fetchImpl: typeof fetch; models: string[] } {
+function vendors(opts: { fail?: boolean } = {}): { fetchImpl: typeof fetch; models: string[] } {
   const models: string[] = [];
   const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (opts.fail) {
+      models.push("(failed)");
+      return new Response(JSON.stringify({ error: { message: "upstream unavailable" } }), { status: 503, headers: { "content-type": "application/json" } });
+    }
     let model = "";
     try {
       model = String((JSON.parse(String(init?.body ?? "{}")) as { model?: string }).model ?? "");
@@ -129,12 +133,16 @@ beforeEach(async () => {
   await t.db.prepare("DELETE FROM provider_lane_health").run();
   // Each case starts with an empty run log: the router re-ranks a duty kind's lanes from it (13 Nov 2026).
   await t.db.prepare("DELETE FROM ai_run_routing").run();
+  // Her agy/Codex switch starts OFF, as in production (her rulings 10 Dec 2026).
+  await backupSwitch(false);
 });
+/** Her agy and Codex switch on the AI controls page. Off: Codex is never in a row; on: it comes last. */
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
 
 describe("Parker's collision, resolved: Free only, a search call, a seat that can search", () => {
   beforeEach(() => setLever("FREE_ONLY"));
 
-  it("a routine search starts on the $0 search lane; when that lane stops by name the Codex seat serves it at $0, with the counted searches on the row", async () => {
+  it("a routine search starts on the $0 search lane; when that lane stops by name the Claude Code seat serves it at $0, with the counted searches on the row", async () => {
     await awake("claude_code", true);
     const c = claimer(["claude_code"]);
     const v = vendors();
@@ -144,7 +152,7 @@ describe("Parker's collision, resolved: Free only, a search call, a seat that ca
     expect(run.output_text).toContain("SEAT SEARCH ANSWER (claude_code)");
     expect(run.model).toBe("claude-code-local");
     // 13 Nov 2026: routine work starts free. The free search lane was asked first and found nothing it may show
-    // (the stub returns no sources), so the same run moved up to Codex. No model that costs money was asked.
+    // (the stub returns no sources), so the same run moved up to Claude Code. No model that costs money was asked.
     expect(v.models.filter(Boolean), "no paid search model was asked").toEqual([]);
     const attempts = JSON.parse((await t.db.prepare("SELECT attempts_json FROM ai_run_routing WHERE ai_run_id = ?1").bind(run.id).first<{ attempts_json: string }>())!.attempts_json) as Array<{ provider_key: string; outcome: string }>;
     expect(attempts.map((a) => [a.provider_key, a.outcome])).toEqual([["free_search", "FAILED_OVER"], ["claude_code", "COMPLETED"]]);
@@ -206,7 +214,7 @@ describe("Parker's collision, resolved: Free only, a search call, a seat that ca
   }, 60_000);
 });
 
-describe("MODERATE — the ladder for a search call: Codex then Claude Code for routine work, Claude Code then Codex for important work, then the paid search model", () => {
+describe("MODERATE — the ladder for a search call: Claude Code, then the paid search model; her Codex only with her switch on, and last", () => {
   beforeEach(() => setLever("MODERATE"));
 
   it("a routine search call (READING) leads on Claude Code, its only Worker seat: Codex is never handed it, even awake; Claude out of usage goes to the paid search model (model plan draft 3)", async () => {
@@ -222,7 +230,7 @@ describe("MODERATE — the ladder for a search call: Codex then Claude Code for 
     expect(v.models, "no money was spent").toEqual([]);
     const routing = await t.db.prepare("SELECT explanation FROM ai_run_routing WHERE ai_run_id = ?1").bind(run.id).first<{ explanation: string }>();
     expect(routing!.explanation).toContain("model_plan_kind=READING");
-    expect(routing!.explanation, "the Mac-only lane is skipped by name").toContain("Skipped agy_gemini");
+    expect(routing!.explanation, "switch off: her agy lane is not in the row at all, not even as a skip").not.toContain("agy_gemini");
 
     await t.db.prepare("DELETE FROM subscription_seat_device").run();
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
@@ -237,19 +245,34 @@ describe("MODERATE — the ladder for a search call: Codex then Claude Code for 
     expect(c2.handled.map((r) => r.seat), "Codex is not in the READING row").toEqual(["claude_code"]);
   }, 90_000);
 
-  it("an important search call: Codex takes it when Claude Code is out of usage, in the same run", async () => {
+  it("an important search call with Claude Code out of usage: switch off, the paid search model, never Codex; on, Codex only when the paid search model fails, in the same run", async () => {
+    const base = SEARCH_CALL();
+    const IMPORTANT = { ...base, budgetContext: { ...base.budgetContext, important: true } };
     await awake("claude_code", true);
     await awake("codex", true);
-    const c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
-    const v = vendors();
-    const base = SEARCH_CALL();
-    const { run } = await runAi(env(), { ...base, budgetContext: { ...base.budgetContext, important: true } }, { fetchImpl: v.fetchImpl });
+    let c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
+    let v = vendors();
+    const { run: off } = await runAi(env(), IMPORTANT, { fetchImpl: v.fetchImpl });
     await c.stop();
-    expect(run.status).toBe("COMPLETED");
+    expect(off.status, off.failure_reason ?? "").toBe("COMPLETED");
+    expect(off.output_text, "switch off: West Peek's paid search, never her Codex").toContain("PAID SEARCH ANSWER");
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
+
+    // On, with the paid search model failing: Codex takes it, last, in the same run.
+    await t.db.prepare("DELETE FROM subscription_seat_device").run();
+    await t.db.prepare("DELETE FROM subscription_seat_run").run();
+    await backupSwitch(true);
+    await awake("claude_code", true);
+    await awake("codex", true);
+    c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
+    v = vendors({ fail: true });
+    const { run } = await runAi(env(), IMPORTANT, { fetchImpl: v.fetchImpl });
+    await c.stop();
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(run.output_text).toContain("SEAT SEARCH ANSWER (codex)");
     expect(c.handled.map((r) => r.seat)).toEqual(["claude_code", "codex"]);
-    expect(v.models, "no money was spent").toEqual([]);
-  }, 60_000);
+    expect(v.models.length, "the paid search model was asked before her Codex").toBeGreaterThan(0);
+  }, 90_000);
 
   it("falls through to the paid search model when the seat answers without searching — never to memory", async () => {
     await awake("claude_code", true);
@@ -495,11 +518,13 @@ describe("a seat search is given long enough to finish (wc_bd8b68cb, 14 Nov 2026
   it("Walker's research call (2,500 tokens declared) parks each seat leg with at least the longest measured seat search, never the ~169s token arithmetic gives", async () => {
     // Measured on production subscription_seat_run, 14 Nov: claim to report up to 348s, plus up to ~30s to be claimed.
     const LONGEST_MEASURED_SEARCH_S = 348 + 30;
-    // Two legs: a HIGH_STAKES search (kind 1) leads on Claude Code and hands on to Codex when Claude is out of usage.
+    // Two legs: a HIGH_STAKES search (kind 1) leads on Claude Code and, with her switch on and the paid search model
+    // failing, hands on to Codex last when Claude is out of usage.
+    await backupSwitch(true);
     await awake("claude_code", true);
     await awake("codex", true);
     const c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
-    const v = vendors();
+    const v = vendors({ fail: true });
     const { run } = await runAi(
       env(),
       { ...SEARCH_CALL(), purpose: "Walker: West Peek Productions research", budgetContext: { requiresSearch: true, expectedOutputTokens: 2500, preferredModel: SEARCH_MODEL, providerKey: "openrouter", kind: "HIGH_STAKES" } },

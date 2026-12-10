@@ -34,14 +34,6 @@ const EMAIL_SQL = `SELECT DISTINCT LOWER(p.email) AS email FROM person p
    WHERE p.email IS NOT NULL AND EXISTS (SELECT 1 FROM lp_record r WHERE ${COMMITTED_WHERE}
      AND (LOWER(r.legal_name) = LOWER(p.organization)
           OR EXISTS (SELECT 1 FROM lp_contact_link l WHERE l.lp_record_id = r.id AND LOWER(l.contact_label) = LOWER(p.full_name))))`;
-/** Portfolio companies (a position held, or an update received) and their aliases: masked on the LP row, never a fence trigger. */
-const PORTFOLIO_SQL = `SELECT c.canonical_name AS name, c.legal_name AS legal FROM canonical_company c
-   WHERE c.firm_scope = ?1 AND (EXISTS (SELECT 1 FROM position p WHERE p.company_id = c.id)
-                             OR EXISTS (SELECT 1 FROM portfolio_update u WHERE u.company_id = c.id))`;
-const ALIAS_SQL = `SELECT a.alias AS alias FROM company_alias a JOIN canonical_company c ON c.id = a.company_id
-   WHERE c.firm_scope = ?1 AND (EXISTS (SELECT 1 FROM position p WHERE p.company_id = c.id)
-                             OR EXISTS (SELECT 1 FROM portfolio_update u WHERE u.company_id = c.id))`;
-
 export interface CommittedLpList {
   /**
    * Every way a text can name a committed LP: legal names, the short name people say ("Quillfeather" for "Quillfeather
@@ -54,8 +46,6 @@ export interface CommittedLpList {
    * contact's name ("Dana", "Reyes"). Over-masking costs nothing there; a missed variant would leave.
    */
   maskNames?: string[];
-  /** Portfolio companies and their aliases: the LP row's masked step replaces them with company stand-ins. */
-  companyNames?: string[];
   /**
    * The surnames of the people on a committed LP's record ("Reyes" for "Dana Reyes"; "Garcia-Lopez" and each part).
    * The fence counts one only in a person's form ("Ms. Reyes", "Reyes, J.", "Reyes from …") or an LP sentence
@@ -145,8 +135,6 @@ export async function committedLps(env: Env, firmScope: string): Promise<Committ
     const lps = await all<{ id: string; legal_name: string; lp_type: string | null }>(COMMITTED_LP_SQL);
     const contacts = await all<{ label: string }>(CONTACT_SQL);
     const emails = await all<{ email: string }>(EMAIL_SQL);
-    const companies = await all<{ name: string; legal: string | null }>(PORTFOLIO_SQL);
-    const aliases = await all<{ alias: string }>(ALIAS_SQL);
     const ok = (n: unknown): n is string => typeof n === "string" && n.trim().length > 0;
     const names = new Set<string>();
     const mask = new Set<string>();
@@ -176,12 +164,9 @@ export async function committedLps(env: Env, firmScope: string): Promise<Committ
       const domain = e.email.split("@")[1]?.trim();
       if (domain && domain.includes(".") && !WEBMAIL.has(domain)) names.add(domain);
     }
-    const company = new Set<string>();
-    for (const c of companies) for (const n of [c.name, c.legal]) if (ok(n)) company.add(n);
-    for (const a of aliases) if (ok(a.alias)) company.add(a.alias);
-    return { names: [...names], maskNames: [...new Set([...names, ...mask])], companyNames: [...company], surnames: [...surnames], readable: true };
+    return { names: [...names], maskNames: [...new Set([...names, ...mask])], surnames: [...surnames], readable: true };
   } catch {
-    return { names: [], maskNames: [], companyNames: [], surnames: [], readable: false };
+    return { names: [], maskNames: [], surnames: [], readable: false };
   }
 }
 

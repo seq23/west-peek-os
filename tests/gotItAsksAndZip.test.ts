@@ -263,8 +263,8 @@ describe("a reply on a card a developer has taken over", () => {
   it("the Got it lists his asks but says honestly that nothing starts yet, and Sequoia's desk hears he replied", async () => {
     const { cardId } = await takenOverReply("honest", new Date().toISOString());
     const before = sent.length;
-    // No reader is there (out), so the Got it comes from the OS's own read at once.
-    await sendUnderstoodReplies(env, new Date(), async () => ({ ok: false, text: "", detail: "no reader", out: true }));
+    // A model reads it (her ruling 10 Dec 2026: no Got it before a model has read the email).
+    await sendUnderstoodReplies(env, new Date(), async () => ({ ok: true, text: firstRead({ asks: ["Keep this pipeline Productions-only.", 'Rename "New inquiries" to "Form submissions".'], next: "On it." }), detail: "ok" }));
     const gotIt = sent.slice(before).filter((m) => m.to === "scooter@westpeek.ventures");
     expect(gotIt).toHaveLength(1);
     expect(gotIt[0]!.text).toContain(TAKEN_OVER_NEXT);

@@ -2,17 +2,18 @@ import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
 import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { BACKUP_SEATS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, modelRow, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
 import { FREE_SEARCH_PROVIDER_KEY, isSearchGrounded } from "../../shared/ai/models";
 import { committedLps } from "./committedLps";
+import { backupLanesOn } from "./backupLanes";
 import { SEAT_WAIT_DEFAULT_MINUTES, freeLaneMeetsFloor, qualityRank, seatWaitStartedAt, taskQualityFloor } from "./seatWaitFallback";
 import { createMockLocalAdapter, MOCK_LOCAL_MODEL } from "./providers/mockLocal";
 import type { ProviderAdapter } from "./providers/types";
 import { firmNoticesBlock } from "./firmNotices";
-import { figureLeftIn, maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
+import { maskPrivateInputs, redactInputs, restoreModelText, scrubInputs } from "./scrub";
 import { LP_DATA_MARKERS, lpFence } from "../../shared/ai/lpFence.mjs";
 import { promptTexts } from "./promptTexts";
 import type { ProviderRequest } from "./providers/types";
@@ -840,7 +841,7 @@ export function freeLaneNameMask(
   if (!providerKey || !FREE_WORKER_KEYS.has(providerKey) || alreadyMasked) return { ok: true, request: req, restore: null };
   if (!fence || fence.readable !== true) return { ok: false, refusal: "free_lane_name_mask:the committed-LP records could not be read, so names cannot be masked; nothing was sent" };
   try {
-    const m = maskPrivateInputs([req.purpose, ...req.inputs], fence.maskNames ?? fence.names, true, { namesOnly: true });
+    const m = maskPrivateInputs([req.purpose, ...req.inputs], fence.maskNames ?? fence.names);
     const [purpose, ...inputs] = m.inputs;
     if (purpose === undefined || inputs.length !== req.inputs.length) throw new Error("mask shape");
     return { ok: true, request: { ...req, purpose, inputs }, restore: m.count > 0 ? m.restore : null };
@@ -1389,16 +1390,15 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
   const maskNames = committed.maskNames ?? committed.names;
   try {
     // THE PURPOSE IS MASKED WITH THE BODY, in one pass so its stand-ins match (third review, F1: every adapter sends
-    // the purpose as its system prompt). Every figure goes: this is LP data by definition.
-    masked = maskPrivateInputs([runInput.purpose, ...runInput.inputs], maskNames, false, { companies: committed.companyNames ?? [], allFigures: true });
+    // the purpose as its system prompt). Names only (her ruling 10 Dec 2026, "just mask names only").
+    masked = maskPrivateInputs([runInput.purpose, ...runInput.inputs], maskNames);
   } catch {
     return skip("masking could not run");
   }
-  // The masked text must clear THE SAME FENCE on its own before any free lane is asked, with every name masking knew,
-  // and keep no figure outside its stand-ins.
-  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames, ...(committed.companyNames ?? [])], committedLpSurnames: committed.surnames ?? [], committedLpListReadable: true });
-  if (check.lpData) return skip(`masking left LP data (${check.revokedBy})`);
-  if (figureLeftIn(masked.inputs)) return skip("masking left a figure");
+  // The masked text must clear THE SAME FENCE on its own before any free lane is asked: text still private once its
+  // names are masked (a deal term, a fund figure) stays off the free lanes, since only names are masked.
+  const check = lpFence({ inputs: masked.inputs, committedLpNames: [...maskNames], committedLpSurnames: committed.surnames ?? [], committedLpListReadable: true });
+  if (check.lpData) return skip(`masking left LP data (${check.revokedBy}): only names are masked`);
   const [maskedPurpose, ...maskedInputs] = masked.inputs;
   if (!maskedPurpose || maskedInputs.length !== runInput.inputs.length) return skip("masking could not run");
   const second = await runAiOnce(
@@ -1979,7 +1979,10 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
-  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  // HER BACKUP SWITCH (agy, Codex on her own plans), read once for this call: off unless she turned it on; a failed read is off.
+  const backupOn = await backupLanesOn(env);
+  // The first_read kind has no free lane, so like the LP row its requests pass the wire door as they are.
+  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;
@@ -2013,7 +2016,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     candidates = candidates.filter((p) => Number((p as unknown as { training_permitted?: number }).training_permitted ?? 0) !== 1);
     // AND NO FREE LANE OF THE PLAN (Workers AI included): the LP row sees free lanes only masked, in runAi's masked pass.
     candidates = candidates.filter((p) => !FREE_WORKER_KEYS.has(p.provider_key));
-    candidates = candidates.filter((p) => !isSeat(p.provider_key) || MODEL_ORDER[workClass].seats.includes(p.provider_key));
+    candidates = candidates.filter((p) => !isSeat(p.provider_key) || modelRow(workClass, backupOn).seats.includes(p.provider_key));
     if (candidates.length === 0) {
       return { run: await blocked("EGRESS_BLOCKED", "private_content_has_no_lane_it_may_use:private work runs on Claude Code, with the Codex seat as its backup unless it is hard work; no free or training-permitting lane may see it") };
     }
@@ -2391,7 +2394,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
               ? { ...a, available: false, reason: `the ${SEAT_REGISTRY[a.seat].displayName} seat is awake but its claimer has not proved it can read ${fileKinds.map((k) => (k === "image" ? "a picture" : "a document")).join(" and ")} on this machine, so it took no part in this call` }
               : a,
           )
-        : await allSeatAvailability(env, now), workClass);
+        : await allSeatAvailability(env, now), workClass, backupOn);
   const awakeSeatKeys = new Set(seatAvailability.filter((a) => a.available).map((a) => a.seat as string));
   /*
    * IMPORTANT WORK THAT HAS WAITED LONG ENOUGH (owner, 5 Nov 2026). Set below when non-confidential important work
@@ -2399,6 +2402,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   let seatWaitFallbackNote = "";
   let lpApiLane = false;
+  let firstReadApiLane = false;
   if (behaviour.freeOnly) {
     // Private content: LP names of COMMITTED LPs, deal terms, fund figures, or a call marked confidential.
     const privateContent = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
@@ -2433,7 +2437,24 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         (requiresSearch && !privateContent && o.provider.provider_key === FREE_SEARCH_PROVIDER_KEY),
     );
     let seatWaitDetail = "";
-    if (freeAdequate.length === 0 && important && !privateContent) {
+    /*
+     * THE FIRST READ MAY USE WEST PEEK'S OWN CLAUDE API KEY AT FREE ONLY (coordinator's call 10 Dec 2026, logged, under
+     * her ask "Wren and Walker turned on with West Peek's own Claude usage"). With no Claude seat free right now, the
+     * first_read kind's own claude_api step carries the read: Anthropic direct, West Peek's key only (never seq.taylor's:
+     * westPeekKeyOnly below), inside the policy's per-run and daily caps (checked below like any paid run). A free model
+     * never gets a first read (her ruling 9 Dec 2026): with no West Peek key it waits for a seat.
+     */
+    if (freeAdequate.length === 0 && workClass === "FIRST_READ" && !requiresSearch) {
+      const api = options
+        .filter((o) => o.provider.provider_key === ANTHROPIC_PROVIDER_KEY && credentialConfigured(env, ANTHROPIC_PROVIDER_KEY))
+        .filter((o) => !isInterpretation || o.pricing.supports_reasoning === 1);
+      if (api.length > 0) {
+        freeAdequate = api;
+        firstReadApiLane = true;
+        seatWaitFallbackNote = ` ${FIRST_READ_API_LANE}: no Claude seat is free for this first read, so West Peek's own Claude API key carries it (never a free model, never seq.taylor's key), inside the per-run and daily caps.`;
+      }
+    }
+    if (freeAdequate.length === 0 && important && !privateContent && workClass !== "FIRST_READ") {
       /*
        * NON-CONFIDENTIAL IMPORTANT WORK DOES NOT WAIT FOR EVER (owner, 5 Nov 2026). With neither seat free it waits
        * at most `max_wait_minutes` of the owner's per-task quality floor (default 2 hours), then the best free model
@@ -2497,7 +2518,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
             privateContent
               ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
-              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
+              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${modelRow(workClass, backupOn).seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
           ),
         };
@@ -2529,6 +2550,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     }));
     freeOnlyNote = lpApiLane
       ? ` The lever is set to Free only; this LP work's seats are spent, so West Peek's own Claude API key carries it.`
+      : firstReadApiLane
+      ? ` The lever is set to Free only; no Claude seat is free for this first read, so West Peek's own Claude API key carries it.`
       : ` The lever is set to Free only, so only models costing nothing were candidates` +
       (isProtected ? `, and this protected call found one — the subscription seats lead at full quality, and a free lane that is weaker than the call wants writes a degraded-quality warning on the deliverable.` : `.`);
   }
@@ -2565,6 +2588,16 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         estimatedCostUsd: 0,
         baseUrl: o.provider.base_url,
       }));
+  }
+  /*
+   * THE FIRST READ TAKES ONLY ITS OWN CLAUDE API STEP BEHIND THE SEATS (her ruling 9 Dec 2026, "stupid models
+   * shouldnt get the first read"; the first_read kind). Only that kind: HIGH_STAKES and HARD_INTERNAL also have no free
+   * lane but keep their paid search model and other paid lanes. Whatever else the spend lever would allow (a
+   * cheaper paid lane at OpenRouter, a free model) is not a step of that kind, so it is never a candidate: the seats,
+   * then West Peek's own Claude API key (info@westpeek, pool "westpeek"), then the run says no lane was free.
+   */
+  if (!behaviour.freeOnly && workClass === "FIRST_READ" && kindLanes(workClass).some((s) => s.lane === "claude_api")) {
+    routingCandidates = routingCandidates.filter((c) => isSeat(c.providerKey) || c.providerKey === ANTHROPIC_PROVIDER_KEY);
   }
   const requiredModel = input.budgetContext?.requireModel;
   let requiredNote = "";
@@ -3113,12 +3146,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   const denyDataCollection = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
   /*
-   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker) and on every run whose text may not be
+   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker), on every first read, and on every run whose text may not be
    * trained on (LP or deal text, at every spend setting; coordinator ruling 9 Dec 2026): seq.taylor's
    * Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED (a named
    * event below) and the chain moves to the next West Peek lane.
    */
-  const westPeekKeyOnly = denyDataCollection || lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
+  const westPeekKeyOnly = denyDataCollection || lpApiLane || (input.budgetContext?.kind as string | undefined) === "FIRST_READ" || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.
@@ -3185,12 +3218,15 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       awake.push(seatState.reason);
     }
     if (awake.length > 0) {
+      // The seats as this call's row has them (her agy and Codex switch included), never a fixed sentence.
+      const seatWords = modelRow(workClass, backupOn).seats.map((k) => (isSeat(k) ? SEAT_REGISTRY[k].displayName : k)).join(", then ") +
+        (backupOn ? " (her Codex only after West Peek's own lanes)" : "");
       seatNote = contentClass.publicModelApproved
         ? (important
-            ? ` This is important work, so it leads on the subscription seats (Claude Code, then Codex) and never on a free lane, `
+            ? ` This is important work, so it leads on the subscription seats (${seatWords}) and never on a free lane, `
             : claudeFirst
-              ? ` This call was named to lead on the subscription seats (Claude Code, then Codex) before any free or paid lane, `
-              : ` This is routine work: the free lanes go first where one may carry it, then the Codex seat, then the Claude Code seat, `) +
+              ? ` This call was named to lead on the subscription seats (${seatWords}) before any free or paid lane, `
+              : ` This is routine work: the free lanes go first where one may carry it, then the seats (${seatWords}), `) +
           `so a seat she already pays for stands in this run at no cost: ${awake.join("; ")}.`
         : ` This call may not use a training-permitting lane, and the subscription seats do not train on what they are ` +
           `sent, so it leads on a seat she already pays for at no cost: ${awake.join("; ")}.`;
@@ -3442,7 +3478,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
 
   /*
    * THE ORDER OF THE WHOLE CHAIN IS ONE RULE: `ladderFor` over MODEL_ORDER (shared/ai/seatOrder.ts).
-   * Routine work: the free lanes, then the Codex seat, then the Claude Code seat, then whatever the spend lever leaves
+   * Routine work: the free lanes, then the row's seats (Codex only with her switch on, and last), then whatever the spend lever leaves
    * (nothing at Free only: the run stops with the last lane's named reason). Named and important work: her seats first.
    * A seat lane exists only for a seat that is awake and entitled to this run, so a shut laptop adds no wait. A
    * live-search call or one carrying a file starts at the seats: no free lane can serve it.
@@ -3453,7 +3489,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   const behindIsFree = behaviour.freeOnly && !hasFiles;
   const tableChain: FallbackOption[] = ladderFor(workClass, {
     free: freeLanes,
-    seats: seatLanes,
+    seats: seatLanes.filter((f) => !BACKUP_SEATS.includes(f.candidate.providerKey)),
+    backup: seatLanes.filter((f) => BACKUP_SEATS.includes(f.candidate.providerKey)),
     behind: [...headOption, ...policyFallbacks, ...outageFallbacks, ...lastResortFallbacks].filter(
       (f) => !(behindIsFree && MODEL_ORDER[workClass].free === "FIRST" && isSeat(f.candidate.providerKey)),
     ),
@@ -3600,6 +3637,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
 
 /** The named note when LP work with its seats spent runs on West Peek's own Claude API key (coordinator ruling 9 Dec 2026). */
 export const LP_API_LANE = "lp_api_lane";
+export const FIRST_READ_API_LANE = "first_read_api_lane";
 
 /** No seat of the row is free, and at least one is out of usage (a spent plan, not a Mac asleep). Empty: false. */
 export function lpSeatsSpent(availability: ReadonlyArray<{ available: boolean; exhausted?: boolean }>): boolean {

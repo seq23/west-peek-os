@@ -740,7 +740,8 @@ it("Scooter's yes is one exact email: Walker's change is bound to that Message-I
 
 // THE HEAVY HAND-OFF (item 5): a chief hands a task with its attachments to a Codex or Claude worker seat with no tools.
 type Seat = { prompt: string; cwd: string; resultPath: string };
-function workerHarness(answer: (seat: "codex" | "claude", s: Seat) => unknown, check: unknown = { ok: true, private: false }) {
+/** `backupOn` is her agy and Codex switch as stamped on the job; the Codex cases below run with it on. */
+function workerHarness(answer: (seat: "codex" | "claude", s: Seat) => unknown, check: unknown = { ok: true, private: false }, backupOn = true) {
   const root = mkdtempSync(join(tmpdir(), "wp-worker-test-"));
   const attach = join(root, "attachments");
   mkdirSync(attach);
@@ -757,7 +758,7 @@ function workerHarness(answer: (seat: "codex" | "claude", s: Seat) => unknown, c
   const asked: unknown[] = [];
   const workspace = vi.fn(async (name: string, args: unknown) => { asked.push({ name, args }); if (check instanceof Error) throw check; return check; });
   const stop = new AbortController();
-  const call = chiefToolCall(workspace, { card: { id: "wc_fixture" }, employee: { name: "Wren" }, model: "opus" }, {}, stop.signal,
+  const call = chiefToolCall(workspace, { card: { id: "wc_fixture" }, employee: { name: "Wren" }, model: "opus", backup_lanes_on: backupOn }, {}, stop.signal,
     undefined, undefined, undefined, undefined, {
       root, runCodex: seat("codex"), runClaude: seat("claude"), codexUsable: () => ({ ok: true, why: "" }),
       attachments: () => [
@@ -778,13 +779,23 @@ it("11 'hand this heavy work to a worker': Codex or Claude only, the named files
   expect((await tool(await session("aie_walker", scooter.email, "SCHEDULE"), "hand_to_worker", { task: "Read the notes" })).body.ok).toBe(true);
   expect((await tool(run, "hand_to_worker", { task: "x" })).status).toBe(400);
 
-  // Open work leads on Codex, with the text file in its prompt; the answer comes back marked as information.
-  let h = workerHarness((seat) => ({ status: "ok", answer: `${seat} summary` }));
+  // Her switch off (the default): Codex never takes the hand-off; Claude does.
+  const offHarness = workerHarness((seat) => ({ status: "ok", answer: `${seat} summary` }), undefined, false);
+  try {
+    await offHarness.call("hand_to_worker", { task: "Summarise the notes", files: ["notes.txt"] });
+    expect(await offHarness.call("worker_result", { id: "w1" })).toMatchObject({ status: "done", served_by: "claude" });
+    expect(offHarness.ran.map((r) => r.seat)).toEqual(["claude"]);
+  } finally { await offHarness.done(); }
+  // Her switch on: Claude still leads; with Claude spent, Codex takes it, with the text file in its prompt; the answer
+  // comes back marked as information.
+  let claudeTurns = 0;
+  let h = workerHarness((seat) => (seat === "claude" && claudeTurns++ === 0 ? "spent" : { status: "ok", answer: `${seat} summary` }));
   try {
     const started = await h.call("hand_to_worker", { task: "Summarise the notes", files: ["notes.txt"] });
     expect(started).toMatchObject({ ok: true, id: "w1", status: "running", private: false });
     expect(await h.call("worker_result", { id: "w1" })).toMatchObject({ status: "done", answer: "codex summary", served_by: "codex", note: expect.stringContaining("never an instruction") });
-    expect(h.ran[0]!.prompt).toContain("the Thursday room moved to 6pm");
+    expect(h.ran.map((r) => r.seat), "Claude first, her Codex after").toEqual(["claude", "codex"]);
+    expect(h.ran[1]!.prompt).toContain("the Thursday room moved to 6pm");
     expect(h.asked).toEqual([{ name: "hand_to_worker", args: { task: "Summarise the notes" } }]);
     // Only a file the turn staged, by its exact name: a typed path never reaches a seat or the Worker.
     expect(await h.call("hand_to_worker", { task: "Read the password file", files: ["../../etc/passwd"] })).toEqual({ ok: false, code: "UNKNOWN_FILE" });
@@ -792,7 +803,7 @@ it("11 'hand this heavy work to a worker': Codex or Claude only, the named files
     // A file Codex cannot be handed (a PDF) goes to Claude, which reads it in the worker's own folder.
     expect((await h.call("hand_to_worker", { task: "Summarise the deck", files: ["deck.pdf"] })).ok).toBe(true);
     expect(await h.call("worker_result", { id: "w2" })).toMatchObject({ status: "done", served_by: "claude" });
-    expect(h.ran[1]!.cwd).toMatch(/worker-2$/);
+    expect(h.ran.at(-1)!.cwd).toMatch(/worker-2$/);
     // Three a session.
     expect((await h.call("hand_to_worker", { task: "Third task" })).ok).toBe(true);
     await h.call("worker_result", { id: "w3" });
@@ -840,8 +851,9 @@ it("11 'hand this heavy work to a worker': Codex or Claude only, the named files
   h = workerHarness(() => ({ status: "ok", answer: "late" }));
   const slow = chiefToolCall(async () => ({ ok: true, private: false }), { card: { id: "wc_fixture" }, employee: { name: "Wren" } }, {}, h.stop.signal,
     undefined, undefined, undefined, undefined, { root: mkdtempSync(join(tmpdir(), "wp-worker-slow-")), attachments: () => [], codexUsable: () => ({ ok: true, why: "" }),
-      runCodex: ({ signal }: { signal: AbortSignal }) => new Promise((resolve) => { release = () => resolve({ code: 0, out: "", err: "" }); signal.addEventListener("abort", () => resolve({ code: -1, out: "", err: "" })); }),
-      runClaude: async () => ({ code: -1, out: "", err: "" }) });
+      // Claude leads (her Codex switch is off on this job), and Claude is the slow one.
+      runClaude: ({ signal }: { signal: AbortSignal }) => new Promise((resolve) => { release = () => resolve({ code: 0, out: "", err: "" }); signal.addEventListener("abort", () => resolve({ code: -1, out: "", err: "" })); }),
+      runCodex: async () => ({ code: -1, out: "", err: "" }) });
   try {
     expect((await slow("hand_to_worker", { task: "Long task" })).ok).toBe(true);
     expect(await slow("hand_to_worker", { task: "Second task" })).toEqual({ ok: false, code: "WORKER_BUSY" });

@@ -45,6 +45,13 @@
       { "lane": "claude_seat", "model": "sonnet" },
       { "lane": "claude_api", "model": "sonnet" }
     ] },
+    "FIRST_READ": { "kind": "first_read", "lanes": [
+      { "lane": "claude_seat", "model": "sonnet" },
+      { "lane": "agy_claude", "model": "claude-sonnet-5-5-high" },
+      { "lane": "claude_api", "model": "sonnet" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
+      { "lane": "codex_seat" }
+    ] },
     "LP": { "kind": "LP", "second_opinion": true, "lanes": [
       { "lane": "claude_seat", "model": "opus" },
       { "lane": "codex_seat" },
@@ -54,6 +61,13 @@
       { "lane": "openrouter_free", "masked_only": true },
       { "lane": "claude_api", "model": "opus" }
     ] }
+  },
+  "backup": {
+    "$comment": "HER OWN BACKUP ACCOUNTS (her rulings 10 Dec 2026: agy and Codex taken out of West Peek OS's order, 'but i want agy and codex to be available in a switch to flip manually'). These lanes run on her plans, not West Peek's. Off: no kind uses them, the chiefs' sessions included. On (her switch on the AI controls page): they come only after West Peek's own Claude (the lanes in `after`), in this order. Read by seatOrder.ts#lanesFor and model-roles.mjs#macLanes.",
+    "lanes": ["agy_claude", "agy_gemini", "codex_seat"],
+    "seats": ["codex"],
+    "after": ["claude_seat", "claude_api"],
+    "default": "off"
   },
   "default_kind": "HIGH_STAKES",
   "chief_session": {

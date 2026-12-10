@@ -135,24 +135,26 @@ describe("no inbound email closes silently: her Monday roundup lists every close
   });
 });
 
-describe("who reads first depends on who sent it (owner, 17 Nov 2026)", () => {
+describe("every sender's first read is the one Claude-first reader (her ruling 9 Dec 2026; was 'who reads first depends on who sent it', 17 Nov)", () => {
   const names = async (from: string, words = "Hello there.") => (await inboundLadder(env, { from, subject: "Hi", words, firmScope: "west-peek" })).readers.map((r) => r.name);
-  it("anyone else (a brand, a desk, an assistant, an LP prospect): free Gemini first, then the rest of the ladder", async () => {
-    expect(await names(CORPUS.retool.from)).toEqual(["GEMINI", "SEAT", "WORKERS_AI"]);
+  it("anyone else (a brand, a desk, an assistant, an LP prospect), a partner and a committed LP all get the first_read reader, and never a free one", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_prospect', 'Prospect Family Office', 'FAMILY_OFFICE', 'PROSPECT', 'test')").run();
-    expect(await names("Pat <pat@prospect.example>", "Prospect Family Office would like the deck.")).toEqual(["GEMINI", "SEAT", "WORKERS_AI"]);
-  });
-  it("a partner: the partner ladder, Claude first", async () => {
-    const partner = (await env.WP_OS_DB.prepare("SELECT email FROM firm_user WHERE id = 'fu_scooter_taylor'").first<{ email: string }>())!.email;
-    expect((await names(`Scooter <${partner}>`))[0]).toBe("SEAT");
-  });
-  it("a committed LP: Claude or Codex only, never a free route, even when a caller hands in Gemini", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_committed', 'Committed Test Trust', 'INSTITUTION', 'COMMITTED', 'test')").run();
-    expect(await names("Committed Test Trust <office@trust.example>")).toEqual(["SEAT"]);
+    const partner = (await env.WP_OS_DB.prepare("SELECT email FROM firm_user WHERE id = 'fu_scooter_taylor'").first<{ email: string }>())!.email;
+    for (const from of [CORPUS.retool.from, "Pat <pat@prospect.example>", `Scooter <${partner}>`, "Committed Test Trust <office@trust.example>"]) {
+      const got = await names(from, "Prospect Family Office would like the deck.");
+      expect(got, from).toEqual(["FIRST_READ"]);
+      expect(got.some((n) => /GEMINI|WORKERS_AI|OPENROUTER/.test(n)), from).toBe(false);
+    }
+  });
+  it("a committed LP's mail is declared confidential, and a free reader a caller hands in is never asked", async () => {
     const asked: string[] = [];
-    const spy = (name: string): Reader => ({ name, read: async () => { asked.push(name); return { ok: false, text: "", detail: "usage", out: true }; } });
-    await readInbound(env, { context: "c", from: "Office <office@trust.example>", subject: "Re: Fund I", words: "Committed Test Trust here, a question.", firmScope: "west-peek", employeeId: null }, [spy("GEMINI"), spy("SEAT"), spy("WORKERS_AI")]);
-    expect(asked).toEqual(["SEAT"]);
+    const flags: Array<boolean | undefined> = [];
+    const spy = (name: string): Reader => ({ name, read: async (_e, input) => { asked.push(name); flags.push(input.confidential); return { ok: false, text: "", detail: "usage", out: true }; } });
+    const out = await readInbound(env, { context: "c", from: "Office <office@trust.example>", subject: "Re: Fund I", words: "Committed Test Trust here, a question.", firmScope: "west-peek", employeeId: null }, [spy("GEMINI"), spy("FIRST_READ"), spy("WORKERS_AI")]);
+    expect(out.sender).toBe("COMMITTED_LP");
+    expect(asked).toEqual(["FIRST_READ"]);
+    expect(flags).toEqual([true]);
   });
 });
 

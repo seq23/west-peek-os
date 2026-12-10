@@ -21,8 +21,8 @@
  */
 import ORDER_TABLE from "./modelOrder.json";
 
-export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "LP";
-export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "LP"]);
+export type WorkClass = "HIGH_STAKES" | "HARD_INTERNAL" | "READING" | "BULK_WRITING" | "FIRST_READ" | "LP";
+export const WORK_KINDS: readonly WorkClass[] = Object.freeze(["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "FIRST_READ", "LP"]);
 
 export interface LaneStep { lane: string; model?: string; masked_only?: boolean }
 interface LaneDef { company: string; where: string; worker?: string; mac?: string; free?: boolean; agy_group?: string; hook?: string }
@@ -30,9 +30,38 @@ const { $comment: _lanesComment, ...LANE_DEFS } = ORDER_TABLE.lanes as unknown a
 void _lanesComment;
 export const LANES: Readonly<Record<string, LaneDef>> = Object.freeze(LANE_DEFS as Record<string, LaneDef>);
 
-/** The plan's lanes for a kind, first → last. */
-export function kindLanes(kind: WorkClass): readonly LaneStep[] {
+/** The plan's lanes for a kind, first → last, as written in modelOrder.json (her backup lanes included). */
+export function planLanes(kind: WorkClass): readonly LaneStep[] {
   return ((ORDER_TABLE.kinds as unknown as Record<string, { lanes: LaneStep[] }>)[kind]?.lanes ?? []) as readonly LaneStep[];
+}
+
+/*
+ * HER OWN BACKUP ACCOUNTS ARE OFF UNLESS SHE FLIPS THEM ON (her rulings 10 Dec 2026: "replacing seq.tayolor claude with
+ * info@westpeek claude and any mention of agy and codex taken out", amended "but i want agy and codex to be available
+ * in a switch to flip manually if i want in the settings in the UX"). agy (both groups) and Codex run on HER plans, not
+ * West Peek's: no kind uses them, the chiefs included, unless her switch is on; then they come only after West Peek's
+ * own Claude (the seat and the capped API), agy first, then Codex. Every other lane keeps the plan's kind and order.
+ */
+const BACKUP = (ORDER_TABLE as unknown as { backup: { lanes: string[]; seats: string[]; after: string[] } }).backup;
+export const BACKUP_LANES: readonly string[] = Object.freeze([...BACKUP.lanes]);
+/** The Worker seats (provider keys) that are her backup accounts (Codex). */
+export const BACKUP_SEATS: readonly string[] = Object.freeze([...BACKUP.seats]);
+const WEST_PEEK_CLAUDE = new Set(BACKUP.after);
+
+/** A kind's lanes with her backup switch off (default) or on. Pure. */
+export function lanesFor(kind: WorkClass, backupOn: boolean): LaneStep[] {
+  const steps = planLanes(kind);
+  const own = steps.filter((s) => !BACKUP_LANES.includes(s.lane));
+  if (!backupOn) return own;
+  const backups = steps.filter((s) => BACKUP_LANES.includes(s.lane)).sort((a, b) => BACKUP_LANES.indexOf(a.lane) - BACKUP_LANES.indexOf(b.lane));
+  let at = -1;
+  own.forEach((s, i) => { if (WEST_PEEK_CLAUDE.has(s.lane)) at = i; });
+  return [...own.slice(0, at + 1), ...backups, ...own.slice(at + 1)];
+}
+
+/** The lanes a kind runs on today: her backup switch is off unless a caller has read it as on. */
+export function kindLanes(kind: WorkClass, backupOn = false): readonly LaneStep[] {
+  return lanesFor(kind, backupOn);
 }
 export function hasSecondOpinion(kind: WorkClass): boolean {
   return (ORDER_TABLE.kinds as unknown as Record<string, { second_opinion?: boolean }>)[kind]?.second_opinion === true;
@@ -48,8 +77,8 @@ export interface ModelOrderRow {
 }
 
 /** A kind's Worker row, derived from its lanes: what the Worker can reach, in the plan's order. Pure. */
-export function workerRowFor(kind: WorkClass): ModelOrderRow {
-  const steps = kindLanes(kind).filter((s) => LANES[s.lane]?.worker && LANES[s.lane]?.where !== "mac");
+export function workerRowFor(kind: WorkClass, backupOn = false): ModelOrderRow {
+  const steps = kindLanes(kind, backupOn).filter((s) => LANES[s.lane]?.worker && LANES[s.lane]?.where !== "mac");
   const seatAt = steps.findIndex((s) => !LANES[s.lane]!.free);
   const freeSteps = steps.filter((s) => LANES[s.lane]!.free && s.masked_only !== true);
   const firstFree = steps.findIndex((s) => LANES[s.lane]!.free && s.masked_only !== true);
@@ -64,6 +93,14 @@ export function workerRowFor(kind: WorkClass): ModelOrderRow {
 export const MODEL_ORDER: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
   Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k)])) as Record<WorkClass, ModelOrderRow>,
 );
+/** The rows with her backup switch on (agy and Codex after West Peek's own Claude). */
+const MODEL_ORDER_BACKUP_ON: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
+  Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k, true)])) as Record<WorkClass, ModelOrderRow>,
+);
+/** A kind's Worker row as her backup switch stands for this call (off unless runAi read it as on). */
+export function modelRow(kind: WorkClass, backupOn = false): ModelOrderRow {
+  return (backupOn ? MODEL_ORDER_BACKUP_ON : MODEL_ORDER)[kind];
+}
 
 /** The lanes of a kind that a Worker path skips, each with its reason BY NAME (logged on the run's explanation). */
 export function workerSkips(kind: WorkClass): Array<{ lane: string; reason: string }> {
@@ -100,11 +137,18 @@ export function isPrivateWork(m: ImportanceMarkers): boolean {
  * everything else (first reads, interpretation, sorting) → READING.
  */
 export function workClassOf(m: ImportanceMarkers & { seatFirst?: boolean; interpretation?: boolean; kind?: string | null }): WorkClass {
+  // A first read is the first_read kind whatever the email says (her ruling 9 Dec 2026, "stupid models shouldnt get the first read").
+  if (m.kind === "FIRST_READ") return "FIRST_READ";
   if (isPrivateWork(m)) return "LP";
-  if (m.kind && (WORK_KINDS as readonly string[]).includes(m.kind) && m.kind !== "LP") return m.kind as WorkClass;
+  // THE PLAN'S RULE: an unknown kind is refused, never read on another kind's order (boss-os models/README.md).
+  if (m.kind != null && m.kind !== "" && !(WORK_KINDS as readonly string[]).includes(m.kind)) throw new Error(`${UNKNOWN_KIND}:${String(m.kind).slice(0, 40)} is not a kind in the model plan`);
+  if (m.kind && m.kind !== "LP") return m.kind as WorkClass;
   if (m.important === true) return "HIGH_STAKES";
   return m.seatFirst === true ? "BULK_WRITING" : "READING";
 }
+
+/** The named stop for a kind the plan does not have. */
+export const UNKNOWN_KIND = "UNKNOWN_KIND";
 
 /** Why a seat took no part in a call whose kind does not list it. */
 export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the Worker (model plan draft 3), so it took no part in this call";
@@ -113,8 +157,8 @@ export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the
  * Seat verdicts in her order: the seats this class may use, in order; any other seat is marked as taking no part,
  * with the reason, so the run's explanation still names it.
  */
-export function orderSeats<T extends { seat: string; available: boolean; reason: string }>(verdicts: readonly T[], workClass: WorkClass): T[] {
-  const order = MODEL_ORDER[workClass].seats;
+export function orderSeats<T extends { seat: string; available: boolean; reason: string }>(verdicts: readonly T[], workClass: WorkClass, backupOn = false): T[] {
+  const order = modelRow(workClass, backupOn).seats;
   const rank = (s: string) => (order.indexOf(s) < 0 ? order.length : order.indexOf(s));
   return [...verdicts]
     .map((v) => (order.includes(v.seat) ? v : { ...v, available: false, reason: SEAT_NOT_IN_KIND }))
@@ -135,11 +179,13 @@ export function orderFreeLanes<T>(lanes: readonly T[], workClass: WorkClass, key
  * lane in `behind` costs nothing (the lever is at Free only), so for a free-first class it stands with the free
  * lanes, ahead of the seats. When the chain runs out the run stops with the last lane's named reason.
  */
-export function ladderFor<T>(workClass: WorkClass, lanes: { free: readonly T[]; seats: readonly T[]; behind: readonly T[]; behindIsFree: boolean }): T[] {
+export function ladderFor<T>(workClass: WorkClass, lanes: { free: readonly T[]; seats: readonly T[]; behind: readonly T[]; behindIsFree: boolean; backup?: readonly T[] }): T[] {
   const row = MODEL_ORDER[workClass];
   const free = row.free === "NEVER" ? [] : lanes.free;
-  if (row.free !== "FIRST") return [...lanes.seats, ...free, ...lanes.behind];
-  return lanes.behindIsFree ? [...free, ...lanes.behind, ...lanes.seats] : [...free, ...lanes.seats, ...lanes.behind];
+  // HER BACKUP SEATS (Codex), only when her switch is on: after everything West Peek's own, its Claude API key included.
+  const backup = lanes.backup ?? [];
+  if (row.free !== "FIRST") return [...lanes.seats, ...free, ...lanes.behind, ...backup];
+  return lanes.behindIsFree ? [...free, ...lanes.behind, ...lanes.seats, ...backup] : [...free, ...lanes.seats, ...lanes.behind, ...backup];
 }
 
 /**

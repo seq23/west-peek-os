@@ -98,15 +98,37 @@ export function jobClassFor(kind, phase, roles = loadRoles()) {
 }
 
 /**
+ * HER BACKUP ACCOUNTS (agy, Codex) ARE OFF UNLESS HER SWITCH IS ON (10 Dec 2026): the same rule as the Worker's
+ * seatOrder.ts#lanesFor, read from the one list's `backup` block. Off: dropped from every kind. On: placed after West
+ * Peek's own Claude lanes, in the block's order. Pure.
+ */
+export function lanesWithBackup(table, workClass, backupOn = false) {
+  const steps = table.kinds?.[workClass]?.lanes ?? [];
+  const backup = table.backup ?? { lanes: [], after: [] };
+  const own = steps.filter((s) => !backup.lanes.includes(s.lane));
+  if (!backupOn) return own;
+  const extra = steps.filter((s) => backup.lanes.includes(s.lane)).sort((a, b) => backup.lanes.indexOf(a.lane) - backup.lanes.indexOf(b.lane));
+  let at = -1;
+  own.forEach((s, i) => { if (backup.after.includes(s.lane)) at = i; });
+  return [...own.slice(0, at + 1), ...extra, ...own.slice(at + 1)];
+}
+
+/** The chiefs' session seats: Codex only when her backup switch is on. */
+export function chiefSeats(table, backupOn = false) {
+  const seats = table.chief_session?.seats ?? [];
+  return backupOn ? seats : seats.filter((k) => !(table.backup?.seats ?? []).includes(k));
+}
+
+/**
  * A kind's lanes as the Mac runs them: `{ order, skipped }`. `order` holds "claude", "codex" and "agy:<model>";
  * `skipped` names every lane the Mac cannot run, with why. Pure.
  */
-export function macLanes(workClass, roles = loadRoles()) {
+export function macLanes(workClass, roles = loadRoles(), backupOn = false) {
   const lanes = roles.table.lanes ?? {};
   const order = [];
   const skipped = [];
   const models = {};
-  for (const step of roles.table.kinds?.[workClass]?.lanes ?? []) {
+  for (const step of lanesWithBackup(roles.table, workClass, backupOn)) {
     const def = lanes[step.lane];
     if (!def) skipped.push({ lane: step.lane, reason: "the chain list does not define this lane" });
     else if (def.mac === "claude" || def.mac === "codex") {
@@ -129,7 +151,7 @@ const companyOf = (name) => (name === "claude" || (name.startsWith("agy:") && ag
  * `order` is the lanes in the order they are tried; `held` says a result from another company's lane waits for
  * Claude's check; `role` is who leads ("brain" = Claude, "worker" = anyone else).
  */
-export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelOnly = false }, roles = loadRoles()) {
+export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelOnly = false, backupOn = false }, roles = loadRoles()) {
   const jobClass = jobClassFor(kind, phase, roles);
   // THE FENCE, FIRST. The Worker read the commitment records; the markers and the files are read here.
   const block = privateModelOnly === true || confidentialMarkerIn(prompt) ? null : materialsBlock(materialDirs, roles);
@@ -137,7 +159,8 @@ export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelO
   const isPrivate = fence.lpData;
   const reason = privateModelOnly === true ? "the Worker marked this job as naming a committed LP" : block ?? fence.reason;
   const workClass = isPrivate ? "LP" : jobClass;
-  const { order, skipped, models } = macLanes(workClass, roles);
+  // Her backup switch (agy, Codex) as the Worker stamped it on this job at the claim; anything but true is off.
+  const { order, skipped, models } = macLanes(workClass, roles, backupOn === true);
   if (order.length === 0) throw new Error(`${ORDER_FILE} names no route the Mac can run for ${workClass}`);
   const held = roles.table.kinds?.[workClass]?.second_opinion === true && companyOf(order[0]) === "anthropic";
   const label = `${kind ?? "?"} ${phase ?? "?"}`;

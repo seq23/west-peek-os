@@ -1,0 +1,336 @@
+{
+  "about": "WHAT A FULL AGENT CAN DO, AND WHERE WREN AND WALKER STAND ON EACH (the West Peek OS twin of boss-os src/shared/boss/full-agents.json; her ask 10 Dec 2026 that the chiefs are full agents, Claude first). Each capability, for each chief, is exactly one of: have (files that prove it, each still holding the named text), missing (an Open Loops row and a due day not yet past) or her_ruling (her own words withholding it). scripts/validate/every-chief-has-every-capability.mjs fails CI on anything else.",
+  "ruling": {
+    "brain": "west-peek-ventures",
+    "date": "2026-11-23",
+    "words": "Chiefs of staff become Claude agents like Noelle (Simone in Boss OS; Wren and Walker in West Peek OS)"
+  },
+  "capabilities": [
+    {
+      "id": "first_read",
+      "what": "reads every inbound email first, on Claude, as the chief, before anything is acted on"
+    },
+    {
+      "id": "email",
+      "what": "reads the partner's mail, sends through its own sender, tells the partner"
+    },
+    {
+      "id": "web_search",
+      "what": "searches the web"
+    },
+    {
+      "id": "browser",
+      "what": "opens, reads and acts on web pages in a real browser"
+    },
+    {
+      "id": "google_workspace",
+      "what": "reads and changes the partner's connected Google mail, calendar, Docs and Sheets"
+    },
+    {
+      "id": "files",
+      "what": "uploads and hands on files"
+    },
+    {
+      "id": "github",
+      "what": "opens and approves pull requests"
+    },
+    {
+      "id": "helpers",
+      "what": "hands long work to a worker seat or to the other chief and reads what came back"
+    },
+    {
+      "id": "own_schedule",
+      "what": "keeps its own recurring work"
+    },
+    {
+      "id": "daily_wake",
+      "what": "wakes on its own every day without anyone starting it"
+    },
+    {
+      "id": "second_model",
+      "what": "a second model lane, so work goes on when the main Claude seat is out"
+    }
+  ],
+  "agents": {
+    "Wren": {
+      "first_read": {
+        "state": "have",
+        "note": "every inbound email's first read is Claude, as the chief; plain Claude with CHIEF_READ_FELL_BACK if the chief's run fails",
+        "proof": [
+          {
+            "path": "src/worker/services/partnerUnderstood.ts",
+            "shows": "export const CHIEF_READ_FELL_BACK"
+          },
+          {
+            "path": "src/shared/ai/modelOrder.json",
+            "shows": "\"FIRST_READ\""
+          }
+        ]
+      },
+      "email": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"daily_mail\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"correspondence\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"tell_partner\""
+          }
+        ]
+      },
+      "web_search": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"--tools\", \"Read,Write,Edit,WebSearch\""
+          }
+        ]
+      },
+      "browser": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"browser_open\", \"browser_read\", \"browser_act\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"browser_sites\""
+          }
+        ]
+      },
+      "google_workspace": {
+        "state": "have",
+        "note": "mail, calendar, Docs and Sheets on the accounts the partner connected",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"read_workspace\""
+          },
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"change_workspace\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"calendar_freebusy\""
+          }
+        ]
+      },
+      "files": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"upload_file\""
+          }
+        ]
+      },
+      "github": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"github\""
+          },
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"open_pull_request\""
+          }
+        ]
+      },
+      "helpers": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/worker.mjs",
+            "shows": "export function createChiefWorker"
+          },
+          {
+            "path": "src/worker/services/chiefWork.ts",
+            "shows": "export async function handToChief"
+          }
+        ]
+      },
+      "own_schedule": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefWork.ts",
+            "shows": "export async function scheduleWork"
+          }
+        ]
+      },
+      "second_model": {
+        "state": "have",
+        "note": "West Peek's own Claude API key (info@westpeek), never seq.taylor's; her agy and Codex only behind her switch",
+        "proof": [
+          {
+            "path": "src/worker/ai/runAi.ts",
+            "shows": "chiefSessionFor(runInput.aiEmployeeId ?? null) !== null"
+          },
+          {
+            "path": "src/worker/ai/backupLanes.ts",
+            "shows": "export async function backupLanesOn"
+          }
+        ]
+      },
+      "daily_wake": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefAsks.ts",
+            "shows": "\"wren_daily_wake\""
+          }
+        ]
+      }
+    },
+    "Walker": {
+      "first_read": {
+        "state": "have",
+        "note": "every inbound email's first read is Claude, as the chief; plain Claude with CHIEF_READ_FELL_BACK if the chief's run fails",
+        "proof": [
+          {
+            "path": "src/worker/services/partnerUnderstood.ts",
+            "shows": "export const CHIEF_READ_FELL_BACK"
+          },
+          {
+            "path": "src/shared/ai/modelOrder.json",
+            "shows": "\"FIRST_READ\""
+          }
+        ]
+      },
+      "email": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"daily_mail\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"correspondence\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"tell_partner\""
+          }
+        ]
+      },
+      "web_search": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"--tools\", \"Read,Write,Edit,WebSearch\""
+          }
+        ]
+      },
+      "browser": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"browser_open\", \"browser_read\", \"browser_act\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"browser_sites\""
+          }
+        ]
+      },
+      "google_workspace": {
+        "state": "have",
+        "note": "mail, calendar, Docs and Sheets on the accounts the partner connected",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"read_workspace\""
+          },
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"change_workspace\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"calendar_freebusy\""
+          }
+        ]
+      },
+      "files": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"upload_file\""
+          }
+        ]
+      },
+      "github": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"github\""
+          },
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"open_pull_request\""
+          }
+        ]
+      },
+      "helpers": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/worker.mjs",
+            "shows": "export function createChiefWorker"
+          },
+          {
+            "path": "src/worker/services/chiefWork.ts",
+            "shows": "export async function handToChief"
+          }
+        ]
+      },
+      "own_schedule": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefWork.ts",
+            "shows": "export async function scheduleWork"
+          }
+        ]
+      },
+      "second_model": {
+        "state": "have",
+        "note": "West Peek's own Claude API key (info@westpeek), never seq.taylor's; her agy and Codex only behind her switch",
+        "proof": [
+          {
+            "path": "src/worker/ai/runAi.ts",
+            "shows": "chiefSessionFor(runInput.aiEmployeeId ?? null) !== null"
+          },
+          {
+            "path": "src/worker/ai/backupLanes.ts",
+            "shows": "export async function backupLanesOn"
+          }
+        ]
+      },
+      "daily_wake": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefAsks.ts",
+            "shows": "\"walker_daily_wake\""
+          }
+        ]
+      }
+    }
+  }
+}

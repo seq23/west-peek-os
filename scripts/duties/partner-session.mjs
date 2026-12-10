@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
-import { loadRoles, spawnAgy } from "../lib/model-roles.mjs";
+import { chiefSeats, loadRoles, spawnAgy } from "../lib/model-roles.mjs";
 import { SEAT_TOKEN_MISSING_WHY, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
@@ -507,7 +507,8 @@ export async function run(job, ctx, dependencies = {}) {
     };
     const routing = [];
     const limits = [];
-    for (const key of loadRoles().table.chief_session.seats) {
+    // Her backup switch is off by default (10 Dec 2026): Codex is a chief's seat only when the Worker stamped it on at the claim.
+    for (const key of chiefSeats(loadRoles().table, job.backup_lanes_on === true)) {
       const seat = seats[key];
       if (signal.aborted) break;
       const noTextMaterials = job.materials_readable === false || job.attachments?.length;

@@ -10,6 +10,8 @@ import { runWebPropertyChangeCard } from "../src/worker/services/webPropertyChan
 import { liveStatus } from "../src/shared/work/liveStatus";
 import { runWithCodexFallback, soonestReset } from "../scripts/lib/codex-seat.mjs";
 import { claudeSpentUsage, codexSpentUsage, spentReport } from "../scripts/duties/web-property-change.mjs";
+import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { replyIntent } from "./helpers/aiShapes";
 
 /**
  * BOTH SEATS SPENT IS A WAIT (1 Oct 2026). Claude Code and Codex both out of usage means nobody can run a repo
@@ -26,6 +28,8 @@ const sent: Array<{ to: string; subject: string }> = [];
 const SCOOTER = "scooter@westpeek.ventures";
 const FOLDER = "1AbCdEfGhIjKlMnOpQrStUv";
 const EMAIL = `Hi — please update the westpeek.ventures site with the package here: https://drive.google.com/drive/folders/${FOLDER}?usp=sharing\n\nNew team page.\n`;
+/** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
+const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });
 const RUNNERS = { webPropertyChange: (e: Env, c: SweepCard) => runWebPropertyChangeCard(e, c) };
 
 beforeAll(async () => {
@@ -49,7 +53,7 @@ afterAll(async () => {
 const row = async (id: string) => (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(id).first<Record<string, unknown>>())!;
 
 async function newPorterCard(): Promise<string> {
-  const chief = await openAssignmentCard(env, { subject: "ventures site update", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: EMAIL, limits: EMAILED_TASK_LIMITS, emlKey: null });
+  const chief = await openAssignmentCard(env, { subject: "ventures site update", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: EMAIL, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
   const desc = String((await row(chief)).description);
   return /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(desc)![1]!;
 }

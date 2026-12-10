@@ -699,6 +699,8 @@ export async function runModel(opts, deps = {}) {
     materialDirs: opts.materialDirs ?? [],
     // Set by the Worker from the commitment records (owner ruling 4 Nov 2026); absent on an older Worker → false.
     privateModelOnly: opts.job?.private_model_only === true,
+    // Her backup switch, stamped on the job by the Worker at the claim (10 Dec 2026); absent → off.
+    backupOn: opts.job?.backup_lanes_on === true,
   });
   const note = opts.jobDir ? path.join(opts.jobDir, `codex-did-${opts.phase ?? "turn"}.txt`) : null;
   const checking = Boolean(note && existsSync(note));

@@ -16,6 +16,8 @@ import { driveShareNotice } from "../src/shared/intake/driveShare";
 import { lintExecEmail, renderExecEmail } from "../src/shared/email/execEmail";
 import { threadReference } from "../src/shared/email/thread";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
+import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { replyIntent } from "./helpers/aiShapes";
 
 /**
  * A DRIVE SHARE IS THE SHARING PARTNER'S MATERIAL, NEVER AN "UNCLEAR EMAIL" (9 Oct 2026, 0256).
@@ -35,6 +37,8 @@ let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
 const SCOOTER = "scooter@westpeek.ventures";
+/** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
+const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });
 const SEQUOIA = "sequoia@westpeek.ventures";
 const GOOD_AUTH = `mx.cloudflare.net; spf=pass smtp.mailfrom=${SCOOTER}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 const GOOGLE_AUTH = "mx.cloudflare.net; dkim=pass header.d=google.com header.s=20251104 header.b=c2pKR3Yx; dmarc=pass header.from=google.com policy.dmarc=reject; spf=pass smtp.mailfrom=doclist.bounces.google.com";
@@ -97,7 +101,7 @@ const all = async <T>(sql: string, ...b: unknown[]) => (await env.WP_OS_DB.prepa
 const unclearCards = async () => (await one<{ n: number }>("SELECT COUNT(*) AS n FROM work_card WHERE title LIKE 'Unclear email:%'"))!.n;
 
 async function siteJob(subject: string, body: string, host?: string): Promise<string> {
-  const chiefId = await openAssignmentCard(env, { subject, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: [`From: Scooter Taylor <${SCOOTER}>`, `Subject: ${subject}`, "", body].join("\n"), limits: EMAILED_TASK_LIMITS, emlKey: null });
+  const chiefId = await openAssignmentCard(env, { subject, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: [`From: Scooter Taylor <${SCOOTER}>`, `Subject: ${subject}`, "", body].join("\n"), limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
   const chief = await one<{ description: string }>("SELECT description FROM work_card WHERE id = ?1", chiefId);
   const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(chief!.description)![1]!;
   if (host) {

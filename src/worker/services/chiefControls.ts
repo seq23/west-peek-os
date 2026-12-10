@@ -80,11 +80,10 @@ export function controlPrompt(words: string, nowText: string): string {
   ].join("\n");
 }
 
-/** Her first-read ladder with the Mac seat last: the seat queue is paused while she is, and "resume" must still be read. */
+/** Her email's first read, on the plan's first_read kind: a paused seat queue is passed over by the chain itself. */
 const ladderReader: ControlReader = async (env, input) => {
   const { FIRST_READERS } = await import("./partnerUnderstood");
-  const readers = [...FIRST_READERS.filter((r) => r.name !== "SEAT"), ...FIRST_READERS.filter((r) => r.name === "SEAT")];
-  for (const r of readers) {
+  for (const r of FIRST_READERS) {
     const out = await r.read(env, { prompt: controlPrompt(input.words, input.nowText), firmScope: "west-peek", employeeId: null, purpose: OWNER_CONTROL_PURPOSE, output: CONTROL_OUTPUT })
       .catch(() => null);
     const read = out?.ok ? readStructured(CONTROL_OUTPUT, out.text) : null;

@@ -6,7 +6,8 @@ import { handleRequest } from "../src/worker/index";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
-import { keywordIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { keywordIntent, parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { replyIntent } from "./helpers/aiShapes";
 import { opensWithApproval } from "../src/shared/work/approvalReply";
 import type { QuestionAnswerer } from "../src/worker/services/questionRouting";
 import { claimRun, parkRun, progressRun, reapSeatRuns, readRun, reportRun, JOB_SILENCE_MS, MAX_JOB_NAPS, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
@@ -55,6 +56,8 @@ const sent: Array<{ to: string; subject: string; text: string; toAll?: string[];
 
 const SEQUOIA_PARTNER_EMAIL = "sequoia@westpeek.ventures";
 const SCOOTER = "scooter@westpeek.ventures";
+/** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
+const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });
 const SEQUOIA = "sequoia@westpeek.ventures";
 const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 const FOLDER = "1AbCdEfGhIjKlMnOpQrStUv";
@@ -213,7 +216,7 @@ afterAll(async () => {
 
 /** Open a card for a partner, run PLAN with the given report, and return Porter's card id and the newest block thread token. */
 async function planned(who: string, chief: string, subject: string, plan: Record<string, unknown>): Promise<{ id: string; token: () => Promise<string> }> {
-  const chiefId = await openAssignmentCard(env, { subject, partnerAddress: who, chiefOfStaff: chief, raw: `${subject}: westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 6)}`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+  const chiefId = await openAssignmentCard(env, { subject, partnerAddress: who, chiefOfStaff: chief, raw: `${subject}: westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 6)}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
   const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
   await tickFor(id); // parks PLAN
   await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "what the partner asked for", how: "build", done_when: ["it works on the preview"] }], ...plan });
@@ -269,7 +272,7 @@ async function preApproved(who: string, chief: string, subject: string, phrase: 
     partnerAddress: who,
     chiefOfStaff: chief,
     raw: `${subject} on westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 6)}\n\n${phrase}. ${extra}\n`,
-    limits: EMAILED_TASK_LIMITS, emlKey: null,
+    limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead,
   });
   const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
   await tickFor(id); // parks PLAN
@@ -418,7 +421,7 @@ describe("the property comes from the address he wrote, never from the word 'liv
   });
 
   it("through the door: Walker hands it to Porter titled for westpeekproductions.com, and the title and request agree", async () => {
-    const chiefId = await openAssignmentCard(env, { subject: PRODUCTIONS_SUBJECT, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: PRODUCTIONS_BODY, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const chiefId = await openAssignmentCard(env, { subject: PRODUCTIONS_SUBJECT, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: PRODUCTIONS_BODY, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const porterId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
     const porter = await card(porterId);
     expect(String(porter.title)).toMatch(/^Change westpeekproductions\.com:/);
@@ -483,7 +486,7 @@ describe("the door reads a Drive folder and a property", () => {
   });
 
   it("a folder with no property stays an ordinary assignment (a partner session, never a site job), with the link recorded", async () => {
-    const id = await openAssignmentCard(env, { subject: "look at this", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `here: https://drive.google.com/drive/folders/${FOLDER}x\nthoughts?`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const id = await openAssignmentCard(env, { subject: "look at this", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `here: https://drive.google.com/drive/folders/${FOLDER}x\nthoughts?`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const c = await card(id);
     expect(c.kind).toBe("PARTNER_SESSION");
     expect(String(c.request_json)).toContain(`${FOLDER}x`);
@@ -495,7 +498,7 @@ describe("the door reads a Drive folder and a property", () => {
 
 describe("an opening email that asks for a preview first", () => {
   it("opens Porter's row with preview_only = 1 — and so does an email that never says it (owner, 23 Sep 2026: preview first for all repo work)", async () => {
-    const plain = await openAssignmentCard(env, { subject: "Community site footer", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, the community site footer is in https://drive.google.com/drive/folders/${FOLDER}pl.\n\nsequoia@westpeek.ventures`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const plain = await openAssignmentCard(env, { subject: "Community site footer", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, the community site footer is in https://drive.google.com/drive/folders/${FOLDER}pl.\n\nsequoia@westpeek.ventures`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const plainId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(plain)).description))![1]!;
     const plainRow = (await readWebPropertyChange(env, plainId))!;
     expect(JSON.parse(String((await card(plainId)).request_json)).preview_first ?? null, "the request did not ask").toBeNull();
@@ -503,7 +506,7 @@ describe("an opening email that asks for a preview first", () => {
     expect(needsPreview(plainRow)).toBe(true);
     expect((await card(plainId)).preview_first, "the card's own \"show me first\" is untouched — it is a different hold").toBeNull();
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(plainId).run();
-    const id = await openAssignmentCard(env, { subject: "Community site redesign", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, the community site redesign is all in https://drive.google.com/drive/folders/${FOLDER}. Send me a preview first.\n\nsequoia@westpeek.ventures`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const id = await openAssignmentCard(env, { subject: "Community site redesign", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, the community site redesign is all in https://drive.google.com/drive/folders/${FOLDER}. Send me a preview first.\n\nsequoia@westpeek.ventures`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const porterId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(id)).description))![1]!;
     const row = await readWebPropertyChange(env, porterId);
     expect(row?.property_host, "routed by the signature again").toBe("joinwestpeek.com");
@@ -519,7 +522,7 @@ describe("Scooter emails a package for the ventures site", () => {
   let blockThreadToken = "";
 
   it("lands on Walker's desk and is handed to Porter at the door, with the folder and the repo on the row", async () => {
-    chiefCardId = await openAssignmentCard(env, { subject: "ventures site update", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: EMAIL, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    chiefCardId = await openAssignmentCard(env, { subject: "ventures site update", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: EMAIL, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const chief = await card(chiefCardId);
     expect(chief.state, "the chief's card closes as handed on").toBe("DONE");
     expect(String(chief.description)).toMatch(/Handed to Porter as work card (wc_[a-z0-9-]+)/);
@@ -833,7 +836,7 @@ describe("land on green OFF asks first", () => {
   it("a FORCED change (the only one that skips the preview since 23 Sep 2026): a green BUILD blocks with the PR and a question when the rule is off; the answer lands it", async () => {
     await env.WP_OS_DB.prepare("UPDATE work_kind_rule SET value = 'off' WHERE kind = ?1 AND rule_key = 'land_on_green'").bind(WEB_PROPERTY_CHANGE_KIND).run();
     try {
-      const id = await openAssignmentCard(env, { subject: "productions site", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `westpeekproductions.com refresh — package: https://drive.google.com/drive/folders/${FOLDER}zz\n\nyour call, approved to production.`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+      const id = await openAssignmentCard(env, { subject: "productions site", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `westpeekproductions.com refresh — package: https://drive.google.com/drive/folders/${FOLDER}zz\n\nyour call, approved to production.`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
       const porterId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(id)).description))![1]!;
       expect((await readWebPropertyChange(env, porterId))!.preview_only, "preview-first even when the request forces").toBe(1);
       await tickFor(porterId); // parks PLAN
@@ -883,7 +886,7 @@ describe("a job that left out part of the original request is reopened by the sy
   const INSTRUCTION = "Finish the original request: the members area was asked for and left out. Build it at /members on this site, behind a password, in the same preview.";
 
   async function atPreview(tag: string): Promise<string> {
-    const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures and build the members area — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures and build the members area — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
     await tickFor(id);
     await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "refresh the ventures site", how: "build", done_when: ["it works on the preview"] }], document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true });
@@ -951,7 +954,7 @@ describe("a build the partner tail stopped on purpose is queued again without sp
   }
 
   async function atBuild(tag: string): Promise<string> {
-    const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
     await tickFor(id);
     await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "refresh the ventures site", how: "build", done_when: ["it works on the preview"] }], document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true });
@@ -1222,7 +1225,7 @@ describe("the developer may direct any job with a work instruction, and with not
     handleDeveloperChanges({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-changes`, { method: "POST", body: JSON.stringify({ changes }) }), env, identity, params: { id } } as never);
 
   async function atPreview(tag: string, partnerAddress: string): Promise<string> {
-    const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
     await tickFor(id);
     await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "refresh the ventures site", how: "build", done_when: ["it works on the preview"] }], document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true });

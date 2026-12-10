@@ -27,19 +27,22 @@ function fakes(claudeSpent: boolean) {
 }
 
 describe("the v1.0 bar on the Mac: a fresh-eyes review and a first run", () => {
-  it("the review keeps an LP job's routing (the LP row): Claude first, never a free route; with Claude out of usage Codex's review is HELD for Claude's check", async () => {
+  it("the review keeps an LP job's routing (the LP row): Claude first, never a free route; her switch off, Codex never reviews; on, with Claude out of usage Codex's review is HELD for Claude's check", async () => {
     const jobDir = mkdtempSync(path.join(tmpdir(), "wpos-review-"));
     try {
       const prompt = "REQUEST: build Scooter's dashboard with sign-in.";
+      const off = fakes(true);
+      await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE", private_model_only: true }, prompt, jobDir: mkdtempSync(path.join(tmpdir(), "wpos-review-")) }, off);
+      expect(off.calls, "switch off (the default): Claude only, her Codex never").toEqual(["claude"]);
       const priv = fakes(true);
-      const r = await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE", private_model_only: true }, prompt, jobDir }, priv);
+      const r = await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE", private_model_only: true, backup_lanes_on: true }, prompt, jobDir }, priv);
       expect(priv.calls, "LP review work: Claude, then its backup Codex; agy at 0% skipped; never a free lane").toEqual(["claude", "codex"]);
       expect(r.servedBy).toBe("codex");
       expect(r.heldForClaude, "Codex's review of LP work does not stand until Claude has checked it").toContain("NAMED WAIT [CLAUDE_CHECK]");
       expect(readFileSync(path.join(jobDir, "routes.log"), "utf8")).toMatch(/REVIEW → brain: .*real LP data/);
       // The same turn on a job that is not private may fall back to Codex, held for Claude's check: the test can fail.
       const open = fakes(true);
-      const o = await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE" }, prompt, jobDir: mkdtempSync(path.join(tmpdir(), "wpos-review-")) }, open);
+      const o = await runReview({ job: { card_kind: "WEB_PROPERTY_CHANGE", backup_lanes_on: true }, prompt, jobDir: mkdtempSync(path.join(tmpdir(), "wpos-review-")) }, open);
       expect(open.calls).toEqual(["claude", "codex"]);
       expect(o.heldForClaude).toBeTruthy();
     } finally {

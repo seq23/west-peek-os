@@ -628,29 +628,36 @@ describe("her route order, as the one table (shared/ai/modelOrder.json through s
   });
 
   it("model plan draft 3: each kind's Worker order, the LP row has no unmasked free lane, and LP data is decided first", async () => {
-    const { MODEL_ORDER, orderSeats, orderFreeLanes, ladderFor, workClassOf, seatLed, workerSkips, kindLanes, SEAT_NOT_IN_KIND } = await import("../src/shared/ai/seatOrder");
-    // The plan's lanes, first → last, as the chain list holds them.
-    expect(kindLanes("HIGH_STAKES").map((l) => l.lane)).toEqual(["claude_seat", "agy_claude", "agy_gemini", "codex_seat", "claude_api"]);
-    expect(kindLanes("HARD_INTERNAL").map((l) => l.lane)).toEqual(["codex_seat", "agy_gemini", "agy_claude", "claude_seat", "claude_api"]);
-    expect(kindLanes("READING").map((l) => l.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
-    expect(kindLanes("BULK_WRITING").map((l) => l.lane)).toEqual(["gemini_free", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
-    expect(kindLanes("LP").map((l) => l.lane)).toEqual(["claude_seat", "codex_seat", "agy_gemini", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
+    const { MODEL_ORDER, orderSeats, orderFreeLanes, ladderFor, workClassOf, seatLed, workerSkips, kindLanes, planLanes, SEAT_NOT_IN_KIND } = await import("../src/shared/ai/seatOrder");
+    // The plan's lanes, first → last, as the chain list holds them (her backup lanes included; off by default below).
+    expect(planLanes("HIGH_STAKES").map((l) => l.lane)).toEqual(["claude_seat", "agy_claude", "agy_gemini", "codex_seat", "claude_api"]);
+    expect(planLanes("HARD_INTERNAL").map((l) => l.lane)).toEqual(["codex_seat", "agy_gemini", "agy_claude", "claude_seat", "claude_api"]);
+    expect(planLanes("READING").map((l) => l.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
+    expect(planLanes("BULK_WRITING").map((l) => l.lane)).toEqual(["gemini_free", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
+    expect(planLanes("LP").map((l) => l.lane)).toEqual(["claude_seat", "codex_seat", "agy_gemini", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
+    // Her backup accounts (agy, Codex) are off by default (10 Dec 2026): no kind runs on them.
+    for (const k of ["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "FIRST_READ", "LP"] as const) {
+      expect(kindLanes(k).map((l) => l.lane).filter((l) => /^agy_|^codex_/.test(l)), k).toEqual([]);
+    }
     // What the Worker can reach of each.
-    expect(MODEL_ORDER.HIGH_STAKES).toEqual({ seats: ["claude_code", "codex"], free: "NEVER", freeLanes: [] });
-    expect(MODEL_ORDER.HARD_INTERNAL).toEqual({ seats: ["codex", "claude_code"], free: "NEVER", freeLanes: [] });
+    expect(MODEL_ORDER.HIGH_STAKES).toEqual({ seats: ["claude_code"], free: "NEVER", freeLanes: [] });
+    expect(MODEL_ORDER.HARD_INTERNAL).toEqual({ seats: ["claude_code"], free: "NEVER", freeLanes: [] });
     expect(MODEL_ORDER.READING).toEqual({ seats: ["claude_code"], free: "FIRST", freeLanes: ["google_free", "workers_ai", "openrouter_free"] });
     expect(MODEL_ORDER.BULK_WRITING).toEqual({ seats: ["claude_code"], free: "FIRST", freeLanes: ["google_free", "openrouter_free"] });
     // THE FENCE'S ROW: no unmasked free lane, ever (its free lanes run only in runAi's masked pass).
-    expect(MODEL_ORDER.LP).toEqual({ seats: ["claude_code", "codex"], free: "NEVER", freeLanes: [] });
+    expect(MODEL_ORDER.LP).toEqual({ seats: ["claude_code"], free: "NEVER", freeLanes: [] });
     expect([seatLed("HIGH_STAKES"), seatLed("HARD_INTERNAL"), seatLed("LP"), seatLed("READING"), seatLed("BULK_WRITING")]).toEqual([true, true, true, false, false]);
-    // agy lanes are skipped by name on the Worker; the capped API lane is a named hook.
-    expect(workerSkips("HIGH_STAKES").map((x) => x.lane)).toEqual(["agy_claude", "agy_gemini", "claude_api"]);
-    expect(workerSkips("READING").map((x) => x.lane)).toEqual(["workers_ai_cf2", "agy_gemini", "claude_api"]);
+    // With her backup switch off there is no agy lane to skip; the capped API lane is a named hook.
+    expect(workerSkips("HIGH_STAKES").map((x) => x.lane)).toEqual(["claude_api"]);
+    expect(workerSkips("READING").map((x) => x.lane)).toEqual(["workers_ai_cf2", "claude_api"]);
 
     const both = [{ seat: "claude_code", available: true, reason: "claude awake" }, { seat: "codex", available: true, reason: "codex awake" }];
-    expect(orderSeats(both, "HIGH_STAKES").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
-    expect(orderSeats(both, "HARD_INTERNAL").map((v) => [v.seat, v.available])).toEqual([["codex", true], ["claude_code", true]]);
-    expect(orderSeats(both, "LP").map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", true]]);
+    // Codex is her backup account: off by default, so it takes no part in any kind.
+    for (const k of ["HIGH_STAKES", "HARD_INTERNAL", "LP"] as const) {
+      const ordered = orderSeats(both, k);
+      expect(ordered.map((v) => [v.seat, v.available]), k).toEqual([["claude_code", true], ["codex", false]]);
+      expect(ordered[1]!.reason).toBe(SEAT_NOT_IN_KIND);
+    }
     const reading = orderSeats(both, "READING");
     expect(reading.map((v) => [v.seat, v.available])).toEqual([["claude_code", true], ["codex", false]]);
     expect(reading[1]!.reason).toBe(SEAT_NOT_IN_KIND);

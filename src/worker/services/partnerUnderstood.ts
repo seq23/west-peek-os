@@ -9,6 +9,8 @@ import { committedLpNamedIn, committedLps } from "../ai/committedLps";
 import { credentialConfigured } from "../../shared/ai/providerCredentials";
 import { NO_MODEL_READER, central } from "../../shared/intake/inboundRead";
 import { partnerByEmail } from "../../shared/registry/partners";
+import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
+import { chiefOfStaffFor } from "../../shared/work/chiefOfStaff";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { centralDay } from "../../shared/work/partnerBackBy";
 import { readMail } from "../effects/mail";
@@ -46,13 +48,13 @@ const MAX_ASKS = 12;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
 /** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
-export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean }) => Promise<ReadOut>;
+export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null; dryRun?: boolean }) => Promise<ReadOut>;
 /**
  * What one reader gave back. `reader` names who answered (CLAUDE, CODEX, WORKERS_AI, GEMINI). `out` says the reader
  * was not there to ask (usage spent, Mac asleep, no binding, the privacy router refused it): not a failed read, so
  * nobody waits on it.
  */
-export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean }
+export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean; chief?: string | null; earlierRunIds?: string[] }
 export interface Reader { name: string; read: SeatRead }
 
 /**
@@ -86,12 +88,13 @@ const OUT_STATUSES = new Set(["PREFLIGHT_BLOCKED", "BUDGET_BLOCKED", "EGRESS_BLO
 const READER_OF: Record<string, string> = { claude_code: "CLAUDE", codex: "CODEX", workers_ai: "WORKERS_AI", google_free: "GEMINI" };
 
 /** One first-read call through the one AI boundary, reported as a reader's answer. Never throws. */
-async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sensitivity: string; budgetContext: Record<string, unknown> }): Promise<ReadOut> {
+async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sensitivity: string; budgetContext: Record<string, unknown>; aiEmployeeId?: string }): Promise<ReadOut> {
   try {
     const actor: Actor = { type: "AI", ...(input.employeeId ? { aiEmployeeId: input.employeeId } : {}), roles: [], firmScopes: [input.firmScope] } as Actor;
     const { run } = await runAi(env, {
       purpose: input.purpose,
       actor,
+      ...(ask.aiEmployeeId ? { aiEmployeeId: ask.aiEmployeeId } : {}),
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: ask.sensitivity as never,
@@ -113,24 +116,91 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
 }
 
 /**
- * THE FIRST READ'S READERS (model plan draft 3, 4 Dec 2026; reading work, kind 3). "SEAT" is one call down the whole
- * READING chain (free Gemini → Workers AI → OpenRouter free → Claude), and the fence in runAi decides: mail naming a
- * committed LP or carrying a deal term takes the LP row (Claude, Codex, then free lanes on masked text only). Then
- * Workers AI on its own binding, and free Gemini through `maskedFreeRead`, which masks only real LP data; then no
- * first read at all. The reader names are kept: inboundRead orders them by who sent the message.
+ * THE FIRST READ OF EVERY INBOUND EMAIL (her ruling 9 Dec 2026: "stupid models shouldnt get the first read when we are
+ * sending things....sorting is fine for a cheaper model but not the first read so we can route things to the proper
+ * agent"). One call down the model plan's `first_read` kind (boss-os chains.json): Claude seat (sonnet) → agy Claude
+ * (Mac only, skipped by name on the Worker) → Claude API (sonnet) → agy Gemini (Mac only) → Codex. No free lane is in
+ * that kind. Real LP data is moved by the fence in runAi to the plan's own `wpos_lp` kind, never by this list.
+ *
+ * REGRESSION FIXED HERE: #657 (92a55a69, 4 Dec 2026) put this reader on kind 3 READING (free Gemini first) and kept two
+ * free readers behind it (Workers AI, masked free Gemini), so from 4 Dec every partner email was first read by free
+ * models. `neverPaid: false`: the plan's Claude API step is a step of this kind, not something to skip.
  */
-export const FIRST_READERS: readonly Reader[] = [
-  { name: "SEAT", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: "READING" } }) },
-  { name: "WORKERS_AI", read: (env, input) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: "READING", ownBinding: true, providerKey: "workers_ai" } }) },
-  { name: "GEMINI", read: (env, input) => maskedFreeRead(env, input, "google_free") },
-];
+export const FIRST_READ_KIND = "FIRST_READ";
+
+/** The named event when the chief's own read had an issue and a plain Claude first read took its place. */
+export const CHIEF_READ_FELL_BACK = "CHIEF_READ_FELL_BACK";
+export type ChiefId = "aie_wren" | "aie_walker";
 
 /**
- * GEMINI READS EVERY PARTNER EMAIL, MASKED (owner ruling, 19 Nov 2026). Before the call, committed LPs' names and deal
- * terms are replaced by stand-ins (`maskPrivateInputs`: "[Investor A]", "[amount 1]", "[deal term 1]"); the answer is
+ * WHICH CHIEF READS IT (her ruling 9 Dec 2026: "why those full fledged agents in charge arent the ones answering the
+ * first read emails anyway ? ... walker for scooter and wren for me at west peek os"). Decided by who sent it, which is
+ * structure, never by guessing what it is about: Scooter's mail is Walker's; everything else is Wren's, who manages
+ * every West Peek OS agent and routes Top Barz or Productions mail to Walker in her read (`decision.handOffTo`).
+ */
+export function chiefFor(from: string | null | undefined): ChiefId {
+  // The partner's own chief of staff from the roster (Scooter's is Walker); anyone else, or no partner, is Wren's.
+  const partner = partnerByEmail(addressOf(from ?? ""));
+  return partner && chiefOfStaffFor(partner.fullName) === "Walker" ? "aie_walker" : "aie_wren";
+}
+const addressOf = (from: string) => (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
+
+/** The chief's role and the team they route to, read from the roster. Throws CHIEF_OFF when that chief is not ACTIVE. */
+export async function chiefPreamble(env: Env, chief: ChiefId, firmScope: string): Promise<string> {
+  const me = await env.WP_OS_DB.prepare("SELECT name, role, status FROM ai_employee WHERE id = ?1").bind(chief).first<{ name: string; role: string; status: string }>();
+  if (!me || me.status !== "ACTIVE") throw new Error(`CHIEF_OFF: ${chief} is ${me?.status ?? "not on the roster"}`);
+  const team = ((await env.WP_OS_DB.prepare("SELECT name, role FROM ai_employee WHERE status = 'ACTIVE' AND firm_scope = ?1 ORDER BY name").bind(firmScope).all<{ name: string; role: string }>()).results ?? [])
+    .filter((t) => t.name !== me.name).map((t) => `- ${t.name}: ${t.role}`);
+  const scooter = chief === "aie_walker"
+    ? "You work for Scooter. You may read and route anything, but nothing goes out and nothing on Top Barz or West Peek Productions changes without Scooter's typed yes."
+    : "You work for Sequoia and manage every West Peek OS agent. Mail about Top Barz or West Peek Productions is Walker's: route it to Walker.";
+  return [
+    personaPrompt(me.name, me.role),
+    "You read this email first, before anything is done with it.",
+    scooter,
+    "Read the whole email, decide what it is about (including which site or property, from what it says, never from a signature or who sent it), and say who handles it: one agent below by name, or yourself.",
+    team.length ? `The team:\n${team.join("\n")}` : "",
+    "",
+  ].filter((l, i, a) => l !== "" || i === a.length - 1).join("\n");
+}
+
+const plainFirstRead = (env: Env, input: Parameters<SeatRead>[1], aiEmployeeId?: string) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, neverPaid: false }, ...(aiEmployeeId ? { aiEmployeeId } : {}) });
+
+/**
+ * ONE READ, AS THE CHIEF (her ruling 9 Dec 2026). The chief reads with their role and team on the first_read kind; it is
+ * one call, never a cheap read plus a chief call. ANY issue with the chief's read (chief off, an error, a timeout, a
+ * reply with nothing readable in it) gives the same mail a plain Claude first read on the same kind, and the named
+ * event CHIEF_READ_FELL_BACK records why ("if there is ever an issue with them then it should have a fallback to just
+ * first read claude"). The fallback is the first_read kind too: never a free model.
+ */
+export const chiefFirstRead: SeatRead = async (env, input) => {
+  const chief = chiefFor(input.from);
+  let reason: string;
+  let chiefRunId: string | null = null;
+  try {
+    const preamble = await chiefPreamble(env, chief, input.firmScope);
+    const out = await plainFirstRead(env, { ...input, prompt: `${preamble}\n${input.prompt}`, employeeId: chief }, chief);
+    if (out.ok && out.text.trim()) return { ...out, chief };
+    chiefRunId = out.runId ?? null;
+    reason = out.ok ? `unreadable: ${out.detail}` : out.detail;
+  } catch (err) {
+    reason = err instanceof Error ? err.message : String(err);
+  }
+  // A dry run writes nothing: the fallback still shows in its readers_tried, never as an event.
+  if (!input.dryRun) await appendEvent(env, { eventType: CHIEF_READ_FELL_BACK, actorType: "system", actorId: "first_read", objectType: "ai_employee", objectId: chief, firmScope: input.firmScope, payload: { chief, reason: reason.slice(0, 300), purpose: input.purpose } }).catch(() => undefined);
+  console.warn(`${CHIEF_READ_FELL_BACK}: ${chief} (${reason.slice(0, 200)}); a plain Claude first read takes it`);
+  // The chief's failed run is still a run of this read: kept on the answer, so a dry run forgets it too.
+  return { ...(await plainFirstRead(env, input)), chief: null, ...(chiefRunId ? { earlierRunIds: [chiefRunId] } : {}) };
+};
+
+export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];
+
+/**
+ * A FREE LANE'S READ, MASKED (owner ruling, 19 Nov 2026; names only, 10 Dec 2026). Before the call, committed LPs'
+ * names are replaced by stand-ins (`maskPrivateInputs`: "[Investor A]"); the answer is
  * mapped back before it is parsed, so the brief carries his own words. FAILS CLOSED: if the commitment records cannot
  * be read, or the masked text still names a committed LP, Gemini is skipped (an `out` reader), never sent unmasked.
- * The router's own check stays behind it: a marker the mask missed is still refused before any request is formed.
+ * Figures and deal terms are not masked: the router's own check refuses them before any request is formed.
  */
 export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free", use: "mail" | "chief-draft" = "mail"): Promise<ReadOut> {
   // Text tied to a committed LP was declared private by its caller: no mask can be shown to cover it.
@@ -144,8 +214,8 @@ export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], p
   try {
     const committed = await committedLps(env, input.firmScope);
     if (!committed.readable) return { ok: false, text: "", detail: "masking could not run (the committed-LP records are unreadable)", out: true };
-    // Only real LP data is masked (model plan draft 3): a message naming no committed LP and no deal term goes as written.
-    masked = maskPrivateInputs([input.prompt], committed.names, true);
+    // Names only (her ruling 10 Dec 2026, "just mask names only"): a message naming no committed LP goes as written.
+    masked = maskPrivateInputs([input.prompt], committed.names);
     if (committedLpNamedIn(masked.inputs, committed.names)) return { ok: false, text: "", detail: "masking left a committed LP's name", out: true };
   } catch {
     return { ok: false, text: "", detail: "masking could not run", out: true };
@@ -175,7 +245,9 @@ function restoreStrings(value: unknown, restore: (s: string) => string): unknown
 /** How long the employee waits for the first read before it starts from the OS's own read (her ruling: ten minutes). */
 export const FIRST_READ_WAIT_MINUTES = 10;
 /** The mark on a claimed row whose readers were there and failed: the next tick reads it again. */
-const WAITING_FOR_READER = "WAITING_FOR_READER";
+export const WAITING_FOR_READER = "WAITING_FOR_READER";
+/** How long an email no model has read is kept waiting for one (read again every tick, and the card not started). */
+export const UNREAD_HELD_DAYS = 7;
 
 /** His holds, from his own sentences (the OS's read when no reader answered): "preview first", "nothing live", … Pure. */
 const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t (?:go live|publish|push|ship|deploy|merge|send)|do not (?:go live|publish|push|ship|deploy|merge|send)|hold off|wait for (?:my|me)|no (?:client|customer) names?|without (?:my |a |his |her )?(?:written )?(?:ok|okay|approval|sign-?off|consent|permission)|until I (?:say|approve|ok)|before (?:it|anything) goes live)\b/i;
@@ -475,7 +547,7 @@ export interface Brief {
 
 export async function understand(
   env: Env,
-  input: { subject: string; written: string; read: SeatRead | readonly Reader[]; employeeId: string | null; firmScope: string; files?: readonly string[]; known?: string; standingHolds?: readonly string[]; today?: string; wrote?: Date },
+  input: { subject: string; written: string; read: SeatRead | readonly Reader[]; employeeId: string | null; firmScope: string; files?: readonly string[]; known?: string; standingHolds?: readonly string[]; today?: string; wrote?: Date; from?: string | null; dryRun?: boolean },
 ): Promise<{ none: boolean; asks: string[]; noted: string[]; next: string; via: "STRUCTURE" | "MODEL" | "FALLBACK"; runId: string | null; runIds: string[]; brief: Brief; readerFailed: boolean; readersTried: string[] }> {
   const { written } = input;
   const fileNames = [...(input.files ?? [])];
@@ -503,7 +575,8 @@ export async function understand(
   let reader: string | null = null;
   if (written) {
     for (const r of ladder) {
-      const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT });
+      const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT, from: input.from ?? null, ...(input.dryRun ? { dryRun: true } : {}) });
+      runIds.push(...(out.earlierRunIds ?? []));
       if (out.runId) runIds.push(out.runId);
       readersTried.push(`${r.name}: ${out.ok ? "read it" : out.out ? `out (${out.detail.slice(0, 120)})` : `failed (${out.detail.slice(0, 120)})`}`);
       if (!out.ok) {
@@ -877,14 +950,18 @@ export async function sendUnderstoodReplies(env: Env, now: Date, read: SeatRead 
                       AND k.created_at >= m.received_at AND k.created_at <= strftime('%Y-%m-%dT%H:%M:%fZ', m.received_at, '+10 minutes')
                     ORDER BY k.created_at DESC LIMIT 1),
                   m.work_card_id)
-          WHERE m.received_at >= ?1 AND m.received_at <= ?2
+          WHERE m.received_at <= ?2
+            -- New mail inside the window; or, up to a week, mail no model has read yet (nothing is acted on before the
+            -- read, 10 Dec 2026), whatever its age: it is read again every tick until a model is free.
+            AND (m.received_at >= ?1 OR (m.received_at >= ?4 AND EXISTS (SELECT 1 FROM partner_understood w WHERE w.inbound_message_id = m.id AND w.state = 'CLAIMED' AND w.detail LIKE '${WAITING_FOR_READER}%')))
             AND json_extract(m.mail_authority_json, '$.partner') IS NOT NULL
             -- Not answered yet, or claimed and waiting for a reader that was there and failed (read again).
             AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND NOT (u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%'))
-          ORDER BY m.received_at ASC
+          -- New mail before mail already waiting, so one long wait never holds a fresh email back.
+          ORDER BY EXISTS (SELECT 1 FROM partner_understood x WHERE x.inbound_message_id = m.id) ASC, m.received_at ASC
           LIMIT ?3`,
       )
-        .bind(since, until, UNDERSTOOD_PER_TICK)
+        .bind(since, until, UNDERSTOOD_PER_TICK, new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
         .all<Candidate>()
     ).results ?? [];
   } catch (err) {
@@ -965,16 +1042,17 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const { otherOpenJobs, otherJobsText } = await import("./firstReadDecides");
   const others = isReply ? otherJobsText(await otherOpenJobs(env, row.card_id, partner.email), row.title) : "";
   if (others) known.text = [known.text, others].filter(Boolean).join("\n\n");
-  const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at) });
+  const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at), from: partner.email });
   /*
-   * A READER WAS THERE AND FAILED: WAIT FOR IT (15 Nov 2026). Up to FIRST_READ_WAIT_MINUTES from his email the row stays
-   * claimed and the next tick reads it again; the employee waits too (`claimNextCard`). Past that, or when no reader
-   * was there at all, the Got it and the brief come from the OS's own read, now.
+   * NOTHING IS ACTED ON BEFORE A MODEL HAS READ IT (her ruling 10 Dec 2026: "nothing acted on before the read"). No
+   * model read his words (every reader out or failed, whatever the age): the row stays claimed and the next tick reads
+   * it again; the card waits too (`claimNextCard`), no Got it goes and no brief or decision is saved, so no word list
+   * ever acts in the read's place. Past FIRST_READ_WAIT_MINUTES she is told (`raiseUnacknowledgedMail`). Replaces the
+   * old fallback that settled from the OS's own read after ten minutes. An email with no words has nothing to read.
    */
-  const ageMinutes = (now.getTime() - Date.parse(row.received_at)) / 60_000;
-  if (!understood.brief.reader && understood.readerFailed && ageMinutes < FIRST_READ_WAIT_MINUTES) {
+  if (!understood.brief.reader && written.trim()) {
     await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1")
-      .bind(row.id, `${WAITING_FOR_READER}: ${understood.readersTried.join("; ")}`.slice(0, 400))
+      .bind(row.id, `${WAITING_FOR_READER}: ${understood.readersTried.join("; ") || "no reader"}`.slice(0, 400))
       .run();
     return false;
   }
@@ -1212,6 +1290,20 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
         dedupeKey: `partner_email_no_got_it:${m.id}`,
         title: `No "Got it" went to a partner within ${UNACKNOWLEDGED_MINUTES} minutes`,
         body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. It was read and placed on the card, but no Got it has gone.`,
+        objectId: m.id,
+      });
+      raised += 1;
+    }
+    // 4 · NO MODEL HAS READ IT (10 Dec 2026): held, nothing done with it, past FIRST_READ_WAIT_MINUTES. Once per email.
+    const unread = (await env.WP_OS_DB.prepare(
+      `SELECT m.id, m.work_card_id, m.from_address, m.subject, u.detail FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
+        WHERE u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%' AND m.received_at < ?1 AND m.received_at >= ?2 LIMIT 10`,
+    ).bind(new Date(now.getTime() - FIRST_READ_WAIT_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string | null; from_address: string; subject: string; detail: string }>()).results ?? [];
+    for (const m of unread) {
+      await raiseUnreadMail(env, {
+        dedupeKey: `partner_email_no_model_read:${m.id}`,
+        title: "No model has read a partner email yet: nothing has been done with it",
+        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}"${m.work_card_id ? `, on card ${m.work_card_id}` : ""}. No Got it has gone and the work has not started; it is read again every few minutes and acted on only after a model has read it. Readers tried: ${m.detail.replace(`${WAITING_FOR_READER}: `, "").slice(0, 300)}`,
         objectId: m.id,
       });
       raised += 1;

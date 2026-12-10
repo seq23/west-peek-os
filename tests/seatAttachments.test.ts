@@ -137,7 +137,11 @@ beforeEach(async () => {
   await t.db.prepare("DELETE FROM provider_lane_health").run();
   // Each case starts with an empty run log: the router re-ranks a duty kind's lanes from it (13 Nov 2026).
   await t.db.prepare("DELETE FROM ai_run_routing").run();
+  // Her agy/Codex switch starts OFF, as in production (her rulings 10 Dec 2026).
+  await backupSwitch(false);
 });
+/** Her agy and Codex switch on the AI controls page. Off: Codex is never in a row; on: it comes last. */
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
 
 describe("the pure rules", () => {
   it("a capability is declared per seat and kind, and an unreadable declaration means no", () => {
@@ -249,7 +253,7 @@ describe("the router: a file goes to a seat only if that seat's claimer proved i
     expect(bucket.store.size, "nothing is left in R2").toBe(0);
   }, 60_000);
 
-  it("a CONFIDENTIAL document takes the LP row (draft 3): Claude Code first, Codex only as its backup and only with proof, and never a free lane — a document cannot be masked", async () => {
+  it("a CONFIDENTIAL document takes the LP row (draft 3): Claude Code first, Codex only with her switch on, as its last backup and only with proof, and never a free lane — a document cannot be masked", async () => {
     const asked: string[] = [];
     const noVendor = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -259,8 +263,16 @@ describe("the router: a file goes to a seat only if that seat's claimer proved i
       return new Response("{}", { status: 500 });
     }) as unknown as typeof fetch;
     const confidential = DOC_CALL([DECK], undefined, true);
-    // Claude away, Codex awake and proved it reads documents: Codex, the LP row's second lane, reads it.
+    // SWITCH OFF (the default): Claude away, Codex awake and proved it reads documents: Codex is never parked the file.
     await awake("codex", [attachmentCapability("codex", "document")]);
+    const off = claimerThatReads(["codex"]);
+    const { run: offRun } = await runAi(env(), { ...confidential, budgetContext: { ...confidential.budgetContext, important: true } }, { fetchImpl: noVendor });
+    await off.stop();
+    expect(await rows(), "switch off: nothing was parked for her Codex").toEqual([]);
+    expect(offRun.status).not.toBe("COMPLETED");
+    expect(offRun.output_text ?? "").not.toContain("SEAT READ THE FILE");
+    // SWITCH ON: Codex, last in the LP row (every paid lane here fails), reads it.
+    await backupSwitch(true);
     const c = claimerThatReads(["codex"]);
     const { run } = await runAi(env(), { ...confidential, budgetContext: { ...confidential.budgetContext, important: true } }, { fetchImpl: noVendor });
     await c.stop();

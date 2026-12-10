@@ -173,12 +173,29 @@ describe("chief runner", () => {
     }
   });
 
-  it("hands the original fund turn to the subscribed Codex seat when Claude is out", async () => {
+  it("switch off (the default): a chief's turn is never handed to Codex when Claude is out; it waits", async () => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    const calls: string[] = [];
+    try {
+      const outcome = await run({ ...job, request: "Summarize the term sheet for Larkspur Lantern Holdings." }, { jobDir }, {
+        codexUsable: () => ({ ok: true }),
+        runClaude: async () => (calls.push("Claude"), { code: 1, out: "", err: "Usage limit reached" }),
+        runCodex: async ({ resultPath }) => (calls.push("Codex"), await writeFile(resultPath, result("Prepared a summary.")), exit),
+      });
+      expect(calls, "Codex is not a chief's seat unless her switch is on").toEqual(["Claude"]);
+      expect(outcome).toMatchObject({ status: "failed", model_unavailable: true });
+      expect(outcome.reply).toBeUndefined();
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it("switch on (stamped on the job at the claim): hands the original fund turn to the subscribed Codex seat when Claude is out", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const request = "Summarize the term sheet for Larkspur Lantern Holdings.";
     const calls: string[] = [];
     try {
-      const outcome = await run({ ...job, request }, { jobDir }, {
+      const outcome = await run({ ...job, request, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
         runClaude: async ({ prompt }) => {
           expect(prompt).toContain(request);
@@ -241,7 +258,8 @@ describe("chief runner", () => {
 
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     try {
-      const outcome = await run(job, { jobDir }, {
+      // Switch on, so Codex is a seat at all.
+      const outcome = await run({ ...job, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
         runClaude: async () => ({ code: 1, out: "", err: "Usage limit reached. Resets in 5 hours." }),
         runCodex: async (opts) => {
@@ -262,13 +280,13 @@ describe("chief runner", () => {
     }
   });
 
-  it("masks marked deal figures, restores their meaning and leaves everyday text alone", () => {
+  it("masks names only (her ruling 10 Dec 2026): the name becomes a stand-in and comes back; figures and everyday text are left as written", () => {
     const everyday = "Sort the $25 event tickets and group the last 8 responses.";
-    expect(maskPrivateInputs([everyday], [], true).inputs).toEqual([everyday]);
+    expect(maskPrivateInputs([everyday], []).inputs).toEqual([everyday]);
     const fund = "Larkspur Lantern Holdings: the term sheet lists a management fee of 1.75% and post-money of $7.5M.";
-    const masked = maskPrivateInputs([fund], ["Larkspur Lantern Holdings"], true);
-    expect(masked.inputs[0]).not.toMatch(/Larkspur|term sheet|management fee|1\.75|7\.5|post-money/i);
+    const masked = maskPrivateInputs([fund], ["Larkspur Lantern Holdings"]);
+    expect(masked.inputs[0]).not.toMatch(/Larkspur/i);
+    expect(masked.inputs[0], "figures and deal words are not masked").toMatch(/management fee of 1\.75% and post-money of \$7\.5M/);
     expect(masked.restore(masked.inputs[0]!)).toBe(fund);
-    expect(maskPrivateInputs(["Larkspur Lantern Holdings put in $7.5M."], ["Larkspur Lantern Holdings"], true).inputs[0]).not.toMatch(/Larkspur|7\.5/);
   });
 });

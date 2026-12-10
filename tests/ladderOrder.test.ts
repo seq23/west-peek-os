@@ -191,7 +191,11 @@ beforeEach(async () => {
   await t.db.prepare("DELETE FROM provider_lane_health").run();
   // Each case starts with an empty run log: the router re-ranks a duty kind's lanes from it (13 Nov 2026).
   await t.db.prepare("DELETE FROM ai_run_routing").run();
+  // Her agy and Codex switch starts off, as in production (10 Dec 2026).
+  await backupSwitch(false);
 });
+/** Her agy and Codex switch (migration 0327): off by default; a case that proves the "on" world flips it. */
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 describe("MODERATE — the ladder as the owner drew it", () => {
@@ -221,17 +225,34 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     expect(v2.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `no paid model was asked: ${v2.models.join(", ")}`).toBe(true);
   }, 90_000);
 
-  it("HIGH_STAKES work hands on to Codex when Claude Code is out of usage, in the same run, and never asks Claude Code twice", async () => {
+  it("HIGH_STAKES work with Claude Code out of usage: her switch off, Codex is never handed it; on, Codex only after every West Peek lane failed; Claude Code is never asked twice", async () => {
+    const HIGH = call({ budgetContext: { judgement: true, important: true, expectedOutputTokens: 200 } });
     await awake("claude_code");
     await awake("codex");
-    const c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
-    const v = vendors();
-    const { run } = await runAi(env(), call({ budgetContext: { judgement: true, important: true, expectedOutputTokens: 200 } }), { fetchImpl: v.fetchImpl });
+    let c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
+    let v = vendors();
+    const { run: off } = await runAi(env(), HIGH, { fetchImpl: v.fetchImpl });
     await c.stop();
-    expect(run.status).toBe("COMPLETED");
+    expect(off.status, off.failure_reason ?? "").toBe("COMPLETED");
+    expect(off.output_text, "switch off: West Peek's paid lane, never her Codex").toContain("PAID LANE ANSWER");
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
+    // On, with every paid lane answering: still not Codex, because Codex comes after them.
+    await backupSwitch(true);
+    c = claimer(["claude_code", "codex"]);
+    v = vendors();
+    const { run: onPaid } = await runAi(env(), HIGH, { fetchImpl: v.fetchImpl });
+    await c.stop();
+    expect(onPaid.output_text).toContain("PAID LANE ANSWER");
+    expect(c.handled, "Claude Code is spent and Codex stands behind the paid lanes").toEqual([]);
+    // On, with every paid lane failing: Codex answers, last.
+    c = claimer(["claude_code", "codex"]);
+    v = vendors({ failModels: /./ });
+    const { run } = await runAi(env(), HIGH, { fetchImpl: v.fetchImpl });
+    await c.stop();
+    expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code", "codex"]);
-    expect(v.models).toEqual([]);
+    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
+    expect(v.models.length, "the paid lanes were asked before her Codex").toBeGreaterThan(0);
     // And the next call does not even try the seat that said its plan is spent.
     const seats = await allSeatAvailability(env());
     expect(seats.find((s) => s.seat === "claude_code")?.available).toBe(false);
@@ -493,16 +514,25 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
     expect(v2.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `not a paid model: ${v2.models.join(", ")}`).toBe(true);
   }, 90_000);
 
-  it("IMPORTANT public work (a TLC brand draft) leads on Claude Code, then Codex, and with both seats gone WAITS — never a free lane", async () => {
+  it("IMPORTANT public work (a TLC brand draft) leads on Claude Code; Codex only with her switch on; with every seat gone WAITS — never a free lane", async () => {
     const IMPORTANT = call({ budgetContext: { judgement: true, important: true, expectedOutputTokens: 200 } });
     await awake("claude_code");
     await awake("codex");
-    const c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
-    const v = vendors();
+    let c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
+    let v = vendors();
+    const { run: off } = await runAi(env(), IMPORTANT, { fetchImpl: v.fetchImpl });
+    await c.stop();
+    expect(off.status, "switch off: Claude Code spent, Codex awake, and still a wait").not.toBe("COMPLETED");
+    expect(off.failure_reason ?? "", "the stop carries its reason").toMatch(/\S/);
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
+    expect(v.models).toEqual([]);
+    await backupSwitch(true);
+    c = claimer(["claude_code", "codex"]);
+    v = vendors();
     const { run } = await runAi(env(), IMPORTANT, { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code", "codex"]);
+    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
     expect(v.models).toEqual([]);
     await markSeatExhausted(env(), { seat: "codex", deviceId: "mac-test", retryAfterSeconds: 3600 });
     const v2 = vendors();
@@ -577,6 +607,17 @@ describe("FREE ONLY — the $0 posture: her seats, then free lanes, and nothing 
       call({ sensitivity: "INTERNAL" as never, inputs: ["Draft the side letter. Their commitment amount is 2m."], budgetContext, routing: { category: "OPERATIONS" as const, taskClass: "employee-work" } });
     const HARD = { judgement: true, important: true, expectedOutputTokens: 200 };
     const SHORT = { judgement: true, expectedOutputTokens: 200 };
+    // Her switch off (production): Claude away and Codex awake, and Codex is still never handed LP work.
+    await reset();
+    await awake("codex");
+    c = claimer(["codex"]);
+    v = vendors();
+    ({ run } = await runAi(env(), privateCall(HARD), { fetchImpl: v.fetchImpl }));
+    await c.stop();
+    expect(c.handled, "switch off: her Codex takes no part").toEqual([]);
+    expect(run.output_text ?? "").not.toContain("SEAT ANSWER (codex)");
+    // The rest of the LP world is with her switch ON: Codex is the LP row's backup after Claude.
+    await backupSwitch(true);
     await reset();
     await awake("codex");
     c = claimer(["codex"]);
@@ -787,7 +828,7 @@ describe("THE DAILY BRIEF: her Claude seat, Codex as its backup, else a named st
       const v = vendors({ freeText: "A free-lane brief that is long enough to pass the verifier.", paidText: "A paid brief that is long enough to pass the verifier." });
       const { run } = await runAi(env(), BRIEF, { fetchImpl: v.fetchImpl });
       expect(run.status).not.toBe("COMPLETED");
-      expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is HIGH_STAKES work \(Claude Code seat, then Codex CLI seat\) and no seat it may use is free right now\. Purpose: daily intelligence report/);
+      expect(run.failure_reason ?? "").toMatch(/^seat_wait_important_work:this is HIGH_STAKES work \(Claude Code seat\) and no seat it may use is free right now\. Purpose: daily intelligence report/);
       expect(v.models, "nothing that costs money, and no free lane, was asked").toEqual([]);
       expect(Number((run as unknown as { cost_usd?: number }).cost_usd ?? 0)).toBe(0);
     }, 60_000);
@@ -807,9 +848,16 @@ describe("THE DAILY BRIEF: her Claude seat, Codex as its backup, else a named st
     c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"], answer: "A brief written on a seat, long enough to pass the verifier." });
     const second = (await runAi(env(), BRIEF, { fetchImpl: v.fetchImpl })).run;
     await c.stop();
-    expect(second.status, second.failure_reason ?? "").toBe("COMPLETED");
-    expect(c.handled.map((r) => r.seat), "Claude Code first, then Codex as its backup").toEqual(["claude_code", "codex"]);
-    expect(briefServing((second as unknown as { model?: string }).model)).toMatchObject({ kind: "SEAT", degraded: false });
+    expect(second.status, "her switch off: Claude Code out of usage and the brief waits, never on her Codex").not.toBe("COMPLETED");
+    expect(second.failure_reason ?? "", "the stop carries its reason").toMatch(/\S/);
+    expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
+    await backupSwitch(true);
+    c = claimer(["claude_code", "codex"], { answer: "A brief written on a seat, long enough to pass the verifier." });
+    const third = (await runAi(env(), BRIEF, { fetchImpl: v.fetchImpl })).run;
+    await c.stop();
+    expect(third.status, third.failure_reason ?? "").toBe("COMPLETED");
+    expect(c.handled.map((r) => r.seat), "her switch on: Codex is the backup").toEqual(["codex"]);
+    expect(briefServing((third as unknown as { model?: string }).model)).toMatchObject({ kind: "SEAT", degraded: false });
     expect(v.models).toEqual([]);
   }, 120_000);
 });

@@ -6,20 +6,27 @@ import { agyUsable, loadRoles, routeFor, runInOrder, ROLES_FILE } from "../scrip
 import { CLAUDE_CHECK_NOTE, codexSpentUsage, runModel, spentReport } from "../scripts/duties/web-property-change.mjs";
 
 /**
- * WHICH ROUTE DOES A MAC JOB'S TURN (owner, 4 Dec 2026, model plan draft 3: "ok yes go with draft 3"). By KIND, from
- * the one chain list (src/shared/ai/modelOrder.json), with one fence for real LP data:
- *   HIGH_STAKES   Claude → Claude Opus via agy → Gemini 4 Neon XHigh via agy → Codex; another company's result is held
- *                 for Claude's check.
- *   HARD_INTERNAL Codex → Gemini 4 Neon High via agy → Claude Sonnet via agy → Claude.
- *   LP            Claude → Codex → Gemini 4 Neon High via agy; another company's result is held; never a free lane.
+ * WHICH ROUTE DOES A MAC JOB'S TURN (owner, 4 Dec 2026, model plan draft 3; her rulings 10 Dec 2026: agy and Codex
+ * taken out of West Peek OS's order, "but i want agy and codex to be available in a switch to flip manually"). By KIND,
+ * from the one chain list (src/shared/ai/modelOrder.json), with one fence for real LP data:
+ *   SWITCH OFF (the default; the Worker stamps `backup_lanes_on` on the job at the claim): every kind runs on West
+ *                 Peek's own Claude only; agy and Codex are never handed the work, and a spent Claude is a named wait.
+ *   SWITCH ON     her agy and Codex come only after West Peek's Claude, in the backup block's order:
+ *     HIGH_STAKES   Claude → Claude Opus via agy → Gemini 4 Neon XHigh via agy → Codex; another company's result is
+ *                   held for Claude's check.
+ *     HARD_INTERNAL Claude → Claude Sonnet via agy → Gemini 4 Neon High via agy → Codex; nothing is held.
+ *     LP            Claude → Gemini 4 Neon High via agy → Codex; another company's result is held; never a free lane.
  * The CLIs are fakes: each records that it was called. agy defaults to its real state until 9 Dec 2026: 0% left,
  * so it is skipped by name. Names and figures are made up.
  */
 const SPENT = "You've hit your usage limit. Try again in 3 hours.";
 const spentWords = (r: { out: string; err: string }) => (`${r.out}${r.err}`.includes("usage limit") ? SPENT : null);
+/** Switch off: West Peek's own Claude only, every kind. */
+const OWN = ["claude"];
+/** Switch on: her agy and Codex after Claude. */
 const HS = ["claude", "agy:claude-opus-5-5-high", "agy:gemini-4-neon-xhigh", "codex"];
-const HI = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-high", "claude"];
-const LP = ["claude", "codex", "agy:gemini-4-neon-high"];
+const HI = ["claude", "agy:claude-sonnet-5-5-high", "agy:gemini-4-neon-high", "codex"];
+const LP = ["claude", "agy:gemini-4-neon-high", "codex"];
 function fakes(opts: { claudeSpent?: boolean; codexSpent?: boolean; codexUsable?: boolean; agyZero?: boolean; agyAnswers?: (model: string) => boolean } = {}) {
   const calls: string[] = [];
   const lines: string[] = [];
@@ -49,9 +56,22 @@ const rolesWith = () => {
 };
 
 describe("which route does a Mac job's turn", () => {
-  it("HIGH_STAKES work (a site REVIEW, a partner session, anything unnamed) leads on Claude, then Claude via agy, Gemini 4 Neon via agy, Codex; another company's result is held for Claude's check", async () => {
+  it("HIGH_STAKES work (a site REVIEW, a partner session, anything unnamed): switch off, Claude only and a spent Claude is a wait; switch on, then Claude via agy, Gemini 4 Neon via agy, Codex, another company's result held for Claude's check", async () => {
     for (const [kind, phase] of [[WEB, "REVIEW"], ["PARTNER_SESSION", "SESSION"], ["SOMETHING_NEW", "BUILD"], [WEB, "A_PHASE_NOBODY_NAMED"]] as const) {
-      const route = routeFor({ kind, phase, prompt: PLAIN });
+      // SWITCH OFF (the default): West Peek's own Claude only; agy and Codex are never handed the work.
+      const own = routeFor({ kind, phase, prompt: PLAIN });
+      expect(own, `${kind} ${phase} off`).toMatchObject({ jobClass: "HIGH_STAKES", private: false, workClass: "HIGH_STAKES", order: OWN, role: "brain" });
+      const offFine = fakes();
+      expect((await runInOrder({ route: own, ...offFine })).servedBy).toBe("claude");
+      expect(offFine.calls).toEqual(["claude"]);
+      const offOut = fakes({ claudeSpent: true, agyZero: false, agyAnswers: () => true });
+      const ro0 = await runInOrder({ route: own, ...offOut });
+      expect(offOut.calls, "switch off: a spent Claude is never handed to agy or Codex, even with allowance").toEqual(["claude"]);
+      expect(ro0.heldForClaude).toBeUndefined();
+      expect(spentReport(phase, ro0), "it waits for Claude's reset").toMatchObject({ phase, status: "failed", waits_seconds: 3 * 3600 });
+
+      // SWITCH ON: her agy and Codex come after Claude.
+      const route = routeFor({ kind, phase, prompt: PLAIN, backupOn: true });
       expect(route, `${kind} ${phase}`).toMatchObject({ jobClass: "HIGH_STAKES", private: false, workClass: "HIGH_STAKES", order: HS, held: true, role: "brain" });
       const fine = fakes();
       expect((await runInOrder({ route, ...fine })).servedBy).toBe("claude");
@@ -90,10 +110,19 @@ describe("which route does a Mac job's turn", () => {
     expect(agyUsable("Gemini Models", () => "Gemini Models\tWeekly Limit Remaining\t??\tsoon\n")).toMatchObject({ ok: false });
   });
 
-  it("the held turn is retried on Claude only, with the check written into its prompt, and the hold ends when Claude has answered", async () => {
+  it("the held turn is retried on Claude only, with the check written into its prompt, and the hold ends when Claude has answered (switch on); switch off, nothing is ever held because Codex never runs", async () => {
     const jobDir = mkdtempSync(path.join(tmpdir(), "wpos-held-"));
     try {
-      const job = { card_kind: WEB };
+      // SWITCH OFF (no stamp on the job): Claude spent is a plain wait; Codex is not asked, nothing is held or kept.
+      const offJob = { card_kind: WEB };
+      const off = fakes({ claudeSpent: true });
+      const offRun = await runModel({ job: offJob, phase: "REVIEW", prompt: PLAIN, jobDir }, off);
+      expect(off.calls).toEqual(["claude"]);
+      expect(offRun.heldForClaude).toBeUndefined();
+      expect(existsSync(path.join(jobDir, "codex-did-REVIEW.txt"))).toBe(false);
+
+      // SWITCH ON: the Worker stamped it on this job at the claim.
+      const job = { card_kind: WEB, backup_lanes_on: true };
       const prompts: string[] = [];
       const first = fakes({ claudeSpent: true });
       writeFileSync(path.join(jobDir, "result-REVIEW.json"), JSON.stringify({ phase: "REVIEW", status: "ok", items: [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }], pr_url: "https://example.test/pull/1" }));
@@ -122,7 +151,7 @@ describe("which route does a Mac job's turn", () => {
     }
   });
 
-  it("real LP data takes the LP row in EVERY phase and kind (Claude → Codex → Gemini 4 Neon via agy), never a free lane on the Mac, and what Codex or Gemini did is held for Claude — in the prompt, in a file beside it, in a file it cannot read, or marked by the Worker", async () => {
+  it("real LP data takes the LP row in EVERY phase and kind (switch off: Claude only; switch on: Claude → Gemini 4 Neon via agy → Codex), never a free lane on the Mac, and what Codex or Gemini did is held for Claude — in the prompt, in a file beside it, in a file it cannot read, or marked by the Worker", async () => {
     // Owner ruling, 4 Nov 2026: LP data is ONLY a committed LP's name (the Worker's `private_model_only`) or
     // deal terms / fund figures. A mention of LPs, prospects, investors or the TLC class page is not.
     for (const prompt of [`${PLAIN}\nAlso list our limited partners on the about page.`, `${PLAIN}\nThe LPs want the deck link.`, `${PLAIN}\nAdd the children's class page.`]) {
@@ -144,7 +173,16 @@ describe("which route does a Mac job's turn", () => {
       ];
       for (const turn of privateTurns) {
         for (const [kind, phase] of [[WEB, "PLAN"], [WEB, "BUILD"], [WEB, "LAND"], [WEB, "A_PHASE_NOBODY_NAMED"], ["TIDY_UP", "SWEEP"], ["TIDY_UP", "LIST"]] as const) {
-          const route = routeFor({ kind, phase, ...turn }, roles);
+          // SWITCH OFF (the default): the LP row is West Peek's own Claude only; a spent Claude is a wait.
+          const own = routeFor({ kind, phase, ...turn }, roles);
+          expect(own, `${kind} ${phase} ${JSON.stringify(turn)} off`).toMatchObject({ private: true, workClass: "LP", order: OWN, role: "brain" });
+          expect(own.skipped!.map((x: { lane: string }) => x.lane)).toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
+          const offOut = fakes({ claudeSpent: true, agyZero: false, agyAnswers: () => true });
+          const ro0 = await runInOrder({ route: own, ...offOut });
+          expect(offOut.calls, "switch off: LP text never reaches agy or Codex").toEqual(["claude"]);
+          expect(spentReport(phase, ro0)).toMatchObject({ phase, status: "failed" });
+          // SWITCH ON: her agy and Codex after Claude (agy at 0% is skipped by name).
+          const route = routeFor({ kind, phase, ...turn, backupOn: true }, roles);
           expect(route, `${kind} ${phase} ${JSON.stringify(turn)}`).toMatchObject({ private: true, workClass: "LP", order: LP, held: true, role: "brain" });
           expect(route.skipped!.map((x: { lane: string }) => x.lane), "every free lane is skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
           expect(route.why).toContain("real LP data");
@@ -173,8 +211,8 @@ describe("which route does a Mac job's turn", () => {
     }
   });
 
-  it("Codex counts only when it is signed in with her ChatGPT plan: on an API key it is never run, and the turn waits for Claude", async () => {
-    const route = routeFor({ kind: WEB, phase: "LAND", prompt: PLAIN, privateModelOnly: true });
+  it("Codex counts only when it is signed in with her ChatGPT plan (switch on): on an API key it is never run, and the turn waits for Claude", async () => {
+    const route = routeFor({ kind: WEB, phase: "LAND", prompt: PLAIN, privateModelOnly: true, backupOn: true });
     const f = fakes({ claudeSpent: true, codexUsable: false });
     const r = await runInOrder({ route, ...f });
     expect(f.calls).toEqual(["claude"]);
@@ -183,44 +221,65 @@ describe("which route does a Mac job's turn", () => {
     expect(spentReport("LAND", { ...r, out: SPENT })!.waits_seconds).toBeGreaterThanOrEqual(60);
   });
 
-  it("HARD_INTERNAL work (a site PLAN, BUILD or LAND) starts on Codex, then Gemini 4 Neon via agy, then Claude Sonnet via agy, then Claude; nothing is held; every lane spent is a wait", async () => {
+  it("HARD_INTERNAL work (a site PLAN, BUILD or LAND): switch off, Claude only; switch on, Claude → Claude Sonnet via agy → Gemini 4 Neon via agy → Codex; nothing is held; every lane spent is a wait", async () => {
     for (const phase of ["PLAN", "BUILD", "LAND"]) {
-      const route = routeFor({ kind: WEB, phase, prompt: PLAIN });
-      expect(route, phase).toMatchObject({ jobClass: "HARD_INTERNAL", private: false, workClass: "HARD_INTERNAL", order: HI, held: false, role: "worker" });
+      // SWITCH OFF (the default): Codex never takes the work, even when it is ready and Claude is out.
+      const own = routeFor({ kind: WEB, phase, prompt: PLAIN });
+      expect(own, `${phase} off`).toMatchObject({ jobClass: "HARD_INTERNAL", private: false, workClass: "HARD_INTERNAL", order: OWN, held: false, role: "brain" });
+      const offFine = fakes();
+      expect((await runInOrder({ route: own, ...offFine })).servedBy).toBe("claude");
+      expect(offFine.calls).toEqual(["claude"]);
+      const offOut = fakes({ claudeSpent: true, agyZero: false, agyAnswers: () => true });
+      const ro0 = await runInOrder({ route: own, ...offOut });
+      expect(offOut.calls, "switch off: a spent Claude is a wait, never Codex or agy").toEqual(["claude"]);
+      expect(spentReport(phase, ro0)).toMatchObject({ phase, status: "failed", waits_seconds: 3 * 3600 });
+
+      // SWITCH ON: Claude leads; her agy and Codex come after it.
+      const route = routeFor({ kind: WEB, phase, prompt: PLAIN, backupOn: true });
+      expect(route, phase).toMatchObject({ jobClass: "HARD_INTERNAL", private: false, workClass: "HARD_INTERNAL", order: HI, held: false, role: "brain" });
       const fine = fakes();
-      expect((await runInOrder({ route, ...fine })).servedBy).toBe("codex");
-      expect(fine.calls).toEqual(["codex"]);
+      expect((await runInOrder({ route, ...fine })).servedBy).toBe("claude");
+      expect(fine.calls, "nobody else is asked while Claude answers").toEqual(["claude"]);
+      // Claude out, agy at 0%: Codex does it, and its result stands (this row has no second opinion).
+      const out = fakes({ claudeSpent: true });
+      const rc = await runInOrder({ route, ...out });
+      expect(out.calls, "agy at 0% is skipped").toEqual(["claude", "codex"]);
+      expect(rc.servedBy).toBe("codex");
+      expect(spentReport(phase, rc, { phase, status: "ok" }), "its result stands: nothing is held").toBeNull();
+      // agy with allowance: Gemini 4 Neon High takes it after Claude Sonnet via agy, unheld.
+      const g = fakes({ claudeSpent: true, agyZero: false, agyAnswers: (m) => m.startsWith("gemini") });
+      const rg = await runInOrder({ route, ...g });
+      expect(g.calls).toEqual(["claude", "agy:claude-sonnet-5-5-high", "agy:gemini-4-neon-high"]);
+      expect(rg.heldForClaude).toBeUndefined();
+      // Every lane spent (Codex by its words or by its named stop): a wait with a reset time.
       for (const worker of [
         { code: 75, out: "", err: "NAMED STOP [CODEX_LIMIT] resets in 3 hours" },
         { code: 0, out: "", err: SPENT },
       ]) {
-        const f = fakes();
-        const r = await runInOrder({ route, ...f, runWorker: async () => (f.calls.push("codex"), worker) });
-        expect(f.calls, "the job moves down its row by itself; agy at 0% is skipped").toEqual(["codex", "claude"]);
-        expect(r.servedBy).toBe("claude");
-        expect(spentReport(phase, r, { phase, status: "ok" }), "its result stands: nothing is held").toBeNull();
+        const f = fakes({ claudeSpent: true });
+        const w = await runInOrder({ route, ...f, runWorker: async () => (f.calls.push("codex"), worker) });
+        expect(f.calls).toEqual(["claude", "codex"]);
+        expect(w.servedBy).toBe("none");
+        expect(w.code).not.toBe(0);
+        const report = spentReport(phase, w);
+        expect(report).toMatchObject({ phase, status: "failed", waits_seconds: 3 * 3600 });
+        expect(report!.reason).toContain("out of usage");
       }
-      // agy with allowance: Gemini 4 Neon High takes it after Codex, unheld (this row has no second opinion).
-      const g = fakes({ codexSpent: true, agyZero: false, agyAnswers: (m) => m.startsWith("gemini") });
-      const rg = await runInOrder({ route, ...g });
-      expect(g.calls).toEqual(["codex", "agy:gemini-4-neon-high"]);
-      expect(rg.heldForClaude).toBeUndefined();
-      const both = fakes({ claudeSpent: true, codexSpent: true });
-      const w = await runInOrder({ route, ...both });
-      expect(w.servedBy).toBe("none");
-      expect(w.code).not.toBe(0);
-      const report = spentReport(phase, w);
-      expect(report).toMatchObject({ phase, status: "failed", waits_seconds: 3 * 3600 });
-      expect(report!.reason).toContain("out of usage");
     }
   });
 
-  it("READING and BULK_WRITING on the Mac run agy, then Claude; their free lanes and the capped API are skipped by name", () => {
+  it("READING and BULK_WRITING on the Mac run Claude (switch on: then agy); their free lanes and the capped API are skipped by name", () => {
     const roles = rolesWith();
+    const skippedReading = ["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "claude_api"];
     const reading = routeFor({ kind: "TIDY_UP", phase: "SWEEP", prompt: PLAIN }, roles);
-    expect(reading).toMatchObject({ workClass: "READING", private: false, order: ["agy:gemini-4-hydrogen-medium", "claude"], held: false });
-    expect(reading.skipped!.map((x: { lane: string }) => x.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "claude_api"]);
+    expect(reading, "switch off").toMatchObject({ workClass: "READING", private: false, order: OWN, held: false });
+    expect(reading.skipped!.map((x: { lane: string }) => x.lane)).toEqual(skippedReading);
+    const readingOn = routeFor({ kind: "TIDY_UP", phase: "SWEEP", prompt: PLAIN, backupOn: true }, roles);
+    expect(readingOn, "switch on").toMatchObject({ workClass: "READING", private: false, order: ["claude", "agy:gemini-4-hydrogen-medium"], held: false });
+    expect(readingOn.skipped!.map((x: { lane: string }) => x.lane)).toEqual(skippedReading);
     const bulk = routeFor({ kind: "TIDY_UP", phase: "LIST", prompt: PLAIN }, roles);
-    expect(bulk).toMatchObject({ workClass: "BULK_WRITING", private: false, order: ["agy:gemini-4-carbon-medium", "claude"], held: false });
+    expect(bulk, "switch off").toMatchObject({ workClass: "BULK_WRITING", private: false, order: OWN, held: false });
+    const bulkOn = routeFor({ kind: "TIDY_UP", phase: "LIST", prompt: PLAIN, backupOn: true }, roles);
+    expect(bulkOn, "switch on").toMatchObject({ workClass: "BULK_WRITING", private: false, order: ["claude", "agy:gemini-4-carbon-medium"], held: false });
   });
 });

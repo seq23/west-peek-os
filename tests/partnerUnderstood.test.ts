@@ -4,8 +4,8 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
-import { sweepOnce } from "../src/worker/services/workSweep";
-import { sendUnderstoodReplies, parseUnderstood, briefBlockFor, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -74,22 +74,42 @@ describe("step 1: Got it, in his words", () => {
     expect(asks.map((a) => a.words)).toEqual([ASK_1, ASK_2, ASK_3]);
   });
 
-  it("with no seat, the sweep still sends one Got it quoting his sentences, and no free lane was asked", async () => {
+  it("with no model reader nothing is acted on (no Got it, no brief, the card not started), and no free lane was asked; the first model read then sends the one Got it", async () => {
     const before = sent.length;
     await deliver("Northwind", "Please send me the Northwind deck summary. Then book a call with their CFO.");
-    await sweepOnce(env, new Date(), { general: async () => ({ finished: false, blocked: false, detail: "", steps: [] }) });
-    const mine = sent.slice(before).filter((m) => /got it/i.test(m.subject));
-    expect(mine).toHaveLength(1);
-    expect(mine[0]!.to).toBe("sequoia@westpeek.ventures");
-    expect(mine[0]!.text).toContain('"Please send me the Northwind deck summary."');
-    expect(mine[0]!.text).toContain('"Then book a call with their CFO."');
-    const via = await env.WP_OS_DB.prepare("SELECT u.via FROM partner_understood u JOIN work_card c ON c.id = u.work_card_id WHERE c.title LIKE '%Northwind%'").first<{ via: string }>();
-    expect(via!.via).toBe("FALLBACK");
+    let started = 0;
+    const general = async () => { started += 1; return { finished: false, blocked: false, detail: "", steps: [] }; };
+    await sweepOnce(env, new Date(), { general });
+    expect(sent.slice(before).filter((m) => /got it/i.test(m.subject)), "no Got it from the word lists").toHaveLength(0);
+    const row = await env.WP_OS_DB.prepare("SELECT u.state, u.detail, u.brief_json FROM partner_understood u JOIN work_card c ON c.id = u.work_card_id WHERE c.title LIKE '%Northwind%'").first<{ state: string; detail: string; brief_json: string | null }>();
+    expect(row!.state, "held, waiting for a reader").toBe("CLAIMED");
+    expect(row!.detail).toMatch(/^WAITING_FOR_READER/);
+    expect(row!.brief_json, "no brief or decision saved without a read").toBeNull();
+    const card = await cardFor("Northwind");
+    // Only this card could be claimed: an hour on it is still not started.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = '2999-01-01T00:00:00.000Z' WHERE id <> ?1").bind(card.id).run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(card.id).run();
+    expect(await claimNextCard(env, new Date(Date.now() + 60 * 60_000)), "an hour on, the card is still not started").toBeNull();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL").run();
     // The test firm has no seat and no provider: the only thing that may answer is the in-process local mock. A free
     // (or any outside) lane would show as a provider on the run.
     const runs = (await env.WP_OS_DB.prepare("SELECT provider_id, model FROM ai_run WHERE purpose LIKE 'the Got it%'").all<{ provider_id: string | null; model: string | null }>()).results;
     expect(runs.length).toBeGreaterThan(0);
     expect(runs.filter((r) => r.provider_id !== null || r.model !== "mock-local"), "no outside lane was asked").toEqual([]);
+    // Past the ten-minute wait she is told, once: no model has read it and nothing has been done with it.
+    await raiseUnacknowledgedMail(env, new Date(Date.now() + 15 * 60_000));
+    await raiseUnacknowledgedMail(env, new Date(Date.now() + 20 * 60_000));
+    const told = (await env.WP_OS_DB.prepare("SELECT title FROM notification WHERE dedupe_key LIKE 'partner_email_no_model_read:%'").all<{ title: string }>()).results;
+    expect(told, "one notice per unread email").toHaveLength(1);
+    expect(told[0]!.title).toMatch(/no model has read/i);
+    // A model reads it on a later tick, well past the old ten-minute fallback: one Got it, in his words.
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please send me the Northwind deck summary.", "Then book a call with their CFO."], next: "Wren starts with the deck." }) });
+    await env.WP_OS_DB.prepare("UPDATE inbound_message SET received_at = ?1 WHERE subject = 'Northwind'").bind(new Date(Date.now() - 2 * 3_600_000).toISOString()).run();
+    expect(await sendUnderstoodReplies(env, new Date(), read)).toBe(1);
+    const mine = sent.slice(before).filter((m) => /got it/i.test(m.subject));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.to).toBe("sequoia@westpeek.ventures");
+    expect(mine[0]!.text).toContain('"Please send me the Northwind deck summary."');
   });
 });
 

@@ -117,6 +117,25 @@ async function cardWithThread(label: string): Promise<{ cardId: string; token: s
   return { cardId: card.id, token, kind };
 }
 
+/*
+ * The dry-run route (handleReingestStoredEmail) has no reader to inject, and no Got it is written before a model has read
+ * the email (her ruling 10 Dec 2026). So the model call itself answers the first read, exactly as `seat` below does;
+ * every other call is the real runAi.
+ */
+vi.mock("../src/worker/ai/runAi", async (orig) => {
+  const actual = await orig<typeof import("../src/worker/ai/runAi")>();
+  const { firstRead: shape } = await import("./helpers/aiShapes");
+  return {
+    ...actual,
+    runAi: (async (e: Parameters<typeof actual.runAi>[0], input: Parameters<typeof actual.runAi>[1]) => {
+      const prompt = (input as { inputs?: string[] }).inputs?.join("\n") ?? "";
+      if (!prompt.includes("Email:\n")) return actual.runAi(e, input);
+      const first = (prompt.split("Email:\n")[1] ?? "").split(/\n+/).find((l) => l.trim().length > 3) ?? "";
+      return { run: { id: "run_first_read", status: "COMPLETED", output_text: shape({ asks: [first.trim()], next: "I'm on it." }), failure_reason: null } } as never;
+    }) as typeof actual.runAi,
+  };
+});
+
 // The seat read is injected: the asks are his exact words, as the real reader is told to return them.
 const seat: SeatRead = async (_env, input) => {
   const email = input.prompt.split("Email:\n")[1] ?? "";
