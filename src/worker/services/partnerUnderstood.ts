@@ -47,13 +47,13 @@ const MAX_ASKS = 12;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
 /** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
-export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null }) => Promise<ReadOut>;
+export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null; dryRun?: boolean }) => Promise<ReadOut>;
 /**
  * What one reader gave back. `reader` names who answered (CLAUDE, CODEX, WORKERS_AI, GEMINI). `out` says the reader
  * was not there to ask (usage spent, Mac asleep, no binding, the privacy router refused it): not a failed read, so
  * nobody waits on it.
  */
-export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean; chief?: string | null }
+export interface ReadOut { ok: boolean; text: string; detail: string; runId?: string | null; reader?: string | null; out?: boolean; chief?: string | null; earlierRunIds?: string[] }
 export interface Reader { name: string; read: SeatRead }
 
 /**
@@ -173,17 +173,21 @@ const plainFirstRead = (env: Env, input: Parameters<SeatRead>[1], aiEmployeeId?:
 export const chiefFirstRead: SeatRead = async (env, input) => {
   const chief = chiefFor(input.from);
   let reason: string;
+  let chiefRunId: string | null = null;
   try {
     const preamble = await chiefPreamble(env, chief, input.firmScope);
     const out = await plainFirstRead(env, { ...input, prompt: `${preamble}\n${input.prompt}`, employeeId: chief }, chief);
     if (out.ok && out.text.trim()) return { ...out, chief };
+    chiefRunId = out.runId ?? null;
     reason = out.ok ? `unreadable: ${out.detail}` : out.detail;
   } catch (err) {
     reason = err instanceof Error ? err.message : String(err);
   }
-  await appendEvent(env, { eventType: CHIEF_READ_FELL_BACK, actorType: "system", actorId: "first_read", objectType: "ai_employee", objectId: chief, firmScope: input.firmScope, payload: { chief, reason: reason.slice(0, 300), purpose: input.purpose } }).catch(() => undefined);
+  // A dry run writes nothing: the fallback still shows in its readers_tried, never as an event.
+  if (!input.dryRun) await appendEvent(env, { eventType: CHIEF_READ_FELL_BACK, actorType: "system", actorId: "first_read", objectType: "ai_employee", objectId: chief, firmScope: input.firmScope, payload: { chief, reason: reason.slice(0, 300), purpose: input.purpose } }).catch(() => undefined);
   console.warn(`${CHIEF_READ_FELL_BACK}: ${chief} (${reason.slice(0, 200)}); a plain Claude first read takes it`);
-  return { ...(await plainFirstRead(env, input)), chief: null };
+  // The chief's failed run is still a run of this read: kept on the answer, so a dry run forgets it too.
+  return { ...(await plainFirstRead(env, input)), chief: null, ...(chiefRunId ? { earlierRunIds: [chiefRunId] } : {}) };
 };
 
 export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];
@@ -538,7 +542,7 @@ export interface Brief {
 
 export async function understand(
   env: Env,
-  input: { subject: string; written: string; read: SeatRead | readonly Reader[]; employeeId: string | null; firmScope: string; files?: readonly string[]; known?: string; standingHolds?: readonly string[]; today?: string; wrote?: Date; from?: string | null },
+  input: { subject: string; written: string; read: SeatRead | readonly Reader[]; employeeId: string | null; firmScope: string; files?: readonly string[]; known?: string; standingHolds?: readonly string[]; today?: string; wrote?: Date; from?: string | null; dryRun?: boolean },
 ): Promise<{ none: boolean; asks: string[]; noted: string[]; next: string; via: "STRUCTURE" | "MODEL" | "FALLBACK"; runId: string | null; runIds: string[]; brief: Brief; readerFailed: boolean; readersTried: string[] }> {
   const { written } = input;
   const fileNames = [...(input.files ?? [])];
@@ -566,7 +570,8 @@ export async function understand(
   let reader: string | null = null;
   if (written) {
     for (const r of ladder) {
-      const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT, from: input.from ?? null });
+      const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT, from: input.from ?? null, ...(input.dryRun ? { dryRun: true } : {}) });
+      runIds.push(...(out.earlierRunIds ?? []));
       if (out.runId) runIds.push(out.runId);
       readersTried.push(`${r.name}: ${out.ok ? "read it" : out.out ? `out (${out.detail.slice(0, 120)})` : `failed (${out.detail.slice(0, 120)})`}`);
       if (!out.ok) {
