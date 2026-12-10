@@ -3218,12 +3218,15 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       awake.push(seatState.reason);
     }
     if (awake.length > 0) {
+      // The seats as this call's row has them (her agy and Codex switch included), never a fixed sentence.
+      const seatWords = modelRow(workClass, backupOn).seats.map((k) => (isSeat(k) ? SEAT_REGISTRY[k].displayName : k)).join(", then ") +
+        (backupOn ? " (her Codex only after West Peek's own lanes)" : "");
       seatNote = contentClass.publicModelApproved
         ? (important
-            ? ` This is important work, so it leads on the subscription seats (Claude Code, then Codex) and never on a free lane, `
+            ? ` This is important work, so it leads on the subscription seats (${seatWords}) and never on a free lane, `
             : claudeFirst
-              ? ` This call was named to lead on the subscription seats (Claude Code, then Codex) before any free or paid lane, `
-              : ` This is routine work: the free lanes go first where one may carry it, then the Codex seat, then the Claude Code seat, `) +
+              ? ` This call was named to lead on the subscription seats (${seatWords}) before any free or paid lane, `
+              : ` This is routine work: the free lanes go first where one may carry it, then the seats (${seatWords}), `) +
           `so a seat she already pays for stands in this run at no cost: ${awake.join("; ")}.`
         : ` This call may not use a training-permitting lane, and the subscription seats do not train on what they are ` +
           `sent, so it leads on a seat she already pays for at no cost: ${awake.join("; ")}.`;
@@ -3475,7 +3478,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
 
   /*
    * THE ORDER OF THE WHOLE CHAIN IS ONE RULE: `ladderFor` over MODEL_ORDER (shared/ai/seatOrder.ts).
-   * Routine work: the free lanes, then the Codex seat, then the Claude Code seat, then whatever the spend lever leaves
+   * Routine work: the free lanes, then the row's seats (Codex only with her switch on, and last), then whatever the spend lever leaves
    * (nothing at Free only: the run stops with the last lane's named reason). Named and important work: her seats first.
    * A seat lane exists only for a seat that is awake and entitled to this run, so a shut laptop adds no wait. A
    * live-search call or one carrying a file starts at the seats: no free lane can serve it.

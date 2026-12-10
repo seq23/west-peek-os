@@ -85,12 +85,12 @@ describe("her agy and Codex switch", () => {
 
   it("on the Mac: Codex and agy are in a job's route only when the job says the switch is on", () => {
     const route = (backupOn?: boolean) => routeFor({ kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", prompt: "Fixture public change", backupOn });
-    const backups = (order: string[]) => order.filter((r) => r === "codex" || r.startsWith("agy:"));
+    const backups = (order: readonly string[]) => order.filter((r) => r === "codex" || r.startsWith("agy:"));
     expect(backups(route().order)).toEqual([]);
     expect(backups(route(false).order)).toEqual([]);
     const on = route(true).order;
     expect(backups(on).length).toBeGreaterThan(0);
-    expect(on.indexOf("claude")).toBeLessThan(Math.min(...backups(on).map((r) => on.indexOf(r))));
+    expect(on.indexOf("claude")).toBeLessThan(Math.min(...backups(on).map((r) => on.indexOf(r as never))));
   });
 
   it("on the Worker: her backup seat comes after everything West Peek's own, its Claude API key included", () => {

@@ -13,6 +13,8 @@ import { parsePartnerMessageAsk, partnerMessageTitle } from "../src/shared/intak
 import { execSubject } from "../src/shared/email/execEmail";
 import { saidNothing, cannotDo } from "./helpers/interpret";
 import type { Interpreter } from "../src/worker/services/instruction";
+import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { replyIntent } from "./helpers/aiShapes";
 
 /**
  * PARTNER_MESSAGE — one named employee tells one named partner something short (22 Sep 2026).
@@ -37,6 +39,8 @@ let env: Env;
 
 const SCOOTER_EMAIL = "scooter@westpeek.ventures";
 const SEQUOIA_EMAIL = "sequoia@westpeek.ventures";
+/** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
+const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });
 const SCOOTER_ID = "fu_scooter_taylor";
 const SEQUOIA_ID = "fu_sequoia_taylor";
 
@@ -505,6 +509,7 @@ describe("the email door — \"Walker, tell Scooter: …\"", () => {
       raw: RELAY_BODY.replace("(preview data, not the live site)", "(preview data; westpeek.live is unchanged)"),
       limits: EMAILED_TASK_LIMITS,
       emlKey: null,
+      readWords: modelRead,
     });
     const chief = await cardRow(chiefCardId);
     expect(String(chief.description)).toMatch(/web property change/i);

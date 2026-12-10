@@ -10,6 +10,8 @@ import { WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 import { parkPhase, readWebPropertyChange, rulesFor, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
+import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { replyIntent } from "./helpers/aiShapes";
 
 /**
  * A PREVIEW AT EVERY STOPPING POINT, AND THE APPROVAL BINDS TO THE LATEST ONE (owner, 23 Sep 2026;
@@ -26,6 +28,8 @@ let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
 const SEQUOIA = "sequoia@westpeek.ventures";
 const SCOOTER = "scooter@westpeek.ventures";
+/** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
+const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });
 const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 const FOLDER = "1PrEvIeWsAtEvErYsToP";
 let clock = Date.now();
@@ -63,7 +67,7 @@ async function post(path: string, who: string) {
 
 /** A community-site card of Sequoia's, planned with two placeholders, approved, built green: waiting on preview 1. */
 async function atFirstPreview(subject: string, build: Record<string, unknown> = {}): Promise<string> {
-  const chief = await openAssignmentCard(env, { subject, partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, ${subject} on the community site — https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 5)}`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+  const chief = await openAssignmentCard(env, { subject, partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, ${subject} on the community site — https://drive.google.com/drive/folders/${FOLDER}${subject.replace(/\W/g, "").slice(0, 5)}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
   const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chief)).description))![1]!;
   await tickFor(id);
   // One ask WITHOUT a recommendation, so the plan still blocks and "approved" still clears it (since
@@ -247,7 +251,7 @@ describe("\"I added missing items\" (her label, exactly) and the preview re-sent
     expect(check.summary).toMatch(/A materials check after the preview; BUILD queued/);
     expect((await row(id)).refresh_intent).toBe("PREVIEW");
 
-    const chief = await openAssignmentCard(env, { subject: "events page", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, events page on the community site — https://drive.google.com/drive/folders/${FOLDER}evnts`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const chief = await openAssignmentCard(env, { subject: "events page", partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `Porter, events page on the community site — https://drive.google.com/drive/folders/${FOLDER}evnts`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const planId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chief)).description))![1]!;
     await tickFor(planId);
     await macReports(planId, { phase: "PLAN", status: "ok", accounting: [{ ask: "what the partner asked for", how: "build", done_when: ["it works on the preview"] }], document: "# Plan: events page", decided: [], asks: [{ question: "Dates?", recommended: "as listed" }, { question: "Which venue photo?" }], publish_ready: false, placeholders: ["Ep 6 flyer"] });

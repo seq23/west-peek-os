@@ -75,8 +75,8 @@ const PRIVATE_CALL = {
 
 /**
  * The same private call, also marked important. `confidential: true` declares REAL LP DATA (lpFence.mjs), so it takes the
- * plan's LP row (model plan draft 3, 4 Dec 2026): Claude Code, then Codex on her ChatGPT plan (her 13 Nov 2026 backup),
- * then free lanes on MASKED text only. Marking it important changes nothing: no caller can name its way out of the LP row.
+ * plan's LP row (model plan draft 3, 4 Dec 2026): Claude Code, then free lanes on MASKED text only; Codex on her ChatGPT
+ * plan only with her backup switch on, and then last (her rulings 10 Dec 2026). Marking it important changes nothing: no caller can name its way out of the LP row.
  */
 const LP_DATA_CALL = { ...PRIVATE_CALL, budgetContext: { ...PRIVATE_CALL.budgetContext, important: true } };
 
@@ -89,8 +89,8 @@ const PUBLIC_CALL = {
 };
 
 /**
- * Public HIGH-STAKES work (kind 1, model plan draft 3): Claude Code first, then Codex on the Worker. Bulk public writing
- * (`seatFirst` alone) has no Codex lane in the plan, so the two-seat cases below use kind 1.
+ * Public HIGH-STAKES work (kind 1, model plan draft 3): Claude Code first; Codex on the Worker only with her backup switch
+ * on, after West Peek's paid lanes. Bulk public writing (`seatFirst` alone) has no Codex lane, so the two-seat cases use kind 1.
  */
 const SEAT_FIRST_PUBLIC_CALL = { ...PUBLIC_CALL, budgetContext: { ...PUBLIC_CALL.budgetContext, seatFirst: true, important: true } };
 
@@ -110,6 +110,33 @@ function anyVendor(text: string): { fetchImpl: typeof fetch; seen: string[] } {
   }) as unknown as typeof fetch;
   return { fetchImpl, seen };
 }
+
+/** Every vendor fails, and who was called is recorded: the paid lanes are spent, so a seat after them is reached. */
+function failingVendor(): { fetchImpl: typeof fetch; seen: string[] } {
+  const seen: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+    seen.push(new URL(url).host);
+    return new Response(JSON.stringify({ error: { message: "upstream unavailable" } }), { status: 503, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  return { fetchImpl, seen };
+}
+
+/** Play a claimer for one seat: claim each parked row and answer it, so a case does not wait out the seat's patience. */
+function answerParked(seat: (typeof SEATS)[number], text: string): { stop: () => Promise<void> } {
+  let live = true;
+  const loop = (async () => {
+    while (live) {
+      const run = await claimRun(env(), "mac-test", [seat]);
+      if (run) await reportRun(env(), { runId: run.id, deviceId: "mac-test", outputText: text });
+      else await new Promise((r) => setTimeout(r, 25));
+    }
+  })();
+  return { stop: async () => { live = false; await loop; } };
+}
+
+/** Her agy and Codex switch on the AI controls page. Off: Codex is never in a row; on: it comes last. */
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
 
 /** The lanes a run tried that are free lanes of the plan (modelOrder.json `free: true`), from its routing record. */
 async function freeLanesTried(runId: string): Promise<string[]> {
@@ -149,6 +176,8 @@ beforeEach(async () => {
   await t.db.prepare("DELETE FROM subscription_seat_device").run();
   await t.db.prepare("DELETE FROM subscription_seat_run").run();
   await t.db.prepare("DELETE FROM provider_lane_health").run();
+  // Her agy/Codex switch starts OFF, as in production (her rulings 10 Dec 2026).
+  await backupSwitch(false);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -249,28 +278,42 @@ describe("the two seats are independent, which is the reason there are two", () 
     expect(seats.find((s) => s.seat === "codex")?.available).toBe(true);
   });
 
-  it("leads a PUBLIC run on the one awake seat while the other sleeps; LP data goes to Codex as Claude's backup, never to a free lane", async () => {
+  it("the sleeping seat is never assembled; switch off, the awake Codex is never offered work; switch on, it is offered a PUBLIC run and LP data once the paid lanes fail, never a free lane unmasked", async () => {
     await heartbeat("codex", 5_000);
     await heartbeat("claude_code", 20 * 60 * 60 * 1000);
 
+    // SWITCH OFF (the default): Codex is awake, yet nothing is parked for it, PUBLIC or LP; LP data sees no free lane raw.
+    const offPublic = await runAi(env(), SEAT_FIRST_PUBLIC_CALL, { fetchImpl: anyVendor("West Peek's lane answered").fetchImpl });
+    expect(offPublic.run.status, offPublic.run.failure_reason ?? "").toBe("COMPLETED");
+    const offLp = await runAi(env(), LP_DATA_CALL, { fetchImpl: anyVendor("a no-training vendor answered").fetchImpl });
+    const offParked = (await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? [];
+    expect(offParked, "switch off: neither seat was parked a run").toEqual([]);
+    expect(await freeLanesTried(offLp.run.id), "no free lane saw the LP data unmasked").toEqual([]);
+
+    // SWITCH ON, every paid lane failing: the awake Codex is offered the work, last.
+    await backupSwitch(true);
     /*
      * The seat will not answer inside the test's patience, so the run ends up on a network lane —
      * which is fine and is not what is being asserted. What is asserted is that CODEX WAS OFFERED
      * THE PUBLIC WORK and Claude Code was not, which the parked row proves directly.
      */
-    const stub = anyVendor("answered after the seat did not");
+    const stub = failingVendor();
+    const answering = answerParked("codex", "answered by Codex");
     await runAi(env(), SEAT_FIRST_PUBLIC_CALL, { fetchImpl: stub.fetchImpl });
+    await answering.stop();
 
     const parked = await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>();
     const seatsParked = (parked.results ?? []).map((r) => r.seat);
     expect(seatsParked, "the awake seat was offered the run").toContain("codex");
     expect(seatsParked, "the sleeping seat was never assembled").not.toContain("claude_code");
 
-    // Real LP data (model plan draft 3, LP row): Claude Code first, Codex as its one backup on her plan (13 Nov 2026), so
-    // with Claude Code asleep the awake Codex seat IS offered it, the sleeping seat is not, and no free lane sees it raw.
+    // Real LP data (model plan draft 3, LP row): Claude Code first, Codex as her backup when the switch is on, so with
+    // Claude Code asleep the awake Codex seat IS offered it, the sleeping seat is not, and no free lane sees it raw.
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
-    const lpStub = anyVendor("a no-training vendor answered");
+    const lpStub = failingVendor();
+    const lpAnswering = answerParked("codex", "answered by Codex");
     const { run } = await runAi(env(), LP_DATA_CALL, { fetchImpl: lpStub.fetchImpl });
+    await lpAnswering.stop();
     const privateParked = (await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? [];
     expect(privateParked.map((r) => r.seat), "LP data was offered to Codex, Claude's backup").toContain("codex");
     expect(privateParked.map((r) => r.seat), "the sleeping seat was never assembled for LP data").not.toContain("claude_code");
@@ -649,12 +692,21 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     expect((await laneAvailability(env(), "claude_code")).available).toBe(false);
   });
 
-  it("an exhausted Claude Code hands a PUBLIC run to the Codex seat, with no 90-second wait and no Claude Code row parked — and LP data takes the same backup, never a free lane", async () => {
+  it("an exhausted Claude Code is never parked a row: switch off, West Peek's own lanes take a PUBLIC run and Codex is not offered it; switch on, Codex takes it once the paid lanes fail — and LP data takes the same backup, never a free lane", async () => {
     await heartbeat("claude_code", 5_000);
     await heartbeat("codex", 5_000);
     await markSeatExhausted(env(), { seat: "claude_code", deviceId: "mac-test", retryAfterSeconds: 3600 });
 
-    const stub = anyVendor("SHOULD NOT BE REACHED");
+    // SWITCH OFF (the default): no seat row at all, and the run completes on West Peek's own lane.
+    const offStub = anyVendor("West Peek's lane answered");
+    const off = await runAi(env(), SEAT_FIRST_PUBLIC_CALL, { fetchImpl: offStub.fetchImpl });
+    expect(off.run.status, off.run.failure_reason ?? "").toBe("COMPLETED");
+    expect(off.run.output_text).toContain("West Peek's lane answered");
+    expect(((await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? []), "switch off: neither seat was parked a run").toEqual([]);
+
+    // SWITCH ON, every paid lane failing: the run is parked for Codex, last.
+    await backupSwitch(true);
+    const stub = failingVendor();
     const running = runAi(env(), SEAT_FIRST_PUBLIC_CALL, { fetchImpl: stub.fetchImpl });
 
     // Play the Codex claimer: wait for the parked row, claim it, answer it.
@@ -676,14 +728,14 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     const { run } = await running;
     expect(run.status).toBe("COMPLETED");
     expect(run.output_text).toContain("answered by Codex");
-    expect(stub.seen, "no paid vendor was called").toEqual([]);
+    expect(stub.seen.length, "West Peek's paid lanes were asked before her Codex").toBeGreaterThan(0);
     const parkedSeats = (await t.db.prepare("SELECT DISTINCT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? [];
     expect(parkedSeats.map((r) => r.seat)).toEqual(["codex"]);
 
-    // The same state with real LP data: Codex is the LP row's backup, so it is offered the run; Claude Code (exhausted)
-    // is not; no free lane sees it unmasked.
+    // The same state with real LP data (switch on, paid lanes failing): Codex is the LP row's backup, so it is offered
+    // the run; Claude Code (exhausted) is not; no free lane sees it unmasked.
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
-    const lpStub = anyVendor("a no-training vendor answered");
+    const lpStub = failingVendor();
     const priv = await runAi(env(), LP_DATA_CALL, { fetchImpl: lpStub.fetchImpl });
     const lpParked = ((await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? []).map((r) => r.seat);
     expect(lpParked, "LP data was offered to Codex, Claude's backup").toContain("codex");

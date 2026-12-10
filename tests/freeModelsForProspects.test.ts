@@ -175,7 +175,11 @@ beforeEach(async () => {
   await t.db.prepare("DELETE FROM ai_run_routing").run();
   await t.db.prepare("UPDATE provider_model SET quality_tier = 'UNMEASURED'").run();
   await setLever("FREE_ONLY");
+  // Her agy/Codex switch starts OFF, as in production (her rulings 10 Dec 2026).
+  await backupSwitch(false);
 });
+/** Her agy and Codex switch on the AI controls page. Off: Codex is never in a row; on: it comes last. */
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -226,15 +230,31 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     expect(["openrouter_free", "google_free"]).toContain(await providerOf(run.id));
   }, 60_000);
 
-  it("text naming a committed LP never reaches a free lane unmasked; the LP row is Claude, then Codex (draft 3), and a free lane sees only stand-ins", async () => {
-    // Important LP work, Claude away, Codex awake and claiming: Codex, the LP row's second lane, takes it. No vendor.
+  it("text naming a committed LP never reaches a free lane unmasked; the LP row is Claude (switch on: then Codex, last), and a free lane sees only stand-ins", async () => {
+    // SWITCH OFF (the default): important LP work, Claude away, Codex awake and claiming: Codex is never handed it.
+    await awake("codex");
+    const off = claimer(["codex"]);
+    const vOff = vendors();
+    const hardOff = NAMES_COMMITTED_LP();
+    const { run: offRun } = await runAi(env(), { ...hardOff, budgetContext: { ...hardOff.budgetContext, important: true } }, { fetchImpl: vOff.fetchImpl });
+    await off.stop();
+    expect(off.handled, "switch off: her Codex is never handed LP work").toEqual([]);
+    expect(offRun.status, offRun.failure_reason ?? "").toBe("COMPLETED");
+    expect(["openrouter_free", "google_free"], "switch off: a free lane on stand-ins serves it, never her Codex").toContain(await providerOf(offRun.id));
+    expect(vOff.seen.calls.length, "a vendor saw the masked text").toBeGreaterThan(0);
+    expect(vOff.seen.bodies.join("\n"), "the name reached no vendor").not.toMatch(/Example Committed Trust/i);
+    await t.db.prepare("DELETE FROM subscription_seat_device").run();
+    await t.db.prepare("DELETE FROM subscription_seat_run").run();
+
+    // SWITCH ON: Important LP work, Claude away, Codex awake and claiming: Codex, last in the LP row, takes it. No vendor.
+    await backupSwitch(true);
     await awake("codex");
     const c = claimer(["codex"]);
     const v = vendors();
     const hard = NAMES_COMMITTED_LP();
     const { run } = await runAi(env(), { ...hard, budgetContext: { ...hard.budgetContext, important: true } }, { fetchImpl: v.fetchImpl });
     await c.stop();
-    expect(c.handled, "Codex is the LP row's backup to Claude").toEqual(["codex"]);
+    expect(c.handled, "switch on: Codex is the LP row's backup to Claude").toEqual(["codex"]);
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(v.seen.calls, "no vendor was called while a seat could").toEqual([]);
     await t.db.prepare("DELETE FROM subscription_seat_device").run();
@@ -283,16 +303,21 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
   it("the Mac treats a job that names a committed LP or carries deal terms as private, and prospect and brand work as not", () => {
     const roles = loadRoles();
     const base = { kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", materialDirs: [] };
-    // Prospect and brand work is not LP data: a site BUILD is HARD_INTERNAL, Codex first (draft 3).
-    const hardInternal = ["codex", "agy:gemini-4-neon-high", "agy:claude-sonnet-5-5-high", "claude"];
-    expect(routeFor({ ...base, prompt: "Add a page for LP prospects and investors." }, roles)).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternal });
-    expect(routeFor({ ...base, prompt: "Add the TLC brand page for the kids' workshop." }, roles)).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternal });
-    // A deal term, or the Worker's mark: the LP row, whatever the phase. Claude, Codex, Gemini 4 Neon; never a free lane on the Mac.
-    const lpRow = ["claude", "codex", "agy:gemini-4-neon-high"];
-    expect(routeFor({ ...base, prompt: "Publish the cap table." }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
-    expect(routeFor({ ...base, prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
-    expect(routeFor({ ...base, phase: "LAND", prompt: "Thank our LP.", privateModelOnly: true }, roles)).toMatchObject({ private: true, workClass: "LP", order: lpRow });
-    for (const r of [routeFor({ ...base, prompt: "Publish the cap table." }, roles)]) {
+    // Prospect and brand work is not LP data: a site BUILD is HARD_INTERNAL. Switch off (the default): Claude only;
+    // switch on: her agy and Codex after Claude.
+    const hardInternalOn = ["claude", "agy:claude-sonnet-5-5-high", "agy:gemini-4-neon-high", "codex"];
+    for (const prompt of ["Add a page for LP prospects and investors.", "Add the TLC brand page for the kids' workshop."]) {
+      expect(routeFor({ ...base, prompt }, roles), prompt).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: ["claude"] });
+      expect(routeFor({ ...base, prompt, backupOn: true }, roles), prompt).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternalOn });
+    }
+    // A deal term, or the Worker's mark: the LP row, whatever the phase. Off: Claude only; on: Claude, Gemini 4 Neon
+    // via agy, Codex; never a free lane on the Mac.
+    const lpRowOn = ["claude", "agy:gemini-4-neon-high", "codex"];
+    for (const turn of [{ prompt: "Publish the cap table." }, { prompt: "Thank our LP.", privateModelOnly: true }, { phase: "LAND", prompt: "Thank our LP.", privateModelOnly: true }]) {
+      expect(routeFor({ ...base, ...turn }, roles), JSON.stringify(turn)).toMatchObject({ private: true, workClass: "LP", order: ["claude"] });
+      expect(routeFor({ ...base, ...turn, backupOn: true }, roles), JSON.stringify(turn)).toMatchObject({ private: true, workClass: "LP", order: lpRowOn });
+    }
+    for (const r of [routeFor({ ...base, prompt: "Publish the cap table." }, roles), routeFor({ ...base, prompt: "Publish the cap table.", backupOn: true }, roles)]) {
       expect(r.skipped!.map((x: { lane: string }) => x.lane), "the free lanes are skipped by name on the Mac").toEqual(expect.arrayContaining(["gemini_free", "workers_ai_main", "openrouter_free"]));
     }
   });

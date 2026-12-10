@@ -1,3 +1,5 @@
+import { sendUnderstoodReplies } from "../src/worker/services/partnerUnderstood";
+import { firstRead } from "./helpers/aiShapes";
 import { LOCAL_JOB_KINDS, macDayOpen, macDayWords, type LocalJobPayload } from "../src/shared/work/localJobs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -478,6 +480,8 @@ describe("Porter reads the email (21 Sep 2026): the request is the specification
   });
 
   it("nothing to ask + publish-ready → built without asking: no plan email, BUILD parked, the card says why; green stops at ONE preview email, his \"approved\" lands it, then DONE", async () => {
+    // A model's first read of his email lists his asks (her ruling 10 Dec 2026: no ask is taken from an email no model has read).
+    await sendUnderstoodReplies(env, new Date(), async () => ({ ok: true, text: firstRead({ asks: ["Swap the Sensori founders photo on westpeek.ventures for the one attached.", "Same spot, same size."], next: "Porter swaps the photo." }), detail: "ok" }));
     const before = sent.length;
     await macReports(porterId, { phase: "PLAN", status: "ok", accounting: [{ ask: "what the partner asked for", how: "build", done_when: ["it works on the preview"] }], document: "# Plan: Sensori photo swap\n\nReplace sites/ventures/assets/img/portfolio/sensori-founders.jpg with the attachment; same dimensions.", decided: ["same file name and dimensions, so no markup change"], asks: [], publish_ready: true, placeholders: [] });
     const out = await tickFor(porterId);

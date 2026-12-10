@@ -180,28 +180,41 @@ describe("the brief comes first, and the employee waits for it", () => {
     expect(await claimable(cardId), "the brief is on the card, so the employee starts").toBe(true);
   });
 
-  it(`at ${FIRST_READ_WAIT_MINUTES} minutes with no read, the card starts and the Got it comes from the OS's own read`, async () => {
+  it(`past ${FIRST_READ_WAIT_MINUTES} minutes with no read nothing is acted on (her ruling 10 Dec 2026): no Got it, no brief, the card not started; the first model read then sends the one Got it and the card starts`, async () => {
     const { cardId, inm } = await partnerEmail("ten", FIRST_READ_WAIT_MINUTES + 1);
-    // Held until the first-read step has reached his email (it also decides what the reply says about the card:
-    // firstReadDecides.ts#decideReplyWords); past ten minutes that step settles it from the OS's own read at once.
     expect(await claimable(cardId), "not before the first-read step has reached it").toBe(false);
     const before = sent.length;
     await sendUnderstoodReplies(env, new Date(), [failing]);
-    expect(await claimable(cardId), "past ten minutes nothing more holds the employee").toBe(true);
+    expect(gotIts(before), "no Got it from the word lists, however long it has waited").toHaveLength(0);
+    const held = (await understoodRow(inm))!;
+    expect(held.detail, "held, read again on a later tick").toMatch(/^WAITING_FOR_READER/);
+    expect(held.brief_json, "no brief saved without a read").toBeNull();
+    expect(await claimable(cardId), "past ten minutes the employee still waits for a model read").toBe(false);
+
+    // A model reads it on a later tick: one Got it, the holds from the read, and the card starts.
+    await sendUnderstoodReplies(env, new Date(), [readerSaying("CLAUDE", GOOD)]);
     expect(gotIts(before)).toHaveLength(1);
     const row = (await understoodRow(inm))!;
-    expect([row.state, row.via, row.reader]).toEqual(["SENT", "FALLBACK", "OS"]);
-    expect((JSON.parse(row.brief_json!) as { holds: string[] }).holds, "the OS's own read still finds his holds").toEqual(HOLDS.split(/(?<=\.) /));
+    expect([row.state, row.reader]).toEqual(["SENT", "CLAUDE"]);
+    expect((JSON.parse(row.brief_json!) as { holds: string[] }).holds, "the model's read finds his holds").toEqual(HOLDS.split(/(?<=\.) /));
+    expect(await claimable(cardId)).toBe(true);
   });
 
-  it("with every reader out, nobody waits: the Got it goes at once from the OS's read and the employee starts", async () => {
+  it("with every reader out, nothing is acted on: no Got it, no brief, the employee does not start; the email is read again and the first model read sends the one Got it", async () => {
     const { cardId, inm } = await partnerEmail("allout");
     const before = sent.length;
     await sendUnderstoodReplies(env, new Date(), allOut);
-    expect(gotIts(before), "the Got it is not held for a reader that is not there").toHaveLength(1);
+    expect(gotIts(before), "no Got it without a model read").toHaveLength(0);
+    const held = (await understoodRow(inm))!;
+    expect(held.detail).toMatch(/^WAITING_FOR_READER/);
+    expect(held.brief_json).toBeNull();
+    expect(await claimable(cardId), "the employee does not start on a guessed brief").toBe(false);
+
+    await sendUnderstoodReplies(env, new Date(), [readerSaying("CLAUDE", GOOD)]);
+    expect(gotIts(before)).toHaveLength(1);
     expect(gotIts(before)[0]!.text).toMatch(/\b10\b\** things you asked/);
     const row = (await understoodRow(inm))!;
-    expect([row.state, row.reader]).toEqual(["SENT", "OS"]);
+    expect([row.state, row.reader]).toEqual(["SENT", "CLAUDE"]);
     expect(await claimable(cardId)).toBe(true);
   });
 });

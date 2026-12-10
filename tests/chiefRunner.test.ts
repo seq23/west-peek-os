@@ -173,12 +173,29 @@ describe("chief runner", () => {
     }
   });
 
-  it("hands the original fund turn to the subscribed Codex seat when Claude is out", async () => {
+  it("switch off (the default): a chief's turn is never handed to Codex when Claude is out; it waits", async () => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    const calls: string[] = [];
+    try {
+      const outcome = await run({ ...job, request: "Summarize the term sheet for Larkspur Lantern Holdings." }, { jobDir }, {
+        codexUsable: () => ({ ok: true }),
+        runClaude: async () => (calls.push("Claude"), { code: 1, out: "", err: "Usage limit reached" }),
+        runCodex: async ({ resultPath }) => (calls.push("Codex"), await writeFile(resultPath, result("Prepared a summary.")), exit),
+      });
+      expect(calls, "Codex is not a chief's seat unless her switch is on").toEqual(["Claude"]);
+      expect(outcome).toMatchObject({ status: "failed", model_unavailable: true });
+      expect(outcome.reply).toBeUndefined();
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it("switch on (stamped on the job at the claim): hands the original fund turn to the subscribed Codex seat when Claude is out", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const request = "Summarize the term sheet for Larkspur Lantern Holdings.";
     const calls: string[] = [];
     try {
-      const outcome = await run({ ...job, request }, { jobDir }, {
+      const outcome = await run({ ...job, request, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
         runClaude: async ({ prompt }) => {
           expect(prompt).toContain(request);
@@ -241,7 +258,8 @@ describe("chief runner", () => {
 
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     try {
-      const outcome = await run(job, { jobDir }, {
+      // Switch on, so Codex is a seat at all.
+      const outcome = await run({ ...job, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
         runClaude: async () => ({ code: 1, out: "", err: "Usage limit reached. Resets in 5 hours." }),
         runCodex: async (opts) => {
