@@ -1979,7 +1979,9 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
-  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  // A private first read keeps its own kind (workClassOf) but its lanes are chosen for LP data by step 4d, so it is an LP row at the wire.
+  const lpRow = workClass === "LP" || (workClass === "FIRST_READ" && isPrivateWork({ publicModelApproved: contentClass.publicModelApproved, confidential: input.budgetContext?.confidential }));
+  baseRec = { ...baseRec, wireFence: { lpRow, names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;
@@ -2399,6 +2401,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   let seatWaitFallbackNote = "";
   let lpApiLane = false;
+  let firstReadApiLane = false;
   if (behaviour.freeOnly) {
     // Private content: LP names of COMMITTED LPs, deal terms, fund figures, or a call marked confidential.
     const privateContent = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
@@ -2433,7 +2436,24 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
         (requiresSearch && !privateContent && o.provider.provider_key === FREE_SEARCH_PROVIDER_KEY),
     );
     let seatWaitDetail = "";
-    if (freeAdequate.length === 0 && important && !privateContent) {
+    /*
+     * THE FIRST READ MAY USE WEST PEEK'S OWN CLAUDE API KEY AT FREE ONLY (coordinator's call 10 Dec 2026, logged, under
+     * her ask "Wren and Walker turned on with West Peek's own Claude usage"). With no Claude seat free right now, the
+     * first_read kind's own claude_api step carries the read: Anthropic direct, West Peek's key only (never seq.taylor's:
+     * westPeekKeyOnly below), inside the policy's per-run and daily caps (checked below like any paid run). A free model
+     * never gets a first read (her ruling 9 Dec 2026): with no West Peek key it waits for a seat.
+     */
+    if (freeAdequate.length === 0 && workClass === "FIRST_READ" && !requiresSearch) {
+      const api = options
+        .filter((o) => o.provider.provider_key === ANTHROPIC_PROVIDER_KEY && credentialConfigured(env, ANTHROPIC_PROVIDER_KEY))
+        .filter((o) => !isInterpretation || o.pricing.supports_reasoning === 1);
+      if (api.length > 0) {
+        freeAdequate = api;
+        firstReadApiLane = true;
+        seatWaitFallbackNote = ` ${FIRST_READ_API_LANE}: no Claude seat is free for this first read, so West Peek's own Claude API key carries it (never a free model, never seq.taylor's key), inside the per-run and daily caps.`;
+      }
+    }
+    if (freeAdequate.length === 0 && important && !privateContent && workClass !== "FIRST_READ") {
       /*
        * NON-CONFIDENTIAL IMPORTANT WORK DOES NOT WAIT FOR EVER (owner, 5 Nov 2026). With neither seat free it waits
        * at most `max_wait_minutes` of the owner's per-task quality floor (default 2 hours), then the best free model
@@ -2529,6 +2549,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     }));
     freeOnlyNote = lpApiLane
       ? ` The lever is set to Free only; this LP work's seats are spent, so West Peek's own Claude API key carries it.`
+      : firstReadApiLane
+      ? ` The lever is set to Free only; no Claude seat is free for this first read, so West Peek's own Claude API key carries it.`
       : ` The lever is set to Free only, so only models costing nothing were candidates` +
       (isProtected ? `, and this protected call found one — the subscription seats lead at full quality, and a free lane that is weaker than the call wants writes a degraded-quality warning on the deliverable.` : `.`);
   }
@@ -3610,6 +3632,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
 
 /** The named note when LP work with its seats spent runs on West Peek's own Claude API key (coordinator ruling 9 Dec 2026). */
 export const LP_API_LANE = "lp_api_lane";
+export const FIRST_READ_API_LANE = "first_read_api_lane";
 
 /** No seat of the row is free, and at least one is out of usage (a spent plan, not a Mac asleep). Empty: false. */
 export function lpSeatsSpent(availability: ReadonlyArray<{ available: boolean; exhausted?: boolean }>): boolean {
