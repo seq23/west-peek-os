@@ -30,9 +30,38 @@ const { $comment: _lanesComment, ...LANE_DEFS } = ORDER_TABLE.lanes as unknown a
 void _lanesComment;
 export const LANES: Readonly<Record<string, LaneDef>> = Object.freeze(LANE_DEFS as Record<string, LaneDef>);
 
-/** The plan's lanes for a kind, first → last. */
-export function kindLanes(kind: WorkClass): readonly LaneStep[] {
+/** The plan's lanes for a kind, first → last, as written in modelOrder.json (her backup lanes included). */
+export function planLanes(kind: WorkClass): readonly LaneStep[] {
   return ((ORDER_TABLE.kinds as unknown as Record<string, { lanes: LaneStep[] }>)[kind]?.lanes ?? []) as readonly LaneStep[];
+}
+
+/*
+ * HER OWN BACKUP ACCOUNTS ARE OFF UNLESS SHE FLIPS THEM ON (her rulings 10 Dec 2026: "replacing seq.tayolor claude with
+ * info@westpeek claude and any mention of agy and codex taken out", amended "but i want agy and codex to be available
+ * in a switch to flip manually if i want in the settings in the UX"). agy (both groups) and Codex run on HER plans, not
+ * West Peek's: no kind uses them, the chiefs included, unless her switch is on; then they come only after West Peek's
+ * own Claude (the seat and the capped API), agy first, then Codex. Every other lane keeps the plan's kind and order.
+ */
+const BACKUP = (ORDER_TABLE as unknown as { backup: { lanes: string[]; seats: string[]; after: string[] } }).backup;
+export const BACKUP_LANES: readonly string[] = Object.freeze([...BACKUP.lanes]);
+/** The Worker seats (provider keys) that are her backup accounts (Codex). */
+export const BACKUP_SEATS: readonly string[] = Object.freeze([...BACKUP.seats]);
+const WEST_PEEK_CLAUDE = new Set(BACKUP.after);
+
+/** A kind's lanes with her backup switch off (default) or on. Pure. */
+export function lanesFor(kind: WorkClass, backupOn: boolean): LaneStep[] {
+  const steps = planLanes(kind);
+  const own = steps.filter((s) => !BACKUP_LANES.includes(s.lane));
+  if (!backupOn) return own;
+  const backups = steps.filter((s) => BACKUP_LANES.includes(s.lane)).sort((a, b) => BACKUP_LANES.indexOf(a.lane) - BACKUP_LANES.indexOf(b.lane));
+  let at = -1;
+  own.forEach((s, i) => { if (WEST_PEEK_CLAUDE.has(s.lane)) at = i; });
+  return [...own.slice(0, at + 1), ...backups, ...own.slice(at + 1)];
+}
+
+/** The lanes a kind runs on today: her backup switch is off unless a caller has read it as on. */
+export function kindLanes(kind: WorkClass, backupOn = false): readonly LaneStep[] {
+  return lanesFor(kind, backupOn);
 }
 export function hasSecondOpinion(kind: WorkClass): boolean {
   return (ORDER_TABLE.kinds as unknown as Record<string, { second_opinion?: boolean }>)[kind]?.second_opinion === true;
