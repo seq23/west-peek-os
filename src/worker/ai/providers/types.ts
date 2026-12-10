@@ -97,6 +97,11 @@ export interface ProviderResponse {
    * falls back to comparing the tokens used against the cap it sent.
    */
   finishReason?: "stop" | "length" | "other";
+  /**
+   * Set only when this answer came on a backup key because the first key was refused for credit or a usage limit
+   * (the Anthropic lane, seq.taylor's key). runAi writes it as the named event ANTHROPIC_KEY_FAILOVER. Key NAMES only.
+   */
+  keyFailover?: { from: string; to: string; reason: string };
 }
 
 export interface ProviderAdapter {
