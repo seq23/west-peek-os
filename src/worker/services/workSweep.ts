@@ -13,9 +13,9 @@ import { appendEvent } from "../events";
 import { notifyPartners, notifyQuietly } from "./notifications";
 import { deckStillBeingRead, workCard } from "./employeeWork";
 import { runBeganAt } from "./liveSearch";
-import { SEAT_WAIT_MINUTES, SPEND_SETTING_LANE, SPEND_SETTING_NAME, blockCard, currentSpendState, isSearchCallRefusal, releaseSpendSettingBlocks, resurfaceStaleBlocks, seatToWaitFor, spendStateJson, type StoredBlock } from "./blocks";
+import { SEAT_WAIT_MINUTES, SEAT_WAIT_PREFIX, SPEND_SETTING_LANE, SPEND_SETTING_NAME, blockCard, currentSpendState, isSearchCallRefusal, releaseSpendSettingBlocks, resurfaceStaleBlocks, seatToWaitFor, spendStateJson, type StoredBlock } from "./blocks";
 import { resurfaceStalePreviews } from "./previewApproval";
-import { isSeatWait } from "../../shared/ai/seatOrder";
+import { isLpSeatWait, isSeatWait } from "../../shared/ai/seatOrder";
 import { SEAT_UNAVAILABLE } from "../ai/subscriptionSeats";
 import { STEPS_PER_TICK } from "../../shared/work/employeeLoop";
 import { attemptsAllowedFor, isLaneFailure, readLaneFailure, type LaneFailure } from "../../shared/ai/laneFailure";
@@ -1134,8 +1134,19 @@ export async function sweepOnce(
           ? { seat: "claude_code", said: "the Mac's seat did not answer in time" }
           : null);
     if (seat) {
-      const until = new Date(now.getTime() + SEAT_WAIT_MINUTES * 60_000).toISOString();
-      const line = `Waiting for the subscription seat: ${seat.said}, so this tries again on it by itself in about ${SEAT_WAIT_MINUTES} minutes.`;
+      /*
+       * LP WORK ON A SPENT PLAN WAITS FOR ITS RESET, NOT 10 MINUTES (coordinator ruling 9 Dec 2026; wc_1d6a2b09 was
+       * re-queued 192 times in 36 hours against a seat that could not answer). Only LP work sleeps: it has no free lane to
+       * fall back to. When every seat that could serve is out of usage, it sleeps until the earliest known reset; a real
+       * answer on any seat wakes it sooner (wakeCardsWaitingOnSeat). Other work keeps the short retry, so runAi's free
+       * fallback after its wait limit still reaches it.
+       */
+      const lpWait = isLpSeatWait(`${lane.raw} ${detail}`);
+      const resetAt = lpWait && seat.resetAt && Date.parse(seat.resetAt) > now.getTime() + SEAT_WAIT_MINUTES * 60_000 ? seat.resetAt : null;
+      const until = resetAt ?? new Date(now.getTime() + SEAT_WAIT_MINUTES * 60_000).toISOString();
+      const line = resetAt
+        ? `${SEAT_WAIT_PREFIX}: ${seat.said}, so this waits for the reset and tries again by itself at ${resetAt.slice(0, 16).replace("T", " ")} UTC, or sooner if a seat answers first.`
+        : `${SEAT_WAIT_PREFIX}: ${seat.said}, so this tries again on it by itself in about ${SEAT_WAIT_MINUTES} minutes.`;
       await env.WP_OS_DB.prepare(
         `UPDATE work_card SET lease_until = ?2, waiting_until = ?2, waiting_for = ?3, next_action = ?3,
                 work_attempts = MAX(COALESCE(work_attempts, 1) - 1, 0), work_last_failure = ?3, work_last_failure_at = ?4
@@ -1150,7 +1161,7 @@ export async function sweepOnce(
         objectType: "work_card",
         objectId: card.id,
         firmScope: card.firm_scope,
-        payload: { seat: seat.seat, at: now.toISOString(), until, detail: detail.slice(0, 240) },
+        payload: { seat: seat.seat, at: now.toISOString(), until, reset: resetAt, detail: detail.slice(0, 240) },
       }).catch(() => undefined);
       return {
         status: "SUCCEEDED",

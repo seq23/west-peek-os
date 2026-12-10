@@ -149,6 +149,13 @@ export function ladderFor<T>(workClass: WorkClass, lanes: { free: readonly T[]; 
  */
 export const SEAT_WAIT_CODE = "seat_wait_important_work";
 export const isSeatWait = (text: string | null | undefined): boolean => (text ?? "").includes(SEAT_WAIT_CODE);
+/**
+ * LP WORK'S SEAT WAIT (coordinator ruling 9 Dec 2026). Real LP data may never take an unmasked free lane, so its wait
+ * has no free fallback: only this wait sleeps until a spent seat's reset. Every other seat wait keeps its short retry,
+ * so runAi's free fallback after SEAT_WAIT_DEFAULT_MINUTES still reaches it.
+ */
+export const LP_SEAT_WAIT = `${SEAT_WAIT_CODE}:this is real LP data`;
+export const isLpSeatWait = (text: string | null | undefined): boolean => (text ?? "").includes(LP_SEAT_WAIT);
 
 /**
  * THE ORDER CORRECTS ITSELF FROM THE RUN LOG (owner, 13 Nov 2026). The table gives each class its candidates in

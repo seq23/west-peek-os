@@ -325,7 +325,8 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     const v = vendors();
     const { run } = await runAi(env(), PRIVATE, { fetchImpl: v.fetchImpl });
     expect(run.status).toBe("COMPLETED");
-    expect(v.models[0]).toBe("anthropic/claude-sonnet-5");
+    // Paid Claude: Anthropic direct on West Peek's key (Sonnet 5.5, migration 0326) or Sonnet at OpenRouter.
+    expect(v.models[0], "paid Sonnet first, never a cheaper stand-in").toMatch(/^(anthropic\/)?claude-sonnet-5(-5)?$/);
     expect(v.models.some((m) => m.endsWith(":free") || m === "gemini-free"), "no free lane saw private work").toBe(false);
   }, 60_000);
 

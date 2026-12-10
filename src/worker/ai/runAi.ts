@@ -1,6 +1,8 @@
 import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
-import { LANES, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
+import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
+import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
@@ -478,6 +480,8 @@ export const MAX_DOCUMENTS_PER_RUN = 1;
  * that does one does not necessarily do the other.
  */
 const DOCUMENT_CAPABLE_MODELS: ReadonlySet<string> = new Set([
+  // Anthropic direct (migration 0326, West Peek's own key): the adapter sends PDFs as `document` blocks.
+  "claude-sonnet-5-5",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-opus-5",
   "anthropic/claude-sonnet-4",
@@ -514,6 +518,8 @@ const MAX_IMAGES_PER_RUN = 4;
  * review of a page the model never saw.
  */
 const VISION_CAPABLE_MODELS: ReadonlySet<string> = new Set([
+  // Anthropic direct (migration 0326): the adapter sends pictures as `image` blocks.
+  "claude-sonnet-5-5",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-opus-5",
   "anthropic/claude-sonnet-4",
@@ -1141,6 +1147,18 @@ async function executeAttempt(
     // Manual fallback: provider failure is visible, never silently discarded (§3.5).
     const reason = err instanceof Error ? err.message : String(err);
     attempts.push({ provider_key: rec.providerKey ?? "unknown", model: rec.model ?? "unknown", outcome: "FAILED", detail: reason, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}` });
+    if (reason.includes(WEST_PEEK_KEY_REFUSED)) {
+      // Named, so a spent West Peek key is seen the day it happens (never a quiet move to another account's key).
+      await appendEvent(env, {
+        eventType: WEST_PEEK_KEY_REFUSED,
+        actorType: actorTypeForEvent(rec.input.actor),
+        actorId: actorIdOf(rec.input.actor),
+        objectType: "ai_run",
+        objectId: running.id,
+        firmScope: rec.firmScope,
+        payload: { purpose: rec.input.purpose, employee: rec.input.aiEmployeeId ?? null, lane: `${rec.providerKey ?? "unknown"}/${rec.model ?? "unknown"}`, next: "the next West Peek lane; never seq.taylor's key", reason: reason.slice(0, 300) },
+      }).catch(() => undefined);
+    }
 
     // Policy-authorized fallback: retry the NEXT candidate against the same run row, so one unit
     // of governed work stays one run. The failed attempt is preserved in the routing record —
@@ -2380,6 +2398,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * falls back to a free lane after waiting for a seat; recorded on the run's routing explanation.
    */
   let seatWaitFallbackNote = "";
+  let lpApiLane = false;
   if (behaviour.freeOnly) {
     // Private content: LP names of COMMITTED LPs, deal terms, fund figures, or a call marked confidential.
     const privateContent = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
@@ -2451,13 +2470,32 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       }
     }
 
+    /*
+     * LP WORK WITH ITS SEATS SPENT RUNS ON WEST PEEK'S OWN CLAUDE API KEY (coordinator ruling 9 Dec 2026, logged; her ask
+     * the same day: "west peek has its own claude usage ... we have credits for them to run"). wc_1d6a2b09 waited 36 hours
+     * at Free only because the LP row's seats were out and nothing else may carry LP data. When no seat of the row is
+     * free and at least one is out of usage (not merely a Mac asleep), the plan's claude_api step carries it: Anthropic
+     * direct (no training on customer content), West Peek's key only (never seq.taylor's), inside the policy's own caps
+     * (per run and per day, checked below like any paid run). Never a search call: that lane does not search.
+     */
+    if (freeAdequate.length === 0 && important && privateContent && !requiresSearch && lpSeatsSpent(seatAvailability)) {
+      const api = options
+        .filter((o) => o.provider.provider_key === ANTHROPIC_PROVIDER_KEY && credentialConfigured(env, ANTHROPIC_PROVIDER_KEY))
+        .filter((o) => !isInterpretation || o.pricing.supports_reasoning === 1);
+      if (api.length > 0) {
+        freeAdequate = api;
+        lpApiLane = true;
+        seatWaitFallbackNote = ` ${LP_API_LANE}: this is LP work, no seat of its row is free and one is out of usage, so West Peek's own Claude API key carries it (never a free lane, never seq.taylor's key), inside the per-run and daily caps.`;
+      }
+    }
+
     if (freeAdequate.length === 0) {
       if (important) {
         return {
           run: await blocked(
             "PREFLIGHT_BLOCKED",
             privateContent
-              ? `${SEAT_WAIT_CODE}:this is real LP data (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
+              ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
               : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
@@ -2485,11 +2523,13 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       providerId: o.provider.id,
       providerKey: o.provider.provider_key,
       model: o.pricing.model,
-      estimatedCostUsd: 0,
+      // The LP API lane is paid: its own estimate, so the caps below judge the real price.
+      estimatedCostUsd: lpApiLane ? estimateFor(o) : 0,
       baseUrl: o.provider.base_url,
     }));
-    freeOnlyNote =
-      ` The lever is set to Free only, so only models costing nothing were candidates` +
+    freeOnlyNote = lpApiLane
+      ? ` The lever is set to Free only; this LP work's seats are spent, so West Peek's own Claude API key carries it.`
+      : ` The lever is set to Free only, so only models costing nothing were candidates` +
       (isProtected ? `, and this protected call found one — the subscription seats lead at full quality, and a free lane that is weaker than the call wants writes a degraded-quality warning on the deliverable.` : `.`);
   }
   /*
@@ -3072,6 +3112,13 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * mislabelled card still ends up here.
    */
   const denyDataCollection = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
+  /*
+   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker) and on every run whose text may not be
+   * trained on (LP or deal text, at every spend setting; coordinator ruling 9 Dec 2026): seq.taylor's
+   * Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED (a named
+   * event below) and the chain moves to the next West Peek lane.
+   */
+  const westPeekKeyOnly = denyDataCollection || lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.
@@ -3222,7 +3269,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
       };
       freeLanes.push({
         candidate,
-        adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection }).adapter,
+        adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
         engageOn: "OUTAGE",
         estimate: {
           ...estimate,
@@ -3236,7 +3283,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     }
   }
 
-  const { adapter } = adapterFor(env, head, deps.fetchImpl, { denyDataCollection });
+  const { adapter } = adapterFor(env, head, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly });
   const allowFallback = routePolicy?.allow_fallback === 1;
   /*
    * ── A FALLBACK THAT IS ACTUALLY THERE ─────────────────────────────────────────────────────
@@ -3289,7 +3336,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     };
     outageFallbacks.push({
       candidate,
-      adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection }).adapter,
+      adapter: adapterFor(env, candidate, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
       engageOn: "OUTAGE",
       // The same model, so the same rates. Only the provider key differs.
       estimate: { ...estimate, provider_key: candidate.providerKey, model: candidate.model },
@@ -3299,7 +3346,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   const policyFallbacks: FallbackOption[] = allowFallback
     ? ordered.slice(1).map((c) => ({
         candidate: c,
-        adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection }).adapter,
+        adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
         engageOn: "ANY" as const,
       }))
     : [];
@@ -3367,7 +3414,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     const option = options.find((o) => o.provider.id === c.providerId && o.pricing.model === c.model);
     return {
       candidate: c,
-      adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection }).adapter,
+      adapter: adapterFor(env, c, deps.fetchImpl, { denyDataCollection, westPeekKeyOnly }).adapter,
       engageOn: "OUTAGE" as const,
       // Priced at ITS OWN rates, never the head's. A recovery that bills the partner for the model
       // that failed is a second defect wearing the first one's clothes.
@@ -3549,4 +3596,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     });
   }
   return { run };
+}
+
+/** The named note when LP work with its seats spent runs on West Peek's own Claude API key (coordinator ruling 9 Dec 2026). */
+export const LP_API_LANE = "lp_api_lane";
+
+/** No seat of the row is free, and at least one is out of usage (a spent plan, not a Mac asleep). Empty: false. */
+export function lpSeatsSpent(availability: ReadonlyArray<{ available: boolean; exhausted?: boolean }>): boolean {
+  return availability.length > 0 && availability.every((a) => !a.available) && availability.some((a) => a.exhausted === true);
 }

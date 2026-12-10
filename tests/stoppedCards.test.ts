@@ -8,6 +8,7 @@ import { attemptsAllowedFor, readLaneFailure } from "../src/shared/ai/laneFailur
 import { blockProblems, describeBlock } from "../src/shared/work/blocks";
 import { vendorMessageFrom } from "../src/worker/ai/providers/httpError";
 import { laneIsStoodDown } from "../src/worker/ai/routing";
+import { clearSeatExhaustion } from "../src/worker/ai/subscriptionSeats";
 
 /**
  * A WORK CARD SAYS WHY IT STOPPED, AND SHE CAN FIX IT (17 Sep 2026).
@@ -783,5 +784,67 @@ describe("a search no route could do is a named stop the same day, never 'put mo
     expect((await row(id)).state).not.toBe("BLOCKED");
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
     await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
+  });
+});
+
+/*
+ * A SPENT PLAN WAITS FOR ITS RESET, NOT 10 MINUTES (coordinator ruling 9 Dec 2026). wc_1d6a2b09 was re-queued every 10
+ * minutes for 36 hours (192 tries) against seats whose plans were spent. With every seat that could serve out of usage,
+ * the card sleeps until the earliest known reset; a real answer on a seat wakes it at once.
+ */
+describe("a card whose seats are all spent sleeps until the reset", () => {
+  const SEAT_WAIT = "seat_wait_important_work:this is real LP data (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free right now. Purpose: Preston working.";
+  // Real time, so "the wake moved waiting_until to now" can never pass only because the clock passed the reset.
+  const T0 = new Date(Math.floor(Date.now() / 60_000) * 60_000);
+  async function spent(seat: string, untilHours: number): Promise<void> {
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO subscription_seat_device (seat, device_id, hostname, agent_version, last_seen_at, capabilities_json, first_seen_at, exhausted_until, exhausted_reason)
+       VALUES (?1, 'dev_jobs', 'jobs', 'test', ?2, '[]', ?2, ?3, 'usage limit reached')`,
+    )
+      .bind(seat, T0.toISOString(), new Date(T0.getTime() + untilHours * 3_600_000).toISOString())
+      .run();
+  }
+
+  it("waits until the earliest reset, is not picked up in between, and a seat's real answer wakes it", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
+    await spent("claude_code", 40);
+    await spent("codex", 30);
+    const id = await card("Preston: Fund I first-close readiness", "aie_preston");
+    const runner = refusedRunner(id, SEAT_WAIT, "prov_anthropic");
+    expect((await sweepOnce(env, T0, { general: runner })).outcome).toBe("WAITING_ON_SEAT");
+    const c = await row(id);
+    const reset = T0.getTime() + 30 * 3_600_000;
+    expect(Date.parse(String(c.waiting_until)), "sleeps until codex's reset, the earliest").toBe(reset);
+    expect(String(c.waiting_for)).toMatch(/Waiting for the subscription seat/);
+    expect(Number(c.work_attempts)).toBe(0);
+    // Ten minutes and five hours later: not tried again (it used to be every 10 minutes).
+    for (const mins of [11, 300]) {
+      const later = await sweepOnce(env, new Date(T0.getTime() + mins * 60_000), { general: runner });
+      expect(later.card?.id ?? null, `not retried at +${mins} min`).not.toBe(id);
+    }
+    // A seat answers (any machine): the card's wait ends now, and the next sweep works it.
+    await clearSeatExhaustion(env, "codex");
+    expect(Date.parse(String((await row(id)).waiting_until))).toBeLessThanOrEqual(Date.now());
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+  it("work that is not LP keeps the 10-minute retry with every seat spent, so its free fallback after the wait limit still reaches it", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
+    await spent("claude_code", 40);
+    await spent("codex", 30);
+    const id = await card("Preston: a partner memo", "aie_preston");
+    const notLp = "seat_wait_important_work:this is HIGH_STAKES work (Claude Code seat, then Codex seat) and no seat it may use is free right now. Purpose: Preston working.";
+    expect((await sweepOnce(env, T0, { general: refusedRunner(id, notLp, "prov_anthropic") })).outcome).toBe("WAITING_ON_SEAT");
+    expect(Date.parse(String((await row(id)).waiting_until))).toBe(T0.getTime() + 10 * 60_000);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+  it("a seat that comes back within 10 minutes keeps the 10-minute retry", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
+    await spent("claude_code", 0.05);
+    const id = await card("Preston: a short wait", "aie_preston");
+    expect((await sweepOnce(env, T0, { general: refusedRunner(id, SEAT_WAIT, "prov_anthropic") })).outcome).toBe("WAITING_ON_SEAT");
+    expect(Date.parse(String((await row(id)).waiting_until))).toBe(T0.getTime() + 10 * 60_000);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
   });
 });

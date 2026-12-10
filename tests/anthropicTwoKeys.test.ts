@@ -77,6 +77,15 @@ describe("the direct Claude lane: info@westpeek first, seq.taylor only on a cred
     expect(r.keys).toEqual(["wp"]);
   });
 
+  it("a chief's run or a first read (westPeekKeyOnly): a credit refusal is WEST_PEEK_KEY_REFUSED and seq.taylor's key is never sent", async () => {
+    for (const refusal of [() => refused(400, CREDIT), () => refused(400, LIMIT)]) {
+      const r = recording({ wp: refusal, seq: ok });
+      const { adapter } = adapterFor(env({ WP_ANTHROPIC_API_KEY: "wp", WP_ANTHROPIC_API_KEY_SEQ: "seq" }), candidate, r.fetchImpl, { westPeekKeyOnly: true });
+      await expect(adapter.complete(req)).rejects.toThrow(/^provider_http_400.*WEST_PEEK_KEY_REFUSED/s);
+      expect(r.keys).toEqual(["wp"]);
+    }
+  });
+
   it("isCreditError reads the vendor's refusal, not any word anywhere", () => {
     expect(isCreditError(new Error(`provider_http_400:${CREDIT}`))).toBe(true);
     expect(isCreditError(new Error("provider_http_429:Number of request tokens has exceeded your per-minute rate limit rate_limit_error"))).toBe(false);

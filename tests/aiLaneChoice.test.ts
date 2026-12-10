@@ -308,6 +308,14 @@ describe("the unfunded lane chains instead of stopping the work", () => {
       )
       .bind(new Date().toISOString(), new Date(Date.now() + 5 * 60 * 1000).toISOString())
       .run();
+    // The vendor's other ACTIVE model (claude-sonnet-5-5, migration 0326) failed the same way: both lanes are cooling.
+    await t.db
+      .prepare(
+        `INSERT INTO provider_lane_health (provider_id, model, completed_runs, consecutive_outages, outage_runs, last_outage_at, last_outage_reason, cooldown_until, updated_at)
+         VALUES ('prov_anthropic', 'claude-sonnet-5-5', 0, 1, 1, ?1, 'provider_http_400:Your credit balance is too low', ?2, ?1)`,
+      )
+      .bind(new Date().toISOString(), new Date(Date.now() + 5 * 60 * 1000).toISOString())
+      .run();
 
     const { fetchImpl, seen } = byModel({
       [PRIMARY_MODEL]: () => new Response(JSON.stringify({ error: "upstream" }), { status: 503 }),

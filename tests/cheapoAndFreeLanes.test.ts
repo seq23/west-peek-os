@@ -29,6 +29,9 @@ const MP_ACTOR: Actor = { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles:
 const OK_GEMINI_SHAPE = (text: string) =>
   new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: text }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 } }), { status: 200, headers: { "content-type": "application/json" } });
 
+/** Paid Claude direct on West Peek's own key (migration 0326: Sonnet 5.5 ACTIVE, the plan's claude_api step). */
+const OK_ANTHROPIC_SHAPE = (text: string) =>
+  new Response(JSON.stringify({ model: "claude-sonnet-5-5", content: [{ type: "text", text }], usage: { input_tokens: 120, output_tokens: 80 } }), { status: 200, headers: { "content-type": "application/json" } });
 const OK_OPENAI_SHAPE = (text: string) =>
   new Response(JSON.stringify({ choices: [{ message: { content: text } }], usage: { prompt_tokens: 10, completion_tokens: 20 } }), {
     status: 200,
@@ -228,6 +231,8 @@ describe("free frontier capacity carries the important, public-facing work", () 
           ? new Response("{}", { status: 429 })
           : OK_OPENAI_SHAPE("the packet, paid for"),
       "generativelanguage.googleapis.com": () => new Response("{}", { status: 429 }),
+      // Paid Claude direct on West Peek's own key (migration 0326, Sonnet 5.5 ACTIVE) is a paid model too.
+      "api.anthropic.com": () => OK_ANTHROPIC_SHAPE("the packet, paid for"),
     });
     const { run } = await runAi(
       env(),
@@ -314,7 +319,7 @@ describe("free frontier capacity carries the important, public-facing work", () 
 
 describe("the hard line: LP names and deal terms never reach a lane that may train", () => {
   it("refuses the free lanes for a confidential call, and uses a paid one", async () => {
-    const { fetchImpl, seen } = hostRouter({ "openrouter.ai": () => OK_OPENAI_SHAPE("the LP report") });
+    const { fetchImpl, seen } = hostRouter({ "openrouter.ai": () => OK_OPENAI_SHAPE("the LP report"), "api.anthropic.com": () => OK_ANTHROPIC_SHAPE("the LP report") });
     const { run } = await runAi(
       env(),
       {
@@ -341,6 +346,7 @@ describe("the hard line: LP names and deal terms never reach a lane that may tra
     const { fetchImpl, seen } = hostRouter({
       "generativelanguage.googleapis.com": () => OK_GEMINI_SHAPE("should not happen"),
       "openrouter.ai": () => OK_OPENAI_SHAPE("the LP report"),
+      "api.anthropic.com": () => OK_ANTHROPIC_SHAPE("the LP report"),
     });
     const { run } = await runAi(
       env(),
