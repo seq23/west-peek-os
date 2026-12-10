@@ -507,8 +507,8 @@ export async function run(job, ctx, dependencies = {}) {
     };
     const routing = [];
     const limits = [];
-    // Her backup switch is off by default (10 Dec 2026): Codex is not a chief's seat unless she turns it on.
-    for (const key of chiefSeats(loadRoles().table, false)) {
+    // Her backup switch is off by default (10 Dec 2026): Codex is a chief's seat only when the Worker stamped it on at the claim.
+    for (const key of chiefSeats(loadRoles().table, job.backup_lanes_on === true)) {
       const seat = seats[key];
       if (signal.aborted) break;
       const noTextMaterials = job.materials_readable === false || job.attachments?.length;

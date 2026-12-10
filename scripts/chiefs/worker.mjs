@@ -129,7 +129,7 @@ export function createChiefWorker(job, signal, deps) {
     const resultPath = path.join(dir, RESULT_FILE);
     const prompt = workerPrompt({ chief: String(job.employee?.name ?? "the chief"), task, files, inlined, resultPath });
     const route = routeFor({ kind: WORKER_KIND, phase: WORKER_PHASE, prompt, materialDirs: [dir],
-      privateModelOnly: job.private_model_only === true || check.private === true }, roles);
+      privateModelOnly: job.private_model_only === true || check.private === true, backupOn: job.backup_lanes_on === true }, roles);
     const state = { ok: true, id, status: "running", private: route.private, route: route.why };
     const fresh = () => rmSync(resultPath, { force: true });
     const promise = runInOrder({

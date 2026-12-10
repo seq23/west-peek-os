@@ -20,6 +20,7 @@ import {
   type Seat,
 } from "../ai/subscriptionSeats";
 import { readRefs } from "../ai/seatAttachments";
+import { backupLanesOn } from "../ai/backupLanes";
 
 /**
  * THE THREE ROUTES THE CLAIMER ON HER MAC SPEAKS, AND NOTHING ELSE.
@@ -172,6 +173,11 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
     } catch {
       job = null;
     }
+    /*
+     * HER BACKUP SWITCH, AS IT STANDS AT THE CLAIM (10 Dec 2026). The Mac runs agy and Codex only when this says on
+     * (model-roles.mjs#macLanes, partner-session.mjs#chiefSeats); a job without it, or a failed read, is off.
+     */
+    if (job && typeof job === "object") job = { ...(job as Record<string, unknown>), backup_lanes_on: await backupLanesOn(ctx.env) };
   }
 
   return json({

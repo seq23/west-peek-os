@@ -77,8 +77,8 @@ export interface ModelOrderRow {
 }
 
 /** A kind's Worker row, derived from its lanes: what the Worker can reach, in the plan's order. Pure. */
-export function workerRowFor(kind: WorkClass): ModelOrderRow {
-  const steps = kindLanes(kind).filter((s) => LANES[s.lane]?.worker && LANES[s.lane]?.where !== "mac");
+export function workerRowFor(kind: WorkClass, backupOn = false): ModelOrderRow {
+  const steps = kindLanes(kind, backupOn).filter((s) => LANES[s.lane]?.worker && LANES[s.lane]?.where !== "mac");
   const seatAt = steps.findIndex((s) => !LANES[s.lane]!.free);
   const freeSteps = steps.filter((s) => LANES[s.lane]!.free && s.masked_only !== true);
   const firstFree = steps.findIndex((s) => LANES[s.lane]!.free && s.masked_only !== true);
@@ -93,6 +93,14 @@ export function workerRowFor(kind: WorkClass): ModelOrderRow {
 export const MODEL_ORDER: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
   Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k)])) as Record<WorkClass, ModelOrderRow>,
 );
+/** The rows with her backup switch on (agy and Codex after West Peek's own Claude). */
+const MODEL_ORDER_BACKUP_ON: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
+  Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k, true)])) as Record<WorkClass, ModelOrderRow>,
+);
+/** A kind's Worker row as her backup switch stands for this call (off unless runAi read it as on). */
+export function modelRow(kind: WorkClass, backupOn = false): ModelOrderRow {
+  return (backupOn ? MODEL_ORDER_BACKUP_ON : MODEL_ORDER)[kind];
+}
 
 /** The lanes of a kind that a Worker path skips, each with its reason BY NAME (logged on the run's explanation). */
 export function workerSkips(kind: WorkClass): Array<{ lane: string; reason: string }> {
@@ -149,8 +157,8 @@ export const SEAT_NOT_IN_KIND = "this kind of work does not use this seat on the
  * Seat verdicts in her order: the seats this class may use, in order; any other seat is marked as taking no part,
  * with the reason, so the run's explanation still names it.
  */
-export function orderSeats<T extends { seat: string; available: boolean; reason: string }>(verdicts: readonly T[], workClass: WorkClass): T[] {
-  const order = MODEL_ORDER[workClass].seats;
+export function orderSeats<T extends { seat: string; available: boolean; reason: string }>(verdicts: readonly T[], workClass: WorkClass, backupOn = false): T[] {
+  const order = modelRow(workClass, backupOn).seats;
   const rank = (s: string) => (order.indexOf(s) < 0 ? order.length : order.indexOf(s));
   return [...verdicts]
     .map((v) => (order.includes(v.seat) ? v : { ...v, available: false, reason: SEAT_NOT_IN_KIND }))
@@ -171,11 +179,13 @@ export function orderFreeLanes<T>(lanes: readonly T[], workClass: WorkClass, key
  * lane in `behind` costs nothing (the lever is at Free only), so for a free-first class it stands with the free
  * lanes, ahead of the seats. When the chain runs out the run stops with the last lane's named reason.
  */
-export function ladderFor<T>(workClass: WorkClass, lanes: { free: readonly T[]; seats: readonly T[]; behind: readonly T[]; behindIsFree: boolean }): T[] {
+export function ladderFor<T>(workClass: WorkClass, lanes: { free: readonly T[]; seats: readonly T[]; behind: readonly T[]; behindIsFree: boolean; backup?: readonly T[] }): T[] {
   const row = MODEL_ORDER[workClass];
   const free = row.free === "NEVER" ? [] : lanes.free;
-  if (row.free !== "FIRST") return [...lanes.seats, ...free, ...lanes.behind];
-  return lanes.behindIsFree ? [...free, ...lanes.behind, ...lanes.seats] : [...free, ...lanes.seats, ...lanes.behind];
+  // HER BACKUP SEATS (Codex), only when her switch is on: after everything West Peek's own, its Claude API key included.
+  const backup = lanes.backup ?? [];
+  if (row.free !== "FIRST") return [...lanes.seats, ...free, ...lanes.behind, ...backup];
+  return lanes.behindIsFree ? [...free, ...lanes.behind, ...lanes.seats, ...backup] : [...free, ...lanes.seats, ...lanes.behind, ...backup];
 }
 
 /**

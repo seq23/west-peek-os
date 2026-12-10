@@ -2,12 +2,13 @@ import type { Env } from "../env";
 import { OWNER_CONTROL_PURPOSE, operatingStopped } from "../services/chiefControls";
 import { ANTHROPIC_PROVIDER_KEY, WEST_PEEK_KEY_REFUSED } from "./providers/anthropic";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
+import { BACKUP_SEATS, LANES, LP_SEAT_WAIT, MODEL_ORDER, SEAT_WAIT_CODE, modelRow, dutyKindOf, isPrivateWork, kindLanes, seatLed, workerSkips, ladderFor, orderFreeLanes, orderSeats, rerankFromLog, workClassOf } from "../../shared/ai/seatOrder";
 import { appendEvent } from "../events";
 import type { Actor } from "../services/authorize";
 import type { PrivacyLabel } from "../../shared/privacy";
 import { FREE_SEARCH_PROVIDER_KEY, isSearchGrounded } from "../../shared/ai/models";
 import { committedLps } from "./committedLps";
+import { backupLanesOn } from "./backupLanes";
 import { SEAT_WAIT_DEFAULT_MINUTES, freeLaneMeetsFloor, qualityRank, seatWaitStartedAt, taskQualityFloor } from "./seatWaitFallback";
 import { createMockLocalAdapter, MOCK_LOCAL_MODEL } from "./providers/mockLocal";
 import type { ProviderAdapter } from "./providers/types";
@@ -1978,6 +1979,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     interpretation: input.budgetContext?.interpretation,
     kind: input.budgetContext?.kind ?? null,
   });
+  // HER BACKUP SWITCH (agy, Codex on her own plans), read once for this call: off unless she turned it on; a failed read is off.
+  const backupOn = await backupLanesOn(env);
   // The first_read kind has no free lane, so like the LP row its requests pass the wire door as they are.
   baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
@@ -2013,7 +2016,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     candidates = candidates.filter((p) => Number((p as unknown as { training_permitted?: number }).training_permitted ?? 0) !== 1);
     // AND NO FREE LANE OF THE PLAN (Workers AI included): the LP row sees free lanes only masked, in runAi's masked pass.
     candidates = candidates.filter((p) => !FREE_WORKER_KEYS.has(p.provider_key));
-    candidates = candidates.filter((p) => !isSeat(p.provider_key) || MODEL_ORDER[workClass].seats.includes(p.provider_key));
+    candidates = candidates.filter((p) => !isSeat(p.provider_key) || modelRow(workClass, backupOn).seats.includes(p.provider_key));
     if (candidates.length === 0) {
       return { run: await blocked("EGRESS_BLOCKED", "private_content_has_no_lane_it_may_use:private work runs on Claude Code, with the Codex seat as its backup unless it is hard work; no free or training-permitting lane may see it") };
     }
@@ -2391,7 +2394,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
               ? { ...a, available: false, reason: `the ${SEAT_REGISTRY[a.seat].displayName} seat is awake but its claimer has not proved it can read ${fileKinds.map((k) => (k === "image" ? "a picture" : "a document")).join(" and ")} on this machine, so it took no part in this call` }
               : a,
           )
-        : await allSeatAvailability(env, now), workClass);
+        : await allSeatAvailability(env, now), workClass, backupOn);
   const awakeSeatKeys = new Set(seatAvailability.filter((a) => a.available).map((a) => a.seat as string));
   /*
    * IMPORTANT WORK THAT HAS WAITED LONG ENOUGH (owner, 5 Nov 2026). Set below when non-confidential important work
@@ -2515,7 +2518,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
             privateContent
               ? `${LP_SEAT_WAIT} (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free ` +
                   `right now. Purpose: ${input.purpose}. It goes to the masked free lanes when masking can run, else waits for a seat and tries again by itself.`
-              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${MODEL_ORDER[workClass].seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
+              : `${SEAT_WAIT_CODE}:this is ${workClass} work (${modelRow(workClass, backupOn).seats.map((k) => (isSeat(k) ? `${SEAT_REGISTRY[k].displayName} seat` : k)).join(", then ")}) and no seat it may use is free right now. ` +
                   `Purpose: ${input.purpose}.${seatWaitDetail} It tries again by itself; nothing is asked of anyone.`,
           ),
         };
@@ -3483,7 +3486,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   const behindIsFree = behaviour.freeOnly && !hasFiles;
   const tableChain: FallbackOption[] = ladderFor(workClass, {
     free: freeLanes,
-    seats: seatLanes,
+    seats: seatLanes.filter((f) => !BACKUP_SEATS.includes(f.candidate.providerKey)),
+    backup: seatLanes.filter((f) => BACKUP_SEATS.includes(f.candidate.providerKey)),
     behind: [...headOption, ...policyFallbacks, ...outageFallbacks, ...lastResortFallbacks].filter(
       (f) => !(behindIsFree && MODEL_ORDER[workClass].free === "FIRST" && isSeat(f.candidate.providerKey)),
     ),

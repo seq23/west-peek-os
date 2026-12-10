@@ -86,6 +86,7 @@ import {
 } from "./services/approvals";
 import { handleDraftCard, handleWorkCard, handleWriteBrief } from "./services/employeeWork";
 import { handleOperatingControl } from "./services/chiefControls";
+import { handleBackupLanes } from "./ai/backupLanes";
 import { handleChiefAccounts, handleChiefGoogleCallback } from "./services/chiefAccounts";
 import { handleChiefTool } from "./services/chiefTools";
 import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
@@ -902,6 +903,8 @@ const router = new Router()
   // P4 — firmwide budget/privacy policy (versioned; change via approval receipt).
   .get("/api/ai/budget", handleGetAiBudget)
   .post("/api/ai/budget", handleUpdateAiBudget)
+  .get("/api/ai/backup-lanes", handleBackupLanes)
+  .post("/api/ai/backup-lanes", handleBackupLanes)
   // P5 — documents (R2 binary + D1 metadata/provenance; D16).
   .post("/api/documents", handleUploadDocument)
   .get("/api/documents", handleListDocuments)

@@ -151,7 +151,7 @@ const companyOf = (name) => (name === "claude" || (name.startsWith("agy:") && ag
  * `order` is the lanes in the order they are tried; `held` says a result from another company's lane waits for
  * Claude's check; `role` is who leads ("brain" = Claude, "worker" = anyone else).
  */
-export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelOnly = false }, roles = loadRoles()) {
+export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelOnly = false, backupOn = false }, roles = loadRoles()) {
   const jobClass = jobClassFor(kind, phase, roles);
   // THE FENCE, FIRST. The Worker read the commitment records; the markers and the files are read here.
   const block = privateModelOnly === true || confidentialMarkerIn(prompt) ? null : materialsBlock(materialDirs, roles);
@@ -159,7 +159,8 @@ export function routeFor({ kind, phase, prompt, materialDirs = [], privateModelO
   const isPrivate = fence.lpData;
   const reason = privateModelOnly === true ? "the Worker marked this job as naming a committed LP" : block ?? fence.reason;
   const workClass = isPrivate ? "LP" : jobClass;
-  const { order, skipped, models } = macLanes(workClass, roles);
+  // Her backup switch (agy, Codex) as the Worker stamped it on this job at the claim; anything but true is off.
+  const { order, skipped, models } = macLanes(workClass, roles, backupOn === true);
   if (order.length === 0) throw new Error(`${ORDER_FILE} names no route the Mac can run for ${workClass}`);
   const held = roles.table.kinds?.[workClass]?.second_opinion === true && companyOf(order[0]) === "anthropic";
   const label = `${kind ?? "?"} ${phase ?? "?"}`;

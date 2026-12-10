@@ -33,7 +33,7 @@ export declare function agyUsable(group: string, read?: () => string): { ok: boo
 export declare function spawnAgy(o: { prompt: string; model: string; cwd?: string; addDirs?: readonly string[]; signal?: AbortSignal }): Promise<RunResult>;
 export declare function materialsBlock(dirs: readonly string[], roles?: Roles): string | null;
 export declare function jobClassFor(kind: string | null | undefined, phase: string | null | undefined, roles?: Roles): JobClass;
-export declare function routeFor(input: { kind?: string | null; phase?: string | null; prompt: string; materialDirs?: readonly string[]; privateModelOnly?: boolean }, roles?: Roles): Route;
+export declare function routeFor(input: { kind?: string | null; phase?: string | null; prompt: string; materialDirs?: readonly string[]; privateModelOnly?: boolean; backupOn?: boolean }, roles?: Roles): Route;
 export declare function workerLimit(result: RunResult, spent?: (r: RunResult) => string | null): string | null;
 export declare function runInOrder(deps: {
   route: Route;

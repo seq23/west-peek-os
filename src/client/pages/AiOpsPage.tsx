@@ -522,6 +522,55 @@ function QuarantineQueue({ onMessage }: { onMessage: (m: string) => void }) {
   );
 }
 
+/**
+ * HER BACKUP ACCOUNTS SWITCH (her ruling 10 Dec 2026: "i want agy and codex to be available in a switch to flip
+ * manually if i want in the settings"). Only her account gets an answer from the route; for anyone else it renders
+ * nothing. Off is the default: West Peek's own Claude does everything.
+ */
+function BackupLanesSwitch() {
+  const path = "/api/ai/backup-lanes";
+  const { data, status, reload } = useApi<{ on: boolean; changed_at: string | null }>(path);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  if (status === 404) return null;
+  if (!data) {
+    return status !== null && status !== 200
+      ? <p className="small">Could not read the agy and Codex switch. <button type="button" onClick={reload}>Try again</button></p>
+      : null;
+  }
+  async function flip(on: boolean) {
+    setBusy(true);
+    setProblem("");
+    const res = await api(path, { method: "POST", body: { on } });
+    setBusy(false);
+    if (res.status === 200) reload();
+    else setProblem("The switch did not change. Try again.");
+  }
+  return (
+    <section className="card" data-testid="backup-lanes">
+      <label className="backup-lanes-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={data.on}
+          disabled={busy}
+          aria-describedby="backup-lanes-what"
+          data-testid="backup-lanes-toggle"
+          onChange={(e) => void flip(e.target.checked)}
+        />{" "}
+        <strong>Use my agy and Codex when West Peek&apos;s Claude is used up</strong>
+      </label>
+      <p id="backup-lanes-what" className="small" data-testid="backup-lanes-state">
+        {data.on
+          ? "On: agy, then Codex, on your own plans, take work only after West Peek's own Claude cannot."
+          : "Off: only West Peek's Claude (its seat, then its Claude API key) does the work. agy and Codex are not used."}
+        {data.changed_at ? ` Last changed ${readableDate(data.changed_at)}.` : ""}
+      </p>
+      {problem && <p role="alert">{problem}</p>}
+    </section>
+  );
+}
+
 export function AiOpsPage({ me }: { me: MeResponse }) {
   const catalog = useApi<CatalogResponse>("/api/ai/catalog");
   const [period, setPeriod] = useState("MONTHLY");
@@ -540,6 +589,8 @@ export function AiOpsPage({ me }: { me: MeResponse }) {
       {/* First on the page, because every number below it is meaningless while the firm is locked
           down — spend, routing and provider health all describe calls that never reach a model. */}
       <PrivacyModePanel me={me} />
+
+      <BackupLanesSwitch />
 
       <h3>Providers</h3>
       {catalog.loading && !catalog.data && <p>Loading the catalogue…</p>}
