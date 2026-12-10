@@ -625,7 +625,7 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
     reading: seatStalled === null
       ? "could not be read"
       : seatStalled.n > 0
-        ? `${seatStalled.n} card${seatStalled.n === 1 ? "" : "s"} (e.g. ${seatStalled.example}) waiting on a seat ${SEAT_WAIT_ALARM_HOURS}+ hours (already, or asleep until a spent plan resets) with no seat run made for ${seatStalled.n === 1 ? "it" : "them"}`
+        ? `${seatStalled.n} card${seatStalled.n === 1 ? "" : "s"} (e.g. ${seatStalled.example}) waiting on a seat: ${SEAT_WAIT_ALARM_HOURS}+ hours with no seat run made, or asleep more than ${SEAT_WAIT_ALARM_HOURS} hours until a spent plan resets`
         : `no card has waited on a seat for ${SEAT_WAIT_ALARM_HOURS} hours with nothing running`,
     remedy: seatStalled && seatStalled.n > 0
       ? "Every retry is refused before any seat is asked. Check subscription_seat_device for a spent mark that no longer holds, and the card's lane."
