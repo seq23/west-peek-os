@@ -13,7 +13,7 @@ export function codexSpentUsage(run: { out: string; err: string }): string | nul
 export function spentReport(phase: string, claude: { bothSpent?: boolean; heldForClaude?: string; servedBy?: string; resetsInSeconds?: number; out?: string; err?: string } | null | undefined, result?: unknown): { phase: string; status: "failed"; reason: string; waits_seconds: number } | null;
 export const CLAUDE_CHECK_NOTE: string;
 export function runModel(
-  opts: { job?: { card_kind?: string; private_model_only?: boolean } | null; phase?: string; prompt: string; jobDir?: string | null; materialDirs?: string[]; onLine?: (line: string) => void; [k: string]: unknown },
+  opts: { job?: { card_kind?: string; private_model_only?: boolean; backup_lanes_on?: boolean } | null; phase?: string; prompt: string; jobDir?: string | null; materialDirs?: string[]; onLine?: (line: string) => void; [k: string]: unknown },
   deps?: {
     runBrain?: () => Promise<{ code: number | null; out: string; err: string }>;
     runWorker?: () => Promise<{ code: number | null; out: string; err: string }>;

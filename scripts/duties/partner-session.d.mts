@@ -32,7 +32,7 @@ export const CHIEF_MCP_TOOLS: readonly string[];
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
   workspace: (tool: string, args: unknown, signal?: AbortSignal) => Promise<any>,
-  job: { card: { id: string }; employee?: { name: string }; model?: string; private_model_only?: boolean },
+  job: { card: { id: string }; employee?: { name: string }; model?: string; private_model_only?: boolean; backup_lanes_on?: boolean },
   env: Record<string, string | undefined> | undefined,
   signal: AbortSignal,
   prepare?: (...args: any[]) => Promise<any>,
