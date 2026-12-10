@@ -37,6 +37,9 @@ export const BRIEF_FAULT_WINDOW_HOURS = 24;
  * Diagnostics DOES detect, accurately. It runs only when somebody opens the page, and it tells
  * nobody. A monitor that checks while you are watching is a mirror.
  */
+/** Hours a card may wait on a seat with no seat run made for it before the health sweep calls it down. */
+export const SEAT_WAIT_ALARM_HOURS = 6;
+
 export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
   const checks: HealthCheck[] = [];
   /*
@@ -584,6 +587,42 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
       : "no job runner reports being unable to update",
     remedy: stuckMac
       ? "Fixes landed since then are not running on the Mac. Ask Claude to clean up ~/GitHub/west-peek-os on the Mac (save or discard what is there, back on main); the runner updates itself within a minute of that."
+      : undefined,
+  });
+
+  /*
+   * NO CARD WAITS ON A SEAT WITH NOTHING RUNNING FOR IT (wc_1d6a2b09, 8-10 Dec 2026). The sweep re-queued an LP card
+   * every 10 minutes for 36 hours ("tries again by itself"), each try a seat wait, and no seat run was ever dispatched
+   * for it. A card still waiting on a seat SEAT_WAIT_ALARM_HOURS after its first wait, with no seat run made for it in
+   * that time, is down: the health sweep escalates it to the partners on its second sighting.
+   */
+  const alarmSince = new Date(Date.now() - SEAT_WAIT_ALARM_HOURS * 3_600_000).toISOString();
+  const recent = new Date(Date.now() - 3_600_000).toISOString();
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const seatStalled = await one<{ n: number; example: string | null }>(
+    "work_card",
+    `SELECT COUNT(*) AS n, MIN(c.id) AS example FROM work_card c
+      WHERE c.state IN ('OPEN', 'IN_PROGRESS')
+        AND EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+                     AND e.event_type = 'work_card.waiting_for_seat' AND e.created_at >= ?2)
+        AND EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+                     AND e.event_type = 'work_card.waiting_for_seat' AND e.created_at <= ?1 AND e.created_at >= ?3)
+        AND NOT EXISTS (SELECT 1 FROM subscription_seat_run r WHERE r.work_card_id = c.id AND r.created_at >= ?1)`,
+    alarmSince,
+    recent,
+    weekAgo,
+  );
+  checks.push({
+    key: "cards_stalled_on_seat",
+    label: "Cards waiting on a seat",
+    state: seatStalled === null ? "DEGRADED" : seatStalled.n > 0 ? "DOWN" : "OK",
+    reading: seatStalled === null
+      ? "could not be read"
+      : seatStalled.n > 0
+        ? `${seatStalled.n} card${seatStalled.n === 1 ? "" : "s"} (e.g. ${seatStalled.example}) still waiting on a seat after ${SEAT_WAIT_ALARM_HOURS} hours with no seat run made for ${seatStalled.n === 1 ? "it" : "them"}`
+        : `no card has waited on a seat for ${SEAT_WAIT_ALARM_HOURS} hours with nothing running`,
+    remedy: seatStalled && seatStalled.n > 0
+      ? "Every retry is refused before any seat is asked. Check subscription_seat_device for a spent mark that no longer holds, and the card's lane."
       : undefined,
   });
 

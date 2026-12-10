@@ -447,13 +447,20 @@ export async function markSeatExhausted(
   return { until };
 }
 
-/** The seat answered, so its plan has usage again. Called by `reportRun` on a real answer. */
-export async function clearSeatExhaustion(env: Env, seat: string, deviceId: string): Promise<void> {
+/**
+ * The seat answered, so its plan has usage again. Called by `reportRun` on a real answer.
+ *
+ * ONE SEAT, ONE PLAN, BOTH WAYS (wc_1d6a2b09, 9 Dec 2026). A spent mark on ANY machine puts the whole seat out
+ * (blocks.ts seatThatCouldServe, #681), so a real answer on ANY machine must clear every machine's mark. Cleared on the
+ * answering machine alone, the laptop's mark from seq.taylor's old weekly limit outlived the move to West Peek's plan
+ * (#685): the router saw a spent seat, dispatched nothing, nothing could answer, and an LP card waited 36 hours.
+ */
+export async function clearSeatExhaustion(env: Env, seat: string, _deviceId?: string): Promise<void> {
   await env.WP_OS_DB.prepare(
     `UPDATE subscription_seat_device SET exhausted_until = NULL, exhausted_reason = NULL
-      WHERE seat = ?1 AND device_id = ?2 AND exhausted_until IS NOT NULL`,
+      WHERE seat = ?1 AND exhausted_until IS NOT NULL`,
   )
-    .bind(seat, deviceId)
+    .bind(seat)
     .run();
 }
 
