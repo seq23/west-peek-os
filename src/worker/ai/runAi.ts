@@ -3123,12 +3123,12 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    */
   const denyDataCollection = !contentClass.publicModelApproved || input.budgetContext?.confidential === true;
   /*
-   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker) and on every run whose text may not be
+   * WEST PEEK'S KEY ONLY on a chief's run (Wren, Walker), on every first read, and on every run whose text may not be
    * trained on (LP or deal text, at every spend setting; coordinator ruling 9 Dec 2026): seq.taylor's
    * Anthropic key is never their backup. A credit refusal fails as WEST_PEEK_KEY_REFUSED (a named
    * event below) and the chain moves to the next West Peek lane.
    */
-  const westPeekKeyOnly = denyDataCollection || lpApiLane || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
+  const westPeekKeyOnly = denyDataCollection || lpApiLane || (input.budgetContext?.kind as string | undefined) === "FIRST_READ" || chiefSessionFor(runInput.aiEmployeeId ?? null) !== null;
 
   // `seatsEligible` and `seatAvailability` are decided above, before the lever block, so that
   // FREE_ONLY and this chain assembly read the same answer.

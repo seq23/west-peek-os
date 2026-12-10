@@ -240,7 +240,7 @@ describe("the reader ladder, through the real router", () => {
     return { bodies, restore: () => vi.stubGlobal("fetch", prev) };
   };
   const freeSpy = () => ({ run: vi.fn(async () => ({ response: firstRead({ asks: ["a free model answered"] }) })) });
-  // Production's lever is MODERATE (budget_policy, 9 Dec 2026); at FREE_ONLY no paid step runs, so these read at hers.
+  // Production's lever is FREE_ONLY (budget_policy, set 29 Sep 2026, read 10 Dec); there no paid step runs, so the paid-step cases set MODERATE.
   let levers = 0;
   const lever = (to: string) => t.db.prepare(
     `INSERT INTO budget_policy (id, firm_scope, cost_mode, privacy_mode, daily_cap_usd, per_run_cap_usd, honours_pins, prefers_frontier, spend_lever, defer_non_critical, set_by)
@@ -306,6 +306,27 @@ describe("the reader ladder, through the real router", () => {
     } finally { api.restore(); }
     expect(geminiCalls.length).toBe(before);
     expect(ai.run).not.toHaveBeenCalled();
+  });
+
+  it("a plain first read (no chief) whose West Peek key is out of credit never sends seq.taylor's key", async () => {
+    await lever("MODERATE");
+    onTestFinished(async () => { await lever("FREE_ONLY"); });
+    await t.db.prepare("UPDATE ai_employee SET status = 'PAUSED' WHERE id = 'aie_wren'").run();
+    const keys: string[] = [];
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      if (!u.includes("api.anthropic.com")) return prev(url, init);
+      const key = new Headers(init?.headers).get("x-api-key") ?? "";
+      keys.push(key);
+      if (key === "seq-key") return new Response(JSON.stringify({ model: "claude-sonnet-5-5", content: [{ type: "text", text: firstRead({ asks: ["Send the deck."] }) }], usage: { input_tokens: 10, output_tokens: 10 }, stop_reason: "end_turn" }), { status: 200 });
+      return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }), { status: 400 });
+    });
+    try {
+      await understand(withClaude({ WP_ANTHROPIC_API_KEY_SEQ: "seq-key" } as Partial<Env>), { subject: "deck", written: "Send the deck.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: "sequoia@westpeek.ventures" });
+      expect(keys.length, "West Peek's key was asked").toBeGreaterThan(0);
+      expect(keys).not.toContain("seq-key");
+    } finally { vi.stubGlobal("fetch", prev); await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_wren'").run(); }
   });
 
   it("with every Claude lane out the first read ends with no model read (the OS's own), never a free model", async () => {
