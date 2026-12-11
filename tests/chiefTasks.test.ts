@@ -27,7 +27,7 @@ import { ASKS, gradeAsk, mark, preflight, readRecord, tagFor, WREN_PRINCIPAL } f
 import { MAX_UPLOAD_BYTES, readWorkingFile, uploadFromWorkingFolder } from "../scripts/chiefs/upload.mjs";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote } from "../scripts/duties/partner-session.mjs";
+import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote, watchFor } from "../scripts/duties/partner-session.mjs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 /** The owner's own words for ask n, shared with the live run (scripts/chiefs/live-asks.mjs). */
@@ -485,6 +485,13 @@ it("an email naming both chiefs: Wren's hand_to_chief gives Walker his own sessi
     await db.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_walker'").run();
   }
   expect(google).toHaveLength(0);
+});
+
+it("Wren's watch on Scooter's agents rides on her own turns, never on a turn answering Scooter's email", () => {
+  const read = () => "Latest tail report: fixture";
+  expect(watchFor({ employee: { name: "Wren" } }, read)).toContain("tail report");
+  expect(watchFor({ employee: { name: "Wren" }, other_partner: true }, read)).toBeNull();
+  expect(watchFor({ employee: { name: "Walker" } }, read)).toBeNull();
 });
 
 it("the session prompt tells a chief to hand the other chief's part of an email over with hand_to_chief", async () => {

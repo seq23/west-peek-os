@@ -283,6 +283,16 @@ export async function handleChiefMessages(ctx: RouteContext): Promise<Response> 
 }
 
 /**
+ * WHO THE SESSION ANSWERS (10 Dec 2026). An emailed session answers the partner who wrote the email: on a hand-off from
+ * the other partner's email that is the card's requester, never the chief's own partner the session is filed under
+ * (its lease identity). Their memory is read and written, their reply accepted, and only theirs. Pure.
+ */
+export function sessionAsker(card: { requested_by_email?: string | null }, row: Pick<PartnerSessionRow, "source" | "requested_by">): string {
+  const by = (card.requested_by_email ?? "").trim().toLowerCase();
+  return row.source === "EMAIL" && by && partnerByEmail(by) ? by : row.requested_by;
+}
+
+/**
  * PARK ONE SESSION RUN — the only place this kind parks. A LOCAL_JOB with the two-hour ceiling: the claimer's ping
  * keeps it alive, so there is no per-call deadline anywhere on its path.
  */
@@ -292,6 +302,9 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
   if (!chief || chief.principal.email !== row.requested_by) return { parked: false, reason: "The session has no verified request from this chief's partner." };
   const spec = localJobKind(PARTNER_SESSION_KIND)!;
   const phase = spec.phases.SESSION!;
+  const asker = sessionAsker((await env.WP_OS_DB.prepare("SELECT requested_by_email FROM work_card WHERE id = ?1").bind(card.id).first<{ requested_by_email: string | null }>()) ?? {}, row);
+  // The other partner's turn: none of the chief's own partner's memory, and no oversight note of theirs, in the prompt.
+  const otherPartner = asker !== chief.principal.email;
   const live = row.current_run_id ? await readRun(env, row.current_run_id) : null;
   if (live && (live.status === "QUEUED" || live.status === "CLAIMED")) return { parked: false, reason: `a session run is already live (${live.id})` };
   const { driveFilesFor } = await import("./driveShares");
@@ -313,9 +326,10 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     max_seconds: phase.maxSeconds,
     prompt_file: spec.promptFile,
     script: spec.script,
-    card: { id: card.id, title: clean(card.title), requested_by: row.requested_by },
+    card: { id: card.id, title: clean(card.title), requested_by: asker },
+    other_partner: otherPartner,
     // MEMORY FIRST (step 6): the standing practices, his holds and his profile, read fresh for every run.
-    memory: await practicesForCard(env, card.id, card.firm_scope, chief.principal.email).then(clean),
+    memory: await practicesForCard(env, card.id, card.firm_scope, asker).then(clean),
     employee: { name: chief.employee.name, persona: personaPrompt(chief.employee.name, chief.employee.role) },
     source: row.source,
     request: clean(row.request_text),
@@ -666,7 +680,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })).run();
   if (zero) return afterZeroRun(env, card, run, report.asks.map((a) => a.why).filter(Boolean).join("; ").slice(0, 240) || "every ask came back not done", now);
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
-  if (report.remember.length && partnerByEmail(row.requested_by)) await recordProfileNotes(env, row.requested_by, report.remember);
+  const asker = sessionAsker(card, row);
+  if (report.remember.length && partnerByEmail(asker)) await recordProfileNotes(env, asker, report.remember);
 
   const questions = report.asks.filter((a) => a.status === "QUESTION");
   const going = report.asks.filter((a) => a.status === "IN_PROGRESS");
@@ -682,7 +697,6 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (fresh.length && !(await alreadyTold(env, card.id, "QUESTION", cause))) {
       const who = await whoWorks(env, card.owner_id);
       // An emailed session asks whoever wrote the email: on a hand-off from the other partner's email, that partner.
-      const asker = row.source === "EMAIL" && card.requested_by_email ? card.requested_by_email : row.requested_by;
       await replyToRequester(env, { ...card, requested_by_email: asker }, "BLOCKED", who, fresh.map((q) => `${q.words}: ${q.options.join(" / ")}`).join("\n"), { kind: "QUESTION", cause }, questionEmail(fresh, going));
       await env.WP_OS_DB.prepare("UPDATE partner_session SET asked_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify([...asked, ...fresh.map((q) => q.words)])).run();
     }
@@ -811,7 +825,9 @@ export async function redirectSession(env: Env, cardId: string, words: string, f
   const card = await sessionCard(env, cardId);
   const row = await readSession(env, cardId);
   if (!card || !row || card.kind !== PARTNER_SESSION_KIND || ["DONE", "CANCELLED"].includes(card.state)) return null;
-  if (partnerByEmail(from)?.email !== row.requested_by || chiefSessionFor(card.owner_id)?.principal.email !== row.requested_by) return null;
+  // Only the partner the session answers may steer it (on a hand-off, the partner who wrote the email); the chief's lease
+  // identity is unchanged.
+  if (partnerByEmail(from)?.email !== sessionAsker(card, row) || chiefSessionFor(card.owner_id)?.principal.email !== row.requested_by) return null;
   // His whole reply, at the same cap the block door keeps (a long brief keeps its last lines).
   const said = words.trim().slice(0, PARTNER_ANSWER_MAX);
   if (!said) return null;

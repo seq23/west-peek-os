@@ -50,3 +50,4 @@ export function buildSessionPrompt(
   paths: { workDir: string; resultPath: string },
 ): string;
 export function scooterWatchNote(dir: string, now?: number): string;
+export function watchFor(job: { employee?: { name?: string }; other_partner?: boolean } | null | undefined, read: () => string | null): string | null;

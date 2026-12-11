@@ -392,11 +392,16 @@ describe("an email naming both chiefs (10 Dec 2026, her \"Testing wren and walke
       expect(handed).toMatchObject({ ok: true, answers: sequoia });
       const walkerCard = String((handed as { card: string }).card);
       expect(await card(walkerCard)).toMatchObject({ kind: "PARTNER_SESSION", owner_id: "aie_walker", requested_by_email: sequoia });
+      await recordPartnerConstraints(live, SCOOTER, ["Never mention the fixture Harbor deal to anyone"], "test");
       await runPartnerSessionCard(live, await card(walkerCard));
       const [first] = await runs(walkerCard);
       expect(first, "a Walker session was queued for the Mac").toBeDefined();
+      const job = JSON.parse(first!.job_json) as { card: { requested_by: string }; other_partner: boolean; memory: string };
+      expect(job.card.requested_by, "the session answers her").toBe(sequoia);
+      expect(job.other_partner).toBe(true);
+      expect(job.memory, "none of Scooter's memory rides into an answer to her").not.toContain("fixture Harbor deal");
       await macReports(first!.id, { phase: "SESSION", status: "ok", asks: [{ words: "Testing wren and walker", status: "DONE", why: "Walker answered." }],
-        reply: "Walker here: your test reached me through Wren." });
+        reply: "Walker here: your test reached me through Wren.", remember: ["She tests the chiefs from os@ with the subject TEST"] });
       const outcome = await runPartnerSessionCard(live, await card(walkerCard));
       expect(outcome.finished).toBe(true);
       const { announceOutcome } = await import("../src/worker/services/workSweep");
@@ -406,6 +411,10 @@ describe("an email naming both chiefs (10 Dec 2026, her \"Testing wren and walke
       expect(out.map((m) => m.to)).toEqual([sequoia]);
       expect(out[0]!.subject).toMatch(/Walker/);
       expect(out[0]!.text).toContain("your test reached me through Wren");
+      // What the session was asked to remember from her email is hers, never written to Scooter's profile.
+      const notes = async (who: string) => JSON.stringify((await live.WP_OS_DB.prepare("SELECT body FROM partner_profile_line WHERE partner_email = ?1").bind(who).all()).results ?? []);
+      expect(await notes(SCOOTER)).not.toContain("tests the chiefs");
+      expect(await notes(sequoia), "kept on her profile").toContain("tests the chiefs");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -433,6 +442,12 @@ describe("an email naming both chiefs (10 Dec 2026, her \"Testing wren and walke
       await runPartnerSessionCard(live, await card(walkerCard));
       const asked = await live.WP_OS_DB.prepare("SELECT sent_to FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'QUESTION'").bind(walkerCard).all<{ sent_to: string | null }>();
       expect((asked.results ?? []).map((r) => r.sent_to), "the question went to her").toEqual([sequoia]);
+      // Her answer on that thread steers Walker's session; Scooter's cannot (the session answers her).
+      expect(await redirectSession(live, walkerCard, "next week", SCOOTER)).toBeNull();
+      const answered = await redirectSession(live, walkerCard, "next week", sequoia);
+      expect(answered, "her reply is taken as the answer").not.toBeNull();
+      const after = await live.WP_OS_DB.prepare("SELECT answers_json, corrections_json FROM partner_session WHERE work_card_id = ?1").bind(walkerCard).first<{ answers_json: string | null; corrections_json: string | null }>();
+      expect(`${after?.answers_json}${after?.corrections_json}`).toContain("next week");
     } finally {
       vi.unstubAllGlobals();
     }

@@ -201,6 +201,14 @@ function readChiefResult(resultPath) {
  * hours, or failed checks on record, is said as NOT RUNNING, never left out (Rule 0). Its retry already exists in
  * seq-bin: scooter-watch-run-fix.sh puts an email back on the queue when the model run fails or writes no report.
  */
+/**
+ * Wren's watch on Scooter's agents rides on her own turns only: the other partner's turn (a hand-off from Scooter's
+ * email, answered to him) never carries it (10 Dec 2026). `read` is called only when the note is used.
+ */
+export function watchFor(job, read) {
+  return job?.employee?.name === "Wren" && job?.other_partner !== true ? read() : null;
+}
+
 export function scooterWatchNote(dir, now = Date.now()) {
   const stamp = (name) => {
     const m = /^(?:report-|tail-)?(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\.(?:log|txt)$/.exec(name);
@@ -530,7 +538,7 @@ export async function run(job, ctx, dependencies = {}) {
         continue;
       }
       const resultPath = path.join(workDir, seat.result);
-      const watch = job.employee.name === "Wren" ? (dependencies.scooterWatch ?? (() => scooterWatchNote(path.join(homedir(), "Library", "Logs", "scooter-watch"))))() : null;
+      const watch = watchFor(job, dependencies.scooterWatch ?? (() => scooterWatchNote(path.join(homedir(), "Library", "Logs", "scooter-watch"))));
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
         (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note):\n${fenced(watch)}` : "");
       seatNow.lane = key;
