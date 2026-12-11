@@ -2,5 +2,13 @@
 # Pre-push: the typecheck ONLY (owner, 22 Nov 2026: "WHY THE FUCK ARE WE STILL DUPLICATING CHECKS?!").
 # CI runs every test and scan once, and re-runs last time's failures first, so nothing runs twice.
 cd "$(git rev-parse --show-toplevel)" || exit 1
-[ -d node_modules ] || { echo "pre-push: no node_modules here, so the typecheck cannot run: run npm ci first"; exit 1; }
+# A fresh worktree (git worktree add) has no node_modules: borrow the main checkout's when its package-lock.json is the
+# same file, so no worktree needs a hand-made symlink before its first push (11 Dec 2026). Different lock: npm ci here.
+if [ ! -e node_modules ]; then
+  main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+  if [ -n "$main" ] && [ "$main" != "$PWD" ] && [ -d "$main/node_modules" ] && cmp -s package-lock.json "$main/package-lock.json"; then
+    ln -s "$main/node_modules" node_modules && echo "pre-push: using $main/node_modules (same package-lock.json)"
+  fi
+fi
+[ -e node_modules ] || { echo "pre-push: no node_modules here, so the typecheck cannot run: run npm ci first"; exit 1; }
 npm run -s typecheck || { echo "pre-push BLOCKED: the typecheck failed (above)."; exit 1; }
