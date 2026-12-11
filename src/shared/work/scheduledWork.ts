@@ -72,7 +72,7 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
   // written for this job" and "Nobody is named as delivering this" on the Work page — machinery
   // the operator was asked to switch on or off without being told what it did.
   employee_work_sweep: {
-    what: "Works the cards your employees own. Every five minutes it picks up the oldest card waiting on an employee and runs it — the same thing as pressing the button on the card. A card ends Done with its findings, or Blocked with the question it needs you to answer.",
+    what: "Works the cards your employees own. Every five minutes it runs the cards waiting on an employee, oldest first, as many as fit in a minute — the same thing as pressing the button on each card. A card ends Done with its findings, or Blocked with the question it needs you to answer.",
     why: "So assigning work to an employee means it gets done, and \"in progress\" means somebody is actually on it.",
     deliveredBy: ["the firm"],
   },

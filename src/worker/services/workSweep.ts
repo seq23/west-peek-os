@@ -707,25 +707,8 @@ async function appendFailureNote(env: Env, cardId: string, detail: string): Prom
     .run();
 }
 
-export async function sweepOnce(
-  env: Env,
-  now: Date,
-  runners: {
-    general?: (env: Env, ctx: RouteContext, cardId: string, options: { maxSteps: number }) => Promise<{ finished: boolean; blocked: boolean; detail: string; steps: Array<{ action: string; detail: string }> }>;
-    deckRework?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
-    productions?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string; progressed?: boolean; waitUntil?: string }>;
-    productionsHire?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
-    tlc?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; detail: string }>;
-    roomPacket?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; detail: string }>;
-    blogHelp?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
-    artifact?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
-    partnerMessage?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
-    webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; detail: string }>;
-    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; detail: string }>;
-  } = {},
-  options: { leaseRenewMs?: number } = {},
-): Promise<SweepResult> {
-  if (await operatingStopped(env)) return { status: "SUCCEEDED", summary: "Work sweep paused by the owner.", card: null, outcome: "NO_ACTION_NEEDED" };
+/** What every tick does before it claims a card: settle, resurface, release, reply. */
+async function sweepHousekeeping(env: Env, now: Date): Promise<void> {
   await settleAbandonedCards(env, now);
   await settleOrphanedRuns(env, now);
   // NOTHING STAYS STUCK SILENTLY: a block nobody has acted on rings again rather than ageing out.
@@ -759,6 +742,65 @@ export async function sweepOnce(
   await (await import("./partnerUnderstood")).sendUnderstoodReplies(env, now).catch((err) => console.error("Got it replies failed", err));
   // 15 Nov 2026: NEVER SILENT — a door that died, a placed email with no Got it, or a Mac hand-off not finished, past five minutes, is on Sequoia's desk.
   await (await import("./partnerUnderstood")).raiseUnacknowledgedMail(env, now).catch((err) => console.error("unacknowledged mail check failed", err));
+}
+
+/**
+ * ONE TICK WORKS EVERY CARD IT HAS TIME FOR (11 Dec 2026, wc_0ce46901). A tick worked one card, oldest first, every
+ * five minutes. Sequoia's "Wren and Walker, one line each" opened Walker's card behind Porter's site change: Wren's
+ * one line was ready on the Mac at 20:58 and emailed at 21:09, and Walker's card had not started at 21:15. Most
+ * cards cost a tick little (a Mac card is parked or its report read, no model call), so the tick claims the next card
+ * until SWEEP_TICK_BUDGET_MS has passed or SWEEP_CARDS_PER_TICK are worked. A long card (a model step, a big park) uses
+ * the budget by itself, exactly as one card per tick did. The claim's lease is the lock: no card is worked twice.
+ */
+export const SWEEP_CARDS_PER_TICK = 6;
+export const SWEEP_TICK_BUDGET_MS = 60_000;
+export async function sweepTick(
+  env: Env,
+  now: Date,
+  runners: Parameters<typeof sweepOnce>[2] = {},
+  options: { leaseRenewMs?: number; clock?: () => number } = {},
+): Promise<{ status: SweepResult["status"]; summary: string; cards: SweepCard[] }> {
+  const clock = options.clock ?? Date.now;
+  const started = clock();
+  const sweep = { leaseRenewMs: options.leaseRenewMs };
+  const results: SweepResult[] = [await sweepOnce(env, now, runners, sweep)];
+  const seen = new Set(results[0]!.card ? [results[0]!.card.id] : []);
+  while (results.length < SWEEP_CARDS_PER_TICK && results[results.length - 1]!.card && clock() - started < SWEEP_TICK_BUDGET_MS) {
+    const next = await sweepOnce(env, new Date(now.getTime() + (clock() - started)), runners, { ...sweep, housekeeping: false });
+    results.push(next);
+    // A card handed straight back (no hold written) would be claimed again: once a tick is enough.
+    if (next.card && seen.has(next.card.id)) break;
+    if (next.card) seen.add(next.card.id);
+  }
+  const worked = results.filter((r) => r.card);
+  return {
+    status: results.some((r) => r.status === "FAILED") ? "FAILED" : "SUCCEEDED",
+    summary: worked.length > 1 ? `${worked.length} cards this tick: ${worked.map((r) => r.summary).join(" | ")}` : (worked[0] ?? results[0]!).summary,
+    cards: [...new Map(worked.map((r) => [r.card!.id, r.card!])).values()],
+  };
+}
+
+export async function sweepOnce(
+  env: Env,
+  now: Date,
+  runners: {
+    general?: (env: Env, ctx: RouteContext, cardId: string, options: { maxSteps: number }) => Promise<{ finished: boolean; blocked: boolean; detail: string; steps: Array<{ action: string; detail: string }> }>;
+    deckRework?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
+    productions?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string; progressed?: boolean; waitUntil?: string }>;
+    productionsHire?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
+    tlc?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; detail: string }>;
+    roomPacket?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; detail: string }>;
+    blogHelp?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
+    artifact?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
+    partnerMessage?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
+    webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; detail: string }>;
+    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; detail: string }>;
+  } = {},
+  options: { leaseRenewMs?: number; housekeeping?: boolean } = {},
+): Promise<SweepResult> {
+  if (await operatingStopped(env)) return { status: "SUCCEEDED", summary: "Work sweep paused by the owner.", card: null, outcome: "NO_ACTION_NEEDED" };
+  // A tick's later cards (sweepTick) skip this: the tick's first card already ran it.
+  if (options.housekeeping !== false) await sweepHousekeeping(env, now);
   const card = await claimNextCard(env, now);
   if (!card) {
     return { status: "SUCCEEDED", summary: "nothing waiting: every card an employee owns is done, blocked, or being worked", card: null, outcome: "NOTHING_WAITING" };

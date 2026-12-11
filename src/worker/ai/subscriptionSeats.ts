@@ -787,6 +787,17 @@ export async function reportRun(
   }
   // The files this run carried were for this run alone; they go now, and the sweep catches any that did not.
   await clearRunAttachments(env, input.runId, now);
+  /*
+   * THE CARD IS READ AS SOON AS ITS RUN ENDS (11 Dec 2026, wc_dffc9730). While the Mac held a card the sweep leased it
+   * for HELD_MINUTES so other cards got the tick; that lease outlived the run. Wren's one line was reported at 20:58:42
+   * and the card stayed leased, then queued behind an older card, until 21:09. The hold is for a run in flight, so it
+   * ends with the run: the next tick reads the report.
+   */
+  await env.WP_OS_DB.prepare(
+    `UPDATE work_card SET lease_until = NULL
+      WHERE id = (SELECT work_card_id FROM subscription_seat_run WHERE id = ?1 AND run_kind = 'LOCAL_JOB')
+        AND state IN ('OPEN', 'IN_PROGRESS') AND lease_until > ?2`,
+  ).bind(input.runId, now.toISOString()).run().catch(() => undefined);
   if (ok) {
     // A real answer proves the plan has usage again; do not make it wait out a cooldown it no longer needs.
     const seatRow = await env.WP_OS_DB.prepare("SELECT seat FROM subscription_seat_run WHERE id = ?1")

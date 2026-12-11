@@ -61,7 +61,7 @@ export const workGuide: PageGuide = {
     { label: "Decide on Fund strategy", does: "goes to the deck decision." },
   ],
   auto: [
-    { what: "The sweep works the oldest employee-owned card, up to three attempts, ending Done or Blocked", when: "every five minutes", job: "employee_work_sweep" },
+    { what: "The sweep works the waiting employee-owned cards, oldest first, up to three attempts each, ending Done or Blocked", when: "every five minutes", job: "employee_work_sweep" },
     { what: "An unanswered block is re-raised as a notification, and after three times says so", when: "on its nag date" },
     { what: "One cron trigger runs every due job, closes abandoned runs and serves the brief", when: "every tick" },
   ],

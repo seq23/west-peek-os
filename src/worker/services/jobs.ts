@@ -417,11 +417,12 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
    * argument for checking less often than the cheapest thing on the schedule.
    */
   if (job.job_key === "employee_work_sweep") {
-    // One waiting card, worked through the same path the button runs. See workSweep.ts for the
+    // The waiting cards, worked through the same path the button runs. See workSweep.ts for the
     // review that put this here: assignment did not cause work, and "in progress" meant nothing.
-    const { sweepOnce } = await import("./workSweep");
-    const out = await sweepOnce(env, now);
-    if (out.card) artifacts.push({ kind: "WORK_CARD", ref_type: "work_card", ref_id: out.card.id });
+    // Every card the tick has time for (sweepTick), each through that same path.
+    const { sweepTick } = await import("./workSweep");
+    const out = await sweepTick(env, now);
+    for (const card of out.cards) artifacts.push({ kind: "WORK_CARD", ref_type: "work_card", ref_id: card.id });
     return { status: out.status, summary: out.summary, artifacts };
   }
   if (job.job_key === "diagnostics_sweep") {
