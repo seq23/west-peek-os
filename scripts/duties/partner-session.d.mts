@@ -8,6 +8,8 @@ export function spawnCodex(
 ): Promise<{ code?: number; out?: string; err?: string; stopped?: string }>;
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;
 export function readChiefRunBudget(): (event: Record<string, unknown>) => string | null;
+/** The reason the chief tool server cannot start on this Mac, or "" when its packages are installed. */
+export function chiefToolServerMissing(installed?: (name: string) => boolean): string;
 export function run(
   job: {
     phase: string;
@@ -24,8 +26,9 @@ export function run(
     runClaude?: SeatAttempt;
     runCodex?: SeatAttempt;
     codexUsable?: () => { ok: boolean };
+    toolServerMissing?: () => string;
   },
-): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[] }>;
+): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
 
 type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string }) => Promise<{ code: number; out: string; err: string }>;
 export const CHIEF_MCP_TOOLS: readonly string[];
