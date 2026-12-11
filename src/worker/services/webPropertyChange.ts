@@ -4527,10 +4527,19 @@ export async function handleReingestStoredEmail(ctx: RouteContext): Promise<Resp
    * RULE 1a (9 Oct 2026): A SUPERSEDED CARD POINTS AT ITS REPLACEMENT, so a reply to the old card's
    * thread steers the card that carries the request now — never a CANCELLED row.
    */
+  /*
+   * THE CARD THE MESSAGE NOW LIVES ON IS THE SUCCESSOR (10 Dec 2026, #700). The door opens a card with no kind yet when
+   * the first read decides the work later, so the same-kind match found no twin: her "try again" on the superseded
+   * Wren card's thread landed on the CANCELLED card and got no answer. The stored message's index row names the card
+   * this read put it on; that card carries the request now. The same-kind twin is kept for a read that linked nothing.
+   */
+  const linkedNow = (await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM inbound_message WHERE r2_key = ?1 AND work_card_id IS NOT NULL ORDER BY received_at DESC LIMIT 1").bind(key)
+    .first<{ work_card_id: string }>())?.work_card_id ?? null;
   for (const old of superseded) {
     const oldKind = (await ctx.env.WP_OS_DB.prepare("SELECT kind FROM work_card WHERE id = ?1").bind(old).first<{ kind: string | null }>())?.kind ?? null;
     const twin = created.filter((c) => (c.kind ?? null) === oldKind);
-    if (twin.length === 1) await ctx.env.WP_OS_DB.prepare("UPDATE work_card SET merged_into_card_id = ?2 WHERE id = ?1 AND state = 'CANCELLED' AND merged_into_card_id IS NULL").bind(old, twin[0]!.id).run();
+    const successor = created.find((c) => c.id === linkedNow && c.id !== old) ?? (twin.length === 1 ? twin[0]! : null);
+    if (successor) await ctx.env.WP_OS_DB.prepare("UPDATE work_card SET merged_into_card_id = ?2 WHERE id = ?1 AND state = 'CANCELLED' AND merged_into_card_id IS NULL").bind(old, successor.id).run();
   }
   /*
    * A RE-READ THAT STEERED (27 Sep 2026). Since the oversize branch runs the same reply check as a

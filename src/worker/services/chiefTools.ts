@@ -127,6 +127,23 @@ async function chiefOnLease(env: Env, input: Lease) {
 }
 
 /**
+ * THE OTHER PARTNER'S TURN (10 Dec 2026). A hand-off from the other partner's email is answered to THAT partner (the
+ * card's requester; the session itself stays filed under the chief's own partner, so its lease is unchanged), so
+ * nothing of this chief's own partner may reach the answer: the turn keeps only its own progress record (save_ask) and
+ * the firm-only note to the partners (tell_partner). Every account, mail, calendar, Drive, browser, team and worker
+ * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply.
+ */
+export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner"];
+async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
+  const row = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
+    .bind(input.run_id).first<{ requested_by_email: string | null }>();
+  if (!row) return true;
+  const asker = (row.requested_by_email ?? "").trim().toLowerCase();
+  // A card with no requester (a page message, a wake) is the chief's own partner's; any other partner's is not.
+  return asker !== "" && asker !== chiefSessionFor(chief)?.principal.email.toLowerCase();
+}
+
+/**
  * WHO MAY CHANGE SOMETHING THIS TURN. Wren works for the owner: her own words, a page message or the schedule the
  * owner set. Walker works for Scooter and changes nothing of Scooter's without Scooter's typed yes in that thread
  * (hard stop 7): only a turn Scooter wrote himself (his checked email or his page message), never a daily wake, a
@@ -277,6 +294,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
   try {
     const chief = await chiefOnLease(ctx.env, input);
     if (!chief) return refused("CHIEF_LEASE_ENDED", 409);
+    if (!OTHER_PARTNER_TOOLS.includes(input.tool) && await forOtherPartner(ctx.env, chief, input)) return refused("OTHER_PARTNERS_TURN", 403);
     if (input.tool === "list_accounts") {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
@@ -421,7 +439,10 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
         const bound = await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
         if (bound.refusal) return refused(bound.refusal, 403);
       }
-      const result = input.tool === "schedule_work" ? await scheduleWork(ctx.env, chief, input.args) : await handToChief(ctx.env, chief, input.args);
+      const fromCard = input.tool === "hand_to_chief"
+        ? await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id")
+        : null;
+      const result = input.tool === "schedule_work" ? await scheduleWork(ctx.env, chief, input.args) : await handToChief(ctx.env, chief, input.args, fromCard);
       return reply(result, result.ok ? 200 : 400);
     }
     if (input.tool === "upload_file") {

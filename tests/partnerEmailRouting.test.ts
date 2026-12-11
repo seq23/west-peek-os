@@ -418,6 +418,48 @@ describe("the three incidents of 8–9 Oct 2026", () => {
     expect(await lastNote(twin)).not.toMatch(/honeypot/);
   });
 
+  it("#700 · a reply on a card a re-read superseded steers the card the re-read opened, even before that card has a kind", async () => {
+    await closeAllOpenSiteCards();
+    const started = new Date().toISOString();
+    // The stuck card: a chief session on the stored message, BLOCKED, as Wren's TEST card was before the re-read.
+    const stuck = await openAssignmentCard(env, { subject: "TEST", partnerAddress: SCOOTER, chiefOfStaff: "Wren", raw: [`From: Scooter Taylor <${SCOOTER}>`, "Subject: TEST", "", "Hey Wren, are you there?"].join("\n"), limits: EMAILED_TASK_LIMITS, emlKey: null });
+    expect((await one<{ kind: string }>("SELECT kind FROM work_card WHERE id = ?1", stuck))?.kind).toBe("PARTNER_SESSION");
+    await blockOnScooter(stuck);
+    const token = `wpt_${crypto.randomUUID().replace(/-/g, "")}`;
+    await env.WP_OS_DB.prepare("INSERT INTO email_thread (token, object_type, object_id, to_address, subject) VALUES (?1, 'work_card', ?2, ?3, 'Wren: stuck — TEST')").bind(token, stuck, SCOOTER).run();
+    // The stored message, read through the door again: its first line names nobody, so the door's card has no kind yet.
+    const key = `inbound-email/2026-12-10/${crypto.randomUUID()}.eml`;
+    const msgId = `${crypto.randomUUID()}@mail.gmail.com`;
+    const raw = [`From: Scooter Taylor <${SCOOTER}>`, "To: os@joinwestpeek.com", "Subject: TEST", `Message-ID: <${msgId}>`, `Authentication-Results: ${GOOD_AUTH}`, "", "Testing wren and walker"].join("\r\n");
+    await (env.WP_OS_DOCUMENTS as unknown as { put: (k: string, b: string) => Promise<unknown> }).put(key, raw);
+    await env.WP_OS_DB.prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, work_card_id, firm_scope) VALUES (?1, ?2, ?3, ?4, 'os@joinwestpeek.com', 'TEST', ?5, 100, ?6, 'west-peek')")
+      .bind(`inm_${crypto.randomUUID()}`, msgId, key, SCOOTER, new Date(Date.now() - 1000).toISOString(), stuck)
+      .run();
+    const res = await handleReingestStoredEmail({
+      request: new Request("https://os.joinwestpeek.com/api/inbound-email/reingest", { method: "POST", body: JSON.stringify({ object_key: key }) }),
+      env,
+      identity: { id: "fu_sequoia_taylor", email: SEQUOIA, fullName: "Sequoia Taylor", status: "ACTIVE", roles: ["MANAGING_PARTNER"], authorityScopes: [] },
+      params: {},
+    });
+    const body = (await res.json()) as { superseded: string[]; new_card: string | null; new_card_kind: string | null };
+    expect(body.superseded, "the stuck card was superseded").toContain(stuck);
+    expect(body.new_card, "the re-read opened the card that carries the request").not.toBeNull();
+    expect(body.new_card_kind, "the production shape: the new card is not the stuck card's kind").not.toBe("PARTNER_SESSION");
+    // The successor is the card the re-read put the stored message on, never one picked by kind.
+    const successor = (await one<{ work_card_id: string | null }>("SELECT work_card_id FROM inbound_message WHERE r2_key = ?1", key))?.work_card_id ?? null;
+    expect(successor, "the re-read linked the message to a card it opened").not.toBeNull();
+    expect(successor).not.toBe(stuck);
+    expect((await card(stuck))?.merged_into_card_id, "the superseded card points at its successor").toBe(successor);
+    // Her "try again" on the stuck card's thread reaches the live successor, never the cancelled card.
+    const before = new Date().toISOString();
+    await deliver("Re: Wren: stuck - TEST", "try again", { inReplyTo: threadReference(token) });
+    const steered = await all<{ object_id: string }>("SELECT object_id FROM event_record WHERE event_type = 'work.steered_by_reply' AND created_at >= ?1", before);
+    expect(steered.map((e) => e.object_id), "the reply steered the successor").toEqual([successor]);
+    expect(await lastNote(stuck)).not.toMatch(/try again/);
+    // This case's cards are aged out of the per-hour loop guard the later cases in this file count against.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET created_at = '2026-12-01T00:00:00.000Z' WHERE created_at >= ?1").bind(started).run();
+  });
+
   it("3 · a BLOCKED card can never be left without a reminder time (any write, any path)", async () => {
     const id = await openSiteJob("Ventures footer", "Hey Porter! Fix the footer on westpeek.ventures.");
     await blockOnScooter(id);
