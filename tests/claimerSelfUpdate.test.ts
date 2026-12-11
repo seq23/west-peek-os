@@ -58,6 +58,22 @@ describe("pullMainIfClean", () => {
     expect(pullMainIfClean(co, undefined, () => {})).toEqual({ updated: false, reason: "current" });
   });
 
+  it("installs packages when the pull changed package-lock.json, and is stuck when the install fails (10 Dec 2026)", () => {
+    const co = cloneAt("deps");
+    const calls: string[] = [];
+    landOnOrigin("no-lock-change");
+    expect(pullMainIfClean(co, undefined, () => {}, () => { calls.push("ci"); return { ok: true, out: "" }; })).toEqual({ updated: true, reason: "fast_forwarded" });
+    expect(calls).toEqual([]);
+    writeFileSync(path.join(author, "package-lock.json"), JSON.stringify({ v: 1 }));
+    git(author, "add", "."); git(author, "commit", "--quiet", "-m", "lock"); git(author, "push", "--quiet", "origin", "main");
+    expect(pullMainIfClean(co, undefined, () => {}, () => { calls.push("ci"); return { ok: true, out: "" }; })).toEqual({ updated: true, reason: "fast_forwarded" });
+    expect(calls).toEqual(["ci"]);
+    writeFileSync(path.join(author, "package-lock.json"), JSON.stringify({ v: 2 }));
+    git(author, "add", "."); git(author, "commit", "--quiet", "-m", "lock2"); git(author, "push", "--quiet", "origin", "main");
+    const out = pullMainIfClean(co, undefined, () => {}, () => ({ ok: false, out: "npm ERR! network" }));
+    expect(out).toEqual({ updated: false, reason: "deps_failed", stuck: "deps_failed" });
+  });
+
   it("never touches a dirty checkout, and says so once", () => {
     const co = cloneAt("dirty");
     const before = git(co, "rev-parse", "HEAD");

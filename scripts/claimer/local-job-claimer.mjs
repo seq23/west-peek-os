@@ -163,7 +163,16 @@ function onceLog(key, line, log) {
  * that fails — comes back as `stuck`, which the heartbeat carries to the Worker's health board, and
  * the board tells the partners. A runner that cannot update is not working (Rule 0).
  */
-export function pullMainIfClean(repoRoot = REPO_ROOT, git = (args) => runGit(repoRoot, args), log = console.log) {
+/** Installs the checkout's packages exactly as the lockfile says. Returns {ok, out}. */
+export function npmCi(repoRoot = REPO_ROOT) {
+  const r = spawnSync("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: repoRoot, encoding: "utf8", timeout: 600_000 });
+  return { ok: r.status === 0, out: String(r.stderr || r.stdout || r.error?.message || "").trim() };
+}
+
+// PACKAGES FOLLOW THE CODE (10 Dec 2026): a fast-forward that changed package-lock.json left the Mac on new code with old
+// packages, so Wren's tool server (a new dependency) closed on connect for every session. A lockfile change is installed
+// before the next job is claimed; an install that fails is `stuck`, never a runner taking jobs without its packages.
+export function pullMainIfClean(repoRoot = REPO_ROOT, git = (args) => runGit(repoRoot, args), log = console.log, install = () => npmCi(repoRoot)) {
   const stuck = (reason, key, line) => {
     onceLog(key, line, log);
     return { updated: false, reason, stuck: reason };
@@ -205,6 +214,14 @@ export function pullMainIfClean(repoRoot = REPO_ROOT, git = (args) => runGit(rep
     return stuck("merge_failed", `merge:${remote.out}`, `could not fast-forward to ${remote.out.slice(0, 10)} (${merged.out.split("\n")[0]})`);
   }
   log(`fast-forwarded ${repoRoot} from ${head.out.slice(0, 10)} to ${remote.out.slice(0, 10)}`);
+  const lockChanged = git(["diff", "--quiet", head.out, remote.out, "--", "package-lock.json"]);
+  if (!lockChanged.ok) {
+    const installed = install();
+    if (!installed.ok) {
+      return stuck("deps_failed", `deps:${remote.out}`, `fast-forwarded to ${remote.out.slice(0, 10)} but npm ci failed (${installed.out.split("\n").slice(-1)[0]}); not taking jobs on old packages`);
+    }
+    log(`installed packages for ${remote.out.slice(0, 10)} (package-lock.json changed)`);
+  }
   return { updated: true, reason: "fast_forwarded" };
 }
 
