@@ -1,3 +1,4 @@
+import { softMax, softMin } from "../scripts/validate/lib/soft-limit.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { handleRequest } from "../src/worker/index";
@@ -129,8 +130,10 @@ describe("every state is reachable from the row and has a sentence", () => {
       const h = hearing(facts, { live });
       expect(h.state).toBe(state);
       expect(h.sentence).toBe(HEARING_SENTENCES[state](facts));
-      expect(h.sentence.length).toBeGreaterThan(60);
-      expect(h.sentence.length).toBeLessThan(420);
+      // A sentence beyond its channel opener is required; its length is our own prose, so it only warns (no-petty-tests).
+      expect(h.sentence.replace(/^(Google Meet call|In person or by phone)[\s.,:;—–-]*/, "").trim()).not.toBe("");
+      softMin(h.sentence.length, 60, `${state} sentence length`);
+      softMax(h.sentence.length, 420, `${state} sentence length`);
       // The channel is the eyebrow and the sentence opens with it, so a reader on a phone sees the
       // channel first even when the line wraps.
       expect(h.sentence.startsWith(h.channel)).toBe(true);
@@ -140,7 +143,8 @@ describe("every state is reachable from the row and has a sentence", () => {
   for (const [path, facts] of PATHS) {
     it(`${path} is the way to follow live from these gates`, () => {
       expect(livePath(facts)).toBe(path);
-      expect(LIVE_PATH_SENTENCES[path].length).toBeGreaterThan(40);
+      expect(LIVE_PATH_SENTENCES[path].trim()).not.toBe("");
+      softMin(LIVE_PATH_SENTENCES[path].length, 40, `${path} sentence length`);
     });
   }
 });

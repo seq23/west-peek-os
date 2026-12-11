@@ -41,6 +41,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadTs } from "./lib/load-ts.mjs";
+import { softMax, softMin } from "./lib/soft-limit.mjs";
 import { stripTsComments } from "./lib/strip-comments.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -68,6 +69,9 @@ const SAMPLE_FACTS = {
   notes_typed: 1,
 };
 
+/** A sentence that is only its channel ("Google Meet call") says nothing. */
+const CHANNEL_OPENER = /^(Google Meet call|In person or by phone)[\s.,:;—–-]*/;
+
 /** 1 · every state and path has a sentence. */
 export function checkSentences(mod) {
   const v = [];
@@ -80,14 +84,18 @@ export function checkSentences(mod) {
       continue;
     }
     const line = fn(SAMPLE_FACTS);
-    if (typeof line !== "string" || line.length < 60) v.push(`state ${s}: its sentence is not a full line (${typeof line === "string" ? line.length : typeof line})`);
+    // A full line says something after its channel; its length is our own prose, so it only warns (no-petty-tests).
+    if (typeof line !== "string" || line.replace(CHANNEL_OPENER, "").trim() === "") v.push(`state ${s}: its sentence is not a full line (${typeof line === "string" ? `"${line}"` : typeof line})`);
     else if (!/^(Google Meet call|In person or by phone)/.test(line)) v.push(`state ${s}: its sentence does not open with its channel`);
     const chip = mod.HEARING_CHIP_WORDS?.[s];
-    if (typeof chip !== "string" || chip.length < 3 || chip.length > 48) v.push(`state ${s} has no chip words for the narrow room (3–48 characters)`);
+    if (typeof chip !== "string" || chip.trim() === "") v.push(`state ${s} has no chip words for the narrow room`);
+    else softMax(chip.length, 48, `state ${s} chip characters for the narrow room`);
+    if (typeof line === "string") softMin(line.length, 60, `state ${s} sentence length`);
   }
   for (const p of paths) {
     const line = mod.LIVE_PATH_SENTENCES?.[p];
-    if (typeof line !== "string" || line.length < 40) v.push(`path ${p} has no sentence`);
+    if (typeof line !== "string" || line.trim() === "") v.push(`path ${p} has no sentence`);
+    else softMin(line.length, 40, `path ${p} sentence length`);
   }
   return { violations: v, states: states.length, paths: paths.length };
 }

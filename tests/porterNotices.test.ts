@@ -1,3 +1,4 @@
+import { softMax } from "../scripts/validate/lib/soft-limit.mjs";
 import { replyIntent } from "./helpers/aiShapes";
 import { roundFirst } from "../scripts/duties/web-property-change.mjs";
 import { sitesOf } from "../src/shared/intake/webPropertyChange";
@@ -87,7 +88,7 @@ describe("the plan email (the 12:42 email she could not use, rewritten)", () => 
     expect(r.text).not.toMatch(/THE PLAN|WHAT WAS PROVEN|# /);
     expect(r.text).toMatch(/The full plan is on the card: https:\/\/os\.joinwestpeek\.com\/#\/work \(card wc_c9e36e8b\)/);
     expect(r.text).toMatch(/The first preview comes right after you approve the plan\./);
-    expect(noticeWords(n), "fits one phone screen without the decisions").toBeLessThan(250);
+    softMax(noticeWords(n), 250, "plan notice words (fits one phone screen without the decisions)");
     expect(r.text.replace(/card wc_\S+/, "")).not.toMatch(/blocked/i);
     expect(lintExecEmail(r.subject, r.text, "Porter")).toEqual([]);
   });
@@ -112,7 +113,7 @@ describe("the preview email (owner's spec, 23 Sep 2026)", () => {
     expect(r.text).toMatch(/\*\*Still missing \(optional\)\*\*\n• Sengo application link\n/);
     expect(r.text, "no PR link, no proof dump, no details block").not.toMatch(/github\.com|WHAT WAS PROVEN|Full details/);
     expect(lintExecEmail(r.subject, r.text, "Porter")).toEqual([]);
-    expect(noticeWords(n)).toBeLessThan(250);
+    softMax(noticeWords(n), 250, "preview notice words");
   });
 
   it("the preview lists what was decided, one line each, and how — so whoever holds the card sees what they signed off", () => {

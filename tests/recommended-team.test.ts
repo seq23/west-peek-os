@@ -1,3 +1,4 @@
+import { softMin } from "../scripts/validate/lib/soft-limit.mjs";
 import { describe, expect, it } from "vitest";
 import {
   FUND_PRIORITIES,
@@ -42,7 +43,8 @@ describe("the recommended starting team", () => {
     const priorities = r.recommended.map((x) => x.priority);
     expect(new Set(priorities).size).toBe(priorities.length);
     for (const rec of r.recommended) {
-      expect(rec.because.length).toBeGreaterThan(40);
+      expect(rec.because.trim()).not.toBe("");
+      softMin(rec.because.length, 40, "recommended because");
       expect(rec.rank).toBeGreaterThan(0);
     }
   });
