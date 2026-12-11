@@ -371,6 +371,74 @@ describe("step 5 · a correction redirects running work", () => {
   });
 });
 
+describe("an email naming both chiefs (10 Dec 2026, her \"Testing wren and walker\")", () => {
+  it("Wren hands Walker his part; Walker's own session runs and its answer is emailed to her as Walker", async () => {
+    const live = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+    const out: Array<{ to: string; subject: string; text: string }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) {
+        const sent = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+        out.push({ to: sent.to[0]!, subject: sent.subject, text: sent.text });
+        return new Response(JSON.stringify({ id: `re_${out.length}` }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch in test: ${String(url)}`);
+    });
+    try {
+      const sequoia = PARTNERS.find((p) => p.firstName === "Sequoia")!.email;
+      const wrenCard = await openAssignmentCard(live, { subject: "TEST", partnerAddress: sequoia, chiefOfStaff: "Wren", raw: "Testing wren and walker", limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: unclear });
+      expect(await card(wrenCard)).toMatchObject({ kind: "PARTNER_SESSION", owner_id: "aie_wren" });
+      const { handToChief } = await import("../src/worker/services/chiefWork");
+      const handed = await handToChief(live, "aie_wren", { to: "aie_walker", words: "Sequoia is testing you: say you got it." }, wrenCard);
+      expect(handed).toMatchObject({ ok: true, answers: sequoia });
+      const walkerCard = String((handed as { card: string }).card);
+      expect(await card(walkerCard)).toMatchObject({ kind: "PARTNER_SESSION", owner_id: "aie_walker", requested_by_email: sequoia });
+      await runPartnerSessionCard(live, await card(walkerCard));
+      const [first] = await runs(walkerCard);
+      expect(first, "a Walker session was queued for the Mac").toBeDefined();
+      await macReports(first!.id, { phase: "SESSION", status: "ok", asks: [{ words: "Testing wren and walker", status: "DONE", why: "Walker answered." }],
+        reply: "Walker here: your test reached me through Wren." });
+      const outcome = await runPartnerSessionCard(live, await card(walkerCard));
+      expect(outcome.finished).toBe(true);
+      const { announceOutcome } = await import("../src/worker/services/workSweep");
+      const row = await live.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(walkerCard).first();
+      const told = await announceOutcome(live, row as never, "DONE", outcome.detail ?? "");
+      expect(told.emailed, "Walker's answer went to her").toBe(sequoia);
+      expect(out.map((m) => m.to)).toEqual([sequoia]);
+      expect(out[0]!.subject).toMatch(/Walker/);
+      expect(out[0]!.text).toContain("your test reached me through Wren");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("a question Walker has on her email goes to her, the partner who wrote it, never to Scooter", async () => {
+    const live = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+    const out: string[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) {
+        out.push(String((JSON.parse(String(init?.body)) as { to: string[] }).to[0]));
+        return new Response(JSON.stringify({ id: `re_${out.length}` }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch in test: ${String(url)}`);
+    });
+    try {
+      const sequoia = PARTNERS.find((p) => p.firstName === "Sequoia")!.email;
+      const wrenCard = await openAssignmentCard(live, { subject: "Walker check", partnerAddress: sequoia, chiefOfStaff: "Wren", raw: "Wren and Walker, which day works?", limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: unclear });
+      const { handToChief } = await import("../src/worker/services/chiefWork");
+      const handed = await handToChief(live, "aie_wren", { to: "aie_walker", words: "She asks which day works for you." }, wrenCard);
+      const walkerCard = String((handed as { card: string }).card);
+      await runPartnerSessionCard(live, await card(walkerCard));
+      const [first] = await runs(walkerCard);
+      await macReports(first!.id, { phase: "SESSION", status: "ok", reply: "One question first.",
+        asks: [{ words: "which day works?", status: "QUESTION", why: "which week she means", options: ["this week", "next week"] }] });
+      await runPartnerSessionCard(live, await card(walkerCard));
+      const asked = await live.WP_OS_DB.prepare("SELECT sent_to FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'QUESTION'").bind(walkerCard).all<{ sent_to: string | null }>();
+      expect((asked.results ?? []).map((r) => r.sent_to), "the question went to her").toEqual([sequoia]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("step 6 · per-partner memory", () => {
   it("a stored hold opens the parked prompt, and a remember line naming an LP is refused while a clean one is kept", async () => {
     await recordPartnerConstraints(env, SCOOTER, ["Never email the Atlanta sponsor list without asking me"], "test");

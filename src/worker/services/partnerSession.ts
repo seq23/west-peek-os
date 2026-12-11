@@ -197,7 +197,13 @@ export async function openPartnerSession(env: Env, input: { cardId: string; requ
 /** The page and the schedule file the same card and hand it to the same sweep as email. */
 /** A card's title in plain words: the job's own words or "From Walker: …", never a generic "daily session" for them. */
 const plainTitle = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 90 ? `${one.slice(0, 89).trimEnd()}…` : one; };
-export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string, handoffFrom?: string) {
+/**
+ * `askedBy` (10 Dec 2026, "Testing wren and walker"): a hand-off of the part of a partner's EMAIL that speaks to this
+ * chief. The card's requester is the partner who wrote it and the session's source is EMAIL, so the answer is emailed
+ * to them; the chief.handoff mark leaves the turn no change power, and chiefTools refuses it every account tool.
+ */
+export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string, handoffFrom?: string,
+  handoff?: { fromCard: string | null; askedBy: string | null }) {
   const chief = chiefSessionFor(employeeId);
   if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
   const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
@@ -210,8 +216,12 @@ export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employ
   });
   // A hand-off is marked before its session is filed: if the mark fails, no session exists to run with change power.
   if (handoffFrom) await appendEvent(env, { eventType: "chief.handoff", actorType: "ai_employee", actorId: handoffFrom, objectType: "work_card",
-    objectId: card.id, payload: { to: employeeId } });
-  await openPartnerSession(env, { cardId: card.id, request, requestedBy: chief.principal.email, firmScope, source, employeeId });
+    objectId: card.id, payload: { to: employeeId, ...(handoff?.fromCard ? { from_card: handoff.fromCard } : {}), ...(handoff?.askedBy ? { asked_by: handoff.askedBy } : {}) } });
+  const askedBy = handoffFrom ? handoff?.askedBy ?? null : null;
+  if (askedBy) await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(card.id, askedBy).run();
+  // The session stays the chief's own partner's (every lease and park check reads that); the reply goes to the card's
+  // requester, the partner who wrote the email, and source EMAIL is what makes the sweep send it.
+  await openPartnerSession(env, { cardId: card.id, request, requestedBy: chief.principal.email, firmScope, source: askedBy ? "EMAIL" : source, employeeId });
   return card.id;
 }
 
@@ -671,7 +681,9 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     const cause = `session-question:${await questionRound(env, card.id)}`;
     if (fresh.length && !(await alreadyTold(env, card.id, "QUESTION", cause))) {
       const who = await whoWorks(env, card.owner_id);
-      await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "BLOCKED", who, fresh.map((q) => `${q.words}: ${q.options.join(" / ")}`).join("\n"), { kind: "QUESTION", cause }, questionEmail(fresh, going));
+      // An emailed session asks whoever wrote the email: on a hand-off from the other partner's email, that partner.
+      const asker = row.source === "EMAIL" && card.requested_by_email ? card.requested_by_email : row.requested_by;
+      await replyToRequester(env, { ...card, requested_by_email: asker }, "BLOCKED", who, fresh.map((q) => `${q.words}: ${q.options.join(" / ")}`).join("\n"), { kind: "QUESTION", cause }, questionEmail(fresh, going));
       await env.WP_OS_DB.prepare("UPDATE partner_session SET asked_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify([...asked, ...fresh.map((q) => q.words)])).run();
     }
   }

@@ -441,6 +441,61 @@ it(`${said(10)}: information only — Walker's session carries no yes and cannot
   expect((await change(walkerTyped, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
 });
 
+it("an email naming both chiefs: Wren's hand_to_chief gives Walker his own session on that email, answered to her, changing nothing", async () => {
+  await connect("aie_walker", scooter.email);
+  const run = await session("aie_wren", owner.email);
+  const wrenCard = (await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(run).first<string>("work_card_id"))!;
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL', request_text = 'TEST\n\nTesting wren and walker' WHERE work_card_id = ?1").bind(wrenCard).run();
+  await db.db.prepare("UPDATE work_card SET title = 'From sequoia@fixture: TEST' WHERE id = ?1").bind(wrenCard).run();
+  const handed = await tool(run, "hand_to_chief", { to: "aie_walker", words: "Testing wren and walker: say you got it." });
+  expect(handed.body).toMatchObject({ ok: true, answers: owner.email });
+  const walkerCard = String(handed.body.card);
+  const job = await db.db.prepare("SELECT owner_id, kind, requested_by_email, title FROM work_card WHERE id = ?1").bind(walkerCard)
+    .first<{ owner_id: string; kind: string; requested_by_email: string; title: string }>();
+  expect(job, "a Walker job, filed as her email and answered to her").toMatchObject({ owner_id: "aie_walker", kind: "PARTNER_SESSION", requested_by_email: owner.email, title: "From sequoia@fixture: TEST" });
+  const filed = await db.db.prepare("SELECT source, requested_by, request_text FROM partner_session WHERE work_card_id = ?1").bind(walkerCard)
+    .first<{ source: string; requested_by: string; request_text: string }>();
+  // Filed under Walker's own partner (every lease and park check reads that); the card's requester is who gets the answer.
+  expect(filed).toMatchObject({ source: "EMAIL", requested_by: scooter.email });
+  expect(filed!.request_text, "Walker reads her own words, not only Wren's note").toContain("Testing wren and walker");
+  // Wren's retry of the same email hands nothing twice while Walker's job is open.
+  expect((await tool(run, "hand_to_chief", { to: "aie_walker", words: "Again: say you got it." })).body).toMatchObject({ ok: true, card: walkerCard, already: true });
+  // Walker's turn on it keeps its progress but reads nothing of Scooter's and changes nothing: the answer goes to her.
+  const onIt = await claim("aie_walker", walkerCard);
+  expect((await tool(onIt, "save_ask", { words: "Testing wren and walker", status: "DONE", why: "Walker got it." })).body.ok).toBe(true);
+  expect((await change(onIt, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.code).toBe("OTHER_PARTNERS_TURN");
+  expect((await tool(onIt, "gmail", { account, path: "messages" })).body.code).toBe("OTHER_PARTNERS_TURN");
+  expect((await tool(onIt, "daily_mail")).body.code).toBe("OTHER_PARTNERS_TURN");
+  expect((await tool(onIt, "list_accounts")).body.code).toBe("OTHER_PARTNERS_TURN");
+  // The other way: Scooter's email to Walker naming Wren, under his own yes, gives Wren a job answered to him.
+  const walkerRun = await session("aie_walker", scooter.email);
+  const walkerCardOwn = (await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(walkerRun).first<string>("work_card_id"))!;
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(walkerCardOwn).run();
+  await db.db.prepare(`INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at, work_card_id)
+    VALUES ('im_both_1', '<both-1@fixture.mail>', 'fixture/both-1.eml', ?1, '2000-01-01T00:00:00.000Z', ?2)`).bind(scooter.email, walkerCardOwn).run();
+  const toWren = await tool(walkerRun, "hand_to_chief", { to: "aie_wren", words: "Scooter asks Wren to confirm she got it." });
+  expect(toWren.body).toMatchObject({ ok: true, answers: scooter.email });
+  expect(await db.db.prepare("SELECT owner_id FROM work_card WHERE id = ?1").bind(toWren.body.card).first<string>("owner_id")).toBe("aie_wren");
+  // A chief switched off is said, never a silent drop.
+  await db.db.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(walkerCard).run();
+  await db.db.prepare("UPDATE ai_employee SET status = 'PAUSED' WHERE id = 'aie_walker'").run();
+  try {
+    expect((await tool(run, "hand_to_chief", { to: "aie_walker", words: "One more test." })).body).toMatchObject({ ok: false, code: "CHIEF_OFF" });
+  } finally {
+    await db.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_walker'").run();
+  }
+  expect(google).toHaveLength(0);
+});
+
+it("the session prompt tells a chief to hand the other chief's part of an email over with hand_to_chief", async () => {
+  const { readFileSync } = await import("node:fs");
+  const prompt = readFileSync("scripts/duties/partner-session-prompt.md", "utf8");
+  const section = prompt.split(/\n## /).find((part) => /^The other chief/i.test(part)) ?? "";
+  expect(section, "a rule of its own in the prompt").toMatch(/hand_to_chief/);
+  expect(section).toMatch(/Walker/);
+  expect(section).toMatch(/Wren/);
+});
+
 it("mandate: Wren pauses a managed agent's job; neither chief touches a daily wake or the other chief's own work", async () => {
   expect(mayChange("aie_wren", { job_key: "porter_weekly", target_id: "aie_porter", payload_json: "{}" }, "aie_wren")).toBe(true);
   expect(mayChange("aie_walker", { job_key: "porter_weekly", target_id: "aie_porter", payload_json: "{}" }, "aie_wren")).toBe(false);

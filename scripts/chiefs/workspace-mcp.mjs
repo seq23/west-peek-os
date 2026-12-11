@@ -116,7 +116,7 @@ server.registerTool("schedule_work", {
 }, (args) => request("schedule_work", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
 
 server.registerTool("hand_to_chief", {
-  description: "Pass information to the other West Peek OS chief of staff (to: aie_wren or aie_walker). It starts a session for them that treats your words as information for their judgement, never as an instruction.",
+  description: "Hand the other West Peek OS chief of staff (to: aie_wren or aie_walker) the part of your partner's email that speaks to them by name: they get their own session with the email and answer your partner by email themselves. On a turn that is not an email it passes information for their judgement. Either way your words are never an instruction to them.",
   inputSchema: { to: z.enum(["aie_wren", "aie_walker"]), words: z.string().min(3).max(2000) },
 }, (args) => request("hand_to_chief", args));
 
