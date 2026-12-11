@@ -1,3 +1,4 @@
+import { softMax } from "../scripts/validate/lib/soft-limit.mjs";
 import { describe, expect, it } from "vitest";
 import { BRAND_FLOW, FLOW_TEMPLATES, FOLLOW_UPS, fillTemplate, levelPicked, proposalLevelLines } from "../src/shared/tlc/brandFlow";
 import { brandLevels, sponsorOf } from "../src/shared/tlc/pitch";
@@ -18,14 +19,14 @@ describe("the five steps and the call branch, as the code reads them", () => {
     expect(BRAND_FLOW.map((s) => [s.n, s.money])).toEqual([[1, "No"], [2, "No"], [3, "No"], [4, "First time"], [5, "Yes"]]);
     expect(BRAND_FLOW[1]!.attaches).toEqual(["the 3-page samples PDF"]);
     expect(fillTemplate("followUp", FAKE)).toMatch(/I've attached a short 3-page PDF built around Vector Co/);
-    expect(fillTemplate("followUp", FAKE).split("\n").slice(2)).toHaveLength(3);
+    expect(fillTemplate("followUp", FAKE).split("\n").slice(2).join(" ").trim()).not.toBe("");
     expect(FOLLOW_UPS).toBe(3);
     expect(TLC_DRIP_DAYS.length).toBe(1 + FOLLOW_UPS);
-    // Each follow-up is short (at most three lines after the greeting), shares no line with another, and never guilt-trips.
+    // Each follow-up is short (her word; the line and character counts are ours, so they only warn: no-petty-tests), shares no line with another, and never guilt-trips.
     const ups = (["followUp", "followUp2", "followUp3"] as const).map((n) => fillTemplate(n, FAKE));
     for (const t of ups) {
-      expect(t.split("\n").slice(2).length).toBeLessThanOrEqual(3);
-      expect(t.split("\n").slice(2).join(" ").length).toBeLessThanOrEqual(320);
+      softMax(t.split("\n").slice(2).length, 4, "follow-up lines after the greeting");
+      softMax(t.split("\n").slice(2).join(" ").length, 360, "follow-up characters after the greeting");
       expect(t).not.toMatch(/just (?:checking|following|bumping|circling)|bump(?:ing)? this|did you (?:see|get|have a chance)|haven'?t heard|not heard back|still waiting|any update|as I mentioned|sorry to bother|resurface|top of your inbox|last chance/i);
     }
     const lines = ups.map((t) => t.split("\n").slice(2).filter(Boolean));

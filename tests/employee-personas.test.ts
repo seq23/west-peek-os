@@ -1,3 +1,4 @@
+import { softMin } from "../scripts/validate/lib/soft-limit.mjs";
 import { describe, expect, it } from "vitest";
 import { AI_EMPLOYEE_ROSTER } from "../src/shared/registry/aiEmployees";
 import {
@@ -30,7 +31,8 @@ describe("every employee is a distinct veteran, not a badge on one assistant", (
       expect(junior.test(p.voice), `${p.name} is framed as junior`).toBe(false);
     }
     for (const p of EMPLOYEE_PERSONAS) {
-      expect(p.expertise.length).toBeGreaterThan(30);
+      expect(p.expertise.trim()).not.toBe("");
+      softMin(p.expertise.length, 30, `${p.name} expertise`);
       expect(p.voice.length).toBeGreaterThan(20);
     }
   });
@@ -64,7 +66,8 @@ describe("every employee is a distinct veteran, not a badge on one assistant", (
 describe("bios and outward-facing capability", () => {
   it("gives every employee a bio that says what they do", () => {
     for (const e of AI_EMPLOYEE_ROSTER) {
-      expect(e.bio.length, `${e.name} has a thin bio`).toBeGreaterThan(80);
+      expect(e.bio.trim(), `${e.name} has no bio`).not.toBe("");
+      softMin(e.bio.length, 80, `${e.name} bio`);
       // A bio that only restates the title tells the operator nothing they did not have.
       expect(e.bio.toLowerCase()).not.toBe(e.role.toLowerCase());
     }

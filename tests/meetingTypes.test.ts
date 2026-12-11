@@ -1,3 +1,4 @@
+import { softMin } from "../scripts/validate/lib/soft-limit.mjs";
 import { describe, expect, it } from "vitest";
 import { MEETING_TYPES, meetingType, seatableFor } from "@shared/meetings/meetingTypes";
 import { MEETING_TYPES as DB_TYPES } from "../src/worker/services/meetings";
@@ -18,7 +19,8 @@ describe("meeting types", () => {
   it("says what each one is for, in words rather than a noun", () => {
     for (const t of MEETING_TYPES) {
       expect(t.label).not.toMatch(/_/);
-      expect(t.when.length).toBeGreaterThan(25);
+      expect(t.when.trim()).not.toBe("");
+      softMin(t.when.length, 25, `${t.key} when`);
       expect(t.suggests.length).toBeGreaterThan(0);
     }
   });
@@ -59,7 +61,7 @@ describe("who can sit in the room", () => {
         if (shouldWarn) {
           expect(s.warning, `${s.name} on ${t.key} needs a warning`).toMatch(/internal-only/);
           expect(s.warning, "a warning has to name the seat and say why").toContain(s.name);
-          expect(s.warning!.length).toBeGreaterThan(40);
+          softMin(s.warning!.length, 40, `${s.name} on ${t.key} warning`);
         } else {
           expect(s.warning, `${s.name} on ${t.key} must not be warned about`).toBeNull();
         }

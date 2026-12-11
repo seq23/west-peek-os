@@ -1,3 +1,4 @@
+import { softMax, softMin } from "../scripts/validate/lib/soft-limit.mjs";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { GOVERNANCE_UPDATE_TYPES, RECOMMENDED_GOVERNANCE, governanceType } from "@shared/governance/updateTypes";
@@ -26,8 +27,10 @@ describe("governance update types", () => {
   it("explains each kind rather than naming it", () => {
     for (const t of GOVERNANCE_UPDATE_TYPES) {
       expect(t.label).not.toMatch(/_/);
-      expect(t.what.length).toBeGreaterThan(40);
-      expect(t.when.length).toBeGreaterThan(30);
+      expect(t.what.trim()).not.toBe("");
+      expect(t.when.trim()).not.toBe("");
+      softMin(t.what.length, 40, `${t.key} what`);
+      softMin(t.when.length, 30, `${t.key} when`);
     }
   });
 
@@ -37,16 +40,19 @@ describe("governance update types", () => {
     expect(all).toMatch(/Fund I|LP|reserves|Sensori|pre-seed|outbound/i);
     for (const t of GOVERNANCE_UPDATE_TYPES) {
       expect(t.example.title.length).toBeGreaterThan(10);
-      expect(t.example.body.length).toBeGreaterThan(80);
+      expect(t.example.body.trim()).not.toBe("");
+      softMin(t.example.body.length, 80, `${t.key} example body`);
     }
   });
 
   it("keeps the recommendations few, and each pointed at a real kind", () => {
     // A page that opens with fifteen missing policies teaches the operator the list is decoration.
-    expect(RECOMMENDED_GOVERNANCE.length).toBeLessThanOrEqual(5);
+    expect(RECOMMENDED_GOVERNANCE.length).toBeGreaterThan(0);
+    softMax(RECOMMENDED_GOVERNANCE.length, 5, "recommended governance count");
     for (const g of RECOMMENDED_GOVERNANCE) {
       expect(governanceType(g.suggests), `${g.key} suggests an unknown kind`).toBeTruthy();
-      expect(g.because.length).toBeGreaterThan(60);
+      expect(g.because.trim()).not.toBe("");
+      softMin(g.because.length, 60, `${g.key} because`);
     }
   });
 

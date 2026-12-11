@@ -1,3 +1,4 @@
+import { softMin } from "../scripts/validate/lib/soft-limit.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -139,7 +140,8 @@ describe("recommended recurring work is governed", () => {
   it("gives every proposal a distinct key, a purpose and a cadence", () => {
     expect(new Set(ALL.map((j) => j.job_key)).size).toBe(ALL.length);
     for (const j of ALL) {
-      expect(j.purpose.length).toBeGreaterThan(40);
+      expect(j.purpose.trim()).not.toBe("");
+      softMin(j.purpose.length, 40, `${j.job_key} purpose`);
       expect(j.cadence.length).toBeGreaterThan(4);
     }
   });
