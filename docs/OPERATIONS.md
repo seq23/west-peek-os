@@ -16,13 +16,15 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - The three Mac pieces (`local-jobs`, `seat-claimer`, `meet-listener`) are always on (KeepAlive).
   When the Mac is offline they log `fetch failed` cycles: that means running without a network,
   not dead. Check `launchctl list | grep westpeek` before treating them as down.
-- **Last exit 75 with a PID beside it is the planned restart, not a crash loop.** Each piece, when
-  idle, fast-forwards the Mac checkout to `origin/main` and exits 75 (`EXIT_NEW_CODE`) so launchd
-  starts it on the new code: one restart per merge to main, logged as "the repo moved … exiting 75"
-  with a time. A loop is restarts with no merge between them: compare the restart times in
-  `/tmp/westpeek-os-<piece>.log` with `git log --first-parent origin/main --format='%h %cI'`
-  (11 Dec 2026: 8 merges since 10 Dec 07:19, 8 restarts each, all three up). local-jobs needs the
-  non-zero code (its KeepAlive restarts only on failure), so 75 stays for all three.
+- **A planned restart is one per merge to main, never a loop.** Each piece, when idle, fast-forwards
+  the Mac checkout to `origin/main` and exits so launchd starts it on the new code, logged with a time
+  as "the repo moved … exiting <code>". The seat claimer and the Meet listener exit 0
+  (`EXIT_PLANNED_RESTART`; their plists are KeepAlive true, which restarts on any exit), so a non-zero
+  last exit in `launchctl list` for either is a real failure: read `/tmp/westpeek-os-<piece>.err.log`.
+  local-jobs exits 75 (`EXIT_NEW_CODE`) because its KeepAlive restarts only on a failed exit, and 78
+  (`MAC_WINDOW_MISSING`) when `~/bin/mac-window` cannot answer. A loop is restarts with no merge between
+  them: compare the log's restart times with `git log --first-parent origin/main --format='%h %cI'`
+  (11 Dec 2026: 9 merges since 10 Dec 11:46 CT, 9 restarts each, each within a minute of its merge).
 
 - **How landed code reaches the Mac (#355).** When idle, `local-job-claimer.mjs` (`pullMainIfClean`)
   puts a clean checkout back on `main` and fast-forwards it; all three pieces then restart
