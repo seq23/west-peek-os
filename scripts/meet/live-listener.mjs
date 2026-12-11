@@ -58,7 +58,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createListener, selfTest, VERSION } from "./lib/listener-core.mjs";
-import { EXIT_NEW_CODE, headMoved, repoHead } from "../claimer/local-job-claimer.mjs";
+import { EXIT_PLANNED_RESTART, headMoved, repoHead } from "../claimer/local-job-claimer.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const PAGE_SCRIPT = readFileSync(path.join(ROOT, "scripts", "meet", "lib", "meet-media-page.js"), "utf8");
@@ -228,9 +228,9 @@ async function run() {
       const out = await listener.cycle();
       if (has("--once")) { console.log(JSON.stringify(out)); await listener.shutdown("once"); await browser?.close(); process.exit(0); }
       if (out.active === 0 && headMoved(STARTED_HEAD, repoHead())) {
-        log(`the repo moved since this listener started and no call is open; exiting ${EXIT_NEW_CODE} so launchd restarts it on the new code`);
+        log(`the repo moved since this listener started and no call is open; exiting ${EXIT_PLANNED_RESTART} so launchd restarts it on the new code`);
         await browser?.close();
-        process.exit(EXIT_NEW_CODE);
+        process.exit(EXIT_PLANNED_RESTART);
       }
     } catch (err) {
       log(`cycle failed: ${err?.message ?? err}`);

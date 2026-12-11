@@ -76,8 +76,20 @@ export function dutyModuleUrl(script, repoRoot = REPO_ROOT) {
   return `${pathToFileURL(path.join(repoRoot, script)).href}?head=${repoHead(repoRoot) ?? "unknown"}`;
 }
 
-/** Non-zero, so the log reads as a restart and not a clean stop; KeepAlive restarts on any exit. */
+/**
+ * The local-jobs claimer's new-code exit: non-zero, because its plist restarts it only on a failed exit
+ * (KeepAlive SuccessfulExit false, so the closed Mac-day window can exit 0 and stay down until 10:00).
+ */
 export const EXIT_NEW_CODE = 75;
+
+/**
+ * The seat claimer's and the Meet listener's new-code exit: 0 (11 Dec 2026). Their plists say KeepAlive
+ * true, which restarts them on ANY exit, so the planned restart needs no failure code. With 75 there,
+ * `launchctl list` showed "75" beside a running PID after every merge to main, and that was read as a
+ * restart loop (Open Loops, 11 Dec: 9 merges since 10 Dec 11:46 CT, 9 restarts, each within a minute
+ * of its merge). Now a non-zero last exit on those two means a real failure, and nothing else.
+ */
+export const EXIT_PLANNED_RESTART = 0;
 
 /**
  * THE MAC'S DAY (owner's ruling 21 Nov 2026, Central, every day): heavy Mac work 22:00-06:55, the Mac
@@ -122,10 +134,10 @@ export function headMoved(startedHead, currentHead) {
 }
 
 /** Called only when idle. Exits so launchd starts this claimer again on the code now checked out. */
-export function restartIfRepoMoved(startedHead, currentHead = repoHead(), exit = process.exit) {
+export function restartIfRepoMoved(startedHead, currentHead = repoHead(), exit = process.exit, code = EXIT_NEW_CODE) {
   if (!headMoved(startedHead, currentHead)) return false;
-  console.log(`${new Date().toISOString()} the repo moved from ${String(startedHead).slice(0, 10)} to ${String(currentHead).slice(0, 10)} since this claimer started; exiting ${EXIT_NEW_CODE} so launchd restarts it on the new code`);
-  exit(EXIT_NEW_CODE);
+  console.log(`${new Date().toISOString()} the repo moved from ${String(startedHead).slice(0, 10)} to ${String(currentHead).slice(0, 10)} since this claimer started; exiting ${code} so launchd restarts it on the new code`);
+  exit(code);
   return true;
 }
 
@@ -624,6 +636,13 @@ function selfTest() {
       return restartIfRepoMoved(a, b, exit) === true && exits[0] === EXIT_NEW_CODE && EXIT_NEW_CODE !== 0 &&
         restartIfRepoMoved(a, a, exit) === false && restartIfRepoMoved(null, b, exit) === false && restartIfRepoMoved(a, null, exit) === false && exits.length === 1;
     }],
+    ["an always-on piece (KeepAlive true) restarts on new code with exit 0, so launchctl's last exit reads 0, not a fault", () => {
+      const exits = [];
+      const quiet = console.log; console.log = () => {};
+      let moved;
+      try { moved = restartIfRepoMoved("a".repeat(40), "b".repeat(40), (c) => exits.push(c), EXIT_PLANNED_RESTART); } finally { console.log = quiet; }
+      return moved === true && EXIT_PLANNED_RESTART === 0 && exits.length === 1 && exits[0] === 0;
+    }],
     ["the idle branch of the loop — and only it — checks for new code, against the HEAD recorded at start", () => {
       const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
       const loop = src.slice(src.indexOf("const STARTED_HEAD = repoHead();"), src.indexOf("function selfTest("));
@@ -681,7 +700,9 @@ function selfTest() {
       const seatLoop = seat.slice(seat.indexOf("const STARTED_HEAD = repoHead();"), seat.indexOf("function selfTest("));
       const meetLoop = meet.slice(meet.indexOf("const STARTED_HEAD = repoHead();"));
       const plists = ["seat-claimer", "meet-listener"].every((n) => /<key>KeepAlive<\/key>\s*<true\/>/.test(readFileSync(path.join(REPO_ROOT, "deployment", "launchd", `ventures.westpeek.os.${n}.plist`), "utf8").replace(/<!--[\s\S]*?-->/g, "")));
-      return /if \(!worked\) \{\s*restartIfRepoMoved\(STARTED_HEAD\);/.test(seatLoop) && /if \(out\.active === 0 && headMoved\(STARTED_HEAD, repoHead\(\)\)\)/.test(meetLoop) && /process\.exit\(EXIT_NEW_CODE\)/.test(meetLoop) && plists;
+      // Both are KeepAlive true, so both leave on EXIT_PLANNED_RESTART (0); neither may use the local-jobs code.
+      return /if \(!worked\) \{\s*restartIfRepoMoved\(STARTED_HEAD, repoHead\(\), process\.exit, EXIT_PLANNED_RESTART\);/.test(seatLoop) && /if \(out\.active === 0 && headMoved\(STARTED_HEAD, repoHead\(\)\)\)/.test(meetLoop) &&
+        /process\.exit\(EXIT_PLANNED_RESTART\)/.test(meetLoop) && !/EXIT_NEW_CODE/.test(seatLoop + meetLoop) && plists;
     }],
     ["launchd restarts the claimer on every NON-ZERO exit (KeepAlive SuccessfulExit false), and every restart-worthy exit is non-zero: new code, no guard; only the window closing exits 0", () => {
       const plist = readFileSync(path.join(REPO_ROOT, "deployment", "launchd", "ventures.westpeek.os.local-jobs.plist"), "utf8").replace(/<!--[\s\S]*?-->/g, "");

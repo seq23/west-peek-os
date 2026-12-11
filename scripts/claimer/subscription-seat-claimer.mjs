@@ -54,7 +54,7 @@ import { codexOnSubscription, codexSeatUsable } from "../lib/codex-seat.mjs";
 import { attachmentNote, capabilitiesFromProof, claudeAttachArgs, codexAttachArgs, missingCapability, readProof, safeFileName } from "../lib/seat-attachments.mjs";
 import { claudeSearchArgs, codexSearchArgs, parseClaudeSearch, parseCodexSearch, searchOutcome } from "../lib/seat-search.mjs";
 import { SEAT_TOKEN_MISSING, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote } from "../lib/vault-env.mjs";
-import { repoHead, restartIfRepoMoved } from "./local-job-claimer.mjs";
+import { EXIT_PLANNED_RESTART, repoHead, restartIfRepoMoved } from "./local-job-claimer.mjs";
 import { loadRoles } from "../lib/model-roles.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -517,7 +517,7 @@ async function main() {
   }
   // #355: the job claimer keeps the checkout current; this process restarts onto it when idle.
   const STARTED_HEAD = repoHead();
-  console.log(`claiming for: ${seats.join(", ")} as ${DEVICE_ID} on ${STARTED_HEAD ?? "an unknown HEAD"}`);
+  console.log(`${new Date().toISOString()} claiming for: ${seats.join(", ")} as ${DEVICE_ID} on ${STARTED_HEAD ?? "an unknown HEAD"}`);
 
   for (;;) {
     let worked = false;
@@ -534,7 +534,7 @@ async function main() {
      * which is also exactly how often the firm needs to hear from us.
      */
     if (!worked) {
-      restartIfRepoMoved(STARTED_HEAD);
+      restartIfRepoMoved(STARTED_HEAD, repoHead(), process.exit, EXIT_PLANNED_RESTART);
       await new Promise((r) => setTimeout(r, HEARTBEAT_INTERVAL_S * 1000));
     }
   }
