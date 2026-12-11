@@ -197,6 +197,8 @@ export function isProviderOutage(reason: string): boolean {
   if (/^provider_cannot_/.test(reason)) return false;
   if (isModelRetired(reason)) return true;
   if (/^credential_missing:/.test(reason)) return true;
+  // The Boss OS Claude API pool said no (or could not be read): nothing was sent, and the next lane may serve.
+  if (/^claude_pool_refused:/.test(reason)) return true;
   if (/^workers_ai_binding_absent/.test(reason)) return true;
   /*
    * ── A LANE THAT IS SIMPLY NOT AT HOME ─────────────────────────────────────────────────────
@@ -224,7 +226,7 @@ export function isProviderOutage(reason: string): boolean {
   if (/^subscription_seat_failed:/.test(reason)) return true;
   // A vendor that answered with something we cannot parse has not served the call either. This is
   // how the Workers AI lane failed for weeks — malformed every time, on every run.
-  if (reason === "provider_malformed_response") return true;
+  if (/^provider_malformed_response\b/.test(reason)) return true;
   const http = parseProviderHttpReason(reason);
   if (http) {
     if (isOutageStatus(http.status)) return true;
@@ -264,6 +266,7 @@ export function outageKind(reason: string): string {
   if (/^truncated_reply:/.test(reason)) return "TRUNCATED";
   if (/^verifier_rejected:/.test(reason)) return "VERIFIER_REJECTED";
   if (/^credential_missing:/.test(reason)) return "NO_CREDENTIAL";
+  if (/^claude_pool_refused:/.test(reason)) return "CLAUDE_POOL_REFUSED";
   if (/^workers_ai_binding_absent/.test(reason)) return "BINDING_ABSENT";
   /*
    * NAMED FOR WHAT IT IS, not as an error. A Cockpit reading "Claude Code outage" would send
@@ -273,7 +276,7 @@ export function outageKind(reason: string): string {
   if (/^subscription_seat_unavailable:/.test(reason)) return "SEAT_ASLEEP";
   if (/^subscription_seat_failed:/.test(reason)) return "CLAIMER_FAILED";
   if (isModelRetired(reason)) return "MODEL_RETIRED";
-  if (reason === "provider_malformed_response") return "MALFORMED_RESPONSE";
+  if (/^provider_malformed_response\b/.test(reason)) return "MALFORMED_RESPONSE";
   const http = parseProviderHttpReason(reason);
   if (http) {
     const status = http.status;
@@ -317,6 +320,8 @@ export function outageKind(reason: string): string {
 export function shouldBackOff(reason: string): boolean {
   if (!isProviderOutage(reason)) return false;
   if (/^credential_missing:/.test(reason)) return false;
+  // The pool is asked again on the very next call, so a cooldown would only hide its precise stop.
+  if (/^claude_pool_refused:/.test(reason)) return false;
   if (/^workers_ai_binding_absent/.test(reason)) return false;
   /*
    * ── A SHUT LID MUST NOT ARM A COOLDOWN ────────────────────────────────────────────────────

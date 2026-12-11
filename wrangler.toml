@@ -246,3 +246,10 @@ invocation_logs = false
 binding = "WP_OS_BOSS_BRAINS"
 service = "boss-os"
 entrypoint = "BrainReader"
+
+# THE CLAUDE API POOL, ASKED IN BOSS OS (10 Dec 2026, Open Loops row x8dfeg). Same account: the boss-os Worker's own
+# fetch, reached on /api/boss/model-ledger/claude-api with the WP_OS_BOSS_LEDGER_TOKEN Bearer (scope west-peek). Every
+# direct Claude call asks it first and posts its spend row after; absent, every direct Claude call is refused.
+[[env.production.services]]
+binding = "WP_OS_BOSS_LEDGER"
+service = "boss-os"

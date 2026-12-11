@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { adapterFor } from "../src/worker/ai/routing";
 import { isCreditError } from "../src/worker/ai/providers/anthropic";
 import type { Env } from "../src/worker/env";
+import { ledgerEnv } from "./helpers/claudePool";
 
 /*
  * TWO KEYS ON THE DIRECT CLAUDE LANE (her words 9 Dec 2026: "the direct claude api lane can be one for seq.taylor's $200
@@ -25,7 +26,7 @@ function recording(answers: Record<string, () => Response>) {
   return { keys, fetchImpl };
 }
 
-const env = (e: Partial<Env>) => e as unknown as Env;
+const env = (e: Partial<Env>) => ({ ...ledgerEnv(), ...e }) as unknown as Env;
 const CREDIT = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
 const LIMIT = "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.";
 

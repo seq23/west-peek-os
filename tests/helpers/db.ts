@@ -1,3 +1,4 @@
+import { ledgerEnv } from "./claudePool";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -336,6 +337,8 @@ export async function applyMigrations(db: D1Database): Promise<string[]> {
 /** Minimal Env for exercising the worker handler directly. */
 export function makeTestEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
   return {
+    // The Boss OS Claude pool on an ordinary day (allow): tests that prove its refusals pass their own.
+    ...ledgerEnv(),
     WP_OS_DB: db,
     WP_OS_ENV: "local",
     ASSETS: {

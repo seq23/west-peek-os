@@ -80,6 +80,10 @@ function checkAdaptersCarryVendorDetail() {
   for (const entry of readdirSync(ADAPTER_DIR, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
     if (entry.name === "types.ts" || entry.name === "timeout.ts" || entry.name === "httpError.ts") continue;
+    // The Boss OS Claude pool client is not a vendor adapter: it never reads a vendor's reply, and every failure it meets
+    // is already a named stop (claude_pool_refused:CLAUDE_POOL_UNREAD), never a provider_http_ status to classify. It
+    // lives here only because the AI boundary (validate:ai-boundary) allows a Bearer call nowhere else.
+    if (entry.name === "claudePool.ts") continue;
     const src = stripCommentsFor(path.join(ADAPTER_DIR, entry.name), readFileSync(path.join(ADAPTER_DIR, entry.name), "utf8"));
     // Only adapters that actually make an HTTP call are in scope. mockLocal and the Workers AI
     // binding have no Response to read, and demanding one of them would be the check misfiring.

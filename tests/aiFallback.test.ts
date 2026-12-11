@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
+import { fakeLedger, ledgerEnv, POOL_YES } from "./helpers/claudePool";
 import type { Actor } from "../src/worker/services/authorize";
 import { runAi } from "../src/worker/ai/runAi";
 import { isModelRetired, isProviderOutage, outageKind } from "../src/shared/ai/providerFailure";
@@ -586,5 +587,48 @@ describe("a chief's run stays on West Peek's own key (coordinator ruling 9 Dec 2
     const { run } = await runPinned(env, fetchImpl);
     const ev = await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'ANTHROPIC_KEY_FAILOVER' AND object_id = ?1").bind(run.id).first<{ n: number }>();
     expect(ev!.n).toBe(0);
+  });
+});
+
+describe("the Boss OS Claude pool on the real run path (Open Loops row x8dfeg, 10 Dec 2026)", () => {
+  const anthropicOnly = (keys: string[]) => (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+    if (new URL(url).host === "openrouter.ai") return openRouterDown(503)();
+    keys.push(new Headers(init?.headers).get("x-api-key") ?? "");
+    return anthropicAnswers("answered on the direct lane")();
+  }) as unknown as typeof fetch;
+
+  it("the pool says no: Anthropic is never called and the run does not complete on it", async () => {
+    const keys: string[] = [];
+    const ledger = fakeLedger({ answer: () => new Response(JSON.stringify({ ok: true, data: { ...POOL_YES, allow: false, stop: "MACHINE_DAY_CEILING", line: "west-peek used its $30" } }), { status: 200 }) });
+    const env = makeTestEnv(t.db, { ...ledgerEnv(ledger), OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key" } as Partial<Env>);
+    const { run } = await runPinned(env, anthropicOnly(keys));
+    expect(keys).toEqual([]);
+    expect(run.status).not.toBe("COMPLETED");
+    expect(ledger.posts).toEqual([]);
+  });
+
+  it("a billed call whose spend row the pool refuses is a named CLAUDE_SPEND_UNRECORDED event on the run", async () => {
+    const keys: string[] = [];
+    const ledger = fakeLedger({ spend: () => new Response("{}", { status: 400 }) });
+    const env = makeTestEnv(t.db, { ...ledgerEnv(ledger), OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key" } as Partial<Env>);
+    const { run } = await runPinned(env, anthropicOnly(keys));
+    expect(keys).toEqual(["ant-key"]);
+    expect(run.status).toBe("COMPLETED");
+    const ev = await t.db.prepare("SELECT payload_json FROM event_record WHERE event_type = 'CLAUDE_SPEND_UNRECORDED' AND object_id = ?1").bind(run.id).all<{ payload_json: string }>();
+    expect(ev.results.length, "one CLAUDE_SPEND_UNRECORDED event").toBe(1);
+    expect(ev.results[0]!.payload_json).toMatch(/westpeek/);
+    expect(ev.results[0]!.payload_json, "key names only").not.toMatch(/ant-key|test-ledger-token/);
+  });
+
+  it("a billed call the pool takes writes no CLAUDE_SPEND_UNRECORDED event and posts one row", async () => {
+    const keys: string[] = [];
+    const ledger = fakeLedger();
+    const env = makeTestEnv(t.db, { ...ledgerEnv(ledger), OPENROUTER_API_KEY: "or-key", WP_ANTHROPIC_API_KEY: "ant-key" } as Partial<Env>);
+    const { run } = await runPinned(env, anthropicOnly(keys));
+    expect(run.status).toBe("COMPLETED");
+    expect(ledger.posts).toHaveLength(1);
+    const n = await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'CLAUDE_SPEND_UNRECORDED' AND object_id = ?1").bind(run.id).first<{ n: number }>();
+    expect(n!.n).toBe(0);
   });
 });

@@ -3,6 +3,7 @@ import type { ProviderAdapter, ProviderRequest, ProviderResponse } from "./types
 import { PROVIDER_TIMEOUT_MS } from "./timeout";
 import { PROVIDER_MAX_OUTPUT_TOKENS } from "./outputCeiling";
 import { finishReasonFrom } from "./finishReason";
+import { CLAUDE_SPEND_UNRECORDED, poolRefusal, type ClaudePool, type PoolKey, type SpendResult } from "./claudePool";
 
 /**
  * Anthropic Messages API adapter — a DIRECT vendor lane, used only when OpenRouter cannot serve a
@@ -36,6 +37,11 @@ export interface AnthropicOptions {
   backupApiKey?: string;
   /** West Peek's key only (a chief's run, LP or deal text, or the LP API lane): a credit refusal is named WEST_PEEK_KEY_REFUSED, never moved. */
   westPeekKeyOnly?: boolean;
+  /**
+   * The Boss OS Claude API pool (claudePool.ts), asked before every call and told after every billed one. Required:
+   * an adapter built without a pool could spend unseen, which is the hole this closes.
+   */
+  pool: ClaudePool;
   /** Injectable fetch — tests always pass a stub. */
   fetchImpl?: typeof fetch;
   /** Overridable so a test can prove the timeout path without waiting a minute. */
@@ -82,17 +88,30 @@ export function createAnthropicAdapter(options: AnthropicOptions): ProviderAdapt
   return {
     async complete(req: ProviderRequest): Promise<ProviderResponse> {
       if (!options.apiKey) throw new Error("credential_missing:anthropic");
+      // THE POOL FIRST: no answer, or any no, and nothing is sent to Anthropic (fail closed).
+      const pool = await options.pool.ask();
+      if (!pool.allow) throw poolRefusal(pool.stop, pool.line);
+      if (!pool.keys.westpeek) {
+        // West Peek's key is at its stop in the pool: the pool's order moves to hers only where this run may use it.
+        const stop = pool.stops.westpeek ?? "not allowed";
+        if (options.westPeekKeyOnly || !options.backupApiKey) throw poolRefusal(stop, `West Peek's key is stopped by the pool${options.westPeekKeyOnly ? "; this run may use no other key" : ""}`);
+        if (!pool.keys.seq) throw poolRefusal(pool.stops.seq ?? stop, "both pool keys are stopped");
+        const answer = await callWith(options.backupApiKey, req, "seq");
+        return { ...answer, keyFailover: { from: PRIMARY_KEY_NAME, to: BACKUP_KEY_NAME, reason: `claude pool: ${PRIMARY_KEY_NAME} ${stop}` } };
+      }
       try {
-        return await callWith(options.apiKey, req);
+        return await callWith(options.apiKey, req, "westpeek");
       } catch (err) {
         if (options.westPeekKeyOnly && isCreditError(err)) {
           throw new Error(`${err instanceof Error ? err.message : String(err)} [${WEST_PEEK_KEY_REFUSED}: West Peek's key refused for credit; a chief's run or LP or deal text never moves to seq.taylor's key]`);
         }
         if (!options.backupApiKey || !isCreditError(err)) throw err;
+        // Her key only where the pool said yes to it too; otherwise the credit refusal stands and the chain moves on.
+        if (!pool.keys.seq) throw new Error(`${err instanceof Error ? err.message : String(err)} [claude pool: ${BACKUP_KEY_NAME} ${pool.stops.seq ?? "not allowed"}; not moved]`);
         // Names only: which account answered rides on the answer (or the error) as ANTHROPIC_KEY_FAILOVER, never a key.
         const reason = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
         try {
-          const answer = await callWith(options.backupApiKey, req);
+          const answer = await callWith(options.backupApiKey, req, "seq");
           return { ...answer, keyFailover: { from: PRIMARY_KEY_NAME, to: BACKUP_KEY_NAME, reason } };
         } catch (second) {
           const why = second instanceof Error ? second.message : String(second);
@@ -102,7 +121,7 @@ export function createAnthropicAdapter(options: AnthropicOptions): ProviderAdapt
     },
   };
 
-  async function callWith(apiKey: string, req: ProviderRequest): Promise<ProviderResponse> {
+  async function callWith(apiKey: string, req: ProviderRequest, key: PoolKey): Promise<ProviderResponse> {
     const model = req.model ?? options.model;
     const content: Array<Record<string, unknown>> = [{ type: "text", text: req.inputs.join("\n\n") }];
     for (const img of req.images ?? []) {
@@ -143,20 +162,26 @@ export function createAnthropicAdapter(options: AnthropicOptions): ProviderAdapt
       content?: Array<{ type?: string; text?: string }>;
       usage?: { input_tokens?: number; output_tokens?: number };
     };
+    // A 200 is a billed call whatever its text: its one spend row goes to the pool before anything below can throw.
+    const inputTokens = body.usage?.input_tokens ?? 0;
+    const outputTokens = body.usage?.output_tokens ?? 0;
+    const poolSpend: SpendResult = await options.pool.spend({ model, inTokens: inputTokens, outTokens: outputTokens, key });
+    const unrecorded = poolSpend.recorded ? "" : ` [${CLAUDE_SPEND_UNRECORDED}: ${key} ${poolSpend.why ?? "not written"}]`;
     const text = (body.content ?? [])
       .filter((b) => b.type === "text" && typeof b.text === "string")
       .map((b) => b.text as string)
       .join("");
-    if (!text) throw new Error("provider_malformed_response");
+    if (!text) throw new Error(`provider_malformed_response${unrecorded}`);
 
     return {
       text,
       // Anthropic's stop_reason: "max_tokens" is the cap; "end_turn" / "stop_sequence" are stops.
       finishReason: finishReasonFrom(body.stop_reason),
       model: body.model ?? model,
+      poolSpend,
       usage: {
-        inputTokens: body.usage?.input_tokens ?? 0,
-        outputTokens: body.usage?.output_tokens ?? 0,
+        inputTokens,
+        outputTokens,
         // Anthropic bills out of band and reports no price on the response.
         costUsd: 0,
       },
