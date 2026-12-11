@@ -124,7 +124,7 @@ export function headMoved(startedHead, currentHead) {
 /** Called only when idle. Exits so launchd starts this claimer again on the code now checked out. */
 export function restartIfRepoMoved(startedHead, currentHead = repoHead(), exit = process.exit) {
   if (!headMoved(startedHead, currentHead)) return false;
-  console.log(`the repo moved from ${String(startedHead).slice(0, 10)} to ${String(currentHead).slice(0, 10)} since this claimer started; exiting ${EXIT_NEW_CODE} so launchd restarts it on the new code`);
+  console.log(`${new Date().toISOString()} the repo moved from ${String(startedHead).slice(0, 10)} to ${String(currentHead).slice(0, 10)} since this claimer started; exiting ${EXIT_NEW_CODE} so launchd restarts it on the new code`);
   exit(EXIT_NEW_CODE);
   return true;
 }

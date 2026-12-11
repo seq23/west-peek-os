@@ -192,20 +192,22 @@ export function extractAnswer(stdout, { whole = false } = {}) {
   return blocks[blocks.length - 1];
 }
 
-/** Is a seat's CLI actually on this machine? A seat we cannot run must never be claimed for. */
-async function seatInstalled(seat) {
+/**
+ * Is a seat's CLI actually on this machine? A seat we cannot run must never be claimed for.
+ * ONE call, the binary passed as an argument to `sh` (11 Dec 2026). The old first try handed execFile
+ * an argument list WITH the shell option, which Node 24 answers with DEP0190 on stderr every start:
+ * the seat claimer's error log held nothing else, so a real error would sit under that noise, and the
+ * warning was read as the cause of the planned exit-75 restarts.
+ */
+export async function binInstalled(bin) {
   try {
-    await execFileAsync("command", ["-v", SEATS[seat].bin], { shell: "/bin/sh" });
+    await execFileAsync("/bin/sh", ["-c", 'command -v "$1"', "sh", bin]);
     return true;
   } catch {
-    try {
-      await execFileAsync("/bin/sh", ["-c", `command -v ${SEATS[seat].bin}`]);
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
+const seatInstalled = (seat) => binInstalled(SEATS[seat].bin);
 
 /**
  * IS THE CODEX SEAT STILL ON THE SUBSCRIPTION?
@@ -574,6 +576,18 @@ async function selfTest() {
     ["a claimed Claude run with no plan token fails by name before any child starts (the real runOnSeat path)", async () => { const had = process.env.WP_CLAUDE_CODE_OAUTH_TOKEN; delete process.env.WP_CLAUDE_CODE_OAUTH_TOKEN; try { const r = await runOnSeat("claude_code", "ping", { maxSeconds: 5 }); return r.ok === false && r.error.startsWith(SEAT_TOKEN_MISSING); } finally { if (had !== undefined) process.env.WP_CLAUDE_CODE_OAUTH_TOKEN = had; } }],
     ["the run's log line names West Peek's plan, never the token value", () => { const n = seatAccountNote(claudeSeatEnv({ WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-secret-value" }, undefined, new Set())); return /West Peek plan token/.test(n) && !n.includes("wp-secret-value"); }],
     ["a Codex child never gets the Claude plan token", () => !("CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set())) && !("WP_CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set()))],
+    ["the seat check finds a real binary, refuses a missing one, and prints no Node deprecation warning (DEP0190, 11 Dec 2026)", async () => {
+      const seen = [];
+      const onWarn = (w) => seen.push(w.code ?? w.name);
+      process.on("warning", onWarn);
+      try {
+        const there = await binInstalled("sh");
+        const missing = await binInstalled("no-such-seat-binary-xyz");
+        const injected = await binInstalled("sh; echo pwned");
+        await new Promise((r) => setImmediate(r));
+        return there === true && missing === false && injected === false && seen.length === 0;
+      } finally { process.off("warning", onWarn); }
+    }],
   ];
   let failed = 0;
   for (const [name, fn] of cases) {
