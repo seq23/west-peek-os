@@ -292,7 +292,7 @@ const TOPICS: Topic[] = [
             <strong>A work card</strong> is a unit of work somebody owns with a next action. It moves through open, in progress, blocked, done and cancelled.
           </li>
           <li>
-            <strong>The sweep</strong> works the waiting employee-owned cards every five minutes, oldest first and as many as fit in a minute, up to three attempts each, and ends each Done or Blocked. A blocked card says what it was asked and what would clear it.
+            <strong>The sweep</strong> works the oldest employee-owned card every five minutes, up to three attempts, and ends it Done or Blocked. A blocked card says what it was asked and what would clear it.
           </li>
           <li>
             <strong>An approval card</strong> is raised whenever a reserved action is requested. Approving it executes the action and writes a receipt — who approved what, when, on what evidence.
