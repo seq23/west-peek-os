@@ -10,7 +10,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import path from "node:path";
@@ -477,6 +477,14 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket }, ex
   return { code: -1, out: String(stdout ?? ""), err: String(stderr ?? "") };
 }
 
+/** The reason the chief tool server cannot start on this Mac, or "" when its packages are installed. */
+export function chiefToolServerMissing(installed = (name) => existsSync(path.join(REPO_ROOT, "node_modules", name))) {
+  for (const name of ["@modelcontextprotocol/sdk", "zod"]) {
+    if (!installed(name)) return `${name} is not installed in this checkout's node_modules; run npm ci in ${REPO_ROOT}`;
+  }
+  return "";
+}
+
 export async function run(job, ctx, dependencies = {}) {
   const progress = ctx.progress ?? (() => {});
   if (job.phase !== PHASE) return { phase: PHASE, status: "failed", reason: `a partner session has one phase, SESSION (got ${job.phase})` };
@@ -492,6 +500,11 @@ export async function run(job, ctx, dependencies = {}) {
   let staged = [];
   try {
     if (ctx.workspace) {
+      // RUNS BUT INERT (10 Dec 2026): the tool server's MCP SDK was in package.json but never installed on the Mac, so every
+      // session's tools closed on connect and Wren told her partner "the chief tool server failed" as an ok result. A session
+      // that is meant to have tools and cannot start them is a failed run with its one-line fix, never a degraded ok.
+      const missing = (dependencies.toolServerMissing ?? chiefToolServerMissing)();
+      if (missing) return { phase: PHASE, status: "failed", reason: `CHIEF_TOOL_SERVER_UNAVAILABLE: ${missing}` };
       tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser,
         { root: workDir, attachments: () => staged, ...dependencies.worker });
       broker = await listenForChiefWorkspace(tools, signal);

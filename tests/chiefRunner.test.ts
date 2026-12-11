@@ -6,11 +6,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
+import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
 import { codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
 describe("chief runner", () => {
+  it("a session meant to have tools fails with the fix when the tool server's packages are not installed, never a degraded ok", async () => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } };
+    const runClaude = vi.fn();
+    try {
+      const result = await run(job, { jobDir, workspace: vi.fn() }, { toolServerMissing: () => "@modelcontextprotocol/sdk is not installed", runClaude });
+      expect(result.status).toBe("failed");
+      expect(result.reason).toContain("CHIEF_TOOL_SERVER_UNAVAILABLE");
+      expect(runClaude).not.toHaveBeenCalled();
+    } finally { await rm(jobDir, { recursive: true, force: true }); }
+    expect(chiefToolServerMissing()).toBe("");
+    expect(chiefToolServerMissing(() => false)).toContain("npm ci");
+  });
+
   it("exposes governed Workspace and team tools and closes the socket when the run ends", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } };
