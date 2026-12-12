@@ -112,6 +112,7 @@ import {
   quarterOf,
   rollingTopicMonths,
   runOfShowLines,
+  EVENT_PHOTO_NOTICE,
   sponsorshipAgreement,
   stageMoveProblem,
   isIdeaOrigin,
@@ -2085,7 +2086,7 @@ async function runTopics(env: Env, card: SweepCard, now: Date, search: TlcSearch
       topic: k.topic, angle: str(k.pick.angle), why_now: str(k.pick.why_now), criteria: k.pick.criteria ?? null,
       hands_on: str(k.pick.hands_on), take_home: str(k.pick.take_home), teacher_profile: str(k.pick.teacher_profile),
       ...(str(k.pick.ai_segment) ? { ai_segment: str(k.pick.ai_segment) } : {}),
-      run_of_show: runOfShowLines(str(k.pick.ai_segment) || null), sources: k.sources,
+      run_of_show: runOfShowLines(str(k.pick.ai_segment) || null), check_in_sign: EVENT_PHOTO_NOTICE, sources: k.sources,
     };
     await env.WP_OS_DB.prepare(
       "UPDATE tlc_event SET topic = ?2, angle = ?3, packet_json = ?4, sponsor_categories_json = ?5, status = 'TOPIC_PROPOSED', veto_until = ?6, topic_card_id = ?7, swap_flagged_at = NULL, updated_at = ?8 WHERE id = ?1",
