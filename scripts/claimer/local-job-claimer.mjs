@@ -437,6 +437,8 @@ async function runJob(run) {
         console.log(`[${run.id}] ${lastNote}`);
       },
       env: process.env,
+      // What a landing needs to ask, right before the merge, whether the partners' yes still stands (merge-gate.mjs).
+      land: { run_id: run.id, device_id: DEVICE_ID, base_url: BASE_URL },
       workspace,
     });
     if (!report || typeof report !== "object" || !report.phase || !report.status) {

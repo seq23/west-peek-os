@@ -877,6 +877,22 @@ export async function abandonRun(env: Env, runId: string, resolution: string, no
   return changed;
 }
 
+/**
+ * WITHDRAWN BEFORE ANY MACHINE EVER HAD IT (13 Dec 2026). One conditional write, so a claim in the same second wins and
+ * this says false. A job that was handed out and went back to the pool has been touched too: it may have acted.
+ */
+export async function withdrawUntouchedRun(env: Env, runId: string, resolution: string, now: Date = new Date()): Promise<boolean> {
+  const res = await env.WP_OS_DB.prepare(
+    `UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = ?2, updated_at = ?3
+      WHERE id = ?1 AND status = 'QUEUED' AND attempt_count = 0`,
+  )
+    .bind(runId, resolution, now.toISOString())
+    .run();
+  const changed = (res.meta?.changes ?? 0) > 0;
+  if (changed) await clearRunAttachments(env, runId, now);
+  return changed;
+}
+
 /** Read one queue row. Used by the router's wait and by the report route's checks. */
 export async function readRun(env: Env, runId: string): Promise<SeatRunRow | null> {
   return env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE id = ?1").bind(runId).first<SeatRunRow>();

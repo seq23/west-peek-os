@@ -32,7 +32,7 @@ import { practicesForCard, recordPartnerConstraints } from "./partnerConstraints
 import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, opensWithApproval, readApprovalReply, readAsks, stripLateThreadPrefix, type ApprovalReading, type Ask } from "../../shared/work/approvalReply";
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { isReplyToOurs } from "./emailThread";
-import { abandonRun } from "../ai/subscriptionSeats";
+import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
 import { alreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind } from "./requestReply";
 import { isEmailSendEnabled } from "../effects/resendClient";
 import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_RULE_KEYS, type KindRule } from "./kindRules";
@@ -1787,6 +1787,8 @@ export async function applyReport(
     const why = run.error ?? run.resolution ?? `the run ended ${run.status}`;
     await recordHistory(env, row, { run_id: run.id, phase: row.phase, status: run.status, reason: why.slice(0, 300) });
     await appendFinding(env, card.id, `${row.phase} did not finish on the Mac: ${why}`);
+    const stopped = row.phase === "LAND" ? await settleStop(env, card, { ...row, current_run_id: null }, null) : null;
+    if (stopped) return stopped;
     if (run.status === "ABANDONED" && stoppedOnPurpose(run.resolution)) {
       /*
        * A RUN STOPPED ON PURPOSE IS NOT A FAILED ATTEMPT (15 Nov 2026, wc_c548d043…). The partner tail
@@ -1839,6 +1841,9 @@ export async function applyReport(
   }
 
   const { report, problem } = readLocalJobReport(run.output_text);
+  // A partner's stop met this landing on the Mac: what GitHub shows decides who won, before anything else is said.
+  const stopped = row.phase === "LAND" ? await settleStop(env, card, { ...row, current_run_id: null }, report) : null;
+  if (stopped) return stopped;
   if (!report) {
     await recordHistory(env, row, { run_id: run.id, phase: row.phase, status: "UNREADABLE", reason: problem });
     return { finished: false, blocked: false, progressed: false, detail: `${row.phase} reported something the OS could not read: ${problem}` };
@@ -2654,6 +2659,9 @@ async function approveAtFiling(env: Env, card: WebPropertyChangeCard, row: WebPr
  */
 export const KEPT_FOR_NEXT_BUILD = "Kept for the next build: the build running now started before you wrote this. Your changes are built next, and the new preview carries them.";
 
+/** A stop read while the Mac may be merging: what is true, and nothing more (13 Dec 2026). */
+export const STOP_AT_LANDING = "Read while this was already on its way live. It stops if there is still time; you both hear which by email.";
+
 /** How a reply the plan never saw is acknowledged: it is planned in (see `applyPlan`). */
 export const REPLANNED_WITH_REPLY = "Planned in: the plan being written started before you wrote this, so it is being written again with your words. Nothing was sent or built from the one that missed them.";
 
@@ -2709,19 +2717,76 @@ interface PartnerWords {
   rebuildBy: Partner | null;
 }
 
+/** What the partner wants instead of the landing: hold it, change it first, or see it first. */
+type TakenBack = "STOP" | "CHANGES" | "PREVIEW";
+/** A stop that reached a landing the Mac had already been handed: whether it beat the merge is not known yet. */
+const STOP_WHILE_LANDING = "web_property_change.stop_while_landing";
+const LANDING_STOP_SETTLED = "web_property_change.landing_stop_settled";
+
+interface PendingStop {
+  by: Partner;
+  what: TakenBack;
+  said: string;
+}
+
 /**
- * A STOP OR A CHANGE FROM EITHER PARTNER BEATS AN EARLIER YES, UNTIL IT IS LIVE (her ruling, 13 Dec 2026). The yes is
- * taken back on the record (approval, publish and force), the landing queued or running on the Mac is closed (the Mac
- * asks before every step and stops), the job goes back to its build, and BOTH partners are told once, in one line each.
- * Null when there was no yes to take back.
+ * The partner's stop this landing still has to answer (a STOP outranks a change said beside it), and whether the last
+ * one was already answered "it is live". Unreadable throws: the tick and the Mac both treat that as not known.
  */
-async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Partner, what: "STOP" | "CHANGES", said: string): Promise<WebPropertyChangeRow | null> {
-  if (!row.land_approved_at && !row.forced_by) return null;
-  const yesBy = approvingPartner(row.forced_by ?? row.land_approved_by);
-  if (row.phase === "LAND" && row.current_run_id) {
-    const run = await readRun(env, row.current_run_id);
-    if (run && (run.status === "QUEUED" || run.status === "CLAIMED")) await abandonRun(env, run.id, `${by.firstName} said "${said.slice(0, 60)}" before it was live; this landing will not run.`);
+async function pendingStop(env: Env, cardId: string): Promise<{ stop: PendingStop | null; toldItIsLive: boolean }> {
+  const rows =
+    (
+      await env.WP_OS_DB.prepare(
+        `SELECT event_type, actor_id, payload_json FROM event_record
+          WHERE object_type = 'work_card' AND object_id = ?1 AND event_type IN (?2, ?3) ORDER BY rowid DESC LIMIT 20`,
+      )
+        .bind(cardId, STOP_WHILE_LANDING, LANDING_STOP_SETTLED)
+        .all<{ event_type: string; actor_id: string | null; payload_json: string }>()
+    ).results ?? [];
+  const open: PendingStop[] = [];
+  const toldItIsLive = rows[0]?.event_type === LANDING_STOP_SETTLED && (JSON.parse(rows[0].payload_json) as { merged?: string }).merged === "YES";
+  for (const r of rows) {
+    if (r.event_type === LANDING_STOP_SETTLED) break;
+    const p = JSON.parse(r.payload_json) as { what?: TakenBack; said?: string };
+    const by = approvingPartner(r.actor_id);
+    if (by && p.what) open.push({ by, what: p.what, said: p.said ?? "" });
   }
+  return { stop: open.find((x) => x.what === "STOP") ?? open[0] ?? null, toldItIsLive };
+}
+
+/**
+ * COULD AN EARLIER LANDING OF THIS CARD HAVE MERGED? Read from the last LAND job a machine was handed. Only the Mac's own
+ * reading of GitHub ("merged": "NO") says it did not; a job that failed, went quiet or said nothing is not a no.
+ */
+async function mergeMayHaveHappened(env: Env, cardId: string): Promise<boolean> {
+  if ((await readParts(env, cardId)).some((p) => p.merge_sha)) return true;
+  const last = await env.WP_OS_DB.prepare(
+    `SELECT status, output_text FROM subscription_seat_run
+      WHERE work_card_id = ?1 AND run_kind = 'LOCAL_JOB' AND attempt_count > 0 AND json_extract(job_json, '$.phase') = 'LAND'
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+  )
+    .bind(cardId)
+    .first<{ status: string; output_text: string | null }>();
+  if (!last) return false;
+  return last.status !== "REPORTED" || readLocalJobReport(last.output_text).report?.merged !== "NO";
+}
+
+const yesOf = (row: WebPropertyChangeRow): string => {
+  const yesBy = approvingPartner(row.forced_by ?? row.land_approved_by ?? row.plan_approved_by);
+  return yesBy ? `${yesBy.firstName}'s` : "the";
+};
+
+/** One line to both partners, on the card and by email. A send that fails is logged and never undoes the stop. */
+async function tellBoth(env: Env, card: WebPropertyChangeCard, by: Partner, label: string, subjectTail: string, line: string, said: string): Promise<void> {
+  await appendFinding(env, card.id, `${line} The words: "${said.slice(0, 300)}"`);
+  const { tellPartner } = await import("./handOff");
+  for (const to of [by, otherPartner(by)]) {
+    await tellPartner(env, { cardId: card.id, to, label, line, subjectTail }).catch((err) => console.error("stop or change: not told", to.firmUserId, err));
+  }
+}
+
+/** The yes comes off the record and the job goes back to its build. Only ever called once nothing can still land on it. */
+async function clearTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Partner, what: TakenBack, said: string): Promise<WebPropertyChangeRow> {
   const patch: Partial<WebPropertyChangeRow> = {
     land_approved_at: null, land_approved_by: null, publish_approved_at: null, publish_approved_by: null, forced_by: null, forced_at: null, forced_placeholders_json: null,
     // A change is seen before it lands, whatever was said before it; a stop leaves the preview to be approved again.
@@ -2729,11 +2794,6 @@ async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPro
     ...(row.phase === "LAND" ? { phase: "BUILD" as const, current_run_id: null } : {}),
   };
   await update(env, card.id, patch);
-  const line =
-    what === "STOP"
-      ? `${by.firstName} said stop before it was live, so nothing goes live. ${yesBy ? `${yesBy.firstName}'s` : "The"} earlier yes no longer counts. It waits until one of you says go.`
-      : `${by.firstName} asked for a change before it was live, so ${yesBy ? `${yesBy.firstName}'s` : "the"} earlier yes no longer counts. I'm building the change, and a new preview follows.`;
-  await appendFinding(env, card.id, `${line} The words: "${said.slice(0, 300)}"`);
   await appendEvent(env, {
     eventType: "web_property_change.yes_taken_back",
     actorType: "firm_user",
@@ -2741,13 +2801,151 @@ async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPro
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { by: by.firmUserId, what, yes_was: yesBy?.firmUserId ?? null, phase: row.phase, said: said.slice(0, 300) },
+    payload: { by: by.firmUserId, what, yes_was: approvingPartner(row.forced_by ?? row.land_approved_by)?.firmUserId ?? null, phase: row.phase, said: said.slice(0, 300) },
   });
-  const { tellPartner } = await import("./handOff");
-  for (const to of [by, otherPartner(by)]) {
-    await tellPartner(env, { cardId: card.id, to, label: what === "STOP" ? "Stopped" : "Changed", line, subjectTail: what === "STOP" ? "stopped" : "changing first" }).catch((err) => console.error("yes taken back: not told", to.firmUserId, err));
-  }
   return { ...row, ...patch };
+}
+
+const WHAT_NEXT: Record<TakenBack, string> = {
+  STOP: "It waits until one of you says go.",
+  CHANGES: "I'm building the change, and a new preview follows.",
+  PREVIEW: "You see the preview first, and it goes live only on a new yes.",
+};
+const WHAT_SAID: Record<TakenBack, string> = { STOP: "said stop", CHANGES: "asked for a change", PREVIEW: "asked to see a preview first" };
+const WHAT_LABEL: Record<TakenBack, [string, string]> = { STOP: ["Stopped", "stopped"], CHANGES: ["Changed", "changing first"], PREVIEW: ["Preview first", "preview first"] };
+
+/**
+ * A STOP OR A CHANGE FROM EITHER PARTNER BEATS AN EARLIER YES, UNTIL IT IS LIVE (her ruling, 13 Dec 2026). BOTH partners
+ * are told, in one line each, and the line is only ever what is certain:
+ *
+ *   CERTAIN   — no machine was ever handed a landing of it. The queued landing is withdrawn in one conditional write
+ *               (`withdrawUntouchedRun`), the yes comes off the record, and "nothing goes live" is true.
+ *   LANDING   — the Mac holds the landing, or held one that never said whether it merged. Nothing is promised. The stop is
+ *               recorded (STOP_WHILE_LANDING), the Mac asks `mayMergeNow` in the second before the merge and is refused,
+ *               and its report settles it (`settleStop`): stopped in time, or already live with how to undo it. The yes
+ *               stays on the record until then, because if the merge won it landed on that yes (trigger 0220).
+ *
+ * `landing` true means the second. Null when there was no yes to take back.
+ */
+async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Partner, what: TakenBack, said: string): Promise<{ row: WebPropertyChangeRow; landing: boolean } | null> {
+  if (!row.land_approved_at && !row.forced_by && row.phase !== "LAND") return null;
+  if (row.phase === "LAND") {
+    const untouched = !(await mergeMayHaveHappened(env, card.id)) && (!row.current_run_id || (await withdrawUntouchedRun(env, row.current_run_id, `${by.firstName} ${WHAT_SAID[what]} before any machine took this landing; it will not run.`)));
+    if (!untouched) {
+      const { stop: already, toldItIsLive } = await pendingStop(env, card.id);
+      // Said again while the Mac still has it: nothing new to record or to email, unless a change became a stop. The same
+      // once both were told it is live: the landing only finishes its checks, and the undo is theirs to ask for.
+      if (toldItIsLive || (already && (already.what === what || already.what === "STOP"))) return { row, landing: true };
+      await appendEvent(env, {
+        eventType: STOP_WHILE_LANDING,
+        actorType: "firm_user",
+        actorId: by.firmUserId,
+        objectType: "work_card",
+        objectId: card.id,
+        firmScope: card.firm_scope,
+        payload: { what, said: said.slice(0, 300), run_id: row.current_run_id },
+      });
+      await tellBoth(env, card, by, "Landing now", "stop received while landing", `${by.firstName} ${WHAT_SAID[what]} while this was already on its way live. It stops if there is still time. I can't promise that yet: you both hear which as soon as I know.`, said);
+      return { row, landing: true };
+    }
+  }
+  const line = `${by.firstName} ${WHAT_SAID[what]} before it was live, so ${yesOf(row)} earlier yes no longer counts and nothing goes live on it. ${WHAT_NEXT[what]}`;
+  const open = await clearTheYes(env, card, row, by, what, said);
+  await tellBoth(env, card, by, ...WHAT_LABEL[what], line, said);
+  return { row: open, landing: false };
+}
+
+/**
+ * MAY THE MAC MERGE, RIGHT NOW? Asked by the Mac in the second before `gh pr merge` (scripts/duties/merge-gate.mjs), after
+ * minutes of checks in which a partner may have written. YES only when this run is still the card's landing and no
+ * partner's stop stands against it. WAIT while a partner's words on the card are unread: they may be a stop, and the
+ * sweep reads them within a minute. A read that fails throws, and the Mac treats anything but a yes as a no.
+ */
+export async function mayMergeNow(env: Env, runId: string): Promise<{ answer: "YES" | "WAIT" | "NO"; why: string }> {
+  const at = await env.WP_OS_DB.prepare(
+    `SELECT c.id, c.state, c.held_at, c.merged_into_card_id, r.status, w.phase, w.current_run_id
+       FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id JOIN web_property_change w ON w.work_card_id = c.id
+      WHERE r.id = ?1`,
+  )
+    .bind(runId)
+    .first<{ id: string; state: string; held_at: string | null; merged_into_card_id: string | null; status: string; phase: string; current_run_id: string | null }>();
+  if (!at) return { answer: "NO", why: "this run belongs to no website job" };
+  if (at.status !== "CLAIMED" || at.phase !== "LAND" || at.current_run_id !== runId) return { answer: "NO", why: "this is no longer the card's landing" };
+  if (at.held_at || at.merged_into_card_id || !["OPEN", "IN_PROGRESS"].includes(at.state)) return { answer: "NO", why: `the card is ${at.held_at ? "held" : at.merged_into_card_id ? "merged into another" : at.state.toLowerCase()}` };
+  const { stop } = await pendingStop(env, at.id);
+  if (stop) return { answer: "NO", why: `${stop.by.firstName} ${WHAT_SAID[stop.what]}: "${stop.said.slice(0, 120)}"` };
+  const unread = (await env.WP_OS_DB.prepare("SELECT author_id FROM work_card_note WHERE work_card_id = ?1 AND acknowledged_at IS NULL").bind(at.id).all<{ author_id: string }>()).results ?? [];
+  const writer = unread.map((n) => approvingPartner(n.author_id)).find(Boolean);
+  if (writer) return { answer: "WAIT", why: `${writer.firstName} wrote on this card and it has not been read yet` };
+  return { answer: "YES", why: "the yes stands" };
+}
+
+/** How many sweeps may try to learn whether a stopped landing merged before both partners are told it is not known. */
+const SETTLE_TRIES = 3;
+
+/**
+ * THE LANDING ANSWERED: DID THE STOP WIN? Read from what the Mac saw on GitHub, never from the fact that the run failed.
+ * Null when no stop stands, or when the report's ordinary handling goes on (it is live; or not known yet, so the landing
+ * is asked again and the Mac looks at GitHub before anything else).
+ */
+async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport | null): Promise<RunOutcome | null> {
+  const { stop } = await pendingStop(env, card.id);
+  if (!stop) return null;
+  const { by, what, said } = stop;
+  if (report?.parts?.length) await recordPartReports(env, card.id, report.parts, "LAND");
+  const parts = await readParts(env, card.id);
+  const live = parts.filter((p) => p.merge_sha).map((p) => p.repo);
+  // Several repos: each part's own merge. One repo: the merge it reports, or what the Mac read on GitHub.
+  const whole = parts.length ? live.length === parts.length : Boolean(report?.merge_sha) || report?.merged === "YES";
+  const merged = whole ? "YES" : live.length ? "PART" : report?.merged === "NO" ? "NO" : "UNKNOWN";
+  if (merged === "UNKNOWN" && card.work_attempts < SETTLE_TRIES) return null;
+  const settled = (): Promise<void> =>
+    appendEvent(env, {
+      eventType: LANDING_STOP_SETTLED,
+      actorType: "system",
+      actorId: "web_property_change",
+      objectType: "work_card",
+      objectId: card.id,
+      firmScope: card.firm_scope,
+      payload: { by: by.firmUserId, what, merged, live_repos: live },
+    }).then(() => undefined);
+  const where = row.property_host ?? row.target_repo;
+
+  if (merged === "YES") {
+    await settled();
+    const words = what === "CHANGES" ? (await keptForNextBuild(env, card.id)) : null;
+    const next = words?.words ? await deferWork(env, card, row, { ask: words.words, due_at: new Date().toISOString(), words: words.words, site_change: true }) : null;
+    if (next) await words!.take(`This went live before your change reached it. Your change is its own job now (${next}).`);
+    const change = what !== "CHANGES" ? "" : next ? " The change is not in it: I've started it as its own job, and a preview follows." : ` The change is not in it: email it to me as a new request and it is built on top.`;
+    await tellBoth(
+      env, card, by, "It is live", "live, the stop came too late",
+      `${by.firstName} ${WHAT_SAID[what]} too late: this change to ${where} was already merged, so it ${report?.status === "ok" ? "is live" : "is live or about to be"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
+      said,
+    );
+    return null;
+  }
+
+  await settled();
+  const yes = yesOf(row);
+  const open = await clearTheYes(env, card, row, by, what, said);
+  if (merged === "NO") {
+    await tellBoth(env, card, by, ...WHAT_LABEL[what], `Stopped in time: nothing went live. ${by.firstName} ${WHAT_SAID[what]}, so ${yes} earlier yes no longer counts. ${WHAT_NEXT[what]}`, said);
+    if (what !== "STOP") return { finished: false, blocked: false, progressed: true, detail: `The landing was stopped before the merge: ${by.firstName} ${WHAT_SAID[what]}.` };
+    return blockHeld(env, card, said, by);
+  }
+  const line =
+    merged === "PART"
+      ? `Only part of this stopped in time. Already live: ${live.join(", ")}. Not live: ${parts.filter((p) => !p.merge_sha).map((p) => p.repo).join(", ")}. The rest waits until one of you says go.`
+      : `I could not confirm whether this went live before ${by.firstName}'s stop, so please look at ${where}. Nothing more happens on it until one of you says go.`;
+  await tellBoth(env, card, by, merged === "PART" ? "Partly live" : "Not sure", merged === "PART" ? "partly live" : "please look", line, said);
+  const detail = await blockCard(env, { ...card, ...open, id: card.id }, {
+    reason: "a_question_for_you",
+    trying: card.title,
+    employee: PORTER_NAME,
+    who: whoFor(card),
+    detail: `${line} Reply "approved" to let it go live, or email me "undo this change on ${where}".`.slice(0, 900),
+  });
+  return { finished: false, blocked: true, progressed: false, detail };
 }
 
 async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, deps: { readIntent: ReplyIntentReader; answerQuestion?: QuestionAnswerer }): Promise<PartnerWords> {
@@ -2776,12 +2974,32 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
     return { atPreview, runCurrent: buildOnMac || (atPreview && !!r.current_run_id) };
   };
   let { atPreview, runCurrent } = await where(row);
-  const reading = answer ? (await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, deps.readIntent)).reading : null;
+  const answerRead = answer ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, deps.readIntent) : null;
+  const reading = answerRead?.reading ?? null;
   let rebuildWith: string | null = null;
   let rebuildBy: Partner | null = null;
   const answeredByPartner = answerer(card);
   if (answer && answeredByPartner && reading?.kind === "REFUSED") {
     return { held: answer, heldBy: answeredByPartner, rebuildWith, rebuildBy };
+  }
+  // A card that stopped on its way live, answered with a change (13 Dec 2026): the next landing would have shipped without it.
+  const changesAtLanding = answer && answeredByPartner && row.phase === "LAND" ? answerRead?.changes : null;
+  if (changesAtLanding && answeredByPartner) {
+    const open = await takeBackTheYes(env, card, row, answeredByPartner, "CHANGES", answer!);
+    if (open?.landing) {
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope, acknowledged_at, response)
+         SELECT ?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?6
+          WHERE NOT EXISTS (SELECT 1 FROM work_card_note WHERE work_card_id = ?2 AND author_id = ?3 AND body = ?4)`,
+      )
+        .bind(`wcn_${crypto.randomUUID()}`, card.id, answeredByPartner.firmUserId, changesAtLanding, card.firm_scope, KEPT_FOR_NEXT_BUILD)
+        .run();
+    } else if (open) {
+      row = open.row;
+      ({ atPreview, runCurrent } = await where(row));
+      rebuildWith = changesAtLanding;
+      rebuildBy = answeredByPartner;
+    }
   }
   // 2 · Notes nobody has read yet. EVERY unread note is acknowledged here (the sweep takes a held
   //     card only while one is unread, so an unread note left behind would spin it): the
@@ -2827,7 +3045,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
     const read = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: body }, deps.readIntent);
     const keyword = read.reading;
     if (!held && keyword.kind === "REFUSED") {
-      await ack("Held: nothing is built or landed until you say otherwise.");
+      await ack(row.phase === "LAND" ? STOP_AT_LANDING : "Held: nothing is built or landed until you say otherwise.");
       held = body;
       heldBy = writer;
       continue;
@@ -2844,7 +3062,15 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       await recordForce(env, card, row, writer.firmUserId);
       continue;
     }
-    if (keyword.kind === "PREVIEW" && !row.land_approved_at) {
+    if (keyword.kind === "PREVIEW" && (row.phase === "LAND" || row.forced_by || row.land_approved_at)) {
+      // Already on its way live: "show me first" takes the yes back like any change, and promises only what is certain.
+      const open = await takeBackTheYes(env, card, row, writer, "PREVIEW", body);
+      await ack(open?.landing ? STOP_AT_LANDING : "Noted: it goes back to its preview and waits for a yes before it lands.");
+      row = open?.row ?? row;
+      ({ atPreview, runCurrent } = await where(row));
+      continue;
+    }
+    if (keyword.kind === "PREVIEW") {
       // "preview" at any point before landing: see it on a preview link first.
       await ack("Noted: it will stop at a preview link and ask you before it lands.");
       await update(env, card.id, { preview_only: 1 });
@@ -2868,16 +3094,18 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
      * A CHANGE AFTER A YES (13 Dec 2026): the yes was for a site without it. It is taken back, both partners are told,
      * and the change is built and previewed. A landing already queued or on the Mac is closed first.
      */
-    if (!held && intent?.changes && intent.kind !== "STOP" && (row.land_approved_at || row.forced_by)) {
+    if (!held && intent?.changes && intent.kind !== "STOP" && (row.land_approved_at || row.forced_by || row.phase === "LAND")) {
       const open = await takeBackTheYes(env, card, row, writer, "CHANGES", body);
       if (open) {
-        row = open;
+        row = open.row;
         // From here the change goes the way any change goes: kept while a build is current, else a rebuild and a new preview.
+        // While the Mac is landing it is kept too: a landing that stops rebuilds with it, one that won starts it as its own job.
         ({ atPreview, runCurrent } = await where(row));
+        runCurrent ||= open.landing;
       }
     }
     if (intent?.kind === "STOP" && !held) {
-      await ack("Held: nothing is built or landed until you say otherwise.");
+      await ack(row.phase === "LAND" ? STOP_AT_LANDING : "Held: nothing is built or landed until you say otherwise.");
       held = body;
       heldBy = writer;
       continue;
@@ -3098,24 +3326,29 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
   return answer;
 }
 
+/** The card holds on a partner's stop. A stop that met a landing never comes here until the landing has answered (the tick). */
 async function holdCard(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, said: string, by: Partner | null = answerer(card)): Promise<RunOutcome> {
-  const who = by?.email ?? "a partner";
-  // A yes given before this stop no longer counts, and a landing not live yet is closed (13 Dec 2026).
-  if (by) row = (await takeBackTheYes(env, card, row, by, "STOP", said)) ?? row;
+  // A yes given before this stop no longer counts (13 Dec 2026).
+  if (by) row = (await takeBackTheYes(env, card, row, by, "STOP", said))?.row ?? row;
   if (row.current_run_id) {
     const run = await readRun(env, row.current_run_id);
     if (run?.status === "QUEUED") {
-      await abandonRun(env, run.id, `${who} said "${said.slice(0, 60)}" — the card is held and this phase will not run.`);
+      await abandonRun(env, run.id, `${by?.email ?? "a partner"} said "${said.slice(0, 60)}" — the card is held and this phase will not run.`);
       await update(env, card.id, { current_run_id: null });
     }
   }
-  await appendFinding(env, card.id, `Held by ${who}: "${said.slice(0, 400)}". Nothing is built or landed until they say otherwise.`);
+  return blockHeld(env, card, said, by);
+}
+
+/** The card waits on the partners because one of them said stop, and nothing can still land. */
+async function blockHeld(env: Env, card: WebPropertyChangeCard, said: string, by: Partner | null): Promise<RunOutcome> {
+  await appendFinding(env, card.id, `Held by ${by?.email ?? "a partner"}: "${said.slice(0, 400)}". Nothing is built or landed until they say otherwise.`);
   const why = await blockCard(env, card, {
     reason: "a_question_for_you",
     trying: card.title,
     employee: PORTER_NAME,
     who: whoFor(card),
-    detail: waitDetail("HELD_BY_YOU", { what: said }).slice(0, 900),
+    detail: waitDetail("HELD_BY_YOU", { what: said, by: by && by.email !== card.requested_by_email?.trim().toLowerCase() ? by.firstName : null }).slice(0, 900),
   });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }
@@ -3738,7 +3971,11 @@ export async function runWebPropertyChangeCard(
   // 0 · "STOP" OR A CHANGE FROM EITHER PARTNER, at any point after the plan was approved and before it is live.
   if (row.plan_approved_at) {
     const words = await heldByPartner(env, card, row, { readIntent, answerQuestion });
-    if (words.held) return holdCard(env, card, row, words.held, words.heldBy);
+    if (words.held) {
+      const taken = words.heldBy ? await takeBackTheYes(env, card, row, words.heldBy, "STOP", words.held) : null;
+      // A stop that met the landing on the Mac: the tick carries on, so the landing's report is read, or the Mac is asked.
+      if (!taken?.landing) return holdCard(env, card, taken?.row ?? row, words.held, words.heldBy);
+    }
     // A note may have changed the row (a force, "preview first", an answer): read it back.
     row = (await readWebPropertyChange(env, card.id)) ?? row;
     // Changes said in a note (or a late reply on an earlier thread) while the preview waits: rebuild with them.

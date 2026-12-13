@@ -419,6 +419,11 @@ export interface LocalJobReport {
   proof?: string;
   /** LAND: the merge and what curl saw. */
   merge_sha?: string;
+  /**
+   * LAND, on any report that is not ok (13 Dec 2026): what GitHub showed when the landing ended, read by the SCRIPT.
+   * Absent means it was not read, which is never a no (`settleStop`).
+   */
+  merged?: "YES" | "NO";
   live_proof?: string;
   /** Anything the model wants on the card as a finding. */
   notes?: string;
@@ -492,6 +497,7 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
     check_url: str(r.check_url),
     proof: str(r.proof),
     merge_sha: str(r.merge_sha),
+    ...(r.merged === "YES" || r.merged === "NO" ? { merged: r.merged } : {}),
     live_proof: str(r.live_proof),
     notes: str(r.notes),
     placeholders: strs(r.placeholders),

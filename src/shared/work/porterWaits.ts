@@ -55,6 +55,8 @@ export interface PorterWaitFill {
   /** The preview URL, the key's name, the partner's own words, what was tried — whatever the kind names. */
   what?: string | null;
   why?: string | null;
+  /** HELD_BY_YOU: the first name of the partner who said stop, who may not be the one reading. */
+  by?: string | null;
   /** The site list for WHICH_SITE. */
   hosts?: string | null;
   /** Where the vault looked, for MISSING_SECRET. */
@@ -117,7 +119,7 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
   }),
   HELD_BY_YOU: (f) => ({
     waiting: "your word to carry on",
-    why: `you said ${q((f.what ?? "stop").slice(0, 200))}, so nothing is built or landed until you say otherwise`,
+    why: `${f.by ?? "you"} said ${q((f.what ?? "stop").slice(0, 200))}, so nothing is built or landed until you say otherwise`,
     clear: `reply ${q("approved")} to carry on, ${q("changes: <what to change>")} to re-plan, or ${q("drop it")} to close it`,
   }),
   QUESTION_NOT_A_JOB: (f) => ({
