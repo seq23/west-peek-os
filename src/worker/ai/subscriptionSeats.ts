@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
 import { LOCAL_JOB_QUEUE_SECONDS, readPartnerSessionReport } from "../../shared/work/localJobs";
+import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
 import { capabilitiesAllow, clearEndedAttachments, clearRunAttachments, readRefs, type AttachmentKind, type SeatAttachmentRef } from "./seatAttachments";
 
@@ -759,8 +760,8 @@ export async function reportRun(
    * sentence, so the adapter throws and the chain moves on to the paid search lane. The claimer also
    * checks this before it reports; this is the wall that does not depend on the claimer being right.
    */
-  const row = await env.WP_OS_DB.prepare("SELECT needs_search, task_class FROM subscription_seat_run WHERE id = ?1")
-    .bind(input.runId).first<{ needs_search: number; task_class: string | null }>();
+  const row = await env.WP_OS_DB.prepare("SELECT needs_search, task_class, run_kind FROM subscription_seat_run WHERE id = ?1")
+    .bind(input.runId).first<{ needs_search: number; task_class: string | null; run_kind: string }>();
   let output = input.outputText;
   let chiefFailure: string | null = null;
   if (row?.task_class === "partner-session" && hasOutput) {
@@ -820,6 +821,8 @@ export async function reportRun(
       WHERE id = (SELECT work_card_id FROM subscription_seat_run WHERE id = ?1 AND run_kind = 'LOCAL_JOB')
         AND state IN ('OPEN', 'IN_PROGRESS') AND lease_until > ?2`,
   ).bind(input.runId, now.toISOString()).run().catch(() => undefined);
+  // …and that tick is the next minute's, not up to five minutes away (13 Dec 2026, wc_55eb94a3).
+  if (row?.run_kind === "LOCAL_JOB") await workSweepDueNow(env, now);
   if (ok) {
     // A real answer proves the plan has usage again; do not make it wait out a cooldown it no longer needs.
     const seatRow = await env.WP_OS_DB.prepare("SELECT seat FROM subscription_seat_run WHERE id = ?1")

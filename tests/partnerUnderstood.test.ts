@@ -64,7 +64,11 @@ describe("step 1: Got it, in his words", () => {
     const card = await cardFor("Sensori");
     expect(sent).toHaveLength(0);
     const read: SeatRead = async () => ({ ok: true, detail: "ok", text: firstRead({ asks: [ASK_1, ASK_2, ASK_3, `something he never wrote`], next: `Wren looks at Sensori first.` }) });
+    // Reading his email makes the work sweep due at once, so his card starts on the next minute's tick (wc_55eb94a3).
+    const sweepDue = async () => (await env.WP_OS_DB.prepare("SELECT next_run_at FROM scheduled_job WHERE job_key = 'employee_work_sweep'").first<{ next_run_at: string }>())!.next_run_at;
+    await env.WP_OS_DB.prepare("UPDATE scheduled_job SET next_run_at = '2099-01-01T00:00:00.000Z' WHERE job_key = 'employee_work_sweep'").run();
     expect(await sendUnderstoodReplies(env, new Date(), read)).toBe(1);
+    expect(Date.parse(await sweepDue())).toBeLessThanOrEqual(Date.now());
     expect(await sendUnderstoodReplies(env, new Date(), read), "a second tick sends nothing").toBe(0);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe("sequoia@westpeek.ventures");
