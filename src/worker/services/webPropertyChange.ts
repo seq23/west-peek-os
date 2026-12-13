@@ -273,6 +273,8 @@ export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLO
  */
 export async function partnerMailHeld(env: Env, cardId: string, notice: { kind: NoticeKind; cause: string } | null | undefined): Promise<string | null> {
   if (notice?.kind === "PREVIEW" && notice.cause.startsWith("resend:")) return null;
+  // Landed by hand: the job is live and closed, so there is no staged rebuild left to keep quiet about.
+  if (notice?.kind === "DONE" && notice.cause.startsWith(LANDED_BY_HAND)) return null;
   const row = await readWebPropertyChange(env, cardId);
   if (!row || !(row.branch?.endsWith(STAGE_SUFFIX) || row.refresh_intent === "CHANGES")) return null;
   const why = await rebuildWords(env, cardId, row).catch(() => null);
@@ -398,6 +400,24 @@ export async function remindRequesterByEmail(
   const { reAskCause } = await import("./requestReply");
   const out = await tellRequester(env, card, { kind, cause: reAskCause(nag, row.blocked_at) }, email);
   return { sent: out.sent, reason: out.reason, failed: out.failed === true };
+}
+
+/** The cause of the "it's live" notice for a job landed by hand: one per merge. */
+const LANDED_BY_HAND = "landed-by-hand:";
+
+/**
+ * A JOB LANDED BY HAND TELLS THE PARTNER WHO ASKED (her words, 13 Dec 2026: "why hasnt scooter been email ?"). The
+ * hand-back closed wc_3dcb44f1 DONE and emailed nobody. The same DONE email a Mac landing sends, on the same thread,
+ * with what went live and whose approval took it live. Once per merge (`work_card_notice`).
+ */
+export async function tellLandedByHand(env: Env, cardId: string, landed: { prUrl: string; mergeSha: string; approvedBy: string }): Promise<{ sent: boolean; reason: string }> {
+  const card = await env.WP_OS_DB.prepare("SELECT id, title, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id FROM work_card WHERE id = ?1").bind(cardId).first<WebPropertyChangeCard>();
+  const email = card ? await porterNoticeEmail(env, cardId, "DONE") : null;
+  if (!card || !email) return { sent: false, reason: "the job's record could not be read, so there was nothing to send" };
+  // With no curl proof on the record there is no live link to name, and the email never claims a check nobody ran.
+  const sections = email.sections.filter((s) => !s.label.startsWith("Live now") || s.bullets.some((b) => b.includes("http")));
+  sections.unshift({ label: "What went live", bullets: [`${landed.prUrl}, merged as ${landed.mergeSha.slice(0, 7)}`, `Approved by ${landed.approvedBy}.`] });
+  return tellRequester(env, card, { kind: "DONE", cause: `${LANDED_BY_HAND}${landed.mergeSha}` }, { what: email.what, tldr: email.tldr, tldrBullets: email.tldrBullets, sections, ask: email.ask ?? null });
 }
 
 /**

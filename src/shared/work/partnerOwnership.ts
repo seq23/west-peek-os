@@ -68,6 +68,16 @@ export const canPublish = canApprove;
 export const canForce = canApprove;
 export const canSteer = canApprove;
 
+/**
+ * WHOSE WORD A HAND-TYPED APPROVER NAMES ("Scooter (reply inm_…)", "Sequoia: topbarz can stay live"): the ONE partner
+ * it names. Null when it names neither or both: an approval is never credited on a guess. Pure.
+ */
+export function approverNamedIn(words: string | null | undefined): Partner | null {
+  const text = String(words ?? "").toLowerCase();
+  const named = PARTNERS.filter((p) => [p.firstName, p.email, p.firmUserId].some((n) => new RegExp(`(?<![a-z0-9._@-])${esc(n.toLowerCase())}(?![a-z0-9_@-]|\\.[a-z0-9])`).test(text)));
+  return named.length === 1 ? named[0]! : null;
+}
+
 // ── THE WORDS ───────────────────────────────────────────────────────────────────────────────────
 
 export type OwnershipIntent =

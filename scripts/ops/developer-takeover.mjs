@@ -6,7 +6,8 @@
  *   npm run -s vault:run -- node scripts/ops/developer-takeover.mjs hand-back wc_… --note "what was done" [--all-done] [--finished-at <ISO>] [--covers inm_…,inm_…]
  *     --covers: his emails from during the takeover that the developer's work already answers; they do not reopen the card *     --pr <url> --merge-sha <sha> --check-green-at <ISO> --approved-by "<whose word>" [--live-proof "…"]: a website job built
  *       by hand and landed; recorded on the card (trigger 0219) so an --all-done hand-back closes it DONE. Read the green from
- *       `gh pr checks`, never from memory; approved-by names the reply or the requester whose word took it live.
+ *       `gh pr checks`, never from memory; approved-by names the one partner whose word took it live. The partner who
+ *       asked is emailed that it is live; `partner_email` in the JSON says whether it went, and why when it did not.
  *
  * Taken over: the card is held, says "A developer is doing this by hand", and nothing runs it; a partner's reply is
  * filed on it and acted on by nothing. Handed back: the note ("done by a developer on <day>, finished at <time>;
