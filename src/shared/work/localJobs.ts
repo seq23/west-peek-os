@@ -331,8 +331,13 @@ export interface DataOpsRun {
   line: string;
 }
 
+/** Longer than this is a sentence, not a subject: the name is dropped and the email keeps the subject it had. */
+export const CHANGE_NAME_MAX = 60;
+
 export interface LocalJobReport {
   phase: WebPropertyChangePhase;
+  /** 13 Dec 2026: what this change is, in a few plain words the planner or builder wrote; the email subject says it. */
+  change_name?: string;
   /** 0253: keys the vault does not hold. Carried with `vault_lookup`, or the Worker refuses the report. */
   missing_secrets?: MissingSecret[];
   vault_lookup?: VaultLookup;
@@ -414,6 +419,11 @@ export interface LocalJobReport {
   proof?: string;
   /** LAND: the merge and what curl saw. */
   merge_sha?: string;
+  /**
+   * LAND, on any report that is not ok (13 Dec 2026): what GitHub showed when the landing ended, read by the SCRIPT.
+   * Absent means it was not read, which is never a no (`settleStop`).
+   */
+  merged?: "YES" | "NO";
   live_proof?: string;
   /** Anything the model wants on the card as a finding. */
   notes?: string;
@@ -476,6 +486,7 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
     phase: phase as WebPropertyChangePhase,
     status: status as LocalJobReport["status"],
     reason: str(r.reason),
+    ...(readChangeName(r.change_name) ? { change_name: readChangeName(r.change_name)! } : {}),
     document: str(r.document),
     decided: strs(r.decided),
     asks: readAsks(r.asks),
@@ -486,6 +497,7 @@ export function readLocalJobReport(text: string | null | undefined): { report: L
     check_url: str(r.check_url),
     proof: str(r.proof),
     merge_sha: str(r.merge_sha),
+    ...(r.merged === "YES" || r.merged === "NO" ? { merged: r.merged } : {}),
     live_proof: str(r.live_proof),
     notes: str(r.notes),
     placeholders: strs(r.placeholders),
@@ -578,6 +590,12 @@ function readItems(v: unknown[]): NonNullable<LocalJobReport["items"]> {
       ...(typeof i.blocked_by === "string" && i.blocked_by.trim() ? { blocked_by: i.blocked_by.trim().slice(0, 40) } : {}),
     };
   });
+}
+
+/** The change's name whole, or nothing: one line of text short enough for a subject. Never cut. */
+function readChangeName(v: unknown): string | null {
+  const name = typeof v === "string" ? v.replace(/\s+/g, " ").trim().replace(/[.:\s]+$/, "") : "";
+  return name.length >= 3 && name.length <= CHANGE_NAME_MAX ? name : null;
 }
 
 /** The review's rulings on unmet checks, entry for entry (a malformed one reads as not held, never as held). */

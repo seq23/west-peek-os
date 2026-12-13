@@ -658,16 +658,6 @@ describe("Scooter emails a package for the ventures site", () => {
     expect(blockThreadToken).toBeTruthy();
   });
 
-  it("Sequoia's \"approved\" on Scooter's question is kept as a note and advances nothing", async () => {
-    const out = await replyFrom(SEQUOIA, "approved", blockThreadToken);
-    expect(out.steered).toBe(true);
-    expect(out.answered).toBe(false);
-    expect((await card(porterCardId)).state).toBe("BLOCKED");
-    const note = await env.WP_OS_DB.prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1 ORDER BY created_at DESC LIMIT 1").bind(porterCardId).first<{ body: string }>();
-    expect(note?.body).toMatch(/Not the partner this question was addressed to/);
-    expect((await readWebPropertyChange(env, porterCardId))!.plan_approved_at).toBeNull();
-  });
-
   it("Scooter's \"no\" HOLDS the card: recorded as a finding, still BLOCKED, nothing approved, nothing parked", async () => {
     const out = await replyFrom(SCOOTER, "No — hold on, I want to look at the logos first", blockThreadToken);
     expect(out.steered).toBe(true);
@@ -688,8 +678,8 @@ describe("Scooter emails a package for the ventures site", () => {
     blockThreadToken = thread!.token;
   });
 
-  it("Scooter replies exactly \"approved\": the block clears, every ask takes its recommended default, BUILD is parked with the plan and the answers on the job", async () => {
-    const out = await replyFrom(SCOOTER, "approved", blockThreadToken);
+  it("Sequoia replies exactly \"approved\" to the question Scooter was asked: one yes from either partner (13 Dec 2026), recorded as hers; the block clears, every ask takes its recommended default, BUILD is parked with the plan and the answers on the job", async () => {
+    const out = await replyFrom(SEQUOIA, "approved", blockThreadToken);
     expect(out.steered).toBe(true);
     expect(out.answered, "the reply IS the answer, through the same door as the button").toBe(true);
     const reopened = await card(porterCardId);
@@ -702,7 +692,7 @@ describe("Scooter emails a package for the ventures site", () => {
     const row = (await readWebPropertyChange(env, porterCardId))!;
     expect(row.phase).toBe("BUILD");
     expect(row.plan_approved_at).toBeTruthy();
-    expect(row.plan_approved_by).toBe("fu_scooter_taylor");
+    expect(row.plan_approved_by, "the partner who really answered").toBe("fu_sequoia_taylor");
     const answers = JSON.parse(row.answers_json) as string[];
     expect(answers, "one word answered every ask with its recommendation").toHaveLength(2);
     expect(answers[0]).toMatch(/keep black\/white .*approved as recommended/);
@@ -783,9 +773,9 @@ describe("Scooter emails a package for the ventures site", () => {
     expect(previewMail.text).toMatch(/Current preview \(built \d{1,2}:\d{2} CT, \*{0,2}0\*{0,2} placeholders\): no preview deployment for this site — the change and its screenshots are on the card\n/);
     expect(previewMail.text).not.toMatch(/github\.com/);
 
-    // Sequoia's "approved" is not his: it lands nothing.
+    // A stranger's "approved" on his thread lands nothing; either partner's would (13 Dec 2026).
     const token = (await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_id = ?1 ORDER BY created_at DESC LIMIT 1").bind(porterCardId).first<{ token: string }>())!.token;
-    expect((await replyFrom(SEQUOIA, "approved", token)).answered).toBe(false);
+    expect((await replyFrom("bob@example.com", "approved", token)).answered).toBeFalsy();
     expect((await readWebPropertyChange(env, porterCardId))!.land_approved_at).toBeNull();
     // His second "approved", after the preview email: LAND on the cheap model, the PR it previewed.
     expect((await replyFrom(SCOOTER, "approved", token)).answered).toBe(true);
@@ -1259,29 +1249,25 @@ describe("the developer may direct any job with a work instruction, and with not
     expect(sent.length - from).toBe(1);
   });
 
-  it("her 'changes: …' on his job rebuilds with her words; her 'approved' on it lands nothing", async () => {
-    const id = await atPreview("dev1", SCOOTER);
-    await answerBlock(env, id, "fu_sequoia_taylor", { action: "ANSWER", text: "approved" });
-    await tickFor(id);
-    expect((await readWebPropertyChange(env, id))!.land_approved_at ?? null, "the developer never approves another partner's job").toBeNull();
-    expect(await liveJobFor(id)).toBeNull();
-    await answerBlock(env, id, "fu_sequoia_taylor", { action: "ANSWER", text: "changes: add the members page at /members" });
-    await tickFor(id);
-    const payload = await rebuildOf(id);
-    expect(payload?.phase).toBe("BUILD");
-    expect(payload?.rebuild?.intent).toBe("CHANGES");
-    expect(payload?.rebuild?.changes).toContain("add the members page at /members");
-    expect(String((await card(id)).description)).toContain("Directed by Sequoia (developer)");
-  });
+  it("either partner's 'changes: …' on the other's job rebuilds with those words, and either one's 'approved' lands it, in the name of who said it (13 Dec 2026)", async () => {
+    for (const [tag, asker, other, name] of [["dev1", SCOOTER, "fu_sequoia_taylor", "Sequoia"], ["dev2", SEQUOIA, "fu_scooter_taylor", "Scooter"]] as const) {
+      const id = await atPreview(tag, asker);
+      await answerBlock(env, id, other, { action: "ANSWER", text: "changes: add the members page at /members" });
+      await tickFor(id);
+      const payload = await rebuildOf(id);
+      expect(payload?.phase, name).toBe("BUILD");
+      expect(payload?.rebuild?.intent).toBe("CHANGES");
+      expect(payload?.rebuild?.changes).toContain("add the members page at /members");
+      expect((await readWebPropertyChange(env, id))!.land_approved_at ?? null, "a change is never an approval").toBeNull();
 
-  it("a Managing Partner without the role is refused exactly as before: his 'changes: …' on her job moves nothing", async () => {
-    const id = await atPreview("dev2", SEQUOIA);
-    await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: add the members page at /members" });
-    await tickFor(id);
-    expect(await liveJobFor(id), "no rebuild").toBeNull();
-    expect((await readWebPropertyChange(env, id))!.refresh_intent ?? null).toBeNull();
+      const yes = await atPreview(`${tag}yes`, asker);
+      await answerBlock(env, yes, other, { action: "ANSWER", text: "approved" });
+      await tickFor(yes);
+      expect((await readWebPropertyChange(env, yes))!.land_approved_by).toBe(other);
+      expect((await rebuildOf(yes))?.phase).toBe("LAND");
+    }
     const holders = await env.WP_OS_DB.prepare("SELECT fur.firm_user_id AS id FROM firm_user_role fur JOIN role r ON r.id = fur.role_id WHERE r.key = 'DEVELOPER'").all<{ id: string }>();
-    expect((holders.results ?? []).map((h) => h.id), "the role is held by the owner and nobody else").toEqual(["fu_sequoia_taylor"]);
+    expect((holders.results ?? []).map((h) => h.id), "the developer role is still held by the owner and nobody else").toEqual(["fu_sequoia_taylor"]);
   });
 
   it("the tail door: the Mac's identity enters her work instruction, recorded as hers through the tail; it refuses approvals, publish, force and every other caller", async () => {

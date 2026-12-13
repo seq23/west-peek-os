@@ -133,9 +133,9 @@ describe("a developer takeover", () => {
     expect(back.ok && back.state).toBe("DONE");
     const rw = (await row(w))!;
     expect(rw.block_reason, "the merge answers the question it waited on").toBeNull();
-    expect(String(rw.next_action)).toMatch(/pull\/29.*Scooter/);
+    expect(String(rw.next_action), "the words as typed stay readable").toMatch(/pull\/29.*Scooter \(reply inm_test1\)/);
     const p = (await env.WP_OS_DB.prepare("SELECT * FROM web_property_change WHERE work_card_id = ?1").bind(w).first<Record<string, unknown>>())!;
-    expect(p).toMatchObject({ target_repo: "topbarz", pr_number: 29, merge_sha: "abc1234def", check_state: "GREEN", plan_approved_by: "Scooter (reply inm_test1)", phase: "DONE" });
+    expect(p).toMatchObject({ target_repo: "topbarz", pr_number: 29, merge_sha: "abc1234def", check_state: "GREEN", plan_approved_by: "fu_scooter_taylor", land_approved_by: "fu_scooter_taylor", phase: "DONE" });
     expect(p.landed_at).toBeTruthy();
   });
 
@@ -162,7 +162,7 @@ describe("a developer takeover", () => {
     expect(back.ok && back.state).toBe("DONE");
     expect((await row(w))!.state).toBe("DONE");
     const p = (await env.WP_OS_DB.prepare("SELECT * FROM web_property_change WHERE work_card_id = ?1").bind(w).first<Record<string, unknown>>())!;
-    expect(p).toMatchObject({ pr_number: 29, merge_sha: "6341c269714e2b0f0580d5314ee334c878635df3", phase: "DONE", land_approved_by: "Sequoia: topbarz can stay live", plan_approved_by: "fu_scooter_taylor" });
+    expect(p).toMatchObject({ pr_number: 29, merge_sha: "6341c269714e2b0f0580d5314ee334c878635df3", phase: "DONE", land_approved_by: "fu_sequoia_taylor", plan_approved_by: "fu_scooter_taylor" });
     expect(p.land_approved_at, "whose word took it live is the landing approval").toBeTruthy();
   });
 

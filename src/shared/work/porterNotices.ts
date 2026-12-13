@@ -1,4 +1,4 @@
-import { ACTION_REQUIRED, type ActionAsk } from "../email/execEmail";
+import { ACTION_REQUIRED, SUBJECT_MAX, type ActionAsk } from "../email/execEmail";
 import type { Ask } from "./approvalReply";
 import type { MissingMaterial } from "./missingMaterials";
 
@@ -29,7 +29,7 @@ export const cardLinkFor = (cardId: string): string => `${CARD_URL} (card ${card
 /** The Mac's employee name, the prefix every subject carries. */
 const EMPLOYEE_PREFIX = "Porter: ";
 /** The exec-email subject cap (`SUBJECT_MAX` in shared/email/execEmail.ts). */
-const SUBJECT_ROOM = 70 - EMPLOYEE_PREFIX.length;
+const SUBJECT_ROOM = SUBJECT_MAX - EMPLOYEE_PREFIX.length;
 
 /** Cut at a word boundary, never mid-word, with an ellipsis only when something was cut. Pure. */
 export function shorten(text: string, max: number): string {
@@ -355,6 +355,25 @@ export function stageSubject(title: string, stage: string): string {
 }
 
 /**
+ * THE CHANGE, NAMED FOR THE SUBJECT (her yes, 13 Dec 2026): the few words the plan or build report gave it, with the
+ * site when both fit whole beside the longest preview stage. Null when the report named nothing: today's title stands.
+ * Words are never clipped here; a name too long for a subject was refused when the report was read. Pure.
+ */
+export function changeTitle(name: string | null | undefined, host: string | null | undefined): string | null {
+  const said = String(name ?? "").trim();
+  if (!said) return null;
+  const site = String(host ?? "").trim();
+  if (!site || site === "unresolved" || said.toLowerCase().includes(site.toLowerCase())) return said;
+  const withSite = `${said} on ${site}`;
+  return withSite.length <= SUBJECT_ROOM - STAGE.REBUILD.length - 2 ? withSite : said;
+}
+
+/** An ask for "approved" on a preview, with the reader told his own yes is enough (`yourYesIsEnough`). Pure. */
+export function approvalReply(reply: string, yesIsEnough: string | null | undefined): string {
+  return yesIsEnough ? `${reply}. ${yesIsEnough}` : reply;
+}
+
+/**
  * EVERY ITEM, ONE LINE EACH, NEVER "…AND 5 MORE" (owner, 23 Sep 2026). The exec-email format caps a
  * section at six lines, so a longer list continues in a second section of the same name. Pure.
  */
@@ -474,7 +493,7 @@ export function filledLabel(item: string): string {
 }
 
 /** THE PREVIEW EMAIL — the first one, or a new one after a rebuild. Pure. */
-export function previewNotice(input: { title: string; previewLine: string | null; placeholders: readonly string[]; filled?: readonly string[]; changed?: string | null; asked?: readonly string[]; round?: number; cardId: string; sites?: readonly string[]; decided?: readonly string[]; answers?: string | null; noApprovalAsk?: boolean }): NoticeEmail {
+export function previewNotice(input: { title: string; previewLine: string | null; placeholders: readonly string[]; filled?: readonly string[]; changed?: string | null; asked?: readonly string[]; round?: number; cardId: string; sites?: readonly string[]; decided?: readonly string[]; answers?: string | null; noApprovalAsk?: boolean; yesIsEnough?: string | null }): NoticeEmail {
   const p = input.placeholders.length;
   const again = (input.round ?? 1) > 1;
   const sections: NoticeEmail["sections"] = [{ label: (input.sites?.length ?? 0) > 1 ? `Preview of ${input.sites!.length} sites — they go live together` : "Preview", bullets: [input.previewLine ?? "The preview link did not come back; it is on the card."] }];
@@ -495,7 +514,7 @@ export function previewNotice(input: { title: string; previewLine: string | null
     tldr: `${stage}${p ? `, with ${p} placeholder${p === 1 ? "" : "s"}` : ""}. Reply with one of these:`,
     ask: input.noApprovalAsk
       ? { reply: `Reply "changes: …" with anything to adjust on the preview`, ifSilent: "it stays on the preview until you say it is ready" }
-      : { reply: `Reply "approved" to put it live, or "changes: …" with what to adjust`, ifSilent: PORTER_IF_SILENT },
+      : { reply: approvalReply(`Reply "approved" to put it live, or "changes: …" with what to adjust`, input.yesIsEnough), ifSilent: PORTER_IF_SILENT },
     tldrBullets: [...(input.noApprovalAsk ? PREVIEW_NOT_YET_FORMS : previewReplyForms(p))],
     sections,
   };

@@ -9,6 +9,7 @@ import { OUTBOUND_ATTACHMENTS_MAX_BYTES, type EmailAttachment } from "../effects
 import { readApprovalReply } from "../../shared/work/approvalReply";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
+import { approverNamedIn } from "../../shared/work/partnerOwnership";
 
 /**
  * THE DEVELOPER MAY DIRECT ANY JOB (owner ruling, 13 Nov 2026, #363; migration 0301).
@@ -420,7 +421,9 @@ function centralStamp(iso: string): { day: string; time: string } {
   };
 }
 
-export type TakeoverOutcome = { ok: true; card_id: string; state: string; detail: string } | { ok: false; status: number; error: string; detail: string };
+/** Whether the partner who asked was told his job is live, and when not, why: the hand-back says it, never silence. */
+export interface PartnerTold { sent: boolean; to: string | null; detail: string }
+export type TakeoverOutcome = { ok: true; card_id: string; state: string; partner_email?: PartnerTold; detail: string } | { ok: false; status: number; error: string; detail: string };
 
 export async function takeOverCard(env: Env, cardId: string, input: { why: string; by: Director; enteredBy: string; now?: Date }): Promise<TakeoverOutcome> {
   const why = input.why.trim();
@@ -457,7 +460,35 @@ export function landedProblem(l: HandBackLanded): string | null {
   if (!/^[0-9a-f]{7,40}$/i.test(l.mergeSha.trim())) return "landed.merge_sha must be the merge commit sha";
   if (Number.isNaN(Date.parse(l.checkGreenAt))) return "landed.check_green_at must be when gh pr checks read green";
   if (l.approvedBy.trim().length < 3) return "landed.approved_by is required: whose word took it live (e.g. Scooter's reply, or Sequoia as the requester)";
+  if (!approverNamedIn(l.approvedBy)) return "landed.approved_by must name the one partner whose word took it live: Sequoia or Scooter, not both and not someone else";
   return null;
+}
+
+/**
+ * THE PARTNER WHO ASKED HEARS HIS JOB IS LIVE (13 Dec 2026), unless a developer email already reached him on this card
+ * since the takeover began. The card is closed before this runs and stays closed whatever happens here; a send that
+ * did not go is returned in the hand-back's own JSON and put on the card's record. Never throws.
+ */
+async function tellRequesterItIsLive(env: Env, card: { id: string; firm_scope: string; requested_by_email: string | null; held_at: string | null }, landed: HandBackLanded): Promise<PartnerTold> {
+  const to = partnerByEmail(card.requested_by_email)?.email ?? null;
+  if (!to) return { sent: false, to: null, detail: "No email: no partner asked for this card by email." };
+  let told: PartnerTold;
+  try {
+    const already = await env.WP_OS_DB.prepare(
+      `SELECT 1 AS one FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.developer_email' AND created_at >= ?2
+          AND json_extract(payload_json, '$.sent') = 1
+          AND (lower(json_extract(payload_json, '$.to')) = ?3 OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.cc') j WHERE lower(j.value) = ?3)) LIMIT 1`,
+    ).bind(card.id, card.held_at ?? "", to).first<{ one: number }>();
+    if (already) return { sent: false, to, detail: `Not sent again: a developer email already went to ${to} on this card during the takeover.` };
+    const out = await (await import("./webPropertyChange")).tellLandedByHand(env, card.id, { prUrl: landed.prUrl.trim(), mergeSha: landed.mergeSha.trim(), approvedBy: approverNamedIn(landed.approvedBy)!.firstName });
+    told = out.sent ? { sent: true, to, detail: `${to} was emailed that it is live.` } : { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${out.reason}. The card is closed; tell him yourself.` };
+  } catch (e) {
+    told = { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${String(e).slice(0, 200)}. The card is closed; tell him yourself.` };
+  }
+  if (!told.sent) {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1").bind(card.id, told.detail).run().catch((e) => console.error("hand-back email failure not recorded", e));
+  }
+  return told;
 }
 
 /** The rule text of a trigger's RAISE(ABORT, ...) in a D1 error, or null for any other failure (which stays a 500). */
@@ -515,7 +546,8 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
   const stmts: D1PreparedStatement[] = [];
   // The proof goes in BEFORE the card's state changes: trigger 0219 reads it on the DONE update, in this batch.
   // Whose word took it live IS the landing approval: a row Porter opened preview-first (0238) is refused a merge
-  // without one (trigger 0220; the 13 Dec 2026 500 on wc_911878f4). Who approved the plan is kept, never overwritten.
+  // without one (trigger 0220; the 13 Dec 2026 500 on wc_911878f4). Stored as that partner's id, the form 0329 checks;
+  // the words as typed stay on the card's next action. Who approved the plan is kept, never overwritten.
   if (landed) {
     const m = landed.prUrl.trim().match(PR_URL_RE)!;
     const repo = (landed.repo ?? "").trim() || m[1]!;
@@ -529,7 +561,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
                 live_proof = COALESCE(?7, live_proof), plan_approved_by = COALESCE(plan_approved_by, ?8), plan_approved_at = COALESCE(plan_approved_at, ?6),
                 land_approved_at = ?6, land_approved_by = ?8, phase = 'DONE', updated_at = ?6
           WHERE work_card_id = ?1`,
-      ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, landed.approvedBy.trim()),
+      ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, approverNamedIn(landed.approvedBy)!.firmUserId),
     );
   }
   stmts.push(
@@ -563,7 +595,8 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
     throw e;
   }
   await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
-  return { ok: true, card_id: card.id, state, detail: words };
+  const told = landed ? await tellRequesterItIsLive(env, card, landed) : null;
+  return { ok: true, card_id: card.id, state, ...(told ? { partner_email: told } : {}), detail: words };
 }
 
 /** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at?, covers?, landed?: { pr_url, merge_sha, check_green_at, approved_by, live_proof?, repo? } } — the tail door, the Mac's identity only. */

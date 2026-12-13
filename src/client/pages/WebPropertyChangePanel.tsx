@@ -35,6 +35,9 @@ interface ChangeRow {
   answers: string[];
   plan_approved_at: string | null;
   plan_approved_by: string | null;
+  /** Who really approved, by name: either partner may, so it is never assumed to be the one reading. */
+  plan_approved_by_name: string | null;
+  land_approved_by_name: string | null;
   pr_url: string | null;
   pr_number: number | null;
   check_state: "PENDING" | "GREEN" | "RED" | null;
@@ -87,12 +90,12 @@ export function useSiteChange(cardId: string | null): { data: ChangeRow | null; 
 
 export type { ChangeRow as SiteChangeRow };
 
-function stageWords(r: ChangeRow, i: number, at: number, owner: string, done: boolean): string {
+export function stageWords(r: ChangeRow, i: number, at: number, owner: string, done: boolean): string {
   const host = r.property_host ?? r.target_repo;
   const state = done || i < at ? "done" : i === at ? "now" : "next";
   switch (SITE_STAGES[i]!.key) {
     case "PLAN":
-      if (state === "done") return `Done. The plan was written${r.plan_filed_at ? ` ${shortDate(r.plan_filed_at)}` : ""}${r.plan_approved_at ? " and you approved it" : ""}.`;
+      if (state === "done") return `Done. The plan was written${r.plan_filed_at ? ` ${shortDate(r.plan_filed_at)}` : ""}${r.plan_approved_at ? ` and approved by ${r.plan_approved_by_name ?? "a partner"}` : ""}.`;
       return `${state === "now" ? "Now. " : ""}${owner} reads ${r.drive_folder_url ? "your Drive folder" : "your request"} and writes the plan, then emails you ${owner === "Porter" ? "his" : "the"} questions.`;
     case "BUILD":
       if (state === "done") {
@@ -102,7 +105,7 @@ function stageWords(r: ChangeRow, i: number, at: number, owner: string, done: bo
       return state === "now" ? `Now. ${owner} changes only ${host} and opens a code change for the checks.` : `After you answer. Changes only ${host}.`;
     case "PREVIEW":
       if (!needsPreviewOf(r)) return r.forced_by_name ? `Skipped: ${r.forced_by_name} said "approved to production".` : "Skipped for this change.";
-      if (state === "done") return `Done. You approved it${r.land_approved_at ? ` ${shortDate(r.land_approved_at)}` : ""}.`;
+      if (state === "done") return `Done. ${r.land_approved_by_name ?? "A partner"} approved it${r.land_approved_at ? ` ${shortDate(r.land_approved_at)}` : ""}.`;
       return state === "now" ? `Now. The preview link is in your email; nothing goes live until you reply "approved".` : `You get a preview link. Nothing goes live until you reply "approved".`;
     case "LIVE":
     default:
@@ -220,7 +223,7 @@ export function SiteDetails({
             before 0231 still carries a filed Document, kept openable rather than rewriting old data. */}
         {r.plan_text ? (
           <details data-testid={`wpc-plan-${cardId}`}>
-            <summary className="link-button">Read the plan{r.plan_approved_at ? " (you approved it)" : ""}</summary>
+            <summary className="link-button">Read the plan{r.plan_approved_at ? ` (approved by ${r.plan_approved_by_name ?? "a partner"})` : ""}</summary>
             <pre className="wpc-proof" data-testid={`wpc-plan-text-${cardId}`}>{r.plan_text}</pre>
           </details>
         ) : r.plan_document_id ? (

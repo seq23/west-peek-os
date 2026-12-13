@@ -317,6 +317,8 @@ const progressSchema = z.object({
   device_id: z.string().trim().min(1).max(200),
   run_id: z.string().trim().min(1).max(200),
   note: z.string().trim().max(400).optional(),
+  /** The Mac is about to merge a website job and asks whether the yes still stands (scripts/duties/lib/merge-gate.mjs). */
+  before_merge: z.literal(true).optional(),
 });
 
 /**
@@ -330,6 +332,11 @@ export async function handleSubscriptionSeatProgress(ctx: RouteContext): Promise
   if (!parsed.success) return json({ error: "invalid_input", detail: parsed.error.issues[0]?.message }, { status: 400 });
   const result = await progressRun(ctx.env, { runId: parsed.data.run_id, deviceId: parsed.data.device_id, note: parsed.data.note ?? null });
   if (!result.accepted) return json({ accepted: false, detail: result.detail }, { status: 409 });
+  if (parsed.data.before_merge) {
+    const { mayMergeNow } = await import("./webPropertyChange");
+    const may = await mayMergeNow(ctx.env, parsed.data.run_id);
+    return json({ accepted: true, detail: result.detail, may_merge: may.answer, why: may.why });
+  }
   return json({ accepted: true, detail: result.detail });
 }
 

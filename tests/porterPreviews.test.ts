@@ -27,6 +27,8 @@ let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
 const SEQUOIA = "sequoia@westpeek.ventures";
+/** A signed-in person of the firm who is not a partner. */
+const NOBODY = "subscription-claimer@joinwestpeek.com";
 const SCOOTER = "scooter@westpeek.ventures";
 /** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
 const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });
@@ -192,15 +194,16 @@ describe("\"publish\" with new materials: filled in and published without anothe
     const told = sent.slice(before).filter((m) => m.to === SEQUOIA);
     expect(told).toHaveLength(1);
     expect(told[0]!.subject).toMatch(/: Nothing new found$/);
-    expect(told[0]!.text).toMatch(/^\*\*TL;DR:\*\* \*\*Reply "approved" to publish the current preview as is, or add the missing items to Drive and reply "preview"\.\*\* If I don't hear back, [^\n]+ I didn't find anything new in the folder or attached\./);
+    expect(told[0]!.text).toMatch(/^\*\*TL;DR:\*\* \*\*Reply "approved" to publish the current preview as is, or add the missing items to Drive and reply "preview"\. Your yes is enough, no need to check with (?:Sequoia|Scooter)\.\*\* If I don't hear back, [^\n]+ I didn't find anything new in the folder or attached\./);
   });
 
-  it("the other partner's \"publish\" is a note, not a rebuild and not an approval", async () => {
+  it("the other partner's \"publish\" is his approval: it fills in what arrived and publishes, recorded as his (13 Dec 2026)", async () => {
     const id = await atFirstPreview("history page");
     const out = await reply(SCOOTER, id, "publish");
-    expect(out.answered).toBe(false);
-    expect((await row(id)).publish_approved_at).toBeNull();
-    expect(await liveJob(id)).toBeNull();
+    expect(out.answered).toBe(true);
+    await tickFor(id);
+    expect(await row(id)).toMatchObject({ publish_approved_by: "fu_scooter_taylor", refresh_intent: "PUBLISH", phase: "BUILD" });
+    expect(await liveJob(id)).not.toBeNull();
   });
 });
 
@@ -231,7 +234,7 @@ describe("a stale approval never lands", () => {
     const gate = await parkPhase(env, { id, title: String(c.title), kind: WEB_PROPERTY_CHANGE_KIND, owner_id: "aie_porter", state: "IN_PROGRESS", work_attempts: 0, firm_scope: "west-peek", requested_by_email: SEQUOIA }, stale, "LAND", await rulesFor(env, WEB_PROPERTY_CHANGE_KIND));
     expect(gate.parked).toBe(false);
     expect((gate as { reason: string }).reason).toMatch(/predates the latest preview/);
-    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = ?2 WHERE work_card_id = ?1").bind(id, stale.land_approved_at).run();
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = ?2, land_approved_by = 'fu_sequoia_taylor' WHERE work_card_id = ?1").bind(id, stale.land_approved_at).run();
     await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET merge_sha = 'abc' WHERE work_card_id = ?1").bind(id).run()).rejects.toThrow(/stale approval cannot land/);
     // The same approval AFTER the preview is admitted by the row.
     await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = ?2 WHERE work_card_id = ?1").bind(id, new Date(Date.parse(r.preview_emailed_at!) + 60_000).toISOString()).run();
@@ -241,10 +244,10 @@ describe("a stale approval never lands", () => {
 });
 
 describe("\"I added missing items\" (her label, exactly) and the preview re-sent in the new template", () => {
-  it("only the partner who asked can press it; at a preview it starts ONE materials check; at the plan it approves nothing", async () => {
+  it("either partner can press it, nobody else; at a preview it starts ONE materials check; at the plan it approves nothing", async () => {
     const id = await atFirstPreview("team page");
-    expect((await post(`/api/work-cards/${id}/materials-added`, SCOOTER)).status, "Scooter did not ask for this one").toBe(403);
-    const pressed = await post(`/api/work-cards/${id}/materials-added`, SEQUOIA);
+    expect((await post(`/api/work-cards/${id}/materials-added`, NOBODY)).status, "not a partner").toBe(403);
+    const pressed = await post(`/api/work-cards/${id}/materials-added`, SCOOTER);
     expect(pressed.status).toBe(200);
     expect(pressed.body.said).toMatch(/^I added missing items — noted\./);
     const check = await tickFor(id);
@@ -261,18 +264,18 @@ describe("\"I added missing items\" (her label, exactly) and the preview re-sent
     expect((await card(planId)).state).toBe("BLOCKED");
   });
 
-  it("resend-preview: the waiting preview again in the current template, same link, once per preview, requester only", async () => {
+  it("resend-preview: the waiting preview again in the current template, same link, once per preview, either partner and nobody else", async () => {
     const id = await atFirstPreview("podcast page");
-    expect((await post(`/api/work-cards/${id}/resend-preview`, SCOOTER)).status).toBe(403);
+    expect((await post(`/api/work-cards/${id}/resend-preview`, NOBODY)).status).toBe(403);
     const before = sent.length;
-    const first = await post(`/api/work-cards/${id}/resend-preview`, SEQUOIA);
+    const first = await post(`/api/work-cards/${id}/resend-preview`, SCOOTER);
     expect(first.status).toBe(200);
     expect(first.body.ok).toBe(true);
     expect(first.body.message_id).toMatch(/^wpt_[0-9a-f]{32}$/);
     const mail = sent.slice(before);
     expect(mail).toHaveLength(1);
     expect(mail[0]!.subject).toMatch(/: Preview ready$/);
-    expect(mail[0]!.text).toMatch(/^\*\*TL;DR:\*\* \*\*Reply "approved" to put it live, or "changes: …" with what to adjust\.\*\* If I don\'t hear back, nothing goes live, it stays where it is, and I\'ll ask again in a couple of days\. Preview ready, with \*\*2\*\* placeholders\. Reply with one of these:\n• \*\*approved\*\*/);
+    expect(mail[0]!.text).toMatch(/^\*\*TL;DR:\*\* \*\*Reply "approved" to put it live, or "changes: …" with what to adjust\. Your yes is enough, no need to check with (?:Sequoia|Scooter)\.\*\* If I don\'t hear back, nothing goes live, it stays where it is, and I\'ll ask again in a couple of days\. Preview ready, with \*\*2\*\* placeholders\. Reply with one of these:\n• \*\*approved\*\*/);
     expect(mail[0]!.text).toMatch(new RegExp(`https://work-wpc-${id.slice(3, 11)}\\.west-peek-community\\.pages\\.dev\\n`));
     const again = await post(`/api/work-cards/${id}/resend-preview`, SEQUOIA);
     expect(again.body.ok, "a double press sends nothing twice").toBe(false);

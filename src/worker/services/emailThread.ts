@@ -12,7 +12,6 @@ import type { InstructionPiece } from "../../shared/work/instruction";
 import { answerBlock } from "./blocks";
 import { statedCut } from "./partnerWords";
 import { blockReplyDoor, PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
-import { roleOf } from "../../shared/work/partnerOwnership";
 import { LATE_THREAD_NOTE_PREFIX, NEW_EMAIL_NOTE_PREFIX } from "../../shared/work/approvalReply";
 import { mailOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
@@ -560,17 +559,15 @@ export async function steerFromReply(
   /*
    * ── APPROVAL THAT RESUMES (20 Sep 2026, Plan A) ────────────────────────────────────────────
    *
-   * A BLOCKED card emailed its question to the partner who asked for the work. Their reply IS the
+   * A BLOCKED card emailed its question to the partner who asked for the work. A partner's reply IS the
    * answer, and it goes through the SAME door the button on the card uses — `answerBlock` with
    * ANSWER — so the card is OPEN again with `block_answer` on it, a note for the loop, and the
    * attempts reset; the next sweep resumes the run with the answer in front of it. Nothing here
    * interprets the words: "go", "yes to 1, no to 2, use the orange" and a paragraph are all
    * answers, and the runner reads them.
    *
-   * SCOOTER ANSWERS SCOOTER'S QUESTIONS. The block is addressed to the partner who asked
-   * (`requested_by_email`); a reply from the other partner is kept as a note on the card — it is
-   * still a Managing Partner's word — but it does not clear a question that was not theirs. A
-   * card with no requester on it (raised by hand) is cleared by either partner.
+   * EITHER PARTNER ANSWERS (her ruling, 13 Dec 2026, replacing "Scooter answers Scooter's questions"): whoever asked and
+   * whoever it was handed to, one reply from either managing partner clears the block, and the one who wrote is recorded.
    */
   /*
    * ONE CARD READ, THREE OUTCOMES (22 Sep 2026). Used to be two separate `WHERE state IN (...)`
@@ -719,88 +716,80 @@ export async function steerFromReply(
     } else if (takenOver) {
       // Filed on the card above; the developer's hand-back is what puts it in front of the employee.
     } else if (cardRow && partner && cardRow.state === "BLOCKED") {
-      const asked = (cardRow.requested_by_email ?? "").trim().toLowerCase();
-      // #363 (0301): THE DEVELOPER DIRECTS ANY JOB. Her "changes: …" on another partner's website job is that job's
-      // instruction, and only that: the runner rebuilds with it and reads no approval from her (services/developerDirection.ts).
-      const developerChanges = Boolean(asked) && cardRow.kind === WEB_PROPERTY_CHANGE_KIND && isWorkInstruction(written) && (await developerDirector(env, partner.firmUserId)) !== null;
-      if (!asked || asked === partner.email || developerChanges) {
-        /*
-         * A REPLY IS READ AGAINST THE STAGE OF THE EMAIL IT ANSWERS, NEVER THE CARD'S CURRENT STAGE
-         * (27 Sep 2026; #194: the approval binds to the latest preview). A website job's plan can be
-         * approved by the request while its PLAN email is still in the partner's inbox; a late
-         * "approved" on THAT thread must never land the PREVIEW the card is now waiting on. The
-         * thread token names the notice it was sent as; when the card waits on its preview and the
-         * notice was not the preview, the reply is kept as a note with a prefix the runner reads:
-         * its instructions are applied, its approval lands nothing, and it is acknowledged.
-         */
-        /*
-         * RULE 1b (9 Oct 2026): A NEW EMAIL IS NEVER THE ANSWER TO A BLOCK. Scooter's "New site build:
-         * voting.topbarz.xyz/entry" was recorded as the answer to his spam card's preview gate. A new
-         * email that joined this card (same site) is kept as INSTRUCTIONS with a prefix the runner reads
-         * (never an approval, never `block_answer`), and the card goes back to the sweep so the work
-         * carries them — the 28 Sep ruling "the ask itself" re-opens the job, it does not answer it.
-         */
-        const stale = followUp ? "new-email" : await answersAnEarlierStage(env, cardRow.id, cardRow.kind, thread.token);
-        if (stale === "new-email") {
-          await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
-            .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${NEW_EMAIL_NOTE_PREFIX}${written.slice(0, 3800)}`, thread.firm_scope)
-            .run();
-          await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
-            .bind(cardRow.id, `${partner.firstName} sent a new email about this job while it waited ("${(followUp?.subject ?? "").slice(0, 80)}"): read as instructions for the work, never as the answer to the block or an approval.`)
-            .run();
-          await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state = 'BLOCKED'")
-            .bind(cardRow.id)
-            .run();
-        } else if (stale) {
-          await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
-            .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${LATE_THREAD_NOTE_PREFIX}${written.slice(0, 3800)}`, thread.firm_scope)
-            .run();
-          await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
-            .bind(cardRow.id, `${partner.firstName} replied on the ${stale} email thread while the card waits on its PREVIEW: "${written.slice(0, 200)}". Read as instructions for the build, never as approval of a preview it did not answer; the preview still waits for a reply to the preview email.`)
-            .run();
-          // BACK IN THE SWEEP'S HANDS so the note is read on the next tick: the sweep claims only OPEN
-          // and IN_PROGRESS cards. The block's own words stay on the row; the runner re-blocks on the
-          // same preview (or rebuilds with the instructions) once it has read the note.
-          await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state = 'BLOCKED'")
-            .bind(cardRow.id)
-            .run();
-        } else {
-          /*
-           * R8 FOR EVERY KIND (6 Oct 2026): the block email offers "drop it", "try again" and "send it
-           * to an engineer" as replies (shared/work/porterWaits.ts#blockWait), so on any kind but
-           * Porter's — whose runner reads its own reply words — a reply leading with one of them takes
-           * that door. Everything else is the answer, as before.
-           */
-          let door: "ANSWER" | "DROP" | "RETRY" | "ESCALATE" = "ANSWER";
-          if (cardRow.kind !== WEB_PROPERTY_CHANGE_KIND) {
-            const offered = await env.WP_OS_DB.prepare("SELECT block_actions_json FROM work_card WHERE id = ?1").bind(cardRow.id).first<{ block_actions_json: string | null }>();
-            let actions: Array<{ key: string }> = [];
-            try {
-              actions = JSON.parse(offered?.block_actions_json ?? "[]");
-            } catch {
-              actions = [];
-            }
-            door = blockReplyDoor(written, actions);
-          }
-          const out = await answerBlock(env, cardRow.id, partner.firmUserId, { action: door, text: keptWords(written) });
-          answered = out.ok;
-          // His answer starts the run again: one note on his thread with when to expect it (partnerProgress.ts).
-          if (out.ok && door === "ANSWER" && cardRow.kind !== WEB_PROPERTY_CHANGE_KIND) await tellStarted(env, { cardId: cardRow.id, partnerEmail: partner.email, thread: thread.token, messageId: message.messageId ?? null });
-        }
-      } else {
-        await env.WP_OS_DB.prepare(
-          "INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)",
-        )
-          .bind(
-            `wcn_${crypto.randomUUID()}`,
-            cardRow.id,
-            partner.firmUserId,
-            roleOf(cardRow, partner.email) === "SECONDARY"
-              ? `(From the secondary partner; read as context, not an approval.) ${keptWords(written)}`
-              : `(Not the partner this question was addressed to; kept as a note.) ${keptWords(written)}`,
-            thread.firm_scope,
-          )
+      /*
+       * EITHER PARTNER ANSWERS ANY BLOCKED CARD (her ruling, 13 Dec 2026), whoever asked and whoever it was handed to.
+       * `partner` is the writer, authenticated above: his id is what `answerBlock` records, and who approved is read
+       * from that, never from who asked.
+       */
+      /*
+       * A REPLY IS READ AGAINST THE STAGE OF THE EMAIL IT ANSWERS, NEVER THE CARD'S CURRENT STAGE
+       * (27 Sep 2026; #194: the approval binds to the latest preview). A website job's plan can be
+       * approved by the request while its PLAN email is still in the partner's inbox; a late
+       * "approved" on THAT thread must never land the PREVIEW the card is now waiting on. The
+       * thread token names the notice it was sent as; when the card waits on its preview and the
+       * notice was not the preview, the reply is kept as a note with a prefix the runner reads:
+       * its instructions are applied, its approval lands nothing, and it is acknowledged.
+       */
+      /*
+       * RULE 1b (9 Oct 2026): A NEW EMAIL IS NEVER THE ANSWER TO A BLOCK. Scooter's "New site build:
+       * voting.topbarz.xyz/entry" was recorded as the answer to his spam card's preview gate. A new
+       * email that joined this card (same site) is kept as INSTRUCTIONS with a prefix the runner reads
+       * (never an approval, never `block_answer`), and the card goes back to the sweep so the work
+       * carries them — the 28 Sep ruling "the ask itself" re-opens the job, it does not answer it.
+       */
+      const stale = followUp ? "new-email" : await answersAnEarlierStage(env, cardRow.id, cardRow.kind, thread.token);
+      if (stale === "new-email") {
+        await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${NEW_EMAIL_NOTE_PREFIX}${written.slice(0, 3800)}`, thread.firm_scope)
           .run();
+        await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
+          .bind(cardRow.id, `${partner.firstName} sent a new email about this job while it waited ("${(followUp?.subject ?? "").slice(0, 80)}"): read as instructions for the work, never as the answer to the block or an approval.`)
+          .run();
+        await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state = 'BLOCKED'")
+          .bind(cardRow.id)
+          .run();
+      } else if (stale) {
+        await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+          .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, `${LATE_THREAD_NOTE_PREFIX}${written.slice(0, 3800)}`, thread.firm_scope)
+          .run();
+        await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
+          .bind(cardRow.id, `${partner.firstName} replied on the ${stale} email thread while the card waits on its PREVIEW: "${written.slice(0, 200)}". Read as instructions for the build, never as approval of a preview it did not answer; the preview still waits for a reply to the preview email.`)
+          .run();
+        // BACK IN THE SWEEP'S HANDS so the note is read on the next tick: the sweep claims only OPEN
+        // and IN_PROGRESS cards. The block's own words stay on the row; the runner re-blocks on the
+        // same preview (or rebuilds with the instructions) once it has read the note.
+        await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state = 'BLOCKED'")
+          .bind(cardRow.id)
+          .run();
+      } else {
+        /*
+         * R8 FOR EVERY KIND (6 Oct 2026): the block email offers "drop it", "try again" and "send it
+         * to an engineer" as replies (shared/work/porterWaits.ts#blockWait), so on any kind but
+         * Porter's — whose runner reads its own reply words — a reply leading with one of them takes
+         * that door. Everything else is the answer, as before.
+         */
+        let door: "ANSWER" | "DROP" | "RETRY" | "ESCALATE" = "ANSWER";
+        if (cardRow.kind !== WEB_PROPERTY_CHANGE_KIND) {
+          const offered = await env.WP_OS_DB.prepare("SELECT block_actions_json FROM work_card WHERE id = ?1").bind(cardRow.id).first<{ block_actions_json: string | null }>();
+          let actions: Array<{ key: string }> = [];
+          try {
+            actions = JSON.parse(offered?.block_actions_json ?? "[]");
+          } catch {
+            actions = [];
+          }
+          door = blockReplyDoor(written, actions);
+        }
+        const out = await answerBlock(env, cardRow.id, partner.firmUserId, { action: door, text: keptWords(written) });
+        answered = out.ok;
+        // THE OTHER PARTNER'S ANSWER LANDED FIRST (both wrote within seconds): his words are kept as a note the next run
+        // reads, so a "stop" or a change in them still holds or rebuilds. Never lost.
+        if (!out.ok) {
+          await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+            .bind(`wcn_${crypto.randomUUID()}`, cardRow.id, partner.firmUserId, keptWords(written), thread.firm_scope)
+            .run();
+        }
+        // His answer starts the run again: one note on his thread with when to expect it (partnerProgress.ts).
+        if (out.ok && door === "ANSWER" && cardRow.kind !== WEB_PROPERTY_CHANGE_KIND) await tellStarted(env, { cardId: cardRow.id, partnerEmail: partner.email, thread: thread.token, messageId: message.messageId ?? null });
       }
     } else if (alreadyFiled) {
       // The same email read again: what it said is already on the card. Nothing more is filed.

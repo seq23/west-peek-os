@@ -2,7 +2,6 @@ import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { RECURRING_CARD_KINDS } from "../../shared/work/recurring";
 import type { PartnerBack } from "../../shared/work/partnerBackBy";
 import type { Env } from "../env";
-import { ownershipOf, roleOf, secondaryApprovalRefusal } from "../../shared/work/partnerOwnership";
 import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { PARTNER_WORDS_ON_CARD, statedCut } from "./partnerWords";
@@ -411,10 +410,9 @@ export async function retryAllStopped(env: Env, identity: FirmUserIdentity): Pro
   const identityId = identity.id;
   /*
    * ONLY WHAT SHE COULD HAVE RETRIED ONE AT A TIME (review of #217). A bulk door that skipped the gates the single
-   * door and the board apply would be a way round them: an analyst, a secondary partner or a user scoped to another
-   * firm could reopen cards they cannot see or individually clear. So the candidate set is exactly the board's —
-   * the caller's privacy visibility and firm scope — and each card then goes through the single door's own rule:
-   * a card's SECONDARY partner does not clear its block (0241); it is the primary's.
+   * door and the board apply would be a way round them: an analyst or a user scoped to another firm could reopen
+   * cards they cannot see or individually clear. So the candidate set is exactly the board's — the caller's privacy
+   * visibility and firm scope. Either partner clears any blocked card, whoever asked (her ruling, 13 Dec 2026).
    */
   const scopes = identity.authorityScopes.filter((s) => s.scopeKey === "firm_scope").map((s) => s.scopeValue);
   const isManagingPartner = identity.roles.includes("MANAGING_PARTNER");
@@ -423,12 +421,12 @@ export async function retryAllStopped(env: Env, identity: FirmUserIdentity): Pro
   const rows =
     (
       await env.WP_OS_DB.prepare(
-        `SELECT id, firm_scope, requested_by_email, secondary_partner_email FROM work_card
+        `SELECT id, firm_scope FROM work_card
           WHERE state = 'BLOCKED' AND COALESCE(block_who, '') <> 'ENGINEER' AND block_reason IN (${marks}) AND ${visibility}
           LIMIT 200`,
       )
         .bind(...RETRYABLE_BLOCK_REASONS)
-        .all<{ id: string; firm_scope: string; requested_by_email: string | null; secondary_partner_email: string | null }>()
+        .all<{ id: string; firm_scope: string }>()
     ).results ?? [];
   const ids: string[] = [];
   let skipped = 0;
@@ -438,14 +436,9 @@ export async function retryAllStopped(env: Env, identity: FirmUserIdentity): Pro
       skipped += 1;
       continue;
     }
-    // The single door's rule: the secondary partner does not clear a block on a card — that is the primary's call.
-    if (roleOf(r, identity.email) === "SECONDARY") {
-      skipped += 1;
-      continue;
-    }
     const card = await env.WP_OS_DB.prepare("SELECT id, title, firm_scope FROM work_card WHERE id = ?1").bind(r.id).first<{ id: string; title: string; firm_scope: string }>();
     if (!card) continue;
-    await reopen(env, r.id, identityId, "RETRY", "tried again with every other stopped card");
+    if (!(await reopen(env, r.id, identityId, "RETRY", "tried again with every other stopped card"))) continue;
     await record(env, card, identityId, "RETRY", "retry all stopped");
     ids.push(r.id);
   }
@@ -456,7 +449,7 @@ export async function retryAllStopped(env: Env, identity: FirmUserIdentity): Pro
 export async function handleRetryStoppedCards(ctx: RouteContext): Promise<Response> {
   if (!ctx.identity) return json({ error: "human_required" }, { status: 403 });
   const out = await retryAllStopped(ctx.env, ctx.identity);
-  const left = out.skipped > 0 ? ` ${out.skipped} more ${out.skipped === 1 ? "is" : "are"} not yours to clear — that is the primary partner's call.` : "";
+  const left = out.skipped > 0 ? ` ${out.skipped} more ${out.skipped === 1 ? "is" : "are"} not yours to clear — a partner can.` : "";
   return json({
     ok: true,
     retried: out.retried,
@@ -699,6 +692,9 @@ export interface UnblockResult {
   said: string;
 }
 
+/** What the second of two answers is told; its words are kept on the card as a note. */
+export const ANSWERED_FIRST = "Somebody answered this a moment before you. Nothing was changed by yours.";
+
 /**
  * ANSWER — the door that has to work.
  *
@@ -742,22 +738,30 @@ export async function answerBlock(
     return { ok: false, state: card.state, said: "This work is not blocked, so there is nothing to clear." };
   }
 
+  /*
+   * TWO ANSWERS WITHIN SECONDS: ONE WINS (13 Dec 2026). Either partner may answer, so both can, at once, after both
+   * read the card BLOCKED above. Every write below carries `AND state = 'BLOCKED'`; the one that changes no row lost,
+   * changes nothing, and is told so, and its door keeps the words as a note (`emailThread.ts`, below for the page).
+   */
+  const lost = (res: { meta?: { changes?: number } }): boolean => (res.meta?.changes ?? 0) === 0;
+  const tooLate: UnblockResult = { ok: false, state: "OPEN", said: ANSWERED_FIRST };
   const who = await employeeName(env, card.owner_id);
   // Cut only past the one cap, and then saying so: a silent cut lost the end of a partner's reply.
   const typed = statedCut((input.text ?? "").trim(), PARTNER_ANSWER_MAX, "the stored email");
 
   if (input.action === "DROP") {
     if (typed.length < 2) return { ok: false, state: card.state, said: "Say in a few words why you are dropping it, so the record makes sense later." };
-    await env.WP_OS_DB.prepare(
+    const wrote = await env.WP_OS_DB.prepare(
       `UPDATE work_card
           SET state = 'CANCELLED', next_action = NULL,
               description = substr(COALESCE(description, '') || char(10) || '• Dropped by you: ' || ?2, 1, 16000),
               block_answer = ?2, block_answered_by = ?3, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
               block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE id = ?1`,
+        WHERE id = ?1 AND state = 'BLOCKED'`,
     )
       .bind(card.id, typed.slice(0, PARTNER_ANSWER_MAX), identityId)
       .run();
+    if (lost(wrote)) return tooLate;
     await record(env, card, identityId, "DROP", typed);
     // Fire-and-forget, like every other notification path in this file: the drop itself is already
     // committed above, and a failure telling the requester must never undo or fail the drop.
@@ -769,13 +773,13 @@ export async function answerBlock(
     // STILL BLOCKED, DELIBERATELY. Escalating is not clearing: the work has not moved and saying it
     // has would be the "runs but inert" failure in a nicer jacket. What changes is who it is
     // addressed to and that somebody outside this office now knows.
-    await env.WP_OS_DB.prepare(
+    const wrote = await env.WP_OS_DB.prepare(
       `UPDATE work_card
           SET block_who = 'ENGINEER',
               block_needed = ?2,
               block_answer = ?3, block_answered_by = ?4, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
               block_nag_at = ?5, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE id = ?1`,
+        WHERE id = ?1 AND state = 'BLOCKED'`,
     )
       .bind(
         card.id,
@@ -785,6 +789,7 @@ export async function answerBlock(
         nagAt(new Date()),
       )
       .run();
+    if (lost(wrote)) return tooLate;
     await notifyPartners(env, {
       kind: "MEETING",
       severity: "WARNING",
@@ -827,7 +832,7 @@ export async function answerBlock(
           ? `${lane.name} is stood down for a week — nothing in the firm will use it until then, and it comes back on its own. The work is back in the queue.`
           : `${lane.name} is stood down for six hours, so the next run has to take a different one. ${who} tries again within a few minutes.`;
     }
-    await reopen(env, cardId, identityId, input.action, typed);
+    if (!(await reopen(env, cardId, identityId, input.action, typed))) return tooLate;
     await record(env, card, identityId, input.action, typed || said);
     return { ok: true, state: "OPEN", said };
   }
@@ -841,17 +846,18 @@ export async function answerBlock(
       : null;
     if (!to) return { ok: false, state: card.state, said: "Pick which employee should take it." };
     if (to.id === card.owner_id) return { ok: false, state: card.state, said: `${who} already has this one. Pick somebody else.` };
-    await env.WP_OS_DB.prepare(
+    const wrote = await env.WP_OS_DB.prepare(
       `UPDATE work_card
           SET owner_type = 'AI', owner_id = ?2, state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL,
               work_last_failure = NULL, work_last_failure_at = NULL,
               next_action = ?3,
               block_answer = ?4, block_answered_by = ?5, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
               block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE id = ?1`,
+        WHERE id = ?1 AND state = 'BLOCKED'`,
     )
       .bind(card.id, to.id, `Handed to ${to.name} by you.`.slice(0, 900), `Handed to ${to.name}. ${typed}`.trim().slice(0, PARTNER_ANSWER_MAX), identityId)
       .run();
+    if (lost(wrote)) return tooLate;
     await leaveNote(env, card.id, identityId, `This has moved to you from ${who}. ${typed || "It stopped on the way through and you are starting it again."}`);
     await record(env, card, identityId, "HAND_ON", `${to.name}: ${typed}`);
     return { ok: true, state: "OPEN", said: `${to.name} has it now and starts within a few minutes.` };
@@ -860,15 +866,16 @@ export async function answerBlock(
   // ANSWER and CHANGE both put the work back in the queue; they differ in what the employee reads.
   if (input.action === "CHANGE") {
     if (typed.length < 5) return { ok: false, state: card.state, said: "Write the job again in your own words — that is what they will work from." };
-    await env.WP_OS_DB.prepare(
+    const wrote = await env.WP_OS_DB.prepare(
       `UPDATE work_card
           SET state = 'OPEN', title = ?1, next_action = ?2, work_attempts = 0, work_steps = 0, lease_until = NULL,
               block_answer = ?3, block_answered_by = ?4, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
               block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE id = ?5`,
+        WHERE id = ?5 AND state = 'BLOCKED'`,
     )
       .bind(card.title, typed.slice(0, 900), typed.slice(0, PARTNER_ANSWER_MAX), identityId, card.id)
       .run();
+    if (lost(wrote)) return tooLate;
     await leaveNote(env, card.id, identityId, `What you asked for has changed. This is the job now: ${typed}`);
     await record(env, card, identityId, "CHANGE", typed);
     return { ok: true, state: "OPEN", said: `${who} picks this up again within a few minutes, working from your new words.` };
@@ -880,17 +887,18 @@ export async function answerBlock(
   if (!answer) return { ok: false, state: card.state, said: "Type your answer, or pick one of the options." };
 
   const grantsPage = choice === "allow_page";
-  await env.WP_OS_DB.prepare(
+  const wrote = await env.WP_OS_DB.prepare(
     `UPDATE work_card
         SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL,
             allows_browser = CASE WHEN ?2 = 1 THEN 1 ELSE allows_browser END,
             next_action = ?3,
             block_answer = ?4, block_answered_by = ?5, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
             block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE id = ?1`,
+      WHERE id = ?1 AND state = 'BLOCKED'`,
   )
     .bind(card.id, grantsPage ? 1 : 0, `You answered: ${answer}`.slice(0, 900), answer.slice(0, PARTNER_ANSWER_MAX), identityId)
     .run();
+  if (lost(wrote)) return tooLate;
 
   // The steering note is what the general loop reads. Written as her answer to a question, not as a
   // new instruction, so the employee resumes rather than restarting.
@@ -962,8 +970,8 @@ async function standLaneDown(env: Env, laneKey: string, byId: string, hours: num
 }
 
 /** Put the card back in the queue with a clean slate — the half every fault door shares. */
-async function reopen(env: Env, cardId: string, identityId: string, action: string, typed: string): Promise<void> {
-  await env.WP_OS_DB.prepare(
+async function reopen(env: Env, cardId: string, identityId: string, action: string, typed: string): Promise<boolean> {
+  const res = await env.WP_OS_DB.prepare(
     `UPDATE work_card
         SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL,
             -- The failure is cleared because it is no longer the current fact about this card.
@@ -972,10 +980,11 @@ async function reopen(env: Env, cardId: string, identityId: string, action: stri
             next_action = ?2,
             block_answer = ?3, block_answered_by = ?4, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
             block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE id = ?1`,
+      WHERE id = ?1 AND state = 'BLOCKED'`,
   )
     .bind(cardId, "Being tried again — you sent it back.", `${action}${typed ? `: ${typed}` : ""}`.slice(0, PARTNER_ANSWER_MAX), identityId)
     .run();
+  return (res.meta?.changes ?? 0) > 0;
 }
 
 /**
@@ -1078,23 +1087,19 @@ export async function handleUnblockWorkCard(ctx: RouteContext): Promise<Response
   // to itself, which is the failure work_card_note's author_id column already refuses.
   if (!ctx.identity) return json({ error: "human_required" }, { status: 403 });
 
-  /*
-   * THE SECONDARY DOES NOT CLEAR A BLOCK (0241). A block on a partner's card is that card's
-   * decision — the plan, the preview, the missing items — and it is the PRIMARY's. The secondary is
-   * told who decides and how to take the card over; their words can still go on the card as a note.
-   */
-  const owners = await ctx.env.WP_OS_DB.prepare("SELECT requested_by_email, secondary_partner_email FROM work_card WHERE id = ?1")
-    .bind(cardId)
-    .first<{ requested_by_email: string | null; secondary_partner_email: string | null }>();
-  if (owners && roleOf(owners, ctx.identity.email) === "SECONDARY") {
-    return json({ ok: false, error: "secondary", detail: secondaryApprovalRefusal(ownershipOf(owners).primary!) }, { status: 403 });
-  }
-
+  // EITHER PARTNER CLEARS IT, WHOEVER ASKED AND WHOEVER IT WAS HANDED TO (her ruling, 13 Dec 2026). What an answer may
+  // APPROVE is decided where it is read, from the person recorded here (`approvingPartner`), never at this door.
   const out = await answerBlock(ctx.env, cardId, ctx.identity.id, {
     action,
     text: typeof body?.text === "string" ? body.text : undefined,
     choice: typeof body?.choice === "string" ? body.choice : undefined,
   });
+  // Somebody answered while this page was open: the words typed here are kept as a note the next run reads, never lost.
+  const typedHere = typeof body?.text === "string" ? body.text.trim() : "";
+  if (!out.ok && typedHere && action === "ANSWER" && (out.state === "OPEN" || out.state === "IN_PROGRESS")) {
+    await leaveNote(ctx.env, cardId, ctx.identity.id, statedCut(typedHere, PARTNER_ANSWER_MAX, "the note"));
+    return json({ ...out, said: `${out.said} Your words are kept as a note on the card, and the next run reads them.` }, { status: 409 });
+  }
   return json(out, { status: out.ok ? 200 : 409 });
 }
 

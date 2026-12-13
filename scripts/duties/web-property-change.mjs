@@ -66,6 +66,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
 import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../lib/private-proof.mjs";
@@ -142,7 +143,7 @@ export function isSeveral(job) {
  * `validate:no-land-without-approval` reads this function's text and requires both checks.
  */
 export function landGate(job) {
-  if (!job?.plan?.approved_at) return { ok: false, why: "the plan has not been approved by the partner who asked — nothing lands" };
+  if (!job?.plan?.approved_at) return { ok: false, why: "the plan has not been approved by a managing partner — nothing lands" };
   if (!job?.pr?.url) return { ok: false, why: "there is no PR to land" };
   if (isSeveral(job)) {
     // ALL OR NOTHING (0236): every repo's PR recorded green with a number, or not one of them lands.
@@ -155,7 +156,7 @@ export function landGate(job) {
   }
   // A change that previews first (not publish-ready, or the partner said "preview") needs the SECOND approval.
   const needsPreview = job?.plan?.publish_ready === false || job?.plan?.preview_only === true;
-  if (needsPreview && !job?.pr?.land_approved_at && !job?.pr?.forced_by) return { ok: false, why: "this change previews first and the partner has not approved the landing after the preview, nor forced it to production — nothing lands" };
+  if (needsPreview && !job?.pr?.land_approved_at && !job?.pr?.forced_by) return { ok: false, why: "this change previews first and neither partner has approved the landing after the preview, nor forced it to production — nothing lands" };
   // THE APPROVAL BINDS TO THE LATEST PREVIEW (0240): never a stale "approved"; "publish" only a build green after it.
   if (needsPreview && !job?.pr?.forced_by && job?.pr?.land_approved_at && job?.pr?.preview_emailed_at && job.pr.land_approved_at < job.pr.preview_emailed_at) return { ok: false, why: "the landing approval predates the latest preview — a stale approval never lands" };
   if (job?.pr?.publish_approved_at && !(job?.pr?.check_green_at && job.pr.check_green_at > job.pr.publish_approved_at)) return { ok: false, why: "\"publish\" was approved but no build with the new materials has gone green since — nothing lands" };
@@ -198,6 +199,9 @@ export function spendIn(parsed) {
   }
   return out;
 }
+
+/** The few plain words the model gave this change for the email subject, when it gave any (the Worker checks the length). */
+export const changeNameOf = (result) => (typeof result?.change_name === "string" && result.change_name.trim() ? { change_name: result.change_name.trim() } : {});
 
 /** Read a result file strictly. Null with a reason when the phase said nothing usable. */
 export function readResult(text, phase) {
@@ -1788,7 +1792,50 @@ export async function landLinesFirst({ job, names, jobDir, packageDir, attachmen
   return { ok: false, reason: stopFor(left, again.out) ?? `land --check: ${tail(again.out)}` };
 }
 
+/** One PR as GitHub shows it now: `{ state, sha }`, or null when it could not be read. */
+async function prStateOf(url, opts = {}) {
+  try {
+    const j = JSON.parse((await sh("gh", ["pr", "view", String(url), "--json", "mergeCommit,state"], opts)).stdout);
+    return { state: j.state, sha: j.mergeCommit?.oid ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/** ~/bin/land on one PR, with the yes asked for again right before the merge (merge-gate.mjs). */
+export function landOne({ land, pr, cwd, jobDir, ctx }) {
+  const gated = landEnv(process.env, jobDir, ctx.land ?? {});
+  // On the claimer's log: the one line that shows the question was really put at the merge, and what came back.
+  const said = (a) => {
+    if (a) ctx.progress?.(`yes asked again at the merge of #${pr.number}: ${a.may ? "it stands" : `NOT merged, ${a.why}`}`);
+    return a;
+  };
+  return landWithTheYes({
+    state: () => prStateOf(pr.url, { cwd }),
+    ask: () => askNow(process.env, ctx.land),
+    gate: () => said(gated.answer()),
+    run: async () => {
+      try {
+        const { stdout, stderr } = await sh(land, [String(pr.number)], { cwd, env: gated.env, timeout: 30 * 60_000, signal: ctx.signal });
+        return { ok: true, output: `${stdout}\n${stderr}` };
+      } catch (err) {
+        const output = `${err?.stdout ?? ""}\n${err?.stderr ?? ""}`;
+        return { ok: false, output, tail: output.trim().split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 700) };
+      }
+    },
+  });
+}
+
 export async function run(job, ctx) {
+  if (job.phase !== "LAND") return runPhase(job, ctx);
+  const report = await runPhase(job, ctx).catch((err) => ({ phase: "LAND", status: "failed", reason: `LAND stopped: ${err instanceof Error ? err.message : String(err)}`.slice(0, 1500) }));
+  if (report?.status === "ok") return report;
+  const prs = isSeveral(job) ? job.parts.map((p) => ({ repo: p.repo, url: p.pr?.url })) : [{ repo: job.target_repo, url: job.pr?.url }];
+  const states = await Promise.all(prs.map(async (p) => ({ repo: p.repo, ...((p.url ? await prStateOf(p.url) : null) ?? { state: null, sha: null }) })));
+  return withMergedFacts(report, states, isSeveral(job));
+}
+
+async function runPhase(job, ctx) {
   const progress = ctx.progress ?? (() => {});
   const phase = job.phase;
   // LAND is gated BEFORE anything runs. Not after the worktree, not after the model — and before a
@@ -1855,25 +1902,19 @@ export async function run(job, ctx) {
     // deploys where the repo needs it, and refuses rather than guesses.
     const land = path.join(homedir(), "bin", "land");
     if (!existsSync(land)) return { phase, status: "failed", reason: `${land} is not on this Mac` };
+    // A partner may have said stop since this was queued: asked before the model's turn is spent on it.
+    if ((await prStateOf(job.pr.url))?.state !== "MERGED") {
+      const may = await askNow(process.env, ctx.land);
+      if (!may.may) return { phase, status: "failed", reason: `NAMED STOP [${may.taken ? "YES_TAKEN_BACK" : "YES_NOT_CONFIRMED"}] nothing was merged: ${may.why}` };
+    }
     // 28 Nov 2026 (wc_59ef2d40): THE LINES land READS ARE WRITTEN BEFORE IT RUNS, never discovered by its stop.
     const lined = await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });
     if (!lined.ok) return { phase, status: "failed", reason: lined.reason };
     progress(`landing #${job.pr.number}`);
-    try {
-      const { stdout, stderr } = await sh(land, [String(job.pr.number ?? "")], { cwd: names.worktree, env: process.env, timeout: 30 * 60_000, signal: ctx.signal });
-      landOutput = `${stdout}\n${stderr}`;
-    } catch (err) {
-      landOutput = `${err?.stdout ?? ""}\n${err?.stderr ?? ""}`;
-      return { phase, status: "failed", reason: `~/bin/land stopped: ${landOutput.trim().split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 700)}` };
-    }
-    try {
-      const { stdout } = await sh("gh", ["pr", "view", String(job.pr.number), "--json", "mergeCommit,state"], { cwd: names.worktree });
-      const j = JSON.parse(stdout);
-      mergeSha = j.mergeCommit?.oid ?? null;
-      if (j.state !== "MERGED" || !mergeSha) return { phase, status: "failed", reason: `after land, gh says the PR is ${j.state} with no merge commit` };
-    } catch (err) {
-      return { phase, status: "failed", reason: `could not read the merge from gh: ${err instanceof Error ? err.message : String(err)}` };
-    }
+    const landedPr = await landOne({ land, pr: job.pr, cwd: names.worktree, jobDir, ctx });
+    if (!landedPr.ok) return { phase, status: "failed", reason: landedPr.reason };
+    landOutput = landedPr.output;
+    mergeSha = landedPr.merge_sha;
     writeFileSync(path.join(jobDir, "land.log"), landOutput);
   }
 
@@ -1946,7 +1987,7 @@ export async function run(job, ctx) {
 
   if (phase === "PLAN") {
     writeFileSync(path.join(jobDir, "plan.md"), result.document);
-    return { phase, status: "ok", document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...carried, notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim() };
+    return { phase, status: "ok", ...changeNameOf(result), document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...carried, notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim() };
   }
 
   if (phase === "BUILD") {
@@ -2013,6 +2054,7 @@ export async function run(job, ctx) {
       phase,
       status: "ok",
       ...(carriedJobs.length ? { carried_jobs: carriedJobs } : {}),
+      ...changeNameOf(result),
       pr_url: pr.url,
       pr_number: pr.number,
       branch: names.branch,
@@ -2509,7 +2551,7 @@ async function pagesConfiguredNames(project, token) {
     const res = await fetch(`${CF_API}/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${encodeURIComponent(project)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.success) return { names: null, why: `Cloudflare answered ${res.status} for ${project}` };
-    const names = new Set();
+    const changeNames = new Set();
     for (const environment of PAGES_ENVIRONMENTS) {
       const cfg = body.result?.deployment_configs?.[environment] ?? {};
       for (const [k, v] of Object.entries(cfg)) if (v && typeof v === "object" && !Array.isArray(v) && /env_vars|_databases|_namespaces|_buckets|services|_producers|_datasets|bindings|^ai/.test(k)) for (const name of Object.keys(v)) names.add(name);
@@ -2747,7 +2789,7 @@ async function runSeveral(job, ctx) {
     if (result.status !== "ok") return { phase, status: result.status, reason: String(result.reason).slice(0, 1500) };
     writeFileSync(path.join(jobDir, "plan.md"), result.document);
     // The plan's accounting and dated later work ride on a several-repo plan too: the Worker refuses a plan without them.
-    return { phase, status: "ok", document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...(Array.isArray(result.accounting) ? { accounting: accountingOf(result) } : {}), ...(Array.isArray(result.deferred) ? { deferred: result.deferred.slice(0, 5).map((d) => ({ ask: String(d?.ask ?? "").slice(0, 1200), due_at: String(d?.due_at ?? ""), words: d?.words ? String(d.words).slice(0, 200) : undefined, site_change: d?.site_change === true })) } : {}), notes: costNote(result.notes, cost) };
+    return { phase, status: "ok", ...changeNameOf(result), document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...(Array.isArray(result.accounting) ? { accounting: accountingOf(result) } : {}), ...(Array.isArray(result.deferred) ? { deferred: result.deferred.slice(0, 5).map((d) => ({ ask: String(d?.ask ?? "").slice(0, 1200), due_at: String(d?.due_at ?? ""), words: d?.words ? String(d.words).slice(0, 200) : undefined, site_change: d?.site_change === true })) } : {}), notes: costNote(result.notes, cost) };
   }
 
   if (phase === "BUILD") {
@@ -2762,6 +2804,7 @@ async function runSeveral(job, ctx) {
     const reports = [];
     const joined = { items: [], answers: [], review_holds: [], missing_materials: [], filled_materials: [], visible_placeholders: [], carried_jobs: [], missing_secrets: [], runs: [], deliverables: [] };
     let anyRebuilt = false;
+    const changeNames = new Set();
     const notes = [];
     // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
@@ -2774,6 +2817,7 @@ async function runSeveral(job, ctx) {
         anyRebuilt = true;
         heads.push({ repo: p.repo, before: r.head_before ?? null, after: r.head_sha ?? null });
         joinPartReport(joined, p.repo, r);
+        if (r.change_name) changeNames.add(r.change_name);
         if (r.notes) notes.push(`${p.repo}: ${r.notes}`);
         reports.push({ repo: p.repo, pr_url: r.pr_url, pr_number: r.pr_number, branch: r.branch, check_state: r.check_state, check_url: r.check_url, preview_url: r.preview_url, changed_files: r.changed_files, proof: r.proof || undefined });
         continue;
@@ -2800,6 +2844,8 @@ async function runSeveral(job, ctx) {
       phase,
       status: "ok",
       pr_url: reports.map((r) => r.pr_url).join(" · "),
+      // One name for the whole job only when the repos agree on it; otherwise the plan's stands.
+      ...(changeNames.size === 1 ? { change_name: [...changeNames][0] } : {}),
       materials,
       // The script's own observation, as on one repo: did this run move any repo's branch.
       ...(anyRebuilt ? { changed: severalChanged(heads) } : {}),
@@ -2840,20 +2886,10 @@ async function runSeveral(job, ctx) {
     let mergeSha = p.merge_sha ?? null;
     if (!mergeSha) {
       progress(`landing ${p.repo}#${p.pr.number}`);
-      try {
-        const { stdout, stderr } = await sh(land, [String(p.pr.number)], { cwd: p.names.worktree, env: process.env, timeout: 30 * 60_000, signal: ctx.signal });
-        outputs.push(`── ${p.repo} ──\n${stdout}\n${stderr}`);
-      } catch (err) {
-        const out = `${err?.stdout ?? ""}\n${err?.stderr ?? ""}`;
-        return { phase, status: "failed", reason: `~/bin/land stopped on ${p.repo}${landed.length ? ` after ${landed.map((l) => l.repo).join(", ")} landed` : ""}: ${out.trim().split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 600)}`, parts: landed };
-      }
-      try {
-        const j = JSON.parse((await sh("gh", ["pr", "view", String(p.pr.number), "--json", "mergeCommit,state"], { cwd: p.names.worktree })).stdout);
-        mergeSha = j.mergeCommit?.oid ?? null;
-        if (j.state !== "MERGED" || !mergeSha) return { phase, status: "failed", reason: `after land, gh says ${p.repo}#${p.pr.number} is ${j.state} with no merge commit`, parts: landed };
-      } catch (err) {
-        return { phase, status: "failed", reason: `could not read the merge of ${p.repo} from gh: ${err instanceof Error ? err.message : String(err)}`, parts: landed };
-      }
+      const one = await landOne({ land, pr: p.pr, cwd: p.names.worktree, jobDir, ctx });
+      if (!one.ok) return { phase, status: "failed", reason: `${p.repo}${landed.length ? `, after ${landed.map((l) => l.repo).join(", ")} landed` : ""}: ${one.reason}`, parts: landed };
+      outputs.push(`── ${p.repo} ──\n${one.output}`);
+      mergeSha = one.merge_sha;
     }
     landed.push({ repo: p.repo, merge_sha: mergeSha });
   }

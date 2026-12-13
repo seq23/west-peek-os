@@ -16,8 +16,7 @@ import { sendOrPreview } from "../src/worker/services/previewApproval";
 import { lintExecEmail, renderExecEmail } from "../src/shared/email/execEmail";
 import { PARTNERS } from "../src/shared/registry/partners";
 import {
-  canApprove,
-  canForce,
+  approvingPartner,
   claimAck,
   decideClaim,
   decideHandOff,
@@ -28,8 +27,6 @@ import {
   confirmsHandOff,
   handOffQuestion,
   roleOf,
-  secondaryApprovalRefusal,
-  secondaryNoteAck,
 } from "../src/shared/work/partnerOwnership";
 import { handOffEmail, trailLine } from "../src/shared/work/handOffEmail";
 import { ackMessage } from "../src/client/pages/NotificationsPage";
@@ -195,20 +192,17 @@ describe("the rules: partners only, the primary hands off, the secondary takes b
     expect(decideTakeBack(handed, "bob@example.com")).toMatchObject({ ok: false, status: 403 });
   });
 
-  it("only the primary approves or forces; a card no partner asked for is either partner's", () => {
-    expect(canApprove(handed, SCOOTER)).toBe(true);
-    expect(canApprove(handed, SEQUOIA)).toBe(false);
-    expect(canApprove(handed, "fu_sequoia_taylor")).toBe(false);
-    expect(canForce(handed, SEQUOIA)).toBe(false);
-    expect(canApprove(handed, "bob@example.com")).toBe(false);
-    expect(canApprove({ requested_by_email: null }, SEQUOIA)).toBe(true);
+  it("either partner approves, by address or id; nobody else does, and a typed name is nobody", () => {
+    expect(approvingPartner(SCOOTER)?.firmUserId).toBe("fu_scooter_taylor");
+    expect(approvingPartner(" Sequoia@WestPeek.ventures ")?.firmUserId).toBe("fu_sequoia_taylor");
+    expect(approvingPartner("fu_sequoia_taylor")?.email).toBe(SEQUOIA);
+    for (const nobody of ["Scooter", "Sequoia Taylor", "bob@example.com", "scooter@westpeek.ventures.example.com", "scooter@westpeeek.ventures", "info@westpeek.ventures", "aie_porter", "tail:fu_sequoia_taylor", "work_sweep", "", null, undefined]) expect(approvingPartner(nobody), String(nobody)).toBeNull();
     expect(roleOf(handed, SEQUOIA)).toBe("SECONDARY");
     expect(roleOf(handed, "Scooter")).toBe("PRIMARY");
   });
 
-  it("says it in her words", () => {
-    expect(handOffAck(scooter)).toBe("Handed to Scooter. He'll get the next emails and owns the approvals and missing items. You're secondary: it stays on your card list, and you can take it back any time.");
-    expect(secondaryApprovalRefusal(scooter)).toBe("Only Scooter can approve this now. Reply 'take this back' to take it over.");
+  it("says it in her words: a hand-off moves the emails, never who may approve", () => {
+    expect(handOffAck(scooter)).toBe("Handed to Scooter. He'll get the next emails. Either of you can still approve it. You're secondary: it stays on your card list, and you can take it back any time.");
   });
 
   it("the desk: primary first, then secondary", () => {
@@ -374,51 +368,58 @@ describe("a hand-off through the route, on a card with three prior notices", () 
   });
 });
 
-describe("the secondary cannot approve, force or clear the block", () => {
+describe("the partner who handed it off still approves, forces and clears the block (her ruling, 13 Dec 2026)", () => {
   const id = "wc_handoff_secondary";
   let token = "";
 
-  it("a secondary's 'approved' by reply is refused and answered, and nothing is approved", async () => {
+  it("Sequoia's 'approved' on the card she handed to Scooter lands it, in her name", async () => {
+    const one = "wc_handoff_secondary_yes";
+    const { previewThread } = await seedCard(one);
+    await call(`/api/work-cards/${one}/hand-off`, SEQUOIA, "POST", { to: "Scooter" });
+    const out = await replyFrom(SEQUOIA, "approved", previewThread, { kind: "approve" });
+    expect(out.answered).toBe(true);
+    expect((await card(one)).block_answered_by).toBe("fu_sequoia_taylor");
+    await runWebPropertyChangeCard(env, (await card(one)) as unknown as SweepCard);
+    const row = await env.WP_OS_DB.prepare("SELECT land_approved_by, phase FROM web_property_change WHERE work_card_id = ?1").bind(one).first<{ land_approved_by: string; phase: string }>();
+    expect(row).toEqual({ land_approved_by: "fu_sequoia_taylor", phase: "LAND" });
+    expect(String((await card(one)).description)).toContain(`Landing approved after the preview by ${SEQUOIA}`);
+  });
+
+  it("the card's button takes her answer too", async () => {
+    const two = "wc_handoff_secondary_button";
+    await seedCard(two);
+    await call(`/api/work-cards/${two}/hand-off`, SEQUOIA, "POST", { to: "Scooter" });
+    const out = await call(`/api/work-cards/${two}/unblock`, SEQUOIA, "POST", { action: "ANSWER", text: "approved" });
+    expect(out.status).toBe(200);
+    expect((await card(two)).state).toBe("OPEN");
+  });
+
+  it("the row takes either partner's approval or force, and refuses everybody else's (0329)", async () => {
     ({ previewThread: token } = await seedCard(id));
     await call(`/api/work-cards/${id}/hand-off`, SEQUOIA, "POST", { to: "Scooter" });
-    sent.length = 0;
-    const out = await replyFrom(SEQUOIA, "approved", token, { kind: "approve" });
-    expect(out.steered).toBe(true);
-    expect(out.answered).toBe(false);
-    expect(to(SEQUOIA)).toHaveLength(1);
-    expect(to(SEQUOIA)[0]!.text).toContain("Only Scooter can approve this now. Reply 'take this back' to take it over.");
-    expect(to(SCOOTER)).toHaveLength(0);
-    const c = await card(id);
-    expect(c.state).toBe("BLOCKED");
-    expect(c.block_answer ?? null).toBeNull();
-    const note = await env.WP_OS_DB.prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1 ORDER BY created_at DESC LIMIT 1").bind(id).first<{ body: string }>();
-    expect(note!.body).toMatch(/^\(From the secondary partner; read as context, not an approval\.\) approved/);
-  });
-
-  it("a secondary's 'Approved, looks great.' with no first read is refused and answered too (replay of #556, 20 Nov)", async () => {
-    sent.length = 0;
-    await replyFrom(SEQUOIA, "Approved, looks great.", token, null);
-    expect(to(SEQUOIA).some((m) => m.text.includes("Only Scooter can approve this now."))).toBe(true);
-    expect(to(SCOOTER)).toHaveLength(0);
-    expect((await card(id)).state).toBe("BLOCKED");
-  });
-
-  it("the card's button refuses the secondary too", async () => {
-    const out = await call(`/api/work-cards/${id}/unblock`, SEQUOIA, "POST", { action: "ANSWER", text: "approved" });
-    expect(out.status).toBe(403);
-    expect(out.body.detail).toBe("Only Scooter can approve this now. Reply 'take this back' to take it over.");
-    expect((await card(id)).state).toBe("BLOCKED");
-  });
-
-  it("the row refuses an approval or a force in the secondary's (the ex-primary's) name", async () => {
-    await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = '2026-09-23T20:00:00Z', land_approved_by = 'fu_sequoia_taylor' WHERE work_card_id = ?1").bind(id).run()).rejects.toThrow(/primary partner can approve the landing/);
-    await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = '2026-09-23T20:00:00Z', land_approved_by = ?2 WHERE work_card_id = ?1").bind(id, SEQUOIA).run()).rejects.toThrow(/primary partner/);
-    await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET forced_by = 'fu_sequoia_taylor', forced_at = '2026-09-23T20:00:00Z' WHERE work_card_id = ?1").bind(id).run()).rejects.toThrow(/only the partner who asked/);
-    await env.WP_OS_DB.prepare("UPDATE web_property_change SET plan_approved_at = NULL WHERE work_card_id = ?1").bind(id).run();
-    await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET plan_approved_at = '2026-09-23T20:00:00Z', plan_approved_by = 'fu_sequoia_taylor' WHERE work_card_id = ?1").bind(id).run()).rejects.toThrow(/primary partner can approve the plan/);
-    // The primary can; Porter's own "nothing to ask" still can.
-    await env.WP_OS_DB.prepare("UPDATE web_property_change SET plan_approved_at = '2026-09-23T20:00:00Z', plan_approved_by = 'fu_scooter_taylor' WHERE work_card_id = ?1").bind(id).run();
-    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = '2026-09-23T20:01:00Z', land_approved_by = 'fu_scooter_taylor' WHERE work_card_id = ?1").bind(id).run();
+    const set = (sql: string) => env.WP_OS_DB.prepare(`UPDATE web_property_change SET ${sql} WHERE work_card_id = ?1`).bind(id).run();
+    const at = "'2026-09-23T20:00:00Z'";
+    await set("plan_approved_at = NULL, plan_approved_by = NULL");
+    for (const who of ["NULL", "'aie_porter'", "'bob@example.com'", "'Scooter'", "'request:wc_another_card (x)'"]) {
+      await expect(set(`land_approved_at = ${at}, land_approved_by = ${who}`), who).rejects.toThrow(/only an active managing partner can approve the landing/);
+      await expect(set(`plan_approved_at = ${at}, plan_approved_by = ${who}`), who).rejects.toThrow(/only an active managing partner can approve the plan/);
+    }
+    await expect(set(`land_approved_at = ${at}, land_approved_by = 'request:${id} (x)'`)).rejects.toThrow(/approve the landing/);
+    for (const who of ["fu_sequoia_taylor", "fu_scooter_taylor", `request:${id} (every decision carried a recommendation)`, "aie_porter (no partner decisions in this change; built without asking)", "fu_scooter_taylor (pre-approved in the request)"]) {
+      await set("plan_approved_at = NULL, plan_approved_by = NULL");
+      await set(`plan_approved_at = ${at}, plan_approved_by = '${who}'`);
+    }
+    for (const who of ["fu_scooter_taylor", "fu_sequoia_taylor"]) {
+      await set("land_approved_at = NULL, land_approved_by = NULL, forced_by = NULL");
+      await set(`land_approved_at = ${at}, land_approved_by = '${who}'`);
+      await set(`forced_by = '${who}', forced_at = ${at}`);
+    }
+    // An inactive partner is nobody.
+    await set("land_approved_at = NULL, land_approved_by = NULL, forced_by = NULL");
+    await env.WP_OS_DB.prepare("UPDATE firm_user SET status = 'INACTIVE' WHERE id = 'fu_scooter_taylor'").run();
+    await expect(set(`land_approved_at = ${at}, land_approved_by = 'fu_scooter_taylor'`)).rejects.toThrow(/approve the landing/);
+    await expect(set("forced_by = 'fu_scooter_taylor'")).rejects.toThrow(/force a change/);
+    await env.WP_OS_DB.prepare("UPDATE firm_user SET status = 'ACTIVE' WHERE id = 'fu_scooter_taylor'").run();
     await expect(env.WP_OS_DB.prepare("UPDATE work_card SET secondary_partner_email = requested_by_email WHERE id = ?1").bind(id).run()).rejects.toThrow(/cannot also be the primary/);
   });
 
@@ -453,27 +454,18 @@ describe("the secondary cannot approve, force or clear the block", () => {
   });
 });
 
-describe("the secondary's note is context, never a steer", () => {
+describe("either partner's note steers (her ruling, 13 Dec 2026)", () => {
   const id = "wc_handoff_note";
 
-  it("Porter keeps it on the trail, answers who approves, and carries nothing into the next phase", async () => {
+  it("a 'stop' from the partner who handed it off holds the card, in her name", async () => {
     await seedCard(id);
     await call(`/api/work-cards/${id}/hand-off`, SEQUOIA, "POST", { to: "Scooter" });
-    const before = await env.WP_OS_DB.prepare("SELECT answers_json FROM web_property_change WHERE work_card_id = ?1").bind(id).first<{ answers_json: string }>();
-    const posted = await call(`/api/work-cards/${id}/notes`, SEQUOIA, "POST", { body: "stop, use a darker orange" });
+    const posted = await call(`/api/work-cards/${id}/notes`, SEQUOIA, "POST", { body: "stop" });
     expect(posted.status).toBe(201);
-    const sweepCard = (await card(id)) as unknown as SweepCard;
-    await runWebPropertyChangeCard(env, sweepCard);
-    const note = await env.WP_OS_DB.prepare("SELECT response, acknowledged_at FROM work_card_note WHERE work_card_id = ?1 AND body = 'stop, use a darker orange'").bind(id).first<{ response: string; acknowledged_at: string | null }>();
-    expect(note!.acknowledged_at).toBeTruthy();
-    expect(note!.response).toBe(secondaryNoteAck(scooter));
+    await runWebPropertyChangeCard(env, (await card(id)) as unknown as SweepCard);
     const c = await card(id);
-    expect(String(c.description)).toContain('Context from Sequoia (secondary; not an approval): "stop, use a darker orange"');
-    // Her "stop" held nothing — it is not hers to say now — and no answer was carried.
-    expect(c.held_at ?? null).toBeNull();
-    expect(String(c.description)).not.toContain("Held by");
-    const after = await env.WP_OS_DB.prepare("SELECT answers_json FROM web_property_change WHERE work_card_id = ?1").bind(id).first<{ answers_json: string }>();
-    expect(after!.answers_json).toBe(before!.answers_json);
+    expect(c.state).toBe("BLOCKED");
+    expect(String(c.description)).toContain(`Held by ${SEQUOIA}: "stop"`);
   });
 });
 

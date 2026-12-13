@@ -11,7 +11,7 @@ import { AI_EMPLOYEE_ROSTER } from "../registry/aiEmployees";
  *
  * THE SHAPE, and it is not negotiable from a caller:
  *
- *   Subject      "<Employee>: <what it is>"                       ≤ 70 characters
+ *   Subject      "<Employee>: <what it is>"                       ≤ 76 characters
  *   Line 1       **TL;DR:** one or two sentences — what was done and what, if anything, they decide
  *   Sections     **What you asked** / **What I did** / **What I found** / **Your call** (or the
  *                natural equivalent): bold label, bullets under it, never a paragraph, no section
@@ -127,7 +127,8 @@ export interface RenderedExecEmail {
   html: string;
 }
 
-export const SUBJECT_MAX = 70;
+/** 76 (13 Dec 2026): room for "Porter: <what the change is> on <site>: New preview ready", the subject she approved. */
+export const SUBJECT_MAX = 76;
 export const SECTION_MAX_LINES = 6;
 export const PROSE_RUN_MAX = 8;
 export const DETAILS_RULE = "— Details —";
