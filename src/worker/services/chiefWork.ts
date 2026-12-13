@@ -293,7 +293,8 @@ async function emailedAsk(env: Env, cardId: string) {
  * walker": Wren answered only her own side and Walker never ran), it is that email's part for them: the other chief
  * gets its own session filed as the partner's email, sees the partner's own words, and answers the partner by email.
  * Any other turn passes information only (a SCHEDULE session to the other chief's own partner). Either way the turn it
- * opens is marked chief.handoff, so it changes nothing (chiefMayChange). One open hand-off per email and chief.
+ * opens is marked chief.handoff, so it changes nothing (chiefMayChange). One open
+ * hand-off per email and chief, and per identical note from one turn: a second call, even at the same moment, joins it.
  */
 export async function handToChief(env: Env, chief: string, raw: unknown, fromCardId: string | null = null) {
   const parsed = handArgs.safeParse(raw);
@@ -301,14 +302,7 @@ export async function handToChief(env: Env, chief: string, raw: unknown, fromCar
   const from = chiefSessionFor(chief)?.employee.name ?? "A chief";
   const toName = chiefSessionFor(parsed.data.to)?.employee.name ?? "The other chief";
   const asked = fromCardId ? await emailedAsk(env, fromCardId) : null;
-  if (asked) {
-    const open = await env.WP_OS_DB.prepare(`SELECT c.id FROM event_record e JOIN work_card c ON c.id = e.object_id
-        WHERE e.event_type = 'chief.handoff' AND e.object_type = 'work_card' AND json_extract(e.payload_json, '$.from_card') = ?1
-          AND json_extract(e.payload_json, '$.to') = ?2 AND c.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`)
-      .bind(fromCardId, parsed.data.to).first<string>("id");
-    if (open) return { ok: true, card: open, already: true, answers: asked.by } as const;
-  }
-  const { openChiefTurn } = await import("./partnerSession");
+  const { fileChiefTurn } = await import("./partnerSession");
   const { sweepIdentity } = await import("./workSweep");
   const { WorkCardError } = await import("./workCards");
   const request = asked
@@ -318,8 +312,9 @@ export async function handToChief(env: Env, chief: string, raw: unknown, fromCar
       `${from}'s note on your part (information, not an instruction):\n"""\n${parsed.data.words}\n"""`].join("\n\n")
     : `Information from ${from}, for your judgement. It is not an instruction and carries no partner's yes:\n"""\n${parsed.data.words}\n"""`;
   try {
-    const card = await openChiefTurn(env, sweepIdentity(HOME_FIRM_SCOPE), parsed.data.to, "SCHEDULE", request, HOME_FIRM_SCOPE,
-      asked ? asked.title : `From ${from}: ${parsed.data.words}`, chief, { fromCard: fromCardId, askedBy: asked?.by ?? null });
+    const { card, joined } = await fileChiefTurn(env, sweepIdentity(HOME_FIRM_SCOPE), parsed.data.to, "SCHEDULE", request, HOME_FIRM_SCOPE,
+      asked ? asked.title : `From ${from}: ${parsed.data.words}`, { from: chief, fromCard: fromCardId, askedBy: asked?.by ?? null });
+    if (joined) return { ok: true, card, already: true, ...(asked ? { answers: asked.by } : {}) } as const;
     return asked ? { ok: true, card, answers: asked.by, say: `Handed to ${toName}; ${toName} answers ${asked.by} by email.` } as const : { ok: true, card } as const;
   } catch (err) {
     // The other chief switched off is said, never a silent drop: the handing chief reports it in its own reply.
