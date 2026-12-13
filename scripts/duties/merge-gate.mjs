@@ -106,8 +106,8 @@ export async function landWithTheYes({ run, state, ask, gate, stopLine = "NAMED 
   }
   const out = await run();
   const after = await state();
-  if (out.ok && after?.state === "MERGED" && after.sha) return { ok: true, output: out.output, merge_sha: after.sha };
   const said = gate();
+  if (out.ok && after?.state === "MERGED" && after.sha) return { ok: true, output: out.output, merge_sha: after.sha };
   const refused = said && said.may === false && after?.state !== "MERGED";
   const why = refused ? `${said.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} nothing was merged: ${said.why}` : out.ok ? `after land, GitHub says the PR is ${after?.state ?? "unreadable"} with no merge commit` : `~/bin/land stopped: ${out.tail}`;
   return { ok: false, reason: why };

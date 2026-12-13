@@ -1805,10 +1805,15 @@ async function prStateOf(url, opts = {}) {
 /** ~/bin/land on one PR, with the yes asked for again right before the merge (merge-gate.mjs). */
 function landOne({ land, pr, cwd, jobDir, ctx }) {
   const gated = landEnv(process.env, jobDir, ctx.land ?? {});
+  // On the claimer's log: the one line that shows the question was really put at the merge, and what came back.
+  const said = (a) => {
+    if (a) ctx.progress?.(`yes asked again at the merge of #${pr.number}: ${a.may ? "it stands" : `NOT merged, ${a.why}`}`);
+    return a;
+  };
   return landWithTheYes({
     state: () => prStateOf(pr.url, { cwd }),
     ask: () => askNow(process.env, ctx.land),
-    gate: gated.answer,
+    gate: () => said(gated.answer()),
     run: async () => {
       try {
         const { stdout, stderr } = await sh(land, [String(pr.number)], { cwd, env: gated.env, timeout: 30 * 60_000, signal: ctx.signal });
