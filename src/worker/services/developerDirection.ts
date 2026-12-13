@@ -442,9 +442,29 @@ export async function takeOverCard(env: Env, cardId: string, input: { why: strin
   return { ok: true, card_id: card.id, state: card.state, detail: reason };
 }
 
-export async function handBackCard(env: Env, cardId: string, input: { note: string; allDone: boolean; by: Director; enteredBy: string; finishedAt?: string | null; now?: Date; covers?: readonly string[] }): Promise<TakeoverOutcome> {
+/**
+ * WHAT A HAND-BUILT WEBSITE JOB SHIPPED (12 Dec 2026). On 9 Dec a developer built a website card by hand,
+ * merged it and sent the "live" email through the developer email door, which records the email only: no
+ * PR, no merge, no approval was written, and the hand-back could never close the card. A hand-back that
+ * carries `landed` records the PR, the green check, the merge, the live proof and WHOSE WORD took it live
+ * on the card's web_property_change row (the proof trigger 0219 reads), and the card closes DONE.
+ * Without it a website job still goes back waiting on the partner's word on the preview.
+ */
+export interface HandBackLanded { prUrl: string; mergeSha: string; checkGreenAt: string; approvedBy: string; liveProof?: string | null; repo?: string | null }
+const PR_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)\/?$/;
+export function landedProblem(l: HandBackLanded): string | null {
+  if (!PR_URL_RE.test(l.prUrl.trim())) return "landed.pr_url must be a GitHub pull request URL";
+  if (!/^[0-9a-f]{7,40}$/i.test(l.mergeSha.trim())) return "landed.merge_sha must be the merge commit sha";
+  if (Number.isNaN(Date.parse(l.checkGreenAt))) return "landed.check_green_at must be when gh pr checks read green";
+  if (l.approvedBy.trim().length < 3) return "landed.approved_by is required: whose word took it live (e.g. Scooter's reply, or Sequoia as the requester)";
+  return null;
+}
+
+export async function handBackCard(env: Env, cardId: string, input: { note: string; allDone: boolean; by: Director; enteredBy: string; finishedAt?: string | null; now?: Date; covers?: readonly string[]; landed?: HandBackLanded | null }): Promise<TakeoverOutcome> {
   const note = input.note.trim();
   if (note.length < 3) return { ok: false, status: 400, error: "invalid_input", detail: "note is required: what the developer did" };
+  const landedWhy = input.landed ? landedProblem(input.landed) : null;
+  if (landedWhy) return { ok: false, status: 400, error: "invalid_input", detail: landedWhy };
   const card = await env.WP_OS_DB.prepare("SELECT id, kind, state, held_reason, held_at, owner_id, requested_by_email, firm_scope, block_reason FROM work_card WHERE id = ?1").bind(cardId).first<{ id: string; kind: string | null; state: string; held_reason: string | null; held_at: string | null; owner_id: string | null; requested_by_email: string | null; firm_scope: string; block_reason: string | null }>();
   if (!card) return { ok: false, status: 404, error: "not_found", detail: "no such card" };
   if (!isTakenOver(card.held_reason)) return { ok: false, status: 409, error: "not_taken_over", detail: "this card is not taken over, so there is nothing to hand back" };
@@ -478,12 +498,31 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
   // hold forbids that merge (14 Nov 2026: the hand-back for wc_c548d043 hit the trigger with a 500).
   // So "every ask done" on a website job hands it back WAITING on the partner's word on the preview:
   // its block stays, any earlier answer is cleared so nothing rebuilds, and the card is not DONE.
-  const waitOnPartner = close && card.kind === WEB_PROPERTY_CHANGE_KIND;
+  const landed = close && card.kind === WEB_PROPERTY_CHANGE_KIND && input.landed ? input.landed : null;
+  const waitOnPartner = close && card.kind === WEB_PROPERTY_CHANGE_KIND && !landed;
   const nextAction = waitOnPartner
     ? `Every ask was done by hand; the preview waits for ${Partner}'s word. Start from his next reply.`
+    : landed ? `Done by hand and live: ${landed.prUrl.trim()} merged at ${landed.mergeSha.trim().slice(0, 7)}, on ${landed.approvedBy.trim()}'s word.`
     : close ? `Every ask was done by hand; waiting for ${Partner}'s next instruction.` : `Start from the developer's note: ${words.slice(0, 300)}`;
   const state = waitOnPartner ? (card.state === "DONE" ? "IN_PROGRESS" : card.state) : close ? "DONE" : "OPEN";
-  const stmts = [
+  const stmts: D1PreparedStatement[] = [];
+  // The proof goes in BEFORE the card's state changes: trigger 0219 reads it on the DONE update, in this batch.
+  if (landed) {
+    const m = landed.prUrl.trim().match(PR_URL_RE)!;
+    const repo = (landed.repo ?? "").trim() || m[1]!;
+    const green = new Date(landed.checkGreenAt).toISOString();
+    stmts.push(
+      env.WP_OS_DB.prepare(
+        `INSERT INTO web_property_change (work_card_id, target_repo, firm_scope) VALUES (?1, ?2, ?3) ON CONFLICT(work_card_id) DO NOTHING`,
+      ).bind(card.id, repo, card.firm_scope),
+      env.WP_OS_DB.prepare(
+        `UPDATE web_property_change SET pr_url = ?2, pr_number = ?3, check_state = 'GREEN', check_green_at = ?4, merge_sha = ?5, landed_at = ?6,
+                live_proof = COALESCE(?7, live_proof), plan_approved_by = ?8, plan_approved_at = COALESCE(plan_approved_at, ?6), phase = 'DONE', updated_at = ?6
+          WHERE work_card_id = ?1`,
+      ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, landed.approvedBy.trim()),
+    );
+  }
+  stmts.push(
     env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
       .bind(noteId, card.id, input.by.partner.firmUserId, words, card.firm_scope),
     env.WP_OS_DB.prepare(
@@ -491,7 +530,9 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
               block_nag_at = NULL, next_action = ?3, description = substr(COALESCE(description, '') || char(10) || '• ' || ?4, 1, 16000), updated_at = ?5
         WHERE id = ?1`,
     ).bind(card.id, state, nextAction, `Handed back by ${input.by.label}: ${words}`, now),
-  ];
+  );
+  // Landed: the question it was waiting on is answered by the merge, so the card carries no block.
+  if (landed) stmts.push(env.WP_OS_DB.prepare("UPDATE work_card SET block_reason = NULL, blocked_at = NULL, block_answer = NULL, block_answered_by = NULL, block_answered_at = NULL WHERE id = ?1").bind(card.id));
   // Closed: the note is read and answered by the close itself, so no later run takes it up again.
   if (close) stmts.push(env.WP_OS_DB.prepare("UPDATE work_card_note SET acknowledged_at = ?2, response = ?3 WHERE id = ?1").bind(noteId, now, waitOnPartner ? `Every ask was done by hand; the preview waits for ${Partner}'s word.` : "Every ask was done by hand; the card is closed and waits for the partner."));
   if (waitOnPartner) stmts.push(env.WP_OS_DB.prepare("UPDATE work_card SET block_answer = NULL, block_answered_by = NULL, block_answered_at = NULL WHERE id = ?1").bind(card.id));
@@ -504,11 +545,11 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
   }
   // One batch: a refused UPDATE leaves no orphan note behind.
   await env.WP_OS_DB.batch(stmts);
-  await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, at: now } });
+  await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
   return { ok: true, card_id: card.id, state, detail: words };
 }
 
-/** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at? } — the tail door, the Mac's identity only. */
+/** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at?, covers?, landed?: { pr_url, merge_sha, check_green_at, approved_by, live_proof?, repo? } } — the tail door, the Mac's identity only. */
 export async function handleDeveloperTakeover(ctx: RouteContext): Promise<Response> {
   return takeoverDoor(ctx, "TAKE");
 }
@@ -519,9 +560,12 @@ async function takeoverDoor(ctx: RouteContext, which: "TAKE" | "BACK"): Promise<
   if (ctx.identity?.email.toLowerCase() !== SUBSCRIPTION_CLAIMER_EMAIL) return json({ error: "forbidden", detail: "this door is the Mac's own identity only" }, { status: 403 });
   const by = await theDeveloper(ctx.env);
   if (!by) return json({ error: "no_developer", detail: "exactly one person must hold the developer role" }, { status: 409 });
-  const body = (await ctx.request.json().catch(() => null)) as { why?: unknown; note?: unknown; all_done?: unknown; finished_at?: unknown; covers?: unknown } | null;
+  const body = (await ctx.request.json().catch(() => null)) as { why?: unknown; note?: unknown; all_done?: unknown; finished_at?: unknown; covers?: unknown; landed?: unknown } | null;
+  const l = body?.landed && typeof body.landed === "object" ? body.landed as Record<string, unknown> : null;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const landed: HandBackLanded | null = l ? { prUrl: str(l.pr_url), mergeSha: str(l.merge_sha), checkGreenAt: str(l.check_green_at), approvedBy: str(l.approved_by), liveProof: str(l.live_proof) || null, repo: str(l.repo) || null } : null;
   const out = which === "TAKE"
     ? await takeOverCard(ctx.env, ctx.params.id ?? "", { why: typeof body?.why === "string" ? body.why : "", by, enteredBy: ctx.identity.email })
-    : await handBackCard(ctx.env, ctx.params.id ?? "", { note: typeof body?.note === "string" ? body.note : "", allDone: body?.all_done === true, finishedAt: typeof body?.finished_at === "string" ? body.finished_at : null, covers: Array.isArray(body?.covers) ? body.covers.filter((c: unknown): c is string => typeof c === "string") : [], by, enteredBy: ctx.identity.email });
+    : await handBackCard(ctx.env, ctx.params.id ?? "", { note: typeof body?.note === "string" ? body.note : "", allDone: body?.all_done === true, finishedAt: typeof body?.finished_at === "string" ? body.finished_at : null, covers: Array.isArray(body?.covers) ? body.covers.filter((c: unknown): c is string => typeof c === "string") : [], landed, by, enteredBy: ctx.identity.email });
   return out.ok ? json(out) : json({ error: out.error, detail: out.detail }, { status: out.status });
 }
