@@ -151,9 +151,10 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
       expect(who).toMatch(/too late/);
       expect(who).toMatch(/is live/);
       expect(who).toMatch(/undo this change on joinwestpeek\.com/);
+      expect(who, "the subject is whole on a phone").toMatch(/— live already\n/);
       expect(who).not.toMatch(NOT_LIVE);
     }
-    expect(String((await card(id)).description)).toMatch(/Scooter said stop too late/);
+    expect(String((await card(id)).description)).toMatch(/Scooter said stop, but too late/);
   });
 
   it("the stop arrives after the merge, before its report is read: live, never 'nothing goes live'", async () => {

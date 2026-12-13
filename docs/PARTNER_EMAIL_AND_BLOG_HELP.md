@@ -89,7 +89,7 @@ local-job claimer (`deployment/launchd/README.md`):
 
 | Phase | Model | What comes back to the partner |
 |---|---|---|
-| **PLAN** | opus | the plan as a Document on the card AND **in full in the email** to the partner who asked, above the decisions that are theirs (brand or colourway, copy meaning, legal or regulatory wording, removing a public claim, image rights, money) — each a numbered question **with Porter's recommended default**. Structure, CSS, validators, redirects, assets and build wiring are decided and recorded. **Reply with one word: `approved`** (also `approve`, `yes`, `go`, `land it`) and every ask takes its recommendation. A reply starting `no`, `not approved`, `stop` or `changes:` HOLDS the card with the text recorded. Any other text is read as the answers. Only the partner who asked can approve their own card; the other partner's reply is kept as a note. |
+| **PLAN** | opus | the plan as a Document on the card AND **in full in the email** to the partner who asked, above the decisions that are theirs (brand or colourway, copy meaning, legal or regulatory wording, removing a public claim, image rights, money) — each a numbered question **with Porter's recommended default**. Structure, CSS, validators, redirects, assets and build wiring are decided and recorded. **Reply with one word: `approved`** (also `approve`, `yes`, `go`, `land it`) and every ask takes its recommendation. A reply starting `no`, `not approved`, `stop` or `changes:` HOLDS the card with the text recorded. Any other text is read as the answers. Either partner can approve, whoever asked (see "One yes is enough" below). |
 | **BUILD** | sonnet | the change in a git worktree of the target repo, its validators green, screenshots at desktop and 390px, every new link curled, a PR opened. The script — not the model — reads `gh pr checks`. Nothing is emailed. |
 | **LAND** | haiku | with **land on green** ON (her rule), the PR is landed with `~/bin/land` as soon as its checks are green, proven live with curl, and ONE email says done with the PR and the proof. With it OFF, the card asks "land it?" first. |
 
@@ -102,17 +102,34 @@ placeholders and the proof → the card asks again: reply **`approved`** a secon
 **`approved to production`** (also `force production`, `ship it anyway`, `land anyway`) — on the
 plan or on the preview email — and a not-ready plan lands on green with its placeholders; the card
 records who forced it and which placeholders shipped, and the DONE email says so at the top, to
-BOTH partners. Plain `approved` never forces. Only the partner who asked can approve, preview or
-force their own card.
+BOTH partners. Plain `approved` never forces.
+
+**One yes is enough, from either of you** (13 Dec 2026). Sequoia or Scooter can approve a plan or a
+preview, publish, force, ask for changes, say `stop`, or clear a blocked card, whoever asked for it and
+whoever it was handed to. You never have to wait for the other. The card, the emails and the page name
+the partner who really said it. Emails still go to the partner who asked; handing a card over
+moves the emails, not who may approve. If you both answer within seconds, the first answer counts, it
+goes live once, and the other's words stay on the card as a note. Nobody else can approve, and a
+message that fails the mail checks is not believed, even from your address.
+
+Two things keep their own rule:
+- **The fund deck needs both of you.** The final PDF is made only when both have replied `approved`.
+- **Brand emails** stay as they were: the first round is Sequoia's, and priced drafts need an answer from both.
+
+**`stop` or `changes: …` from either of you beats an earlier yes until it is live.** Both of you get one
+email saying so. If it is already landing when the word arrives, the email says exactly that: it stops
+if there is still time. The Mac asks whether the yes still stands in the second before it
+merges. Then you both hear which it was: "Stopped in time: nothing went live", or that it is live, the
+stop came too late, and how to undo it (email "undo this change on <site>"). A change that came too
+late starts as its own job. If neither can be confirmed, the email says that and asks you to look.
 
 **Pre-approval in the request.** Write **`your call`** (also `you decide`, `no need to ask`,
 `just do it`, `pick everything`, `no options`) in the request itself and Porter decides everything
 — every recommendation becomes the decision, no options are offered; the plan is approved as filed
 in your name, the email is an FYI ("no reply needed; reply `stop` to hold it"), and BUILD starts at
 once. A plan that is not publish-ready still stops at the preview unless the same request also says
-`approved to production`, in which case it lands, named as forced by you. `stop`, `no` or
-`changes: …` from you at any point before landing holds the card. The phrase counts only in your
-own authenticated request text — never a quoted line, never a later message, never the other partner.
+`approved to production`, in which case it lands, named as forced by you. The phrase counts only in your
+own authenticated request text — never a quoted line and never a later message.
 
 The rules of the kind are rows on the Work page (land on green, the model per phase, one live run
 per card, never iterate in production when a pass emails the partners); a Managing Partner flips

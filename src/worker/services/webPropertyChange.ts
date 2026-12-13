@@ -81,7 +81,7 @@ export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
  *          DECIDED (structure, CSS, validators, redirects, assets, build wiring — decided and
  *          recorded) and ASK (brand or colourway, copy meaning, legal or regulatory wording,
  *          removing a public claim, image rights, money — asked). The card goes BLOCKED with the
- *          asks, emailed to the REQUESTING partner; Scooter answers Scooter's questions.
+ *          asks, emailed to the REQUESTING partner; either partner may answer them (13 Dec 2026).
  *   BUILD  in a git worktree of the target repo: the change, the repo's own validators green,
  *          screenshots at desktop and 390px, every new external link curled, a PR opened. The
  *          duty script — not the model — reads `gh pr checks` and reports the check state.
@@ -166,10 +166,10 @@ export interface WebPropertyChangeRow {
   /** 0257. The public pages the PR changed (JSON list of paths); the preview email links each one. */
   changed_pages_json?: string | null;
   preview_emailed_at: string | null;
-  /** 0220. The SECOND approval, after the preview email. Only the requesting partner's "approved". */
+  /** 0220. The SECOND approval, after the preview email. Either partner's "approved", in his own name (0329). */
   land_approved_at: string | null;
   land_approved_by: string | null;
-  /** 0220. The named bypass: the requesting partner's "approved to production" on a not-ready plan. */
+  /** 0220. The named bypass: either partner's "approved to production" on a not-ready plan. */
   forced_by: string | null;
   forced_at: string | null;
   forced_placeholders_json: string | null;
@@ -2845,7 +2845,7 @@ async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPro
         firmScope: card.firm_scope,
         payload: { what, said: said.slice(0, 300), run_id: row.current_run_id },
       });
-      await tellBoth(env, card, by, "Landing now", "stop received while landing", `${by.firstName} ${WHAT_SAID[what]} while this was already on its way live. It stops if there is still time. I can't promise that yet: you both hear which as soon as I know.`, said);
+      await tellBoth(env, card, by, "Landing now", "trying to stop", `${by.firstName} ${WHAT_SAID[what]} while this was already on its way live. It stops if there is still time. I can't promise that yet: you both hear which as soon as I know.`, said);
       return { row, landing: true };
     }
   }
@@ -2918,8 +2918,8 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
     if (next) await words!.take(`This went live before your change reached it. Your change is its own job now (${next}).`);
     const change = what !== "CHANGES" ? "" : next ? " The change is not in it: I've started it as its own job, and a preview follows." : ` The change is not in it: email it to me as a new request and it is built on top.`;
     await tellBoth(
-      env, card, by, "It is live", "live, the stop came too late",
-      `${by.firstName} ${WHAT_SAID[what]} too late: this change to ${where} was already merged, so it ${report?.status === "ok" ? "is live" : "is live or about to be"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
+      env, card, by, "It is live", "live already",
+      `${by.firstName} ${WHAT_SAID[what]}, but too late: this job on ${where} was already merged, so it ${report?.status === "ok" ? "is live" : "is live or about to be"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
       said,
     );
     return null;
@@ -4180,8 +4180,8 @@ export async function runWebPropertyChangeCard(
       if (!parked.parked) return { finished: false, blocked: false, progressed: true, detail: parked.reason };
       return { finished: false, blocked: false, progressed: true, detail: `BUILD queued for the Mac (${phaseModel(rules, "BUILD")})${row.pr_url ? ` to fix ${row.pr_url}` : ""}.` };
     }
-    // Green, and back here. A change that previews first needs the SECOND "approved" from the
-    // requesting partner, read against the time the preview email went out.
+    // Green, and back here. A change that previews first needs the SECOND "approved" from
+    // either partner, read against the time the preview email went out.
     /*
      * A REBUILD THAT NEVER REACHED A PREVIEW IS STILL OWED (23 Nov 2026, wc_59ef2d40). Scooter's seven redesign changes
      * (20 Nov) queued a BUILD the Mac never claimed; each time the card came back (the Mac-back release, his status
