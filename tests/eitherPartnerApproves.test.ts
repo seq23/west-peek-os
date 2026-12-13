@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
@@ -5,6 +6,9 @@ import { handleRequest } from "../src/worker/index";
 import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
 import { jobPhaseLine, mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
+import { steerFromReply } from "../src/worker/services/emailThread";
+import { firstReadOf } from "../src/worker/services/firstReadDecides";
+import { threadReference } from "../src/shared/email/thread";
 import type { SweepCard } from "../src/worker/services/workSweep";
 
 /**
@@ -310,5 +314,188 @@ describe("the record and the screens name who really approved", () => {
     const run = await claimed(id);
     await report(run, MERGED);
     await tick(id);
+  });
+});
+
+// ── WHO MAY APPROVE: EITHER PARTNER, NOBODY ELSE, AND ONLY WHAT HE REALLY WROTE ─────────────────
+
+const good = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=${who.split("@")[1]}; dmarc=pass`;
+const bad = (who: string) => `mx.cloudflare.net; spf=fail smtp.mailfrom=${who}; dkim=fail header.d=${who.split("@")[1]}; dmarc=fail`;
+
+/** A preview Scooter asked for, waiting on a word. Nobody handed it on. Returns the card and its email thread. */
+async function waiting(over: { phase?: "PLAN" | "BUILD" } = {}): Promise<{ id: string; token: string }> {
+  const id = `wc_either_${++n}`;
+  await db()
+    .prepare(`INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, created_by, kind, requested_by_email, request_json, block_who, block_needed, block_reason, block_stopped, block_trying, block_actions_json, blocked_at)
+              VALUES (?1, 'Change joinwestpeek.com: the beats button', 'x', 'AI', 'aie_porter', 'BLOCKED', 'NORMAL', 'INTERNAL', 'west-peek', 'test', 'WEB_PROPERTY_CHANGE', ?2, ?3, 'SCOOTER', 'PREVIEW READY.', 'a_question_for_you', 'the preview', 'the beats button', '[{"key":"ANSWER","label":"Answer"}]', '2026-12-13T10:31:00.000Z')`)
+    .bind(id, SCOOTER, JSON.stringify({ property_host: "joinwestpeek.com", ask: "the beats button", target_repo: "join-west-peek-main" })).run();
+  const plan = over.phase === "PLAN";
+  await db()
+    .prepare(`INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, plan_filed_at, plan_text, asks_json, plan_approved_at, plan_approved_by, pr_url, pr_number, branch, check_state, check_green_at, preview_url, preview_emailed_at, publish_ready, preview_only)
+              VALUES (?1, 'join-west-peek-main', 'joinwestpeek.com', 'the beats button', ?2, '2026-12-13T10:00:00.000Z', '# Plan', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 1)`)
+    .bind(id, plan ? "PLAN" : "BUILD", JSON.stringify(plan ? [{ question: "Gold or black?" }] : []), ...(plan ? [null, null, null, null, null, null, null, null, null] : ["2026-12-13T10:01:00.000Z", "fu_scooter_taylor", "https://github.com/seq23/join-west-peek-main/pull/21", 21, "porter/x", "GREEN", "2026-12-13T10:30:00.000Z", "https://x.pages.dev", "2026-12-13T10:31:00.000Z"])).run();
+  const token = `wpt_${crypto.randomUUID().replace(/-/g, "")}`;
+  await db().prepare("INSERT INTO email_thread (token, object_type, object_id, card_kind, employee, to_address, subject, firm_scope) VALUES (?1, 'work_card', ?2, 'WEB_PROPERTY_CHANGE', 'Porter', ?3, 'Porter: the beats button', 'west-peek')").bind(token, id, SCOOTER).run();
+  await db().prepare("INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, message_id, sent, sent_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, '2026-12-13T10:31:00.000Z')").bind(`wcnt_${id}`, id, plan ? "PLAN" : "PREVIEW", plan ? "2026-12-13T10:00:00.000Z" : "2026-12-13T10:30:00.000Z", SCOOTER, token).run();
+  return { id, token };
+}
+const reply = (who: string, token: string, written: string, auth = good(who), quoted = "> Preview ready.") =>
+  steerFromReply(env, {
+    fromHeader: `"Scooter Taylor" <${who}>`, authenticationResults: auth, subject: "Re: Porter: the beats button",
+    raw: [`From: ${who}`, "To: os@joinwestpeek.com", "Subject: Re: Porter: the beats button", "", written, "", "On Sun, 13 Dec 2026 at 10:31, Porter <porter@joinwestpeek.com> wrote:", quoted].join("\n"),
+    inReplyTo: threadReference(token), references: null, emlKey: null, messageId: `e_${crypto.randomUUID()}@test`,
+  });
+const press = async (who: string, id: string, text: string) => {
+  const res = await handleRequest(new Request(`https://test.local/api/work-cards/${id}/unblock`, { method: "POST", headers: { "x-wpos-dev-user": who, "content-type": "application/json" }, body: JSON.stringify({ action: "ANSWER", text }) }), env);
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+};
+const closeRuns = (id: string) => db().prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'test over' WHERE work_card_id = ?1 AND status IN ('QUEUED', 'CLAIMED')").bind(id).run();
+
+describe("who may approve", () => {
+  it("Sequoia approves Scooter's preview with no hand-off on the card: recorded as hers, landed", async () => {
+    const { id, token } = await waiting();
+    expect((await card(id)).secondary_partner_email).toBeNull();
+    expect((await reply(SEQUOIA, token, "approved")).answered).toBe(true);
+    await tick(id);
+    expect(await row(id)).toMatchObject({ phase: "LAND", land_approved_by: "fu_sequoia_taylor" });
+    await closeRuns(id);
+  });
+
+  it.each([
+    ["a stranger", "bob@example.com", good("bob@example.com")],
+    ["a lookalike address", "scooter@westpeek.ventures.example.com", good("scooter@westpeek.ventures.example.com")],
+    ["a one-letter-off domain", "scooter@westpeeek.ventures", good("scooter@westpeeek.ventures")],
+    ["an AI employee", "porter@joinwestpeek.com", good("porter@joinwestpeek.com")],
+    ["Scooter's address with failed mail checks", SCOOTER, bad(SCOOTER)],
+    ["Scooter's address with no mail checks at all", SCOOTER, ""],
+  ])("%s is refused at the plan, the preview and the force, even under his display name", async (_who, from, auth) => {
+    for (const phase of ["PLAN", "BUILD"] as const) {
+      for (const words of ["approved", "approved to production", "publish"]) {
+        const { id, token } = await waiting({ phase });
+        expect((await reply(from, token, words, auth)).answered).toBeFalsy();
+        expect((await card(id)).state).toBe("BLOCKED");
+        await tick(id);
+        expect(await row(id)).toMatchObject({ plan_approved_by: phase === "PLAN" ? null : "fu_scooter_taylor", land_approved_at: null, forced_by: null, publish_approved_at: null });
+        expect(await landRuns(id)).toHaveLength(0);
+        await closeRuns(id);
+      }
+    }
+  });
+
+  it("an answer on the card from anybody but the two partners approves nothing, whatever it says", async () => {
+    for (const who of ["fu_subscription_claimer", "aie_porter", "work_sweep", "Scooter", "tail:fu_scooter_taylor"]) {
+      for (const phase of ["PLAN", "BUILD"] as const) {
+        const { id } = await waiting({ phase });
+        await db().prepare("UPDATE work_card SET state = 'OPEN', block_answer = 'approved', block_answered_by = ?2, block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1").bind(id, who).run();
+        await tick(id);
+        expect(await row(id), `${who} at ${phase}`).toMatchObject({ land_approved_at: null, forced_by: null, plan_approved_by: phase === "PLAN" ? null : "fu_scooter_taylor" });
+        expect(await landRuns(id)).toHaveLength(0);
+        await closeRuns(id);
+      }
+    }
+  });
+
+  it("a quoted 'approved' from the other partner's earlier mail is not this writer's yes", async () => {
+    const { id, token } = await waiting();
+    await reply(SCOOTER, token, "changes: make the button gold", good(SCOOTER), "> On Sun, Sequoia Taylor <sequoia@westpeek.ventures> wrote:\n> > approved");
+    expect((await card(id)).block_answer).not.toMatch(/approved/);
+    await tick(id);
+    expect(await row(id)).toMatchObject({ phase: "BUILD", land_approved_at: null, refresh_intent: "CHANGES" });
+    await closeRuns(id);
+  });
+
+  it("both approve within seconds, by email and by the button: it lands once, and the second one's words are kept", async () => {
+    const { id, token } = await waiting();
+    expect((await reply(SCOOTER, token, "approved")).answered).toBe(true);
+    const second = await press(SEQUOIA, id, "approved");
+    expect(second.status).toBe(409);
+    expect(second.body.said).toMatch(/Your words are kept as a note/);
+    expect((await card(id)).block_answered_by).toBe("fu_scooter_taylor");
+    await tick(id);
+    await tick(id);
+    expect(await landRuns(id)).toHaveLength(1);
+    expect((await row(id)).land_approved_by).toBe("fu_scooter_taylor");
+    const kept = await db().prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1 AND author_id = 'fu_sequoia_taylor'").bind(id).first<{ body: string }>();
+    expect(kept?.body).toBe("approved");
+    await closeRuns(id);
+  });
+
+  it("one approves and the other asks for a change a second later: the change wins, nothing lands", async () => {
+    const { id, token } = await waiting();
+    expect((await reply(SCOOTER, token, "approved")).answered).toBe(true);
+    expect((await press(SEQUOIA, id, "changes: make the button gold")).status).toBe(409);
+    await tick(id);
+    expect(await row(id)).toMatchObject({ phase: "BUILD", land_approved_at: null, refresh_intent: "CHANGES", rebuilt_for: expect.stringContaining("gold") });
+    expect(await landRuns(id)).toHaveLength(0);
+    await closeRuns(id);
+  });
+
+  it("the same instant: exactly one answer is taken", async () => {
+    const { id } = await waiting();
+    const out = await Promise.all([press(SCOOTER, id, "approved"), press(SEQUOIA, id, "approved")]);
+    expect(out.map((o) => o.status).sort()).toEqual([200, 409]);
+    await tick(id);
+    expect(await landRuns(id)).toHaveLength(1);
+    await closeRuns(id);
+  });
+
+  it("an approval of an old plan or an old preview lands nothing", async () => {
+    const old = await waiting();
+    await db().prepare("UPDATE work_card SET state = 'OPEN', block_answer = 'approved', block_answered_by = 'fu_sequoia_taylor', block_answered_at = '2026-12-13T10:20:00.000Z' WHERE id = ?1").bind(old.id).run();
+    await tick(old.id);
+    expect(await row(old.id)).toMatchObject({ phase: "BUILD", land_approved_at: null });
+    const plan = await waiting({ phase: "PLAN" });
+    await db().prepare("UPDATE work_card SET state = 'OPEN', block_answer = 'approved', block_answered_by = 'fu_sequoia_taylor', block_answered_at = '2026-12-13T09:00:00.000Z' WHERE id = ?1").bind(plan.id).run();
+    await tick(plan.id);
+    expect((await row(plan.id)).plan_approved_at).toBeNull();
+    expect([...(await landRuns(old.id)), ...(await landRuns(plan.id))]).toHaveLength(0);
+  });
+
+  it("'approved', then a change, then a rebuild that failed: the old preview never lands on the old yes", async () => {
+    const { id } = await waiting();
+    await db().prepare("UPDATE work_card SET state = 'OPEN', block_answer = 'approved', block_answered_by = 'fu_sequoia_taylor', block_answered_at = '2026-12-13T10:40:00.000Z' WHERE id = ?1").bind(id).run();
+    await db().prepare("UPDATE web_property_change SET refresh_intent = NULL, refresh_requested_at = '2026-12-13T10:45:00.000Z', rebuilt_for = 'make it gold' WHERE work_card_id = ?1").bind(id).run();
+    await tick(id);
+    expect((await row(id)).land_approved_at).toBeNull();
+    expect(await landRuns(id)).toHaveLength(0);
+    await closeRuns(id);
+  });
+
+  it("one partner's mail never decides the other's reply", async () => {
+    const { id } = await waiting();
+    const at = (s: number) => new Date(Date.now() + s * 1000).toISOString();
+    for (const [who, kind, when] of [[SCOOTER, "change", at(-20)], [SEQUOIA, "approve", at(-10)]] as const) {
+      const inm = `inm_${crypto.randomUUID()}`;
+      await db().prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, work_card_id, firm_scope) VALUES (?1, ?1, ?1, ?2, 'os@joinwestpeek.com', 'Re: Porter', ?3, 10, ?4, ?5, 'west-peek')").bind(inm, who, when, JSON.stringify({ partner: who }), id).run();
+      await db().prepare("INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, brief_json, reader) VALUES (?1, ?2, ?3, 'SENT', ?4, 'CLAUDE')").bind(inm, id, who, JSON.stringify({ decision: { kind, property: null, handOffTo: null, planApproved: null, holds: [] }, holds: [], questions: [], unclear: [], files: [] })).run();
+    }
+    expect((await firstReadOf(env, id, { from: SCOOTER })).state).toBe("READ");
+    expect(await firstReadOf(env, id, { from: SCOOTER })).toMatchObject({ decision: { kind: "change" } });
+    expect(await firstReadOf(env, id, { from: SEQUOIA })).toMatchObject({ decision: { kind: "approve" } });
+  });
+
+  it("the approval state cannot be read: nothing lands, and the Mac gets no yes", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const real = env.WP_OS_DB;
+    const broken = { ...env, WP_OS_DB: new Proxy(real, { get: (o, k) => (k === "prepare" ? (sql: string) => { if (/event_record/.test(sql) && /^\s*SELECT/.test(sql)) throw new Error("D1 down"); return o.prepare(sql); } : Reflect.get(o, k)) }) } as Env;
+    await expect(mayMergeNow(broken, run)).rejects.toThrow(/D1 down/);
+    await report(run, MERGED);
+    await tick(id);
+  });
+
+  it("0329 applies over rows already approved, and again as a no-op", async () => {
+    const id = await landing();
+    const before = await row(id);
+    const sql = readFileSync(new URL("../migrations/0329_either_partner_approves.sql", import.meta.url), "utf8").replace(/^--.*$/gm, "");
+    const statements = sql.split(/;\s*\n(?=\s*(?:DROP|CREATE|INSERT)\b)/).map((x) => x.trim()).filter(Boolean);
+    expect(statements.length).toBeGreaterThanOrEqual(10);
+    for (const round of [1, 2]) for (const x of statements) await db().prepare(x).run().catch((err) => Promise.reject(new Error(`round ${round}: ${x.slice(0, 80)}: ${err}`)));
+    expect(await row(id)).toEqual(before);
+    const triggers = (await db().prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'web_property_change'").all<{ name: string }>()).results!.map((x) => x.name);
+    expect(triggers.filter((x) => /is_a_partner$/.test(x))).toHaveLength(3);
+    expect(triggers.filter((x) => /is_the_primary$|is_the_requester$/.test(x))).toHaveLength(0);
+    expect(((await db().prepare("SELECT COUNT(*) AS n FROM schema_version WHERE migration = '0329_either_partner_approves'").first<{ n: number }>())!).n).toBe(1);
+    await closeRuns(id);
   });
 });
