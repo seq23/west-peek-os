@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, onNewWorkCardRequested, useApi, type MeResponse } from "../lib/api";
 import { triage } from "@shared/work/workCards";
 import { deskSummary } from "@shared/work/liveStatus";
@@ -81,6 +81,11 @@ export function WorkCardsPage({
     desk_seen_at: string | null;
   }>("/api/work-cards/by-owner");
   const [message, setMessage] = useState<string | null>(null);
+  // "Stop this work" sits at the foot of a long card and the answer is at its head: on a phone it was never seen.
+  const answered = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (message) answered.current?.scrollIntoView?.({ block: "center" });
+  }, [message]);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -152,11 +157,13 @@ export function WorkCardsPage({
   const decksWaiting = (deck.data?.versions ?? []).filter((v) => v.state === "PROPOSED");
 
   async function move(id: string, state: string) {
-    const res = await api<{ error?: string; detail?: string }>(`/api/work-cards/${id}`, {
+    setMessage(null);
+    const res = await api<{ error?: string; detail?: string; said?: string }>(`/api/work-cards/${id}`, {
       method: "PATCH",
       body: { state },
     });
     if (res.status !== 200) setMessage(`Could not move it: ${res.data?.detail ?? res.data?.error ?? res.status}`);
+    else setMessage(res.data?.said ?? null);
     board.reload();
     // The record is a different query over the same rows, so reloading the board does not touch it.
     // Without this, reopening something leaves it showing in the record it has just left.
@@ -244,7 +251,7 @@ export function WorkCardsPage({
         ))}
       </div>
 
-      {message && <p className="notice" data-testid="work-cards-message">{message}</p>}
+      {message && <p ref={answered} className="notice" data-testid="work-cards-message">{message}</p>}
 
       {/* THE FORM LIVES WITH ITS BUTTON, not inside a panel — "Add a card" is in the masthead and
           is pressed from any of the three addresses. It is mounted whether or not it is open, so

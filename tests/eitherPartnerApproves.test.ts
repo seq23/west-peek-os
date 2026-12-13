@@ -1,15 +1,19 @@
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
-import { jobPhaseLine, mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { jobPhaseLine, mayMergeNow, parkPhase, pressStop, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
+import { CARRIED_BY_BUILD_ACTOR, mergeCard } from "../src/worker/services/mergeCards";
+import { scheduleWork } from "../src/worker/services/chiefWork";
+import { takeOverCard } from "../src/worker/services/developerDirection";
+import { PARTNERS } from "../src/shared/registry/partners";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { firstReadOf } from "../src/worker/services/firstReadDecides";
 import { threadReference } from "../src/shared/email/thread";
-import type { SweepCard } from "../src/worker/services/workSweep";
+import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
 
 /**
  * ONE YES FROM EITHER MANAGING PARTNER IS ENOUGH, AND A STOP BEATS IT UNTIL IT IS LIVE (her ruling, 13 Dec 2026:
@@ -299,6 +303,397 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     expect((await ask("another-mac")).status).toBe(409);
     await report(run, MERGED);
     await tick(id);
+  });
+});
+
+/**
+ * THE BUTTON IS THE SAME STOP (13 Dec 2026). "Stop this work", "Hold for me", "Drop it" and "Merge into…" wrote the card
+ * and nothing else: pressed while the Mac was landing the job, the card read cancelled, the Mac's run was abandoned
+ * between a merge and its deploy, and nobody was told the site was live.
+ */
+describe("a button pressed while it lands is the same stop as a partner's word", () => {
+  const call = async (who: string, method: string, path: string, body: unknown) => {
+    const res = await handleRequest(new Request(`https://test.local/api/work-cards/${path}`, { method, headers: { "x-wpos-dev-user": who, "content-type": "application/json" }, body: JSON.stringify(body) }), env);
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const cancel = (who: string, id: string) => call(who, "PATCH", id, { state: "CANCELLED" });
+  const hold = (who: string, id: string, reason = "not before the event") => call(who, "POST", `${id}/hold`, { reason });
+  const sweep = () => sweepOnce(env, new Date());
+  const stops = async (id: string) => (await db().prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'web_property_change.stop_while_landing'").bind(id).first<{ n: number }>())!.n;
+  /** The run ends without a word: the Mac slept, or lost its connection, and the reaper gave it up. */
+  const quiet = (id: string) => db().prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'went quiet' WHERE work_card_id = ?1 AND status = 'CLAIMED'").bind(id).run();
+  const both = (from: number) => [told(from).sequoia, told(from).scooter];
+
+  /** Each case has the Mac and the sweep to itself: other cards' jobs are closed and their cards set aside. */
+  const alone = async () => {
+    await db().prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'another case' WHERE status IN ('QUEUED', 'CLAIMED')").run();
+    await db().prepare("UPDATE web_property_change SET current_run_id = NULL").run();
+    await db().prepare("UPDATE work_card SET lease_until = '2099-01-01T00:00:00.000Z' WHERE state IN ('OPEN', 'IN_PROGRESS') AND held_at IS NULL").run();
+  };
+  beforeAll(async () => {
+    await db().prepare("INSERT INTO firm_user (id, email, full_name, status) VALUES ('fu_test_member', 'member@westpeek.ventures', 'Maya Member', 'ACTIVE')").run();
+  });
+  beforeEach(alone);
+  afterAll(alone);
+
+  it("cancel before any machine took it: cancelled at once, nothing goes live, and both are told", async () => {
+    const id = await landing();
+    const from = sent.length;
+    const res = await cancel(SCOOTER, id);
+    expect(res).toMatchObject({ status: 200, body: { state: "CANCELLED", said: expect.stringMatching(NOT_LIVE) } });
+    expect((await landRuns(id)).map((r) => r.status)).toEqual(["ABANDONED"]);
+    expect(await row(id)).toMatchObject({ phase: "BUILD", land_approved_at: null, current_run_id: null });
+    for (const who of both(from)) {
+      expect(who).toMatch(NOT_LIVE);
+      expect(who).toMatch(/Scooter pressed stop/);
+      expect(who, "how to undo it").toMatch(/reopen the card/i);
+    }
+    expect(await claimRun(env, MAC, ["claude_code", "codex"], new Date(), ["LOCAL_JOB"]), "no landing is left to run").toBeNull();
+    // Reopened, as the email says: it starts again from its preview and waits for a new yes.
+    expect((await call(SCOOTER, "PATCH", id, { state: "OPEN" })).status).toBe(200);
+    expect(await tick(id)).toMatchObject({ blocked: true });
+    expect((await landRuns(id)).map((r) => r.status)).toEqual(["ABANDONED"]);
+  });
+
+  it("cancel while the Mac checks: not called cancelled yet, the merge is refused, then cancelled and both told it stopped in time", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const from = sent.length;
+    const res = await cancel(SCOOTER, id);
+    expect(res.status).toBe(200);
+    expect(res.body.said).toMatch(/stops if there is still time/);
+    expect(res.body.said).toMatch(/both hear which/);
+    expect(res.body.said, "not known yet, so not said").not.toMatch(NOT_LIVE);
+    expect(res.body.state).not.toBe("CANCELLED");
+    expect(String((await card(id)).next_action), "the card says it too").toMatch(/if there is still time/);
+    for (const who of both(from)) {
+      expect(who).toMatch(/if there is still time/);
+      expect(who).not.toMatch(NOT_LIVE);
+    }
+    expect((await progressRun(env, { runId: run, deviceId: MAC })).accepted, "the Mac is never cut off half way").toBe(true);
+    expect(await mayMergeNow(env, run)).toMatchObject({ answer: "NO", why: expect.stringContaining("Scooter") });
+    const then = sent.length;
+    expect((await report(run, REFUSED)).accepted).toBe(true);
+    await sweep();
+    expect(await card(id)).toMatchObject({ state: "CANCELLED", next_action: null });
+    expect(await row(id)).toMatchObject({ phase: "BUILD", land_approved_at: null, merge_sha: null });
+    for (const who of both(then)) {
+      expect(who).toMatch(/Stopped in time: nothing went live/);
+      expect(who).toMatch(/cancelled/);
+      expect(who).toMatch(/reopen the card/i);
+    }
+  });
+
+  it("cancel after the merge: the card ends live, never cancelled, and both hear it is live and how to undo it", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    expect(await mayMergeNow(env, run)).toMatchObject({ answer: "YES" });
+    await cancel(SCOOTER, id);
+    expect((await progressRun(env, { runId: run, deviceId: MAC })).accepted, "the deploy is finished, not abandoned").toBe(true);
+    const from = sent.length;
+    expect((await report(run, MERGED)).accepted).toBe(true);
+    await sweep();
+    expect((await card(id)).state).toBe("DONE");
+    expect(await row(id)).toMatchObject({ phase: "DONE", merge_sha: "abc1234def" });
+    for (const who of both(from)) {
+      expect(who).toMatch(/too late/);
+      expect(who).toMatch(/undo this change on joinwestpeek\.com/);
+      expect(who).not.toMatch(NOT_LIVE);
+    }
+  });
+
+  it("cancel in the second it goes live: the finished job is never written cancelled", async () => {
+    const id = await landing();
+    await report(await claimed(id), MERGED);
+    await sweep();
+    const from = sent.length;
+    expect(await pressStop(env, id, "fu_scooter_taylor", { to: "CANCEL" }, "Stop this work")).toMatchObject({ landing: true, said: expect.stringMatching(/already live on joinwestpeek\.com/) });
+    expect((await card(id)).state).toBe("DONE");
+    expect(sent.length).toBe(from);
+  });
+
+  it("cancel twice: one stop and one email each, and the second press says the same thing", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    await cancel(SCOOTER, id);
+    const from = sent.length;
+    const again = await cancel(SCOOTER, id);
+    expect(again.body.said).toMatch(/if there is still time/);
+    expect(sent.length).toBe(from);
+    expect(await stops(id)).toBe(1);
+    await report(run, REFUSED);
+    await sweep();
+    expect((await card(id)).state).toBe("CANCELLED");
+  });
+
+  it("the last press decides where it ends: hold, then cancel, ends cancelled with no second warning", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    await hold(SCOOTER, id);
+    const from = sent.length;
+    await cancel("sequoia@westpeek.ventures", id);
+    expect(sent.length).toBe(from);
+    await report(run, REFUSED);
+    await sweep();
+    expect(await card(id)).toMatchObject({ state: "CANCELLED", held_at: null });
+  });
+
+  it("hold, then a yes while the Mac still has it: the yes does not land it, and the card ends held with the reason and who", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const res = await hold(SCOOTER, id);
+    expect(res).toMatchObject({ status: 200, body: { said: expect.stringMatching(/if there is still time/) } });
+    expect((await card(id)).held_at, "a held card is never read, so it is not held until the Mac answers").toBeNull();
+    await note(id, "fu_sequoia_taylor", "approved");
+    await tick(id);
+    expect(await mayMergeNow(env, run)).toMatchObject({ answer: "NO" });
+    const from = sent.length;
+    await report(run, REFUSED);
+    await sweep();
+    expect(await card(id)).toMatchObject({ held_reason: "not before the event", held_by: "fu_scooter_taylor", held_at: expect.any(String), lease_until: null });
+    for (const who of both(from)) {
+      expect(who).toMatch(/Stopped in time/);
+      expect(who).toMatch(/until it is released/);
+    }
+    // Released, it goes back to its preview and waits for a new yes: the old one never lands it.
+    expect((await call(SCOOTER, "POST", `${id}/release`, {})).status).toBe(200);
+    await tick(id);
+    expect((await landRuns(id)).filter((r) => r.status === "QUEUED")).toEqual([]);
+    expect(await row(id)).toMatchObject({ phase: "BUILD", land_approved_at: null });
+  });
+
+  it("hold before any machine took it: held at once, and it says nothing goes live", async () => {
+    const id = await landing();
+    const res = await hold(SCOOTER, id);
+    expect(res).toMatchObject({ status: 200, body: { state: "HELD", said: expect.stringMatching(NOT_LIVE) } });
+    expect((await landRuns(id)).map((r) => r.status)).toEqual(["ABANDONED"]);
+    expect(await card(id)).toMatchObject({ held_reason: "not before the event", held_by: "fu_scooter_taylor" });
+  });
+
+  it("the Mac goes silent: nobody is told it stopped, the Mac is asked again, and at the end both are told it is not known", async () => {
+    const id = await landing();
+    await claimed(id);
+    await cancel(SCOOTER, id);
+    const from = sent.length;
+    await quiet(id);
+    await sweep();
+    await sweep();
+    expect((await landRuns(id)).at(-1), "asked again").toMatchObject({ status: "QUEUED" });
+    expect(sent.length).toBe(from);
+    await claimed(id);
+    await quiet(id);
+    await db().prepare("UPDATE work_card SET work_attempts = 2, lease_until = NULL WHERE id = ?1").bind(id).run();
+    await sweep();
+    expect((await card(id)).state, "never cancelled on a guess").toBe("BLOCKED");
+    for (const who of both(from)) {
+      expect(who).toMatch(/could not confirm whether this went live/);
+      expect(who).not.toMatch(NOT_LIVE);
+      expect(who, "the preview email says nothing goes live; nobody knows that here").not.toMatch(/Preview ready/);
+    }
+    // Once nothing is landing, the same button simply closes the card.
+    expect((await cancel(SCOOTER, id)).body.state).toBe("CANCELLED");
+  });
+
+  it("GitHub could not be read: 'not known', never 'stopped', and the Mac is asked again", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    await cancel(SCOOTER, id);
+    const from = sent.length;
+    await report(run, { status: "failed", reason: "gh: could not reach GitHub" });
+    await sweep();
+    await sweep();
+    expect(sent.length).toBe(from);
+    expect((await card(id)).state).not.toBe("CANCELLED");
+    const again = await claimed(id);
+    await report(again, REFUSED);
+    await sweep();
+    expect((await card(id)).state).toBe("CANCELLED");
+  });
+
+  it("a stopped landing waiting on somebody: drop it there and GitHub is asked before anybody is told it is off", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    await report(run, { status: "failed", reason: "~/bin/land stopped: no answer from GitHub" });
+    await db().prepare("UPDATE work_card SET work_attempts = 2, lease_until = NULL WHERE id = ?1").bind(id).run();
+    await sweep();
+    await sweep();
+    expect((await card(id)).state).toBe("BLOCKED");
+    const res = await call(SCOOTER, "POST", `${id}/unblock`, { action: "DROP", text: "we do not need it" });
+    expect(res).toMatchObject({ status: 200, body: { ok: true, said: expect.stringMatching(/if there is still time/) } });
+    expect(res.body.said).not.toMatch(/Dropped/);
+    await sweep();
+    const again = await claimed(id);
+    expect(await mayMergeNow(env, again)).toMatchObject({ answer: "NO" });
+    await report(again, REFUSED);
+    await sweep();
+    expect((await card(id)).state).toBe("CANCELLED");
+    expect(String((await card(id)).description)).toContain("we do not need it");
+  });
+
+  it("merged into another job by button: folded only once the landing has stopped, and never when it won", async () => {
+    const into = async () => {
+      const id = `wc_either_into_${++n}`;
+      await db().prepare("INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, created_by) VALUES (?1, 'The bigger job', 'x', 'HUMAN', 'fu_scooter_taylor', 'BLOCKED', 'NORMAL', 'INTERNAL', 'west-peek', 'test')").bind(id).run().catch(async () => {
+        await db().prepare("INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, created_by) VALUES (?1, 'The bigger job', 'x', 'HUMAN', 'fu_scooter_taylor', 'OPEN', 'NORMAL', 'INTERNAL', 'west-peek', 'test')").bind(id).run();
+      });
+      return id;
+    };
+    const stopped = await landing();
+    const run = await claimed(stopped);
+    const target = await into();
+    const res = await call(SCOOTER, "POST", `${stopped}/merge-into`, { into: target });
+    expect(res).toMatchObject({ status: 200, body: { said: expect.stringMatching(/if there is still time/) } });
+    expect((await card(stopped)).merged_into_card_id).toBeNull();
+    expect((await progressRun(env, { runId: run, deviceId: MAC })).accepted).toBe(true);
+    await report(run, REFUSED);
+    await sweep();
+    expect(await card(stopped)).toMatchObject({ state: "CANCELLED", merged_into_card_id: target });
+
+    const won = await landing();
+    const run2 = await claimed(won);
+    await call(SCOOTER, "POST", `${won}/merge-into`, { into: await into() });
+    await report(run2, MERGED);
+    await sweep();
+    expect(await card(won)).toMatchObject({ state: "DONE", merged_into_card_id: null });
+  });
+
+  it("a colleague who may press the button still may: the same stop in her name, and both partners hear it", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const from = sent.length;
+    const res = await cancel("member@westpeek.ventures", id);
+    expect(res).toMatchObject({ status: 200, body: { said: expect.stringMatching(/if there is still time/) } });
+    expect(await mayMergeNow(env, run)).toMatchObject({ answer: "NO", why: expect.stringContaining("Maya") });
+    for (const who of both(from)) expect(who).toMatch(/Maya pressed stop/);
+    await report(run, REFUSED);
+    await sweep();
+    expect((await card(id)).state).toBe("CANCELLED");
+  });
+
+  it("a person who may not see the card changes nothing: the landing goes on", async () => {
+    const id = await landing();
+    await db().prepare("UPDATE work_card SET privacy_label = 'RESTRICTED' WHERE id = ?1").bind(id).run();
+    const run = await claimed(id);
+    expect((await cancel("member@westpeek.ventures", id)).status).toBe(404);
+    expect((await hold("member@westpeek.ventures", id)).status).toBe(404);
+    expect(await stops(id)).toBe(0);
+    expect(await mayMergeNow(env, run)).toMatchObject({ answer: "YES" });
+    await report(run, MERGED);
+    await sweep();
+    expect((await card(id)).state).toBe("DONE");
+  });
+
+  it("told it is live while the deploy is finished: pressing again is honest, and the finish is not stopped", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    await cancel(SCOOTER, id);
+    await report(run, { status: "failed", reason: "~/bin/land stopped: #21 IS MERGED, main is red", merged: "YES", merge_sha: "abc1234def" });
+    await sweep();
+    await sweep();
+    const again = await claimed(id);
+    const from = sent.length;
+    const res = await cancel(SCOOTER, id);
+    expect(res.body.said).toMatch(/already live/);
+    expect(res.body.said).toMatch(/undo this change on joinwestpeek\.com/);
+    expect(sent.length).toBe(from);
+    expect(await mayMergeNow(env, again)).toMatchObject({ answer: "YES" });
+    // The finish gave up: the card may be closed, and the screen still says the change is live.
+    await report(again, { status: "failed", reason: "main is still red", merged: "YES", merge_sha: "abc1234def" });
+    await db().prepare("UPDATE work_card SET work_attempts = 2, lease_until = NULL WHERE id = ?1").bind(id).run();
+    await sweep();
+    await db().prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'test over' WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(id).run();
+    await db().prepare("UPDATE web_property_change SET current_run_id = NULL WHERE work_card_id = ?1").bind(id).run();
+    const closed = await cancel(SCOOTER, id);
+    expect(closed.body).toMatchObject({ state: "CANCELLED", said: expect.stringMatching(/already live/) });
+  });
+
+  it("closed by anything else while the Mac lands it: the run is not cut off, its report is read, and the card ends true", async () => {
+    const stopped = await landing();
+    const run = await claimed(stopped);
+    await db().prepare("UPDATE work_card SET state = 'CANCELLED', lease_until = NULL WHERE id = ?1").bind(stopped).run();
+    expect((await progressRun(env, { runId: run, deviceId: MAC })).accepted).toBe(true);
+    expect(await mayMergeNow(env, run)).toMatchObject({ answer: "NO" });
+    let from = sent.length;
+    await report(run, REFUSED);
+    await sweep();
+    expect((await card(stopped)).state).toBe("CANCELLED");
+    for (const who of both(from)) expect(who).toMatch(/Stopped in time: nothing went live/);
+    from = sent.length;
+    await sweep();
+    expect(sent.length, "settled once").toBe(from);
+
+    const won = await landing();
+    const run2 = await claimed(won);
+    await db().prepare("UPDATE work_card SET held_at = '2026-12-13T11:00:00Z', held_by = 'aie_wren', held_reason = 'Wren took this over', lease_until = NULL WHERE id = ?1").bind(won).run();
+    from = sent.length;
+    await report(run2, MERGED);
+    await sweep();
+    expect(await card(won), "live, so neither held nor cancelled").toMatchObject({ state: "DONE", held_at: null });
+    for (const who of both(from)) {
+      expect(who).toMatch(/too late/);
+      expect(who).toMatch(/undo this change/);
+    }
+  });
+
+  it("closed by anything else and the Mac cannot say: it is asked again, and the card goes back as it was", async () => {
+    const id = await landing();
+    await claimed(id);
+    await db().prepare("UPDATE work_card SET held_at = '2026-12-13T11:00:00Z', held_by = 'tail:fu_sequoia_taylor', held_reason = 'Taken over by hand', lease_until = NULL WHERE id = ?1").bind(id).run();
+    const from = sent.length;
+    await quiet(id);
+    await sweep();
+    await sweep();
+    const again = await claimed(id);
+    expect(await mayMergeNow(env, again)).toMatchObject({ answer: "NO" });
+    expect(sent.length).toBe(from);
+    await report(again, REFUSED);
+    await sweep();
+    expect(await card(id)).toMatchObject({ held_by: "tail:fu_sequoia_taylor", held_reason: "Taken over by hand", held_at: "2026-12-13T11:00:00Z" });
+  });
+
+  it("a developer takes it over while the Mac has it: the landing that went back in the queue is still asked, and the takeover says so", async () => {
+    const id = await landing();
+    await claimed(id);
+    await db().prepare("UPDATE subscription_seat_run SET status = 'QUEUED', claimed_by = NULL WHERE work_card_id = ?1 AND status = 'CLAIMED'").bind(id).run();
+    const took = await takeOverCard(env, id, { why: "fixing it by hand", by: { partner: PARTNERS[0]!, viaTail: true, label: "Sequoia (developer)" }, enteredBy: "test" });
+    expect(took).toMatchObject({ ok: true, detail: expect.stringMatching(/if there is still time/) });
+    const again = await claimed(id);
+    expect(await mayMergeNow(env, again)).toMatchObject({ answer: "NO" });
+    const from = sent.length;
+    await report(again, REFUSED);
+    await sweep();
+    for (const who of both(from)) expect(who).toMatch(/The developer held the card/);
+    expect(String((await card(id)).held_reason)).toMatch(/fixing it by hand/);
+  });
+
+  it("Wren takes it over while the Mac has it: that landing is not withdrawn either", async () => {
+    const id = await landing();
+    await claimed(id);
+    await db().prepare("UPDATE subscription_seat_run SET status = 'QUEUED', claimed_by = NULL WHERE work_card_id = ?1 AND status = 'CLAIMED'").bind(id).run();
+    await db().prepare("UPDATE ai_employee_profile SET manager_employee_id = 'aie_wren' WHERE ai_employee_id = 'aie_porter'").run();
+    expect(await scheduleWork(env, "aie_wren", { op: "take_over", card_id: id, reason: "stuck for two days" })).toMatchObject({ ok: true });
+    expect((await landRuns(id)).map((r) => r.status)).toEqual(["QUEUED"]);
+  });
+
+  it("a build that carries another job's branch never folds that job away while it lands", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const other = await landing();
+    const out = await mergeCard(env, { fromCardId: id, intoCardId: other, actor: CARRIED_BY_BUILD_ACTOR });
+    expect(out).toMatchObject({ ok: false, reason: expect.stringMatching(/on its way live/) });
+    expect((await progressRun(env, { runId: run, deviceId: MAC })).accepted).toBe(true);
+    expect((await card(id)).state).not.toBe("CANCELLED");
+  });
+
+  it("a store that cannot be read is an error on the button, never 'cancelled'", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const broken = { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, { get: (d, k) => (k === "prepare" ? (sql: string) => { if (/FROM event_record/.test(sql)) throw new Error("D1 down"); return d.prepare(sql); } : Reflect.get(d, k)) }) } as Env;
+    const res = await handleRequest(new Request(`https://test.local/api/work-cards/${id}`, { method: "PATCH", headers: { "x-wpos-dev-user": SCOOTER, "content-type": "application/json" }, body: JSON.stringify({ state: "CANCELLED" }) }), broken).then((r) => r.status, () => 500);
+    expect(res).toBe(500);
+    expect((await card(id)).state).not.toBe("CANCELLED");
+    await report(run, MERGED);
+    await sweep();
   });
 });
 
