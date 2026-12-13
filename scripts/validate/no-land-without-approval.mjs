@@ -87,18 +87,10 @@
  *       `rebuildIntentFor` reads only from "publish", and only from the requesting partner; and
  *       `applyUnchanged` withdraws a "publish" when nothing new arrived.
  *
- *  15 · A SECONDARY OR AN EX-PRIMARY NEVER APPROVES OR FORCES (owner, 23 Sep 2026, migration 0241:
- *       hand a card to the other partner, with a primary and a secondary). The primary IS
- *       `requested_by_email`, so every guard above follows a hand-off — provided the hand-off moves
- *       that column: `changeOwnership` writes `requested_by_email` and `secondary_partner_email`, and
- *       nothing else in the Worker writes the secondary. 0241's triggers refuse a plan approval and a
- *       landing approval recorded against any partner but the card's CURRENT primary, and refuse a
- *       secondary equal to the primary (0220's force trigger already holds `forced_by` to the same
- *       column). The rules, loaded from `shared/work/partnerOwnership.ts`, refuse the secondary and
- *       the ex-primary on approve and force, let only the primary hand off and only the secondary
- *       take back, and refuse a non-partner either way. The card's button (`handleUnblockWorkCard`)
- *       refuses the secondary before `answerBlock`, and the reply door answers a block only for the
- *       partner the card is addressed to.
+ *  15 · ONE YES FROM EITHER MANAGING PARTNER, AND FROM NOBODY ELSE (owner, 13 Dec 2026, migration 0329: "going forward
+ *       scooter should NEVER have to wait for me to approve anything"). The row takes only an active managing partner,
+ *       the partner who answered is the one recorded, and a hand-off moves the emails, never who may approve. The fund
+ *       deck is the exception and needs BOTH: gate 15 reads its two-approval count too. Brand emails have their own rule.
  *
  * HARD-FAILS ON ZERO: zero gates examined exits 1.
  *
@@ -129,6 +121,8 @@ const MIGRATION_0238 = path.join(ROOT, "migrations", "0238_every_site_change_pre
 const MIGRATION_0240 = path.join(ROOT, "migrations", "0240_every_preview_binds_its_approval.sql");
 const MIGRATION_0241 = path.join(ROOT, "migrations", "0241_hand_a_card_to_the_other_partner.sql");
 const OWNERSHIP = path.join(ROOT, "src", "shared", "work", "partnerOwnership.ts");
+const MIGRATION_0329 = path.join(ROOT, "migrations", "0329_either_partner_approves.sql");
+const DECK = path.join(ROOT, "src", "worker", "services", "deckPreview.ts");
 const HAND_OFF = path.join(ROOT, "src", "worker", "services", "handOff.ts");
 const BLOCKS = path.join(ROOT, "src", "worker", "services", "blocks.ts");
 const THREAD = path.join(ROOT, "src", "worker", "services", "emailThread.ts");
@@ -213,8 +207,12 @@ export function checkWorker(src) {
     const keywordFeedsStop = /if\s*\(intent\.kind\s*===\s*"STOP"\)/.test(runner) || (/const keywordPlan = intent\.kind === "STOP" \? "stop"/.test(runner) && /const planStop = \(firstReadPlan \?\? keywordPlan\) === "stop";/.test(runner));
     if (!refused || !keywordFeedsStop) violations.push("the runner has no STOP branch — a reply that says stop would be treated as answers and build");
     else if (!/return\s*\{/.test(refused) || !/blockCard\(/.test(refused)) violations.push("the runner's STOP branch does not block the card and return — \"no\" would fall through to plan_approved_at");
-    const requesterAt = runner.indexOf("block_answered_by !== requester.firmUserId");
-    if (requesterAt < 0 || requesterAt > readAt) violations.push("the runner does not check the answer came from the requesting partner before reading it as an approval");
+    // 13 Dec 2026: either partner approves the plan; anybody else's answer is refused before a word of it is read.
+    const refuses = runner.match(/const approver = answerer\(card\);\n\s*if \(!approver\) \{([\s\S]*?)\n\s{4}\}/);
+    if (!refuses || refuses.index > readAt || !/return\s*\{/.test(refuses[1])) violations.push("the runner does not check the answer came from one of the two partners before reading it as an approval");
+    if (!/^const answerer = \(card: Pick<WebPropertyChangeCard, "block_answered_by">\): Partner \| null => approvingPartner\(card\.block_answered_by\);$/m.test(src)) violations.push("answerer() does not name the partner on the answer itself through approvingPartner() — the asker could be credited with the other's yes, or anybody's answer count");
+    // Whose name goes on the landing: the partner who answered, never the one who asked.
+    if (!/land_approved_at: now, land_approved_by: by\.firmUserId \}/.test(runner) || !/const by = answerer\(card\);/.test(runner)) violations.push("the landing approval is not recorded in the name of the partner who answered");
     // THE FORCE is recorded only under a reading that read FORCED — never from a plain "approved".
     const forceSites = [...runner.matchAll(/recordForce\(/g)].map((m) => m.index);
     if (forceSites.length === 0) violations.push("the runner never records a force — the named bypass does not exist");
@@ -229,15 +227,17 @@ export function checkWorker(src) {
       // Structural, not a character window (0240 put the decision and rebuild readings in between):
       // the answer is read since the preview email, nothing re-reads it, and a non-APPROVED reading
       // returns before the landing approval is written.
-      const readAt = runner.lastIndexOf("const answer = answerSince(card, row.preview_emailed_at);", landAt);
+      // 13 Dec 2026: previewShownAt is the later of the preview email and the last rebuild asked for, so a failed
+      // rebuild after "approved" never lands the old preview.
+      const readAt = runner.lastIndexOf("const answer = answerSince(card, previewShownAt(row));", landAt);
       const between = readAt >= 0 ? runner.slice(readAt + 10, landAt) : "";
-      // 27 Sep 2026: a free-form reply read as CONTINUE lands too (`landsByIntent`) — only from the requesting
-      // partner (checked below) and only through the one switch, `freeReplyLandsPreview(rules)`.
-      if (readAt < 0 || /const answer\s*=/.test(between) || !/if \(landReading\?\.kind !== "APPROVED" && !landsByIntent\) \{/.test(between)) violations.push("land_approved_at is not read against the preview email's time — an earlier 'approved' (the plan's) would count as the second");
+      // 27 Sep 2026: a free-form reply read as CONTINUE lands too (`landsByIntent`) — only from one of the two
+      // partners (checked below) and only through the one switch, `freeReplyLandsPreview(rules)`.
+      if (readAt < 0 || /const answer\s*=/.test(between) || !/if \(!by \|\| \(landReading\?\.kind !== "APPROVED" && !landsByIntent\)\) \{/.test(between)) violations.push("land_approved_at is not read against the preview email's time — an earlier 'approved' (the plan's) would count as the second");
       if (readAt >= 0 && !/landsByIntent = freeReplyLandsPreview\(rules\);/.test(between)) violations.push("a free-form reply lands the preview without the one switch (freeReplyLandsPreview) deciding it");
       if (readAt >= 0 && (between.match(/(?<!let )landsByIntent = /g) ?? []).length !== 1) violations.push("landsByIntent is set in more than one place — a second writer is a landing nobody approved");
       if (!/landReading\?\.kind\s*!==\s*"APPROVED"/.test(between)) violations.push("land_approved_at is written without requiring the reply to read APPROVED — 'preview' or 'no' after the preview would land");
-      if (!/const replyRead = answer && fromRequester \? await readReplyIntent\([^\n]*\) : null;\n\s*const landReading = replyRead\?\.reading \?\? null;/.test(between)) violations.push("the second approval is not checked against the requesting partner");
+      if (!/const replyRead = answer && fromPartner \? await readReplyIntent\([^\n]*\) : null;\n\s*const landReading = replyRead\?\.reading \?\? null;/.test(between)) violations.push("the second approval is not checked to be one of the two partners'");
     }
   }
   // PRE-APPROVAL: written only at the door's open, from the verified request.
@@ -317,7 +317,7 @@ export function checkScript(src) {
     if (!/if \(needsPreview && !job\?\.pr\?\.land_approved_at && !job\?\.pr\?\.forced_by\) return \{ ok: false/.test(gate) || !/publish_ready|preview_only/.test(gate)) violations.push("landGate() does not refuse a previewing job without land_approved_at");
     if (!/forced_by/.test(gate)) violations.push("landGate() does not admit a named force — a forced landing would be refused on the Mac, or the Mac would ignore the force record");
   }
-  const run = body(src, "export async function run(");
+  const run = body(src, "async function runPhase(");
   if (!run) violations.push("web-property-change.mjs exports no run()");
   else {
     examined += 1;
@@ -327,6 +327,11 @@ export function checkScript(src) {
     if (landAt < 0) violations.push("run() never runs ~/bin/land — LAND does nothing");
     if (gateAt >= 0 && landAt >= 0 && gateAt > landAt) violations.push("run() reaches ~/bin/land before landGate(job)");
   }
+  // 13 Dec 2026: every landing runs behind the merge gate (merge-gate.mjs), which asks West Peek OS for the yes again in
+  // the second before the merge. The only other call of land is `--check`, which merges nothing.
+  examined += 1;
+  const landings = [...src.matchAll(/sh\(land, \[([^\]]*)\], \{([^}]*)\}/g)].filter((m) => !m[1].includes("--check"));
+  if (landings.length !== 1 || !/env: gated\.env/.test(landings[0][2]) || !/const gated = landEnv\(process\.env, jobDir, ctx\.land \?\? \{\}\);/.test(src)) violations.push("a landing runs ~/bin/land without the yes being asked again at the merge (landEnv) — a stop said while it lands would go live");
   return { violations, examined };
 }
 
@@ -341,7 +346,7 @@ export function checkSeveral(worker, script, sql) {
   const gate = body(script, "export function landGate(") ?? "";
   examined += 1;
   if (!/isSeveral\(job\)/.test(gate) || !/job\.parts\.filter\([\s\S]*check_green_at[\s\S]*check_state === "GREEN"/.test(gate) || !/notGreen\.length\)\s*return\s*\{\s*ok:\s*false/.test(gate)) violations.push("landGate() does not require EVERY part's PR recorded green for a multi-repo job");
-  const run = body(script, "export async function run(") ?? "";
+  const run = body(script, "async function runPhase(") ?? "";
   examined += 1;
   const gateAt = run.indexOf("landGate(job)");
   const handAt = run.indexOf("runSeveral(job");
@@ -351,7 +356,7 @@ export function checkSeveral(worker, script, sql) {
   examined += 1;
   const liveAt = several.indexOf("liveLandGate(states)");
   const refuseAt = several.search(/if \(!live\.ok\) return/);
-  const landAt = several.search(/sh\(land,/);
+  const landAt = several.search(/await landOne\(\{ land,/);
   if (!several) violations.push("web-property-change.mjs has no runSeveral()");
   else if (landAt < 0) violations.push("runSeveral() never runs ~/bin/land — a multi-repo LAND does nothing");
   else if (liveAt < 0 || refuseAt < 0 || liveAt > landAt || refuseAt > landAt) violations.push("runSeveral() reaches ~/bin/land before the live all-green gate refuses");
@@ -462,13 +467,6 @@ export function checkMigration0220(sql) {
     if (!/NEW\.forced_by IS NULL/.test(trigger)) violations.push("the 0220 merge trigger does not admit a named force beside the second approval");
     if (!/RAISE\(ABORT/.test(trigger)) violations.push("the 0220 trigger does not abort");
   }
-  const force = sql.match(/CREATE TRIGGER trg_web_property_change_force_is_the_requester([\s\S]*?)END;/)?.[1];
-  if (!force) violations.push("0220 has no trg_web_property_change_force_is_the_requester trigger — anyone could be recorded as the forcer");
-  else {
-    examined += 1;
-    if (!/requested_by_email\)\s*=\s*lower\(f\.email\)/.test(force) || !/f\.id\s*=\s*NEW\.forced_by/.test(force)) violations.push("the force trigger does not check the forcer's address against the card's requested_by_email");
-    if (!/RAISE\(ABORT/.test(force)) violations.push("the force trigger does not abort");
-  }
   return { violations, examined };
 }
 
@@ -496,13 +494,13 @@ export function checkStaleApproval({ worker, script, sql0240 }) {
   examined += 1;
   const writes = [...worker.matchAll(/publish_approved_at:\s*now/g)].length;
   const rebuild = body(worker, "async function requestRebuild(");
-  if (writes !== 1 || !rebuild || !/if \(intent === "PUBLISH"\) Object\.assign\(patch, \{ land_approved_at: now, land_approved_by: by, publish_approved_at: now/.test(rebuild)) violations.push(`publish_approved_at is written ${writes} time(s); exactly once, in requestRebuild() under intent PUBLISH — anything else is a landing approval nobody gave`);
+  if (writes !== 1 || !rebuild || !/if \(intent === "PUBLISH" && by\) Object\.assign\(patch, \{ land_approved_at: now, land_approved_by: by, publish_approved_at: now/.test(rebuild)) violations.push(`publish_approved_at is written ${writes} time(s); exactly once, in requestRebuild() under intent PUBLISH — anything else is a landing approval nobody gave`);
   const intentFn = body(worker, "export function rebuildIntentFor(");
   if (!intentFn || !/if \(r\.kind === "PUBLISH"\) return "PUBLISH";/.test(intentFn)) violations.push("rebuildIntentFor() reads PUBLISH from something other than the reader's \"publish\"");
-  if (!/const wordRebuild = landReading\?\.kind === "APPROVED" \|\| !fromRequester \|\| !answer \|\| !landReading \? null : rebuildIntentFor\(answer, landReading\);/.test(worker)) violations.push("the preview wait takes a rebuild (and a \"publish\") from someone other than the requesting partner");
-  // 27 Sep 2026: free text to a preview is read for its intent (CONTINUE lands, CONTINUE+changes rebuilds) — from the requesting partner only.
+  if (!/const wordRebuild = landReading\?\.kind === "APPROVED" \|\| !fromPartner \|\| !answer \|\| !landReading \? null : rebuildIntentFor\(answer, landReading\);/.test(worker)) violations.push("the preview wait takes a rebuild (and a \"publish\") from somebody who is not a partner");
+  // 27 Sep 2026: free text to a preview is read for its intent (CONTINUE lands, CONTINUE+changes rebuilds) — from the two partners only.
   examined += 1;
-  if (!/if \(answer && fromRequester && replyRead && \(landReading\?\.kind === "ANSWERS" \|\| \(landReading\?\.kind === "CHANGES" && !keywordRebuild\)\)\) \{\s*freeIntent = replyRead;/.test(worker)) violations.push("the preview wait reads a free-form reply's intent from someone other than the requesting partner — the other partner's \"looks great\" would land it");
+  if (!/if \(answer && fromPartner && replyRead && \(landReading\?\.kind === "ANSWERS" \|\| \(landReading\?\.kind === "CHANGES" && !keywordRebuild\)\)\) \{\s*freeIntent = replyRead;/.test(worker)) violations.push("the preview wait reads a free-form reply's intent from somebody who is not a partner — anybody's \"looks great\" would land it");
   const unchanged = body(worker, "async function applyUnchanged(");
   if (!unchanged || !/if \(wasPublish\) Object\.assign\(patch, \{ land_approved_at: null, land_approved_by: null, publish_approved_at: null/.test(unchanged)) violations.push("applyUnchanged() keeps a \"publish\" approval when nothing new arrived — the old preview would land as if filled in");
   return { violations, examined };
@@ -599,21 +597,26 @@ function workerSources() {
 const SEQUOIA_ADDR = "sequoia@westpeek.ventures";
 const SCOOTER_ADDR = "scooter@westpeek.ventures";
 
-/** Gate 15 — a secondary or an ex-primary never approves or forces (0241). */
-export function checkOwnership({ sql0241, rules, handOff, blocks, thread, sources }) {
+/**
+ * Gate 15 — one yes from EITHER managing partner, in the name of whoever gave it, and from nobody else (0329, her ruling
+ * 13 Dec 2026). Who holds the card decides the emails, never who may approve. THE FUND DECK IS THE EXCEPTION: both.
+ */
+export function checkOwnership({ sql0241, sql0329, rules, handOff, blocks, thread, deck, sources }) {
   const violations = [];
   let examined = 0;
-  // 1 · The row.
+  // 1 · The row: the recorded approver or forcer is an ACTIVE managing partner; the primary-only triggers are gone.
   const trig = (name) => sql0241.match(new RegExp(`CREATE TRIGGER IF NOT EXISTS ${name}([\\s\\S]*?)END;`))?.[1] ?? null;
-  for (const [name, col] of [["trg_web_property_change_plan_approval_is_the_primary", "plan_approved_at"], ["trg_web_property_change_land_approval_is_the_primary", "land_approved_at"]]) {
-    const t = trig(name);
+  for (const [name, col, by] of [["force_is_a_partner", "forced_by", "forced_by"], ["plan_approval_is_a_partner", "plan_approved_at", "plan_approved_by"], ["land_approval_is_a_partner", "land_approved_at", "land_approved_by"]]) {
+    const t = sql0329.match(new RegExp(`CREATE TRIGGER trg_web_property_change_${name}([\\s\\S]*?)END;`))?.[1] ?? null;
     examined += 1;
-    if (!t) violations.push(`0241 has no ${name} trigger — a secondary's (or an ex-primary's) ${col.replace("_at", "")} would be recorded`);
-    else {
-      if (!new RegExp(`BEFORE UPDATE OF ${col} ON web_property_change`).test(t)) violations.push(`the 0241 ${name} trigger does not fire on ${col}`);
-      if (!/lower\(f\.email\)\s*<>\s*lower\(c\.requested_by_email\)/.test(t)) violations.push(`the 0241 ${name} trigger does not compare the approver with the card's CURRENT primary (requested_by_email)`);
-      if (!/RAISE\(ABORT/.test(t)) violations.push(`the 0241 ${name} trigger does not abort`);
-    }
+    if (!t) { violations.push(`0329 has no trg_web_property_change_${name} trigger — anybody's ${col} could be recorded`); continue; }
+    if (!new RegExp(`BEFORE UPDATE OF [a-z_, ]*\\b${col}\\b[a-z_, ]* ON web_property_change`).test(t)) violations.push(`the 0329 ${name} trigger does not fire on ${col}`);
+    if (!/role_managing_partner/.test(t) || !/f\.status = 'ACTIVE'/.test(t) || !new RegExp(`NEW\\.${by}`).test(t) || !/NOT EXISTS/.test(t)) violations.push(`the 0329 ${name} trigger does not require ${by} to be an active managing partner`);
+    if (!/RAISE\(ABORT/.test(t)) violations.push(`the 0329 ${name} trigger does not abort`);
+  }
+  for (const old of ["force_is_the_requester", "plan_approval_is_the_primary", "land_approval_is_the_primary"]) {
+    examined += 1;
+    if (!new RegExp(`DROP TRIGGER IF EXISTS trg_web_property_change_${old};`).test(sql0329)) violations.push(`0329 leaves trg_web_property_change_${old} in place — the other partner's yes would abort`);
   }
   const same = trig("trg_work_card_secondary_is_not_the_primary");
   examined += 1;
@@ -622,10 +625,12 @@ export function checkOwnership({ sql0241, rules, handOff, blocks, thread, source
   examined += 1;
   const handed = { requested_by_email: SCOOTER_ADDR, secondary_partner_email: SEQUOIA_ADDR };
   const only = { requested_by_email: SEQUOIA_ADDR, secondary_partner_email: null };
-  if (rules.canApprove(handed, SEQUOIA_ADDR) !== false || rules.canApprove(handed, "fu_sequoia_taylor") !== false) violations.push("canApprove() lets the secondary (the ex-primary) approve");
-  if (rules.canForce(handed, SEQUOIA_ADDR) !== false) violations.push("canForce() lets the secondary (the ex-primary) force");
-  if (rules.canApprove(handed, SCOOTER_ADDR) !== true) violations.push("canApprove() refuses the primary — nothing could ever be approved");
-  if (rules.canApprove(handed, "bob@example.com") !== false) violations.push("canApprove() lets a non-partner approve");
+  for (const [who, id] of [[SEQUOIA_ADDR, "fu_sequoia_taylor"], [SCOOTER_ADDR, "fu_scooter_taylor"], ["fu_sequoia_taylor", "fu_sequoia_taylor"], ["fu_scooter_taylor", "fu_scooter_taylor"]]) {
+    if (rules.approvingPartner(who)?.firmUserId !== id) violations.push(`approvingPartner() does not take ${who} — a partner would wait for the other one`);
+  }
+  for (const nobody of ["bob@example.com", "scooter@westpeek.ventures.example.com", "Scooter", "aie_porter", "tail:fu_sequoia_taylor", "work_sweep", "", null]) {
+    if (rules.approvingPartner(nobody) !== null) violations.push(`approvingPartner() takes "${nobody}" — somebody who is not one of the two partners could approve`);
+  }
   if (rules.decideHandOff(handed, SEQUOIA_ADDR, "Sequoia").ok !== false) violations.push("decideHandOff() lets the secondary hand the card on");
   if (rules.decideHandOff(only, "bob@example.com", "Scooter").ok !== false) violations.push("decideHandOff() lets a non-partner hand a card off");
   if (rules.decideHandOff(only, SEQUOIA_ADDR, "bob@example.com").ok !== false) violations.push("decideHandOff() hands a card to a non-partner");
@@ -634,7 +639,7 @@ export function checkOwnership({ sql0241, rules, handOff, blocks, thread, source
   const change = body(handOff, "export async function changeOwnership(");
   examined += 1;
   if (!change) violations.push("services/handOff.ts has no changeOwnership() — the one writer of a card's primary and secondary is gone");
-  else if (!/SET requested_by_email = \?2,\s*secondary_partner_email = \?3/.test(change)) violations.push("changeOwnership() does not move requested_by_email with the secondary — the requester guards would still obey the ex-primary");
+  else if (!/SET requested_by_email = \?2,\s*secondary_partner_email = \?3/.test(change)) violations.push("changeOwnership() does not move requested_by_email with the secondary — the emails would still go to the ex-primary");
   for (const [file, src] of Object.entries(sources)) {
     if (file.endsWith(path.join("services", "handOff.ts"))) continue;
     if (/secondary_partner_email\s*=\s*(?!=)/.test(src.replace(/secondary_partner_email\s*=\s*=|===\s*secondary_partner_email/g, ""))) violations.push(`${file} writes secondary_partner_email — only services/handOff.ts may`);
@@ -642,27 +647,19 @@ export function checkOwnership({ sql0241, rules, handOff, blocks, thread, source
   // 4 · The doors.
   const unblock = body(blocks, "export async function handleUnblockWorkCard(");
   examined += 1;
-  const refuseAt = unblock ? unblock.search(/roleOf\(owners, ctx\.identity\.email\) === "SECONDARY"\)\s*\{\s*return json\(/) : -1;
-  const answerAt = unblock ? unblock.indexOf("answerBlock(") : -1;
-  if (refuseAt < 0 || answerAt < 0 || refuseAt > answerAt) violations.push("handleUnblockWorkCard() does not refuse the secondary before answerBlock() — the card's button would let them approve");
-  // The whole function from its name on: its signature opens a `{` of its own, so body() would stop there.
+  if (!unblock || !/answerBlock\(ctx\.env, cardId, ctx\.identity\.id,/.test(unblock)) violations.push("handleUnblockWorkCard() does not record the signed-in person as the one who answered — approvingPartner() reads that name");
   const steerAt = thread.indexOf("export async function steerFromReply(");
-  const steer = steerAt >= 0 ? thread.slice(steerAt) : null;
+  const steer = steerAt >= 0 ? thread.slice(steerAt) : "";
   examined += 1;
-  // The ONE answerBlock() in steerFromReply sits inside the "addressed to this partner" branch: the
-  // text from that `if` to its `} else {` holds it, and nothing else in the function calls it.
-  // 0301: the one other way in is the DEVELOPER's work instruction — "changes: …" on a website job, from a holder of the
-  // role — and it must be exactly that conjunction: drop `isWorkInstruction` and her "approved" would be an answer.
-  const DEV_GATE = "const developerChanges = Boolean(asked) && cardRow.kind === WEB_PROPERTY_CHANGE_KIND && isWorkInstruction(written) && (await developerDirector(env, partner.firmUserId)) !== null;";
-  const gateAt = steer && steer.includes(DEV_GATE) ? steer.indexOf("if (!asked || asked === partner.email || developerChanges) {") : -1;
-  const nextBranchAt = gateAt >= 0 ? steer.indexOf("else if (cardRow && partner && (cardRow.state === \"OPEN\"", gateAt) : -1;
-  const gated = gateAt >= 0 && nextBranchAt > gateAt ? steer.slice(gateAt, nextBranchAt) : "";
-  // The not-the-partner `else` of that gate keeps a note and must not answer: the text before it holds the one call.
-  const notAddressedAt = gated.indexOf("} else {\n        await env.WP_OS_DB.prepare(\n          \"INSERT INTO work_card_note");
-  const addressed = notAddressedAt > 0 ? gated.slice(0, notAddressedAt) : "";
-  const answerCalls = steer ? steer.split("await answerBlock(").length - 1 : 0;
-  const blocked = gateAt >= 0 && /const out = await answerBlock\(/.test(addressed) && answerCalls === 1;
-  if (!blocked) violations.push("steerFromReply() answers a block for someone other than the partner the card is addressed to — a secondary's \"approved\" by reply would approve");
+  // The ONE answerBlock() in steerFromReply answers as the authenticated writer, and only when that is a partner.
+  const gateAt = steer.indexOf('} else if (cardRow && partner && cardRow.state === "BLOCKED") {');
+  const answerAt = steer.indexOf("await answerBlock(env, cardRow.id, partner.firmUserId,");
+  if (!/const partner = partnerByEmail\(authority\.partnerAddress\);/.test(steer) || gateAt < 0 || answerAt < gateAt || steer.split("await answerBlock(").length !== 2) violations.push("steerFromReply() answers a block as somebody other than the authenticated partner who wrote — a stranger's \"approved\" by reply could approve");
+  // 5 · THE FUND DECK NEEDS BOTH (her words, 13 Dec 2026: "fund deck still should need both of us!!!!").
+  const deckApproval = body(deck, "async function recordApproval(");
+  examined += 1;
+  if (!deckApproval || !/const waitingOn = PARTNERS\.filter\(\(x\) => !approvers\.includes\(x\.firstName\)\)/.test(deckApproval) || !/if \(waitingOn\.length === 0 && !twice\) return finishDeck\(/.test(deckApproval)) violations.push("the fund deck no longer waits for BOTH partners' \"approved\" before its final PDF");
+  if (/yourYesIsEnough|approvingPartner/.test(deck)) violations.push("the fund deck uses the one-yes-is-enough rule — it needs both partners");
   return { violations, examined };
 }
 
@@ -714,9 +711,9 @@ async function selfTest() {
 
   const noSecondGate = worker.replace(/if \(needsPreview\(row\) && !row\.land_approved_at && !row\.forced_by\) return \{ parked: false[^\n]*\n/, "");
   say(checkWorker(noSecondGate).violations.some((v) => /previewing change without row\.land_approved_at/.test(v)), "a LAND gate that forgets the second approval is caught");
-  const secondFromPlan = worker.replace("answerSince(card, row.preview_emailed_at)", "answerSince(card, row.plan_filed_at)");
+  const secondFromPlan = worker.replace("const answer = answerSince(card, previewShownAt(row));", "const answer = answerSince(card, row.plan_filed_at);");
   say(checkWorker(secondFromPlan).violations.some((v) => /preview email's time/.test(v)), "a second approval read against the plan's time (the first 'approved' counting twice) is caught");
-  const previewLands = worker.replace('if (landReading?.kind !== "APPROVED" && !landsByIntent) {', "if (false) {");
+  const previewLands = worker.replace('if (!by || (landReading?.kind !== "APPROVED" && !landsByIntent)) {', "if (false) {");
   say(checkWorker(previewLands).violations.some((v) => /without requiring the reply to read APPROVED/.test(v)), "a runner that lands on any reply after the preview is caught");
   const greenOverridesPreview = worker.replace("if (needsPreview(fresh) && !fresh.land_approved_at && !fresh.forced_by) {", "if (false) {");
   say(checkWorker(greenOverridesPreview).violations.some((v) => /stop a previewing change at the preview/.test(v)), "land-on-green overriding the preview is caught");
@@ -724,14 +721,12 @@ async function selfTest() {
   say((await checkReader(previewReader)).violations.some((v) => /"preview"/.test(v)), "a reader that lets \"preview\" approve a landing is caught");
   const triggerLoose0220 = sql0220.replace("AND NEW.land_approved_at IS NULL", "");
   say(checkMigration0220(triggerLoose0220).violations.some((v) => /land_approved_at/.test(v)), "a 0220 trigger that no longer requires the second approval is caught");
-  const forceAnywhere = worker.replace('if (landReading?.kind === "FORCED") {', "if (landReading) {");
+  const forceAnywhere = worker.replace('if (landReading?.kind === "FORCED" && by) {', "if (landReading && by) {");
   say(checkWorker(forceAnywhere).violations.some((v) => /recordForce\(\) is called without a reading that read FORCED/.test(v)), "a runner that forces on any reply after the preview is caught");
   const gateNoForce = worker.replace("if (needsPreview(row) && !row.land_approved_at && !row.forced_by) return { parked: false", "if (needsPreview(row) && !row.land_approved_at) return { parked: false");
   say(checkWorker(gateNoForce).violations.some((v) => /BOTH ways past the preview/.test(v)), "a LAND gate that does not name the force is caught");
   const plainForces = { ...reader, readApprovalReply: (t) => (String(t).trim().toLowerCase() === "approved" ? { kind: "FORCED" } : reader.readApprovalReply(t)) };
   say((await checkReader(plainForces)).violations.some((v) => /plain "approved" as FORCED|"approved"\) reads FORCED/.test(v)), "a reader that lets plain \"approved\" force production is caught");
-  const anyForcer = sql0220.replace("AND (c.requested_by_email IS NULL OR lower(c.requested_by_email) = lower(f.email))", "");
-  say(checkMigration0220(anyForcer).violations.some((v) => /forcer's address/.test(v)), "a force trigger that no longer checks the requester is caught");
   const scriptNoSecond = script.replace(/if \(needsPreview && !job\?\.pr\?\.land_approved_at && !job\?\.pr\?\.forced_by\)[^\n]*\n/, "");
   say(checkScript(scriptNoSecond).violations.some((v) => /previewing job without land_approved_at/.test(v)), "a Mac gate that lands a previewing job without the second approval is caught");
 
@@ -743,8 +738,12 @@ async function selfTest() {
   say(checkWorker(keywordStopIgnored).violations.some((v) => /no STOP branch/.test(v)), "a runner whose stop no longer reads the keywords when there is no first read is caught");
   const noIntent = worker.replace("const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, readIntent);", "const intent: ReplyIntent = { kind: \"CONTINUE\", changes: null, question: null, reading: { kind: \"APPROVED\" }, source: \"KEYWORD\", reason: \"\", aiRunId: null };");
   say(checkWorker(noIntent).violations.some((v) => /without reading the reply's intent/.test(v)), "a runner that approves without reading the reply's intent is caught");
-  const noRequester = worker.replace("card.block_answered_by !== requester.firmUserId", "false");
-  say(checkWorker(noRequester).violations.some((v) => /requesting partner/.test(v)), "a runner that lets the other partner approve is caught");
+  const anybody = worker.replace("    if (!approver) {", "    if (false) {");
+  say(checkWorker(anybody).violations.some((v) => /one of the two partners before/.test(v)), "a runner that lets anybody approve the plan is caught");
+  const creditsTheAsker = worker.replace("=> approvingPartner(card.block_answered_by);", "=> approvingPartner(card.requested_by_email);");
+  say(checkWorker(creditsTheAsker).violations.some((v) => /asker could be credited/.test(v)), "an approval credited to the asker instead of the partner who answered is caught");
+  const oldPreviewLands = worker.replace("const answer = answerSince(card, previewShownAt(row));", "const answer = answerSince(card, row.preview_emailed_at);");
+  say(checkWorker(oldPreviewLands).violations.length > 0, "an approval from before a rebuild was asked for is caught");
   const leakyReader = { ...reader, readApprovalReply: (t) => (String(t).trim().toLowerCase() === "no" ? { kind: "ANSWERS", text: t } : reader.readApprovalReply(t)) };
   say((await checkReader(leakyReader)).violations.some((v) => /"no"\) reads ANSWERS/.test(v)), "a reader that lets \"no\" through as answers is caught");
 
@@ -802,35 +801,40 @@ async function selfTest() {
   stCaught({ sql0240: st.sql0240.replace("NEW.land_approved_at < NEW.preview_emailed_at", "0") }, /compare the landing approval/, "a trigger blind to stale approvals is caught");
   stCaught({ sql0240: "" }, /no trg_web_property_change_approval_binds_latest_preview/, "a missing 0240 trigger is caught");
   stCaught({ worker: worker.replace("if (r.kind === \"PUBLISH\") return \"PUBLISH\";", "if (r.kind === \"ANSWERS\") return \"PUBLISH\";") }, /rebuildIntentFor/, "a publish read from any answer is caught");
-  stCaught({ worker: worker.replace("const wordRebuild = landReading?.kind === \"APPROVED\" || !fromRequester || !answer || !landReading ? null : rebuildIntentFor(answer, landReading);", "const wordRebuild = landReading?.kind === \"APPROVED\" || !answer || !landReading ? null : rebuildIntentFor(answer, landReading);") }, /someone other than the requesting partner/, "a publish from the other partner is caught");
-  stCaught({ worker: worker.replace("if (answer && fromRequester && replyRead && (landReading?.kind === \"ANSWERS\"", "if (answer && replyRead && (landReading?.kind === \"ANSWERS\"") }, /free-form reply's intent from someone other than the requesting partner/, "a free-form landing from the other partner is caught");
+  stCaught({ worker: worker.replace("const wordRebuild = landReading?.kind === \"APPROVED\" || !fromPartner || !answer || !landReading ? null : rebuildIntentFor(answer, landReading);", "const wordRebuild = landReading?.kind === \"APPROVED\" || !answer || !landReading ? null : rebuildIntentFor(answer, landReading);") }, /somebody who is not a partner/, "a publish from a stranger is caught");
+  stCaught({ worker: worker.replace("if (answer && fromPartner && replyRead && (landReading?.kind === \"ANSWERS\"", "if (answer && replyRead && (landReading?.kind === \"ANSWERS\"") }, /free-form reply's intent from somebody who is not a partner/, "a free-form landing from a stranger is caught");
   stCaught({ worker: worker.replace("if (wasPublish) Object.assign(patch, { land_approved_at: null, land_approved_by: null, publish_approved_at: null", "if (false) Object.assign(patch, { land_approved_at: null, land_approved_by: null, publish_approved_at: null") }, /applyUnchanged/, "a publish kept when nothing new arrived is caught");
 
 
-  const ow = { sql0241: readSql(MIGRATION_0241), rules: await loadTs(OWNERSHIP), handOff: read(HAND_OFF), blocks: read(BLOCKS), thread: read(THREAD), sources: workerSources() };
+  const ow = { sql0241: readSql(MIGRATION_0241), sql0329: readSql(MIGRATION_0329), deck: read(DECK), rules: await loadTs(OWNERSHIP), handOff: read(HAND_OFF), blocks: read(BLOCKS), thread: read(THREAD), sources: workerSources() };
   const owCaught = (patch, re, what) => say(checkOwnership({ ...ow, ...patch }).violations.some((v) => re.test(v)), what);
   say(checkOwnership(ow).violations.length === 0, "the shipped hand-off passes gate 15");
-  owCaught({ sql0241: ow.sql0241.replace(/CREATE TRIGGER IF NOT EXISTS trg_web_property_change_land_approval_is_the_primary[\s\S]*?END;/, "") }, /land_approval_is_the_primary trigger/, "a missing landing-approval trigger is caught");
-  owCaught({ sql0241: ow.sql0241.replace("AND lower(f.email) <> lower(c.requested_by_email)\n  )\nBEGIN\n  SELECT RAISE(ABORT, 'only the card''s primary partner can approve the plan", "AND 0\n  )\nBEGIN\n  SELECT RAISE(ABORT, 'only the card''s primary partner can approve the plan") }, /plan_approval_is_the_primary trigger does not compare/, "a plan trigger blind to who approves is caught");
+  owCaught({ sql0329: ow.sql0329.replace(/CREATE TRIGGER trg_web_property_change_land_approval_is_a_partner[\s\S]*?END;/, "") }, /no trg_web_property_change_land_approval_is_a_partner/, "a missing landing-approval trigger is caught");
+  owCaught({ sql0329: ow.sql0329.replace("DROP TRIGGER IF EXISTS trg_web_property_change_land_approval_is_the_primary;", "") }, /leaves trg_web_property_change_land_approval_is_the_primary/, "the old primary-only trigger left in place is caught");
+  owCaught({ sql0329: ow.sql0329.replaceAll("f.status = 'ACTIVE'", "1") }, /to be an active managing partner/, "a trigger that takes an inactive partner is caught");
   owCaught({ sql0241: ow.sql0241.replace(/CREATE TRIGGER IF NOT EXISTS trg_work_card_secondary_is_not_the_primary[\s\S]*?END;/, "") }, /secondary_is_not_the_primary/, "a missing secondary-is-not-primary trigger is caught");
-  owCaught({ rules: { ...ow.rules, canApprove: () => true } }, /lets the secondary \(the ex-primary\) approve/, "rules that let the secondary approve are caught");
-  owCaught({ rules: { ...ow.rules, canForce: () => true } }, /lets the secondary \(the ex-primary\) force/, "rules that let the secondary force are caught");
+  owCaught({ rules: { ...ow.rules, approvingPartner: () => ow.rules.approvingPartner(SEQUOIA_ADDR) } }, /does not take scooter/, "rules that make Scooter wait are caught");
+  owCaught({ rules: { ...ow.rules, approvingPartner: (w) => ow.rules.approvingPartner(w) ?? ow.rules.approvingPartner(SEQUOIA_ADDR) } }, /could approve/, "rules that take a stranger's yes are caught");
   owCaught({ rules: { ...ow.rules, decideTakeBack: () => ({ ok: true }) } }, /decideTakeBack/, "rules that let anyone take a card back are caught");
   owCaught({ rules: { ...ow.rules, decideHandOff: () => ({ ok: true }) } }, /decideHandOff/, "rules that let anyone hand a card anywhere are caught");
   owCaught({ handOff: ow.handOff.replace("SET requested_by_email = ?2,", "SET preview_first = preview_first, ignored = ?2,") }, /does not move requested_by_email/, "a hand-off that leaves the requester guards with the ex-primary is caught");
   owCaught({ sources: { ...ow.sources, "src/worker/services/sneaky.ts": "await db.prepare(\"UPDATE work_card SET secondary_partner_email = ?2 WHERE id = ?1\")" } }, /sneaky\.ts writes secondary_partner_email/, "a second writer of the secondary is caught");
-  owCaught({ blocks: ow.blocks.replace('roleOf(owners, ctx.identity.email) === "SECONDARY")', 'roleOf(owners, ctx.identity.email) === "NOBODY")') }, /handleUnblockWorkCard\(\) does not refuse the secondary/, "a card button that lets the secondary answer is caught");
-  owCaught({ thread: ow.thread.replace("if (!asked || asked === partner.email || developerChanges) {", "if (true) {") }, /steerFromReply\(\) answers a block for someone other/, "a reply door that lets the secondary approve is caught");
-  owCaught({ thread: ow.thread.replace(" && isWorkInstruction(written)", "") }, /steerFromReply\(\) answers a block for someone other/, "a developer gate that takes more than a work instruction is caught");
+  owCaught({ blocks: ow.blocks.replace("answerBlock(ctx.env, cardId, ctx.identity.id,", "answerBlock(ctx.env, cardId, owner.id,") }, /record the signed-in person/, "a card button that answers in somebody else's name is caught");
+  owCaught({ thread: ow.thread.replace("await answerBlock(env, cardRow.id, partner.firmUserId,", "await answerBlock(env, cardRow.id, asked.firmUserId,") }, /steerFromReply\(\) answers a block as somebody other/, "a reply credited to somebody who did not write it is caught");
+  owCaught({ thread: ow.thread.replace('} else if (cardRow && partner && cardRow.state === "BLOCKED") {', '} else if (cardRow && cardRow.state === "BLOCKED") {') }, /steerFromReply\(\) answers a block as somebody other/, "a reply door that takes a stranger's yes is caught");
+  owCaught({ deck: ow.deck.replace("if (waitingOn.length === 0 && !twice) return finishDeck(", "if (!twice) return finishDeck(") }, /fund deck no longer waits for BOTH/, "a fund deck finished on one yes is caught");
+  owCaught({ deck: `${ow.deck}\nconst line = yourYesIsEnough(to);` }, /fund deck uses the one-yes/, "a fund deck told that one yes is enough is caught");
+  const asksNothing = script.replace("run: async () => {", "run: () => sh(land, []), old: async () => {").replace("env: gated.env,", "env: process.env,");
+  say(checkScript(asksNothing).violations.some((v) => /asked again at the merge/.test(v)), "a landing that never asks for the yes again at the merge is caught");
 
   if (failed > 0) process.exit(1);
-  console.log("SELF-TEST PASSED: seventy planted defects are each caught; the shipped source passes.");
+  console.log("SELF-TEST PASSED: every planted defect above is caught; the shipped source passes.");
 }
 
 if (process.argv.includes("--self-test")) {
   await selfTest();
 } else {
-  const results = [checkWorker(read(WORKER)), checkScript(read(SCRIPT)), checkMigration(readSql(MIGRATION)), checkMigration0220(readSql(MIGRATION_0220)), await checkReader(await loadTs(READER)), checkDoor(read(DOOR), read(PARSER)), checkNotices(read(REPLY), readSql(MIGRATION_0221)), checkSeveral(read(WORKER), read(SCRIPT), readSql(MIGRATION_0236)), checkPreviewDefault({ worker: read(WORKER), sql0238: existsSync(MIGRATION_0238) ? readSql(MIGRATION_0238) : "", board: read(BOARD), desk: read(DESK), badge: read(BADGE) }), checkStaleApproval({ worker: read(WORKER), script: read(SCRIPT), sql0240: existsSync(MIGRATION_0240) ? readSql(MIGRATION_0240) : "" }), checkOwnership({ sql0241: existsSync(MIGRATION_0241) ? readSql(MIGRATION_0241) : "", rules: await loadTs(OWNERSHIP), handOff: read(HAND_OFF), blocks: read(BLOCKS), thread: read(THREAD), sources: workerSources() })];
+  const results = [checkWorker(read(WORKER)), checkScript(read(SCRIPT)), checkMigration(readSql(MIGRATION)), checkMigration0220(readSql(MIGRATION_0220)), await checkReader(await loadTs(READER)), checkDoor(read(DOOR), read(PARSER)), checkNotices(read(REPLY), readSql(MIGRATION_0221)), checkSeveral(read(WORKER), read(SCRIPT), readSql(MIGRATION_0236)), checkPreviewDefault({ worker: read(WORKER), sql0238: existsSync(MIGRATION_0238) ? readSql(MIGRATION_0238) : "", board: read(BOARD), desk: read(DESK), badge: read(BADGE) }), checkStaleApproval({ worker: read(WORKER), script: read(SCRIPT), sql0240: existsSync(MIGRATION_0240) ? readSql(MIGRATION_0240) : "" }), checkOwnership({ sql0241: existsSync(MIGRATION_0241) ? readSql(MIGRATION_0241) : "", sql0329: existsSync(MIGRATION_0329) ? readSql(MIGRATION_0329) : "", deck: read(DECK), rules: await loadTs(OWNERSHIP), handOff: read(HAND_OFF), blocks: read(BLOCKS), thread: read(THREAD), sources: workerSources() })];
   const examined = results.reduce((n, r) => n + r.examined, 0);
   const violations = results.flatMap((r) => r.violations);
   if (examined === 0) {
@@ -842,5 +846,5 @@ if (process.argv.includes("--self-test")) {
     for (const v of violations) console.error(`  ✗ ${v}`);
     process.exit(1);
   }
-  console.log(`NO-LAND-WITHOUT-APPROVAL SCAN PASSED: ${examined} gates examined — the Worker refuses to park LAND, the Mac script refuses to run it, and the row refuses DONE, each without a recorded plan approval and a recorded green check; land_on_green is seeded ON; a reply starting with "no" never approves, "preview" never lands, a previewing change needs a second approval after the preview email OR a named force ("approved to production") — never neither — pre-approval comes only from the partner's own verified request, only the requesting partner gives any of them, a job over several repos lands every PR or none, every site change previews first with the desk showing that gate from its own column, an approval binds to the latest preview — a stale "approved" or a "publish" with no rebuild never lands — and after a hand-off only the card's current primary approves or forces, never the secondary or the ex-primary.`);
+  console.log(`NO-LAND-WITHOUT-APPROVAL SCAN PASSED: ${examined} gates examined — the Worker refuses to park LAND, the Mac script refuses to run it, and the row refuses DONE, each without a recorded plan approval and a recorded green check; land_on_green is seeded ON; a reply starting with "no" never approves, "preview" never lands, a previewing change needs a second approval after the preview email OR a named force ("approved to production") — never neither — pre-approval comes only from the partner's own verified request, either managing partner gives any of them and nobody else does, a job over several repos lands every PR or none, every site change previews first with the desk showing that gate from its own column, an approval binds to the latest preview — a stale "approved" or a "publish" with no rebuild never lands — the yes is asked for again right before the merge, the partner who answered is the one on the record, and the fund deck still needs both.`);
 }

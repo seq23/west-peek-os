@@ -11,7 +11,7 @@ import { AI_EMPLOYEE_ROSTER } from "../registry/aiEmployees";
  *
  * THE SHAPE, and it is not negotiable from a caller:
  *
- *   Subject      "<Employee>: <what it is>"                       ≤ 70 characters
+ *   Subject      "<Employee>: <what it is>"                       ≤ 76 characters
  *   Line 1       **TL;DR:** one or two sentences — what was done and what, if anything, they decide
  *   Sections     **What you asked** / **What I did** / **What I found** / **Your call** (or the
  *                natural equivalent): bold label, bullets under it, never a paragraph, no section

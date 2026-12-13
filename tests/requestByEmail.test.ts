@@ -1,3 +1,4 @@
+import { SUBJECT_MAX } from "../src/shared/email/execEmail";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
@@ -167,7 +168,7 @@ describe("Sequoia emails a request", () => {
     // THE BUSY-EXECUTIVE FORMAT (16 Sep 2026): "<Employee>: <what>", TL;DR first, labelled
     // sections as bullets, the employee's full words under the rule, a footer that names them.
     expect(sent[0]!.subject).toMatch(/^Wyatt: done — Verify Sensori is real/);
-    expect(sent[0]!.subject.length).toBeLessThanOrEqual(70);
+    expect(sent[0]!.subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
     expect(sent[0]!.text.split("\n")[0]).toMatch(/^\*\*TL;DR:\*\* Finished what you asked for/);
     expect(sent[0]!.text).toMatch(/\*\*What you asked\*\*\n• Verify Sensori/);
     expect(sent[0]!.text).toMatch(/\*\*What I found\*\*\n• Sensori is real/);

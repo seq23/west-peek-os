@@ -734,7 +734,7 @@ describe("a plan that is not publish-ready previews first (21 Sep 2026)", () => 
     expect(email.text.replace(/card wc_\S+/, "")).not.toMatch(/blocked/i);
   });
 
-  it("\"changes: …\" after the preview rebuilds with them and sends a NEW preview (her option 2); the old preview's approval is gone; the other partner's \"approved\" holds it; the row refuses a merge", async () => {
+  it("\"changes: …\" after the preview rebuilds with them and sends a NEW preview (her option 2); the old preview's approval is gone; the row refuses a merge until a yes to the new one", async () => {
     const firstPreviewAt = (await readWebPropertyChange(env, id))!.preview_emailed_at!;
     await replyFrom(SEQUOIA, "changes: the Sengo logo is wrong, swap it", await porter.token());
     const rebuild = await tickFor(id);
@@ -759,22 +759,20 @@ describe("a plan that is not publish-ready previews first (21 Sep 2026)", () => 
     expect(newPreview[0]!.subject).toBe("ACTION REQUIRED: Porter: Community rebuild: New preview ready");
     expect(newPreview[0]!.text, "the same branch alias shows the rebuilt site").toMatch(/Current preview \(built [^)]+\): https:\/\/work-wpc-comm1234\.west-peek-ventures\.pages\.dev\n/);
     expect(String((await card(id)).description)).toMatch(/Preview ready — Current preview \(built [^)]+\): https:\/\/work-wpc-comm1234\.west-peek-ventures\.pages\.dev/);
-    const other = await replyFrom(SCOOTER, "approved", await porter.token());
-    expect(other.answered).toBe(false);
     expect((await card(id)).state).toBe("BLOCKED");
     expect((await readWebPropertyChange(env, id))!.land_approved_at).toBeNull();
     await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET merge_sha = 'deadbeef' WHERE work_card_id = ?1").bind(id).run()).rejects.toThrow(/second approval after the preview/);
   });
 
-  it("the requesting partner's second \"approved\" records the landing approval and parks LAND", async () => {
-    const out = await replyFrom(SEQUOIA, "approved", await porter.token());
+  it("the other partner's \"approved\" of the new preview records the landing approval as his and parks LAND (13 Dec 2026)", async () => {
+    const out = await replyFrom(SCOOTER, "approved", await porter.token());
     expect(out.answered).toBe(true);
     const landing = await tickFor(id);
     expect(landing.outcome).toBe("PROGRESSED");
     expect(landing.summary).toMatch(/Landing approved after the preview; LAND queued/);
     const row = (await readWebPropertyChange(env, id))!;
     expect(row.land_approved_at).toBeTruthy();
-    expect(row.land_approved_by).toBe("fu_sequoia_taylor");
+    expect(row.land_approved_by).toBe("fu_scooter_taylor");
     expect(row.phase).toBe("LAND");
     const job = (await liveJobFor(id))!;
     const payload = JSON.parse(job.job_json!) as { phase: string; plan: { publish_ready: boolean; placeholders: string[] }; pr: { land_approved_at: string; preview_url: string } };
@@ -870,7 +868,7 @@ describe("the named bypass: \"approved to production\" (21 Sep 2026)", () => {
     expect((await readWebPropertyChange(env, porter.id))!.forced_by).toBe("fu_scooter_taylor");
   });
 
-  it("the other partner's \"approved to production\" is a note only; the row itself refuses a forcer who did not ask", async () => {
+  it("the other partner's \"approved to production\" forces it in her name; the row itself refuses a forcer who is not a partner", async () => {
     const porter = await planned(SCOOTER, "Walker", "productions news B", notReady);
     // Nothing to decide (no asks) → approved by the request at filing, never blocked (27 Sep 2026).
     expect((await card(porter.id)).state).not.toBe("BLOCKED");
@@ -880,12 +878,12 @@ describe("the named bypass: \"approved to production\" (21 Sep 2026)", () => {
     const row = (await readWebPropertyChange(env, porter.id))!;
     expect(row.forced_by).toBeNull();
     expect(row.plan_approved_by).toMatch(/^request:/);
-    await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET forced_by = 'fu_sequoia_taylor' WHERE work_card_id = ?1").bind(porter.id).run()).rejects.toThrow(/only the partner who asked for a change can force it/);
-    // Her note is read on the next tick and kept, never acted on: only the requester forces.
+    await expect(env.WP_OS_DB.prepare("UPDATE web_property_change SET forced_by = 'aie_porter' WHERE work_card_id = ?1").bind(porter.id).run()).rejects.toThrow(/only an active managing partner can force a change/);
+    // Her reply on an open card is a note; the next tick reads it and records the force as hers (13 Dec 2026).
     await tickFor(porter.id);
-    expect((await readWebPropertyChange(env, porter.id))!.forced_by).toBeNull();
+    expect((await readWebPropertyChange(env, porter.id))!.forced_by).toBe("fu_sequoia_taylor");
     const note = await env.WP_OS_DB.prepare("SELECT response FROM work_card_note WHERE work_card_id = ?1 AND author_id = 'fu_sequoia_taylor' ORDER BY created_at DESC LIMIT 1").bind(porter.id).first<{ response: string | null }>();
-    expect(String(note?.response)).toMatch(/Kept, not acted on: only Scooter Taylor steers this card/);
+    expect(String(note?.response)).toMatch(/Forced to production in your name/);
   });
 
   it("the requester's \"approved to production\" on the plan skips the preview, lands on green, records who forced it, and the DONE email names the placeholders and the partner — to BOTH partners", async () => {

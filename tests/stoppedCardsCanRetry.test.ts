@@ -310,15 +310,12 @@ describe("the bulk door is scoped and authorized like the single door", () => {
     expect((await row(id)).state).toBe("BLOCKED");
   });
 
-  it("a card's SECONDARY partner does not clear its block in bulk any more than one at a time (0241)", async () => {
+  it("either partner clears a card in bulk, the one it was handed from included (13 Dec 2026)", async () => {
     const id = await staleLeverCard("scope: sequoia's card, scooter is secondary", LEVER_NOTE, "aie_wyatt");
     await t.db.prepare("UPDATE work_card SET requested_by_email = 'sequoia@westpeek.ventures', secondary_partner_email = 'scooter@westpeek.ventures' WHERE id = ?1").bind(id).run();
     const asSecondary = await retryAllStopped(env, SCOOTER);
-    expect(asSecondary.ids).not.toContain(id);
-    expect(asSecondary.skipped).toBeGreaterThan(0);
-    expect((await row(id)).state).toBe("BLOCKED");
-    const asPrimary = await retryAllStopped(env, MP);
-    expect(asPrimary.ids).toContain(id);
+    expect(asSecondary.ids).toContain(id);
+    expect((await row(id)).state).toBe("OPEN");
   });
 
   it("a user in the right firm WITHOUT access to a card's privacy label cannot retry that card in bulk", async () => {
@@ -335,8 +332,7 @@ describe("the bulk door is scoped and authorized like the single door", () => {
 
   it("the route says how many were not hers to clear, instead of silently doing less", async () => {
     const id = await staleLeverCard("scope: route message", LEVER_NOTE, "aie_wyatt");
-    await t.db.prepare("UPDATE work_card SET requested_by_email = 'sequoia@westpeek.ventures', secondary_partner_email = 'scooter@westpeek.ventures' WHERE id = ?1").bind(id).run();
-    const res = await handleRetryStoppedCards({ env, request: new Request("https://x/api/work-cards/retry-stopped", { method: "POST" }), identity: SCOOTER, params: {} } as never);
+    const res = await handleRetryStoppedCards({ env, request: new Request("https://x/api/work-cards/retry-stopped", { method: "POST" }), identity: ANALYST_OTHER_FIRM, params: {} } as never);
     const body = (await res.json()) as { skipped: number; said: string };
     expect(body.skipped).toBeGreaterThan(0);
     expect(body.said).toMatch(/not yours to clear/);
