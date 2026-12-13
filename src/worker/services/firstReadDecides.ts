@@ -23,13 +23,15 @@ const LINK_SLACK_MS = 2 * 60_000;
 
 /**
  * The first read of the authenticated partner email behind a reply on this card (or the card it was handed on from):
- * the newest one received after `after` and no later than `until` (+ the door's slack). Never throws.
+ * the newest one received after `after` and no later than `until` (+ the door's slack). `from` is the partner whose reply
+ * is being decided: either may answer a card (13 Dec 2026), so the other one's mail beside it, however new, never
+ * decides his. Never throws.
  *
  * THE WAIT IS THE SWEEP'S, ALREADY (`claimNextCard`, 15 Nov 2026): a card with a partner email from the last
  * FIRST_READ_WAIT_MINUTES whose first read has not settled is not started at all. So by the time a runner reads this,
  * the first read is in, settled without a decision (no reader was there), or ten minutes late: the keywords' turn.
  */
-export async function firstReadOf(env: Env, cardId: string, opts: { after?: string | null; until?: string | null } = {}): Promise<FirstRead> {
+export async function firstReadOf(env: Env, cardId: string, opts: { after?: string | null; until?: string | null; from?: string | null } = {}): Promise<FirstRead> {
   const until = opts.until ? new Date(Date.parse(opts.until) + LINK_SLACK_MS).toISOString() : null;
   let row: { id: string } | null = null;
   try {
@@ -39,9 +41,10 @@ export async function firstReadOf(env: Env, cardId: string, opts: { after?: stri
           AND json_extract(m.mail_authority_json, '$.partner') IS NOT NULL
           AND (?2 IS NULL OR m.received_at > ?2)
           AND (?3 IS NULL OR m.received_at <= ?3)
+          AND (?4 IS NULL OR lower(json_extract(m.mail_authority_json, '$.partner')) = ?4)
         ORDER BY m.received_at DESC LIMIT 1`,
     )
-      .bind(cardId, opts.after ?? null, until)
+      .bind(cardId, opts.after ?? null, until, opts.from?.trim().toLowerCase() ?? null)
       .first<{ id: string }>();
   } catch {
     row = null;
@@ -100,7 +103,7 @@ function partOf(read: FirstRead, has: boolean): FirstRead {
 }
 
 /**
- * HAND-OFF, TAKE-BACK, A SECOND PARTNER'S "APPROVED", CC AND "BACK ON <DAY>", DECIDED BY THE FIRST READ.
+ * HAND-OFF, TAKE-BACK, CC AND "BACK ON <DAY>", DECIDED BY THE FIRST READ.
  *
  * These used to be read by keywords at the reply door (emailThread.ts), the moment his email arrived, and the partner
  * tail patched them one phrase at a time ("I don't think Scooter will take it from here" handed the card off). The
@@ -167,7 +170,7 @@ export async function decideReplyWords(
   }
 
   // HAND-OFF AND TAKE-BACK (0241).
-  const { ownershipIntentIn, roleOf } = await import("../../shared/work/partnerOwnership");
+  const { ownershipIntentIn } = await import("../../shared/work/partnerOwnership");
   const handOff = await import("./handOff");
   const ownRead = read;
   // The word lists run only when no first read is in.
@@ -209,25 +212,6 @@ export async function decideReplyWords(
     await handOff.tellPartner(env, { cardId: card.id, to: partner, label: "Not changed", line: owned.reason ?? "Not changed.", subjectTail: "not handed off", onThread: steer.thread_token });
     return;
   }
-  if (owned) return;
-
-  // A SECONDARY'S "APPROVED" (0241): refused, and told who approves and how to take it over. Kept as a note at the door.
-  const fresh = await env.WP_OS_DB.prepare("SELECT requested_by_email, secondary_partner_email FROM work_card WHERE id = ?1").bind(card.id).first<{ requested_by_email: string | null; secondary_partner_email: string | null }>();
-  if (!fresh || roleOf(fresh, partner.email) !== "SECONDARY") return;
-  const { readApprovalReply, opensWithApproval } = await import("../../shared/work/approvalReply");
-  // "Approved, looks great." opens with an approval too: here it only earns the refusal note telling her who approves,
-  // so its first clause counts (replay of #556 on main, 20 Nov: she got silence and would think it approved).
-  const firstClause = (words.trim().split(/\r?\n/)[0] ?? "").replace(/^(\s*[a-z]+),/i, "$1.");
-  // The word lists run only when no first read is in.
-  const keywordApproves = read.state !== "READ" && (["APPROVED", "FORCED", "PREVIEW", "PUBLISH"].includes(readApprovalReply(words).kind) || opensWithApproval(firstClause));
-  const readApproves = d?.kind === "approve";
-  const approves = read.state === "READ" ? readApproves : keywordApproves;
-  if (readApproves || keywordApproves) {
-    await logDecision(env, card, { what: "a secondary's approval", read, firstRead: read.state === "READ" ? (readApproves ? "approve" : d!.kind) : null, keyword: read.state === "READ" ? null : keywordApproves ? "approve" : "no approval" });
-  }
-  const { ownershipOf } = await import("../../shared/work/partnerOwnership");
-  const primary = ownershipOf(fresh).primary;
-  if (approves && primary) await handOff.tellSecondaryRefused(env, { cardId: card.id, secondary: partner, primary, said: words, onThread: steer.thread_token });
 }
 
 // ── A REPLY THAT BELONGS TO ANOTHER OF HIS JOBS (1 Dec 2026, #621) ─────────────────────────────────────────────────────

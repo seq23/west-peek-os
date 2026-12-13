@@ -19,7 +19,6 @@ import {
   ownershipIntentIn,
   ownershipOf,
   roleOf,
-  secondaryApprovalRefusal,
   yourYesIsEnough,
   type OwnershipDecision,
   type OwnershipIntent,
@@ -342,23 +341,7 @@ async function resolveQuestion(env: Env, card: CardRow, actorId: string, how: st
   await appendEvent(env, { eventType: "work_card.hand_off_confirm_resolved", actorType: "firm_user", actorId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { how } });
 }
 
-/**
- * A SECONDARY'S APPROVAL, REFUSED AND ANSWERED (owner, 23 Sep 2026): "Only <Primary> can approve this
- * now. Reply 'take this back' to take it over." Sent on the secondary's own thread, recorded on the card.
- */
-export async function tellSecondaryRefused(
-  env: Env,
-  input: { cardId: string; secondary: Partner; primary: Partner; said: string; onThread?: string | null },
-): Promise<{ sent: boolean; ack: string }> {
-  const ack = secondaryApprovalRefusal(input.primary);
-  const out = await tellPartner(env, { cardId: input.cardId, to: input.secondary, label: "Not approved", line: ack, subjectTail: `${input.primary.firstName} approves`, onThread: input.onThread ?? null });
-  await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
-    .bind(input.cardId, `${input.secondary.firstName} (secondary) said "${input.said.slice(0, 80)}": not an approval. ${ack}`.slice(0, 600))
-    .run();
-  return { sent: out.sent, ack };
-}
-
-/** One line from Porter to a partner, on their own thread: a refusal, in the exec format. */
+/** One line from Porter to a partner, on their own thread, in the exec format. */
 export async function tellPartner(
   env: Env,
   input: { cardId: string; to: Partner; label: string; line: string; subjectTail: string; onThread?: string | null },

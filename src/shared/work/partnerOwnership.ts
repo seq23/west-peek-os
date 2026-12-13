@@ -1,17 +1,19 @@
-import { PARTNERS, partnerByEmail, partnerFor, type Partner } from "../registry/partners";
+import { PARTNERS, partnerByEmail, partnerByFirmUserId, partnerFor, type Partner } from "../registry/partners";
 import { sentencesOf, standingIn, vetoOf, type Sentence, type Shape } from "../text/wholeSentence";
 
 /**
  * A WORK CARD HAS A PRIMARY PARTNER AND, AFTER A HAND-OFF, A SECONDARY (owner, 23 Sep 2026: "hand a
  * work card to the other partner, with primary and secondary owners"; migration 0241).
  *
- *   PRIMARY   — `work_card.requested_by_email`. The only partner who can approve, publish, send
- *               changes, send missing items that trigger a publish or preview, or force. Every
- *               requester guard already in the system reads that column, so a hand-off that moves it
- *               moves every power with it.
+ *   PRIMARY   — `work_card.requested_by_email`: the partner who gets the card's emails.
  *   SECONDARY — `work_card.secondary_partner_email`. Cc'd once, on the hand-off email, then no
- *               emails at all (owner, 23 Sep 2026); sees the card in the OS; may leave notes, which are read as context and never as an approval; may take the
- *               card back.
+ *               emails at all (owner, 23 Sep 2026); sees the card in the OS; may take the card back.
+ *
+ * WHO GETS THE EMAILS IS NOT WHO MAY APPROVE (her ruling, 13 Dec 2026: "going forward scooter should NEVER have to wait
+ * for me to approve anything and it can be either me OR him"). ONE yes from EITHER partner approves, publishes, forces,
+ * changes or stops any site job and clears any blocked card, whoever asked and whoever the card was handed to
+ * (`approvingPartner`). THE ONE EXCEPTION IS THE FUND DECK, which needs BOTH (her words the same day: "fund deck still
+ * should need both of us!!!!"): it has its own door and its own rule (services/deckPreview.ts) and never asks here.
  *
  * PURE. Who may do what is decided here and nowhere else — the reply door, the note door, the two
  * routes and the runner all ask these functions, so the three ways in can never disagree. Partners
@@ -19,8 +21,8 @@ import { sentencesOf, standingIn, vetoOf, type Sentence, type Shape } from "../t
  * `isPartnerEmail` / `ASSIGNING_PARTNERS` are derived from): a name or address that is not on it is
  * nobody, whatever the row or the message says.
  *
- * `tests/partnerHandOff.test.ts` pins every rule; `validate:no-land-without-approval` gate 14 pins
- * that the Worker's approval paths go through the primary only.
+ * `tests/partnerHandOff.test.ts` and `tests/eitherPartnerApproves.test.ts` pin every rule;
+ * `validate:no-land-without-approval` gate 15 pins that the Worker's approval paths ask `approvingPartner`.
  */
 
 export interface OwnedCard {
@@ -53,20 +55,19 @@ export function roleOf(card: OwnedCard | null | undefined, who: string | null | 
 }
 
 /**
- * APPROVE, PUBLISH, SEND CHANGES, SEND MISSING ITEMS THAT TRIGGER A BUILD, FORCE — the primary only.
- * A card no partner asked for by email has no primary; either partner may act on it, which is the
- * rule that stood before hand-offs existed ("a card with no requester on it is cleared by either
- * partner", emailThread.ts).
+ * EITHER-PARTNER-APPROVES: THE ONE ANSWER TO "MAY THIS PERSON APPROVE, PUBLISH, FORCE, CHANGE, STOP OR CLEAR IT?" (her
+ * ruling, 13 Dec 2026). The partner, when `who` is one of the two by address or `firm_user` id; null for everybody else:
+ * a stranger, an employee, the sweep, the tail (`tail:…`) and nobody at all. NEVER by display name, which anyone can
+ * type. Whose card it is, and whether it was handed on, is not asked. Never used for the fund deck, which needs both.
  */
-export function canApprove(card: OwnedCard | null | undefined, who: string | null | undefined): boolean {
-  const p = partnerFor(who ?? null);
-  if (!p) return false;
-  const own = ownershipOf(card);
-  return own.primary ? own.primary.firmUserId === p.firmUserId : true;
+export function approvingPartner(who: string | null | undefined): Partner | null {
+  return partnerByEmail(who) ?? partnerByFirmUserId(who);
 }
-export const canPublish = canApprove;
-export const canForce = canApprove;
-export const canSteer = canApprove;
+
+/** The other managing partner. */
+export function otherPartner(p: Partner): Partner {
+  return PARTNERS.find((x) => x.firmUserId !== p.firmUserId)!;
+}
 
 /**
  * WHOSE WORD A HAND-TYPED APPROVER NAMES ("Scooter (reply inm_…)", "Sequoia: topbarz can stay live"): the ONE partner
@@ -81,12 +82,12 @@ export function approverNamedIn(words: string | null | undefined): Partner | nul
 /**
  * THE READER'S OWN YES IS ENOUGH, SAID TO HIM BY NAME (her yes, 13 Dec 2026: Scooter asked Sequoia whether he could
  * approve a preview instead of replying "approved"). Either partner approves alone; this is that rule as one sentence
- * to the partner reading it, naming the other one from the registry. Null for anyone who is not a partner. Pure.
+ * to the partner reading it, naming the other one from the registry. Null for anyone who is not a partner. Never on a
+ * fund deck email: the deck needs both. Pure.
  */
 export function yourYesIsEnough(reader: string | null | undefined): string | null {
   const me = partnerByEmail(reader);
-  const other = me ? PARTNERS.find((p) => p.firmUserId !== me.firmUserId) : null;
-  return other ? `Your yes is enough, no need to check with ${other.firstName}` : null;
+  return me ? `Your yes is enough, no need to check with ${otherPartner(me).firstName}` : null;
 }
 
 // ── THE WORDS ───────────────────────────────────────────────────────────────────────────────────
@@ -298,8 +299,7 @@ export function decideClaim(
   if (!by) return { ok: false, status: 403, reason: "Only a partner can take responsibility for a card." };
   const own = ownershipOf(card);
   if (own.primary?.firmUserId === by.firmUserId) return { ok: true, already: true, by };
-  const other = PARTNERS.find((p) => p.firmUserId !== by.firmUserId)!;
-  return { ok: true, action: "CLAIM", by, primary: by, secondary: other, ack: "" };
+  return { ok: true, action: "CLAIM", by, primary: by, secondary: otherPartner(by), ack: "" };
 }
 
 /** The one line the other partner gets when a card is claimed (owner, 23 Sep 2026, verbatim). */
@@ -309,24 +309,14 @@ export function claimAck(by: Partner, title: string): string {
 
 // ── WHAT PORTER SAYS ────────────────────────────────────────────────────────────────────────────
 
-/** The one line the old primary gets (owner, 23 Sep 2026, verbatim). */
+/** The one line the old primary gets (owner, 23 Sep 2026; who approves reworded for her 13 Dec 2026 ruling). */
 export function handOffAck(to: Partner): string {
-  return `Handed to ${to.firstName}. ${to.subjectPronoun}'ll get the next emails and owns the approvals and missing items. You're secondary: it stays on your card list, and you can take it back any time.`;
+  return `Handed to ${to.firstName}. ${to.subjectPronoun}'ll get the next emails. Either of you can still approve it. You're secondary: it stays on your card list, and you can take it back any time.`;
 }
 
 /** What the partner who took it back is told, inside the one email they get. */
 export function takeBackAck(from: Partner): string {
-  return `Taken back from ${from.firstName}: you own the approvals and missing items again. ${from.firstName} is secondary: it stays on their card list, and they can take it back any time.`;
-}
-
-/** A secondary's "approved" (or any approval word) — refused, and told how to take it over. */
-export function secondaryApprovalRefusal(primary: Partner): string {
-  return `Only ${primary.firstName} can approve this now. Reply 'take this back' to take it over.`;
-}
-
-/** A secondary's note — kept and read as context, never as an approval. */
-export function secondaryNoteAck(primary: Partner): string {
-  return `Read as context, not as an approval: only ${primary.firstName} approves, publishes or sends changes. Reply 'take this back' to take it over.`;
+  return `Taken back from ${from.firstName}: you get the next emails again. Either of you can still approve it. ${from.firstName} is secondary: it stays on their card list, and they can take it back any time.`;
 }
 
 // ── THE DESK ────────────────────────────────────────────────────────────────────────────────────
