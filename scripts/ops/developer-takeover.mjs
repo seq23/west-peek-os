@@ -4,7 +4,9 @@
  *
  *   npm run -s vault:run -- node scripts/ops/developer-takeover.mjs take wc_… --why "what you are doing by hand"
  *   npm run -s vault:run -- node scripts/ops/developer-takeover.mjs hand-back wc_… --note "what was done" [--all-done] [--finished-at <ISO>] [--covers inm_…,inm_…]
- *     --covers: his emails from during the takeover that the developer's work already answers; they do not reopen the card
+ *     --covers: his emails from during the takeover that the developer's work already answers; they do not reopen the card *     --pr <url> --merge-sha <sha> --check-green-at <ISO> --approved-by "<whose word>" [--live-proof "…"]: a website job built
+ *       by hand and landed; recorded on the card (trigger 0219) so an --all-done hand-back closes it DONE. Read the green from
+ *       `gh pr checks`, never from memory; approved-by names the reply or the requester whose word took it live.
  *
  * Taken over: the card is held, says "A developer is doing this by hand", and nothing runs it; a partner's reply is
  * filed on it and acted on by nothing. Handed back: the note ("done by a developer on <day>, finished at <time>;
@@ -20,7 +22,7 @@ const opt = (name) => {
 };
 function stop(msg) {
   console.error(msg);
-  console.error('usage: developer-takeover.mjs take <wc_…> --why "…" | hand-back <wc_…> --note "…" [--all-done] [--finished-at <ISO>] [--covers inm_…,…]');
+  console.error('usage: developer-takeover.mjs take <wc_…> --why "…" | hand-back <wc_…> --note "…" [--all-done] [--finished-at <ISO>] [--covers inm_…,…] [--pr <url> --merge-sha <sha> --check-green-at <ISO> --approved-by "…" [--live-proof "…"]]');
   process.exit(1);
 }
 if (!["take", "hand-back"].includes(which ?? "")) stop("the first argument is take or hand-back");
@@ -30,7 +32,8 @@ const secret = process.env.WP_OS_MAC_ACCESS_CLIENT_SECRET;
 if (!id || !secret) stop("WP_OS_MAC_ACCESS_CLIENT_ID / WP_OS_MAC_ACCESS_CLIENT_SECRET are not in the environment — run through `npm run -s vault:run -- node …`");
 const body = which === "take"
   ? { why: opt("--why") ?? stop("--why is required") }
-  : { note: opt("--note") ?? stop("--note is required"), all_done: rest.includes("--all-done"), finished_at: opt("--finished-at"), covers: (opt("--covers") ?? "").split(",").map((c) => c.trim()).filter(Boolean) };
+  : { note: opt("--note") ?? stop("--note is required"), all_done: rest.includes("--all-done"), finished_at: opt("--finished-at"), covers: (opt("--covers") ?? "").split(",").map((c) => c.trim()).filter(Boolean),
+      ...(opt("--pr") ? { landed: { pr_url: opt("--pr"), merge_sha: opt("--merge-sha") ?? stop("--merge-sha is required with --pr"), check_green_at: opt("--check-green-at") ?? stop("--check-green-at is required with --pr"), approved_by: opt("--approved-by") ?? stop("--approved-by is required with --pr: whose word took it live"), live_proof: opt("--live-proof") } } : {}) };
 const res = await fetch(`${BASE_URL}/api/work-cards/${cardId}/${which === "take" ? "developer-takeover" : "developer-hand-back"}`, {
   method: "POST",
   headers: { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret, "content-type": "application/json" },

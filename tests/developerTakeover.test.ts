@@ -112,6 +112,33 @@ describe("a developer takeover", () => {
     expect(notes, "exactly one note, no orphan").toBe(1);
   });
 
+  it("a website job handed back with its landing record closes DONE, and the PR, merge, green check and whose word are on the card", async () => {
+    // 9 Dec 2026: a hand-built website job went live through the developer email door, which records the email only;
+    // the card could never close. With `landed`, the proof trigger 0219 reads is written in the same batch.
+    const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
+    const w = await card("Porter: Change topbarz.com");
+    await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', state = 'IN_PROGRESS', requested_by_email = 'scooter@westpeek.ventures',
+         block_reason = 'a_question_for_you', blocked_at = '2026-12-08T21:44:15.402Z' WHERE id = ?1`,
+    ).bind(w).run();
+    await takeOverCard(env, w, { why: "building the site by hand", by, enteredBy: "test" });
+    const bad = await handBackCard(env, w, { note: "Live.", allDone: true, by, enteredBy: "test", landed: { prUrl: "https://github.com/seq23/topbarz/pull/29", mergeSha: "abc1234", checkGreenAt: "2026-12-09T15:00:00Z", approvedBy: "" } });
+    expect(bad.ok, "whose word took it live is required").toBe(false);
+    expect(!bad.ok && bad.status).toBe(400);
+    const back = await handBackCard(env, w, {
+      note: "Built by hand, merged and live.", allDone: true, by, enteredBy: "test",
+      landed: { prUrl: "https://github.com/seq23/topbarz/pull/29", mergeSha: "abc1234def", checkGreenAt: "2026-12-09T15:00:00Z", approvedBy: "Scooter (reply inm_test1)", liveProof: "curl https://topbarz.com -> 200" },
+    });
+    expect(back.ok, JSON.stringify(back)).toBe(true);
+    expect(back.ok && back.state).toBe("DONE");
+    const rw = (await row(w))!;
+    expect(rw.block_reason, "the merge answers the question it waited on").toBeNull();
+    expect(String(rw.next_action)).toMatch(/pull\/29.*Scooter/);
+    const p = (await env.WP_OS_DB.prepare("SELECT * FROM web_property_change WHERE work_card_id = ?1").bind(w).first<Record<string, unknown>>())!;
+    expect(p).toMatchObject({ target_repo: "topbarz", pr_number: 29, merge_sha: "abc1234def", check_state: "GREEN", plan_approved_by: "Scooter (reply inm_test1)", phase: "DONE" });
+    expect(p.landed_at).toBeTruthy();
+  });
+
   it("--covers: his emails the developer already answered do not reopen the card; one he did not list still does", async () => {
     const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
     const siteJob = async (label: string) => {
