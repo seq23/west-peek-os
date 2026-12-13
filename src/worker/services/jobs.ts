@@ -12,6 +12,7 @@ import { evaluateCompanyAlerts } from "./portfolio";
 import { runAi } from "../ai/runAi";
 import { privacyLabelSchema } from "../../shared/privacy";
 import { fetchFeed } from "../effects/feedClient";
+import { WORK_SWEEP_JOB } from "./sweepNow";
 import { nextInZone, supportsTimeZone } from "../../shared/time/zonedClock";
 
 /**
@@ -187,7 +188,8 @@ export function occurrenceKey(job: ScheduledJobRow, at: Date): string {
   if (job.schedule_kind === "MONTHLY") return `${job.job_key}:${at.toISOString().slice(0, 7)}`;
   // ON_REQUEST is never due on a tick; if one is ever driven as SCHEDULED, each moment is its own occurrence.
   if (job.schedule_kind === "ON_REQUEST") return `${job.job_key}:req:${at.toISOString()}`;
-  const minutes = job.interval_minutes ?? 60;
+  // The work sweep can be made due early (sweepNow.ts), so its slot is the tick's own minute, not its five-minute window.
+  const minutes = job.job_key === WORK_SWEEP_JOB ? 1 : job.interval_minutes ?? 60;
   const window = Math.floor(at.getTime() / (minutes * 60_000));
   return `${job.job_key}:w${window}`;
 }
@@ -416,7 +418,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
    * provider with no credential — is exactly the class that sits unnoticed for days. There is no
    * argument for checking less often than the cheapest thing on the schedule.
    */
-  if (job.job_key === "employee_work_sweep") {
+  if (job.job_key === WORK_SWEEP_JOB) {
     // The waiting cards, worked through the same path the button runs. See workSweep.ts for the
     // review that put this here: assignment did not cause work, and "in progress" meant nothing.
     // Every card the tick has time for (sweepTick), each through that same path.

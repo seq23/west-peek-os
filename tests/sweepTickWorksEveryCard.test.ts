@@ -4,6 +4,8 @@ import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { HELD_MINUTES, SWEEP_TICK_BUDGET_MS, sweepIdentity, sweepTick } from "../src/worker/services/workSweep";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
+import { occurrenceKey, runJob, type ScheduledJobRow } from "../src/worker/services/jobs";
+import { workSweepDueNow } from "../src/worker/services/sweepNow";
 
 /**
  * 11 Dec 2026, Sequoia's TEST "Wren and Walker, one line each" (wc_dffc9730, wc_0ce46901). One card per five-minute
@@ -90,5 +92,49 @@ describe("a Mac hold ends with its run", () => {
     ).bind(id, NOW.toISOString()).run();
     await reportRun(env, { runId: "ccr_answer", deviceId: "mac-1", outputText: "answer" }, new Date(NOW.getTime() + 60_000));
     expect((await stateOf(id)).lease_until).toBe(lease);
+  });
+});
+
+/** 13 Dec 2026, Scooter's "Remove from line" (wc_55eb94a3): built at 19:44:26, its preview emailed at 19:48:35. */
+describe("finished work is read on the next minute's tick, not up to five minutes later", () => {
+  const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+  const sweepRow = async () =>
+    (await env.WP_OS_DB.prepare("SELECT * FROM scheduled_job WHERE job_key = 'employee_work_sweep'").first<ScheduledJobRow>())!;
+  const dueAt = (iso: string, status = "ACTIVE") =>
+    env.WP_OS_DB.prepare("UPDATE scheduled_job SET next_run_at = ?1, status = ?2 WHERE job_key = 'employee_work_sweep'").bind(iso, status).run();
+  const macRun = async (id: string, kind: string) => {
+    const c = await card(`Work for ${id}`);
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO subscription_seat_run (id, seat, purpose, prompt, model_access, work_card_id, firm_scope, status, run_kind, claimed_by, created_at)
+       VALUES (?1, 'claude_code', 'Porter: BUILD', 'p', 'PUBLIC_MODEL_APPROVED', ?2, 'west-peek', 'CLAIMED', ?3, 'mac-1', ?4)`,
+    ).bind(id, c, kind, NOW.toISOString()).run();
+  };
+
+  it("a Mac job's report makes the sweep due now, and that early run is a new run, not a repeat", async () => {
+    await dueAt(at(5).toISOString());
+    await macRun("ccr_button", "LOCAL_JOB");
+    await reportRun(env, { runId: "ccr_button", deviceId: "mac-1", outputText: "{}" }, at(1));
+    const job = await sweepRow();
+    expect(job.next_run_at).toBe(at(1).toISOString());
+    // Same five-minute window as the run before it: one slot a minute keeps the two apart.
+    expect(occurrenceKey(job, at(1))).not.toBe(occurrenceKey(job, at(0)));
+    const run = async (when: Date) => runJob(env, { type: "SYSTEM", roles: [], firmScopes: ["west-peek"] }, job.id, { trigger: "SCHEDULED", now: when });
+    expect((await run(at(0))).replayed).toBe(false);
+    expect((await run(at(1))).replayed).toBe(false);
+    expect((await run(at(1))).replayed).toBe(true);
+  });
+
+  it("an answer run, a sweep already due and a paused sweep are left as they are", async () => {
+    await dueAt(at(5).toISOString());
+    await macRun("ccr_plain_answer", "ANSWER");
+    await reportRun(env, { runId: "ccr_plain_answer", deviceId: "mac-1", outputText: "x" }, at(1));
+    expect((await sweepRow()).next_run_at).toBe(at(5).toISOString());
+    await dueAt(at(-3).toISOString());
+    await workSweepDueNow(env, at(1));
+    expect((await sweepRow()).next_run_at).toBe(at(-3).toISOString());
+    await dueAt(at(5).toISOString(), "PAUSED");
+    await workSweepDueNow(env, at(1));
+    expect((await sweepRow()).next_run_at).toBe(at(5).toISOString());
+    await dueAt(at(5).toISOString());
   });
 });

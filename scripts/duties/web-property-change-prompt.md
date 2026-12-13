@@ -373,9 +373,17 @@ Goal: the change, proven, as a PR — on the branch and worktree in the job cont
 2. Make the change following the RUNBOOK's "how to make a change" exactly (build outputs,
    `lastmod`, `dist/` if the repo commits it, redirects, canonical/title rules).
 3. Prove it against the **Definition of done**: every `done_when` check of every ask, the `first-run` script
-   written and run against a local or preview build, then the repo's `npm run validate` (or what the RUNBOOK names); take screenshots at
+   written and run against a local or preview build, then the repo's full checks ONCE (see below); take screenshots at
    desktop and 390px of every changed page (Playwright or the RUNBOOK's method; save them under
    `JOB_DIR/shots/`); `curl -sI` every external link you added and record the status.
+   **THE FULL SUITE RUNS ONCE, AND YOU READ ITS FILE.** (13 Dec 2026: one small button took 47 minutes, and 33 of them were
+   the same full suite run six times, twice only to see output that had scrolled away.) While you work, run only the
+   test files for what you changed. When the change is finished, docs included, run the repo's `npm run validate` (or what
+   the RUNBOOK names) once, saved: `<command> > "$JOB_DIR/full-check.log" 2>&1; echo "exit $?" >> "$JOB_DIR/full-check.log"`
+   (write JOB_DIR's real path). Read failures and totals from that file; never run it again to see them. If it fails, fix
+   it and run the failing files; run the whole suite again only when the fix touched code other tests cover. A docs or
+   wording change after it never re-runs it. GitHub runs the whole suite again on the PR, and nothing is shown to the
+   partner until that is green.
 4. **Be your own hostile reviewer before anyone else sees it.** A fresh reviewer judges this PR on eight
    causes of failed reviews; check each one on your real output and fix what you find:
    `abuse` (every caller lying: forged ids, sizes, cookies; delete only what you own),
@@ -436,7 +444,9 @@ Goal: the change, proven, as a PR — on the branch and worktree in the job cont
 You are NOT the builder. A different turn built this branch; you see it with fresh eyes, as the partner's most
 demanding reviewer. Do not edit the worktree, do not commit, do not push. Read the partner's request (the REQUEST
 and every answer in the context), the plan with its `done_when` lists, THE BUILDER'S RESULT, and the branch itself
-(`git diff origin/main...HEAD`, the RUNBOOK, the `first-run` script). Run what you need to see it work. Judge it
+(`git diff origin/main...HEAD`, the RUNBOOK, the `first-run` script). Run what you need to see it work, but never the
+repo's full suite: the builder's run is in `JOB_DIR/full-check.log` (no such file, or it does not end `exit 0`, is a blocking
+finding) and GitHub runs the whole suite on the PR before anyone is shown it. Run single test files you doubt. Judge it
 through three lenses:
 
 - **Veteran engineer:** does it persist (reload, second device)? Is the data from its real source? Does sign-in

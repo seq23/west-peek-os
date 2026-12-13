@@ -19,6 +19,7 @@ import { sendOrPreview } from "./previewApproval";
 import { FILES_NOT_OPENED } from "./voiceNotes";
 import { TAKEN_OVER_PREFIX, isTakenOver } from "../../shared/work/takeover";
 import { notifyQuietly } from "./notifications";
+import { workSweepDueNow } from "./sweepNow";
 import { PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { SECTION_MAX_LINES } from "../../shared/email/execEmail";
 
@@ -793,6 +794,8 @@ async function settle(env: Env, messageId: string, state: string, viaRead: strin
   )
     .bind(messageId, state, via, asks, detail.slice(0, 400))
     .run();
+  // Read and settled: his card may start on the next minute's tick. CLAIMED is still waiting for a reader, on the clock.
+  if (state !== "CLAIMED") await workSweepDueNow(env, new Date());
 }
 
 /**

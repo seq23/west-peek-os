@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { workSweepDueNow } from "../services/sweepNow";
 import { applyChiefControlEmail, holdMailForResume, operatingStopped } from "../services/chiefControls";
 import { isFirmSelfTest } from "../../shared/intake/firmSelfTest";
 import { isAdminOrWebsiteSubject } from "../../shared/intake/dealOrigin";
@@ -717,6 +718,8 @@ async function linkStoredMessage(env: Env, kept: KeptMessage, cardId: string | n
   await env.WP_OS_DB.prepare("UPDATE inbound_message SET work_card_id = ?2 WHERE id = ?1 AND work_card_id IS NULL")
     .bind(kept.rowId, cardId)
     .run();
+  // His email is read (and answered "Got it") on the next minute's tick, not up to five minutes later.
+  await workSweepDueNow(env, new Date());
   /*
    * #354: THE EMAIL THAT EXPLAINS A SHARE. This is the one place every path puts a message on a card,
    * so it is where a partner's email that links a file he shared meets the "Shared by" question that
