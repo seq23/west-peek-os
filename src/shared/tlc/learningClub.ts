@@ -1048,13 +1048,21 @@ export function bookingPackTotals(pack: BookingPack, sponsorCashUsd: number): {
 
 export const AGREEMENT_DISCLAIMER = "TEMPLATE ONLY. NOT LEGAL ADVICE. Have counsel review before anyone signs.";
 
-export function sponsorshipAgreement(input: { brand: string; topic: string; eventDate: string; cashUsd: number; inKind: string | null; deliverables: string | null; dueDate: string }): string {
+/** R-EVT-02 (privacy counsel, 12 Dec 2026): the check-in sign at every West Peek event, with an easy way out. Legal text, pinned word for word. */
+export const EVENT_PHOTO_NOTICE = "We take photos and video at this event, and they may appear on West Peek's and our sponsors' channels. If you'd rather not be in them, tell us at check-in and we'll leave you out.";
+/** The legal name of the entity that runs the West Peek community is not on file (west-peek brain [MISSING]); the agreement leaves a blank, never the fund's name. */
+export const COMMUNITY_ENTITY_BLANK = "[legal name of the entity that runs the West Peek community]";
+
+/** R-EVT-01 (commercial-contracts counsel, 12 Dec 2026; personal counsel last): signed by the community's operating entity by title,
+ * never by the fund and never by her personally; liability capped at the cash paid; #ad; photos; New York law. */
+export function sponsorshipAgreement(input: { brand: string; topic: string; eventDate: string; cashUsd: number; inKind: string | null; deliverables: string | null; dueDate: string; operatorEntity?: string | null }): string {
+  const entity = input.operatorEntity?.trim() || COMMUNITY_ENTITY_BLANK;
   return [
     AGREEMENT_DISCLAIMER,
     "",
     "SPONSORSHIP AGREEMENT — WEST PEEK ROOMS: THE LEARNING CLUB",
     "",
-    `1. Parties. West Peek Ventures ("West Peek") and ${input.brand} ("Sponsor").`,
+    `1. Parties. ${entity} ("West Peek"), which runs the West Peek community and The Learning Club, and ${input.brand} ("Sponsor"). This agreement does not bind West Peek Ventures, any fund, or any person individually.`,
     `2. Event. The Learning Club: ${input.topic}, New York City, on ${input.eventDate} (or a date West Peek gives at least 14 days' notice of).`,
     `3. Sponsorship. Sponsor pays ${usd(input.cashUsd)} in cash${input.inKind ? ` and provides in kind: ${input.inKind}` : ""}.`,
     `4. Payment. Due by ${input.dueDate} against West Peek's invoice. The sponsorship is confirmed when payment is received.`,
@@ -1063,9 +1071,13 @@ export function sponsorshipAgreement(input: { brand: string; topic: string; even
     "7. Cancellation. If West Peek cancels and does not offer a new date, West Peek refunds the cash paid. If Sponsor withdraws within 14 days of the event, the payment is not refundable.",
     "8. Brand use. Each party may use the other's name and logo only to describe this sponsorship, and only as the other approves.",
     "9. No other promises. This is the whole agreement. Neither party promises any particular attendance, outcome or result.",
+    "10. Limit of liability. Each party's total liability under this agreement is capped at the cash Sponsor paid. Neither party is liable for lost profits or indirect damages.",
+    "11. Disclosure. Any post by Sponsor or West Peek about this sponsorship starts with \"#ad\" or carries the platform's Paid partnership label.",
+    "12. Photos. Sponsor may use only the photos West Peek supplies, and they leave out anyone who asked not to be photographed.",
+    "13. Governing law. New York law; the courts of New York County.",
     "",
-    "West Peek Ventures: ____________________   Date: ________",
-    `${input.brand}: ____________________   Date: ________`,
+    `For ${entity}: ____________________   Name: ____________   Title: ____________   Date: ________`,
+    `For ${input.brand}: ____________________   Name: ____________   Title: ____________   Date: ________`,
   ].join("\n");
 }
 

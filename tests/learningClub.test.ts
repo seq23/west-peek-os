@@ -331,6 +331,28 @@ describe("the rules, pure", () => {
     expect(brandPitchProblems(html)).toEqual([]);
   });
 
+  it("the agreement carries clauses 10-13 word for word, never names the fund as a party, and is signed by name and title (R-EVT-01)", async () => {
+    const m = await import("../src/shared/tlc/learningClub");
+    const a = sponsorshipAgreement({ brand: "Acme", topic: "T", eventDate: "2027-02-18", cashUsd: 5000, inKind: null, deliverables: null, dueDate: "2027-02-01" });
+    expect(a).toContain("10. Limit of liability. Each party's total liability under this agreement is capped at the cash Sponsor paid. Neither party is liable for lost profits or indirect damages.");
+    expect(a).toContain("11. Disclosure. Any post by Sponsor or West Peek about this sponsorship starts with \"#ad\" or carries the platform's Paid partnership label.");
+    expect(a).toContain("12. Photos. Sponsor may use only the photos West Peek supplies, and they leave out anyone who asked not to be photographed.");
+    expect(a).toContain("13. Governing law. New York law; the courts of New York County.");
+    // The fund is named only to say it is not bound; the party and the signature are the community entity (a blank until its legal name is on file).
+    expect(a.match(/West Peek Ventures/g)).toHaveLength(1);
+    expect(a).toContain("This agreement does not bind West Peek Ventures, any fund, or any person individually.");
+    expect(a).toContain(`1. Parties. ${m.COMMUNITY_ENTITY_BLANK} ("West Peek")`);
+    expect(a).toMatch(/Name: _+ {3}Title: _+/);
+    const named = sponsorshipAgreement({ brand: "Acme", topic: "T", eventDate: "2027-02-18", cashUsd: 5000, inKind: null, deliverables: null, dueDate: "2027-02-01", operatorEntity: "Example Community LLC" });
+    expect(named).toContain('1. Parties. Example Community LLC ("West Peek")');
+    expect(named).toContain("For Example Community LLC:");
+  });
+
+  it("the check-in sign tells guests about photos and how to be left out (R-EVT-02)", async () => {
+    const m = await import("../src/shared/tlc/learningClub");
+    expect(m.EVENT_PHOTO_NOTICE).toBe("We take photos and video at this event, and they may appear on West Peek's and our sponsors' channels. If you'd rather not be in them, tell us at check-in and we'll leave you out.");
+  });
+
   it("marks the agreement as not legal advice and the decision email carries the net if we say yes", () => {
     expect(sponsorshipAgreement({ brand: "Acme", topic: "T", eventDate: "2027-02-18", cashUsd: 5000, inKind: null, deliverables: null, dueDate: "2027-02-01" })).toMatch(/^TEMPLATE ONLY\. NOT LEGAL ADVICE/);
     const mail = decisionEmail({ brand: "Acme", topic: "T", month: "2027-02", cashUsd: 5000, inKind: "product for 40", inKindValueUsd: 800, wants: "a demo table" }, econ(6_000, 1_000, 0));
