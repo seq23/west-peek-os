@@ -465,6 +465,32 @@ export async function createWorkCardInternal(
   identity: FirmUserIdentity,
   input: CreateWorkCardInput,
 ): Promise<WorkCardRow> {
+  return (await fileWorkCard(env, identity, input)).card;
+}
+
+/** The card's own bound values in the INSERT below; `unless` is numbered after them. */
+const CARD_COLUMNS_BOUND = 23;
+
+/** What is filed WITH a card in one transaction, and the open card it must join instead of doubling. */
+export interface CardFiling {
+  /** A SELECT of one `id`, its parameters ?1..?n: the open card that already is this piece of work. */
+  unless?: { sql: string; binds: (string | null)[] };
+  /** Rows written with the card, all or none. Each names the card's id, so none is written when the card is not. */
+  also?: (cardId: string) => D1PreparedStatement[];
+}
+
+/**
+ * ONE STATEMENT DECIDES (13 Dec 2026, #701). Looking for an open card and then opening one is two trips to the
+ * database, and two callers can both look before either writes. The card is inserted only where `unless` finds nothing,
+ * so the database settles it: the second caller writes nothing and gets the first one's card, `joined`. The batch is
+ * one transaction, so a crash leaves the card with everything in `also`, or nothing at all.
+ */
+export async function fileWorkCard(
+  env: Env,
+  identity: FirmUserIdentity,
+  input: CreateWorkCardInput,
+  filing: CardFiling = {},
+): Promise<{ card: WorkCardRow; joined: boolean }> {
   const firmScope = input.firm_scope ?? "west-peek";
   const actor = actorFromIdentity(identity);
   const authz = await authorize(env, actor, "work_card.create", { objectType: "work_card", firmScope });
@@ -512,7 +538,7 @@ export async function createWorkCardInternal(
       objectId: existing.id,
       payload: { title: input.title, machine_id: input.machine_id ?? null, capture_id: input.capture_id ?? null },
     });
-    return existing;
+    return { card: existing, joined: true };
   }
 
   /*
@@ -553,14 +579,15 @@ export async function createWorkCardInternal(
    * `runArtifactCard` calls `steerFor` before any stage runs. A kind a caller set explicitly wins.
    */
   const kind = input.kind ?? (artifactAskFromWords(`${input.title} ${input.prompt ?? ""}`) ? "ARTIFACT" : null);
-  await env.WP_OS_DB.prepare(
+  const unless = filing.unless;
+  const insert = env.WP_OS_DB.prepare(
     `INSERT INTO work_card
        (id, capture_id, title, description, domain_id, machine_id, owner_type, owner_id,
         state, priority, privacy_label, firm_scope, next_action, due_at, created_by, prompt,
         model_access, audience, result_recipient, preview_first, preview_owner_id, meeting_id, kind,
         request_json)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'OPEN', ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, ?19, ?20, ?21, ?22, ?23)`,
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'OPEN', ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+             ?18, ?19, ?20, ?21, ?22, ?23${unless ? ` WHERE NOT EXISTS (${unless.sql.replace(/\?(\d+)/g, (_, n) => `?${CARD_COLUMNS_BOUND + Number(n)}`)})` : ""}`,
   )
     .bind(
       id,
@@ -602,8 +629,15 @@ export async function createWorkCardInternal(
       // see `CreateWorkCardInput.request_json`. Any other caller leaves it unset and this is NULL,
       // same as a plain card always has been.
       input.request_json ?? null,
-    )
-    .run();
+      ...(unless?.binds ?? []),
+    );
+  const statements = [insert, ...(filing.also?.(id) ?? [])];
+  if (unless) statements.push(env.WP_OS_DB.prepare(unless.sql).bind(...unless.binds));
+  const results = await env.WP_OS_DB.batch(statements);
+  if (unless && !results[0]!.meta.changes) {
+    const open = (results[results.length - 1]!.results as { id: string }[])[0]!.id;
+    return { card: (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(open).first<WorkCardRow>())!, joined: true };
+  }
 
   await appendEvent(env, {
     eventType: "work_card.created",
@@ -615,7 +649,7 @@ export async function createWorkCardInternal(
     payload: { title: input.title, capture_id: input.capture_id ?? null, machine_id: input.machine_id ?? null },
   });
 
-  return (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(id).first<WorkCardRow>())!;
+  return { card: (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(id).first<WorkCardRow>())!, joined: false };
 }
 
 export async function handleCreateWorkCard(ctx: RouteContext): Promise<Response> {

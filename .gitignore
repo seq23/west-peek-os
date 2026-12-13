@@ -1,4 +1,5 @@
 node_modules/
+.package-install/
 dist/
 .wrangler/
 .dev.vars
