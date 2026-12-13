@@ -626,6 +626,27 @@ export const PARTNER_ASK_FIRST = `CASE WHEN task_class IN ('instruction-interpre
   THEN 0 ELSE 1 END`;
 
 /**
+ * A CLOSED CARD'S JOB IS NEVER RUN (13 Dec 2026, wc_911878f4). A developer's hand-back queued a BUILD at 03:51 and the
+ * card closed DONE at 04:23 (topbarz-voting #29 had landed 10 Dec); nothing cancelled the job, so at 16:13 the Mac
+ * claimed a three-hour Opus build of finished work, ahead of the partner's new ask. Whatever path closes a card, its
+ * Mac jobs (QUEUED or CLAIMED) close with it here — at the claim and at the running job's ping — never one closer at a
+ * time. A CLAIMED job whose ping is then refused is stopped by its claimer ("no longer ours"). Returns what it closed.
+ */
+export const CLOSED_CARD_RUN = `run_kind = 'LOCAL_JOB' AND status IN ('QUEUED', 'CLAIMED') AND EXISTS (SELECT 1 FROM work_card c
+  WHERE c.id = subscription_seat_run.work_card_id AND (c.state IN ('DONE', 'CANCELLED') OR c.merged_into_card_id IS NOT NULL))`;
+
+export async function closeRunsOfClosedCards(env: Env, now: Date, runId: string | null = null): Promise<number> {
+  const res = await env.WP_OS_DB.prepare(
+    `UPDATE subscription_seat_run SET status = 'ABANDONED', updated_at = ?1,
+            resolution = 'Closed without running: its work card is ' || COALESCE((SELECT CASE WHEN c.merged_into_card_id IS NOT NULL THEN 'merged into ' || c.merged_into_card_id ELSE c.state END FROM work_card c WHERE c.id = subscription_seat_run.work_card_id), 'closed') || ', so this job would redo or race finished work.'
+      WHERE ${CLOSED_CARD_RUN}${runId ? " AND id = ?2" : ""}`,
+  )
+    .bind(...(runId ? [now.toISOString(), runId] : [now.toISOString()]))
+    .run();
+  return res.meta?.changes ?? 0;
+}
+
+/**
  * Hand the oldest queued run to a device.
  *
  * THE CLAIM IS A CONDITIONAL UPDATE, not a read followed by a write. Two claimers polling the same
@@ -657,6 +678,7 @@ export async function claimRun(
    * believes it, because being wrong here costs a failed run rather than any authority.
    */
   if (seats.length === 0 || kinds.length === 0) return null;
+  if (kinds.includes("LOCAL_JOB")) await closeRunsOfClosedCards(env, now);
   const placeholders = seats.map((_, i) => `?${i + 1}`).join(", ");
   const kindPlaceholders = kinds.map((_, i) => `?${seats.length + i + 1}`).join(", ");
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -820,6 +842,7 @@ export async function progressRun(
   input: { runId: string; deviceId: string; note?: string | null },
   now: Date = new Date(),
 ): Promise<{ accepted: boolean; detail: string }> {
+  await closeRunsOfClosedCards(env, now, input.runId);
   const res = await env.WP_OS_DB.prepare(
     `UPDATE subscription_seat_run SET progressed_at = ?3, progress_note = ?4, updated_at = ?3
       WHERE id = ?1 AND status = 'CLAIMED' AND claimed_by = ?2 AND ${OPERATIONS_ENABLED}`,
