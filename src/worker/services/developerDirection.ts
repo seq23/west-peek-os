@@ -546,7 +546,8 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
   const stmts: D1PreparedStatement[] = [];
   // The proof goes in BEFORE the card's state changes: trigger 0219 reads it on the DONE update, in this batch.
   // Whose word took it live IS the landing approval: a row Porter opened preview-first (0238) is refused a merge
-  // without one (trigger 0220; the 13 Dec 2026 500 on wc_911878f4). Who approved the plan is kept, never overwritten.
+  // without one (trigger 0220; the 13 Dec 2026 500 on wc_911878f4). Stored as that partner's id, the form 0329 checks;
+  // the words as typed stay on the card's next action. Who approved the plan is kept, never overwritten.
   if (landed) {
     const m = landed.prUrl.trim().match(PR_URL_RE)!;
     const repo = (landed.repo ?? "").trim() || m[1]!;
@@ -560,7 +561,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
                 live_proof = COALESCE(?7, live_proof), plan_approved_by = COALESCE(plan_approved_by, ?8), plan_approved_at = COALESCE(plan_approved_at, ?6),
                 land_approved_at = ?6, land_approved_by = ?8, phase = 'DONE', updated_at = ?6
           WHERE work_card_id = ?1`,
-      ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, landed.approvedBy.trim()),
+      ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, approverNamedIn(landed.approvedBy)!.firmUserId),
     );
   }
   stmts.push(

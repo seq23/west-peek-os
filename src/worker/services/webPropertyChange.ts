@@ -2375,7 +2375,7 @@ export function planFirstIn(ask: string): boolean {
   return stands(ask, PLAN_FIRST, ["NEGATES", "REPORTS"]);
 }
 
-/** How `plan_approved_by` reads when the request itself approved the plan. Never a partner's id or email, so 0241's primary-only trigger does not read it as a person. */
+/** How `plan_approved_by` reads when the request itself approved the plan. Never a partner's id or email: 0329 accepts it as exactly this card's own request, never as a person. */
 export function requestApprover(cardId: string): string {
   return `request:${cardId} (every decision carried a recommendation; taken as the plan was filed)`;
 }
