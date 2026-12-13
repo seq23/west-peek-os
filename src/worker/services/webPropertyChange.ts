@@ -2362,7 +2362,7 @@ async function applyPlan(env: Env, card: WebPropertyChangeCard, row: WebProperty
    * instructive email IS the plan approval; the card should not need more approvals. The
    * recommendations are taken, the plan is approved by the request, BUILD parks now, and the PLAN
    * email is an FYI ("Going ahead with these; reply 'changes: …' to steer"). The PREVIEW before
-   * going live stays: nothing lands without the primary's "approved" on the preview.
+   * going live stays: nothing lands without a partner's "approved" on the preview.
    */
   if (everyAskRecommended(asks)) return approveByRequest(env, card, fresh, asks);
   const why = await blockWithAsks(env, card, fresh, asks);
@@ -3245,8 +3245,8 @@ export async function cardStandingLines(env: Env, cardId: string, row: WebProper
  * The card's phase says where it is, in one line. Pure. It is never an answer: it only fills
  * "Where things stand" when the card records nothing more.
  */
-export function jobPhaseLine(row: Pick<WebPropertyChangeRow, "phase" | "check_state" | "land_approved_at" | "plan_approved_at">): string {
-  if (row.land_approved_at) return "You approved it; it is going live, and you get the live link by email.";
+export function jobPhaseLine(row: Pick<WebPropertyChangeRow, "phase" | "check_state" | "land_approved_at" | "plan_approved_at"> & { land_approved_by?: string | null }): string {
+  if (row.land_approved_at) return `${approvingPartner(row.land_approved_by)?.firstName ?? "A partner"} approved it; it is going live, and the live link comes by email.`;
   if (row.phase === "BUILD" && row.check_state === "GREEN") return "The build is done and waits on your word on the preview email; nothing goes live until you approve it.";
   if (row.phase === "BUILD" || row.plan_approved_at) return "It is being built; you get a preview email the moment it is ready.";
   return "The plan is being worked out; you get it by email, and nothing is built until it is settled.";
@@ -4535,6 +4535,8 @@ export async function handleGetWebPropertyChange(ctx: RouteContext): Promise<Res
     answers: list(row.answers_json),
     placeholders: list(row.placeholders_json),
     needs_preview: needsPreview(row),
+    plan_approved_by_name: approverName(row.plan_approved_by),
+    land_approved_by_name: approverName(row.land_approved_by),
     forced_by_name: row.forced_by ? (PARTNERS.find((p) => p.firmUserId === row.forced_by)?.fullName ?? row.forced_by) : null,
     forced_placeholders: list(row.forced_placeholders_json),
     attachments: (await attachmentsFor(ctx.env, id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes })),

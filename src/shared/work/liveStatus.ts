@@ -88,8 +88,8 @@ export interface LiveStatusInput {
   /**
    * WHO THE CARD WAITS ON (27 Sep 2026). `block_who` is the stored column (a partner's first name in
    * capitals, or ENGINEER; moved to the new primary by a hand-off, 0241) for a row that carries no
-   * parsed `block`; `requested_by_email` is the PRIMARY partner — the only one who can approve a
-   * plan or a preview (`partnerOwnership.ts`) — and the fallback when a block names nobody.
+   * parsed `block`; `requested_by_email` is the PRIMARY partner, who gets the card's emails, and the
+   * fallback when a block names nobody. Either partner may approve (`partnerOwnership.ts`).
    */
   block_who?: string | null;
   requested_by_email?: string | null;

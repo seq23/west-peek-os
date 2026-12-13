@@ -3,7 +3,8 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
-import { mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { jobPhaseLine, mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
 import type { SweepCard } from "../src/worker/services/workSweep";
 
 /**
@@ -291,6 +292,22 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     };
     expect(await ask(MAC)).toMatchObject({ status: 200, body: { may_merge: "YES" } });
     expect((await ask("another-mac")).status).toBe(409);
+    await report(run, MERGED);
+    await tick(id);
+  });
+});
+
+describe("the record and the screens name who really approved", () => {
+  it("Sequoia's yes on Scooter's job reads as hers on the card, in the answers and on the page", async () => {
+    const id = await landing();
+    const res = await handleRequest(new Request(`https://test.local/api/work-cards/${id}/web-property-change`, { headers: { "x-wpos-dev-user": SCOOTER } }), env);
+    const seen = (await res.json()) as Record<string, any>;
+    const r = seen.change ?? seen.row ?? seen;
+    expect(r).toMatchObject({ plan_approved_by_name: "Scooter", land_approved_by_name: "Sequoia" });
+    expect(stageWords(r, 2, 3, "Porter", false)).toMatch(/Sequoia approved it/);
+    expect(stageWords(r, 0, 3, "Porter", false)).toMatch(/approved by Scooter/);
+    expect(jobPhaseLine(await row(id))).toMatch(/^Sequoia approved it/);
+    const run = await claimed(id);
     await report(run, MERGED);
     await tick(id);
   });
