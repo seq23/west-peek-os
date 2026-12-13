@@ -317,7 +317,7 @@ const progressSchema = z.object({
   device_id: z.string().trim().min(1).max(200),
   run_id: z.string().trim().min(1).max(200),
   note: z.string().trim().max(400).optional(),
-  /** The Mac is about to merge a website job and asks whether the yes still stands (scripts/duties/merge-gate.mjs). */
+  /** The Mac is about to merge a website job and asks whether the yes still stands (scripts/duties/lib/merge-gate.mjs). */
   before_merge: z.literal(true).optional(),
 });
 

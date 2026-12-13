@@ -110,7 +110,7 @@ violations) on breach and proves its own detection with a self-test fixture run.
   gave it, and from nobody else — the 0329 triggers, `approvingPartner` run against both partners and
   eight people who are not one, the one writer of `secondary_partner_email`, the unblock button and the
   reply door. The fund deck is the exception: it needs BOTH, and the gate reads its two-approval count.
-  Every landing also runs behind `scripts/duties/merge-gate.mjs`, which asks for the yes again right
+  Every landing also runs behind `scripts/duties/lib/merge-gate.mjs`, which asks for the yes again right
   before the merge.
 - `one-employee-one-address.mjs` (`npm run validate:one-employee-one-address`, 22 Sep 2026) — one
   employee has ONE sending address and every path that puts bytes on the wire resolves it through

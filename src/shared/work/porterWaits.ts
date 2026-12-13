@@ -29,6 +29,7 @@ export type PorterWaitKind =
   | "LAND_WORD"
   | "WHICH_SITE"
   | "HELD_BY_YOU"
+  | "LANDING_UNCLEAR"
   | "QUESTION_NOT_A_JOB"
   | "MISSING_SECRET"
   | "MAC_ASLEEP"
@@ -121,6 +122,12 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
     waiting: "your word to carry on",
     why: `${f.by ?? "you"} said ${q((f.what ?? "stop").slice(0, 200))}, so nothing is built or landed until you say otherwise`,
     clear: `reply ${q("approved")} to carry on, ${q("changes: <what to change>")} to re-plan, or ${q("drop it")} to close it`,
+  }),
+  /** A stop met a landing (13 Dec 2026): part of it is live, or nobody can say. `what` is the site, `why` the whole truth. */
+  LANDING_UNCLEAR: (f) => ({
+    waiting: "your word on what is live",
+    why: f.why ?? "a stop arrived while this was landing",
+    clear: `reply ${q("approved")} to let it go live, or email me ${q(`undo this change on ${f.what ?? "the site"}`)}`,
   }),
   QUESTION_NOT_A_JOB: (f) => ({
     waiting: "what you would like done",

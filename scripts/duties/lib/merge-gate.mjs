@@ -6,7 +6,7 @@
  * arrive in any of them. `land` is shared by every repo and knows nothing of a card, so the landing runs with this
  * folder's `gh` in front of the real one: every command passes straight through, and `gh pr merge` first asks West Peek
  * OS whether the yes still stands. Anything but a plain YES refuses the merge: a stop, a closed card, an answer that
- * cannot be read, no answer at all. WAIT (a partner's words are on the card, unread) is asked again for five minutes.
+ * cannot be read, no answer at all. WAIT (a partner's words are on the card, unread) is asked again for eight minutes.
  *
  *   node merge-gate.mjs   the question itself, run by the `gh` front; exit 0 = merge, 1 = do not
  */
@@ -14,7 +14,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const WAIT_MS = 5 * 60_000;
+/** Longer than the sweep's hold on a card the Mac has (HELD_MINUTES, 6), so a partner's words are read inside it. */
+const WAIT_MS = 8 * 60_000;
 const ASK_EVERY_MS = 10_000;
 
 /**
@@ -79,7 +80,7 @@ export function landEnv(env, jobDir, ctx, { node = process.execPath, script = fi
   const sq = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
   writeFileSync(
     path.join(dir, "gh"),
-    `#!/bin/bash\n# The yes is asked for again right before a merge (scripts/duties/merge-gate.mjs). Everything else passes through.\nexport PATH="\${PATH#${sq(dir)}:}"\nif [ "$1" = pr ] && [ "$2" = merge ]; then\n  ${sq(node)} ${sq(script)} >&2 || exit 1\nfi\nexec gh "$@"\n`,
+    `#!/bin/bash\n# The yes is asked for again right before a merge (scripts/duties/lib/merge-gate.mjs). Everything else passes through.\nexport PATH="\${PATH#${sq(dir)}:}"\nif [ "$1" = pr ] && [ "$2" = merge ]; then\n  ${sq(node)} ${sq(script)} >&2 || exit 1\nfi\nexec gh "$@"\n`,
   );
   chmodSync(path.join(dir, "gh"), 0o755);
   return { env: { ...env, ...gateEnv(ctx, answerFile), PATH: `${dir}:${env.PATH ?? ""}` }, answer: () => readAnswer(answerFile) };

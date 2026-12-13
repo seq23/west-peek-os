@@ -16,7 +16,7 @@
  *          `lib/pages-delivery.mjs`), asks `gh` for the PR and watches `gh pr checks` to a terminal
  *          state · reports GREEN/RED/PENDING as observed. "Never take an agent's word that CI is
  *          green" — and never that it set a variable either.
-import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./merge-gate.mjs";
+import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
  *   LAND   REFUSED unless the job carries a recorded plan approval AND a recorded green check
  *          (`landGate` below; `validate:no-land-without-approval` reads it) · `~/bin/land <pr>`
  *          merges, watches main, deploys · the merge SHA from `gh` · `claude -p` (the land model)

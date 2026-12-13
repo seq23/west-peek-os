@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { askMayMerge, landEnv, landWithTheYes, settleMayMerge, withMergedFacts } from "../scripts/duties/merge-gate.mjs";
+import { askMayMerge, landEnv, landWithTheYes, settleMayMerge, withMergedFacts } from "../scripts/duties/lib/merge-gate.mjs";
 
 /**
  * THE YES IS ASKED FOR AGAIN RIGHT BEFORE THE MERGE (13 Dec 2026). `land` and `gh` here are small stand-ins; the front

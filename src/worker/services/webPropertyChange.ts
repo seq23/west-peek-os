@@ -2856,10 +2856,10 @@ async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPro
 }
 
 /**
- * MAY THE MAC MERGE, RIGHT NOW? Asked by the Mac in the second before `gh pr merge` (scripts/duties/merge-gate.mjs), after
+ * MAY THE MAC MERGE, RIGHT NOW? Asked by the Mac in the second before `gh pr merge` (scripts/duties/lib/merge-gate.mjs), after
  * minutes of checks in which a partner may have written. YES only when this run is still the card's landing and no
  * partner's stop stands against it. WAIT while a partner's words on the card are unread: they may be a stop, and the
- * sweep reads them within a minute. A read that fails throws, and the Mac treats anything but a yes as a no.
+ * sweep reads them within minutes. A read that fails throws, and the Mac treats anything but a yes as a no.
  */
 export async function mayMergeNow(env: Env, runId: string): Promise<{ answer: "YES" | "WAIT" | "NO"; why: string }> {
   const at = await env.WP_OS_DB.prepare(
@@ -2943,7 +2943,7 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
     trying: card.title,
     employee: PORTER_NAME,
     who: whoFor(card),
-    detail: `${line} Reply "approved" to let it go live, or email me "undo this change on ${where}".`.slice(0, 900),
+    detail: waitDetail("LANDING_UNCLEAR", { what: where, why: line.replace(/\.$/, "") }).slice(0, 900),
   });
   return { finished: false, blocked: true, progressed: false, detail };
 }
