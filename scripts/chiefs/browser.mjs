@@ -1,7 +1,7 @@
 // A CHIEF'S OWN BROWSER ON THE MAC (her yes, 28 Nov 2026). One Chrome profile per chief, kept at
 // ~/.west-peek-os/chiefs/<chief>/chrome, signed in by the chief's partner by hand ("Sign in" on the Sites page).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -229,6 +229,46 @@ export function isCardInput(element = {}) {
   return CARD_FIELD_RE.test(descriptors);
 }
 
+const CODE_FIELD_RE = /(?:one[-_\s]?time[-_\s]?(?:code|pass(?:code|word)?)|(?:^|[^a-z])otp(?=$|[^a-z])|verif(?:y|ication)[-_\s]?code|2fa|two[-_\s]?factor|mfa|auth(?:entication|enticator)?[-_\s]?code|sms[-_\s]?code)/i;
+
+/**
+ * A verification-code field (hard stop: NEVER_A_CODE, her rule "never type a password or verification code"). Read from
+ * the element's own attributes: the browser's `one-time-code` autocomplete, or a name/label that names a one-time code. Pure.
+ */
+export function isCodeInput(element = {}) {
+  if (String(element.auto ?? "").toLowerCase().split(/\s+/).includes("one-time-code")) return true;
+  const descriptors = [element.name, element.aria, element.label, element.labels, element.title].map((v) => String(v ?? "")).join(" ");
+  return CODE_FIELD_RE.test(descriptors);
+}
+
+/**
+ * WHETHER THE SESSION IS OFFERED browser_act (12 Dec 2026, found by Wren's first real TEST run: the venue search the
+ * prompt promises could open a public page but never click, because the tool was offered only for a listed site that
+ * allows actions). Offered when a listed site allows actions, or when this turn may change things (an ordinary move on
+ * a public page, which the gate allows; everything else there still waits for the partner's tap and paying never
+ * happens). A Read-only listed site still refuses every action at the gate. No answer from the Worker: not offered. Pure.
+ */
+export function actToolOffered(answer) {
+  if (!answer?.ok || !Array.isArray(answer.sites)) return false;
+  return answer.may_change === true || answer.sites.some((site) => site?.mode === "ACT" || site?.mode === "ASK");
+}
+
+/** Where a chief's browser log lives: one file per chief beside its Chrome profile. */
+export function browserLogFile(chief, home = homedir()) {
+  return path.join(path.dirname(profileDir(chief, home)), "browser.log");
+}
+
+/**
+ * ONE LINE PER PAGE AND ACTION (12 Dec 2026, "every action logged"). What was asked, where (origin and path, never the
+ * query), and how it ended (ok or the refusal code). Never page text and never a typed value. Pure.
+ */
+export function logLine({ at, chief, tag = "", tool, url, action = null, effect = null, outcome }) {
+  let where = "-";
+  try { const u = new URL(String(url)); where = `${u.origin}${u.pathname}`; } catch { /* "-" */ }
+  const what = action ? ` ${String(action).slice(0, 20)}${effect ? `/${String(effect).slice(0, 20)}` : ""}` : "";
+  return `${at} ${chief}${tag ? ` ${tag}` : ""} ${tool}${what} ${where.slice(0, 300)} ${outcome}\n`;
+}
+
 /**
  * THE GATE, in code. `read` needs only a listed site (and, if private, a Claude or Codex seat). An action needs a
  * site in Act or Ask mode and a turn allowed to change things; paying is never done; Ask mode, and every effect but
@@ -257,6 +297,8 @@ function describeElement(el) {
   return {
     tag: String(el.tagName ?? "").toLowerCase(), role: attr("role"), type: attr("type").toLowerCase(), auto: attr("autocomplete").toLowerCase(),
     label: String(el.innerText ?? el.value ?? "").trim(), aria: attr("aria-label"), title: attr("title"), name: attr("name"),
+    // The field's own <label> text, for the safety stops only (a code or card field named by its label).
+    labels: Array.from(el.labels ?? []).map((l) => String(l.innerText ?? "")).join(" ").trim().slice(0, 300),
     href: el.href ? String(el.href) : attr("href"), formaction: attr("formaction") ? String(el.formAction ?? attr("formaction")) : "",
     form: form ? { method: String(form.getAttribute("method") ?? "get").toLowerCase(), action: String(form.action ?? "") } : null,
   };
@@ -437,7 +479,7 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
     return { list, site: page ? resolveSite(list, page.url()) : null };
   }
 
-  return {
+  const lane_ = {
     /** Open a page on a listed site (or public venue URL when public_venue is true) and read it. */
     async open({ url, public_venue = false }) {
       const list = await currentSites(true);
@@ -521,6 +563,7 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
         if (!locator || (await locator.count()) !== 1) return refused("TARGET_NOT_FOUND_ONCE");
         element = await locator.evaluate(describeElement);
         if (element.type === "password" || element.auto.includes("password")) return refused("NEVER_A_PASSWORD");
+        if (isCodeInput(element)) return refused("NEVER_A_CODE", { detail: "Agents never type a verification code. Ask the partner to enter it." });
         if (isCardInput(element)) return refused("NEVER_MONEY", { detail: "Agents never enter card details or payment holds." });
         if (isPaymentFrame(preGuards.frameUrls) && (effect === "pay" || effect === "send" || action === "type")) {
           return refused("NEVER_MONEY", { detail: "A payment processor iframe is present. Agents never pay or enter card holds." });
@@ -591,5 +634,37 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       page = null;
       await open?.close().catch(() => {});
     },
+  };
+
+  // EVERY CALL IS LOGGED, OR IT DID NOT HAPPEN FOR THE MODEL. A log that cannot be written refuses the call's result
+  // (BROWSER_LOG_UNWRITABLE): a page read nobody can see in the log is not handed on.
+  const logFile = () => deps.logFile ?? browserLogFile(chief, deps.home);
+  let pagesRead = 0;
+  let actionsDone = 0;
+  const logged = (tool, fn) => async (args = {}) => {
+    const result = await fn(args);
+    const url = result?.ok ? result.url : tool === "open" ? args?.url : (page?.url?.() ?? null);
+    const line = logLine({ at: new Date(now()).toISOString(), chief, tag: deps.tag ?? "", tool, url, action: args?.action ?? null,
+      effect: args?.effect ?? null, outcome: result?.ok ? "ok" : String(result?.code ?? "refused") });
+    try {
+      const file = logFile();
+      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      appendFileSync(file, line, { mode: 0o600 });
+    } catch {
+      return refused("BROWSER_LOG_UNWRITABLE", { detail: tool === "act" && result?.ok ? "The action happened but could not be logged; check the page before saying it did." : "Nothing was read." });
+    }
+    if (result?.ok && typeof result.page === "string") pagesRead += 1;
+    if (result?.ok && tool === "act") actionsDone += 1;
+    deps.onEntry?.({ tool, ok: result?.ok === true, code: result?.ok ? null : result?.code ?? null, line: line.trimEnd() });
+    return result;
+  };
+  return {
+    ...lane_,
+    open: logged("open", lane_.open),
+    read: logged("read", () => lane_.read()),
+    act: logged("act", lane_.act),
+    /** Pages read and actions done this session (each also one line in the chief's browser log). */
+    pagesRead: () => pagesRead,
+    actionsDone: () => actionsDone,
   };
 }

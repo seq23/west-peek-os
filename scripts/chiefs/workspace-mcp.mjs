@@ -2,6 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { actToolOffered } from "./browser.mjs";
 import { callChiefTool } from "./workspace-client.mjs";
 
 const socket = process.argv[2];
@@ -201,11 +202,11 @@ server.registerTool("browser_read", {
   inputSchema: {},
 }, () => request("browser_read", {}));
 
-// Read-only sites get no click or type: the tool exists only when a listed site allows actions, and the Mac refuses
-// it on any page whose site is Read only.
+// The click/type tool exists when a listed site allows actions or the turn may change things (browser.mjs
+// actToolOffered); the Mac refuses it on any page whose site is Read only, and off a public page's ordinary moves.
 let sites = null;
 try { sites = await callChiefTool(socket, "browser_sites", {}); } catch { sites = null; }
-if (sites?.ok && Array.isArray(sites.sites) && sites.sites.some((site) => site.mode === "ACT" || site.mode === "ASK")) {
+if (actToolOffered(sites)) {
   server.registerTool("browser_act", {
     description: "One action on the open page: click, type (value), select (value) or press (value, a key). target is {role, name} (preferred), {label} or {text}, matching exactly one element. effect says what it does in the world: ordinary (navigating, searching, sorting, drafting), send, post, pay, delete, accept_terms or account_settings. Anything but ordinary, and every action on an Ask-me-first site, requires partner confirmation. Paying, card inputs, payment iframes, passwords, and CAPTCHAs are hard stops. Say what you are doing in what.",
     inputSchema: {

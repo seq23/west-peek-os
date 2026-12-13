@@ -324,6 +324,12 @@ jobs:
         timeout-minutes: 4
         run: node scripts/chiefs/browser-check.mjs
 
+      # A CHIEF'S BROWSER LANE PROOF NEVER PASSES ON NOTHING (12 Dec 2026): the real TEST run's verdict, with the session
+      # faked. No page read, or a page read with no action, is a named stop (exit 3); a failed or crashed session is exit 1;
+      # the TEST door refuses every tool that could send, save or change.
+      - name: A chief's browser lane proof never passes on nothing
+        run: node scripts/chiefs/browser-proof.mjs --self-test
+
       # THE TEN LIVE ASKS ARE GRADED ON THE RECORD (28 Nov 2026): nothing found, an empty answer, a refused change, a
       # change outside the turn, the workspace flag off, Google not connected or D1 down is never a PASS.
       - name: The live asks never pass on nothing
