@@ -127,7 +127,8 @@ export interface RenderedExecEmail {
   html: string;
 }
 
-export const SUBJECT_MAX = 70;
+/** 76 (13 Dec 2026): room for "Porter: <what the change is> on <site>: New preview ready", the subject she approved. */
+export const SUBJECT_MAX = 76;
 export const SECTION_MAX_LINES = 6;
 export const PROSE_RUN_MAX = 8;
 export const DETAILS_RULE = "— Details —";

@@ -589,9 +589,9 @@ describe("the partner-message title and subject (wc_222a10a1)", () => {
 
   it("execSubject cuts an over-long title at a word boundary, never mid-word", () => {
     const subject = execSubject("Porter", "A considerably longer title than any subject line should carry, really quite long");
-    expect(subject.length).toBeLessThanOrEqual(70);
+    expect(subject.length).toBeLessThanOrEqual(76);
     expect(subject.endsWith("…")).toBe(true);
-    expect(subject).toBe("Porter: A considerably longer title than any subject line should…");
+    expect(subject).toBe("Porter: A considerably longer title than any subject line should carry…");
   });
 });
 

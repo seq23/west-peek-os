@@ -330,6 +330,7 @@ tagline to X") is a whole request.
 7. Write `RESULT_PATH`:
    ```json
    { "phase": "PLAN", "status": "ok", "document": "<the plan, markdown>",
+     "change_name": "<CHANGE NAME, below>",
      "accounting": [{ "ask": "<one thing the partner asked for>", "how": "build", "done_when": ["<a check from the Definition of done, for this ask>"] }],
      "decided": ["…"],
      "asks": [{ "question": "…?", "recommended": "<your default, one line>" }],
@@ -339,6 +340,11 @@ tagline to X") is a whole request.
      "assets": ["<DRIVE_MANIFEST path the build will use>"],
      "notes": "<one line>" }
    ```
+   **CHANGE NAME:** `change_name` is the email subject the partner reads on his phone, so he knows which
+   change it is without opening it. Say what he asked for in his plain words, at most 45 characters:
+   "Take me to the beats button", "Swap the founders photo". Never the site's address (it is added for
+   you), a repo, a PR, a file name, or a vague line like "Website update". On a rebuild, name what that
+   round changed.
    `blocked` is reserved for a fault on our side that no plan can route around (the worktree is
    unusable, the repo will not build at all): `{ "phase": "PLAN", "status": "blocked", "reason":
    "<what is broken, for an engineer>" }`. A missing asset, a missing key, a forbidden step or an
@@ -390,6 +396,7 @@ Goal: the change, proven, as a PR — on the branch and worktree in the job cont
 6. Write `RESULT_PATH`:
    ```json
    { "phase": "BUILD", "status": "ok", "pr_url": "<url>", "pr_number": <n>, "branch": "<branch>",
+     "change_name": "<CHANGE NAME, as in the PLAN phase: what THIS build changed>",
      "items": [{ "item": "<the ask>", "state": "done", "done_when": [{ "check": "<from the plan>", "met": true, "note": "<how you proved it>" }] }],
      "answers": [{ "question": "<his question, in his words>", "answer": "<the plain answer, 1-4 sentences>" }],
      "self_review": [{ "check": "abuse", "found": "<what you checked and what you found>" }, "… one row for each of the 8 causes"],

@@ -78,6 +78,17 @@ export function approverNamedIn(words: string | null | undefined): Partner | nul
   return named.length === 1 ? named[0]! : null;
 }
 
+/**
+ * THE READER'S OWN YES IS ENOUGH, SAID TO HIM BY NAME (her yes, 13 Dec 2026: Scooter asked Sequoia whether he could
+ * approve a preview instead of replying "approved"). Either partner approves alone; this is that rule as one sentence
+ * to the partner reading it, naming the other one from the registry. Null for anyone who is not a partner. Pure.
+ */
+export function yourYesIsEnough(reader: string | null | undefined): string | null {
+  const me = partnerByEmail(reader);
+  const other = me ? PARTNERS.find((p) => p.firmUserId !== me.firmUserId) : null;
+  return other ? `Your yes is enough, no need to check with ${other.firstName}` : null;
+}
+
 // ── THE WORDS ───────────────────────────────────────────────────────────────────────────────────
 
 export type OwnershipIntent =

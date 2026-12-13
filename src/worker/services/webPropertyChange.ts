@@ -2,7 +2,7 @@ import { committedLpNamedIn, committedLps } from "../ai/committedLps";
 import { stands } from "../../shared/text/wholeSentence";
 import { privateMaterialConstraint, privateMaterialSentence } from "../../shared/intake/privateMaterial";
 import { ccAck, ccAsksIn, isOnlyACc, resolveCc } from "../../shared/work/ccPartners";
-import { secondaryNoteAck } from "../../shared/work/partnerOwnership";
+import { secondaryNoteAck, yourYesIsEnough } from "../../shared/work/partnerOwnership";
 import { firstReadOf, logDecision, propertyNamed, type FirstRead } from "./firstReadDecides";
 import { firstReadQuestions } from "./partnerUnderstood";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
@@ -144,6 +144,8 @@ export interface WebPropertyChangeRow {
   check_url: string | null;
   check_green_at: string | null;
   build_proof: string | null;
+  /** 0328: what this change is, in the few words the plan or build report gave it; the email subject. */
+  change_name?: string | null;
   /** What the BUILD answered of the partner's questions (its `notes` and per-item lines), for his preview email. */
   build_answers?: string | null;
   merge_sha: string | null;
@@ -236,7 +238,7 @@ async function tellDeveloperKeysMissing(env: Env, card: WebPropertyChangeCard, m
 export { attachmentsFor };
 export type { RequestAttachment };
 import { attachmentsFor, missingFor, recordMissing, type RequestAttachment } from "./requestMaterials";
-import { cleanPreviewUrls, currentPreviewLine, pagePathsFrom, withChangedPages, decidedSoFar, decisionResolutionIn, doneNotice, liveUrlsFrom, MATERIALS_ADDED_PHRASE, planNotice, previewNotice, questionNotice, STAGE, stageSubject, stuckNotice, PORTER_IF_SILENT, cardLinkFor, type NoticeEmail } from "../../shared/work/porterNotices";
+import { approvalReply, cleanPreviewUrls, currentPreviewLine, pagePathsFrom, withChangedPages, decidedSoFar, decisionResolutionIn, doneNotice, liveUrlsFrom, MATERIALS_ADDED_PHRASE, planNotice, previewNotice, questionNotice, STAGE, stageSubject, stuckNotice, PORTER_IF_SILENT, cardLinkFor, type NoticeEmail } from "../../shared/work/porterNotices";
 import type { ActionAsk } from "../../shared/email/execEmail";
 import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
@@ -1390,7 +1392,7 @@ export async function porterNoticeEmail(env: Env, cardId: string, kind: NoticeKi
   if (kind === "PREVIEW") {
     // A preview's round counts the previews actually sent, re-sends of the same one excluded.
     const sent = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 AND cause NOT LIKE 'resend:%'").bind(cardId).first<{ n: number }>();
-    return previewNotice({ title: ctx.title, previewLine: ctx.previewLine, placeholders: list(row.placeholders_json), filled: list(row.filled_json), changed: (await rebuildWords(env, cardId, row)).forPartner, asked: await askedThisRound(env, cardId, opts.resend ?? false), round: Math.max(1, (sent?.n ?? 0) + (opts.resend ? 0 : 1)), cardId, sites: ctx.sites, decided: decidedSoFar(asksOf(row), list(row.answers_json), approverName(row.plan_approved_by)), answers: (await rebuildWords(env, cardId, row)).developer ? null : row.build_answers ?? null, noApprovalAsk: noApprovalYet(row, (await env.WP_OS_DB.prepare("SELECT block_answer FROM work_card WHERE id = ?1").bind(cardId).first<{ block_answer: string | null }>())?.block_answer) });
+    return previewNotice({ yesIsEnough: yourYesIsEnough(ctx.requestedBy), title: ctx.title, previewLine: ctx.previewLine, placeholders: list(row.placeholders_json), filled: list(row.filled_json), changed: (await rebuildWords(env, cardId, row)).forPartner, asked: await askedThisRound(env, cardId, opts.resend ?? false), round: Math.max(1, (sent?.n ?? 0) + (opts.resend ? 0 : 1)), cardId, sites: ctx.sites, decided: decidedSoFar(asksOf(row), list(row.answers_json), approverName(row.plan_approved_by)), answers: (await rebuildWords(env, cardId, row)).developer ? null : row.build_answers ?? null, noApprovalAsk: noApprovalYet(row, (await env.WP_OS_DB.prepare("SELECT block_answer FROM work_card WHERE id = ?1").bind(cardId).first<{ block_answer: string | null }>())?.block_answer) });
   }
   if (kind === "QUESTION") return questionNotice({ title: ctx.title, question: lines.slice(0, 12), previewLine: ctx.previewLine, missing: missing.map((m) => m.item), cardId });
   if (kind === "STUCK") return stuckNotice({ title: ctx.title, blockedBy: lines[0] ?? "something on our side stopped the work", next: lines[1] ?? "Sequoia has been told; you don't need to do anything.", previewLine: ctx.previewLine, cardId });
@@ -1982,8 +1984,10 @@ export async function applyReport(
     // The page itself still shows placeholders the lists omit: they are named, so the count is never 0 over them.
     if (!stillMissing.length && visible.length) stillMissing = [...new Set(visible)].slice(0, 12).map((v) => ({ item: v, where: "on the preview page" }));
     if (kept.length) await appendFinding(env, card.id, `Still missing, though this build stopped listing ${kept.length === 1 ? "it" : "them"} (no material arrived for ${kept.length === 1 ? "it" : "them"}): ${kept.map((m) => m.item).join("; ")}.`);
-    await update(env, card.id, { ...(report.materials ? { materials_fingerprint: report.materials } : {}), filled_json: JSON.stringify(filled), refresh_intent: null });
-    row = { ...row, ...(report.materials ? { materials_fingerprint: report.materials } : {}), filled_json: JSON.stringify(filled), refresh_intent: null };
+    // A rebuild for new words that names no change is not called by the last round's name (0328): today's subject instead.
+    const change_name = report.change_name ?? (row.refresh_intent === "CHANGES" ? null : (row.change_name ?? null));
+    await update(env, card.id, { ...(report.materials ? { materials_fingerprint: report.materials } : {}), filled_json: JSON.stringify(filled), refresh_intent: null, change_name });
+    row = { ...row, change_name, ...(report.materials ? { materials_fingerprint: report.materials } : {}), filled_json: JSON.stringify(filled), refresh_intent: null };
     if (filled.length) await appendFinding(env, card.id, `Filled in by this build: ${filled.join("; ")}.`);
   }
   // AFTER A REBUILD (0237): what is STILL missing, re-checked against the re-mapped package, replaces
@@ -2243,7 +2247,7 @@ async function applyUnchanged(env: Env, card: WebPropertyChangeCard, row: WebPro
   await tellRequester(env, card, { kind: "QUESTION", cause: `unchanged:${row.refresh_requested_at ?? new Date().toISOString()}` }, {
     what: stageSubject((await porterContext(env, card.id))?.title ?? "Your site change", STAGE.UNCHANGED),
     tldr: "I didn't find anything new in the folder or attached.",
-    ask: { reply: `Reply "approved" to publish the current preview as is, or add the missing items to Drive and reply "preview"`, ifSilent: PORTER_IF_SILENT },
+    ask: { reply: approvalReply(`Reply "approved" to publish the current preview as is, or add the missing items to Drive and reply "preview"`, yourYesIsEnough(card.requested_by_email)), ifSilent: PORTER_IF_SILENT },
     sections: [
       { label: "What I checked", bullets: ["The Drive folder, re-mapped just now, and every file attached on this card."] },
       { label: "Your call", bullets: [`**approved**: publish the current preview as is.`, `Add the missing items to Drive or attach them to a reply, then reply "preview" or "publish".`, `The card: https://os.joinwestpeek.com/#/work (card ${card.id})`] },
@@ -2296,6 +2300,7 @@ async function applyPlan(env: Env, card: WebPropertyChangeCard, row: WebProperty
   await update(env, card.id, {
     plan_text: report.document,
     plan_filed_at: now,
+    change_name: report.change_name ?? null,
     decided_json: JSON.stringify(report.decided ?? []),
     asks_json: JSON.stringify(asks),
     publish_ready: report.publish_ready === false ? 0 : 1,
@@ -3065,6 +3070,7 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
     check_state: state,
     check_url: report.check_url ?? null,
     check_green_at: state === "GREEN" ? now : null,
+    change_name: report.change_name ?? row.change_name ?? null,
     build_proof: (report.proof ?? "").slice(0, 8000) || null,
     build_answers: await answersWithRefused(env, card.id, report),
     preview_url: report.preview_url ?? null,
@@ -3138,7 +3144,7 @@ async function applyBuildOfParts(env: Env, card: WebPropertyChangeCard, row: Web
   // 28 Nov 2026 (#610): a several-repo BUILD carries his questions' answers as one repo's does. Only a build that
   // rebuilt something reports items or answers; one that re-observed earlier PRs keeps the answers already stored.
   const answered: { build_answers?: string | null } = report.items?.length || report.answers?.length ? { build_answers: await answersWithRefused(env, card.id, report) } : {};
-  await update(env, card.id, { pr_url: agg.pr_url, pr_number: null, branch: null, check_state: agg.check_state, check_green_at: agg.check_green_at, preview_url: agg.preview_url, build_proof: agg.build_proof, check_url: null, ...("build_answers" in answered ? { build_answers: answered.build_answers ?? null } : {}) });
+  await update(env, card.id, { pr_url: agg.pr_url, pr_number: null, branch: null, check_state: agg.check_state, check_green_at: agg.check_green_at, preview_url: agg.preview_url, build_proof: agg.build_proof, change_name: report.change_name ?? row.change_name ?? null, check_url: null, ...("build_answers" in answered ? { build_answers: answered.build_answers ?? null } : {}) });
   await appendFinding(env, card.id, `PRs opened: ${parts.map((p) => `${p.repo} ${p.pr_url ?? "(none yet)"} — checks ${p.check_state ?? "PENDING"}`).join("; ")}.`);
   const blocking = notGreenParts(parts);
   if (agg.check_state !== "GREEN" || blocking.length) {

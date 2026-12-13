@@ -199,6 +199,9 @@ export function spendIn(parsed) {
   return out;
 }
 
+/** The few plain words the model gave this change for the email subject, when it gave any (the Worker checks the length). */
+export const changeNameOf = (result) => (typeof result?.change_name === "string" && result.change_name.trim() ? { change_name: result.change_name.trim() } : {});
+
 /** Read a result file strictly. Null with a reason when the phase said nothing usable. */
 export function readResult(text, phase) {
   const read = readResultShape(text, phase);
@@ -1946,7 +1949,7 @@ export async function run(job, ctx) {
 
   if (phase === "PLAN") {
     writeFileSync(path.join(jobDir, "plan.md"), result.document);
-    return { phase, status: "ok", document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...carried, notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim() };
+    return { phase, status: "ok", ...changeNameOf(result), document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...carried, notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim() };
   }
 
   if (phase === "BUILD") {
@@ -2013,6 +2016,7 @@ export async function run(job, ctx) {
       phase,
       status: "ok",
       ...(carriedJobs.length ? { carried_jobs: carriedJobs } : {}),
+      ...changeNameOf(result),
       pr_url: pr.url,
       pr_number: pr.number,
       branch: names.branch,
@@ -2509,7 +2513,7 @@ async function pagesConfiguredNames(project, token) {
     const res = await fetch(`${CF_API}/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${encodeURIComponent(project)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.success) return { names: null, why: `Cloudflare answered ${res.status} for ${project}` };
-    const names = new Set();
+    const changeNames = new Set();
     for (const environment of PAGES_ENVIRONMENTS) {
       const cfg = body.result?.deployment_configs?.[environment] ?? {};
       for (const [k, v] of Object.entries(cfg)) if (v && typeof v === "object" && !Array.isArray(v) && /env_vars|_databases|_namespaces|_buckets|services|_producers|_datasets|bindings|^ai/.test(k)) for (const name of Object.keys(v)) names.add(name);
@@ -2747,7 +2751,7 @@ async function runSeveral(job, ctx) {
     if (result.status !== "ok") return { phase, status: result.status, reason: String(result.reason).slice(0, 1500) };
     writeFileSync(path.join(jobDir, "plan.md"), result.document);
     // The plan's accounting and dated later work ride on a several-repo plan too: the Worker refuses a plan without them.
-    return { phase, status: "ok", document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...(Array.isArray(result.accounting) ? { accounting: accountingOf(result) } : {}), ...(Array.isArray(result.deferred) ? { deferred: result.deferred.slice(0, 5).map((d) => ({ ask: String(d?.ask ?? "").slice(0, 1200), due_at: String(d?.due_at ?? ""), words: d?.words ? String(d.words).slice(0, 200) : undefined, site_change: d?.site_change === true })) } : {}), notes: costNote(result.notes, cost) };
+    return { phase, status: "ok", ...changeNameOf(result), document: result.document, decided: result.decided ?? [], asks: result.asks ?? [], publish_ready: result.publish_ready, placeholders: result.placeholders ?? [], missing_materials: result.missing_materials ?? [], assets: result.assets ?? [], ...(Array.isArray(result.accounting) ? { accounting: accountingOf(result) } : {}), ...(Array.isArray(result.deferred) ? { deferred: result.deferred.slice(0, 5).map((d) => ({ ask: String(d?.ask ?? "").slice(0, 1200), due_at: String(d?.due_at ?? ""), words: d?.words ? String(d.words).slice(0, 200) : undefined, site_change: d?.site_change === true })) } : {}), notes: costNote(result.notes, cost) };
   }
 
   if (phase === "BUILD") {
@@ -2762,6 +2766,7 @@ async function runSeveral(job, ctx) {
     const reports = [];
     const joined = { items: [], answers: [], review_holds: [], missing_materials: [], filled_materials: [], visible_placeholders: [], carried_jobs: [], missing_secrets: [], runs: [], deliverables: [] };
     let anyRebuilt = false;
+    const changeNames = new Set();
     const notes = [];
     // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
@@ -2774,6 +2779,7 @@ async function runSeveral(job, ctx) {
         anyRebuilt = true;
         heads.push({ repo: p.repo, before: r.head_before ?? null, after: r.head_sha ?? null });
         joinPartReport(joined, p.repo, r);
+        if (r.change_name) changeNames.add(r.change_name);
         if (r.notes) notes.push(`${p.repo}: ${r.notes}`);
         reports.push({ repo: p.repo, pr_url: r.pr_url, pr_number: r.pr_number, branch: r.branch, check_state: r.check_state, check_url: r.check_url, preview_url: r.preview_url, changed_files: r.changed_files, proof: r.proof || undefined });
         continue;
@@ -2800,6 +2806,8 @@ async function runSeveral(job, ctx) {
       phase,
       status: "ok",
       pr_url: reports.map((r) => r.pr_url).join(" · "),
+      // One name for the whole job only when the repos agree on it; otherwise the plan's stands.
+      ...(changeNames.size === 1 ? { change_name: [...changeNames][0] } : {}),
       materials,
       // The script's own observation, as on one repo: did this run move any repo's branch.
       ...(anyRebuilt ? { changed: severalChanged(heads) } : {}),

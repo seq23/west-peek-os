@@ -20,6 +20,7 @@ import {
   ownershipOf,
   roleOf,
   secondaryApprovalRefusal,
+  yourYesIsEnough,
   type OwnershipDecision,
   type OwnershipIntent,
 } from "../../shared/work/partnerOwnership";
@@ -426,9 +427,9 @@ export function standing(card: Pick<CardRow, "state" | "held_at" | "block_needed
  * The reply options for where it stands — THE SAME WORDS the preview and plan emails carry
  * (`shared/work/porterNotices.ts`), plus the way to hand it back.
  */
-function replyOptionsFor(row: WebPropertyChangeRow | null, from: Partner): string[] {
+function replyOptionsFor(row: WebPropertyChangeRow | null, from: Partner, to: Partner): string[] {
   const handBack = `**hand this to ${from.firstName}**: give it back`;
-  if (row && row.pr_url && row.check_state === "GREEN" && needsPreview(row) && !row.land_approved_at && !row.forced_by && !row.merge_sha) return [...previewReplyForms(readPlaceholderCount(row.placeholders_json)), handBack];
+  if (row && row.pr_url && row.check_state === "GREEN" && needsPreview(row) && !row.land_approved_at && !row.forced_by && !row.merge_sha) return [...previewReplyForms(readPlaceholderCount(row.placeholders_json)), `${yourYesIsEnough(to.email)}.`, handBack];
   if (row && row.plan_filed_at && !row.plan_approved_at) return [...planReplyForms(readAsks(safeParse(row.asks_json)).length), handBack];
   return ["Nothing is needed now; reply with a note to steer it", handBack];
 }
@@ -534,7 +535,7 @@ async function composeFor(env: Env, card: CardRow, action: OwnershipAction, to: 
     stands: standing(card, row),
     previewLinks: ctx?.previewLine ? [ctx.previewLine] : [],
     missing,
-    replyOptions: replyOptionsFor(row, from),
+    replyOptions: replyOptionsFor(row, from, to),
     decided: row ? decidedSoFar(readAsks(safeParse(row.asks_json)), list(row.answers_json), approverName(row.plan_approved_by)) : [],
     trail: await trailFor(env, card, previousPrimary, job),
     cardLink: cardLink(card.id),

@@ -16,7 +16,7 @@ if any other service file calls a transport.
 
 | Part | Rule |
 |---|---|
-| Subject | `<Employee>: <what it is>`, ≤ 70 characters (longer is cut with an ellipsis) |
+| Subject | `<Employee>: <what it is>`, ≤ 76 characters (longer is cut with an ellipsis) |
 | Line 1 | `**TL;DR:**` — one or two sentences: what was done and what, if anything, the partner decides |
 | Sections | bold label, bullets under it, no section over 6 lines (the rest is pointed at the details); numbers bolded |
 | `— Details —` | the full material, for those who want it; a run of more than 8 lines with no bullet or label is broken up |
@@ -55,6 +55,12 @@ Open the email to Porter ("Hey Porter") and say "the site": Porter reads it as t
 last had him on (stated in his RECEIVED email — reply if not), or asks which site if there is
 nothing recent. Reply to any of his notes with "Re:" kept and he reads it as your answer. Any AI
 employee may READ a public page without asking; paying, logging in or submitting still asks.
+
+Every email that asks for `approved` on a preview says, beside the instruction, **"Your yes is enough, no
+need to check with <the other partner>"** (never on a preview nothing is being approved on yet), and its
+subject names the change: `ACTION REQUIRED: Porter: Take me to the beats button on voting.topbarz.xyz:
+Preview ready`. The name is the plan's or build's own `change_name`; with none, the subject is the job's
+title, as before.
 
 What the partner hears, at most once each: **RECEIVED** at intake ("Got it — I'm on it", what was
 understood, what comes next), the **PLAN** only when a decision is theirs (or the **PREVIEW** on
