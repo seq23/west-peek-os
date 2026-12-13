@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
-import { claimRun, progressRun, reportRun } from "../src/worker/ai/subscriptionSeats";
+import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
 import { mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import type { SweepCard } from "../src/worker/services/workSweep";
 
@@ -90,6 +90,17 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     expect(told(from).sequoia).toContain("Scooter said stop");
   });
 
+  it("a machine that takes the landing in the same second wins: the withdrawal says it was too late to withdraw", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    expect(await withdrawUntouchedRun(env, run, "stop")).toBe(false);
+    await db().prepare("UPDATE subscription_seat_run SET status = 'QUEUED', claimed_by = NULL WHERE id = ?1").bind(run).run();
+    expect(await withdrawUntouchedRun(env, run, "stop"), "handed back after a nap: it may have merged").toBe(false);
+    await claimed(id);
+    await report(run, MERGED);
+    await tick(id);
+  });
+
   it("while the Mac holds it: both hear it may be too late, the Mac is refused the merge, and only then 'nothing went live'", async () => {
     const id = await landing();
     const run = await claimed(id);
@@ -162,7 +173,11 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     await report(run, { status: "failed", reason: "~/bin/land stopped: #21 IS MERGED, main is red", merged: "YES", merge_sha: "abc1234def" });
     await tick(id);
     expect(told(from).scooter).toMatch(/is live or about to be/);
+    // He says it again after being told it is live: nothing new to say, and the landing is not stopped half done.
+    const repeated = sent.length;
+    await note(id, "fu_scooter_taylor", "stop");
     await tick(id);
+    expect(sent.length).toBe(repeated);
     const again = await claimed(id);
     expect(await mayMergeNow(env, again), "nothing stands against finishing the deploy").toMatchObject({ answer: "YES" });
     const quiet = sent.length;
