@@ -7,6 +7,7 @@ import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/w
 import { jobPhaseLine, mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
 import { CARRIED_BY_BUILD_ACTOR, mergeCard } from "../src/worker/services/mergeCards";
+import { scheduleWork } from "../src/worker/services/chiefWork";
 import { takeOverCard } from "../src/worker/services/developerDirection";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { steerFromReply } from "../src/worker/services/emailThread";
@@ -653,6 +654,15 @@ describe("a button pressed while it lands is the same stop as a partner's word",
     await sweep();
     for (const who of both(from)) expect(who).toMatch(/The developer held the card/);
     expect(String((await card(id)).held_reason)).toMatch(/fixing it by hand/);
+  });
+
+  it("Wren takes it over while the Mac has it: that landing is not withdrawn either", async () => {
+    const id = await landing();
+    await claimed(id);
+    await db().prepare("UPDATE subscription_seat_run SET status = 'QUEUED', claimed_by = NULL WHERE work_card_id = ?1 AND status = 'CLAIMED'").bind(id).run();
+    await db().prepare("UPDATE ai_employee_profile SET manager_employee_id = 'aie_wren' WHERE ai_employee_id = 'aie_porter'").run();
+    expect(await scheduleWork(env, "aie_wren", { op: "take_over", card_id: id, reason: "stuck for two days" })).toMatchObject({ ok: true });
+    expect((await landRuns(id)).map((r) => r.status)).toEqual(["QUEUED"]);
   });
 
   it("a build that carries another job's branch never folds that job away while it lands", async () => {
