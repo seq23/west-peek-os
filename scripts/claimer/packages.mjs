@@ -17,7 +17,8 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 /** A clean install takes under a minute; past this it is hung, not slow. */
@@ -26,6 +27,18 @@ export const INSTALL_LIMIT_MS = 5 * 60_000;
 export const INSTALL_RETRY_MS = 5 * 60_000;
 export const PACKAGES_STUCK = "packages_failed";
 const MARK = ".installed-from-lock";
+/** Every install and every stop, kept: the claimer's own log is in /tmp, which a restart of the Mac empties. */
+export const PACKAGES_LOG = path.join(homedir(), "Library", "Logs", "west-peek-os-packages.log");
+
+function record(line) {
+  console.log(line);
+  try {
+    mkdirSync(path.dirname(PACKAGES_LOG), { recursive: true });
+    appendFileSync(PACKAGES_LOG, `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    /* the line is already in the claimer's log */
+  }
+}
 
 const lockHash = (dir) => createHash("sha256").update(readFileSync(path.join(dir, "package-lock.json"))).digest("hex");
 
@@ -108,7 +121,7 @@ function installAndSwap(repoRoot, dir, install) {
  * Asked before every claim. `ok` only when node_modules is what package-lock.json says now. `stuck` is the named stop
  * the heartbeat carries to the health board, which is what tells the partners; a runner waiting its turn has none.
  */
-export function packagesReady(repoRoot, { install = npmCi, log = console.log, now = Date.now, tries = lastTry } = {}) {
+export function packagesReady(repoRoot, { install = npmCi, log = record, now = Date.now, tries = lastTry } = {}) {
   let wanted = "";
   const stop = (why) => {
     Object.assign(tries, { hash: wanted, at: now() });

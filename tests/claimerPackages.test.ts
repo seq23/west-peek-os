@@ -70,7 +70,10 @@ describe("packages follow the lockfile", () => {
   });
 
   it("an npm that says it worked and installed nothing is a failure", () => {
-    expect(packagesReady(co, { install: () => "", log: quiet, tries: {} })).toEqual({ ok: false, stuck: "packages_failed" });
+    put(co);
+    const empty = (dir: string) => { mkdirSync(path.join(dir, "node_modules")); return ""; };
+    expect(packagesReady(co, { install: empty, log: quiet, tries: {} })).toEqual({ ok: false, stuck: "packages_failed" });
+    expect(have(), "the packages that were there stay").toBe("1");
   });
 
   it("a lockfile that moves while npm runs is not ready, and the next look installs the newer one at once", () => {
@@ -194,18 +197,21 @@ describe("the real claimer, one cycle", () => {
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
     await new Promise((resolve) => child.on("exit", resolve));
-    return { out, urls: hits.map((h) => h.url), said: hits.find((h) => h.url.endsWith("/heartbeat"))?.body.agent_version };
+    const kept = readFileSync(path.join(home, "Library/Logs/west-peek-os-packages.log"), "utf8");
+    return { out, kept, urls: hits.map((h) => h.url), said: hits.find((h) => h.url.endsWith("/heartbeat"))?.body.agent_version };
   }
 
   it("installs the packages first, then claims", async () => {
-    const { out, urls, said } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json");
+    const { out, kept, urls, said } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json");
     expect(urls, out).toContain("/api/subscription-seats/claim");
     expect(said).toBe("jobs-1");
+    expect(kept).toMatch(/^\S+Z installed the packages of package-lock\.json [0-9a-f]{10} in \d+s\n$/);
   }, 30_000);
 
   it("claims nothing when the install fails, and its heartbeat says so to the health board", async () => {
-    const { out, urls, said } = await cycle("echo 'npm error network down' >&2; exit 1");
+    const { out, kept, urls, said } = await cycle("echo 'npm error network down' >&2; exit 1");
     expect(out).toContain("NAMED STOP [PACKAGES_NOT_INSTALLED] npm ci ended with 1: npm error network down");
+    expect(kept).toContain("PACKAGES_NOT_INSTALLED");
     expect(urls).toContain("/api/subscription-seats/heartbeat");
     expect(urls).not.toContain("/api/subscription-seats/claim");
     expect(said).toBe("jobs-1 code-stuck:packages_failed");

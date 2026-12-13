@@ -588,7 +588,7 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
       ? `the Mac's job runner is ${stuckWhy === "packages_failed" ? "taking no jobs" : "not picking up new code"}: ${STUCK_WORDS[stuckWhy] ?? `it reported "${stuckWhy}"`}`
       : "no job runner reports being unable to update",
     remedy: stuckWhy === "packages_failed"
-      ? "Wren's, Walker's and Porter's jobs wait in the queue. The runner tries the install again every 5 minutes. If this has not cleared in an hour, ask Claude to read the runner's log on the Mac for PACKAGES_NOT_INSTALLED."
+      ? "Wren's, Walker's and Porter's jobs wait in the queue. The runner tries the install again every 5 minutes. If this has not cleared in an hour, ask Claude to read ~/Library/Logs/west-peek-os-packages.log on the Mac."
       : stuckMac
       ? "Fixes landed since then are not running on the Mac. Ask Claude to clean up ~/GitHub/west-peek-os on the Mac (save or discard what is there, back on main); the runner updates itself within a minute of that."
       : undefined,

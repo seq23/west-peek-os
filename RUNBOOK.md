@@ -103,8 +103,8 @@ export goes to the partner's Drive only. The full numbered list with code anchor
   shares a file with a partner.
 - **Packages on the Mac install themselves (13 Dec 2026)**: before each claim the local-job claimer compares
   `package-lock.json` with what is installed and, when they differ, runs `npm ci` in `.package-install/next` and swaps the
-  finished `node_modules` in (`scripts/claimer/packages.mjs`). If that fails it logs `NAMED STOP
-  [PACKAGES_NOT_INSTALLED]`, claims nothing, tries again every 5 minutes, and the health board's "Code updates on the Mac" goes down.
+  finished `node_modules` in (`scripts/claimer/packages.mjs`, log `~/Library/Logs/west-peek-os-packages.log`). If that fails it
+  logs `NAMED STOP [PACKAGES_NOT_INSTALLED]`, claims nothing, tries again every 5 minutes, and the health board's "Code updates on the Mac" goes down.
 - **Has each chief done a first read on Claude?** `npm run chiefs:first-read` on the Mac: Wren and Walker counted apart.
 - **Vault**: `~/.west-peek-os/vault/` (`npm run vault:*`); names only in this repo.
 - **Which Claude account the Mac's `claude` runs bill (9 Dec 2026)**: West Peek's own plan, never
