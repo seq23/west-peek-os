@@ -2946,13 +2946,11 @@ export async function pressStop(env: Env, cardId: string, pressedBy: string, the
   if (!taken.landing) return { landing: false, said: STOPPED_BY_BUTTON[then.to], tell: taken.tell ?? silent };
   if (taken.live) return { landing: true, said: `This is already live on ${where}, so it can't be stopped; only its last checks are running. ${undo}`, tell: silent };
   // The sweep must be able to read the Mac's answer, or ask for one: a card waiting on somebody goes back in its line.
+  const stopping = "Stopping: this was already on its way live. It stops if there is still time.";
+  await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state IN ('OPEN', 'IN_PROGRESS')").bind(card.id, stopping).run();
   await env.WP_OS_DB.prepare(
-    `UPDATE work_card SET next_action = ?2, block_nag_at = NULL,
-            work_attempts = CASE WHEN state = 'BLOCKED' THEN 0 ELSE work_attempts END, work_steps = CASE WHEN state = 'BLOCKED' THEN 0 ELSE work_steps END,
-            lease_until = CASE WHEN state = 'BLOCKED' THEN NULL ELSE lease_until END, state = CASE WHEN state = 'BLOCKED' THEN 'OPEN' ELSE state END,
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE id = ?1 AND state IN ('OPEN', 'IN_PROGRESS', 'BLOCKED')`,
-  ).bind(card.id, "Stopping: this was already on its way live. It stops if there is still time.").run();
+    "UPDATE work_card SET state = 'OPEN', next_action = ?2, work_attempts = 0, work_steps = 0, lease_until = NULL, block_nag_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state = 'BLOCKED'",
+  ).bind(card.id, stopping).run();
   return { landing: true, said: "This is already on its way live. It stops if there is still time, and you will both hear which by email.", tell: silent };
 }
 

@@ -1,5 +1,5 @@
 import { CardOutsideEmail } from "./OutsideEmailPage";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, getDevUser, useApi, type MeResponse } from "../lib/api";
 import { readableDate } from "../lib/dates";
 import { LinkedText } from "../lib/linkedText";
@@ -60,6 +60,11 @@ export function WorkCardPage({
 }): JSX.Element {
   const detail = useApi<WorkCardRow>(`/api/work-cards/${cardId}`, [cardId]);
   const [message, setMessage] = useState<string | null>(null);
+  // "Stop this work" sits at the foot of a long card and the answer is at its head: on a phone it was never seen.
+  const answered = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (message) answered.current?.scrollIntoView?.({ block: "center" });
+  }, [message]);
   const [busy, setBusy] = useState(false);
   const [holdPromptOpen, setHoldPromptOpen] = useState(false);
   const [holdReason, setHoldReason] = useState("");
@@ -98,6 +103,7 @@ export function WorkCardPage({
 
   async function move(id: string, state: string): Promise<void> {
     setBusy(true);
+    setMessage(null);
     const res = await api<{ error?: string; detail?: string; said?: string }>(`/api/work-cards/${id}`, { method: "PATCH", body: { state } });
     setBusy(false);
     if (res.status !== 200) setMessage(`Could not move it: ${res.data?.detail ?? res.data?.error ?? res.status}`);
@@ -182,7 +188,7 @@ export function WorkCardPage({
       )}
 
       {message && (
-        <p className="notice small" data-testid="work-card-page-message">
+        <p ref={answered} className="notice small" data-testid="work-card-page-message">
           {message}
         </p>
       )}
