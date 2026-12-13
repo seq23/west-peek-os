@@ -198,12 +198,12 @@ export function CardExpanded({
     if (!target) return;
     if (!window.confirm(`Merge this card into "${target.title}"? Its emails, thread and attachments move there and this card is cancelled. This cannot be undone.`)) return;
     setBusy(true);
-    const res = await api<{ error?: string; detail?: string; moved?: { messages: number; threads: number; files: number } }>(`/api/work-cards/${c.id}/merge-into`, { method: "POST", body: { into: target.id } });
+    const res = await api<{ error?: string; detail?: string; said?: string; moved?: { messages: number; threads: number; files: number } }>(`/api/work-cards/${c.id}/merge-into`, { method: "POST", body: { into: target.id } });
     setBusy(false);
     if (res.status >= 400 || res.data?.error) setMessage(res.data?.detail ?? `Could not merge (${res.status}).`);
     else {
       const m = res.data?.moved;
-      setMessage(`Merged into "${target.title}"${m ? ` — ${m.messages} email(s), ${m.threads} thread(s), ${m.files} file(s) moved` : ""}.`);
+      setMessage(res.data?.said ?? `Merged into "${target.title}"${m ? ` — ${m.messages} email(s), ${m.threads} thread(s), ${m.files} file(s) moved` : ""}.`);
       setMerging(false);
     }
     reload();

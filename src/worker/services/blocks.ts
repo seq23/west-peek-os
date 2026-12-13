@@ -751,6 +751,12 @@ export async function answerBlock(
 
   if (input.action === "DROP") {
     if (typed.length < 2) return { ok: false, state: card.state, said: "Say in a few words why you are dropping it, so the record makes sense later." };
+    // A site job that stopped on its way live may have merged: the drop is a partner's stop, and GitHub is asked first.
+    const pressed = await (await import("./webPropertyChange")).pressStop(env, card.id, identityId, { to: "CANCEL" }, typed);
+    if (pressed?.landing) {
+      await record(env, card, identityId, "DROP", typed);
+      return { ok: true, state: "OPEN", said: pressed.said };
+    }
     const wrote = await env.WP_OS_DB.prepare(
       `UPDATE work_card
           SET state = 'CANCELLED', next_action = NULL,
@@ -765,8 +771,10 @@ export async function answerBlock(
     await record(env, card, identityId, "DROP", typed);
     // Fire-and-forget, like every other notification path in this file: the drop itself is already
     // committed above, and a failure telling the requester must never undo or fail the drop.
-    await notifyRequesterOfDrop(env, card, who, typed).catch((err) => console.error("drop notice failed", err));
-    return { ok: true, state: "CANCELLED", said: `Dropped. ${who} stops asking, and your reason is on the record.` };
+    // Both partners hear a stopped landing in one line each, so the requester is not told twice.
+    if (pressed) await pressed.tell();
+    else await notifyRequesterOfDrop(env, card, who, typed).catch((err) => console.error("drop notice failed", err));
+    return { ok: true, state: "CANCELLED", said: pressed?.said ?? `Dropped. ${who} stops asking, and your reason is on the record.` };
   }
 
   if (input.action === "ESCALATE") {

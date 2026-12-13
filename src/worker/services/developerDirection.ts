@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
 import { appendEvent } from "../events";
+import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import { partnerByEmail, partnerByFirmUserId, partnerFor, type Partner } from "../../shared/registry/partners";
 import { messageReference, replySubject } from "../../shared/email/thread";
@@ -440,9 +441,10 @@ export async function takeOverCard(env: Env, cardId: string, input: { why: strin
       WHERE id = ?1`,
   ).bind(card.id, reason, `${TAIL_PREFIX}${input.by.partner.firmUserId}`, at, `${TAKEN_OVER_PREFIX}. Nothing runs by itself until it is handed back.`).run();
   // A run queued on the Mac for this card is withdrawn, so the claimer never picks it up mid-takeover.
-  const withdrawn = await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'taken over by a developer; withdrawn before a machine claimed it', updated_at = ?2 WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(card.id, at).run();
+  const withdrawn = await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'taken over by a developer; withdrawn before a machine claimed it', updated_at = ?2 WHERE work_card_id = ?1 AND status = 'QUEUED' AND NOT COALESCE(" + LANDING_HANDED_OUT + ", 0)").bind(card.id, at).run();
   await appendEvent(env, { eventType: "work_card.taken_over_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, why, at, state_before: card.state, withdrawn_runs: withdrawn.meta?.changes ?? 0 } });
-  return { ok: true, card_id: card.id, state: card.state, detail: reason };
+  const landing = await (await import("./webPropertyChange")).landingInHand(env, card.id);
+  return { ok: true, card_id: card.id, state: card.state, detail: landing ? `${reason}. This was already on its way live: it stops if there is still time, and both partners hear which by email.` : reason };
 }
 
 /**

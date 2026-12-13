@@ -942,6 +942,19 @@ export async function handleUpdateWorkCard(ctx: RouteContext): Promise<Response>
     }
   }
 
+  // "STOP THIS WORK" ON A SITE JOB ON ITS WAY LIVE IS A PARTNER'S STOP (13 Dec 2026): `landing` means the Mac has it, the
+  // state is not written here, and the settlement ends the card cancelled or live.
+  const pressed = input.state === "CANCELLED" && card.state !== "CANCELLED"
+    ? await (await import("./webPropertyChange")).pressStop(env, card.id, identity!.id, { to: "CANCEL" }, "Stop this work")
+    : null;
+  if (pressed?.landing) {
+    delete input.state;
+    if (Object.keys(input).length === 0) {
+      const now = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(card.id).first<WorkCardRow>())!;
+      return json({ ...now, state: displayState(now), said: pressed.said });
+    }
+  }
+
   const sets: string[] = [];
   const binds: unknown[] = [];
   for (const field of ["title", "description", "owner_type", "owner_id", "priority", "next_action", "due_at", "state", "result_recipient", "preview_first", "requester_notes"] as const) {
@@ -1005,11 +1018,12 @@ export async function handleUpdateWorkCard(ctx: RouteContext): Promise<Response>
       : { fields: Object.keys(input) },
   });
 
+  await pressed?.tell();
   const updated = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(card.id).first<WorkCardRow>())!;
   // HELD (0227): a non-state edit (reassign, priority, …) is legal on a held card and this is the
   // one other route that hands a single card straight back — without this it would show "OPEN"
   // instead of "HELD" the moment anything else about a held card changed.
-  return json({ ...updated, state: displayState(updated) });
+  return json({ ...updated, state: displayState(updated), ...(pressed ? { said: pressed.said } : {}) });
 }
 
 // ── HELD (0227, Wave D) ───────────────────────────────────────────────────────────────────────
@@ -1038,7 +1052,7 @@ export async function holdCard(
   identity: FirmUserIdentity,
   cardId: string,
   reason: string,
-): Promise<WorkCardRow | WorkCardError> {
+): Promise<(WorkCardRow & { said?: string }) | WorkCardError> {
   const card = await getVisibleWorkCard(env, identity, cardId);
   if (!card) return new WorkCardError(404, "not_found");
 
@@ -1056,7 +1070,16 @@ export async function holdCard(
   if (trimmed.length < 2) {
     return new WorkCardError(400, "invalid_input", "Say why you are holding it — the owner relays this to anyone who asks.");
   }
+  // A site job on its way live: the hold is a partner's stop, and a landing the Mac has is held only once it has answered.
+  const pressed = await (await import("./webPropertyChange")).pressStop(env, card.id, identity.id, { to: "HOLD", reason: trimmed }, trimmed);
+  if (!pressed?.landing) await writeHold(env, card, identity.id, trimmed);
+  await pressed?.tell();
+  const held = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(card.id).first<WorkCardRow>())!;
+  return pressed ? { ...held, said: pressed.said } : held;
+}
 
+/** The one write that holds a card: at the button, or when a landing it was pressed on has stopped in time. */
+export async function writeHold(env: Env, card: { id: string; state: string; firm_scope: string }, by: string, reason: string): Promise<void> {
   await env.WP_OS_DB.prepare(
     `UPDATE work_card
         SET held_reason = ?2, held_by = ?3, held_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -1066,20 +1089,18 @@ export async function holdCard(
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
       WHERE id = ?1`,
   )
-    .bind(card.id, trimmed.slice(0, 2000), identity.id)
+    .bind(card.id, reason.slice(0, 2000), by)
     .run();
 
   await appendEvent(env, {
     eventType: "work_card.held",
     actorType: "firm_user",
-    actorId: identity.id,
+    actorId: by,
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { underlying_state: card.state, reason: trimmed.slice(0, 400) },
+    payload: { underlying_state: card.state, reason: reason.slice(0, 400) },
   });
-
-  return (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(card.id).first<WorkCardRow>())!;
 }
 
 /**

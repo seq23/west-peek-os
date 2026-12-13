@@ -2,7 +2,7 @@ import { committedLpNamedIn, committedLps } from "../ai/committedLps";
 import { stands } from "../../shared/text/wholeSentence";
 import { privateMaterialConstraint, privateMaterialSentence } from "../../shared/intake/privateMaterial";
 import { ccAck, ccAsksIn, isOnlyACc, resolveCc } from "../../shared/work/ccPartners";
-import { approvingPartner, otherPartner, yourYesIsEnough } from "../../shared/work/partnerOwnership";
+import { approvingPartner, yourYesIsEnough } from "../../shared/work/partnerOwnership";
 import { firstReadOf, logDecision, propertyNamed, type FirstRead } from "./firstReadDecides";
 import { firstReadQuestions } from "./partnerUnderstood";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
@@ -244,6 +244,9 @@ import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import type { MissingMaterial } from "../../shared/work/missingMaterials";
 
+/** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
+const LANDING_UNCLEAR_CONTEXT = JSON.stringify({ wait: "LANDING_UNCLEAR" });
+
 /**
  * WHICH EMAIL THIS IS, so it is sent at most once per cause (her rule, 21 Sep 2026). PLAN when the
  * plan is filed and waits for approval (cause: its filing time); PREVIEW when the preview waits
@@ -253,7 +256,9 @@ import type { MissingMaterial } from "../../shared/work/missingMaterials";
 export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLOCKED"): Promise<{ kind: NoticeKind; cause: string }> {
   if (outcome === "DONE") return { kind: "DONE", cause: "" };
   const row = await readWebPropertyChange(env, cardId);
-  const card = await env.WP_OS_DB.prepare("SELECT block_needed, block_reason FROM work_card WHERE id = ?1").bind(cardId).first<{ block_needed: string | null; block_reason: string | null }>();
+  const card = await env.WP_OS_DB.prepare("SELECT block_needed, block_reason, block_context FROM work_card WHERE id = ?1").bind(cardId).first<{ block_needed: string | null; block_reason: string | null; block_context: string | null }>();
+  // "I could not tell whether it went live" is its own question, never the preview email with its "nothing goes live".
+  if (card?.block_context === LANDING_UNCLEAR_CONTEXT) return { kind: "QUESTION", cause: (card.block_needed ?? "").slice(0, 400) };
   // A FAULT is "I'm stuck", not a question: a lane refused, three attempts spent, stopped part way.
   if (isTechnicalBlock(card?.block_reason) || ["tried_and_could_not_finish", "stopped_part_way"].includes(card?.block_reason ?? "")) {
     return { kind: "STUCK", cause: `block:${card?.block_reason}` };
@@ -1593,6 +1598,7 @@ async function blockOnNewPreview(env: Env, card: WebPropertyChangeCard, before: 
 export async function blockedEmailDetail(env: Env, cardId: string): Promise<string | null> {
   const row = await readWebPropertyChange(env, cardId);
   if (!row || !row.plan_filed_at) return null;
+  if ((await env.WP_OS_DB.prepare("SELECT block_context FROM work_card WHERE id = ?1").bind(cardId).first<{ block_context: string | null }>())?.block_context === LANDING_UNCLEAR_CONTEXT) return null;
   const plan = row.plan_text
     ? row.plan_text
     : row.plan_deliverable_id
@@ -2723,11 +2729,33 @@ type TakenBack = "STOP" | "CHANGES" | "PREVIEW";
 const STOP_WHILE_LANDING = "web_property_change.stop_while_landing";
 const LANDING_STOP_SETTLED = "web_property_change.landing_stop_settled";
 
+/** Who took it back: a managing partner, or whoever else the button's own door already lets close or hold the card. */
+type Stopper = Pick<Partner, "firmUserId" | "firstName" | "email">;
+
+/**
+ * WHERE A BUTTON SENT THE CARD. It travels on the recorded stop, and the card goes there only when nothing can still
+ * land: until then it reads as landing, so its report is read. KEEP is a card some other door had already closed or held
+ * (`reopenClosedLandings`): it goes back exactly as it was. A partner's written stop carries none, and the card waits on them.
+ */
+export type AfterStop =
+  | { to: "CANCEL" }
+  | { to: "HOLD"; reason: string }
+  | { to: "MERGE"; into: string; reason: string | null }
+  | { to: "KEEP"; state: string; held_reason: string | null; held_by: string | null; held_at: string | null; merged_into_card_id: string | null };
+
 interface PendingStop {
-  by: Partner;
+  by: Stopper;
   what: TakenBack;
   said: string;
+  then: AfterStop | null;
 }
+
+const readSiteCard = (env: Env, cardId: string): Promise<WebPropertyChangeCard | null> =>
+  env.WP_OS_DB.prepare(
+    "SELECT id, title, kind, owner_id, state, COALESCE(work_attempts,0) AS work_attempts, firm_scope, requested_by_email, preview_first, result_recipient, preview_owner_id, request_json, description, block_answer, block_answered_at, block_answered_by, assigned_from_card_id FROM work_card WHERE id = ?1",
+  )
+    .bind(cardId)
+    .first<WebPropertyChangeCard>();
 
 /**
  * The partner's stop this landing still has to answer (a STOP outranks a change said beside it), and whether the last
@@ -2747,9 +2775,9 @@ async function pendingStop(env: Env, cardId: string): Promise<{ stop: PendingSto
   const toldItIsLive = rows[0]?.event_type === LANDING_STOP_SETTLED && (JSON.parse(rows[0].payload_json) as { merged?: string }).merged === "YES";
   for (const r of rows) {
     if (r.event_type === LANDING_STOP_SETTLED) break;
-    const p = JSON.parse(r.payload_json) as { what?: TakenBack; said?: string };
-    const by = approvingPartner(r.actor_id);
-    if (by && p.what) open.push({ by, what: p.what, said: p.said ?? "" });
+    const p = JSON.parse(r.payload_json) as { what?: TakenBack; said?: string; then?: AfterStop | null; by_name?: string };
+    const by: Stopper | null = approvingPartner(r.actor_id) ?? (p.by_name ? { firmUserId: r.actor_id ?? "", firstName: p.by_name, email: p.by_name } : null);
+    if (by && p.what) open.push({ by, what: p.what, said: p.said ?? "", then: p.then ?? null });
   }
   return { stop: open.find((x) => x.what === "STOP") ?? open[0] ?? null, toldItIsLive };
 }
@@ -2777,16 +2805,16 @@ const yesOf = (row: WebPropertyChangeRow): string => {
 };
 
 /** One line to both partners, on the card and by email. A send that fails is logged and never undoes the stop. */
-async function tellBoth(env: Env, card: WebPropertyChangeCard, by: Partner, label: string, subjectTail: string, line: string, said: string): Promise<void> {
+async function tellBoth(env: Env, card: WebPropertyChangeCard, by: Stopper, label: string, subjectTail: string, line: string, said: string): Promise<void> {
   await appendFinding(env, card.id, `${line} The words: "${said.slice(0, 300)}"`);
   const { tellPartner } = await import("./handOff");
-  for (const to of [by, otherPartner(by)]) {
+  for (const to of PARTNERS) {
     await tellPartner(env, { cardId: card.id, to, label, line, subjectTail }).catch((err) => console.error("stop or change: not told", to.firmUserId, err));
   }
 }
 
 /** The yes comes off the record and the job goes back to its build. Only ever called once nothing can still land on it. */
-async function clearTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Partner, what: TakenBack, said: string): Promise<WebPropertyChangeRow> {
+async function clearTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Stopper, what: TakenBack, said: string): Promise<WebPropertyChangeRow> {
   const patch: Partial<WebPropertyChangeRow> = {
     land_approved_at: null, land_approved_by: null, publish_approved_at: null, publish_approved_by: null, forced_by: null, forced_at: null, forced_placeholders_json: null,
     // A change is seen before it lands, whatever was said before it; a stop leaves the preview to be approved again.
@@ -2812,6 +2840,17 @@ const WHAT_NEXT: Record<TakenBack, string> = {
   PREVIEW: "You see the preview first, and it goes live only on a new yes.",
 };
 const WHAT_SAID: Record<TakenBack, string> = { STOP: "said stop", CHANGES: "asked for a change", PREVIEW: "asked to see a preview first" };
+/** What a button said and what happens next, in the same two halves. */
+const BUTTON_SAID: Record<"CANCEL" | "HOLD" | "MERGE", string> = { CANCEL: "pressed stop", HOLD: "put it on hold", MERGE: "folded it into another job" };
+const BUTTON_NEXT: Record<"CANCEL" | "HOLD" | "MERGE", string> = {
+  CANCEL: "The job is cancelled. To start it again, reopen the card.",
+  HOLD: "The card is held, and nothing runs until it is released.",
+  MERGE: "The work carries on in the other job.",
+};
+const whatSaid = ({ what, then }: { what: TakenBack; then?: AfterStop | null }): string =>
+  !then ? WHAT_SAID[what] : then.to === "KEEP" ? (then.held_at ? "held the card" : "closed the card") : BUTTON_SAID[then.to];
+const whatNext = ({ what, then }: { what: TakenBack; then?: AfterStop | null }): string =>
+  !then ? WHAT_NEXT[what] : then.to === "KEEP" ? (then.held_at ? BUTTON_NEXT.HOLD : "The card stays closed.") : BUTTON_NEXT[then.to];
 const WHAT_LABEL: Record<TakenBack, [string, string]> = { STOP: ["Stopped", "stopped"], CHANGES: ["Changed", "changing first"], PREVIEW: ["Preview first", "preview first"] };
 
 /**
@@ -2825,17 +2864,22 @@ const WHAT_LABEL: Record<TakenBack, [string, string]> = { STOP: ["Stopped", "sto
  *               and its report settles it (`settleStop`): stopped in time, or already live with how to undo it. The yes
  *               stays on the record until then, because if the merge won it landed on that yes (trigger 0220).
  *
- * `landing` true means the second. Null when there was no yes to take back.
+ * `landing` true means the second, and `live` that both were already told it won. Null when there was no yes to take back.
+ * A button (`then`, see `pressStop`) is the same stop: its door writes the card in the first case and tells both after
+ * (`tell`); in the second nothing is written until the landing answers.
  */
-async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Partner, what: TakenBack, said: string): Promise<{ row: WebPropertyChangeRow; landing: boolean } | null> {
+async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, by: Stopper, what: TakenBack, said: string, then: AfterStop | null = null): Promise<{ row: WebPropertyChangeRow; landing: boolean; live?: boolean; tell?: () => Promise<void> } | null> {
   if (!row.land_approved_at && !row.forced_by && row.phase !== "LAND") return null;
   if (row.phase === "LAND") {
-    const untouched = !(await mergeMayHaveHappened(env, card.id)) && (!row.current_run_id || (await withdrawUntouchedRun(env, row.current_run_id, `${by.firstName} ${WHAT_SAID[what]} before any machine took this landing; it will not run.`)));
+    const untouched = !(await mergeMayHaveHappened(env, card.id)) && (!row.current_run_id || (await withdrawUntouchedRun(env, row.current_run_id, `${by.firstName} ${whatSaid({ what, then })} before any machine took this landing; it will not run.`)));
     if (!untouched) {
       const { stop: already, toldItIsLive } = await pendingStop(env, card.id);
       // Said again while the Mac still has it: nothing new to record or to email, unless a change became a stop. The same
       // once both were told it is live: the landing only finishes its checks, and the undo is theirs to ask for.
-      if (toldItIsLive || (already && (already.what === what || already.what === "STOP"))) return { row, landing: true };
+      if (toldItIsLive) return { row, landing: true, live: true };
+      const again = Boolean(already && (already.what === what || already.what === "STOP"));
+      // A later button changes only where the card ends (hold, then cancel): recorded, and nobody is warned twice.
+      if (again && (!then || JSON.stringify(already!.then) === JSON.stringify(then))) return { row, landing: true };
       await appendEvent(env, {
         eventType: STOP_WHILE_LANDING,
         actorType: "firm_user",
@@ -2843,16 +2887,134 @@ async function takeBackTheYes(env: Env, card: WebPropertyChangeCard, row: WebPro
         objectType: "work_card",
         objectId: card.id,
         firmScope: card.firm_scope,
-        payload: { what, said: said.slice(0, 300), run_id: row.current_run_id },
+        payload: { what, said: said.slice(0, 300), run_id: row.current_run_id, ...(then ? { then, by_name: by.firstName } : {}) },
       });
-      await tellBoth(env, card, by, "Landing now", "trying to stop", `${by.firstName} ${WHAT_SAID[what]} while this was already on its way live. It stops if there is still time. I can't promise that yet: you both hear which as soon as I know.`, said);
+      if (!again) await tellBoth(env, card, by, "Landing now", "trying to stop", `${by.firstName} ${whatSaid({ what, then })} while this was already on its way live. It stops if there is still time. I can't promise that yet: you both hear which as soon as I know.`, said);
       return { row, landing: true };
     }
   }
-  const line = `${by.firstName} ${WHAT_SAID[what]} before it was live, so ${yesOf(row)} earlier yes no longer counts and nothing goes live on it. ${WHAT_NEXT[what]}`;
+  const line = `${by.firstName} ${whatSaid({ what, then })} before it was live, so ${yesOf(row)} earlier yes no longer counts and nothing goes live on it. ${whatNext({ what, then })}`;
   const open = await clearTheYes(env, card, row, by, what, said);
-  await tellBoth(env, card, by, ...WHAT_LABEL[what], line, said);
+  const tell = () => tellBoth(env, card, by, ...WHAT_LABEL[what], line, said);
+  if (then) return { row: open, landing: false, tell };
+  await tell();
   return { row: open, landing: false };
+}
+
+/** Who pressed it, by name. The door has already decided they may. */
+async function whoPressed(env: Env, id: string | null): Promise<Stopper> {
+  const partner = approvingPartner(id);
+  if (partner) return partner;
+  const named = id?.startsWith("tail:")
+    ? "The developer"
+    : (await env.WP_OS_DB.prepare("SELECT full_name AS name FROM firm_user WHERE id = ?1 UNION ALL SELECT name FROM ai_employee WHERE id = ?1 LIMIT 1").bind(id ?? "").first<{ name: string }>())?.name.trim().split(/\s+/)[0];
+  const firstName = named || "West Peek OS";
+  return { firmUserId: id ?? "work_sweep", firstName, email: firstName };
+}
+
+/** What the screen may say about a button press, and the email that goes with it once the door has written the card. */
+export interface PressedStop {
+  /** The landing is on the Mac, or may have merged: the door writes NOTHING, and the settlement takes the card there. */
+  landing: boolean;
+  said: string;
+  tell: () => Promise<void>;
+}
+
+const STOPPED_BY_BUTTON: Record<"CANCEL" | "HOLD" | "MERGE", string> = {
+  CANCEL: "Cancelled before it was live, so nothing goes live. You will both get an email saying so.",
+  HOLD: "Held before it was live, so nothing goes live. Nothing works this card until you release it. You will both get an email saying so.",
+  MERGE: "Folded in before it was live, so nothing goes live from this card. You will both get an email saying so.",
+};
+
+/**
+ * A CANCEL, HOLD, DROP OR MERGE BUTTON IS A PARTNER'S "STOP" (13 Dec 2026). Each of those doors asks this first, after
+ * its own check that the person may press it. Null: nothing was approved or landing, and the door does what it always did.
+ */
+export async function pressStop(env: Env, cardId: string, pressedBy: string, then: Exclude<AfterStop, { to: "KEEP" }>, words: string): Promise<PressedStop | null> {
+  const card = await readSiteCard(env, cardId);
+  const row = card?.kind === WEB_PROPERTY_CHANGE_KIND ? await readWebPropertyChange(env, cardId) : null;
+  if (!card || !row || row.phase === "DONE") return null;
+  const where = row.property_host ?? row.target_repo;
+  const undo = `To undo it, email os@joinwestpeek.com "undo this change on ${where}".`;
+  const silent = async () => undefined;
+  // Both were told it is live and nothing is running any more: the card may be put away, and the screen says what stays true.
+  if (row.phase === "LAND" && !row.current_run_id && (await pendingStop(env, cardId)).toldItIsLive) {
+    return { landing: false, said: `Done, but the change itself is already live on ${where}. ${undo}`, tell: silent };
+  }
+  const taken = await takeBackTheYes(env, card, row, await whoPressed(env, pressedBy), "STOP", words, then);
+  if (!taken) return null;
+  if (!taken.landing) return { landing: false, said: STOPPED_BY_BUTTON[then.to], tell: taken.tell ?? silent };
+  if (taken.live) return { landing: true, said: `This is already live on ${where}, so it can't be stopped; only its last checks are running. ${undo}`, tell: silent };
+  // The sweep must be able to read the Mac's answer, or ask for one: a card waiting on somebody goes back in its line.
+  await env.WP_OS_DB.prepare(
+    `UPDATE work_card SET next_action = ?2, block_nag_at = NULL,
+            work_attempts = CASE WHEN state = 'BLOCKED' THEN 0 ELSE work_attempts END, work_steps = CASE WHEN state = 'BLOCKED' THEN 0 ELSE work_steps END,
+            lease_until = CASE WHEN state = 'BLOCKED' THEN NULL ELSE lease_until END, state = CASE WHEN state = 'BLOCKED' THEN 'OPEN' ELSE state END,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE id = ?1 AND state IN ('OPEN', 'IN_PROGRESS', 'BLOCKED')`,
+  ).bind(card.id, "Stopping: this was already on its way live. It stops if there is still time.").run();
+  return { landing: true, said: "This is already on its way live. It stops if there is still time, and you will both hear which by email.", tell: silent };
+}
+
+/** Is this card's landing on the Mac, or could it have merged without anybody saying so? */
+export async function landingInHand(env: Env, cardId: string): Promise<boolean> {
+  return (await readWebPropertyChange(env, cardId))?.phase === "LAND" && (await mergeMayHaveHappened(env, cardId));
+}
+
+/** The landing stopped in time: the card goes where the button sent it. False when it cannot (the other job closed meanwhile). */
+async function endWhereSent(env: Env, card: WebPropertyChangeCard, by: Stopper, then: AfterStop): Promise<boolean> {
+  if (then.to === "MERGE") {
+    const { mergeCard } = await import("./mergeCards");
+    return (await mergeCard(env, { fromCardId: card.id, intoCardId: then.into, actor: by.firmUserId, reason: then.reason })).ok;
+  }
+  if (then.to === "HOLD") {
+    await (await import("./workCards")).writeHold(env, card, by.firmUserId, then.reason);
+    return true;
+  }
+  const end = then.to === "KEEP" ? then : { state: "CANCELLED", held_reason: null, held_by: null, held_at: null, merged_into_card_id: null };
+  await env.WP_OS_DB.prepare(
+    `UPDATE work_card SET state = ?2, held_reason = ?3, held_by = ?4, held_at = ?5, merged_into_card_id = ?6, next_action = NULL, block_nag_at = NULL, lease_until = NULL,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1`,
+  ).bind(card.id, end.state, end.held_reason, end.held_by, end.held_at, end.merged_into_card_id).run();
+  if (then.to === "CANCEL") {
+    await appendEvent(env, { eventType: "work_card.state_changed", actorType: "firm_user", actorId: by.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { from_state: card.state, to_state: "CANCELLED", after: "the landing stopped in time" } });
+  }
+  return true;
+}
+
+/**
+ * A CARD CLOSED OR HELD WHILE THE MAC LANDED IT STILL HAS A REPORT TO READ (13 Dec 2026). The sweep never works a
+ * cancelled or held card, so a landing under one that no button recorded (a developer's takeover, Wren's, a re-read that
+ * superseded it) was read by nobody, merged or not. The card goes back in the line with a stop on it that remembers how
+ * it was, and the ordinary settlement puts it back there or says it is live.
+ */
+export async function reopenClosedLandings(env: Env): Promise<string[]> {
+  const rows =
+    (
+      await env.WP_OS_DB.prepare(
+        `SELECT c.id, c.state, c.held_reason, c.held_by, c.held_at, c.merged_into_card_id, c.firm_scope, r.id AS run_id,
+                (SELECT e.actor_id FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id AND e.event_type = 'work_card.state_changed' ORDER BY e.rowid DESC LIMIT 1) AS closed_by
+           FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id JOIN subscription_seat_run r ON r.id = w.current_run_id
+          WHERE w.phase = 'LAND' AND (c.state = 'CANCELLED' OR c.held_at IS NOT NULL)
+            AND r.attempt_count > 0 AND r.status NOT IN ('QUEUED', 'CLAIMED') LIMIT 20`,
+      ).all<{ id: string; state: string; held_reason: string | null; held_by: string | null; held_at: string | null; merged_into_card_id: string | null; firm_scope: string; run_id: string; closed_by: string | null }>()
+    ).results ?? [];
+  for (const c of rows) {
+    const { stop, toldItIsLive } = await pendingStop(env, c.id);
+    if (!toldItIsLive) {
+      const by = stop?.by ?? (await whoPressed(env, c.held_by ?? c.closed_by));
+      const then: AfterStop = { to: "KEEP", state: c.state, held_reason: c.held_reason, held_by: c.held_by, held_at: c.held_at, merged_into_card_id: c.merged_into_card_id };
+      await appendEvent(env, {
+        eventType: STOP_WHILE_LANDING, actorType: "system", actorId: by.firmUserId, objectType: "work_card", objectId: c.id, firmScope: c.firm_scope,
+        payload: { what: "STOP", said: stop?.said || c.held_reason || "The card was closed.", run_id: c.run_id, then, by_name: by.firstName },
+      });
+    }
+    await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'OPEN', held_reason = NULL, held_by = NULL, held_at = NULL, merged_into_card_id = NULL, work_attempts = 0, work_steps = 0, lease_until = NULL,
+              next_action = 'Reading whether this went live before it was stopped.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1`,
+    ).bind(c.id).run();
+  }
+  return rows.map((c) => c.id);
 }
 
 /**
@@ -2873,7 +3035,7 @@ export async function mayMergeNow(env: Env, runId: string): Promise<{ answer: "Y
   if (at.status !== "CLAIMED" || at.phase !== "LAND" || at.current_run_id !== runId) return { answer: "NO", why: "this is no longer the card's landing" };
   if (at.held_at || at.merged_into_card_id || !["OPEN", "IN_PROGRESS"].includes(at.state)) return { answer: "NO", why: `the card is ${at.held_at ? "held" : at.merged_into_card_id ? "merged into another" : at.state.toLowerCase()}` };
   const { stop } = await pendingStop(env, at.id);
-  if (stop) return { answer: "NO", why: `${stop.by.firstName} ${WHAT_SAID[stop.what]}: "${stop.said.slice(0, 120)}"` };
+  if (stop) return { answer: "NO", why: `${stop.by.firstName} ${whatSaid(stop)}: "${stop.said.slice(0, 120)}"` };
   const unread = (await env.WP_OS_DB.prepare("SELECT author_id FROM work_card_note WHERE work_card_id = ?1 AND acknowledged_at IS NULL").bind(at.id).all<{ author_id: string }>()).results ?? [];
   const writer = unread.map((n) => approvingPartner(n.author_id)).find(Boolean);
   if (writer) return { answer: "WAIT", why: `${writer.firstName} wrote on this card and it has not been read yet` };
@@ -2891,7 +3053,7 @@ const SETTLE_TRIES = 3;
 async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport | null): Promise<RunOutcome | null> {
   const { stop } = await pendingStop(env, card.id);
   if (!stop) return null;
-  const { by, what, said } = stop;
+  const { by, what, said, then } = stop;
   if (report?.parts?.length) await recordPartReports(env, card.id, report.parts, "LAND");
   const parts = await readParts(env, card.id);
   const live = parts.filter((p) => p.merge_sha).map((p) => p.repo);
@@ -2919,7 +3081,7 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
     const change = what !== "CHANGES" ? "" : next ? " The change is not in it: I've started it as its own job, and a preview follows." : ` The change is not in it: email it to me as a new request and it is built on top.`;
     await tellBoth(
       env, card, by, "It is live", "live already",
-      `${by.firstName} ${WHAT_SAID[what]}, but too late: this job on ${where} was already merged, so it ${report?.status === "ok" ? "is live" : "is live or about to be"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
+      `${by.firstName} ${whatSaid(stop)}, but too late: this job on ${where} was already merged, so it ${report?.status === "ok" ? "is live" : "is live or about to be"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
       said,
     );
     return null;
@@ -2929,7 +3091,9 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
   const yes = yesOf(row);
   const open = await clearTheYes(env, card, row, by, what, said);
   if (merged === "NO") {
-    await tellBoth(env, card, by, ...WHAT_LABEL[what], `Stopped in time: nothing went live. ${by.firstName} ${WHAT_SAID[what]}, so ${yes} earlier yes no longer counts. ${WHAT_NEXT[what]}`, said);
+    const ended = then ? await endWhereSent(env, card, by, then) : false;
+    await tellBoth(env, card, by, ...WHAT_LABEL[what], `Stopped in time: nothing went live. ${by.firstName} ${whatSaid(stop)}, so ${yes} earlier yes no longer counts. ${ended ? whatNext(stop) : WHAT_NEXT[what]}`, said);
+    if (ended) return { finished: false, blocked: false, progressed: true, detail: `The landing was stopped before the merge: ${by.firstName} ${whatSaid(stop)}.` };
     if (what !== "STOP") return { finished: false, blocked: false, progressed: true, detail: `The landing was stopped before the merge: ${by.firstName} ${WHAT_SAID[what]}.` };
     return blockHeld(env, card, said, by);
   }
@@ -2944,6 +3108,7 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
     employee: PORTER_NAME,
     who: whoFor(card),
     detail: waitDetail("LANDING_UNCLEAR", { what: where, why: line.replace(/\.$/, "") }).slice(0, 900),
+    context: LANDING_UNCLEAR_CONTEXT,
   });
   return { finished: false, blocked: true, progressed: false, detail };
 }
@@ -3341,7 +3506,7 @@ async function holdCard(env: Env, card: WebPropertyChangeCard, row: WebPropertyC
 }
 
 /** The card waits on the partners because one of them said stop, and nothing can still land. */
-async function blockHeld(env: Env, card: WebPropertyChangeCard, said: string, by: Partner | null): Promise<RunOutcome> {
+async function blockHeld(env: Env, card: WebPropertyChangeCard, said: string, by: Stopper | null): Promise<RunOutcome> {
   await appendFinding(env, card.id, `Held by ${by?.email ?? "a partner"}: "${said.slice(0, 400)}". Nothing is built or landed until they say otherwise.`);
   const why = await blockCard(env, card, {
     reason: "a_question_for_you",
@@ -3927,12 +4092,7 @@ export async function runWebPropertyChangeCard(
   answerQuestion?: QuestionAnswerer,
   readIntent: ReplyIntentReader = defaultReadReplyIntent,
 ): Promise<RunOutcome> {
-  const card: WebPropertyChangeCard =
-    (await env.WP_OS_DB.prepare(
-      "SELECT id, title, kind, owner_id, state, COALESCE(work_attempts,0) AS work_attempts, firm_scope, requested_by_email, preview_first, result_recipient, preview_owner_id, request_json, description, block_answer, block_answered_at, block_answered_by, assigned_from_card_id FROM work_card WHERE id = ?1",
-    )
-      .bind(sweepCard.id)
-      .first<WebPropertyChangeCard>()) ?? sweepCard;
+  const card: WebPropertyChangeCard = (await readSiteCard(env, sweepCard.id)) ?? sweepCard;
   let row = await readWebPropertyChange(env, card.id);
   if (!row) {
     // A card marked with the kind but never opened at the door: try the stored request.

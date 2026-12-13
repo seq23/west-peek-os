@@ -15,6 +15,7 @@ import { z } from "zod";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
+import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { computeNextRun, type ScheduledJobRow } from "./jobs";
 
@@ -238,7 +239,7 @@ async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_i
   await db.batch([
     db.prepare(`UPDATE work_card SET held_reason = ?2, held_by = 'aie_wren', held_at = ?3, lease_until = NULL, waiting_until = NULL, next_action = 'Wren took this over.', updated_at = ?3
         WHERE id = ?1 AND held_by IS NULL`).bind(card.id, `Wren took this over (since ${at}): ${args.reason}`.slice(0, 1000), at),
-    db.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'taken over by Wren; withdrawn before a machine claimed it', updated_at = ?2 WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(card.id, at),
+    db.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'taken over by Wren; withdrawn before a machine claimed it', updated_at = ?2 WHERE work_card_id = ?1 AND status = 'QUEUED' AND NOT COALESCE(" + LANDING_HANDED_OUT + ", 0)").bind(card.id, at),
   ]);
   await appendEvent(env, { eventType: "work_card.taken_over_by_chief", actorType: "ai_employee", actorId: chief, objectType: "work_card", objectId: card.id, payload: { from: card.owner_id, reason: args.reason } });
   const { openChiefTurn } = await import("./partnerSession");

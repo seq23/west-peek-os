@@ -632,8 +632,14 @@ export const PARTNER_ASK_FIRST = `CASE WHEN task_class IN ('instruction-interpre
  * claimed a three-hour Opus build of finished work, ahead of the partner's new ask. Whatever path closes a card, its
  * Mac jobs (QUEUED or CLAIMED) close with it here — at the claim and at the running job's ping — never one closer at a
  * time. A CLAIMED job whose ping is then refused is stopped by its claimer ("no longer ours"). Returns what it closed.
+ *
+ * NEVER A LANDING A MACHINE WAS HANDED (13 Dec 2026). Stopped there it could be cut off between the merge and the deploy,
+ * with nobody told the site changed. It stops itself at the merge (`mayMergeNow` refuses a closed card) or it finishes,
+ * and its report is read either way (`reopenClosedLandings`).
  */
-export const CLOSED_CARD_RUN = `run_kind = 'LOCAL_JOB' AND status IN ('QUEUED', 'CLAIMED') AND EXISTS (SELECT 1 FROM work_card c
+export const LANDING_HANDED_OUT = `(json_extract(job_json, '$.phase') = 'LAND' AND EXISTS (SELECT 1 FROM subscription_seat_run h
+  WHERE h.work_card_id = subscription_seat_run.work_card_id AND h.attempt_count > 0 AND json_extract(h.job_json, '$.phase') = 'LAND'))`;
+export const CLOSED_CARD_RUN = `run_kind = 'LOCAL_JOB' AND status IN ('QUEUED', 'CLAIMED') AND NOT COALESCE(${LANDING_HANDED_OUT}, 0) AND EXISTS (SELECT 1 FROM work_card c
   WHERE c.id = subscription_seat_run.work_card_id AND (c.state IN ('DONE', 'CANCELLED') OR c.merged_into_card_id IS NOT NULL))`;
 
 export async function closeRunsOfClosedCards(env: Env, now: Date, runId: string | null = null): Promise<number> {

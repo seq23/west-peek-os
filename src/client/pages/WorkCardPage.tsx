@@ -98,16 +98,17 @@ export function WorkCardPage({
 
   async function move(id: string, state: string): Promise<void> {
     setBusy(true);
-    const res = await api<{ error?: string; detail?: string }>(`/api/work-cards/${id}`, { method: "PATCH", body: { state } });
+    const res = await api<{ error?: string; detail?: string; said?: string }>(`/api/work-cards/${id}`, { method: "PATCH", body: { state } });
     setBusy(false);
     if (res.status !== 200) setMessage(`Could not move it: ${res.data?.detail ?? res.data?.error ?? res.status}`);
+    else setMessage(res.data?.said ?? null);
     reload();
   }
 
   async function submitHold(): Promise<void> {
     if (holdReason.trim().length < 2) return;
     setBusy(true);
-    const res = await api<{ error?: string; detail?: string }>(`/api/work-cards/${cardId}/hold`, { method: "POST", body: { reason: holdReason.trim() } });
+    const res = await api<{ error?: string; detail?: string; said?: string }>(`/api/work-cards/${cardId}/hold`, { method: "POST", body: { reason: holdReason.trim() } });
     setBusy(false);
     if (res.status !== 200) {
       setMessage(`Could not hold it: ${res.data?.detail ?? res.data?.error ?? res.status}`);
@@ -115,7 +116,7 @@ export function WorkCardPage({
     }
     setHoldPromptOpen(false);
     setHoldReason("");
-    setMessage("Held. Nothing works this card until you release it.");
+    setMessage(res.data?.said ?? "Held. Nothing works this card until you release it.");
     reload();
   }
 

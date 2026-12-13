@@ -5,6 +5,7 @@ import { abandonRun } from "../ai/subscriptionSeats";
 import { canAccessPrivacyLabel } from "./authorize";
 import { getVisibleWorkCard } from "./workCards";
 import { partnerByEmail, partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
+import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { mergeRefusal, orderMergeTargets, type MergeTargetCard } from "../../shared/work/mergeCards";
 
 /**
@@ -54,6 +55,9 @@ export interface MergeOutcome {
   from?: string;
   into?: string;
   moved?: { messages: number; threads: number; files: number; runs_abandoned: number };
+  /** A site job on its way live: what is certain about it, for the screen. `pending`: nothing is merged until it has stopped. */
+  said?: string;
+  pending?: true;
 }
 
 interface CardRow {
@@ -98,6 +102,14 @@ export async function mergeCard(env: Env, input: MergeInput): Promise<MergeOutco
   const f = from!;
   const i = into!;
   const now = new Date();
+  const system = input.actor === SCRIPT_ACTOR || input.actor === CARRIED_BY_BUILD_ACTOR;
+
+  // A SITE JOB ON ITS WAY LIVE IS NOT FOLDED AWAY UNDER THE MAC (13 Dec 2026): a partner's button is a stop, and the merge
+  // happens once the landing has stopped in time; a build or a script has nobody's word to stop one with, so it waits.
+  const site = f.kind === WEB_PROPERTY_CHANGE_KIND ? await import("./webPropertyChange") : null;
+  if (system && (await site?.landingInHand(env, f.id))) return { ok: false, status: 409, reason: "That job is on its way live; it is not folded in until that is settled." };
+  const pressed = system ? null : await site?.pressStop(env, f.id, input.actor, { to: "MERGE", into: i.id, reason: input.reason ?? null }, `Merge into "${i.title.slice(0, 80)}"`);
+  if (pressed?.landing) return { ok: true, status: 200, from: f.id, into: i.id, said: pressed.said, pending: true };
 
   // THE FROM CARD LEAVES THE DESK FIRST. Guarded on `merged_into_card_id IS NULL` so two merges of
   // the same card racing each other produce exactly one; the loser sees zero rows and stops.
@@ -154,10 +166,9 @@ export async function mergeCard(env: Env, input: MergeInput): Promise<MergeOutco
   await bullet(env, f.id, `Merged into card ${i.id} ("${i.title.slice(0, 80)}") by ${who}: ${n(moved.messages, "email")}, ${n(moved.threads, "thread")} and ${n(moved.files, "file")} now read on that card; this one stays cancelled.${why}`);
   await bullet(env, i.id, `Folded in card ${f.id} ("${f.title.slice(0, 80)}", ${f.state.toLowerCase()} → cancelled) by ${who}: ${n(moved.messages, "email")}, ${n(moved.threads, "thread")} and ${n(moved.files, "file")} moved here; its notices and hand-offs read in this card's trail.${why}`);
 
-  const isScript = input.actor === SCRIPT_ACTOR || input.actor === CARRIED_BY_BUILD_ACTOR;
   await appendEvent(env, {
     eventType: "work_card.merged",
-    actorType: isScript ? "system" : "firm_user",
+    actorType: system ? "system" : "firm_user",
     actorId: input.actor,
     objectType: "work_card",
     objectId: i.id,
@@ -165,7 +176,8 @@ export async function mergeCard(env: Env, input: MergeInput): Promise<MergeOutco
     payload: { merge_id: id, from: f.id, into: i.id, from_state_before: f.state, reason: input.reason ?? null, ...moved },
   });
 
-  return { ok: true, status: 200, merge_id: id, from: f.id, into: i.id, moved };
+  await pressed?.tell();
+  return { ok: true, status: 200, merge_id: id, from: f.id, into: i.id, moved, ...(pressed ? { said: pressed.said } : {}) };
 }
 
 // ── THE ROUTES ──────────────────────────────────────────────────────────────────────────────────

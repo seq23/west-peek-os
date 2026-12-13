@@ -6,6 +6,9 @@ import { handleRequest } from "../src/worker/index";
 import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
 import { jobPhaseLine, mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
+import { CARRIED_BY_BUILD_ACTOR, mergeCard } from "../src/worker/services/mergeCards";
+import { takeOverCard } from "../src/worker/services/developerDirection";
+import { PARTNERS } from "../src/shared/registry/partners";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { firstReadOf } from "../src/worker/services/firstReadDecides";
 import { threadReference } from "../src/shared/email/thread";
@@ -345,6 +348,10 @@ describe("a button pressed while it lands is the same stop as a partner's word",
       expect(who, "how to undo it").toMatch(/reopen the card/i);
     }
     expect(await claimRun(env, MAC, ["claude_code", "codex"], new Date(), ["LOCAL_JOB"]), "no landing is left to run").toBeNull();
+    // Reopened, as the email says: it starts again from its preview and waits for a new yes.
+    expect((await call(SCOOTER, "PATCH", id, { state: "OPEN" })).status).toBe(200);
+    expect(await tick(id)).toMatchObject({ blocked: true });
+    expect((await landRuns(id)).map((r) => r.status)).toEqual(["ABANDONED"]);
   });
 
   it("cancel while the Mac checks: not called cancelled yet, the merge is refused, then cancelled and both told it stopped in time", async () => {
@@ -470,6 +477,7 @@ describe("a button pressed while it lands is the same stop as a partner's word",
     for (const who of both(from)) {
       expect(who).toMatch(/could not confirm whether this went live/);
       expect(who).not.toMatch(NOT_LIVE);
+      expect(who, "the preview email says nothing goes live; nobody knows that here").not.toMatch(/Preview ready/);
     }
     // Once nothing is landing, the same button simply closes the card.
     expect((await cancel(SCOOTER, id)).body.state).toBe("CANCELLED");
@@ -570,6 +578,7 @@ describe("a button pressed while it lands is the same stop as a partner's word",
     await cancel(SCOOTER, id);
     await report(run, { status: "failed", reason: "~/bin/land stopped: #21 IS MERGED, main is red", merged: "YES", merge_sha: "abc1234def" });
     await sweep();
+    await sweep();
     const again = await claimed(id);
     const from = sent.length;
     const res = await cancel(SCOOTER, id);
@@ -629,6 +638,31 @@ describe("a button pressed while it lands is the same stop as a partner's word",
     await report(again, REFUSED);
     await sweep();
     expect(await card(id)).toMatchObject({ held_by: "tail:fu_sequoia_taylor", held_reason: "Taken over by hand", held_at: "2026-12-13T11:00:00Z" });
+  });
+
+  it("a developer takes it over while the Mac has it: the landing that went back in the queue is still asked, and the takeover says so", async () => {
+    const id = await landing();
+    await claimed(id);
+    await db().prepare("UPDATE subscription_seat_run SET status = 'QUEUED', claimed_by = NULL WHERE work_card_id = ?1 AND status = 'CLAIMED'").bind(id).run();
+    const took = await takeOverCard(env, id, { why: "fixing it by hand", by: { partner: PARTNERS[0]!, viaTail: true, label: "Sequoia (developer)" }, enteredBy: "test" });
+    expect(took).toMatchObject({ ok: true, detail: expect.stringMatching(/if there is still time/) });
+    const again = await claimed(id);
+    expect(await mayMergeNow(env, again)).toMatchObject({ answer: "NO" });
+    const from = sent.length;
+    await report(again, REFUSED);
+    await sweep();
+    for (const who of both(from)) expect(who).toMatch(/The developer held the card/);
+    expect(String((await card(id)).held_reason)).toMatch(/fixing it by hand/);
+  });
+
+  it("a build that carries another job's branch never folds that job away while it lands", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    const other = await landing();
+    const out = await mergeCard(env, { fromCardId: id, intoCardId: other, actor: CARRIED_BY_BUILD_ACTOR });
+    expect(out).toMatchObject({ ok: false, reason: expect.stringMatching(/on its way live/) });
+    expect((await progressRun(env, { runId: run, deviceId: MAC })).accepted).toBe(true);
+    expect((await card(id)).state).not.toBe("CANCELLED");
   });
 
   it("a store that cannot be read is an error on the button, never 'cancelled'", async () => {

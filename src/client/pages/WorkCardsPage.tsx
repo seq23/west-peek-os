@@ -152,11 +152,12 @@ export function WorkCardsPage({
   const decksWaiting = (deck.data?.versions ?? []).filter((v) => v.state === "PROPOSED");
 
   async function move(id: string, state: string) {
-    const res = await api<{ error?: string; detail?: string }>(`/api/work-cards/${id}`, {
+    const res = await api<{ error?: string; detail?: string; said?: string }>(`/api/work-cards/${id}`, {
       method: "PATCH",
       body: { state },
     });
     if (res.status !== 200) setMessage(`Could not move it: ${res.data?.detail ?? res.data?.error ?? res.status}`);
+    else setMessage(res.data?.said ?? null);
     board.reload();
     // The record is a different query over the same rows, so reloading the board does not touch it.
     // Without this, reopening something leaves it showing in the record it has just left.
