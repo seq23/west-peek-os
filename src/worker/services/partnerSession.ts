@@ -211,11 +211,6 @@ export async function openPartnerSession(env: Env, input: SessionFiling): Promis
 /** The page and the schedule file the same card and hand it to the same sweep as email. */
 /** A card's title in plain words: the job's own words or "From Walker: …", never a generic "daily session" for them. */
 const plainTitle = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 90 ? `${one.slice(0, 89).trimEnd()}…` : one; };
-/**
- * `askedBy` (10 Dec 2026, "Testing wren and walker"): a hand-off of the part of a partner's EMAIL that speaks to this
- * chief. The card's requester is the partner who wrote it and the session's source is EMAIL, so the answer is emailed
- * to them; the chief.handoff mark leaves the turn no change power, and chiefTools refuses it every account tool.
- */
 export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string): Promise<string> {
   return (await fileChiefTurn(env, identity, employeeId, source, request, firmScope, title)).card;
 }
@@ -233,6 +228,10 @@ export const OPEN_HANDOFF_SQL = `SELECT c.id FROM partner_session s JOIN work_ca
 /**
  * A hand-off is one transaction: the card, its chief.handoff mark (what leaves the turn no change power), the partner
  * it answers and its session land together or not at all, and only where no open hand-off is already there.
+ *
+ * `askedBy` (10 Dec 2026, "Testing wren and walker"): a hand-off of the part of a partner's EMAIL that speaks to this
+ * chief. The card's requester is the partner who wrote it and the session's source is EMAIL, so the answer is emailed
+ * to them; the chief.handoff mark leaves the turn no change power, and chiefTools refuses it every account tool.
  */
 export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
   handoff?: { from: string; fromCard: string | null; askedBy: string | null }): Promise<{ card: string; joined: boolean }> {
