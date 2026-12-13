@@ -139,6 +139,56 @@ describe("a developer takeover", () => {
     expect(p.landed_at).toBeTruthy();
   });
 
+  it("a landed hand-back on a job Porter already opened as preview-first closes DONE (no 500), records whose word as the landing approval, and keeps who approved the plan", async () => {
+    // 13 Dec 2026: the hand-back of wc_911878f4 (topbarz-voting #29) failed with a 500 twice. Its row was opened by
+    // Porter as preview-first (preview_only = 1, publish_ready = 0) with no landing approval, so trigger 0220 refused
+    // the merge_sha write. The landed record now carries whose word took it live as the landing approval.
+    const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
+    const w = await card("Porter: Change voting.topbarz.xyz");
+    await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', state = 'IN_PROGRESS', requested_by_email = 'scooter@westpeek.ventures',
+         block_reason = 'a_question_for_you', blocked_at = '2026-12-09T21:44:15.402Z' WHERE id = ?1`,
+    ).bind(w).run();
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO web_property_change (work_card_id, target_repo, firm_scope, phase, publish_ready, preview_only, plan_approved_at, plan_approved_by)
+       VALUES (?1, 'topbarz-voting', 'west-peek', 'BUILD', 0, 1, '2026-12-09T20:09:17.598Z', 'fu_scooter_taylor')`,
+    ).bind(w).run();
+    await takeOverCard(env, w, { why: "building the site by hand", by, enteredBy: "test" });
+    const back = await handBackCard(env, w, {
+      note: "Built by hand, merged and live.", allDone: true, by, enteredBy: "test",
+      landed: { prUrl: "https://github.com/seq23/topbarz-voting/pull/29", mergeSha: "6341c269714e2b0f0580d5314ee334c878635df3", checkGreenAt: "2026-12-10T18:59:51Z", approvedBy: "Sequoia: topbarz can stay live", liveProof: "curl https://voting.topbarz.xyz -> 200" },
+    });
+    expect(back.ok, JSON.stringify(back)).toBe(true);
+    expect(back.ok && back.state).toBe("DONE");
+    expect((await row(w))!.state).toBe("DONE");
+    const p = (await env.WP_OS_DB.prepare("SELECT * FROM web_property_change WHERE work_card_id = ?1").bind(w).first<Record<string, unknown>>())!;
+    expect(p).toMatchObject({ pr_number: 29, merge_sha: "6341c269714e2b0f0580d5314ee334c878635df3", phase: "DONE", land_approved_by: "Sequoia: topbarz can stay live", plan_approved_by: "fu_scooter_taylor" });
+    expect(p.land_approved_at, "whose word took it live is the landing approval").toBeTruthy();
+  });
+
+  it("a landed hand-back the record still refuses is a 409 with the reason, never a 500, and leaves nothing half-written", async () => {
+    // A multi-repo job with a part still unmerged cannot be DONE (trigger 0236): the refusal is told, not crashed.
+    const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
+    const w = await card("Porter: Change two sites");
+    await env.WP_OS_DB.prepare(`UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', state = 'IN_PROGRESS', requested_by_email = 'scooter@westpeek.ventures' WHERE id = ?1`).bind(w).run();
+    await env.WP_OS_DB.prepare(`INSERT INTO web_property_change (work_card_id, target_repo, firm_scope, plan_approved_at) VALUES (?1, 'site-a', 'west-peek', '2026-12-09T20:00:00Z')`).bind(w).run();
+    await env.WP_OS_DB.prepare(`INSERT INTO web_property_change_part (work_card_id, repo, property_host) VALUES (?1, 'site-b', 'b.example.com')`).bind(w).run();
+    await takeOverCard(env, w, { why: "by hand", by, enteredBy: "test" });
+    const back = await handBackCard(env, w, {
+      note: "Site A is live.", allDone: true, by, enteredBy: "test",
+      landed: { prUrl: "https://github.com/seq23/site-a/pull/3", mergeSha: "abc1234def", checkGreenAt: "2026-12-10T18:59:51Z", approvedBy: "Scooter (reply inm_x)" },
+    });
+    expect(back.ok).toBe(false);
+    expect(!back.ok && back.status).toBe(409);
+    expect(!back.ok && back.detail).toMatch(/0236/);
+    const rw = (await row(w))!;
+    expect(rw.held_reason, "still taken over: nothing was handed back").toBeTruthy();
+    const notes = Number((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card_note WHERE work_card_id = ?1").bind(w).first<{ n: number }>())!.n);
+    expect(notes, "no orphan note").toBe(0);
+    const p = (await env.WP_OS_DB.prepare("SELECT merge_sha FROM web_property_change WHERE work_card_id = ?1").bind(w).first<{ merge_sha: string | null }>())!;
+    expect(p.merge_sha, "the merge is not half-recorded").toBeNull();
+  });
+
   it("--covers: his emails the developer already answered do not reopen the card; one he did not list still does", async () => {
     const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
     const siteJob = async (label: string) => {
