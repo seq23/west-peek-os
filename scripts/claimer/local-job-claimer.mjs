@@ -45,6 +45,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { JOB_CLASSES, loadRoles } from "../lib/model-roles.mjs";
 import { openSignInWindow } from "../chiefs/browser.mjs";
+import { PACKAGES_STUCK, packagesReady } from "./packages.mjs";
 
 /**
  * THE DUTY MODULE IS RELOADED WHEN THE REPO MOVES. This claimer is a launchd daemon that lives for
@@ -539,10 +540,12 @@ async function cycle() {
   const lid = readLidState();
   noteLid(lid);
   if (lid.away) return { worked: false };
+  // THEN THE PACKAGES, so the heartbeat below already says when they could not be installed.
+  const packages = packagesReady(REPO_ROOT);
   await call("/api/subscription-seats/heartbeat", {
     device_id: DEVICE_ID,
     hostname: hostname(),
-    agent_version: agentVersionFor(codeStuck),
+    agent_version: agentVersionFor(packages.stuck ?? codeStuck),
     seats: [SEAT],
     capabilities: ["local_job", ...Object.keys(DUTIES).map((k) => k.toLowerCase())],
   });
@@ -550,6 +553,8 @@ async function cycle() {
   // so a job queued behind a key finds it. Names are logged; values go process → vault.mjs stdin only.
   await pullSecretHandoffs();
   await pullChiefSignIns();
+  // A job waits in the queue rather than run on packages that are not what the code asks for.
+  if (!packages.ok) return { worked: false };
   const claimed = await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND] });
   const run = claimed.body?.run;
   if (!run) return { worked: false };
@@ -694,7 +699,7 @@ function selfTest() {
       return agentVersionFor(null) === "jobs-1" && agentVersionFor("dirty") === `jobs-1 ${CODE_STUCK_MARK}dirty` && agentVersionFor("checkout_failed").length <= 60 &&
         nextCodeStuck(null, { reason: "dirty", stuck: "dirty" }) === "dirty" && nextCodeStuck("dirty", { reason: "fetch_failed" }) === "dirty" && nextCodeStuck("dirty", { reason: "no_git" }) === "dirty" &&
         nextCodeStuck("dirty", { reason: "current" }) === null && nextCodeStuck("diverged", { reason: "fast_forwarded", updated: true }) === null &&
-        /agent_version: agentVersionFor\(codeStuck\)/.test(src.slice(src.indexOf("async function cycle()"))) && health.includes(`%${CODE_STUCK_MARK}%`);
+        /agent_version: agentVersionFor\(packages\.stuck \?\? codeStuck\)/.test(src.slice(src.indexOf("async function cycle()"))) && health.includes(`%${CODE_STUCK_MARK}%`);
     }],
     ["the seat claimer and the Meet listener restart on new code too, only when idle and never mid-call (#355)", () => {
       const seat = readFileSync(path.join(REPO_ROOT, "scripts", "claimer", "subscription-seat-claimer.mjs"), "utf8");
@@ -740,6 +745,13 @@ function selfTest() {
       const claimAt = body.indexOf("/api/subscription-seats/claim");
       const returnsAt = body.indexOf("if (lid.away) return { worked: false };");
       return lidAt > 0 && returnsAt > lidAt && heartbeatAt > returnsAt && claimAt > heartbeatAt;
+    }],
+    ["the packages are checked after the lid and before the heartbeat, and nothing is claimed until they are what the lockfile says", () => {
+      const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
+      const health = readFileSync(path.join(REPO_ROOT, "src", "worker", "services", "health.ts"), "utf8");
+      const body = src.slice(src.indexOf("async function cycle()"), src.indexOf("async function toolPresent"));
+      const order = ["if (lid.away) return { worked: false };", "packagesReady(REPO_ROOT)", "/api/subscription-seats/heartbeat", "if (!packages.ok) return { worked: false };", "/api/subscription-seats/claim"].map((part) => body.indexOf(part));
+      return order.every((at, i) => at > (i ? order[i - 1] : 0)) && agentVersionFor(PACKAGES_STUCK).length <= 60 && health.includes(`${PACKAGES_STUCK}:`);
     }],
     ["the lid is logged once per change of state, never once per cycle", () => {
       const lines = [];

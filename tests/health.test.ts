@@ -125,6 +125,13 @@ describe("the health board", () => {
     await beat();
     expect((await macCode())?.state).toBe("DOWN");
 
+    // A package that could not be installed stops every job on the Mac, and the remedy is not the dirty checkout's.
+    await beat("jobs-1 code-stuck:packages_failed");
+    const packages = await macCode();
+    expect(packages?.state).toBe("DOWN");
+    expect(packages?.reading).toContain("taking no jobs");
+    expect(packages?.remedy).not.toBe(down?.remedy);
+
     await beat("jobs-1");
     expect((await macCode())?.state).toBe("OK");
   });
