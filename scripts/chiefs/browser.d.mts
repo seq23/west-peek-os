@@ -11,14 +11,20 @@ export function isPublicVenueUrl(url: string): { origin: string; mode: string; p
 export function detectCaptchaResponse(input?: { status?: number; headers?: Record<string, string>; url?: string }): { detected: boolean; reason: string | null };
 export function detectCaptchaPage(input?: { url?: string; title?: string; bodyText?: string; frameUrls?: string[]; selectors?: string[] }): { detected: boolean; reason: string | null };
 export function isPaymentFrame(frameUrls?: string[]): boolean;
+export function isCodeInput(element?: { auto?: string; name?: string; aria?: string; label?: string; labels?: string; title?: string }): boolean;
+export function actToolOffered(answer: unknown): boolean;
+export function browserLogFile(chief: string, home?: string): string;
+export function logLine(input: { at: string; chief: string; tag?: string; tool: string; url?: string | null; action?: string | null; effect?: string | null; outcome: string }): string;
 export function isCardInput(element?: { auto?: string; name?: string; aria?: string; label?: string; title?: string }): boolean;
 export function gate(input: { site: { mode: string; private: boolean; publicVenue?: boolean } | null; lane: string; kind: "read" | "act"; effect?: string; mayChange?: boolean }): { ok: boolean; code?: string; approval?: boolean; tell?: boolean };
 export function wrapUntrusted(origin: string, text: string): string;
 type Result = Promise<{ ok: boolean; code?: string; url?: string; page?: string; approval?: string; detail?: string; reason?: string | null }>;
 export function createChiefBrowser(input: { chief: string; worker: (tool: string, args: Record<string, unknown>) => Promise<any>; lane: () => string },
-  deps?: { launch?: (dir: string, options: Record<string, unknown>) => Promise<any>; upstream?: (request: any) => Promise<any>; home?: string; now?: () => number; judge?: ((facts: Record<string, unknown>) => Promise<string | null>) | null }): {
+  deps?: { launch?: (dir: string, options: Record<string, unknown>) => Promise<any>; upstream?: (request: any) => Promise<any>; home?: string; now?: () => number; judge?: ((facts: Record<string, unknown>) => Promise<string | null>) | null;
+    logFile?: string; tag?: string; onEntry?: (entry: { tool: string; ok: boolean; code: string | null; line: string }) => void }): {
   open(input: { url: string; public_venue?: boolean }): Result; read(): Result;
   act(input: { action: string; target: Record<string, unknown>; value?: string; effect?: string; what?: string }): Result; close(): Promise<void>; downloads(): number;
+  pagesRead(): number; actionsDone(): number;
 };
 export const KEYCHAIN_DEFAULTS: readonly string[];
 export function launchSession(dir: string, options: Record<string, unknown>, chromium?: unknown): Promise<any>;

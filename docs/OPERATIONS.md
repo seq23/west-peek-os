@@ -89,6 +89,21 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   reply abandons a live run and parks one new run with his words above the brief ("Changed course:
   …"). The partner's holds and profile (`practicesForCard`) open every prompt; "remember" lines go
   through `recordProfileNotes`, which refuses LP names. Each attempt uses its own private working folder.
+- **A chief’s browser lane** (`scripts/chiefs/browser.mjs`, the West Peek OS twin of Simone’s browser in
+  Boss OS). Each chief has its own headless Chrome profile at `~/.west-peek-os/chiefs/<chief>/chrome`, driven
+  only through `browser_open`, `browser_read` and `browser_act` from the locked session above (dontAsk, no
+  settings, no connectors, no Claude in Chrome). It opens a listed site, or a public https page with
+  `public_venue: true`. It never types a password or a verification code, never goes past a CAPTCHA, never
+  pays, accepts terms or changes an account without the partner’s tap, and never downloads.
+  `browser_act` is offered when a listed site allows actions or the turn may change things. Every open,
+  read and act is one line in `~/.west-peek-os/chiefs/<chief>/browser.log`: where (origin and path, never
+  the query) and how it ended. The line never holds page text or a typed value. If the log cannot be
+  written, the page is refused. Proof of the lane:
+  `node scripts/vault/vault.mjs run -- node scripts/chiefs/browser-proof.mjs --chief wren|walker --url <public https page>`
+  runs one marked TEST session through `partner-session.mjs` with a TEST door in place of the Worker (no
+  listed sites; mail, Drive, GitHub, approvals and cards refused). Its verdict is the last line of that
+  chief’s log. No page read is `NAMED STOP [NO_PAGE_READ]` and no action is `NAMED STOP [NO_ACTION_DONE]`,
+  both exit 3.
 - **Wren’s team evidence.** With the chief tool broker enabled, Wren can read her West Peek OS
   reports’ aims, latest scorecards, recent AI and scheduled job receipts and active jobs without
   an employee assigned. Public output excerpts appear for completed, accepted runs outside

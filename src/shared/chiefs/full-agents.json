@@ -95,6 +95,7 @@
       },
       "browser": {
         "state": "have",
+        "note": "proven by a real TEST run on 12 Dec 2026 (scripts/chiefs/browser-proof.mjs: a public page opened and one link clicked, PASS pages=2 actions=1); every page and action is one line in ~/.west-peek-os/chiefs/wren/browser.log",
         "proof": [
           {
             "path": "scripts/duties/partner-session.mjs",
@@ -103,6 +104,14 @@
           {
             "path": "src/worker/services/chiefTools.ts",
             "shows": "input.tool === \"browser_sites\""
+          },
+          {
+            "path": "scripts/chiefs/browser-proof.mjs",
+            "shows": "stop(3, \"NO_PAGE_READ\""
+          },
+          {
+            "path": "scripts/chiefs/browser.mjs",
+            "shows": "export function logLine("
           }
         ]
       },
@@ -235,6 +244,7 @@
       },
       "browser": {
         "state": "have",
+        "note": "proven by a real TEST run on 12 Dec 2026 (scripts/chiefs/browser-proof.mjs: a public page opened and one link clicked, PASS pages=2 actions=1); every page and action is one line in ~/.west-peek-os/chiefs/walker/browser.log",
         "proof": [
           {
             "path": "scripts/duties/partner-session.mjs",
@@ -243,6 +253,14 @@
           {
             "path": "src/worker/services/chiefTools.ts",
             "shows": "input.tool === \"browser_sites\""
+          },
+          {
+            "path": "scripts/chiefs/browser-proof.mjs",
+            "shows": "stop(3, \"NO_PAGE_READ\""
+          },
+          {
+            "path": "scripts/chiefs/browser.mjs",
+            "shows": "export function logLine("
           }
         ]
       },
