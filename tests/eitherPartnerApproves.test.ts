@@ -4,7 +4,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
-import { jobPhaseLine, mayMergeNow, parkPhase, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { jobPhaseLine, mayMergeNow, parkPhase, pressStop, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
 import { CARRIED_BY_BUILD_ACTOR, mergeCard } from "../src/worker/services/mergeCards";
 import { scheduleWork } from "../src/worker/services/chiefWork";
@@ -400,6 +400,16 @@ describe("a button pressed while it lands is the same stop as a partner's word",
       expect(who).toMatch(/undo this change on joinwestpeek\.com/);
       expect(who).not.toMatch(NOT_LIVE);
     }
+  });
+
+  it("cancel in the second it goes live: the finished job is never written cancelled", async () => {
+    const id = await landing();
+    await report(await claimed(id), MERGED);
+    await sweep();
+    const from = sent.length;
+    expect(await pressStop(env, id, "fu_scooter_taylor", { to: "CANCEL" }, "Stop this work")).toMatchObject({ landing: true, said: expect.stringMatching(/already live on joinwestpeek\.com/) });
+    expect((await card(id)).state).toBe("DONE");
+    expect(sent.length).toBe(from);
   });
 
   it("cancel twice: one stop and one email each, and the second press says the same thing", async () => {

@@ -2933,10 +2933,13 @@ const STOPPED_BY_BUTTON: Record<"CANCEL" | "HOLD" | "MERGE", string> = {
 export async function pressStop(env: Env, cardId: string, pressedBy: string, then: Exclude<AfterStop, { to: "KEEP" }>, words: string): Promise<PressedStop | null> {
   const card = await readSiteCard(env, cardId);
   const row = card?.kind === WEB_PROPERTY_CHANGE_KIND ? await readWebPropertyChange(env, cardId) : null;
-  if (!card || !row || row.phase === "DONE") return null;
+  if (!card || !row || (row.phase === "DONE" && card.state !== "DONE")) return null;
   const where = row.property_host ?? row.target_repo;
   const undo = `To undo it, email os@joinwestpeek.com "undo this change on ${where}".`;
   const silent = async () => undefined;
+  const tooLate: PressedStop = { landing: true, said: `This is already live on ${where}, so it can't be stopped. ${undo}`, tell: silent };
+  // It finished between the door reading the card and this: a live job is never written cancelled or held.
+  if (row.phase === "DONE") return tooLate;
   // Both were told it is live and nothing is running any more: the card may be put away, and the screen says what stays true.
   if (row.phase === "LAND" && !row.current_run_id && (await pendingStop(env, cardId)).toldItIsLive) {
     return { landing: false, said: `Done, but the change itself is already live on ${where}. ${undo}`, tell: silent };
@@ -2944,7 +2947,7 @@ export async function pressStop(env: Env, cardId: string, pressedBy: string, the
   const taken = await takeBackTheYes(env, card, row, await whoPressed(env, pressedBy), "STOP", words, then);
   if (!taken) return null;
   if (!taken.landing) return { landing: false, said: STOPPED_BY_BUTTON[then.to], tell: taken.tell ?? silent };
-  if (taken.live) return { landing: true, said: `This is already live on ${where}, so it can't be stopped; only its last checks are running. ${undo}`, tell: silent };
+  if (taken.live) return tooLate;
   // The sweep must be able to read the Mac's answer, or ask for one: a card waiting on somebody goes back in its line.
   const stopping = "Stopping: this was already on its way live. It stops if there is still time.";
   await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND state IN ('OPEN', 'IN_PROGRESS')").bind(card.id, stopping).run();

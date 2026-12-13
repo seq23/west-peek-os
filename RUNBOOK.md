@@ -76,6 +76,9 @@ does for them, and the three doors opened on 6 Oct 2026. Deploys: a green `main`
   a question that is not a job, a missing key (the SECRET line), the Mac asleep (nothing — it
   resumes), a subscription reset (nothing), one email after three failed tries (reply "try again"),
   and a DNS record at the registrar (nothing to email — add the record; re-checked for 7 days).
+- **A stop by button** ("Stop this work", "Hold for me", "Drop it", "Merge into…") is the same stop as the word
+  (`pressStop`, 13 Dec 2026). While the Mac is landing the job the card is not closed yet: the Mac is refused at the merge,
+  or it finishes, and both partners hear which. A landing a machine was handed is never cut off, whoever closed the card.
 - Nothing else is a stop. A missing asset is a placeholder plus a "Still missing" line; a RUNBOOK
   "never" rule is obeyed and recorded as a decision; an odd ask is built as its nearest sensible
   reading. `validate:open-repo-door` fails the build on any other wait.
