@@ -460,6 +460,13 @@ export function landedProblem(l: HandBackLanded): string | null {
   return null;
 }
 
+/** The rule text of a trigger's RAISE(ABORT, ...) in a D1 error, or null for any other failure (which stays a 500). */
+function triggerRefusal(e: unknown): string | null {
+  const msg = e instanceof Error ? `${e.message} ${e.cause instanceof Error ? e.cause.message : ""}` : String(e);
+  if (!/SQLITE_CONSTRAINT_TRIGGER/.test(msg)) return null;
+  return msg.replace(/^D1_ERROR:\s*/, "").split(": SQLITE_CONSTRAINT")[0]!.trim();
+}
+
 export async function handBackCard(env: Env, cardId: string, input: { note: string; allDone: boolean; by: Director; enteredBy: string; finishedAt?: string | null; now?: Date; covers?: readonly string[]; landed?: HandBackLanded | null }): Promise<TakeoverOutcome> {
   const note = input.note.trim();
   if (note.length < 3) return { ok: false, status: 400, error: "invalid_input", detail: "note is required: what the developer did" };
@@ -507,6 +514,8 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
   const state = waitOnPartner ? (card.state === "DONE" ? "IN_PROGRESS" : card.state) : close ? "DONE" : "OPEN";
   const stmts: D1PreparedStatement[] = [];
   // The proof goes in BEFORE the card's state changes: trigger 0219 reads it on the DONE update, in this batch.
+  // Whose word took it live IS the landing approval: a row Porter opened preview-first (0238) is refused a merge
+  // without one (trigger 0220; the 13 Dec 2026 500 on wc_911878f4). Who approved the plan is kept, never overwritten.
   if (landed) {
     const m = landed.prUrl.trim().match(PR_URL_RE)!;
     const repo = (landed.repo ?? "").trim() || m[1]!;
@@ -517,7 +526,8 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
       ).bind(card.id, repo, card.firm_scope),
       env.WP_OS_DB.prepare(
         `UPDATE web_property_change SET pr_url = ?2, pr_number = ?3, check_state = 'GREEN', check_green_at = ?4, merge_sha = ?5, landed_at = ?6,
-                live_proof = COALESCE(?7, live_proof), plan_approved_by = ?8, plan_approved_at = COALESCE(plan_approved_at, ?6), phase = 'DONE', updated_at = ?6
+                live_proof = COALESCE(?7, live_proof), plan_approved_by = COALESCE(plan_approved_by, ?8), plan_approved_at = COALESCE(plan_approved_at, ?6),
+                land_approved_at = ?6, land_approved_by = ?8, phase = 'DONE', updated_at = ?6
           WHERE work_card_id = ?1`,
       ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, landed.approvedBy.trim()),
     );
@@ -543,8 +553,15 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
         .bind(card.id, now, "Answered by the developer's work during the takeover.", card.held_at ?? "", noteId),
     );
   }
-  // One batch: a refused UPDATE leaves no orphan note behind.
-  await env.WP_OS_DB.batch(stmts);
+  // One batch: a refused UPDATE leaves no orphan note behind. A row rule that refuses it (a trigger's RAISE) is a
+  // 409 naming that rule, never a 500: the developer sees what the record still needs.
+  try {
+    await env.WP_OS_DB.batch(stmts);
+  } catch (e) {
+    const refused = triggerRefusal(e);
+    if (refused) return { ok: false, status: 409, error: "refused_by_record", detail: refused };
+    throw e;
+  }
   await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
   return { ok: true, card_id: card.id, state, detail: words };
 }
