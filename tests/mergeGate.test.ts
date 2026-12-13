@@ -120,3 +120,38 @@ describe("a landing that failed says what GitHub shows", () => {
     expect(withMergedFacts(failed, [{ repo: "a", state: "OPEN", sha: null }, { repo: "b", state: null, sha: null }], true)).not.toHaveProperty("merged");
   });
 });
+
+/**
+ * THE DUTY ITSELF, NOT ITS HELPER (13 Dec 2026). The import of this module once sat inside the duty's header comment:
+ * every test above passed and every landing on the Mac would have stopped on a name that did not exist.
+ */
+describe("the duty that lands, run for real", () => {
+  const realPath = process.env.PATH;
+  afterEach(() => void (process.env.PATH = realPath));
+  const ghSays = (state: string) => {
+    const bin = mkdtempSync(path.join(tmpdir(), "duty gh "));
+    writeFileSync(path.join(bin, "gh"), `#!/bin/bash\necho '{"state":"${state}","mergeCommit":null}'\n`);
+    chmodSync(path.join(bin, "gh"), 0o755);
+    process.env.PATH = `${bin}:${realPath}`;
+    return bin;
+  };
+
+  it("a landing that does not go says what GitHub shows", async () => {
+    ghSays("OPEN");
+    const duty = (await import(`${"../scripts/duties/web-property-change.mjs"}`)) as { run: (job: unknown, ctx: unknown) => Promise<Record<string, unknown>> };
+    const report = await duty.run({ phase: "LAND", target_repo: "x", pr: { url: "https://github.com/seq23/x/pull/7", number: 7 } }, {});
+    expect(report).toMatchObject({ phase: "LAND", status: "failed", merged: "NO", reason: expect.stringContaining("LAND refused") });
+  });
+
+  it("one PR is landed only through the question: with no answer, land never runs", async () => {
+    const dir = ghSays("OPEN");
+    const ran = path.join(dir, "ran");
+    const land = path.join(dir, "land");
+    writeFileSync(land, `#!/bin/bash\ntouch "${ran}"\n`);
+    chmodSync(land, 0o755);
+    const duty = (await import(`${"../scripts/duties/web-property-change.mjs"}`)) as { landOne: (input: unknown) => Promise<unknown> };
+    const out = await duty.landOne({ land, pr: { url: "https://github.com/seq23/x/pull/7", number: 7 }, cwd: dir, jobDir: dir, ctx: {} });
+    expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("YES_NOT_CONFIRMED") });
+    expect(existsSync(ran)).toBe(false);
+  });
+});

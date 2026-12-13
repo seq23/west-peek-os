@@ -16,7 +16,6 @@
  *          `lib/pages-delivery.mjs`), asks `gh` for the PR and watches `gh pr checks` to a terminal
  *          state · reports GREEN/RED/PENDING as observed. "Never take an agent's word that CI is
  *          green" — and never that it set a variable either.
-import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
  *   LAND   REFUSED unless the job carries a recorded plan approval AND a recorded green check
  *          (`landGate` below; `validate:no-land-without-approval` reads it) · `~/bin/land <pr>`
  *          merges, watches main, deploys · the merge SHA from `gh` · `claude -p` (the land model)
@@ -67,6 +66,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
 import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../lib/private-proof.mjs";
@@ -1803,7 +1803,7 @@ async function prStateOf(url, opts = {}) {
 }
 
 /** ~/bin/land on one PR, with the yes asked for again right before the merge (merge-gate.mjs). */
-function landOne({ land, pr, cwd, jobDir, ctx }) {
+export function landOne({ land, pr, cwd, jobDir, ctx }) {
   const gated = landEnv(process.env, jobDir, ctx.land ?? {});
   // On the claimer's log: the one line that shows the question was really put at the merge, and what came back.
   const said = (a) => {
