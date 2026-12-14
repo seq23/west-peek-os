@@ -4,8 +4,10 @@ import { exchangeCode, refreshTokens } from "./googleClient";
 import { bytesOfBase64, readMail } from "./mail";
 import { DRIVE_ID, type Upload } from "./chiefDriveUpload";
 
+// "manual", never "error": Cloudflare's fetch throws on "error" before it calls anyone, so no account ever connected
+// (14 Dec 2026). A redirect comes back as a 3xx, which every caller already treats as not ok, so a token never follows one.
 const googleFetch: typeof fetch = (url, init = {}) =>
-  fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) });
+  fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(15_000) });
 
 export type ChiefGoogleService = "gmail" | "calendar" | "drive" | "docs" | "sheets";
 type Scalar = string | number | boolean;

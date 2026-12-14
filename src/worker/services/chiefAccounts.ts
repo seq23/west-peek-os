@@ -204,7 +204,8 @@ export async function handleChiefGoogleCallback(ctx: RouteContext): Promise<Resp
       return back("failed");
     }
     return back("connected");
-  } catch {
+  } catch (error) {
+    console.error("NAMED STOP [CHIEF_GOOGLE_CONNECT_FAILED]", error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : "unknown");
     return back("failed");
   }
 }

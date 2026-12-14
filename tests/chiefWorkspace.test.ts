@@ -116,7 +116,9 @@ beforeEach(async () => {
     if (href === "https://openidconnect.googleapis.com/v1/userinfo") return Response.json({ email: providerAddress, email_verified: true });
     if (href === "https://oauth2.googleapis.com/revoke") return Response.json({ error: "fixture" }, { status: revokeStatus });
     expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${access}`);
-    expect(init?.redirect).toBe("error");
+    // As Cloudflare's own fetch does: any value but these two throws before Google is called.
+    if (!["follow", "manual"].includes(String(init?.redirect))) throw new TypeError('Invalid redirect value, must be one of "follow" or "manual"');
+    expect(init?.redirect).toBe("manual"); // a token never follows a redirect
     expect(init?.method).toBe("GET");
     if (onRead) return onRead();
     const target = new URL(href);
