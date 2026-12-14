@@ -8,6 +8,8 @@ import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import type { Env } from "../src/worker/env";
 import { applyGoNoGo, categoryRival, contentHashes, fileDraft, NAMES_CARD_PREFIX, runDrip, runDripPass, runTlcCard, runTlcDaily, type TlcDealRow, type TlcEventRow } from "../src/worker/services/learningClub";
 import { namesWanted, personCleared, type NameDeps } from "../src/worker/services/tlcNamedPerson";
+import { applyOwnerContact } from "../src/worker/services/tlcOwnerInstruction";
+import { handleMustPitch } from "../src/worker/services/tlcMustPitch";
 import { promoteProspects, readyCount, startedThisWeek } from "../src/worker/services/tlcVolume";
 import { sendDraftNotice, unlistedDrafts } from "../src/worker/services/tlcDraftNotice";
 import { PILOT_INVITE, processBrandReplies } from "../src/worker/services/tlcBrandReply";
@@ -31,6 +33,7 @@ const sends: Array<{ to: string; subject: string; text: string }> = [];
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const mailbox = gmailReadStub({ sentMail: true });
 
+let mailDown = false;
 const people: string[] = [];
 const yes: NameDeps = { person: async (_e, i) => { people.push(i.name); return !/team/i.test(i.name); }, page: async () => "Partnerships: Maya Chen maya@brand.example, Rhode Team team@brand.example" };
 const modelDown: NameDeps = { ...yes, person: async () => null };
@@ -49,6 +52,7 @@ beforeAll(() => {
       return Response.json({ id: `gm_${sends.length}` });
     }
     if (u.includes("api.resend.com")) {
+      if (mailDown) return new Response("down", { status: 500 });
       const b = JSON.parse(String(init?.body)) as { to: string | string[]; subject: string; text?: string };
       sends.push({ to: String(b.to), subject: b.subject, text: b.text ?? "" });
       return Response.json({ id: `re_${sends.length}` });
@@ -68,6 +72,7 @@ beforeEach(async () => {
     await run("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, backup_json, switch_deadline, go_no_go_date) VALUES (?1, ?2, ?3, 'EVENING', ?4, 'A hands-on evening.', 'TOPIC_READY', '[]', ?5, ?6, ?7, ?8)", `tlc_${m}`, m, d, topic, m.replace("-", "").padEnd(32, "c"), backup, sw, go);
   }
   sends.length = 0;
+  mailDown = false;
   people.length = 0;
 });
 afterEach(async () => { await disposeTestDb(t); });
@@ -141,6 +146,13 @@ describe("1 · only a named person is written to", () => {
     expect((await one<{ n: number }>("SELECT COUNT(*) AS n FROM tlc_prospect WHERE dropped_reason IS NULL AND promoted_at IS NULL"))!.n).toBe(2);
     expect(await readyCount(env, "tlc_2027-03")).toBe(0);
     expect((await namesWanted(env, "tlc_2027-03", NOW)).map((w) => w.id).sort()).toEqual(["inbox", "teamonly"]);
+  });
+
+  it("a must-pitch brand whose page names nobody is a way-in item, never queued to its inbox", async () => {
+    await run("INSERT INTO tlc_must_pitch (id, month, brand, reason, added_by) VALUES ('mp1', '2027-03', 'Acme', 'r', 'Sequoia')");
+    const out = await handleMustPitch(env, { events: [{ id: "tlc_2027-03", month: "2027-03" }], existing: [], findings: [{ brand: "Acme", contact_name: "", contact_email: "partnerships@acme.example", contact_source_url: "https://acme.example/contact", pages_checked: [] }], firmScope: "west-peek", now: NOW }, async () => true, async () => "partnerships@acme.example");
+    expect(out.queued).toEqual([]);
+    expect(await one("SELECT state, why FROM tlc_way_in WHERE brand_key = 'acme'")).toEqual({ state: "OPEN", why: "no named person on the page" });
   });
 
   it("names research puts a person on the brand only when the page shows both; not found stays listed; search down marks nothing", async () => {
@@ -219,6 +231,14 @@ describe("2 · follow-ups to unnamed contacts are held", () => {
     expect(sends.map((s) => s.text).join()).not.toContain("to nobody");
   });
 
+  it("a held brand she gives a contact for goes back on the drip, to her contact", async () => {
+    await deal("acme");
+    await drip();
+    expect((await dealRow("acme")).hold_reason).toBe("NEEDS_NAME");
+    await applyOwnerContact(env, { brand: "acme", brandKey: "acme", email: "ana@acme.example", contactName: "Ana Ruiz", angle: null, months: ["2027-03"] }, [{ id: "tlc_2027-03", month: "2027-03", topic: "x" }] as never, NOW);
+    expect(await dealRow("acme")).toMatchObject({ hold_reason: null, contact_email: "ana@acme.example", next_send_at: expect.any(String) });
+  });
+
   it("an address she gave, or one the brand's own reply sent us to, still goes to her for approval", async () => {
     await openGate();
     await deal("hers", { contact_source_url: "owner-supplied:Sequoia" });
@@ -244,6 +264,8 @@ describe("3 · February is a free pilot", () => {
 
   it("on and after 15 and 18 Dec it keeps its topic and goes ahead; Parker gets one free-room card; nothing else is opened", async () => {
     await migrate0331();
+    // Even with another backup still unused, the pilot mark alone keeps the topic.
+    await run("UPDATE tlc_event SET backup_json = json_set(json_remove(backup_json, '$.applied_at'), '$.topic', 'Another Topic') WHERE id = 'tlc_2027-02'");
     for (const day of ["2026-12-15", "2026-12-18", "2027-01-05", "2027-01-30"]) await runTlcDaily(env, new Date(`${day}T13:30:00Z`));
     expect(await event("2027-02")).toMatchObject({ topic: "Find Your Voice: AI for creators", status: "TOPIC_READY", dropped_at: null, swap_flagged_at: null });
     const cards = (await t.db.prepare("SELECT title, description FROM work_card WHERE kind = 'TLC_BOOKING_PACK' AND title LIKE '%February%'").all<{ title: string; description: string }>()).results;
@@ -284,6 +306,10 @@ describe("3 · February is a free pilot", () => {
     sends.length = 0;
     expect((await go(false)).finished).toBe(false);
     expect(sends).toEqual([]);
+    mailDown = true;
+    expect((await go(true)).finished).toBe(false);
+    expect((await event("2027-02")).booking_pack_at).toBeNull();
+    mailDown = false;
     expect((await go(true)).finished).toBe(true);
     const mail = sends.at(-1)!;
     expect(mail.to).toBe("sequoia@westpeek.ventures");

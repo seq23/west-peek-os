@@ -460,6 +460,7 @@ describe("the Learning Club in the database", () => {
     const brands = JSON.stringify({ brands: [
       { month: "2027-01", brand: "Leaf Co", category: "Tea brands", contact_name: "Ana Lee", contact_email: "ana@leaf.example", contact_source_url: "https://leaf.example/team", why_fit: "they run tastings" },
       { month: "2027-01", brand: "Guess Co", contact_email: "guess@guess.example", contact_source_url: "https://guess.example/about" },
+      { month: "2027-01", brand: "Nameless Co", contact_name: "", contact_email: "hello@leafless.example", contact_source_url: "https://leafless.example/contact" },
       { month: "2027-01", brand: "Dead Co", contact_email: "a@dead.example", contact_source_url: "https://dead.example/x" },
     ] });
     // ONE CLUB PER TICK (24 Oct 2026): three open clubs take three ticks, nearest month first, and each
@@ -468,7 +469,7 @@ describe("the Learning Club in the database", () => {
     const tick = async (at: Date) => {
       await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(opened.cardId).run();
       return sweepOnce(env, at, {
-        tlc: (e, c) => runTlcCard(e, c, { search: async (_e, _a, prompt) => { prompts.push(prompt); return { ok: true, text: brands, detail: "ok" }; }, urlCheck: live, pageText: async (u) => (u.includes("leaf") ? "Partnerships: Ana Lee, ana@leaf.example" : "no address here"), now: at }),
+        tlc: (e, c) => runTlcCard(e, c, { search: async (_e, _a, prompt) => { prompts.push(prompt); return { ok: true, text: brands, detail: "ok" }; }, urlCheck: live, pageText: async (u) => (u.includes("leafless") ? "Write to hello@leafless.example" : u.includes("leaf") ? "Partnerships: Ana Lee, ana@leaf.example" : "no address here"), now: at }),
       });
     };
     // TWO SMALLER SEARCHES PER CLUB (24 Oct 2026): a club's must-pitch brands alone, then three of Wynn's own.

@@ -292,7 +292,6 @@ export function backupOf(ev: Pick<TlcEventRow, "backup_json">): TlcBackup | null
  * was due. Counts cash yeses (any tier but Product) and whether a Title partner said yes.
  */
 export async function applyBackupSwitch(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<"SWITCHED" | "KEPT" | null> {
-  if (isPilot(ev)) return null;
   const backup = backupOf(ev);
   const yes = (await dealsFor(env, ev.id)).filter((d) => !["DECLINED", "STOPPED"].includes(d.stage) && (d.yes_at || ["CALL", "WAITING_ON_OWNERS", "AGREED", "PAID", "DELIVERED"].includes(d.stage)));
   const said = { cashYes: yes.filter((d) => d.tier !== "PRODUCT").length, titleYes: yes.some((d) => d.tier === "TITLE") };
