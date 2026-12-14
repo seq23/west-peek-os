@@ -293,6 +293,7 @@ describe("3 · February is a free pilot", () => {
     const view = (pilot: boolean) => ({ topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
     expect(renderBrandPitch(view(true))).toContain(PILOT_WORDS);
     expect(renderBrandPitch(view(true))).not.toMatch(/\$\d/);
+    expect(renderBrandPitch(view(true))).not.toMatch(/25\+|your goals|your product/);
     expect(renderBrandPitch(view(false))).toMatch(/\$\d/);
     expect(renderBrandPitch(view(false))).not.toContain(PILOT_WORDS);
     await openGate();

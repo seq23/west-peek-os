@@ -117,7 +117,8 @@ function openDocument(id: string): void {
 }
 
 function backupOf(e: TlcEvent): { topic: string } | null {
-  if (!e.backup_json) return null;
+  // A free pilot never switches, so it has no backup to show.
+  if (!e.backup_json || e.pilot === 1) return null;
   try {
     const b = JSON.parse(e.backup_json) as { topic?: unknown };
     return typeof b.topic === "string" ? { topic: b.topic } : null;
