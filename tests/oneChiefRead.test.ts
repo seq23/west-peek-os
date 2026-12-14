@@ -125,10 +125,12 @@ describe("one new email costs one read, by the writer's own chief", () => {
   });
 
   it("an answer that lists none of his own words is read again in the same tick, never round and round", async () => {
+    await sweep();
+    asked.length = 0;
     answer = both({ door: "ANSWER", reason: "a question" }, firstRead({ asks: ["words he never wrote"] }));
     await deliver("Not his words", `Please ${ASK}.`);
     answer = () => firstRead({ asks: [ASK] });
-    await sweep();
+    await sendUnderstoodReplies(env, new Date());
     expect(asked).toHaveLength(2);
     expect(sent.at(-1)!.text).toContain(ASK);
   });
@@ -167,6 +169,9 @@ describe("the chief's read decides before any name or pattern in the words does"
     answer = both({ door: "ANSWER", intent: "QUESTION", question: "has Wynn told her", reason: "he asks whether it was said" });
     await deliver("Told her yet", "Wynn, tell Sequoia: the hall is booked. Did that go out?");
     expect((await all("Told her yet")).map((c) => c.kind)).toEqual(["PARTNER_SESSION"]);
+    answer = both({ door: "ROUTE", seat: "Walker", reason: "Walker should check this with her first" });
+    await deliver("Check it first", "Wynn, tell Sequoia: the hall is ours.");
+    expect((await all("Check it first")).map((c) => c.kind), "the read gave it to Walker, whatever the pattern says").toEqual(["PARTNER_SESSION"]);
     answer = both({ door: "ROUTE", seat: "Wynn", reason: "a message for Wynn to pass on" });
     await deliver("Now tell her", "Wynn, tell Sequoia: the hall is booked.");
     const [desk] = await all("Now tell her");
@@ -241,5 +246,32 @@ describe("a reply is read by the writer's own chief, whoever's card it is on", (
     const gotIt = sent.filter((s) => s.text.includes("small hall"));
     expect(gotIt.map((s) => s.to)).toEqual([SEQUOIA]);
     expect(gotIt[0]!.text, "a reply was handed to nobody").not.toContain("gave it to me");
+  });
+
+  it("Scooter's reply on work Walker gave to Wynn gets a receipt that claims no new hand-over", async () => {
+    answer = both({ door: "ROUTE", seat: "Wynn", reason: "venue outreach" });
+    await deliver("Second hall", `Please ${ASK}.`);
+    await sweep();
+    const wynn = (await cards("Second hall")).find((c) => c.owner_id === "aie_wynn")!;
+    const { token } = await startThread(env, { objectType: "work_card", objectId: wynn.id, cardKind: "TEST", employee: "Wynn", to: SCOOTER, subject: "Wynn: second hall", firmScope: "west-peek" });
+    answer = () => JSON.stringify({ ...JSON.parse(replyIntent({ changes: "make it April", reason: "a change" })), ...JSON.parse(firstRead({ asks: ["make it April"] })) });
+    await deliver("Re: Wynn: second hall", "Actually make it April.", crypto.randomUUID(), SCOOTER, threadReference(token));
+    await sweep();
+    const receipt = sent.find((s) => s.text.includes("make it April"))!;
+    expect(receipt.to).toBe(SCOOTER);
+    expect(receipt.text).not.toContain("gave it to me");
+  });
+
+  it("a reply on a finished job's thread is never given the long new-email read", async () => {
+    const id = "wc_finished_job";
+    await t.db.prepare("INSERT INTO work_card (id, title, requested_by_email, firm_scope, created_by, owner_type, owner_id, state) VALUES (?1, 'Finished', ?2, 'west-peek', 'system', 'AI', 'aie_wynn', 'DONE')").bind(id, SCOOTER).run();
+    expect((await t.db.prepare("SELECT COUNT(*) AS n FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id WHERE c.state = 'OPEN'").first<{ n: number }>())!.n, "he has website jobs open, so the join is asked").toBeGreaterThan(0);
+    const { token } = await startThread(env, { objectType: "work_card", objectId: id, cardKind: "TEST", employee: "Wynn", to: SCOOTER, subject: "Wynn: finished", firmScope: "west-peek" });
+    answer = () => replyIntent({ door: "ANSWER", reason: "a remark", sites: [] });
+    asked.length = 0;
+    await deliver("Re: Wynn: finished", "The westpeek.agency page reads well.", crypto.randomUUID(), SCOOTER, threadReference(token));
+    const reads = asked.filter((a) => a.prompt.includes("reads well") && a.prompt.includes("A Managing Partner of West Peek wrote"));
+    expect(reads.length).toBeGreaterThan(0);
+    for (const r of reads) expect(r.prompt).not.toContain("first_read");
   });
 });
