@@ -4,6 +4,8 @@ import { parseDecision } from "../src/shared/work/employeeLoop";
 import type { Env } from "../src/worker/env";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "../src/worker/services/chiefAccounts";
 import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
+import { STOP_LINE, asksUsToStop } from "../src/worker/services/outsideStop";
+import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { decideApproval } from "../src/worker/services/approvals";
 import { applyDecision, type CardRow } from "../src/worker/services/employeeWork";
 import { firmMailToken, infoMailbox, readInfoInbox, sweepInfoInbox, writtenToUs } from "../src/worker/services/firmMailbox";
@@ -194,5 +196,31 @@ describe("any employee writes from it, on one partner's yes", () => {
     await decideApproval(env, { type: "HUMAN", firmUserId: owner.firmUserId, roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, approval, "approved");
     expect(sent).toHaveLength(0);
     await t.db.prepare("UPDATE outside_email_allow SET allowed = 1 WHERE item_id = 'info_inbox'").run();
+  });
+
+  it("a first email says how to stop and where we are, and a person who says stop is never written to again, approved or not", async () => {
+    const card = await cardOf("wc_info_optout");
+    await asWyatt(card, '{"action":"email","to":"cy@acme.test","subject":"Hello","text":"Hello Cy."}');
+    const row = (await t.db.prepare("SELECT c.approval_id, a.payload_json FROM chief_correspondence c JOIN approval_card a ON a.id = c.approval_id WHERE c.work_card_id = 'wc_info_optout'").first<{ approval_id: string; payload_json: string }>())!;
+    const text = (JSON.parse(row.payload_json) as { text: string }).text;
+    expect(text).toContain(STOP_LINE);
+    expect(text.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+
+    kv.set("info_inbox:cursor_ms", String(NOW.getTime()));
+    mailbox = [{ id: "msg-stop-1", at: NOW.getTime() + 1000, from: "Cy <Cy@Acme.test>", subject: "Re: Hello", body: "Stop.\r\n\r\nCy" },
+      { id: "msg-keep-1", at: NOW.getTime() + 2000, from: "Di <di@acme.test>", subject: "Re: Hello", body: `Happy to talk.\r\n\r\nOn Mon, Dec 14, 2026 at 9:00 AM Wyatt <x@y.test> wrote:\r\n> ${STOP_LINE}` }];
+    await sweepInfoInbox(env, new Date(NOW.getTime() + 5 * 60_000));
+    expect((await t.db.prepare("SELECT address FROM outside_email_stop").all<{ address: string }>()).results).toEqual([{ address: "cy@acme.test" }]);
+
+    await decideApproval(env, { type: "HUMAN", firmUserId: owner.firmUserId, roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, row.approval_id, "approved");
+    expect(sent, "a draft approved after the stop does not go").toHaveLength(0);
+    expect(await t.db.prepare("SELECT failure FROM chief_correspondence WHERE work_card_id = 'wc_info_optout'").first<string>("failure")).toBe("RECIPIENT_ASKED_TO_STOP");
+    await cardOf("wc_info_optout2");
+    expect(await chiefCorrespondence(env, "aie_wyatt", "wc_info_optout2", { op: "prepare", to: "CY@acme.test", subject: "Hi", text: "Hello again" })).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+  });
+
+  it("knows a request to stop from ordinary words", () => {
+    for (const yes of ["stop", "Please stop.", "STOP\n\nCy", "Please remove me from your list", "unsubscribe"]) expect(asksUsToStop(yes), yes).toBe(true);
+    for (const no of ["Stop by any time next week", "We can stop at the deck and go from there", `Sounds good\n\n> ${STOP_LINE}`]) expect(asksUsToStop(no), no).toBe(false);
   });
 });

@@ -169,6 +169,7 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
   }
   // Loaded here, not at the top: the door reaches the executor, and the executor sends through this file.
   const { handleInboundEmail, headersOfRaw } = await import("../effects/inboundEmail");
+  const { recordStop } = await import("./outsideStop");
   const token = (await firmMailToken(env, own, fetchImpl))!;
   const list = await gmail<{ messages?: Array<{ id: string }> }>(token, `messages?maxResults=50&q=${encodeURIComponent(`in:inbox after:${Math.floor(since / 1000)}`)}`, fetchImpl);
   const metas = (await Promise.all((list.messages ?? []).map((m) => metaOf(token, m.id, fetchImpl)))).filter((m) => m.at > since).sort((a, b) => a.at - b.at).slice(0, PER_TICK);
@@ -177,6 +178,10 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
     if (writtenToUs((name) => meta.header(name), own)) {
       const raw = await rawOf(token, meta.id, fetchImpl);
       const headers = headersOfRaw(raw);
+      // Kept before anything else works the email; if it cannot be kept, the email is read again next time. One whose
+      // words cannot be read never holds up the rest: the door below puts it on the desk.
+      const words = await readMail(raw).then((m) => m.text, () => "");
+      await recordStop(env, { from: addressIn(meta.header("from")), text: words, messageId: meta.id });
       // Only Google's own verdict on who sent it: a sender can write this header into their own message.
       const verdict = raw.split(/\r?\n\r?\n/, 1)[0]!.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/).find((l) => /^authentication-results:\s*mx\.google\.com;/i.test(l));
       headers.delete("authentication-results");
