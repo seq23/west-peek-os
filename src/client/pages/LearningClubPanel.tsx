@@ -729,7 +729,7 @@ function RoomSize(props: { ev: TlcEvent; onSaved: () => void }): JSX.Element {
   };
   return (
     <div className="small" data-testid={`tlc-room-${props.ev.id}`}>
-      Room: {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people · Goal ${goal.goalUsd.toLocaleString("en-US")} from sponsors (costs up to ${goal.costBudgetUsd.toLocaleString("en-US")}){" "}
+      Room: {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people{props.ev.pilot === 1 ? " · free, so no sponsor goal" : ` · Goal $${goal.goalUsd.toLocaleString("en-US")} from sponsors (costs up to $${goal.costBudgetUsd.toLocaleString("en-US")})`}{" "}
       {!open && <button type="button" className="link-button" onClick={() => setOpen(true)}>Change the room size</button>}
       {msg && <span className="muted"> {msg}</span>}
       {open && (
