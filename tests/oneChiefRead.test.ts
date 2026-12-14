@@ -23,6 +23,9 @@ vi.mock("../src/worker/ai/runAi", async (real) => ({
 const { handleInboundEmail } = await import("../src/worker/effects/inboundEmail");
 const { sendUnderstoodReplies, briefBlockFor } = await import("../src/worker/services/partnerUnderstood");
 
+const { startThread } = await import("../src/worker/services/emailThread");
+const { threadReference } = await import("../src/shared/email/thread");
+
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; text: string }> = [];
@@ -31,11 +34,11 @@ const ASK = "book the hall for the March dinner";
 const both = (o: Parameters<typeof replyIntent>[0], first: string | null = firstRead({ asks: [ASK], holds: ["nothing signed yet"] })) => () =>
   JSON.stringify({ ...JSON.parse(replyIntent(o)), ...(first ? { first_read: JSON.parse(first) } : {}) });
 
-async function deliver(subject: string, body: string, id: string = crypto.randomUUID()) {
-  const auth = `mx.cloudflare.net; spf=pass smtp.mailfrom=${SCOOTER}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
-  const text = [`From: Scooter <${SCOOTER}>`, "To: os@joinwestpeek.com", `Subject: ${subject}`, `Message-ID: <${id}@mail.test>`, "", body].join("\r\n");
-  const headers = new Headers({ from: `Scooter <${SCOOTER}>`, subject, "authentication-results": auth, "message-id": `<${id}@mail.test>` });
-  await handleInboundEmail({ from: SCOOTER, to: "os@joinwestpeek.com", headers, raw: new Blob([text]).stream(), rawSize: text.length }, env);
+async function deliver(subject: string, body: string, id: string = crypto.randomUUID(), from = SCOOTER, inReplyTo?: string) {
+  const auth = `mx.cloudflare.net; spf=pass smtp.mailfrom=${from}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
+  const text = [`From: Partner <${from}>`, "To: os@joinwestpeek.com", `Subject: ${subject}`, `Message-ID: <${id}@mail.test>`, ...(inReplyTo ? [`In-Reply-To: ${inReplyTo}`] : []), "", body].join("\r\n");
+  const headers = new Headers({ from: `Partner <${from}>`, subject, "authentication-results": auth, "message-id": `<${id}@mail.test>`, ...(inReplyTo ? { "in-reply-to": inReplyTo } : {}) });
+  await handleInboundEmail({ from, to: "os@joinwestpeek.com", headers, raw: new Blob([text]).stream(), rawSize: text.length }, env);
 }
 const cards = async (subject: string) => (await t.db.prepare("SELECT id, owner_id, state FROM work_card WHERE title LIKE ?1 OR description LIKE ?1 ORDER BY created_at").bind(`%${subject}%`).all<{ id: string; owner_id: string; state: string }>()).results;
 
@@ -63,7 +66,7 @@ beforeEach(() => {
 /** The bell on Scooter's desk for that email. */
 const notice = async (subject: string) => (await t.db.prepare("SELECT title FROM notification WHERE body LIKE ?1 ORDER BY created_at DESC LIMIT 1").bind(`"${subject}" arrived at%`).first<{ title: string }>())?.title;
 /** Every tick until the mail in hand is settled (a tick takes two). */
-const sweep = async () => { for (let i = 0; i < 3; i += 1) await sendUnderstoodReplies(env, new Date()); };
+const sweep = async () => { for (let i = 0; i < 10; i += 1) await sendUnderstoodReplies(env, new Date()); };
 
 describe("one new email costs one read, by the writer's own chief", () => {
   it("a new email is read once, and the Got it and the brief come from that read", async () => {
@@ -220,5 +223,23 @@ describe("the chief's read decides before any name or pattern in the words does"
     await handleInboundEmail({ from: "x@evil.test", to: "os@joinwestpeek.com", headers, raw: new Blob([text]).stream(), rawSize: text.length }, env);
     expect(asked.filter((a) => a.prompt.includes("a new email to the firm's operating system"))).toEqual([]);
     expect((await t.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first<{ n: number }>())!.n).toBe(sessionsBefore);
+  });
+});
+
+describe("a reply is read by the writer's own chief, whoever's card it is on", () => {
+  const SEQUOIA = "sequoia@westpeek.ventures";
+  it("Sequoia replying on a card that works for Scooter is read by Wren, at the door and for her Got it", async () => {
+    const id = "wc_scooters_job";
+    await t.db.prepare("INSERT INTO work_card (id, title, requested_by_email, firm_scope, created_by, owner_type, owner_id, state) VALUES (?1, 'Scooter job', ?2, 'west-peek', 'system', 'AI', 'aie_wynn', 'OPEN')").bind(id, SCOOTER).run();
+    const { token } = await startThread(env, { objectType: "work_card", objectId: id, cardKind: "TEST", employee: "Wynn", to: SEQUOIA, subject: "Wynn: the hall", firmScope: "west-peek" });
+    answer = () => JSON.stringify({ ...JSON.parse(replyIntent({ changes: "use the small hall", reason: "a change" })), ...JSON.parse(firstRead({ asks: ["use the small hall"] })) });
+    await deliver("Re: Wynn: the hall", "Please use the small hall.", crypto.randomUUID(), SEQUOIA, threadReference(token));
+    expect(asked.map((a) => a.employee)).toEqual(["aie_wren"]);
+    expect(asked[0]!.prompt, "a reply's read is the short one: an approval waits for nothing extra").not.toContain("first_read");
+    await sweep();
+    expect(asked.filter((a) => a.prompt.includes("small hall")).map((a) => a.employee)).toEqual(["aie_wren", "aie_wren"]);
+    const gotIt = sent.filter((s) => s.text.includes("small hall"));
+    expect(gotIt.map((s) => s.to)).toEqual([SEQUOIA]);
+    expect(gotIt[0]!.text, "a reply was handed to nobody").not.toContain("gave it to me");
   });
 });

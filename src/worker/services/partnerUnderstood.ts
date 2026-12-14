@@ -1099,7 +1099,8 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
    * old fallback that settled from the OS's own read after ten minutes. An email with no words has nothing to read.
    */
   if (!understood.brief.reader && written.trim()) {
-    await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1")
+    // A door read that gave none of his asks is dropped here, so this email waits behind new mail like any other unread one.
+    await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2, brief_json = NULL WHERE inbound_message_id = ?1")
       .bind(row.id, `${WAITING_FOR_READER}: ${understood.readersTried.join("; ") || "no reader"}`.slice(0, 400))
       .run();
     return false;
