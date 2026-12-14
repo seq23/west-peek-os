@@ -6,7 +6,8 @@ import { buildAuthUrl, isGoogleConfigured } from "../effects/googleClient";
 import { boundedText, exchangeChiefConsent, refreshChiefConsent, revokeChiefConsent, verifyChiefAccount, type ChiefGoogleService } from "../effects/chiefGoogleWorkspace";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { chiefCoverageAllows, operatingStopped, OPERATIONS_ENABLED } from "./chiefControls";
+import { operatingStopped, OPERATIONS_ENABLED } from "./chiefControls";
+import { firmMailReady, firmMailToken, infoMailbox, isFirmMailbox } from "./firmMailbox";
 import { decryptSecret, encryptSecret, secretDoorConfigured } from "./secretHandoff";
 
 const CALLBACK = "/api/chief-google/callback";
@@ -39,24 +40,25 @@ function principalFor(ctx: RouteContext, chiefId: string) {
     ? chief.principal : null;
 }
 
-/**
- * THE FIRM'S SHARED INBOX (her words 14 Dec 2026: "either cheif should be able to check info@westpeek inbox and retrieve
- * things and do things"). One partner connects it once, and both chiefs use that one connection; only the partner who
- * connected it can switch it off or disconnect it. Every other account stays its own partner's alone.
- */
-export const SHARED_INBOX = "info@westpeek.ventures";
+/** The account ref of a mailbox the firm reads itself (firmMailbox.ts), with no partner signed in. */
+const FIRM_REF = "firm";
 
 async function readAccount(env: Env, principalId: string, address: string) {
   return env.WP_OS_DB.prepare("SELECT address, token_ref, enabled, disconnecting FROM chief_google_account WHERE principal_id = ? AND address = ?")
     .bind(principalId, address).first<Account>();
 }
 
-/** This partner's accounts, plus the shared inbox whoever connected it. `mine` is false only for the other partner's connection of it. */
+/**
+ * This partner's accounts, with the mailboxes the firm reads itself always among them: the info mailbox and the
+ * partner's own. `by_firm` marks one nobody had to connect. A partner who switched their own mailbox off keeps it off.
+ */
 export async function chiefAccountList(env: Env, principalId: string) {
-  const { results } = await env.WP_OS_DB.prepare(`SELECT principal_id, address, enabled, disconnecting FROM chief_google_account
-    WHERE principal_id = ?1 OR address = ?2 ORDER BY address`)
-    .bind(principalId, SHARED_INBOX).all<Omit<Account, "token_ref"> & { principal_id: string }>();
-  return results.map((row) => ({ address: row.address, enabled: row.enabled === 1, disconnecting: row.disconnecting === 1, mine: row.principal_id === principalId }));
+  const { results } = await env.WP_OS_DB.prepare("SELECT address, enabled, disconnecting FROM chief_google_account WHERE principal_id = ?1 ORDER BY address")
+    .bind(principalId).all<Omit<Account, "token_ref">>();
+  const own = results.map((row) => ({ address: row.address, enabled: row.enabled === 1, disconnecting: row.disconnecting === 1, by_firm: false }));
+  const partner = PARTNERS.find((p) => p.firmUserId === principalId)?.email.toLowerCase();
+  const firm = firmMailReady(env) ? [infoMailbox(env), partner].filter((a): a is string => Boolean(a) && !own.some((o) => o.address === a)) : [];
+  return [...firm.map((address) => ({ address, enabled: true, disconnecting: false, by_firm: true })), ...own];
 }
 
 function excluded(address: string): boolean {
@@ -70,17 +72,18 @@ function belongsToOtherPartner(address: string, principalId: string): boolean {
 export async function chiefAccountGate(env: Env, chiefId: string, address: string, service: ChiefGoogleService) {
   const chief = chiefSessionFor(chiefId);
   if (!chief || excluded(address) || belongsToOtherPartner(address, chief.principal.firmUserId) || await operatingStopped(env)) return null;
-  if (!await chiefCoverageAllows(env, chiefId, service === "gmail" ? "mail" : service, address)) return null;
-  if (address === SHARED_INBOX) {
-    const held = await env.WP_OS_DB.prepare("SELECT principal_id, token_ref, enabled, disconnecting FROM chief_google_account WHERE address = ?")
-      .bind(address).first<{ principal_id: string; token_ref: string; enabled: number; disconnecting: number }>();
-    return held?.enabled && !held.disconnecting ? { principalId: held.principal_id, ref: held.token_ref } : null;
+  // MAIL THE FIRM READS ITSELF: the info mailbox for both chiefs, and each chief's own partner's mailbox, always. A
+  // partner's own sign-in is used first where there is one (it can also label and archive); switched off, it is off.
+  const own = await readAccount(env, chief.principal.firmUserId, address);
+  const info = infoMailbox(env);
+  if (service === "gmail" && firmMailReady(env) && (address === info || address === chief.principal.email.toLowerCase())) {
+    if (own && (!own.enabled || own.disconnecting)) return null;
+    return { principalId: chief.principal.firmUserId, ref: own?.token_ref ?? FIRM_REF };
   }
   const domain = address.split("@")[1];
   const firmMail = service === "gmail" && (PARTNERS.some((partner) => partner.email.split("@")[1] === domain) || domain === "joinwestpeek.com");
-  if (chiefId === "aie_wren" && firmMail && address !== chief.principal.email) return null;
-  const row = await readAccount(env, chief.principal.firmUserId, address);
-  return row?.enabled && !row.disconnecting ? { principalId: chief.principal.firmUserId, ref: row.token_ref } : null;
+  if (chiefId === "aie_wren" && firmMail && address !== chief.principal.email && address !== info) return null;
+  return own?.enabled && !own.disconnecting ? { principalId: chief.principal.firmUserId, ref: own.token_ref } : null;
 }
 
 async function grantFor(env: Env, principalId: string, row: Pick<Account, "address" | "token_ref">) {
@@ -90,11 +93,16 @@ async function grantFor(env: Env, principalId: string, row: Pick<Account, "addre
   return grant?.success && grant.data.principalId === principalId && grant.data.address === row.address ? grant.data : null;
 }
 
-export async function chiefGoogleAccess(env: Env, principalId: string, address: string, tokenRef: string) {
-  const grant = await grantFor(env, principalId, { address, token_ref: tokenRef });
-  if (!grant || !isGoogleConfigured(oauthEnv(env))) return null;
-  const tokens = await refreshChiefConsent(oauthEnv(env), grant.refresh);
-  return tokens.access_token ? { access: tokens.access_token, refresh: grant.refresh } : null;
+export async function chiefGoogleAccess(env: Env, principalId: string, address: string, tokenRef: string, service: ChiefGoogleService) {
+  const grant = tokenRef === FIRM_REF ? null : await grantFor(env, principalId, { address, token_ref: tokenRef });
+  if (grant && isGoogleConfigured(oauthEnv(env))) {
+    const tokens = await refreshChiefConsent(oauthEnv(env), grant.refresh).catch(() => null);
+    if (tokens?.access_token) return { access: tokens.access_token, refresh: grant.refresh };
+  }
+  // No sign-in, or one that ended: the firm's own access reads and drafts. The gate has already said this chief may.
+  if (service !== "gmail" || !isFirmMailbox(env, address)) return null;
+  const access = await firmMailToken(env, address);
+  return access ? { access, refresh: access } : null;
 }
 
 const fail = (status: number, detail: string) => json({ detail }, { status, headers: privateHeaders });

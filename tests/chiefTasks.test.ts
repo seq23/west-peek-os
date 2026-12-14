@@ -1274,7 +1274,7 @@ async function preparedMessage(run: string, to: string, allowOutside = true) {
   const row = (await db.db.prepare("SELECT approval_id,effect_id,work_card_id FROM chief_correspondence WHERE id=?1").bind(id)
     .first<{ approval_id: string; effect_id: string; work_card_id: string }>())!;
   await db.db.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
-  if (allowOutside) await db.db.prepare("INSERT INTO outside_email_allow(item_type,item_id,allowed,changed_by) VALUES ('CARD',?1,1,'fixture')").bind(row.work_card_id).run();
+  await db.db.prepare("UPDATE outside_email_allow SET allowed = ?1 WHERE item_id = 'info_inbox'").bind(allowOutside ? 1 : 0).run();
   return { id, ...row };
 }
 const delivered = (simulated = false) => ({
@@ -1378,7 +1378,7 @@ it("new words for the same recipient replace the unsent draft: old card withdraw
     expect(await db.db.prepare("SELECT state FROM external_effect_request WHERE id=?1").bind(message.effect_id).first<string>("state")).toBe("DENIED");
     expect(await db.db.prepare("SELECT state FROM approval_card WHERE id=?1").bind(message.approval_id).first<string>("state")).toBe("rejected");
     expect(JSON.parse((await db.db.prepare("SELECT payload_json FROM approval_card WHERE id=?1").bind(row.approval_id).first<string>("payload_json"))!).text)
-      .toBe("TEST fixture, second words.");
+      .toContain("TEST fixture, second words.\n\nI am Wren, an AI member of the West Peek team.");
     // The withdrawn card can no longer be approved; the new one sends the new words once.
     expect((await decide(message.approval_id)).status).toBe(409);
     expect(delivery).not.toHaveBeenCalled();

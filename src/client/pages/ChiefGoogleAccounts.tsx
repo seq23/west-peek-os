@@ -6,8 +6,8 @@ interface Account {
   address: string;
   enabled: boolean;
   disconnecting: boolean;
-  /** False for the firm's shared inbox when the other partner connected it: usable, but theirs to switch off. */
-  mine: boolean;
+  /** A mailbox the firm reads itself: nobody connects it, and there is nothing to disconnect. */
+  by_firm: boolean;
 }
 
 export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) {
@@ -48,7 +48,7 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
   return (
     <section aria-labelledby={`google-accounts-${id}`}>
       <h4 id={`google-accounts-${id}`}>{name}’s Google accounts</h4>
-      <p>Connecting a Google account lets {name} read and change its Gmail, Calendar, Drive, Docs and Sheets: sort,
+      <p>{name} always reads your West Peek mailbox and the firm’s info mailbox, with nothing to connect. Connecting a Google account adds more: it lets {name} read and change its Gmail, Calendar, Drive, Docs and Sheets: sort,
         label, archive or trash mail, add filters, save plain-text drafts, move events, and make or edit your own files.
         {name} never sends mail from it, never shares or deletes a file for good, and never invites anyone outside the firm.
         It changes only files and events no one outside the firm can see, so it also reads who your calendar is shared with.
@@ -56,10 +56,10 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
       {loading && !data && <p>Loading accounts…</p>}
       {status !== null && status !== 200 && <p>Could not load Google accounts. <button type="button" onClick={reload}>Try again</button></p>}
       {notice && <p role="status">{notice}</p>}
-      {data?.accounts.filter((account) => !account.mine).map((account) => (
-        <p key={account.address} style={{ overflowWrap: "anywhere" }}>{account.address} · {account.enabled && !account.disconnecting ? "On" : "Off"} · shared by both chiefs, connected by the other partner</p>
+      {data?.accounts.filter((account) => account.by_firm).map((account) => (
+        <p key={account.address} style={{ overflowWrap: "anywhere" }}>{account.address} · On · read through West Peek itself, no sign-in needed</p>
       ))}
-      {data?.accounts.filter((account) => account.mine).map((account) => (
+      {data?.accounts.filter((account) => !account.by_firm).map((account) => (
         <div className="form-row" key={account.address}>
           <p style={{ overflowWrap: "anywhere" }}>{account.address} · {account.disconnecting ? "Revocation pending" : account.enabled ? "On" : "Off"}</p>
           <button type="button" role="switch" aria-checked={account.enabled} aria-label={`Access to ${account.address}`}

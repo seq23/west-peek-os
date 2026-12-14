@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { boundedText, readChiefWorkspace, workspaceRequest } from "../effects/chiefGoogleWorkspace";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
+import { infoMailbox } from "./firmMailbox";
 import { redactInputs } from "../ai/scrub";
 
 /*
@@ -24,9 +25,9 @@ export type MailAccount = { account: string; ok: true; threads: Thread[]; more: 
 async function readableInboxes(env: Env, chief: string): Promise<string[]> {
   const seat = chiefSessionFor(chief);
   if (!seat) return [];
-  // The shared inbox is in the daily read of the chief whose partner connected it, so the two never both work one email;
-  // the other chief opens it on request, through the same door.
-  const listed = (await chiefAccountList(env, seat.principal.firmUserId)).filter((a) => a.mine && a.enabled && !a.disconnecting);
+  // The info mailbox is worked as it arrives (firmMailbox.ts#sweepInfoInbox), so the daily read is the partner's own
+  // mail: the two chiefs never both work one email. Either opens the info mailbox on request, through the same door.
+  const listed = (await chiefAccountList(env, seat.principal.firmUserId)).filter((a) => a.address !== infoMailbox(env) && a.enabled && !a.disconnecting);
   const allowed: string[] = [];
   for (const { address } of listed) if (await chiefAccountGate(env, chief, address, "gmail")) allowed.push(address);
   return allowed;
@@ -49,7 +50,7 @@ async function readInbox(env: Env, chief: string, address: string): Promise<Mail
   try {
     const account = await chiefAccountGate(env, chief, address, "gmail");
     if (!account) return { account: address, ok: false, code: "MAIL_UNREADABLE", why: "access to this inbox ended" };
-    const tokens = await chiefGoogleAccess(env, account.principalId, address, account.ref);
+    const tokens = await chiefGoogleAccess(env, account.principalId, address, account.ref, "gmail");
     if (!tokens) return { account: address, ok: false, code: "MAIL_UNREADABLE", why: "the Google sign-in is unavailable" };
     const ids: { id?: string }[] = [];
     let pageToken: string | undefined;

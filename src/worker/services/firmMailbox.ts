@@ -1,0 +1,196 @@
+import { PARTNERS } from "../../shared/registry/partners";
+import type { Env } from "../env";
+import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailSendResult } from "../effects/googleClient";
+import { readMail } from "../effects/mail";
+import { isServiceAccountConfigured, serviceAccountToken } from "../effects/googleWorkspaceClient";
+import { redactInputs } from "../ai/scrub";
+
+/**
+ * THE FIRM'S OWN MAILBOXES, WITH NOBODY SIGNED IN (her words, 14 Dec 2026: the West Peek agents "should have 24/7 full
+ * time access" to the firm's info mailbox "to send and receive and read and each of our chiefs of staff should have
+ * access to our westpeek emails"). West Peek's Google Workspace lets the firm's service account read and send or draft
+ * as a mailbox on its domain, so there is no sign-in to expire and no partner to wait for.
+ *
+ *   the info mailbox   every employee: search and open (the `inbox` action), send and reply (chiefCorrespondence.ts,
+ *                      one partner's yes per email), and its new mail is worked by the same front door as os@.
+ *   a partner's own    that partner's chief of staff alone (chiefAccounts.ts#chiefAccountGate).
+ *
+ * The info mailbox's address is a setting the owner sets (WP_OS_INFO_MAILBOX); unset, every road here is off and says
+ * so. An address is only ever one of these three, chosen in code and never taken from a model's words: the permission
+ * itself would reach any mailbox on the domain.
+ */
+export function infoMailbox(env: Env): string | null {
+  const set = (env.WP_OS_INFO_MAILBOX ?? "").trim().toLowerCase();
+  const domains = PARTNERS.map((p) => p.email.toLowerCase().split("@")[1]);
+  return /^[^\s@]+@[^\s@]+$/.test(set) && domains.includes(set.split("@")[1]) ? set : null;
+}
+
+export function isFirmMailbox(env: Env, address: string): boolean {
+  const a = address.toLowerCase();
+  return a === infoMailbox(env) || PARTNERS.some((p) => p.email.toLowerCase() === a);
+}
+
+export const firmMailReady = (env: Env): boolean => isServiceAccountConfigured(env);
+
+const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const API = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+/** A token for one of the firm's mailboxes; null when the firm's key is not set. Throws when Google refuses. */
+export async function firmMailToken(env: Env, address: string | null, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  if (!address || !isFirmMailbox(env, address) || !firmMailReady(env)) return null;
+  return serviceAccountToken(env, [READ_SCOPE, GMAIL_COMPOSE_SCOPE], address.toLowerCase(), fetchImpl);
+}
+
+interface Meta { id: string; threadId: string; at: number; header: (name: string) => string; snippet: string }
+
+async function gmail<T>(token: string, path: string, fetchImpl: typeof fetch): Promise<T> {
+  const res = await fetchImpl(`${API}/${path}`, { headers: { authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Gmail answered ${res.status}`);
+  return (await res.json()) as T;
+}
+
+const WANTED = ["From", "To", "Subject", "Date", "Message-ID", "References", "List-Unsubscribe", "Precedence", "Auto-Submitted"];
+
+async function metaOf(token: string, id: string, fetchImpl: typeof fetch): Promise<Meta> {
+  const m = await gmail<{ id: string; threadId?: string; internalDate?: string; snippet?: string; payload?: { headers?: Array<{ name?: string; value?: string }> } }>(
+    token, `messages/${id}?format=metadata&${WANTED.map((h) => `metadataHeaders=${h}`).join("&")}`, fetchImpl);
+  const headers = m.payload?.headers ?? [];
+  return { id: m.id, threadId: m.threadId ?? "", at: Number(m.internalDate ?? 0), snippet: m.snippet ?? "",
+    header: (name) => headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? "" };
+}
+
+async function rawOf(token: string, id: string, fetchImpl: typeof fetch): Promise<string> {
+  const m = await gmail<{ raw?: string }>(token, `messages/${id}?format=raw`, fetchImpl);
+  const bin = atob(String(m.raw ?? "").replace(/-/g, "+").replace(/_/g, "/"));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
+const addressIn = (from: string): string => (/<([^<>\s]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
+const idOk = (id: string): boolean => /^[A-Za-z0-9_-]{5,64}$/.test(id);
+
+/** A sign-in code, link or password notice: its words are never handed to an employee (the mailbox is also a login). */
+const SIGN_IN_MAIL = /\b(?:verification code|security code|sign[- ]?in|log[- ]?in|one[- ]time|passcode|password|magic link|2fa|two[- ]factor|confirm your email)\b/i;
+
+// ── Read ─────────────────────────────────────────────────────────────────────────────────────
+
+export const INBOX_LIST_MAX = 10;
+const OPEN_MAX_CHARS = 12_000;
+
+/**
+ * What an employee sees of the info mailbox: the newest matches for a Gmail search, one line each with its id, or one
+ * whole message when `open` names an id from that list. Read-only: nothing is marked, moved or changed.
+ */
+export async function readInfoInbox(env: Env, ask: { query?: string; open?: string }, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; text: string }> {
+  try {
+    const token = await firmMailToken(env, infoMailbox(env), fetchImpl);
+    if (!token) return { ok: false, text: "The info mailbox could not be read: it is not set up here." };
+    if (ask.open) {
+      if (!idOk(ask.open)) return { ok: false, text: "That is not a message id from the inbox list." };
+      const meta = await metaOf(token, ask.open, fetchImpl);
+      if (SIGN_IN_MAIL.test(meta.header("subject"))) return { ok: true, text: `Message ${meta.id} is a sign-in or security notice; its words are not shown.` };
+      const mail = await readMail(await rawOf(token, ask.open, fetchImpl));
+      const text = [`From: ${meta.header("from")}`, `To: ${meta.header("to")}`, `Date: ${meta.header("date")}`, `Subject: ${meta.header("subject")}`, "", mail.text.slice(0, OPEN_MAX_CHARS),
+        ...(mail.files.length ? ["", `Files attached: ${mail.files.length}`] : [])].join("\n");
+      return { ok: true, text: redactInputs([text]).inputs[0]! };
+    }
+    const query = (ask.query ?? "in:inbox").slice(0, 300);
+    const list = await gmail<{ messages?: Array<{ id: string }> }>(token, `messages?maxResults=${INBOX_LIST_MAX}&q=${encodeURIComponent(query)}`, fetchImpl);
+    const metas = await Promise.all((list.messages ?? []).map((m) => metaOf(token, m.id, fetchImpl)));
+    if (!metas.length) return { ok: true, text: `Nothing in the info mailbox matches "${query}".` };
+    const lines = metas.map((m) => `[${m.id}] ${m.header("date")} · ${m.header("from")} · ${m.header("subject")} · ${SIGN_IN_MAIL.test(m.header("subject")) ? "(sign-in notice, not shown)" : m.snippet.slice(0, 160)}`);
+    return { ok: true, text: redactInputs([lines.join("\n")]).inputs[0]! };
+  } catch (err) {
+    return { ok: false, text: `The info mailbox could not be read just now (${err instanceof Error ? err.message.slice(0, 160) : "unknown"}). This is not "no mail".` };
+  }
+}
+
+/** The conversation a reply belongs to, from the message it answers. */
+export async function infoThread(env: Env, messageId: string, fetchImpl: typeof fetch = fetch): Promise<{ gmail_thread_id: string; in_reply_to: string; references: string[] } | null> {
+  if (!idOk(messageId)) return null;
+  const token = await firmMailToken(env, infoMailbox(env), fetchImpl);
+  if (!token) return null;
+  const meta = await metaOf(token, messageId, fetchImpl);
+  const replyTo = meta.header("message-id").replace(/^<|>$/g, "");
+  if (!replyTo || !meta.threadId) return null;
+  return { gmail_thread_id: meta.threadId, in_reply_to: replyTo, references: [...meta.header("references").matchAll(/<([^<>\s]+)>/g)].map((x) => x[1]!) };
+}
+
+// ── Send ─────────────────────────────────────────────────────────────────────────────────────
+
+/** Send from the info mailbox. Called only by the executor, after the approval is checked. Refuses; never another sender. */
+export async function sendAsInfo(
+  env: Env,
+  message: { to: string; subject: string; text: string; fromName: string; inReplyTo?: string; threadId?: string; references?: readonly string[] },
+  fetchImpl: typeof fetch = fetch,
+): Promise<GmailSendResult> {
+  const from = infoMailbox(env);
+  const token = await firmMailToken(env, from, fetchImpl);
+  if (!from || !token) throw new Error("NAMED STOP [INFO_MAILBOX_UNAVAILABLE]: nothing sent; the info mailbox is not set up here");
+  return sendViaGmail(token, { ...message, from }, fetchImpl);
+}
+
+// ── Receive ──────────────────────────────────────────────────────────────────────────────────
+
+const CURSOR = "info_inbox:cursor_ms";
+const EVERY_MINUTES = 5;
+const PER_TICK = 10;
+/** Account notices (the bank, the card processor): kept in the mailbox for anyone to read, never made into a task. */
+const NOTICE_DOMAINS = ["mercury.com", "stripe.com", "google.com", "cloudflare.com", "github.com", "anthropic.com"];
+
+/**
+ * Is this a message somebody wrote to the firm? Judged on the envelope alone, never on its words: our own agents
+ * (joinwestpeek.com, and the mailbox itself) would loop; a list, a bulk send, an auto-reply or a no-reply address has
+ * nobody to answer. A partner's own email always counts. Pure.
+ */
+export function writtenToUs(header: (name: string) => string, ownAddress: string): boolean {
+  const from = addressIn(header("from"));
+  if (PARTNERS.some((p) => p.email.toLowerCase() === from)) return true;
+  const domain = from.split("@")[1] ?? "";
+  if (!domain || from === ownAddress || domain === "joinwestpeek.com") return false;
+  if (NOTICE_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return false;
+  if (header("list-unsubscribe") || /\b(?:bulk|list|junk)\b/i.test(header("precedence"))) return false;
+  if (header("auto-submitted") && !/^no$/i.test(header("auto-submitted").trim())) return false;
+  return !/^(?:no-?reply|do-?not-?reply|notifications?|alerts?|mailer-daemon|postmaster|bounces?)\b/.test(from);
+}
+
+/**
+ * New mail in the info mailbox, worked through the same front door as os@: stored, read once, routed to the employee
+ * who owns it, deduplicated by its Message-ID (an email sent to both addresses is one email). Every five minutes on the
+ * Worker's own clock, day and night. The cursor moves only past what was handled, so Google being down loses nothing.
+ */
+export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetch = fetch): Promise<Array<{ id: string; did: string }>> {
+  const own = infoMailbox(env);
+  if (now.getUTCMinutes() % EVERY_MINUTES !== 0 || !own || !firmMailReady(env) || !env.WP_OS_KV) return [];
+  const since = Number(await env.WP_OS_KV.get(CURSOR));
+  if (!since) {
+    // The first run starts from now: the mail already there was handled by a person.
+    await env.WP_OS_KV.put(CURSOR, String(now.getTime()));
+    return [{ id: "-", did: "started watching" }];
+  }
+  // Loaded here, not at the top: the door reaches the executor, and the executor sends through this file.
+  const { handleInboundEmail, headersOfRaw } = await import("../effects/inboundEmail");
+  const token = (await firmMailToken(env, own, fetchImpl))!;
+  const list = await gmail<{ messages?: Array<{ id: string }> }>(token, `messages?maxResults=50&q=${encodeURIComponent(`in:inbox after:${Math.floor(since / 1000)}`)}`, fetchImpl);
+  const metas = (await Promise.all((list.messages ?? []).map((m) => metaOf(token, m.id, fetchImpl)))).filter((m) => m.at > since).sort((a, b) => a.at - b.at).slice(0, PER_TICK);
+  const out: Array<{ id: string; did: string }> = [];
+  for (const meta of metas) {
+    if (writtenToUs((name) => meta.header(name), own)) {
+      const raw = await rawOf(token, meta.id, fetchImpl);
+      const headers = headersOfRaw(raw);
+      // Only Google's own verdict on who sent it: a sender can write this header into their own message.
+      const verdict = raw.split(/\r?\n\r?\n/, 1)[0]!.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/).find((l) => /^authentication-results:\s*mx\.google\.com;/i.test(l));
+      headers.delete("authentication-results");
+      if (verdict) headers.set("authentication-results", verdict.replace(/^authentication-results:\s*/i, ""));
+      const bytes = new TextEncoder().encode(raw);
+      try {
+        await handleInboundEmail({ from: addressIn(meta.header("from")), to: own, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, env);
+        out.push({ id: meta.id, did: "worked" });
+      } catch (err) {
+        // The door has already put it on the desk (`raiseUnreadMail`); one bad email never holds up the next.
+        out.push({ id: meta.id, did: `could not be worked: ${err instanceof Error ? err.message.slice(0, 120) : "unknown"}` });
+      }
+    } else out.push({ id: meta.id, did: "a notice, left in the inbox" });
+    await env.WP_OS_KV.put(CURSOR, String(meta.at));
+  }
+  return out;
+}

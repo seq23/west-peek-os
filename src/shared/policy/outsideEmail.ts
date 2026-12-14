@@ -52,9 +52,18 @@ export const OUTSIDE_EMAIL_JOBS: readonly OutsideEmailJob[] = [
     to: "One marketing contact at each brand, at an address found on the brand's own web page.",
     stillNeeds: "Each email still waits for your approval on Approvals, and the TLC brand pitch, playbook and \"Start sending\" step all stay.",
   },
+  {
+    id: "info_inbox",
+    name: "The firm's info mailbox",
+    employee: "Every employee",
+    sends: "An email or a reply from the firm's info mailbox, for the work on their card.",
+    to: "The person the work is with.",
+    stillNeeds: "Each email still waits for one partner's approval of the exact words.",
+  },
 ];
 
 export const TLC_BRAND_SALES_JOB = "tlc_brand_sales";
+export const INFO_INBOX_JOB = "info_inbox";
 
 export function outsideEmailJob(id: string | null | undefined): OutsideEmailJob | null {
   return OUTSIDE_EMAIL_JOBS.find((j) => j.id === id) ?? null;
@@ -124,6 +133,7 @@ export const OUTWARD_SEND_PATHS = [
   { file: "src/worker/effects/googleClient.ts", kind: "TRANSPORT" },
   { file: "src/worker/effects/executor.ts", kind: "GOVERNED" },
   { file: "src/worker/services/googleConnect.ts", kind: "BEHIND_GOVERNED" },
+  { file: "src/worker/services/firmMailbox.ts", kind: "BEHIND_GOVERNED" },
   { file: "src/worker/services/execEmail.ts", kind: "PARTNERS_ONLY" },
   { file: "src/worker/services/previewApproval.ts", kind: "HUMAN_RELEASED" },
 ] as const;

@@ -115,12 +115,12 @@ describe("her list in D1: Allow and Stop, with audit", () => {
   });
   afterAll(async () => disposeTestDb(t));
 
-  it("after the migration: Only what I allow, nothing on the list, nothing allowed", async () => {
+  it("after the migration: Only what I allow, and the one job she allowed in words (14 Dec 2026)", async () => {
     const s = await call("/api/outside-email", MP);
     expect(s.status).toBe(200);
     expect(s.body.mode).toBe("ONLY_ALLOWED");
     expect(s.body.break_glass).toBe(false);
-    expect(s.body.jobs.map((j: { id: string; allowed: boolean }) => [j.id, j.allowed])).toEqual([[TLC_BRAND_SALES_JOB, false]]);
+    expect(s.body.jobs.map((j: { id: string; allowed: boolean }) => [j.id, j.allowed])).toEqual([[TLC_BRAND_SALES_JOB, false], ["info_inbox", true]]);
     expect(s.body.cards).toEqual([]);
     expect((await outsideEmailAllowed(env, { job: TLC_BRAND_SALES_JOB })).allowed).toBe(false);
     // The executor refuses an employee's outside email before any approval is even looked at.
@@ -133,7 +133,7 @@ describe("her list in D1: Allow and Stop, with audit", () => {
     expect((await call("/api/outside-email/allow", MEMBER, "POST", { item_type: "JOB", item_id: TLC_BRAND_SALES_JOB, allowed: true })).status).toBe(403);
     expect((await call("/api/outside-email/mode", MP, "POST", { mode: "EVERYTHING" })).status).toBe(400);
     expect((await call("/api/outside-email/allow", MP, "POST", { item_type: "JOB", item_id: "mass_mail", allowed: true })).status).toBe(400);
-    expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM outside_email_audit").first<{ n: number }>())!.n).toBe(0);
+    expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM outside_email_audit WHERE changed_by NOT LIKE 'Sequoia (14 Dec 2026)'").first<{ n: number }>())!.n).toBe(0);
   });
 
   it("Allow puts the job on the list with who and when, and the executor lets it past the list (the receipt still decides)", async () => {
@@ -171,7 +171,7 @@ describe("her list in D1: Allow and Stop, with audit", () => {
     const stop = await call("/api/outside-email/allow", MP, "POST", { item_type: "CARD", item_id: "wc_outside_1", allowed: false });
     expect(stop.body.cards[0].allowed).toBe(false);
     expect(await refusal("eer_out_3")).toBe("ai_email_disabled");
-    const audit = (await env.WP_OS_DB.prepare("SELECT item_type, item_id, action FROM outside_email_audit ORDER BY changed_at, rowid").all<{ item_type: string; item_id: string; action: string }>()).results!;
+    const audit = (await env.WP_OS_DB.prepare("SELECT item_type, item_id, action FROM outside_email_audit WHERE item_id <> 'info_inbox' ORDER BY changed_at, rowid").all<{ item_type: string; item_id: string; action: string }>()).results!;
     expect(audit.map((r) => `${r.item_type}:${r.item_id}:${r.action}`)).toEqual([`JOB:${TLC_BRAND_SALES_JOB}:ALLOW`, "CARD:wc_outside_1:ALLOW", "CARD:wc_outside_1:STOP"]);
     expect((await call("/api/outside-email/allow", MP, "POST", { item_type: "CARD", item_id: "wc_nope", allowed: true })).status).toBe(404);
   });

@@ -156,19 +156,6 @@ it("lets Scooter connect Walker with no typed yes and keeps each chief's Google 
   expect(await (await tool(wren, "gmail", { account: personal, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
 });
 
-it("the shared info@ inbox, connected once by one partner, serves both chiefs; only that partner can switch it off", async () => {
-  const shared = "info@westpeek.ventures";
-  await connect(shared);
-  const walker = await claimedChief("aie_walker", scooter.email);
-  expect(await (await tool(walker, "list_accounts")).json()).toEqual({ ok: true, accounts: [shared] });
-  expect((await tool(walker, "gmail", { account: shared, path: "messages" })).status).toBe(200);
-  const seen = await (await request(accountUrl("aie_walker"), scooter.email)).json() as { accounts: { address: string; mine: boolean }[] };
-  expect(seen.accounts).toMatchObject([{ address: shared, mine: false }]);
-  expect((await request(accountUrl("aie_walker"), scooter.email, { operation: "switch", address: shared, enabled: false })).status).toBe(409);
-  expect((await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: shared, enabled: false })).status).toBe(200);
-  expect(await (await tool(walker, "gmail", { account: shared, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
-});
-
 it("gives Wren the firm team and source receipts without any connected Google accounts", async () => {
   const runId = await claimedChief("aie_wren", owner.email);
   await db.db.batch([
@@ -279,32 +266,24 @@ it("uses the fixed five Workspace endpoints on the active chief lease and reject
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("reads only Wren's covered mailbox and preserves the principal's separate calendar and Drive reads", async () => {
-  const runId = await claimedChief("aie_wren", owner.email);
+it("each chief reads their own partner's firm mailbox and never the other's, or another on the domain", async () => {
   const gmail = { account: owner.email, path: "messages" };
-  const cover = (until: number) => db.db.prepare("UPDATE owner_operating_control SET wren_mail_until_ms = ? WHERE id = 1").bind(until).run();
-  await cover(Date.now() + 60_000);
-  expect((await tool(runId, "gmail", gmail)).status).toBe(403);
+  const runId = await claimedChief("aie_wren", owner.email);
+  expect((await tool(runId, "gmail", gmail)).status, "no sign-in and no firm key here").toBe(403);
   await connect(owner.email);
   const otherFirm = "additional-fixture@" + owner.email.split("@")[1];
   await connect(otherFirm);
-  await cover(Date.now() - 60_000);
+  expect(await (await tool(runId, "gmail", gmail)).json(), "always, with no cover to open").toMatchObject({ ok: true, source: "gmail" });
   expect((await tool(runId, "calendar", { account: owner.email, path: "calendars/primary/events" })).status).toBe(200);
   expect((await tool(runId, "drive", { account: owner.email, path: "files" })).status).toBe(200);
   provider.mockClear();
-  expect((await tool(runId, "gmail", gmail)).status).toBe(403);
   const walker = await claimedChief("aie_walker", scooter.email);
-  await cover(Date.now() + 60_000);
   expect((await tool(walker, "gmail", gmail)).status).toBe(403);
   expect((await tool(runId, "gmail", { ...gmail, account: otherFirm })).status).toBe(403);
   expect(provider).not.toHaveBeenCalled();
-  expect(await (await tool(runId, "gmail", gmail)).json()).toMatchObject({ ok: true, source: "gmail" });
-  expect(provider.mock.calls.map(([url]) => String(url))).toEqual([tokenEndpoint, "https://gmail.googleapis.com/gmail/v1/users/me/messages"]);
-
-  provider.mockClear();
-  onRefresh = () => cover(Date.now() - 1);
+  // Switched off by its partner while a read is under way: the read ends.
+  onRefresh = () => db.db.prepare("UPDATE chief_google_account SET enabled = 0 WHERE address = ?").bind(owner.email).run();
   expect(await (await tool(runId, "gmail", gmail)).json()).toEqual({ ok: false, code: "CHIEF_ACCESS_ENDED" });
-  expect(provider.mock.calls.map(([url]) => String(url))).toEqual([tokenEndpoint]);
 });
 
 it("keeps Walker on the OAuth grant Scooter authorized for his own firm mailbox", async () => {
@@ -386,7 +365,7 @@ it("leaves a failed revocation off and offers retry until Google accepts it", as
   expect((await request(accountUrl("aie_wren"), owner.email, confirm)).status).toBe(400);
   revokeStatus = 503;
   expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(502);
-  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{ address: personal, enabled: false, disconnecting: true, mine: true }] });
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{ address: personal, enabled: false, disconnecting: true, by_firm: false }] });
   expect((await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: true })).status).toBe(409);
   revokeStatus = 200;
   expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(200);

@@ -214,6 +214,11 @@
       "required": false,
       "purpose": "Service-account JSON with domain-wide delegation over the firm calendar (Phase Meet). Vault name GSC_SERVICE_ACCOUNT_JSON, aliased by cloudflare-mapping.json. Read only by effects/googleWorkspaceClient.ts."
     },
+    "WP_OS_INFO_MAILBOX": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "The address of the firm's shared info mailbox, set once by the owner. Every employee reads, receives and writes from it (services/firmMailbox.ts). Absent or off the firm's domain: that mailbox is off and says so."
+    },
     "WP_OS_CAL_ICS_WESTPEEK": {
       "kind": "secret",
       "required": false,
