@@ -39,15 +39,24 @@ function principalFor(ctx: RouteContext, chiefId: string) {
     ? chief.principal : null;
 }
 
+/**
+ * THE FIRM'S SHARED INBOX (her words 14 Dec 2026: "either cheif should be able to check info@westpeek inbox and retrieve
+ * things and do things"). One partner connects it once, and both chiefs use that one connection; only the partner who
+ * connected it can switch it off or disconnect it. Every other account stays its own partner's alone.
+ */
+export const SHARED_INBOX = "info@westpeek.ventures";
+
 async function readAccount(env: Env, principalId: string, address: string) {
   return env.WP_OS_DB.prepare("SELECT address, token_ref, enabled, disconnecting FROM chief_google_account WHERE principal_id = ? AND address = ?")
     .bind(principalId, address).first<Account>();
 }
 
+/** This partner's accounts, plus the shared inbox whoever connected it. `mine` is false only for the other partner's connection of it. */
 export async function chiefAccountList(env: Env, principalId: string) {
-  const { results } = await env.WP_OS_DB.prepare("SELECT address, enabled, disconnecting FROM chief_google_account WHERE principal_id = ? ORDER BY address")
-    .bind(principalId).all<Omit<Account, "token_ref">>();
-  return results.map((row) => ({ address: row.address, enabled: row.enabled === 1, disconnecting: row.disconnecting === 1 }));
+  const { results } = await env.WP_OS_DB.prepare(`SELECT principal_id, address, enabled, disconnecting FROM chief_google_account
+    WHERE principal_id = ?1 OR address = ?2 ORDER BY address`)
+    .bind(principalId, SHARED_INBOX).all<Omit<Account, "token_ref"> & { principal_id: string }>();
+  return results.map((row) => ({ address: row.address, enabled: row.enabled === 1, disconnecting: row.disconnecting === 1, mine: row.principal_id === principalId }));
 }
 
 function excluded(address: string): boolean {
@@ -62,6 +71,11 @@ export async function chiefAccountGate(env: Env, chiefId: string, address: strin
   const chief = chiefSessionFor(chiefId);
   if (!chief || excluded(address) || belongsToOtherPartner(address, chief.principal.firmUserId) || await operatingStopped(env)) return null;
   if (!await chiefCoverageAllows(env, chiefId, service === "gmail" ? "mail" : service, address)) return null;
+  if (address === SHARED_INBOX) {
+    const held = await env.WP_OS_DB.prepare("SELECT principal_id, token_ref, enabled, disconnecting FROM chief_google_account WHERE address = ?")
+      .bind(address).first<{ principal_id: string; token_ref: string; enabled: number; disconnecting: number }>();
+    return held?.enabled && !held.disconnecting ? { principalId: held.principal_id, ref: held.token_ref } : null;
+  }
   const domain = address.split("@")[1];
   const firmMail = service === "gmail" && (PARTNERS.some((partner) => partner.email.split("@")[1] === domain) || domain === "joinwestpeek.com");
   if (chiefId === "aie_wren" && firmMail && address !== chief.principal.email) return null;
@@ -84,6 +98,8 @@ export async function chiefGoogleAccess(env: Env, principalId: string, address: 
 }
 
 const fail = (status: number, detail: string) => json({ detail }, { status, headers: privateHeaders });
+// `consent` is accepted and ignored: a page opened before 14 Dec 2026 still sends it. The typed yes is gone (her words
+// 14 Dec 2026: "scooter doesnt need a yes"); signed in as himself and pressing the button is his yes.
 const accountAction = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("connect"), consent: z.literal("yes").optional() }).strict(),
   z.object({ operation: z.literal("switch"), address: accountAddress, enabled: z.boolean(), consent: z.literal("yes").optional() }).strict(),
@@ -107,7 +123,6 @@ export async function handleChiefAccounts(ctx: RouteContext): Promise<Response> 
   const action = accountAction.safeParse(value);
   if (!action.success) return fail(400, "Choose an account action.");
   const input = action.data;
-  if (chiefId === "aie_walker" && input.consent !== "yes") return fail(403, "Type yes to authorize this change.");
   const isGrant = input.operation === "connect" || (input.operation === "switch" && input.enabled);
   if (isGrant && await operatingStopped(env)) return fail(409, "Resume West Peek OS before granting access.");
 

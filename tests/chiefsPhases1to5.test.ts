@@ -132,7 +132,7 @@ async function connectGoogle(chief: "aie_wren" | "aie_walker", email: string) {
         "content-type": "application/json",
         "x-wpos-dev-user": email,
       },
-      body: JSON.stringify({ operation: "connect", consent: "yes" }),
+      body: JSON.stringify({ operation: "connect" }),
     }),
     env,
   );
