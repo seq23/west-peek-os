@@ -45,6 +45,7 @@ const TRANSPORTS = /\b(sendViaResend|sendViaCloudflare|sendViaGmail)\s*\(/g;
  *   resendClient / cloudflareEmailClient / googleClient — they DEFINE the transports.
  *   effects/executor.ts — the approved external effect: a human decided that send, on a receipt.
  *   services/googleConnect.ts — `trySendAsPartner`, the executor's send-as-the-partner path.
+ *   services/firmMailbox.ts — `sendAsInfo`, the executor's send from the firm's info mailbox, after the approval.
  *   services/execEmail.ts — the door.
  *   services/previewApproval.ts — "Send it" on a preview. SEE THE NARROW CHECK BELOW: this one is
  *     exempt only because it sends bytes THIS DOOR ALREADY COMPOSED AND LINTED, verbatim. She
@@ -60,6 +61,7 @@ const MAY_CALL_A_TRANSPORT = new Set([
   path.join("src", "worker", "effects", "googleClient.ts"),
   path.join("src", "worker", "effects", "executor.ts"),
   path.join("src", "worker", "services", "googleConnect.ts"),
+  path.join("src", "worker", "services", "firmMailbox.ts"),
   PREVIEW_SEND,
   DOOR,
 ]);

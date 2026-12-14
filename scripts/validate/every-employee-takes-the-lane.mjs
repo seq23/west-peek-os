@@ -68,6 +68,9 @@ export const DIRECT_SEND_REGISTER = {
   "src/worker/services/chiefApprovals.ts": {
     why: "A chief's one-tap approval request is the owner's decision card, not finished work: it carries the signed Approve link and goes to her alone. Holding it as a preview would ask her to approve the asking.",
   },
+  "src/worker/services/chiefCorrespondence.ts": {
+    why: "An approval request, not finished work: the exact email an employee wants to send outside, word for word, to the partner who decides it. Holding it as a preview would ask for an approval of the approval.",
+  },
   "src/worker/services/previewApproval.ts": {
     why:
       "It IS the lane. Its sendPartnerEmail call mails the preview — the draft plus the three " +
