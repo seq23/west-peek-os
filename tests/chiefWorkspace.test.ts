@@ -194,6 +194,24 @@ it("gives Wren the firm team and source receipts without any connected Google ac
   expect(provider).not.toHaveBeenCalled();
 });
 
+it("shows the chief what the club selling produced, not how busy it was (13 Dec 2026)", async () => {
+  const runId = await claimedChief("aie_wren", owner.email);
+  const deal = (id: string, contact: string | null, stage: string, sent: string | null) => db.db.prepare(
+    "INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, stage, first_sent_at, last_sent_at, firm_scope) VALUES (?1, 'tlc_2099-02', ?1, ?2, ?1 || '@example.com', 'https://example.com', ?3, ?4, ?4, 'west-peek')").bind(id, contact, stage, sent);
+  const answer = (id: string, dealId: string, intent: string) => db.db.prepare(
+    "INSERT INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, draft_subject, draft_body, intent, state, firm_scope) VALUES (?1, ?2, ?1, 'Fixture', 'Fixture', '2026-11-02T00:00:00.000Z', '', '', ?3, 'CLOSED', 'west-peek')").bind(id, dealId, intent);
+  await db.db.batch([
+    db.db.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, go_no_go_date, firm_scope) VALUES ('tlc_2099-02', '2099-02', '2099-02-11', 'EVENING', 'Fixture club', 'fixture', 'TOPIC_READY', '2099-01-18', 'west-peek')"),
+    deal("fix_quiet", "A Person", "PITCHED", "2026-11-01T00:00:00.000Z"), deal("fix_shared", null, "PITCHED", "2026-11-01T00:00:00.000Z"),
+    deal("fix_signed", "B Person", "AGREED", "2026-11-01T00:00:00.000Z"), deal("fix_unsent", null, "PROSPECT", null),
+    answer("rep_quiet", "fix_quiet", "QUESTION"), answer("rep_auto", "fix_shared", "AUTO_REPLY"), answer("rep_yes", "fix_signed", "YES"),
+  ]);
+  const overview = await (await tool(runId, "read_team", {})).json() as { evidence: string };
+  expect(JSON.parse(overview.evidence).results.learningClub.clubs).toContainEqual(expect.objectContaining({
+    month: "2099-02", brands_emailed: 3, emailed_with_no_named_person: 1, brands_that_answered: 2, sponsors_agreed: 1, answered_then_quiet_14_days: 1,
+  }));
+});
+
 it("enforces the chief hierarchy and stale leases while omitting protected run text", async () => {
   const wren = await claimedChief("aie_wren", owner.email);
   const walker = await claimedChief("aie_walker", scooter.email);

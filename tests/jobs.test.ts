@@ -84,9 +84,11 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
-it("ships both chief wakes PAUSED, so landing runs no empty daily session (review of #618, F5)", async () => {
-  const wakes = await t.db.prepare("SELECT job_key, status FROM scheduled_job WHERE job_key LIKE '%_daily_wake' ORDER BY job_key").all();
-  expect(wakes.results).toEqual([{ job_key: "walker_daily_wake", status: "PAUSED" }, { job_key: "wren_daily_wake", status: "PAUSED" }]);
+it("runs Wren every morning and leaves Walker PAUSED (0330; her words 13 Dec 2026)", async () => {
+  const wakes = await t.db.prepare("SELECT job_key, status, next_run_at FROM scheduled_job WHERE job_key LIKE '%_daily_wake' ORDER BY job_key").all();
+  expect(wakes.results).toEqual([
+    { job_key: "walker_daily_wake", status: "PAUSED", next_run_at: null },
+    { job_key: "wren_daily_wake", status: "ACTIVE", next_run_at: "2026-12-14T16:00:00.000Z" }]);
   const ran = await runDueJobs(env, new Date("2026-11-27T16:05:00.000Z"), { limit: 0 });
   expect(ran.filter((r) => r.job_key.endsWith("_daily_wake"))).toEqual([]);
 });
