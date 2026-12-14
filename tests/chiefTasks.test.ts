@@ -549,8 +549,8 @@ it("KEEP: Wednesday prep, the morning brief, Walker's monthly note and the weekl
     else expect(job.status, job.job_key).not.toBe("RETIRED");
     expect(JSON.parse(job.payload_json || "{}").session, job.job_key).toBeUndefined();
   }
-  const wakes = await db.db.prepare("SELECT status FROM scheduled_job WHERE job_key IN ('wren_daily_wake', 'walker_daily_wake')").all<{ status: string }>();
-  expect(wakes.results.map((w) => w.status)).toEqual(["PAUSED", "PAUSED"]);
+  const wakes = await db.db.prepare("SELECT status FROM scheduled_job WHERE job_key IN ('walker_daily_wake', 'wren_daily_wake') ORDER BY job_key").all<{ status: string }>();
+  expect(wakes.results.map((w) => w.status)).toEqual(["PAUSED", "ACTIVE"]);
 });
 
 it("the Scooter watch: Wren reads its last day, and a watch that produced nothing is said as NOT RUNNING", () => {

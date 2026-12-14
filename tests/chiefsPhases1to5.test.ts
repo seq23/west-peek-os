@@ -248,7 +248,7 @@ describe("Phase 1 — Morning email spend visibility (NO budget cap, chiefs stay
     expect(summary.line).toBe("Wren: 1 run ($0.37); Walker: 1 run ($0.00) in the last 24h — no daily budget cap.");
   });
 
-  it("keeps wren_daily_wake and walker_daily_wake PAUSED in D1", async () => {
+  it("starts each case here with both chief wakes PAUSED (Wren runs for real since 0330: tests/jobs.test.ts)", async () => {
     const { results } = await env.WP_OS_DB.prepare(
       "SELECT job_key, status FROM scheduled_job WHERE job_key IN ('wren_daily_wake', 'walker_daily_wake') ORDER BY job_key",
     ).all<{ job_key: string; status: string }>();

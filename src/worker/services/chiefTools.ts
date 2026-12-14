@@ -212,6 +212,28 @@ async function releaseYes(env: Env, input: Lease, bound: { messageId: string | n
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
 const refused = (code: string, status: number) => reply({ ok: false, code }, status);
 
+/**
+ * WHAT THE TEAM'S WORK PRODUCED, beside how busy it was (13 Dec 2026, her words: "parker and wynn should have a boss ...
+ * that should be a full agent that can fix anything wrong"). Parker's and Wynn's scorecards looked healthy (240 brand
+ * emails, every run OK) while a club was cancelled with no sponsor, so the chief reads the clubs themselves: emailed,
+ * a named person or a shared inbox, real answers, sponsors agreed, and brands that answered and then went quiet.
+ */
+export async function teamResults(env: Env, now: Date = new Date()) {
+  const { results } = await env.WP_OS_DB.prepare(
+    `SELECT e.month, e.topic, e.event_date, e.status, e.go_no_go_date, e.dropped_reason,
+            COUNT(d.first_sent_at) AS brands_emailed,
+            COALESCE(SUM(d.first_sent_at IS NOT NULL AND TRIM(COALESCE(d.contact_name, '')) = ''), 0) AS emailed_with_no_named_person,
+            COALESCE(SUM(EXISTS (SELECT 1 FROM tlc_brand_reply r WHERE r.deal_id = d.id AND r.intent <> 'AUTO_REPLY')), 0) AS brands_that_answered,
+            COALESCE(SUM(d.stage IN ('AGREED', 'PAID', 'DELIVERED')), 0) AS sponsors_agreed,
+            COALESCE(SUM(d.stage = 'PITCHED' AND d.last_sent_at < ?2 AND EXISTS (
+              SELECT 1 FROM tlc_brand_reply r WHERE r.deal_id = d.id AND r.intent <> 'AUTO_REPLY')), 0) AS answered_then_quiet_14_days
+       FROM tlc_event e LEFT JOIN tlc_deal d ON d.event_id = e.id AND d.firm_scope = e.firm_scope
+      WHERE e.firm_scope = ?1 AND e.event_date >= ?3
+      GROUP BY e.id ORDER BY e.event_date LIMIT 12`,
+  ).bind(HOME_FIRM_SCOPE, new Date(now.getTime() - 14 * 86_400_000).toISOString(), now.toISOString().slice(0, 10)).all();
+  return { learningClub: { owners: ["Parker (topics, venue)", "Wynn (sponsors)"], aim: "each club has a cash sponsor agreed by its go or no-go date", clubs: results ?? [] } };
+}
+
 async function readTeam(env: Env, manager: string, employeeId?: string) {
   const db = env.WP_OS_DB;
   if (employeeId !== undefined) {
@@ -249,6 +271,7 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
     return { employee: directReport, recentRuns: runs!.results, recentJobs: jobs!.results };
   }
 
+  const results = await teamResults(env);
   const [team, jobs] = await db.batch([
     db.prepare(
       `SELECT e.id, e.name, e.status, e.purpose,
@@ -273,7 +296,7 @@ async function readTeam(env: Env, manager: string, employeeId?: string) {
         ORDER BY j.job_key LIMIT 40`,
     ).bind(HOME_FIRM_SCOPE),
   ]);
-  return { employees: team!.results, activeJobsWithoutEmployee: jobs!.results };
+  return { results, employees: team!.results, activeJobsWithoutEmployee: jobs!.results };
 }
 
 export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
