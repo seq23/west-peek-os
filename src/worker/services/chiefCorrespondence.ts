@@ -11,6 +11,7 @@ import { EffectError, executeExternalEffect } from "../effects/executor";
 import { requestApproval } from "./approvals";
 import { HOME_FIRM_SCOPE, verifyAuthorizationReceipt, type Actor } from "./authorize";
 import { outsideEmailAllowed } from "./outsideEmail";
+import { asFirstEmail, hasAskedToStop } from "./outsideStop";
 import { notifyQuietly } from "./notifications";
 import { PARTNERS } from "../../shared/registry/partners";
 import { appendEvent } from "../events";
@@ -30,7 +31,7 @@ const RESERVATION_STALE_MS = 10 * 60_000;
 const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required"]);
 type Row = { id: string; chief_id: string; work_card_id: string; effect_id: string; approval_id: string | null; state: string; recipient: string };
 /** Codes that mean an approved message did not go: each is recorded on the row and told to the owner. */
-const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH"]);
+const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH", "RECIPIENT_ASKED_TO_STOP"]);
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const aiActor = (chief: string): Actor => ({ type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] });
 
@@ -49,6 +50,7 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
   const actor = aiActor(chief);
   const args = parsed.data;
   if (args.op === "prepare") {
+    if (await hasAskedToStop(env, args.to)) return { ok: false, code: "RECIPIENT_ASKED_TO_STOP" };
     const id = `ccr_${crypto.randomUUID()}`;
     const effect = `eer_${crypto.randomUUID()}`;
     // From the info mailbox once the owner has set its address; until then from the employee's own, as before.
@@ -56,7 +58,8 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     const from = info ?? employeeSenderAddress(name);
     // Who is writing is said in the email itself, and the partner approves it with the rest of the words.
     const said = `I am ${name}, an AI member of the West Peek team.`;
-    const text = args.text.includes(said) ? args.text : `${args.text}\n\n${said}`;
+    const signed = args.text.includes(said) ? args.text : `${args.text}\n\n${said}`;
+    const text = args.reply_to_message ? signed : asFirstEmail(signed);
     const thread = args.reply_to_message ? await infoThread(env, args.reply_to_message).catch(() => null) : null;
     if (args.reply_to_message && !thread) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" };
     const payload = JSON.stringify({ subject: args.subject, text, ...(info ? { mailbox: "info" } : {}), ...(thread ?? {}) });
@@ -145,6 +148,7 @@ async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
     { objectType: "external_effect_request", objectId: row.effect_id })).ok) return { ok: false, code: "APPROVAL_REQUIRED", id: row.id };
   if (!(await approvedExactly(env, row))) return { ok: false, code: "APPROVAL_DOES_NOT_MATCH", id: row.id };
   if (!(await outsideEmailAllowed(env,{job:INFO_INBOX_JOB,cardId:card})).allowed) return { ok:false, code:"OUTSIDE_EMAIL_NOT_ALLOWED", id:row.id };
+  if (await hasAskedToStop(env, row.recipient)) return { ok: false, code: "RECIPIENT_ASKED_TO_STOP", id: row.id };
   // The claim names the exact effect and card checked above, so a replacement draft can never be sent under the old yes.
   const claimed = await env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET state='SENDING', failure=NULL
     WHERE id=?1 AND state='PREPARED' AND effect_id=?2 AND approval_id=?3`).bind(row.id, row.effect_id, row.approval_id).run();
@@ -196,6 +200,7 @@ const WHY: Record<string, string> = {
   DELIVERY_REFUSED: "The send was refused before anything left; it can go once the cause is cleared",
   DELIVERY_UNCONFIRMED: "Delivery could not be confirmed; check the receipt before anything is sent again",
   OUTSIDE_EMAIL_NOT_ALLOWED: "Email from the info mailbox is stopped on the Outside email list",
+  RECIPIENT_ASKED_TO_STOP: "This person asked us to stop emailing them, so it will not go",
   APPROVAL_DOES_NOT_MATCH: "The approved card does not match the message that would go out",
   SEND_NOT_STARTED: "The send could not start; nothing went out",
 };
