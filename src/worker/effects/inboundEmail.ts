@@ -1,11 +1,13 @@
 import type { Env } from "../env";
 import { workSweepDueNow } from "../services/sweepNow";
 import { applyChiefControlEmail, holdMailForResume, operatingStopped } from "../services/chiefControls";
-import { isFirmSelfTest } from "../../shared/intake/firmSelfTest";
+import { firmMachineMailNeedsNoCard, isFirmOwnSender, isFirmSelfTest } from "../../shared/intake/firmSelfTest";
+import { readInbound } from "../services/inboundRead";
+import type { Reader } from "../services/partnerUnderstood";
 import { isAdminOrWebsiteSubject } from "../../shared/intake/dealOrigin";
 import { appendEvent } from "../events";
 import { proposePerson } from "./networkOsClient";
-import { dealFromMessage, intakeDealFromEmail, matchFunnelCompany, openAssignmentCard, openRoutingCard } from "../services/dealIntake";
+import { dealFromMessage, intakeDealFromEmail, matchFunnelCompany, openAssignmentCard, openRoutingCard, readableMessage } from "../services/dealIntake";
 import { notifyQuietly } from "../services/notifications";
 import { PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { ASSIGNING_PARTNERS, EMAILED_TASK_LIMITS, addressIn, mailAuthority } from "../../shared/intake/partnerAuthority";
@@ -318,11 +320,13 @@ export interface InboundOptions {
    * and sent emails is reported as done, never as "no card".
    */
   onHandled?: (handled: DoorHandled) => void;
+  /** Tests only: the model readers for the firm's own machine mail read (services/inboundRead.ts). */
+  readers?: readonly Reader[];
 }
 
 /** What a non-card handler in the door did with a message. */
 export interface DoorHandled {
-  by: "operating_control" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "deck_start" | "unparseable";
+  by: "operating_control" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable";
   ref: string | null;
   detail: string;
 }
@@ -1774,7 +1778,22 @@ async function handleInboundEmailOnce(
      * anything.
      */
     const claimsToBePartner = ASSIGNING_PARTNERS.includes(addressIn(message.headers.get("from")) ?? "");
-    routingCardId = await openRoutingCard(env, {
+    // THE FIRM'S OWN APP'S MACHINE MAIL (14 Dec 2026, a Top Barz voting code): the model read decides; see shared/intake/firmSelfTest.ts.
+    const machineRead = isFirmOwnSender({ from: sender, verdict: authority.verdict, isPartner: authority.partnerAddress !== null })
+      ? (await readInbound(env, { context: "an email one of the firm's own apps sent to the firm's inbox (nothing of ours was asked)", from: summary.from, subject: summary.subject, words: await readableMessage(raw, 4000, mail), firmScope, employeeId: null }, options.readers)).read
+      : null;
+    if (firmMachineMailNeedsNoCard(machineRead)) {
+      await appendEvent(env, {
+        eventType: "inbound_email.firm_machine_mail",
+        actorType: "system",
+        actorId: "inbound_email",
+        objectType: "inbound_email",
+        objectId: `${message.from}:${subject}`.slice(0, 200),
+        firmScope,
+        payload: { from: sender, to: message.to, subject, summary: machineRead?.summary ?? null, reader: machineRead?.reader ?? null, stored: kept.key },
+      });
+      options.onHandled?.({ by: "firm_machine_mail", ref: null, detail: `the firm's own app's notice, nothing asked: ${machineRead?.summary ?? subject}` });
+    } else routingCardId = await openRoutingCard(env, {
       subject: summary.subject,
       from: summary.from,
       raw,
