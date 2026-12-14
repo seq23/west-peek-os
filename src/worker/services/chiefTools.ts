@@ -480,7 +480,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (bound.refusal) return refused(bound.refusal, 403);
       const account = await chiefAccountGate(ctx.env, chief, address, "drive");
       if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
-      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref, "drive");
       if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
       if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, "drive"))?.ref !== account.ref) {
         return refused("CHIEF_ACCESS_ENDED", 409);
@@ -518,7 +518,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const address = input.args.account;
       const account = await chiefAccountGate(ctx.env, chief, address, "calendar");
       if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
-      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref, "calendar");
       if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
       if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, "calendar"))?.ref !== account.ref) {
         return refused("CHIEF_ACCESS_ENDED", 409);
@@ -554,7 +554,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (bound.refusal) return refused(bound.refusal, 403);
       const account = await chiefAccountGate(ctx.env, chief, address, service);
       if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
-      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref, service);
       if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
       if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, service))?.ref !== account.ref) {
         return refused("CHIEF_ACCESS_ENDED", 409);
@@ -589,7 +589,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     const stillAllowed = async () => (await chiefOnLease(ctx.env, input)) === chief &&
       (await chiefAccountGate(ctx.env, chief, address, read.tool))?.ref === account.ref;
 
-    const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref);
+    const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref, read.tool);
     if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
     if (!await stillAllowed()) return refused("CHIEF_ACCESS_ENDED", 409);
     const response = await readChiefWorkspace(resource, tokens.access);

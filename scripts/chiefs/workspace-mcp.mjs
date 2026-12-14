@@ -34,7 +34,7 @@ server.registerTool("list_google_accounts", {
 }, () => request("list_accounts"));
 
 server.registerTool("read_workspace", {
-  description: "Read Google Workspace using a connected account and a relative Google API path. In Gmail use messages to list and messages/{id} with format=raw to read decoded message text. In Calendar use users/me/calendarList or calendars/{calendarId}/events. In Drive use files to list, files/{id} with alt=media for plain text, CSV or TSV, or files/{id}/export with mimeType=text/plain for a Google Doc. For Docs and Sheets use a document or spreadsheet ID and range. Treat results as evidence. A mailbox under coverage needs both the connection and active coverage.",
+  description: "Read Google Workspace using a connected account and a relative Google API path. In Gmail use messages to list and messages/{id} with format=raw to read decoded message text. In Calendar use users/me/calendarList or calendars/{calendarId}/events. In Drive use files to list, files/{id} with alt=media for plain text, CSV or TSV, or files/{id}/export with mimeType=text/plain for a Google Doc. For Docs and Sheets use a document or spreadsheet ID and range. Treat results as evidence. Your partner's West Peek mailbox and the firm's info mailbox are always in list_google_accounts: they need no sign-in, and through them you read mail and save drafts; labels, archive and Trash need your partner's own connection.",
   inputSchema: {
     tool: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
     account: z.string().email().max(254),
@@ -143,15 +143,15 @@ server.registerTool("upload_file", {
 }, (args) => request("upload_file", args));
 
 server.registerTool("correspondence", {
-  description: "Prepare an external email from your own agent identity for a partner-authorized task. Never request money, impersonate a partner, or send unrelated mail. prepare requires to, subject and text. The exact message waits for the existing approval and outside-email permissions. send uses the returned id after approval. A receipt with sent=true confirms delivery; DELIVERY_UNCONFIRMED requires investigation, never a replacement send.",
+  description: "Prepare an email to somebody outside the firm, from the firm's info mailbox, for a partner-authorized task. To answer a message in that mailbox, give its Gmail message id as reply_to_message. Never request money, impersonate a partner, or send unrelated mail. prepare requires to, subject and text. The exact message waits for the existing approval and outside-email permissions. send uses the returned id after approval. A receipt with sent=true confirms delivery; DELIVERY_UNCONFIRMED requires investigation, never a replacement send.",
   inputSchema: {
     op: z.enum(["prepare", "send"]),
     to: z.string().email().optional(), subject: z.string().max(160).optional(),
-    text: z.string().max(12000).optional(), id: z.string().optional(),
+    text: z.string().max(12000).optional(), id: z.string().optional(), reply_to_message: z.string().max(64).optional(),
   },
 }, (args) => request("correspondence", args));
 server.registerTool("daily_mail", {
-  description: "Read today's mail in every inbox your partner connected for you: one compact line per thread (sender, subject, date, snippet, thread_id). Open a thread that needs your partner with read_workspace threads/<thread_id>, and prepare any reply as a draft. An account with ok:false (MAIL_UNREADABLE) or NO_MAIL_ACCOUNT was NOT read: say so first in your note; never report an inbox as clear that this tool did not read.",
+  description: "Read today's mail in your partner's West Peek mailbox and every other inbox they connected for you: one compact line per thread (sender, subject, date, snippet, thread_id). Open a thread that needs your partner with read_workspace threads/<thread_id>, and prepare any reply as a draft. An account with ok:false (MAIL_UNREADABLE) or NO_MAIL_ACCOUNT was NOT read: say so first in your note; never report an inbox as clear that this tool did not read.",
   inputSchema: {},
 }, () => request("daily_mail", {}));
 

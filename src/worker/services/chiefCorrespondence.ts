@@ -2,6 +2,11 @@ import { z } from "zod";
 import type { Env } from "../env";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
+import { INFO_INBOX_JOB } from "../../shared/policy/outsideEmail";
+import { formatExternalEmailApproval } from "../../shared/email/execEmail";
+import { infoMailbox, infoThread } from "./firmMailbox";
+import { sendPartnerEmail } from "./execEmail";
+import { APPROVED_SEND_ENV_KEY, type ApprovedSendMarker } from "../effects/emailTransport";
 import { EffectError, executeExternalEffect } from "../effects/executor";
 import { requestApproval } from "./approvals";
 import { HOME_FIRM_SCOPE, verifyAuthorizationReceipt, type Actor } from "./authorize";
@@ -13,7 +18,9 @@ import { appendEvent } from "../events";
 export const correspondenceArgs = z.discriminatedUnion("op", [
   z.object({ op: z.literal("prepare"), to: z.string().trim().email().max(254).transform(s => s.toLowerCase()),
     subject: z.string().trim().min(1).max(160).refine(s => !/[\r\n]/.test(s)),
-    text: z.string().trim().min(1).max(12000) }).strict(),
+    text: z.string().trim().min(1).max(12000),
+    /** The info-mailbox message this answers: the reply goes on its conversation. */
+    reply_to_message: z.string().regex(/^[A-Za-z0-9_-]{5,64}$/).optional() }).strict(),
   z.object({ op: z.literal("send"), id: z.string().regex(/^ccr_[a-f0-9-]{36}$/) }).strict(),
 ]);
 export const CORRESPONDENCE_DAILY_LIMIT = 20;
@@ -31,8 +38,11 @@ const aiActor = (chief: string): Actor => ({ type: "AI", aiEmployeeId: chief, ro
 export async function chiefCorrespondence(env: Env, chief: string, card: string, raw: unknown) {
   const parsed = correspondenceArgs.safeParse(raw);
   const seat = chiefSessionFor(chief);
-  if (!parsed.success || !seat) return { ok: false, code: "CORRESPONDENCE_REQUEST_REQUIRED" };
-  const owned = await env.WP_OS_DB.prepare(`SELECT 1 FROM work_card c JOIN partner_session s ON s.work_card_id=c.id
+  const name = seat?.employee.name ?? (await employeeName(env, chief));
+  if (!parsed.success || !name) return { ok: false, code: "CORRESPONDENCE_REQUEST_REQUIRED" };
+  // A chief writes for their own partner's request; any other employee writes for the card they are working.
+  const owned = !seat ? await env.WP_OS_DB.prepare("SELECT 1 FROM work_card WHERE id=?1 AND owner_id=?2 AND owner_type='AI' AND firm_scope=?3 AND state NOT IN ('DONE','CANCELLED')")
+    .bind(card, chief, HOME_FIRM_SCOPE).first() : await env.WP_OS_DB.prepare(`SELECT 1 FROM work_card c JOIN partner_session s ON s.work_card_id=c.id
     WHERE c.id=?1 AND c.owner_id=?2 AND c.firm_scope=?3 AND s.requested_by=?4 AND s.source IN ('EMAIL','PAGE')`)
     .bind(card, chief, HOME_FIRM_SCOPE, seat.principal.email).first();
   if (!owned) return { ok: false, code: "PARTNER_TASK_REQUIRED" };
@@ -41,15 +51,23 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
   if (args.op === "prepare") {
     const id = `ccr_${crypto.randomUUID()}`;
     const effect = `eer_${crypto.randomUUID()}`;
-    const payload = JSON.stringify({ subject: args.subject, text: args.text });
+    // From the info mailbox once the owner has set its address; until then from the employee's own, as before.
+    const info = infoMailbox(env);
+    const from = info ?? employeeSenderAddress(name);
+    // Who is writing is said in the email itself, and the partner approves it with the rest of the words.
+    const said = `I am ${name}, an AI member of the West Peek team.`;
+    const text = args.text.includes(said) ? args.text : `${args.text}\n\n${said}`;
+    const thread = args.reply_to_message ? await infoThread(env, args.reply_to_message).catch(() => null) : null;
+    if (args.reply_to_message && !thread) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" };
+    const payload = JSON.stringify({ subject: args.subject, text, ...(info ? { mailbox: "info" } : {}), ...(thread ?? {}) });
     // The atomic insert enforces both the daily limit and one immutable message per task/recipient.
     await env.WP_OS_DB.batch([
       env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_correspondence(id,chief_id,work_card_id,recipient,effect_id)
         SELECT ?1,?2,?3,?4,?5 WHERE (SELECT COUNT(*) FROM chief_correspondence
           WHERE chief_id=?2 AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')) < ?6`)
         .bind(id, chief, card, args.to, effect, CORRESPONDENCE_DAILY_LIMIT),
-      env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id)
-        SELECT ?1,'email.send',?2,?3,'AI',?4,?5 WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?6)`)
+      env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id,outside_job)
+        SELECT ?1,'email.send',?2,?3,'AI',?4,?5,'info_inbox' WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?6)`)
         .bind(effect, args.to, payload, chief, card, id),
     ]);
     const find = () => env.WP_OS_DB.prepare(`SELECT c.*, e.payload_json FROM chief_correspondence c
@@ -71,13 +89,14 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
       if (reserved.meta.changes) {
         try {
           const approval = await requestApproval(env, actor, { action_key: "effect.email.send", object_type: "external_effect_request",
-            object_id: row.effect_id, title: `${seat.employee.name} correspondence`, summary: "Review the exact recipient and message before delivery.",
-            payload: { to: args.to, from: employeeSenderAddress(seat.employee.name), subject: args.subject, text: args.text },
+            object_id: row.effect_id, title: `${name}: email to ${args.to}`, summary: "Review the exact recipient and message before delivery.",
+            payload: { to: args.to, from, subject: args.subject, text },
             firm_scope: HOME_FIRM_SCOPE, submit: true });
           const kept = await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET approval_id=?2 WHERE id=?1 AND approval_id=?3")
             .bind(row.id, approval.id, mark).run();
           // A run that stalled past 10 minutes lost its reservation to another: its late card is withdrawn, never a second one.
-          if (!kept.meta.changes) await withdrawCard(env, approval.id, "Withdrawn: another run already holds this message's card.");
+          if (kept.meta.changes && approval.state === "pending_review") await askForApproval(env, { name, employeeId: chief, card, approvalId: approval.id, from, to: args.to, subject: args.subject, body: text });
+          else if (!kept.meta.changes) await withdrawCard(env, approval.id, "Withdrawn: another run already holds this message's card.");
         } catch (err) {
           await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET approval_id=NULL WHERE id=?1 AND approval_id=?2").bind(row.id, mark).run();
           return { ok: false, id: row.id, code: "APPROVAL_REQUEST_FAILED", why: err instanceof Error ? err.message : String(err) };
@@ -125,13 +144,16 @@ async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
   if (!row.approval_id || !(await verifyAuthorizationReceipt(env,row.approval_id,"effect.email.send",
     { objectType: "external_effect_request", objectId: row.effect_id })).ok) return { ok: false, code: "APPROVAL_REQUIRED", id: row.id };
   if (!(await approvedExactly(env, row))) return { ok: false, code: "APPROVAL_DOES_NOT_MATCH", id: row.id };
-  if (!(await outsideEmailAllowed(env,{cardId:card})).allowed) return { ok:false, code:"OUTSIDE_EMAIL_NOT_ALLOWED", id:row.id };
+  if (!(await outsideEmailAllowed(env,{job:INFO_INBOX_JOB,cardId:card})).allowed) return { ok:false, code:"OUTSIDE_EMAIL_NOT_ALLOWED", id:row.id };
   // The claim names the exact effect and card checked above, so a replacement draft can never be sent under the old yes.
   const claimed = await env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET state='SENDING', failure=NULL
     WHERE id=?1 AND state='PREPARED' AND effect_id=?2 AND approval_id=?3`).bind(row.id, row.effect_id, row.approval_id).run();
   if (!claimed.meta.changes) return { ok: false, code: "DELIVERY_UNCONFIRMED", id: row.id };
   try {
-    const result = await executeExternalEffect(env,actor,row.effect_id,row.approval_id);
+    // The transport lets an outside address through only for the one recipient a person approved. Without this marker an
+    // approved email to anybody outside was refused at the last step, every time (found 14 Dec 2026).
+    const marker: ApprovedSendMarker = { approvalId: row.approval_id, recipient: row.recipient };
+    const result = await executeExternalEffect({ ...env, [APPROVED_SEND_ENV_KEY]: marker } as Env,actor,row.effect_id,row.approval_id);
     const sent = !result.delivery.simulated && Boolean(result.delivery.provider_message_id);
     await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state=?2 WHERE id=?1").bind(row.id,sent ? "SENT" : "UNCONFIRMED").run();
     return { ok:sent, id:row.id, sent, ...(sent ? {} : { code:"DELIVERY_UNCONFIRMED" }) };
@@ -160,10 +182,11 @@ async function reportFailure(env: Env, row: Row, code: string, why?: string) {
   await appendEvent(env, { eventType: "chief.correspondence_failed", actorType: "ai_employee", actorId: row.chief_id,
     objectType: "chief_correspondence", objectId: row.id, firmScope: HOME_FIRM_SCOPE, payload: { code, why: why ?? null } });
   const seat = chiefSessionFor(row.chief_id);
+  const name = seat?.employee.name ?? (await employeeName(env, row.chief_id)) ?? "An employee";
   const told = new Set([OWNER.firmUserId, seat?.principal.firmUserId ?? OWNER.firmUserId]);
   for (const firmUserId of told) {
     await notifyQuietly(env, { firmUserId, kind: "EMPLOYEE_EXCEPTION", severity: "WARNING",
-      title: `${seat?.employee.name ?? "A chief"}'s approved email did not go: ${code}`,
+      title: `${name}'s approved email did not go: ${code}`,
       body: `${WHY[code] ?? code}${why ? ` (${why})` : ""}. Nothing was sent twice; the message stays on its task.`,
       objectType: "chief_correspondence", objectId: row.id, dedupeKey: `chief_correspondence:${row.id}:${code}:${firmUserId}`, firmScope: HOME_FIRM_SCOPE });
   }
@@ -172,10 +195,30 @@ async function reportFailure(env: Env, row: Row, code: string, why?: string) {
 const WHY: Record<string, string> = {
   DELIVERY_REFUSED: "The send was refused before anything left; it can go once the cause is cleared",
   DELIVERY_UNCONFIRMED: "Delivery could not be confirmed; check the receipt before anything is sent again",
-  OUTSIDE_EMAIL_NOT_ALLOWED: "This task is not allowed to email outside the firm",
+  OUTSIDE_EMAIL_NOT_ALLOWED: "Email from the info mailbox is stopped on the Outside email list",
   APPROVAL_DOES_NOT_MATCH: "The approved card does not match the message that would go out",
   SEND_NOT_STARTED: "The send could not start; nothing went out",
 };
+
+async function employeeName(env: Env, id: string): Promise<string | null> {
+  return env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id=?1 AND status='ACTIVE'").bind(id).first<string>("name");
+}
+
+const APPROVALS = "https://os.joinwestpeek.com/#/approvals";
+
+/** The exact email, word for word, to the partner whose work it is (and to the owner): one yes from either sends it. */
+async function askForApproval(env: Env, m: { name: string; employeeId: string; card: string; approvalId: string; from: string; to: string; subject: string; body: string }) {
+  const asked = await env.WP_OS_DB.prepare("SELECT requested_by_email FROM work_card WHERE id=?1").bind(m.card).first<string>("requested_by_email");
+  const partner = PARTNERS.find((p) => p.email.toLowerCase() === asked?.toLowerCase()) ?? OWNER;
+  const spec = { from: m.from, to: m.to, cc: null, subject: m.subject, body: m.body };
+  const { subject, block } = formatExternalEmailApproval(spec);
+  const text = [`${m.name} wants to send this. Approve it, or say no, here: ${APPROVALS}`, "", block, "", "Nothing goes until you or the other partner approves it."].join("\n");
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:680px"><p>${esc(m.name)} wants to send this. <a href="${APPROVALS}">Approve it, or say no, here.</a></p><pre style="white-space:pre-wrap;font-family:inherit;background:#f7f7f7;padding:12px;border-radius:6px">${esc(block)}</pre><p>Nothing goes until you or the other partner approves it.</p></div>`;
+  // An approval email that cannot go never loses the request: the card is already on Approvals, with its own notice.
+  await sendPartnerEmail(env, { to: partner.email, ...(partner === OWNER ? {} : { cc: [OWNER.email] }), objectType: "approval_card", objectId: m.approvalId, firmScope: HOME_FIRM_SCOPE, actorId: m.employeeId,
+    email: { employee: m.name, what: `approve an email to ${m.to}`, tldr: `${m.name} wants to email ${m.to}`, sections: [], laidOut: { subject, text, html } }, externalEmailApproval: spec }).catch(() => null);
+}
 
 /** An undecided card nobody should act on leaves the queue and stops asking; a decided card is never touched. */
 async function withdrawCard(env: Env, approvalId: string, note: string) {
@@ -194,8 +237,8 @@ async function replaceDraft(env: Env, row: Row, chief: string, card: string, pay
   const stale = `reserving:${new Date(Date.now() - RESERVATION_STALE_MS).toISOString()}`;
   const free = "state='PREPARED' AND effect_id=?2 AND (approval_id IS NULL OR approval_id NOT LIKE 'reserving:%' OR approval_id < ?3)";
   const [, swapped] = await env.WP_OS_DB.batch([
-    env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id)
-      SELECT ?4,'email.send',?5,?6,'AI',?7,?8 WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?1 AND ${free})`)
+    env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id,outside_job)
+      SELECT ?4,'email.send',?5,?6,'AI',?7,?8,'info_inbox' WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?1 AND ${free})`)
       .bind(row.id, row.effect_id, stale, effect, row.recipient, payload, chief, card),
     env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET effect_id=?4, approval_id=NULL, failure=NULL WHERE id=?1 AND ${free}`)
       .bind(row.id, row.effect_id, stale, effect),

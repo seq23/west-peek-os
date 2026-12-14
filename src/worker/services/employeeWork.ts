@@ -837,6 +837,30 @@ export async function applyDecision(
     return { step, action: "done", detail: line };
   }
 
+  /*
+   * THE FIRM'S INFO MAILBOX, FOR EVERY EMPLOYEE (14 Dec 2026, services/firmMailbox.ts). What is in it is the firm's
+   * private mail, so the card is private from here on, BEFORE a word of it is written down: no step after this one may
+   * reach a model that trains on what it reads.
+   */
+  if (d.action === "inbox") {
+    const { readInfoInbox } = await import("./firmMailbox");
+    if (card.model_access !== "PRIVATE_MODEL_ONLY") {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET model_access = 'PRIVATE_MODEL_ONLY' WHERE id = ?1").bind(card.id).run();
+      card.model_access = "PRIVATE_MODEL_ONLY";
+    }
+    const read = await readInfoInbox(env, d.message ? { open: d.message } : { query: d.objective! });
+    const line = `Info mailbox, ${d.message ? `message ${d.message}` : `searched "${d.objective}"`}:\n${read.text}`;
+    await appendFinding(env, card, line.slice(0, 6_000));
+    return { step, action: read.ok ? "read_inbox" : "inbox_failed", detail: line.slice(0, 160) };
+  }
+  if (d.action === "email") {
+    const { chiefCorrespondence } = await import("./chiefCorrespondence");
+    const out = await chiefCorrespondence(env, employeeId, card.id, { op: "prepare", to: d.email!.to, subject: d.email!.subject, text: d.email!.text, ...(d.message ? { reply_to_message: d.message } : {}) }) as { ok: boolean; code?: string };
+    const line = out.ok ? `Email to ${d.email!.to} ("${d.email!.subject}") is written and waits for a partner's yes; it then goes by itself.` : `The email to ${d.email!.to} was not prepared (${out.code ?? "unknown"}).`;
+    await appendFinding(env, card, line);
+    return { step, action: out.ok ? "email_prepared" : "email_failed", detail: line };
+  }
+
   // SEARCH: no page known, so ask live sources rather than driving a browser at a search engine.
   if (d.action === "search") {
     const found = await searchQuestion(env, actor, d.objective!);

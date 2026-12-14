@@ -132,6 +132,8 @@ export interface Env {
   // `shared/meetings/calendarSources.ts` names. Vault name GSC_SERVICE_ACCOUNT_JSON; aliased to the
   // WP_OS_ spelling by scripts/vault/cloudflare-mapping.json so the Worker keeps its prefix rule.
   WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON?: string;
+  /** The firm's info mailbox every employee reads and sends from (services/firmMailbox.ts). The owner sets it; unset, that is off. */
+  WP_OS_INFO_MAILBOX?: string;
   /** NeverBounce key for checking a brand address before Wynn's first email (TLC). Vault name NEVERBOUNCE_API_KEY; aliased. */
   WP_OS_NEVERBOUNCE_API_KEY?: string;
   /**

@@ -1447,6 +1447,13 @@ export async function sweepWaitsOnTick(env: Env, now: Date, results: Array<{ job
   } catch (err) {
     results.push({ job_key: "_drive_watches", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
   }
+  try {
+    const { sweepInfoInbox } = await import("./firmMailbox");
+    const mail = await sweepInfoInbox(env, now, fetchImpl);
+    if (mail.length) results.push({ job_key: "_info_inbox", status: "SWEPT", summary: mail.map((m) => `${m.id}: ${m.did}`).join("; ").slice(0, 500) });
+  } catch (err) {
+    results.push({ job_key: "_info_inbox", status: "ERROR", summary: `the info mailbox was not read this time, which is not "no mail": ${err instanceof Error ? err.message : String(err)}` });
+  }
 }
 
 /**

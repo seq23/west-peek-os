@@ -3,7 +3,7 @@ import { PARTNERS } from "../src/shared/registry/partners";
 import { claimRun, parkRun, progressRun, reportRun } from "../src/worker/ai/subscriptionSeats";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { handleRequest } from "../src/worker/index";
-import { chiefCoverageAllows, handleOperatingControl, OWNER_CONTROL_PURPOSE, operatingStopped, setControlReader, type ControlReading } from "../src/worker/services/chiefControls";
+import { handleOperatingControl, OWNER_CONTROL_PURPOSE, operatingStopped, setControlReader, type ControlReading } from "../src/worker/services/chiefControls";
 import { runAi } from "../src/worker/ai/runAi";
 import type { Env } from "../src/worker/env";
 import { runDueJobs } from "../src/worker/services/jobs";
@@ -107,7 +107,7 @@ describe("West Peek operating controls", () => {
     expect(row).toEqual({ status: "FAILED", output_text: null, error: "The chief report contained material that could not be shared." });
   });
 
-  it("only honours direct authenticated owner commands, and applies and expires a mail-only cover", async () => {
+  it("only honours direct authenticated owner commands", async () => {
     await email("stop everything", { pass: false });
     await email("stop everything", { authserv: "mx.cloudflare.net.example.test" });
     expect(await operatingStopped(env)).toBe(false);
@@ -117,17 +117,6 @@ describe("West Peek operating controls", () => {
     expect(await operatingStopped(env)).toBe(true);
     await email("resume");
     expect(await operatingStopped(env)).toBe(false);
-
-    expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email)).toBe(false);
-    expect(await chiefCoverageAllows(env, "aie_wren", "calendar", owner.email)).toBe(true);
-    expect(await chiefCoverageAllows(env, "aie_wren", "drive", owner.email)).toBe(true);
-    const cover = JSON.stringify({ operation: "cover_mailbox", mailbox: owner.email });
-    await email(cover, { subject: "Fwd: Fixture command" });
-    await email(cover, { thread: true });
-    expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email)).toBe(false);
-    await email(cover);
-    expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email)).toBe(true);
-    expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email, Date.now() + 3 * 86_400_000)).toBe(false);
   });
 
   const confirmations = async (word: string) => ((await env.WP_OS_DB.prepare(
@@ -148,7 +137,7 @@ describe("West Peek operating controls", () => {
     expect((await confirmations("resumed")).length).toBeGreaterThan(0);
   });
 
-  it("lets a model read her control in her own words, and code still bounds the cover", async () => {
+  it("lets a model read her control in her own words; a cover ask hears that Wren already reads her mailbox, with no end date", async () => {
     const said: string[] = [];
     const reading = (r: Partial<ControlReading>): ControlReading => ({ operation: "NONE", mailbox: null, until: null, also: false, ...r });
     let next = reading({ operation: "STOP_EVERYTHING" });
@@ -164,17 +153,12 @@ describe("West Peek operating controls", () => {
       next = reading({});
       await email("Can you stop everything on the March sponsor sequence?");
       expect(await operatingStopped(env)).toBe(false);
-      // A cover the model reads is bounded by code: a mailbox that is not hers, or an end past seven days, opens nothing.
       next = reading({ operation: "COVER_MAILBOX", mailbox: scooter.email });
       await email("cover Scooter's inbox please");
-      expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email)).toBe(false);
-      next = reading({ operation: "COVER_MAILBOX", mailbox: owner.email, until: new Date(Date.now() + 10 * 86_400_000).toISOString() });
-      await email("cover my mail for ten days");
-      expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email)).toBe(false);
-      next = reading({ operation: "COVER_MAILBOX", mailbox: owner.email, until: new Date(Date.now() + 2 * 86_400_000).toISOString() });
+      expect(await confirmations("mailbox"), "never the other partner's mailbox").toHaveLength(0);
+      next = reading({ operation: "COVER_MAILBOX", mailbox: owner.email });
       await email("I'm sick, cover my westpeek.ventures mail till Monday");
-      expect(await chiefCoverageAllows(env, "aie_wren", "mail", owner.email)).toBe(true);
-      expect((await confirmations("cover")).length).toBeGreaterThan(0);
+      expect(await confirmations("already reading your mailbox")).toHaveLength(1);
       expect(said.every((w) => !/Sent from my/i.test(w))).toBe(true);
     } finally {
       setControlReader(async () => null);

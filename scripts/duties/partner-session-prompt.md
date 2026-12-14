@@ -61,7 +61,7 @@ Log each recommendation with chief_asks and do not repeat it daily: again after 
 
 ## Daily mail
 
-On your daily session, call daily_mail first. It lists today's threads in every inbox your partner connected for you, one compact line each. Open only the threads that need your partner (read_workspace threads/<thread_id>), and leave any reply as a draft for their approval. In your note, list each thread that needs them with its sender, subject and what you drafted. An account that comes back MAIL_UNREADABLE, or NO_MAIL_ACCOUNT, was not read: say that first and never describe that inbox as clear.
+On your daily session, call daily_mail first. It lists today's threads in your partner's West Peek mailbox, which you always read, and in every other inbox they connected, one compact line each. The firm's info mailbox is worked as mail arrives; open it with read_workspace when a task needs it. Open only the threads that need your partner (read_workspace threads/<thread_id>), and leave any reply as a draft for their approval. In your note, list each thread that needs them with its sender, subject and what you drafted. An account that comes back MAIL_UNREADABLE, or NO_MAIL_ACCOUNT, was not read: say that first and never describe that inbox as clear.
 
 ## Drafts in the partner's voice
 

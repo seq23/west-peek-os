@@ -1,3 +1,4 @@
+import { infoMailbox, sendAsInfo } from "../services/firmMailbox";
 import type { Env } from "../env";
 import { operatingStopped } from "../services/chiefControls";
 import { appendEvent } from "../events";
@@ -14,7 +15,7 @@ import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, isPreviewEnv, type EmailAttachment, type EmailSendResult } from "./emailTransport";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
-import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
+import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { brandEmailHtml, withBrandFooter } from "../../shared/tlc/brandFooter";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail } from "./googleClient";
@@ -216,7 +217,7 @@ async function brandMailAsOwner(
 async function performEffect(env: Env, request: ExternalEffectRequestRow, receiptId?: string): Promise<SimulatedDelivery> {
   const cloudflareReady = isCloudflareEmailEnabled(env);
   if (request.effect_type === "email.send" && (cloudflareReady || isEmailSendEnabled(env))) {
-    const payload = JSON.parse(request.payload_json || "{}") as { subject?: string; text?: string; body?: string; reply_to?: unknown; attachments?: unknown; in_reply_to?: unknown; gmail_thread_id?: unknown; references?: unknown };
+    const payload = JSON.parse(request.payload_json || "{}") as { subject?: string; text?: string; body?: string; mailbox?: unknown; reply_to?: unknown; attachments?: unknown; in_reply_to?: unknown; gmail_thread_id?: unknown; references?: unknown };
     // WHOSE NAME IS ON IT. A partner who has turned on "send as me" has their approved messages go
     // out under their own address instead of the firm's; everyone else, and every unattributed
     // request, stays as the firm. Resolved from the person who REQUESTED the effect rather than
@@ -240,10 +241,15 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
      * `preston@westpeek.ventures` reads to an outsider as a person at the fund.
      */
     let from: string | undefined;
+    // FROM THE FIRM'S INFO MAILBOX (her words, 14 Dec 2026): sent through Gmail itself, so it is in the mailbox's Sent and
+    // a reply comes back to the same conversation. Never another sender if Google refuses (services/firmMailbox.ts).
+    const asInfo = payload.mailbox === "info" && request.requested_by_type === "AI" && request.outside_job === INFO_INBOX_JOB;
     // A brand email for the Learning Club is HERS: she signs it, so it comes from her (see brandMailAsOwner).
     const ownerSigned = request.outside_job === TLC_BRAND_SALES_JOB;
     if (ownerSigned) {
       from = TLC_OWNER.email;
+    } else if (asInfo) {
+      from = infoMailbox(env) ?? undefined;
     } else if (request.requested_by_type === "AI") {
       const employee = await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1 OR name = ?1")
         .bind(request.requested_by_id)
@@ -283,7 +289,13 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
     // Only when they are sending as themselves AND granted gmail.send; anything else, including a
     // Gmail attempt that comes back refused, falls to the firm transport rather than not sending.
     let result: EmailSendResult | null = null;
-    if (ownerSigned) {
+    if (asInfo) {
+      const employee = await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(request.requested_by_id).first<{ name: string }>();
+      assertPreviewLane(env, { to: message.to, subject: message.subject, text: message.text });
+      const sent = await sendAsInfo(env, { to: message.to, subject: message.subject, text: message.text, fromName: `${employee?.name ?? "West Peek"} at West Peek`,
+        ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(message.references ? { references: message.references } : {}) });
+      result = { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} from the info mailbox` };
+    } else if (ownerSigned) {
       // The backstop: a brand email filed before the footer existed still ends with it (owner, 1 Nov 2026).
       // Reply-all to a brand (2 Nov 2026): the copied addresses go only on her own-mailbox lane, never another transport.
       const cc = (Array.isArray((payload as { cc?: unknown }).cc) ? (payload as { cc: unknown[] }).cc : [])

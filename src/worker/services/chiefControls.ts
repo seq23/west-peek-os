@@ -39,19 +39,12 @@ async function setOperatingStop(env: Env, stopped: boolean, source: "email" | "p
   await db.batch(statements);
 }
 
-const emailCover = z.object({
-  operation: z.literal("cover_mailbox"),
-  mailbox: z.literal(OWNER.email),
-  until: z.string().datetime({ offset: true }).optional(),
-}).strict();
-
 /*
  * THE OWNER'S CONTROL, READ BY A MODEL (review of #618, 28 Nov 2026, F3).
  * Copied from: seq23/boss-os src/worker/boss/agents/simoneSickDay.ts @ 1ccba1bd (the reader shape and its hard stops).
  * Whether a short direct email from her asks to stop everything, resume, or have Wren cover her mailbox is MEANING, so
  * a model reads it from her own words, signature lines taken off first. Code keeps the hard stops: only her own direct,
- * authenticated, unquoted, unforwarded mail is read at all; a cover names her mailbox and ends within seven days
- * (none named: 72 hours); a reader that does not answer switches nothing on except the exact command (logged).
+ * authenticated, unquoted, unforwarded mail is read at all; a reader that does not answer switches nothing on except the exact command (logged).
  */
 export const OWNER_CONTROL_PURPOSE = "reading the owner's stop, resume or cover control";
 const CONTROL_MAX_CHARS = 4_000;
@@ -113,16 +106,6 @@ export async function applyChiefControlEmail(
   const { withoutSignatures } = await import("./emailRouting");
   const written = withoutSignatures(input.words).trim();
   if (!written || written.length > CONTROL_MAX_CHARS) return { applied: false };
-  // A structured cover is exact syntax, never a scan of prose; it needs no reader.
-  if (written.startsWith("{") && written.length <= 512) {
-    let value: unknown;
-    try { value = JSON.parse(written); } catch { value = null; }
-    const parsed = emailCover.safeParse(value);
-    if (parsed.success) {
-      const until = parsed.data.until === undefined ? now + 3 * DAY : Date.parse(parsed.data.until);
-      return await openCover(env, until, now) ? { applied: true, operation: "COVER_MAILBOX", alsoAsks: false } : { applied: false };
-    }
-  }
   const reading = await controlReader(env, { words: written, nowText: `${new Date(now).toISOString()} (${await centralTime(new Date(now).toISOString())})` }).catch(() => null);
   if (!reading) {
     const exact = exactControl(written);
@@ -140,34 +123,14 @@ export async function applyChiefControlEmail(
     return { applied: true, operation: reading.operation, alsoAsks };
   }
   if (reading.operation !== "COVER_MAILBOX" || (reading.mailbox ?? "").trim().toLowerCase() !== OWNER.email) return { applied: false };
-  // An end with no offset would be read as UTC, hours off in her zone: refused, never guessed.
-  const untilText = (reading.until ?? "").trim();
-  const until = untilText ? (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(untilText) ? Date.parse(untilText) : NaN) : now + 3 * DAY;
-  if (!await openCover(env, until, now)) {
-    await confirm(env, "cover not switched on", `I have not switched on ${OWNER.email} for Wren: tell me an end within seven days (by ${await centralTime(new Date(now + 7 * DAY).toISOString())}).`,
-      [{ label: "What happened", bullets: ["The end you gave was missing an offset, in the past, or more than seven days away"] },
-        { label: "To switch it on", bullets: ["Email the cover again with an end within seven days"] }]);
-    return { applied: true, operation: "COVER_MAILBOX", alsoAsks };
-  }
+  // Nothing to switch on since 14 Dec 2026 (her words: "each of our chiefs of staff should have access to our westpeek
+  // emails"): Wren always reads this mailbox, with no end date. She is told so, never left thinking a clock is running.
+  await appendEvent(env, { eventType: "chief.mail_cover_opened", actorType: "firm_user", actorId: OWNER.firmUserId,
+    objectType: "owner_operating_control", objectId: "1", payload: { always: true } });
+  await confirm(env, "already reading your mailbox", `Wren already reads ${OWNER.email} every day, with no end date. There is nothing to switch on.`,
+    [{ label: "What Wren reads", bullets: ["Your West Peek mail, every day, and the firm's info mailbox", "Nothing is sent from your address without your yes"] },
+      { label: "To stop it", bullets: ["Connect this mailbox on the Employees page under Wren, then turn it off there"] }]);
   return { applied: true, operation: "COVER_MAILBOX", alsoAsks };
-}
-
-async function openCover(env: Env, until: number, now: number): Promise<boolean> {
-  if (!Number.isFinite(until) || until <= now || until > now + 7 * DAY) return false;
-  const event = eventStatement(env, {
-    eventType: "chief.mail_cover_opened",
-    actorType: "firm_user", actorId: OWNER.firmUserId,
-    objectType: "owner_operating_control", objectId: "1",
-    payload: { until_ms: until },
-  });
-  await env.WP_OS_DB.batch([
-    env.WP_OS_DB.prepare("UPDATE owner_operating_control SET wren_mail_until_ms = ?1 WHERE id = 1").bind(until),
-    event.statement,
-  ]);
-  await confirm(env, "mailbox cover on", `Wren can read ${OWNER.email} until ${await centralTime(new Date(until).toISOString())}. It switches off by itself then.`,
-    [{ label: "What this covers", bullets: [`Mail in ${OWNER.email} only; calendar and Drive are unchanged`] },
-      { label: "To end it sooner", bullets: ["Reply with when it should end"] }]);
-  return true;
 }
 
 /** "Sat, Nov 28, 9:41 AM Central": every time she reads is Central. */
@@ -277,16 +240,6 @@ export async function replayHeldMail(env: Env, limit = HELD_MAIL_PER_TICK, now =
     out.push({ job_key: "held_mail_replay", status: outcome === "WORKED" ? "SUCCEEDED" : "FAILED", summary: `${row.eml_key}: ${outcome}` });
   }
   return out;
-}
-
-/** The extra switch only applies to Wren's access to the owner's mailbox. */
-export async function chiefCoverageAllows(
-  env: Env, chiefId: string, service: string, account: string, now = Date.now(),
-): Promise<boolean> {
-  if (chiefId !== "aie_wren" || service !== "mail" || account.trim().toLowerCase() !== OWNER.email) return true;
-  const row = await env.WP_OS_DB.prepare("SELECT wren_mail_until_ms FROM owner_operating_control WHERE id = 1")
-    .first<{ wren_mail_until_ms: number | null }>();
-  return typeof row?.wren_mail_until_ms === "number" && row.wren_mail_until_ms > now;
 }
 
 export async function handleOperatingControl({ identity, request, env }: RouteContext): Promise<Response> {
