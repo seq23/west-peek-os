@@ -1623,7 +1623,7 @@ async function handleInboundEmailOnce(
         title: took,
         body:
           `"${summary.subject || "(no subject)"}" arrived at ${INTAKE_MAILBOX}, authenticated as you. ` +
-          `${read?.source !== "MODEL" ? "No model was free to read it, so it is read again every few minutes until one is. " : ""}Open it on Work to see what happens. ` +
+          `${read?.source !== "MODEL" ? `${chief} reads it as soon as a model is free; it is tried again every few minutes. ` : ""}Open it on Work to see what happens. ` +
           `It cannot approve anything or send anything outside the firm — those still come back to you.`,
         objectType: "work_card",
         objectId: given?.id ?? assignmentCardId,
