@@ -20,15 +20,40 @@ export const FIRM_SENDING_DOMAIN = "joinwestpeek.com";
 
 const MARK = /(?:^\s*[([](?:ignore|test|probe)[)\]]|[([](?:ignore|test|probe)[)\]]\s*$)/i;
 
-export function isFirmSelfTest(input: {
+/** From the firm's own sending domain, DMARC-aligned and signed by it, and not a partner: one of the firm's own apps. */
+export function isFirmOwnSender(input: {
   from: string | null;
-  subject: string;
   verdict: { passed: boolean; signing_domain: string | null };
   isPartner: boolean;
 }): boolean {
   const from = (input.from ?? "").trim().toLowerCase();
   if (!from.endsWith(`@${FIRM_SENDING_DOMAIN}`)) return false;
   if (!input.verdict.passed || (input.verdict.signing_domain ?? "").toLowerCase() !== FIRM_SENDING_DOMAIN) return false;
-  if (input.isPartner) return false;
-  return MARK.test(input.subject);
+  return !input.isPartner;
+}
+
+export function isFirmSelfTest(input: {
+  from: string | null;
+  subject: string;
+  verdict: { passed: boolean; signing_domain: string | null };
+  isPartner: boolean;
+}): boolean {
+  return isFirmOwnSender(input) && MARK.test(input.subject);
+}
+
+/*
+ * THE FIRM'S OWN APP'S MACHINE MAIL IS READ FOR MEANING, NOT ADDED TO THE MARK LIST (14 Dec 2026, wc_2c1968c7…).
+ *
+ * The partner tail proved the Top Barz voting-code fix by sending real codes to os@ (the forms-test rule's inbox).
+ * Each "018077 is your Top Barz voting code" from topbarz@joinwestpeek.com opened an "Unclear email" card, and the
+ * third one asked Sequoia whether Top Barz was the fund's or Scooter's. The mark list above had been patched twice
+ * ("ignore"/"test", then "probe"); a third phrase would be a third patch. So the subject marks stay for the firm's own
+ * tagged checks, and any OTHER unroutable mail from the firm's own signed sender is decided by the door's one model
+ * read (services/inboundRead.ts): a machine notice (system or auto_reply) that asks nothing and is owed nothing is
+ * kept and recorded with no card. Anything with an ask (Scooter's cash-rule change sent through the forms mailer)
+ * still reaches Porter, and so does everything when no model read it.
+ */
+export function firmMachineMailNeedsNoCard(read: { senderKind: string; asks: string[]; weOwe: string | null } | null): boolean {
+  if (!read) return false;
+  return (read.senderKind === "system" || read.senderKind === "auto_reply") && read.asks.length === 0 && read.weOwe === null;
 }
