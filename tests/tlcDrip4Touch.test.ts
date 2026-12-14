@@ -1,6 +1,7 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
 import { DRIP_STEP_2_POLICY, DRIP_STEP_2_RULE } from "../src/shared/tlc/dripPolicy";
+import { verifyAuthorizationReceipt } from "../src/worker/services/authorize";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -86,8 +87,12 @@ describe("the four emails, day 0/3/7/14, then never again", () => {
       const queued = await runDrip(env, day(n), "west-peek", DRIP_DEPS);
       expect(queued.newDrafts, `day ${n}: never a draft for her`).toEqual([]);
       expect(queued.followUpsQueued, `day ${n}`).toBe(1);
-      const card = await env.WP_OS_DB.prepare("SELECT a.decided_by, a.decision_note FROM tlc_drip_message m JOIN approval_card a ON a.id = m.approval_card_id WHERE m.deal_id = ?1 AND m.step = ?2").bind(id, step).first();
-      expect(card).toEqual({ decided_by: DRIP_STEP_2_POLICY, decision_note: DRIP_STEP_2_RULE });
+      const card = await env.WP_OS_DB.prepare("SELECT a.id, a.object_id, a.decided_by, a.decision_note FROM tlc_drip_message m JOIN approval_card a ON a.id = m.approval_card_id WHERE m.deal_id = ?1 AND m.step = ?2").bind(id, step).first<{ id: string; object_id: string; decided_by: string; decision_note: string }>();
+      expect(card).toMatchObject({ decided_by: DRIP_STEP_2_POLICY, decision_note: DRIP_STEP_2_RULE });
+      // Silent drip auto-approval is disabled: DRIP_STEP_2_POLICY receipt is refused without human approval.
+      expect(await verifyAuthorizationReceipt(env, card!.id, "effect.email.send", { objectType: "external_effect_request", objectId: card!.object_id })).toMatchObject({ ok: false, reason: "receipt_policy_not_applicable" });
+      // Human approval by Sequoia releases the follow-up.
+      await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(card!.id).run();
       await runDrip(env, day(n, 2), "west-peek", DRIP_DEPS);
       expect(to("fourco"), `email ${step + 1} went on day ${n}`).toHaveLength(1);
       sends.length = 0;
@@ -194,6 +199,8 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
     const back = await runDrip(env, day(4), "west-peek", DRIP_DEPS);
     expect(back.spamPauseCleared).toMatch(/cleared/);
     expect(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first()).toBeNull();
+    // Human approval required for follow-up (DRIP_STEP_2_POLICY disabled).
+    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE decided_by = ?1 AND state = 'approved'").bind(DRIP_STEP_2_POLICY).run();
     await runDrip(env, day(4, 5), "west-peek", DRIP_DEPS);
     expect(to("calmco")).toHaveLength(1);
     expect(to("spamco")).toHaveLength(0);

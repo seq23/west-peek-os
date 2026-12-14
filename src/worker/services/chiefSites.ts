@@ -3,8 +3,8 @@
  * leisure"). Team → a chief → Sites. The list is the whole of the chief's web: the browser on the Mac blocks every
  * page, frame, redirect and request whose exact origin is not on it (scripts/chiefs/browser.mjs). Empty by default.
  *
- *   · The owner adds, removes and sets the mode of sites for BOTH chiefs; Scooter may also edit Walker's list, with
- *     his typed yes (as for his Google accounts).
+ *   · The owner adds, removes and sets the mode of sites for BOTH chiefs; Scooter may also edit Walker's list
+ *     (no typed yes: her words 14 Dec 2026).
  *   · "Sign in" asks the Mac to open that chief's own Chrome profile at the site so the chief's partner signs in by
  *     hand: Sequoia for Wren, Scooter for Walker (his own login, never someone else's).
  *   · Every change is one event_record row.
@@ -82,8 +82,7 @@ export async function handleChiefSites(ctx: RouteContext): Promise<Response> {
     const { results } = await env.WP_OS_DB.prepare(
       `SELECT origin, status, detail, created_at FROM chief_site_sign_in WHERE chief_id = ?1 ORDER BY created_at DESC LIMIT 10`,
     ).bind(chiefId).all();
-    return json({ sites: await chiefSitesFor(env, chiefId), sign_ins: results, may_sign_in: editor.isPrincipal,
-      typed_yes: chiefId === "aie_walker" && editor.isPrincipal }, { headers: privateHeaders });
+    return json({ sites: await chiefSitesFor(env, chiefId), sign_ins: results, may_sign_in: editor.isPrincipal }, { headers: privateHeaders });
   }
   const from = request.headers.get("origin");
   if (from && from !== new URL(request.url).origin) return fail(403, "Open West Peek OS to change sites.");
@@ -93,8 +92,6 @@ export async function handleChiefSites(ctx: RouteContext): Promise<Response> {
   const parsed = action.safeParse(value);
   if (!parsed.success) return fail(400, "Choose a site action.");
   const input = parsed.data;
-  // Scooter's own changes to Walker's list carry his typed yes, as his Google accounts do.
-  if (chiefId === "aie_walker" && editor.isPrincipal && input.consent !== "yes") return fail(403, "Type yes to authorize this change.");
   const site = siteOrigin(input.origin);
   if (!site) return fail(400, "Give the site's address, like https://example.com (no page path).");
   const actor = ctx.identity!.id;

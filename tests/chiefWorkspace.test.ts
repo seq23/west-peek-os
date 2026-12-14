@@ -36,7 +36,7 @@ function request(path: string, user: string, data?: unknown, cookie?: string) {
 }
 
 async function consent(chief = "aie_wren", user = owner.email) {
-  const start = await request(accountUrl(chief), user, { operation: "connect", consent: "yes" });
+  const start = await request(accountUrl(chief), user, { operation: "connect" });
   expect(start.status).toBe(200);
   const { url } = await start.json() as { url: string };
   const auth = new URL(url);
@@ -145,15 +145,28 @@ it("allows multiple accounts with one confirmed Google grant each and keeps refr
   expect(JSON.stringify([data.results, ...rows.values()])).not.toContain(refresh);
 });
 
-it("requires Scooter's typed confirmation and keeps each chief's Google accounts private", async () => {
-  expect((await request(accountUrl("aie_walker"), scooter.email, { operation: "connect" })).status).toBe(403);
-  expect((await request(accountUrl("aie_walker"), owner.email, { operation: "connect", consent: "yes" })).status).toBe(404);
+it("lets Scooter connect Walker with no typed yes and keeps each chief's Google accounts private", async () => {
+  expect((await request(accountUrl("aie_walker"), scooter.email, { operation: "connect" })).status).toBe(200);
+  expect((await request(accountUrl("aie_walker"), owner.email, { operation: "connect" })).status).toBe(404);
   await connect(personal, "aie_walker", scooter.email);
   const walker = await claimedChief("aie_walker", scooter.email);
   const wren = await claimedChief("aie_wren", owner.email);
   expect(await (await tool(walker, "list_accounts")).json()).toEqual({ ok: true, accounts: [personal] });
   expect(await (await tool(wren, "list_accounts")).json()).toEqual({ ok: true, accounts: [] });
   expect(await (await tool(wren, "gmail", { account: personal, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
+});
+
+it("the shared info@ inbox, connected once by one partner, serves both chiefs; only that partner can switch it off", async () => {
+  const shared = "info@westpeek.ventures";
+  await connect(shared);
+  const walker = await claimedChief("aie_walker", scooter.email);
+  expect(await (await tool(walker, "list_accounts")).json()).toEqual({ ok: true, accounts: [shared] });
+  expect((await tool(walker, "gmail", { account: shared, path: "messages" })).status).toBe(200);
+  const seen = await (await request(accountUrl("aie_walker"), scooter.email)).json() as { accounts: { address: string; mine: boolean }[] };
+  expect(seen.accounts).toMatchObject([{ address: shared, mine: false }]);
+  expect((await request(accountUrl("aie_walker"), scooter.email, { operation: "switch", address: shared, enabled: false })).status).toBe(409);
+  expect((await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: shared, enabled: false })).status).toBe(200);
+  expect(await (await tool(walker, "gmail", { account: shared, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
 });
 
 it("gives Wren the firm team and source receipts without any connected Google accounts", async () => {
@@ -373,7 +386,7 @@ it("leaves a failed revocation off and offers retry until Google accepts it", as
   expect((await request(accountUrl("aie_wren"), owner.email, confirm)).status).toBe(400);
   revokeStatus = 503;
   expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(502);
-  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{ address: personal, enabled: false, disconnecting: true }] });
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{ address: personal, enabled: false, disconnecting: true, mine: true }] });
   expect((await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: true })).status).toBe(409);
   revokeStatus = 200;
   expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(200);

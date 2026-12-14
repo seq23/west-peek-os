@@ -6,7 +6,7 @@ import { api, useApi } from "../lib/api";
 type Mode = "READ" | "ACT" | "ASK";
 interface Site { origin: string; mode: Mode; private: boolean; last_used_at: string | null }
 interface SignIn { origin: string; status: "PENDING" | "OPENED" | "FAILED"; detail: string | null; created_at: string }
-interface Sites { sites: Site[]; sign_ins: SignIn[]; may_sign_in: boolean; typed_yes: boolean }
+interface Sites { sites: Site[]; sign_ins: SignIn[]; may_sign_in: boolean }
 
 const MODE_LABEL: Record<Mode, string> = { READ: "Read only", ACT: "Act", ASK: "Ask me first" };
 
@@ -22,20 +22,17 @@ export function ChiefSites({ id, name, partner }: { id: string; name: string; pa
   const [origin, setOrigin] = useState("");
   const [mode, setMode] = useState<Mode>("READ");
   const [isPrivate, setPrivate] = useState(false);
-  const [consent, setConsent] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
-  const typedYes = data?.typed_yes === true;
-  const disabled = busy || (typedYes && consent !== "yes");
+  const disabled = busy;
 
   async function change(body: Record<string, unknown>) {
     if (disabled) return;
     setBusy(true);
     setNotice("");
-    const response = await api<{ detail?: string }>(path, { method: "POST", body: { ...body, ...(typedYes ? { consent } : {}) } });
+    const response = await api<{ detail?: string }>(path, { method: "POST", body });
     setBusy(false);
-    setConsent("");
     setRemoving(null);
     if (response.status === 200 && body.operation === "add") { setOrigin(""); setMode("READ"); setPrivate(false); }
     setNotice(response.data?.detail ?? (response.status === 200 ? "Sites updated." : "Could not update the sites."));
@@ -56,9 +53,6 @@ export function ChiefSites({ id, name, partner }: { id: string; name: string; pa
         <li><strong>Ask me first</strong>: every action waits for your tap.</li>
         <li><strong>Private</strong>: for LP or deal pages; the text is read only by Claude or Codex.</li>
       </ul>
-      {typedYes && <label htmlFor={`sites-yes-${id}`}>Type yes for each change
-        <input id={`sites-yes-${id}`} value={consent} onChange={(event) => setConsent(event.target.value)} maxLength={3} autoComplete="off" />
-      </label>}
       {loading && !data && <p>Loading sites…</p>}
       {status !== null && status !== 200 && <p>Could not load the sites. <button type="button" onClick={reload}>Try again</button></p>}
       {notice && <p role="status">{notice}</p>}

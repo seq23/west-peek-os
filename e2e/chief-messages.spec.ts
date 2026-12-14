@@ -52,13 +52,8 @@ for (const partner of PARTNERS) {
     await page.getByTestId(`employee-open-${employeeId}`).click();
     const toggle = accounts.getByRole("switch", { name: `Access to ${fixtureAddress}` });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    if (chief === "Walker") {
-      await expect(toggle).toBeDisabled();
-      await accounts.getByRole("textbox", { name: "Type yes for each account change" }).fill("yes");
-    }
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    if (chief === "Walker") await expect(toggle).toBeDisabled();
     await accounts.screenshot({ path: testInfo.outputPath(`${chief.toLowerCase()}-accounts.png`) });
     const box = page.getByRole("textbox", { name: `Message ${chief}` });
     await box.fill(message);

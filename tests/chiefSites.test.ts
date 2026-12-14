@@ -62,10 +62,9 @@ it("a site is added Read only unless a mode is chosen", async () => {
   expect(row).toEqual({ mode: "READ", private: 0 });
 });
 
-it("Scooter edits Walker's list with his typed yes, never Wren's; nobody else edits at all", async () => {
-  expect((await sites("aie_walker", scooter.email, { operation: "add", origin: "https://bank.example.com" })).status).toBe(403);
-  expect((await sites("aie_walker", scooter.email, { operation: "add", origin: "https://bank.example.com", consent: "yes" })).status).toBe(200);
-  expect((await sites("aie_wren", scooter.email, { operation: "add", origin: "https://bank.example.com", consent: "yes" })).status).toBe(404);
+it("Scooter edits Walker's list without a typed yes, never Wren's; nobody else edits at all", async () => {
+  expect((await sites("aie_walker", scooter.email, { operation: "add", origin: "https://bank.example.com" })).status).toBe(200);
+  expect((await sites("aie_wren", scooter.email, { operation: "add", origin: "https://bank.example.com" })).status).toBe(404);
   expect((await sites("aie_porter", owner.email, { operation: "add", origin: "https://bank.example.com" })).status).toBe(404);
   expect([401, 404]).toContain((await sites("aie_wren", "stranger@example.com", { operation: "add", origin: "https://bank.example.com" })).status);
 });
@@ -73,7 +72,7 @@ it("Scooter edits Walker's list with his typed yes, never Wren's; nobody else ed
 it("Sign in is the chief's own partner's: Scooter signs Walker in, the owner signs Wren in", async () => {
   await sites("aie_walker", owner.email, { operation: "add", origin: "https://mail.example.com" });
   expect((await sites("aie_walker", owner.email, { operation: "sign_in", origin: "https://mail.example.com" })).status).toBe(403);
-  expect((await sites("aie_walker", scooter.email, { operation: "sign_in", origin: "https://mail.example.com", consent: "yes" })).status).toBe(200);
+  expect((await sites("aie_walker", scooter.email, { operation: "sign_in", origin: "https://mail.example.com" })).status).toBe(200);
   expect((await sites("aie_wren", owner.email, { operation: "sign_in", origin: "https://mail.example.com" })).status).toBe(404);
 });
 

@@ -171,11 +171,10 @@ describe("Wynn's ten a week, nearest club first", () => {
     // 08:00 Central is the brand batch's minute: nothing goes to anyone yet, not even the roundup,
     // which waits for 08:30 Central (schedule rebalance, 1 Nov 2026).
     expect(sends).toEqual([]);
-    // The first pass from 08:30 Central sends the only mail: Wynn's Monday roundup, to Sequoia alone.
-    await runDripPass(env, new Date(MONDAY.getTime() + 30 * 60_000));
-    expect(sends.filter((s) => s.to !== SEQUOIA)).toEqual([]);
-    expect(sends.map((s) => s.to)).toEqual([SEQUOIA]);
-    expect(sends[0]!.subject).toMatch(/TLC roundup/);
+    // Legacy Monday roundup / email-reply digests are retired: all pending drafts live in #/learning-club.
+    const second = await runDripPass(env, new Date(MONDAY.getTime() + 30 * 60_000));
+    expect(sends).toEqual([]);
+    expect(second.notice).toContain("#/learning-club");
   });
 });
 

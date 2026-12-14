@@ -336,7 +336,7 @@ export async function applyBackupSwitch(env: Env, ev: TlcEventRow, now: Date, fi
  */
 export async function emailOwner(
   env: Env,
-  input: { employee: "Parker" | "Wynn"; email: Omit<ExecEmailInput, "employee">; objectType: string; objectId: string; cardId: string | null; cardKind: string | null; firmScope: string; attachments?: readonly EmailAttachment[]; replyOnThread?: string | null; cc?: readonly string[]; to?: readonly string[] },
+  input: { employee: "Parker" | "Wynn"; email: Omit<ExecEmailInput, "employee">; objectType: string; objectId: string; cardId: string | null; cardKind: string | null; firmScope: string; attachments?: readonly EmailAttachment[]; replyOnThread?: string | null; cc?: readonly string[]; to?: readonly string[]; externalEmailApproval?: import("../../shared/email/execEmail").ExternalEmailApprovalSpec | null },
 ): Promise<string[]> {
   const sent: string[] = [];
   // `to`: a reminder goes only to the partner(s) still to answer (tlcApprovalReminder.ts); the door still decides who may be addressed.
@@ -355,6 +355,7 @@ export async function emailOwner(
       cardAsked: null,
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.replyOnThread ? { replyOnThread: input.replyOnThread } : {}),
+      ...(input.externalEmailApproval ? { externalEmailApproval: input.externalEmailApproval } : {}),
     });
     if (out.sent || out.previewed) sent.push(address);
   }
@@ -536,7 +537,7 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
     if ((deals?.n ?? 0) === 0 && !batchOpen) batch = (await openBrandBatchCard(env, now, firmScope)).detail;
     else if (!batchOpen) batch = await openNamesCard(env, now, firmScope);
   }
-  const { recomposeBrandNames, recomposeGuestCounts, recomposeSecondEmails, repairLeakedDrafts, sendDraftNotice } = await import("./tlcDraftNotice");
+  const { recomposeBrandNames, recomposeGuestCounts, recomposeSecondEmails, repairLeakedDrafts } = await import("./tlcDraftNotice");
   // Before the drip, so an approved draft waiting for its allowance goes with the brand's clean name.
   await recomposeBrandNames(env, firmScope);
   // And a queued email 2 offers the three samples, never a call (owner, 26 Oct 2026).
@@ -552,21 +553,15 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
   const prospects = await promoteProspects(env, now, firmScope);
   // Her own first emails get their follow-up date (B, 31 Oct 2026) before the drip drafts what is due.
   await armOwnerFollowUps(env, now, firmScope);
-  // HER EMAILED BRAND CONTACTS FIRST (0284): an address she gave Wynn by email, on any thread, is on its brand's deal
-  // before the drip drafts.
-  const { applyOwnerEmailInstructions } = await import("./tlcOwnerInstruction");
-  await applyOwnerEmailInstructions(env, now, firmScope).catch((err) => appendEvent(env, { eventType: "tlc.owner_email_contact_failed", actorType: "system", actorId: "tlc_drip", objectType: "tlc_way_in", objectId: "owner-email", firmScope, payload: { error: String(err).slice(0, 300) } }));
   // The budget counts from the start of the pass: the replies, sheets and prospects above spend it too.
   const drip = await runDrip(env, now, firmScope, {}, undefined, { composeBudgetMs: Math.max(0, DRIP_COMPOSE_BUDGET_MS - (Date.now() - passStartedAt)) });
   const repaired = await repairLeakedDrafts(env, now, firmScope);
-  const notice = await sendDraftNotice(env, now, firmScope);
-  // WYNN REMINDS ON AN UNANSWERED APPROVAL (owner, 9 Nov 2026): after the batch email, so a new batch replaces the old.
-  const { sendApprovalReminders } = await import("./tlcApprovalReminder");
-  const reminders = await sendApprovalReminders(env, now, firmScope).catch((err) => `NAMED STOP [REMINDER_FAILED] ${err instanceof Error ? err.message : String(err)}`);
-  // WYNN'S MONDAY ROUNDUP (31 Oct 2026): once a week, to Sequoia only, after the approval email.
-  const { sendWeeklyRoundup } = await import("./tlcRoundup");
-  const roundup = await sendWeeklyRoundup(env, now, firmScope).catch((err) => `roundup failed: ${err instanceof Error ? err.message : String(err)}`);
-  const said = [notice, reminders, repaired.startsWith("no draft") ? "" : repaired, roundup.startsWith("not Monday") || roundup.includes("already went") ? "" : roundup].filter(Boolean).join("; ");
+  // Legacy email-reply approval digests (TLC-*), reminders (TLR-*), and Monday roundups are retired;
+  // all pending TLC drafts are reviewed and approved in the #/learning-club Drafts Queue.
+  const said = [
+    "drafts queued in #/learning-club (email-reply digests retired)",
+    repaired.startsWith("no draft") ? "" : repaired,
+  ].filter(Boolean).join("; ");
   return { batch, drip, prospects, notice: said };
 }
 
@@ -1048,11 +1043,8 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     const cleared = await clearSpamPause(env, firmScope).catch(() => null);
     if (cleared) result.spamPauseCleared = cleared;
   }
-  // A pitch or playbook change that closed the gate is told to her once, by email; reopening clears the stop.
-  {
-    const { tellSendPause } = await import("./tlcSendPause");
-    result.pause = await tellSendPause(env, now, firmScope, gate).catch((err) => `the pause notice could not be sent: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  // Legacy TLP-* send-pause reply emails are retired; Global Sending is toggled in #/learning-club.
+  result.pause = gate.open ? undefined : "sending paused; manage switch in #/learning-club";
 
   // 0 · ONLY A NAMED PERSON IS WRITTEN TO (owner, 13 Dec 2026; services/tlcNamedPerson.ts): a first email or follow-up to
   // an unnamed contact is held now, with why. A name nobody could check yet waits: not drafted, not sent.

@@ -114,6 +114,13 @@ export const DIRECT_SEND_REGISTER = {
       "webPropertyChange.ts's real employee-finished-work emails (RECEIVED/PLAN/PREVIEW/QUESTION/" +
       "STUCK/DONE) still all take the lane and this scan would still catch a regression there.",
   },
+  "src/worker/services/tlcOutreach.ts": {
+    alsoUsesLane: false,
+    why:
+      "Sends governed TLC external-email approval notifications to Sequoia (and Scooter on pricing) " +
+      "with the mandatory [ACTION: WILL SEND EXTERNAL EMAIL] subject prefix, verbatim From/To/Cc/Subject/body, " +
+      "and a link to the #/learning-club Drafts Queue. These are approval notices with no work_card, not finished deliverables.",
+  },
 };
 
 /** Comments out, line count preserved — prose must not decide the outcome in either direction. */

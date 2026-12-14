@@ -65,7 +65,7 @@ function request(path: string, user: string, data?: unknown, cookie?: string) {
 }
 
 async function connect(chief: string, user: string) {
-  const start = await request(`/api/workforce/employees/${chief}/google-accounts`, user, { operation: "connect", consent: "yes" });
+  const start = await request(`/api/workforce/employees/${chief}/google-accounts`, user, { operation: "connect" });
   const { url } = await start.json() as { url: string };
   const state = new URL(url).searchParams.get("state");
   const back = await request(`/api/chief-google/callback?state=${state}&code=fixture-code`, user, undefined, start.headers.get("set-cookie")!);
