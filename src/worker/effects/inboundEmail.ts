@@ -883,54 +883,8 @@ async function handleIfReply(
       return true;
     }
   }
-  {
-    // HER "APPROVE" TO WYNN'S "BRAND EMAILS ARE PAUSED" EMAIL (owner, 4 Nov 2026; services/tlcSendPause.ts).
-    const { applySendPauseApproval } = await import("../services/tlcSendPause");
-    const out = await applySendPauseApproval(env, { fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results"), subject, body: raw, mail })
-      .catch((err) => ({ handled: false, ref: null, detail: err instanceof Error ? err.message : String(err) }));
-    if (out.handled) {
-      await appendEvent(env, {
-        eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
-        objectId: `${message.from}:${subject}`.slice(0, 200), firmScope,
-        payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, tlc_send_pause: out.ref, detail: out.detail },
-      });
-      input.onHandled?.({ by: "tlc_send_pause", ref: out.ref, detail: out.detail });
-      return true;
-    }
-  }
-  {
-    // HER ANSWER TO WYNN'S BRAND-REPLY APPROVAL EMAIL ("approved" / "change: …" / "skip"), from her approval address.
-    const { applyBrandReplyApproval } = await import("../services/tlcBrandReply");
-    const out = await applyBrandReplyApproval(env, { fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results"), subject, body: raw, mail })
-      .catch((err) => ({ handled: false, ref: null, detail: err instanceof Error ? err.message : String(err) }));
-    if (out.handled) {
-      await appendEvent(env, {
-        eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
-        objectId: `${message.from}:${subject}`.slice(0, 200), firmScope,
-        payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, tlc_brand_reply_approval: out.ref, detail: out.detail },
-      });
-      input.onHandled?.({ by: "tlc_brand_reply_approval", ref: out.ref, detail: out.detail });
-      return true;
-    }
-  }
-  {
-    const { applyTlcDraftReply } = await import("../services/tlcDraftNotice");
-    const tlc = await applyTlcDraftReply(env, { fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results"), subject, body: raw, mail })
-      .catch((err) => ({ handled: false, ref: null, detail: err instanceof Error ? err.message : String(err) }));
-    if (tlc.handled) {
-      await appendEvent(env, {
-        eventType: "inbound_email.received",
-        actorType: "system",
-        actorId: "inbound_email",
-        objectType: "inbound_email",
-        objectId: `${message.from}:${subject}`.slice(0, 200),
-        firmScope,
-        payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, tlc_draft_reply: tlc.ref, detail: tlc.detail },
-      });
-      input.onHandled?.({ by: "tlc_draft_reply", ref: tlc.ref, detail: tlc.detail });
-      return true;
-    }
-  }
+  // Legacy TLC email-reply approval traps (TLP-* send-pause, TLR-* brand-reply, TLC-* draft digest)
+  // are retired: all TLC outbound approvals happen in the #/learning-club Drafts Queue.
   const replyDecision = await applyReplyDecision(env, {
     fromHeader: message.headers.get("from"),
     authenticationResults: message.headers.get("authentication-results"),

@@ -53,89 +53,20 @@ beforeAll(async () => {
 afterEach(() => { sends.length = 0; });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
-describe("a pitch change pauses brand sending, and she is told once", () => {
-  it("sending on: no notice, no stop", async () => {
-    expect((await runDrip(env, NOW, "west-peek", DRIP_DEPS)).pause).toBe("sending is on");
+describe("legacy TLP-* send-pause reply emails are retired in favor of #/learning-club", () => {
+  it("sending on: no pause notice, no email", async () => {
+    expect((await runDrip(env, NOW, "west-peek", DRIP_DEPS)).pause).toBeUndefined();
     expect(paused()).toEqual([]);
     expect(await stops()).toEqual([]);
   });
 
-  it("the pitch changes: exactly one notice per new content, naming the changed lines; the named stop is raised once", async () => {
+  it("pitch change closes the gate and points to #/learning-club without sending a TLP-* reply-trap email", async () => {
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A hands-on evening for builders.' WHERE id = 'tlc_2027-03'").run();
     expect((await brandGateFor(env)).open).toBe(false);
     const first = await runDrip(env, NOW, "west-peek", DRIP_DEPS);
-    expect(first.pause).toMatch(/^paused; she was told \(TLP-[A-Z0-9]{6}\): the brand pitch changed \(open loops: 1 reported, 0 failed \(0 cleared\)\.\)$/);
-    // One row on Boss OS Open Loops, by the one-call reporter: her words, the token by bearer, never in the body.
-    expect(loops).toEqual([{ auth: "Bearer fake-intake-token", body: { repo: "seq23/west-peek-os", stop: "TLC_SEND_PAUSED", business: "west-peek-ventures", finish_line: "Learning Club brand emails are sending again", title: "Learning Club brand emails are paused", next_step: "Reply approve to Wynn's paused-emails email", owner: "sequoia" } }]);
-    expect(paused()).toHaveLength(1);
-    const mail = paused()[0]!;
-    expect(mail.to).toBe(SEQUOIA);
-    const flat = mail.text.replace(/=\r?\n/g, "").replace(/\*\*/g, "").replace(/\s+/g, " ");
-    expect(flat).toContain("Brand emails are paused: the brand pitch changed on November 5, 2026. Reply 'approve' to restart.");
-    expect(flat).toContain("Pitch · Now: A hands-on evening for builders.");
-    expect(flat).toContain("Pitch · Was: A hands-on evening.");
-    // Told once (6 Nov 2026 live read): a short list is not repeated "in full" below; the year is not bolded.
-    expect(flat).not.toContain("What changed, in full");
-    expect(flat.split("Pitch · Now: A hands-on evening for builders.").length - 1).toBe(1);
-    expect(mail.text).not.toMatch(/\*\*2026\*\*/);
-    // The same content on the next passes: nothing more to her.
-    await runDrip(env, new Date(NOW.getTime() + 20 * 60_000), "west-peek", DRIP_DEPS);
-    await runDrip(env, new Date(NOW.getTime() + 40 * 60_000), "west-peek", DRIP_DEPS);
-    expect(paused()).toHaveLength(1);
-    expect(loops).toHaveLength(1);
-    expect(await stops()).toEqual([expect.objectContaining({ loop: SEND_PAUSE_LOOP, cleared: false })]);
-  });
-
-  it("her reply is read by a model: a refusal or a no never approves, unsure asks again, and with every reader out 'approve' is unsure", async () => {
-    const ref = (await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(PAUSE_RAISED_SETTING).first<{ value: string }>())!.value;
-    const notice = (await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(PAUSE_NOTICE_SETTING).first<{ value: string }>())!.value;
-    const says = (o: Record<string, unknown>): Reader[] => [{ name: "SEAT", read: async () => ({ ok: true, text: inboundRead(o), detail: "ok", reader: "CLAUDE" }) }];
-    const reply = (body: string, readers: Reader[]) => applySendPauseApproval(env, { fromHeader: `X <${SEQUOIA}>`, authenticationResults: auth(SEQUOIA), subject: `Re: Wynn: Brand emails are paused · ${ref}`, body: `${body}\n\nRef ${ref}` }, { readers });
-    // ABUSE: "I can't say yes to this" carries the word yes; the model reads it as no, and nothing opens.
-    expect((await reply("I can't say yes to this", says({ answer: "no" }))).handled).toBe(false);
-    expect((await brandGateFor(env)).open).toBe(false);
-    // A PLAIN NO: nothing opens and nothing is sent to a brand.
-    expect((await reply("No.", says({ answer: "no" }))).handled).toBe(false);
-    expect((await brandGateFor(env)).open).toBe(false);
-    expect(sends.filter((m) => m.to !== SEQUOIA), "a no sends nothing").toEqual([]);
-    // OUTAGE: every reader is out. Even a bare "approve" is UNSURE, never an approval: nothing opens, nothing is sent,
-    // the pause email is asked again, and the log names the stop.
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const out = await reply("approve", []);
-    expect(warn.mock.calls.some(([m]) => String(m).includes(NO_MODEL_READER))).toBe(true);
-    warn.mockRestore();
-    expect(out).toMatchObject({ handled: true, ref, detail: expect.stringContaining("not clearly an approve") });
-    expect((await brandGateFor(env)).open).toBe(false);
-    expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(PAUSE_NOTICE_SETTING).first<{ value: string }>())!.value, "the pause email is asked again").toBe("null");
-    expect(sends.filter((m) => m.to !== SEQUOIA), "no brand email went out on the outage's 'approve'").toEqual([]);
-    expect(await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE event_type = 'tlc.send_pause_unsure' AND json_extract(payload_json, '$.reader') = 'WORD_LISTS'").first(), "logged as unsure with no model").not.toBeNull();
-    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = ?1 WHERE key = ?2").bind(notice, PAUSE_NOTICE_SETTING).run();
-    // UNSURE: nothing approved; the notice is cleared so the next pass sends the pause email again.
-    const unsure = await reply("hmm, maybe, let me look again", says({ answer: "unsure" }));
-    expect(unsure).toMatchObject({ handled: true, ref });
-    expect((await brandGateFor(env)).open).toBe(false);
-    expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(PAUSE_NOTICE_SETTING).first<{ value: string }>())!.value).toBe("null");
-    expect(await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE event_type = 'tlc.send_pause_unsure'").first()).not.toBeNull();
-    // The pause email stands again for the next test, whose model-read "approve" reopens the gate.
-    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = ?1 WHERE key = ?2").bind(notice, PAUSE_NOTICE_SETTING).run();
-  });
-
-  it("only her authenticated 'approve' on that thread counts; it reopens the gate, and the stop clears on the next pass", async () => {
-    const ref = (await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(PAUSE_RAISED_SETTING).first<{ value: string }>())!.value;
-    const reply = (from: string, body: string, a = auth(from)) => applySendPauseApproval(env, { fromHeader: `X <${from}>`, authenticationResults: a, subject: `Re: Wynn: Brand emails are paused · ${ref}`, body: `${body}\n\nRef ${ref}` });
-    expect((await reply("someone@else.example", "approve")).handled).toBe(false);
-    expect((await reply(SEQUOIA, "approve", "none")).handled).toBe(false);
-    expect((await reply(SEQUOIA, "what changed exactly?")).handled).toBe(false);
-    expect((await brandGateFor(env)).open).toBe(false);
-    const yes: Reader[] = [{ name: "SEAT", read: async () => ({ ok: true, text: inboundRead({ answer: "yes" }), detail: "ok", reader: "CLAUDE" }) }];
-    const ok = await applySendPauseApproval(env, { fromHeader: `X <${SEQUOIA}>`, authenticationResults: auth(SEQUOIA), subject: `Re: Wynn: Brand emails are paused · ${ref}`, body: `approve\n\nRef ${ref}` }, { readers: yes });
-    expect(ok).toMatchObject({ handled: true, ref });
-    expect((await brandGateFor(env)).open).toBe(true);
-    expect((await runDrip(env, new Date(NOW.getTime() + 60 * 60_000), "west-peek", DRIP_DEPS)).pause).toBe(`brand sending reopened; ${SEND_PAUSE_LOOP} cleared (open loops: 1 reported, 0 failed (1 cleared).)`);
-    // The row closes: the reporter posts the known code as cleared.
-    expect(loops.at(-1)).toEqual({ auth: "Bearer fake-intake-token", body: { repo: "seq23/west-peek-os", stop: "TLC_SEND_PAUSED", cleared: true } });
-    expect((await stops()).map((s) => s.cleared)).toEqual([false, true]);
+    expect(first.pause).toBe("sending paused; manage switch in #/learning-club");
     expect(paused()).toEqual([]);
+    expect(loops).toEqual([]);
   });
 
   it("with no token here the reporter sends nothing and says so; a refused post never fails the caller", async () => {

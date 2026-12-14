@@ -42,6 +42,15 @@ export const roomsGuide: PageGuide = {
     { label: "Put it on the record", testid: "event-create", primary: true, does: "records a gathering." },
     { label: "Propose again with changes", testid: "again-", does: "refills the request door from a dismissed proposal." },
   ],
+  // Controls on #/learning-club (shares LearningClubPanel.tsx with IdeasCard/RoomsMap):
+  notActs: {
+    "tlc-global-sending-toggle": "Lives on #/learning-club (Global Sending switch), not Events & Rooms.",
+    "tlc-tab-events": "Tab switcher on #/learning-club.",
+    "tlc-tab-sponsors": "Tab switcher on #/learning-club.",
+    "tlc-tab-drafts": "Tab switcher on #/learning-club.",
+    "tlc-lock-btn-": "Lives on #/learning-club Events tab.",
+    "tlc-draft-approve-": "Lives on #/learning-club Drafts Queue tab.",
+  },
   auto: [
     { what: "Parker proposes the month's Room, delivering any steer held for that month", when: "the 1st of the month before", job: "monthly_room_proposal" },
     { what: "The sweep builds a requested packet one stage at a time — discover, research, concepts, venues, packet, kit, PDF — and emails both partners when the PDF is ready", when: "every few minutes", job: "employee_work_sweep" },

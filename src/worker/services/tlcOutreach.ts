@@ -21,6 +21,11 @@ import { withPilotLine } from "../../shared/tlc/pilot";
 import { BRAND_SEND_SETTING } from "../../shared/tlc/learningClub";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
+import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
+import { sendPartnerEmail } from "./execEmail";
+import { TLC_OWNER } from "../../shared/tlc/learningClub";
+
+export const TLC_DRAFTS_QUEUE_URL = "https://os.joinwestpeek.com/#/learning-club";
 
 /** Hard local-part blocklist for role/shared inboxes unless owner-supplied/owner-contacted/brand-reply:. */
 export const ROLE_INBOX_LOCAL_PARTS = [
@@ -422,6 +427,7 @@ export interface DraftQueueItem {
   approval_card_id: string | null;
   approval_state: string | null;
   effect_request_id: string | null;
+  neverbounce_result: string | null;
   created_at: string;
   gate: {
     can_approve: boolean;
@@ -451,12 +457,14 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
                   e.month AS event_month, e.event_date, e.topic, e.status AS event_status, e.stage AS event_stage,
                   e.pilot, e.confirmed_date, e.venue_name, e.venue_address, e.rsvp_url, e.locked_at,
                   a.state AS approval_state, a.payload_json AS card_payload_json,
-                  r.sender_address
+                  r.sender_address,
+                  ac.result AS neverbounce_result
              FROM tlc_drip_message m
              JOIN tlc_deal d ON d.id = m.deal_id
              JOIN tlc_event e ON e.id = d.event_id
              LEFT JOIN approval_card a ON a.id = m.approval_card_id
              LEFT JOIN external_effect_request r ON r.id = m.effect_request_id
+             LEFT JOIN tlc_address_check ac ON lower(ac.email) = lower(d.contact_email)
             WHERE d.firm_scope = ?1
               AND m.state IN ('AWAITING_APPROVAL', 'HELD')
             ORDER BY m.created_at DESC`,
@@ -493,6 +501,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
           approval_state: string | null;
           card_payload_json: string | null;
           sender_address: string | null;
+          neverbounce_result: string | null;
         }>()
     ).results ?? [];
 
@@ -509,6 +518,8 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
     const reasons: string[] = [];
 
     if (!sendingOn) reasons.push("Global Sending switch is OFF");
+    if (row.neverbounce_result === "invalid") reasons.push("NeverBounce marked recipient invalid");
+    if (row.neverbounce_result === "bounced") reasons.push("Recipient address previously bounced");
     if (row.state !== "AWAITING_APPROVAL") reasons.push(row.held_reason || `Draft is ${row.state}`);
     if (row.approval_state && row.approval_state !== "pending_review" && row.approval_state !== "drafted") {
       reasons.push(`Approval card is ${row.approval_state}`);
@@ -562,6 +573,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
       approval_card_id: row.approval_card_id,
       approval_state: row.approval_state,
       effect_request_id: row.effect_request_id,
+      neverbounce_result: row.neverbounce_result ?? null,
       created_at: row.created_at,
       gate: {
         can_approve: reasons.length === 0,
@@ -865,4 +877,54 @@ export async function handleTlcV2KillDraft(ctx: RouteContext): Promise<Response>
   } catch (err) {
     return errorResponse(err);
   }
+}
+
+/**
+ * Sends a governed approval notification email for a pending TLC external email.
+ * Links to `#/learning-club` Drafts Queue (no email-reply approval traps) and passes
+ * `externalEmailApproval` so `sendPartnerEmail` enforces `[ACTION: WILL SEND EXTERNAL EMAIL]`
+ * plus exact verbatim From/To/Cc/Subject/body.
+ */
+export async function notifyPendingDraftForApproval(
+  env: Env,
+  draft: Pick<DraftQueueItem, "id" | "brand" | "from" | "to" | "cc" | "subject" | "body">,
+  opts: { to?: string; cc?: readonly string[]; firmScope?: string; actorId?: string } = {},
+) {
+  const spec: ExternalEmailApprovalSpec = {
+    from: draft.from,
+    to: draft.to,
+    cc: draft.cc,
+    subject: draft.subject,
+    body: draft.body,
+  };
+  const formatted = formatExternalEmailApproval(spec);
+  const text = [
+    `Review and approve this external TLC email to ${draft.brand} in the Drafts Queue: ${TLC_DRAFTS_QUEUE_URL}`,
+    "",
+    formatted.block,
+    "",
+    `Approve or kill in Drafts Queue: ${TLC_DRAFTS_QUEUE_URL}`,
+  ].join("\n");
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:680px"><p>Review and approve this external TLC email to <strong>${esc(draft.brand)}</strong> in the <a href="${TLC_DRAFTS_QUEUE_URL}">Drafts Queue</a>.</p><pre style="white-space:pre-wrap;font-family:inherit;background:#f7f7f7;padding:12px;border-radius:6px">${esc(formatted.block)}</pre><p><a href="${TLC_DRAFTS_QUEUE_URL}">Open Drafts Queue</a></p></div>`;
+  return sendPartnerEmail(env, {
+    to: opts.to ?? TLC_OWNER.email,
+    ...(opts.cc?.length ? { cc: opts.cc } : {}),
+    email: {
+      employee: "Wynn",
+      what: `Approve external TLC email to ${draft.brand}`,
+      tldr: `Review and approve in Drafts Queue: ${TLC_DRAFTS_QUEUE_URL}`,
+      sections: [],
+      laidOut: {
+        subject: formatted.subject,
+        text,
+        html,
+      },
+    },
+    objectType: "tlc_draft_approval",
+    objectId: draft.id,
+    firmScope: opts.firmScope ?? "west-peek",
+    actorId: opts.actorId ?? "aie_wynn",
+    externalEmailApproval: spec,
+  });
 }

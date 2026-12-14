@@ -1,24 +1,18 @@
 import { useState } from "react";
 import { api, useApi } from "../lib/api";
-import { PartnersPanel } from "./PartnersPanel";
-import { MustPitchSection } from "./TlcMustPitch";
-import { HowThisWorksFold, RoomsFold, RoomsLinks, dayWords, monthWords } from "./RoomsLinks";
+import { HowThisWorksFold, RoomsLinks, dayWords, monthWords } from "./RoomsLinks";
 import { IDEA_FILTERS, backupMonthFor, dedupeIdeas, isSetAside, matchesFilter, matchesSearch, orderIdeas, previewIdeas, type IdeaEntry, type IdeaFilter } from "@shared/tlc/ideasView";
-import { ALLOWED_BY_OWNER, NOT_PITCHING, TITLE_SPONSORS_TO_PITCH_FIRST, TITLE_SPONSOR_RESEARCH_COUNT, TITLE_SPONSOR_RESEARCH_URL, TITLE_SPONSOR_RULE } from "@shared/tlc/titleSponsors";
 
 /**
- * THE LEARNING CLUB, ITS IDEAS AND ITS RESEARCH (owner approved the v8 mock-up, 23 Oct 2026). What
- * used to be one long panel at the top of Events & Rooms is now:
+ * THE LEARNING CLUB, ITS IDEAS AND ITS RESEARCH.
  *
- *   - `IdeasCard`         — the ideas list, first on Events & Rooms: count, filter, search, notes.
- *   - `LearningClubPage`  — `#/learning-club`: sending, the next three clubs, the title sponsors to
- *                           pitch first, Brands we must pitch and Needs a way in (#270), Not pitching,
- *                           Partners who said yes, and the remaining steps folded away.
+ * Exports:
+ *   - `IdeasCard`           — the ideas list on Events & Rooms.
+ *   - `LearningClubPage`    — `#/learning-club`: 1-glance top strip (Global Sending switch + Active Event
+ *                             Readiness Pills) and 3 clean tabs: Events, Sponsors (Wynn), Drafts Queue.
+ *   - `LearningClubPanel`   — alias for `LearningClubPage`.
  *   - `ResearchLibraryPage` — `#/research-library`: the research pages, the trend story, the checks.
- *   - `RoomsMap`          — how events work here, inside "How this works" on Events & Rooms.
- *
- * Nothing that was on the panel is dropped; it moved. make-it-calm: plain words, one list, phone
- * first, every fold says what is inside and what to tap, colour means one thing.
+ *   - `RoomsMap`            — how events work here, inside "How this works" on Events & Rooms.
  */
 
 interface TlcEvent {
@@ -66,37 +60,97 @@ interface TlcResearch {
   found_by: string;
 }
 interface TlcResearchLink { id: string; title: string; url: string; added_by: string; added_at: string }
-type ApprovalState = "APPROVED" | "CHANGED" | "NOT_APPROVED";
-interface TlcApprovals {
-  pitch: { state: ApprovalState; hash: string; approved_at: string | null };
-  playbook: { state: ApprovalState; hash: string; approved_at: string | null };
-  sending: boolean;
-  pitches: Array<{ month: string; topic: string; url: string | null; pdf_url: string | null }>;
-}
-interface SendGate { open: boolean; reasons: string[]; outside_email_allowed?: boolean }
 interface TlcOverview {
-  approvals?: TlcApprovals;
-  send_gate?: SendGate;
-  settings?: Record<string, string | null>;
   events: TlcEvent[];
   ideas: TlcIdea[];
   research: TlcResearch[];
   research_links?: TlcResearchLink[];
-  playbook_document_id: string | null;
 }
 
-const usdK = (n: number): string => (n >= 1000 && n % 1000 === 0 ? `$${n / 1000}K` : `$${Math.round(n).toLocaleString("en-US")}`);
+// ── Clean v2 TLC API types ────────────────────────────────────────────────────────────────────────
 
-const STATUS_WORDS: Record<string, string> = {
-  PLANNING: "being picked",
-  TOPIC_PROPOSED: "picked — goes ahead unless you say no",
-  TOPIC_READY: "agreed",
-  SWAP_FLAGGED: "being swapped",
-  ESCALATED: "short of the go-ahead",
-  GO: "going ahead",
-  DONE: "happened",
-  CANCELLED: "cancelled",
-};
+export type TlcV2Stage = "IDEA" | "SPONSOR_SEARCH" | "LOCKED" | "INVITING" | "DONE" | "CANCELLED";
+
+interface TlcV2Readiness {
+  topic: boolean;
+  venue: boolean;
+  date: boolean;
+  rsvp: boolean;
+  sponsor: boolean;
+}
+
+interface TlcV2Event {
+  id: string;
+  month: string;
+  event_date: string;
+  topic: string | null;
+  status: string;
+  stage: TlcV2Stage;
+  pilot: number | null;
+  confirmed_date: string | null;
+  venue_name: string | null;
+  venue_address: string | null;
+  rsvp_url: string | null;
+  locked_at: string | null;
+  active_named_sponsors: number;
+  max_active_prospects: number;
+  readiness: TlcV2Readiness;
+}
+
+interface TlcV2Sponsor {
+  id: string;
+  event_id: string;
+  brand: string;
+  category: string | null;
+  contact_name: string | null;
+  contact_email: string;
+  contact_source_url: string;
+  stage: string;
+  cash_offer_usd: number | null;
+  in_kind_offer: string | null;
+  in_kind_value_usd: number | null;
+  drip_step: number;
+  next_send_at: string | null;
+  last_sent_at: string | null;
+  replied_at: string | null;
+  stop_reason: string | null;
+  hold_reason: string | null;
+}
+
+interface TlcV2Draft {
+  id: string;
+  deal_id: string;
+  event_id: string;
+  event_month: string;
+  event_stage: TlcV2Stage;
+  brand: string;
+  kind: "sponsor_pitch" | "guest_invite";
+  step: number;
+  from: string;
+  to: string;
+  cc: string[];
+  subject: string;
+  body: string;
+  state: string;
+  held_reason: string | null;
+  approval_card_id: string | null;
+  approval_state: string | null;
+  effect_request_id: string | null;
+  neverbounce_result: string | null;
+  created_at: string;
+  gate: {
+    can_approve: boolean;
+    reasons: string[];
+  };
+}
+
+interface TlcV2Overview {
+  global_sending_on: boolean;
+  max_active_prospects: number;
+  events: TlcV2Event[];
+  sponsors: TlcV2Sponsor[];
+  drafts: TlcV2Draft[];
+}
 
 /** Cut at a word, with "…" when anything was cut. */
 function clipWords(text: string, max: number): string {
@@ -105,15 +159,6 @@ function clipWords(text: string, max: number): string {
   const cut = t.slice(0, max);
   const at = cut.lastIndexOf(" ");
   return `${(at > max * 0.5 ? cut.slice(0, at) : cut).replace(/[\s,;:—–-]+$/, "")}…`;
-}
-
-function openDocument(id: string): void {
-  try {
-    window.sessionStorage.setItem("wpos.documents.focus", id);
-  } catch {
-    /* the list still opens without the focus */
-  }
-  window.location.hash = "#/documents";
 }
 
 function backupOf(e: TlcEvent): { topic: string } | null {
@@ -125,11 +170,6 @@ function backupOf(e: TlcEvent): { topic: string } | null {
   } catch {
     return null;
   }
-}
-
-/** Sponsor cash agreed or paid, the same rule the worker's economics uses (in-kind and product partners are never cash). */
-function cashIn(e: TlcEvent): number {
-  return (e.deals ?? []).filter((d) => ["AGREED", "PAID", "DELIVERED"].includes(d.stage) && d.tier !== "PRODUCT").reduce((s, d) => s + (d.cash_offer_usd ?? 0), 0);
 }
 
 const upcoming = (events: readonly TlcEvent[]): TlcEvent[] => events.filter((e) => e.status !== "DONE" && e.status !== "CANCELLED");
@@ -384,364 +424,657 @@ function IdeaRow(props: { entry: IdeaEntry<TlcIdea>; meName: string | null; back
   );
 }
 
-// ── The Learning Club page ────────────────────────────────────────────────────────────────────────
+// ── The Learning Club Clean 3-Tab Operator UI ─────────────────────────────────────────────────────
 
-const STATE_WORDS: Record<ApprovalState, { words: string; badge: string }> = {
-  APPROVED: { words: "Approved", badge: "badge badge-ok" },
-  CHANGED: { words: "Changed since you approved it: look again", badge: "badge badge-gate" },
-  NOT_APPROVED: { words: "Not approved yet", badge: "badge badge-gate" },
+type TlcTab = "events" | "sponsors" | "drafts";
+
+const STAGE_BADGE: Record<TlcV2Stage, string> = {
+  IDEA: "badge badge-quiet",
+  SPONSOR_SEARCH: "badge badge-gate",
+  LOCKED: "badge badge-ok",
+  INVITING: "badge badge-ok",
+  DONE: "badge badge-quiet",
+  CANCELLED: "badge badge-bad",
 };
 
+function pillBadge(ok: boolean): string {
+  return ok ? "badge badge-ok" : "badge badge-gate";
+}
+
+function ReadinessPillsRow({ event }: { event: TlcV2Event }): JSX.Element {
+  const r = event.readiness;
+  const isPilot = event.pilot === 1;
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" }} data-testid={`tlc-readiness-${event.id}`}>
+      <span className={pillBadge(r.topic)}>Topic {r.topic ? "✓" : "✗"}</span>
+      <span className={pillBadge(r.venue)}>Venue {r.venue ? "✓" : "✗"}</span>
+      <span className={pillBadge(r.date)}>Date {r.date ? "✓" : "✗"}</span>
+      <span className={pillBadge(r.rsvp)}>RSVP {r.rsvp ? "✓" : "✗"}</span>
+      {isPilot ? (
+        <span className="badge badge-quiet">Sponsor (optional for pilot)</span>
+      ) : (
+        <span className={pillBadge(r.sponsor)}>Sponsor {r.sponsor ? "✓" : "✗"}</span>
+      )}
+    </div>
+  );
+}
+
+function sponsorNextAction(s: TlcV2Sponsor): string {
+  if (s.replied_at) return `Replied ${dayWords(s.replied_at)} — review response`;
+  if (s.stage === "AGREED" || s.stage === "PAID" || s.stage === "DELIVERED") return `${s.stage} — fulfill deliverables`;
+  if (s.stage === "CALL" || s.stage === "WAITING_ON_OWNERS") return "Owner review / call scheduled";
+  if (s.next_send_at) return `Follow-up #${s.drip_step + 1} due ${dayWords(s.next_send_at)}`;
+  if (s.last_sent_at) return `Touch #${Math.max(1, s.drip_step)} sent ${dayWords(s.last_sent_at)}`;
+  return "Queue first pitch (month-only)";
+}
+
 export function LearningClubPage(): JSX.Element {
-  const tlc = useApi<TlcOverview>("/api/tlc");
-  const data = tlc.data;
-  const next = upcoming(data?.events ?? []).slice(0, 3);
+  const overview = useApi<TlcV2Overview>("/api/tlc/v2/overview");
+  const [tab, setTab] = useState<TlcTab>("events");
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchMsg, setSwitchMsg] = useState<string | null>(null);
+
+  const data = overview.data;
+  const globalSendingOn = data?.global_sending_on ?? false;
+  const events = data?.events ?? [];
+  const sponsors = data?.sponsors ?? [];
+  const drafts = data?.drafts ?? [];
+  const maxProspects = data?.max_active_prospects ?? 10;
+
+  const activeEvent =
+    events.find((e) => e.stage !== "DONE" && e.stage !== "CANCELLED") ??
+    events[0] ??
+    null;
+
+  const toggleGlobalSending = async (): Promise<void> => {
+    setSwitchBusy(true);
+    setSwitchMsg(null);
+    const what = globalSendingOn ? "brand_send_off" : "brand_send_on";
+    const res = await api<{ detail?: string; error?: string }>("/api/tlc/approve", {
+      method: "POST",
+      body: { what },
+    });
+    setSwitchBusy(false);
+    if (res.status === 200) {
+      setSwitchMsg(globalSendingOn ? "Global Sending turned OFF. No external TLC email can send." : "Global Sending turned ON. Every outbound email still requires explicit approval in Drafts Queue.");
+      overview.reload();
+    } else {
+      setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update Global Sending switch.");
+    }
+  };
 
   return (
     <section data-testid="learning-club-page">
       <RoomsLinks current="learning-club" />
-      {tlc.loading ? (
-        <p className="state-empty">Reading the Learning Club…</p>
+
+      {overview.loading ? (
+        <p className="state-empty">Loading The Learning Club…</p>
       ) : !data ? (
-        <p className="state-empty">The Learning Club could not be read just now. Reload the page to try again.</p>
+        <p className="state-empty">Could not load The Learning Club overview. Reload the page to try again.</p>
       ) : (
         <>
-          {data.approvals && <SendingCard approvals={data.approvals} gate={data.send_gate ?? { open: false, reasons: [] }} onChange={tlc.reload} />}
-
-          <section className="card" data-testid="tlc-next-clubs">
-            <h3>The next three clubs</h3>
-            {next.length === 0 ? (
-              <p className="state-empty">No club is being planned yet. Parker starts three months ahead.</p>
-            ) : (
-              <ul className="card-list" data-testid="tlc-months">
-                {next.map((e) => <ClubRow key={e.id} ev={e} onSaved={tlc.reload} />)}
-              </ul>
-            )}
-            <p className="muted small">Tap a club for its one-pager, its brand pitch, the backup's pages, or to change the room size.</p>
-          </section>
-
-          <section className="card" data-testid="tlc-title-sponsors">
+          {/* ── Top Strip: 1-Glance Status ────────────────────────────────────────────────── */}
+          <section className="card" data-testid="tlc-top-strip">
             <div className="rooms-card-head">
-              <h3>Title sponsors to pitch first</h3>
-              <span className="muted small">$25K, one brand</span>
-            </div>
-            <p className="muted small">From the research: brands with the money and a reason to present a whole room alone. Wynn works these before his own picks.</p>
-            <ul className="card-list">
-              {TITLE_SPONSORS_TO_PITCH_FIRST.map((t) => (
-                <li key={t.brand}>
-                  <div className="rooms-card-head">
-                    <strong>{t.brand}</strong>
-                    <span className={t.odds === "High" ? "help-tag help-tag-good" : "help-tag help-tag-muted"}>{t.odds}</span>
-                  </div>
-                  <div className="small">{t.fit}</div>
-                </li>
-              ))}
-            </ul>
-            <p className="muted small">
-              Each shows &ldquo;Needs a way in&rdquo; below until Wynn finds a published address or you add a contact. {TITLE_SPONSOR_RULE}
-            </p>
-            <p className="small">
-              <a href={TITLE_SPONSOR_RESEARCH_URL} target="_blank" rel="noreferrer noopener">See all {TITLE_SPONSOR_RESEARCH_COUNT} ranked, with sources (opens in a new tab) →</a>
-              {" · "}
-              <button type="button" className="link-button" onClick={() => document.querySelector('[data-testid="tlc-must-pitch-add"]')?.scrollIntoView({ block: "center" })}>
-                + Add a brand
-              </button>
-            </p>
-          </section>
-
-          {/* #270's panels, moved here whole: "Brands we must pitch" and "Needs a way in". */}
-          <div className="card">
-            <MustPitchSection months={upcoming(data.events).map((e) => e.month)} />
-          </div>
-
-          <section className="card" data-testid="tlc-not-pitching">
-            <div className="rooms-card-head">
-              <h3>Not pitching</h3>
-              <span className="muted small">{NOT_PITCHING.length} kinds</span>
-            </div>
-            <p className="small">{NOT_PITCHING.map((n) => n.what).join(" · ")}.</p>
-            <p className="muted small">{ALLOWED_BY_OWNER}</p>
-            <details className="small">
-              <summary>Show why ▾</summary>
-              <ul className="card-list">
-                {NOT_PITCHING.map((n) => (
-                  <li key={n.what}><strong>{n.what}:</strong> {n.why}</li>
-                ))}
-              </ul>
-            </details>
-          </section>
-
-          {/* ONE LIST of partners who said yes, for every club and Room (it used to be two). */}
-          <section className="card" data-testid="tlc-partners">
-            <h3>Partners who said yes</h3>
-            <PartnersPanel />
-          </section>
-
-          {data.approvals && (
-            <>
-              <RoomsFold
-                title="Brand sending: steps 1–3"
-                testId="tlc-steps-fold"
-                count={data.approvals.pitch.state === "APPROVED" && data.approvals.playbook.state === "APPROVED" && data.approvals.sending ? "All approved" : "Something to approve"}
-              >
-                <SendingSteps approvals={data.approvals} playbookId={data.playbook_document_id} onChange={tlc.reload} />
-              </RoomsFold>
-              <div className="rooms-row" data-testid="tlc-outside-email-row">
-                <strong>Outside email list</strong>
-                <a href="#/outside-email">{data.send_gate?.outside_email_allowed ? "TLC allowed (tap to open) →" : "TLC not allowed yet (tap to open) →"}</a>
+              <div>
+                <h3>Global Sending</h3>
+                <p className="muted small" style={{ margin: "4px 0 0" }}>
+                  Default OFF. Every outbound TLC email requires explicit approval in the Drafts Queue.
+                </p>
               </div>
-              <RoomsFold title="Your call link" testId="tlc-call-link-fold" count={data.settings?.call_link ? "Set" : "Not set"}>
-                <CallLink callLink={data.settings?.call_link ?? null} onChange={tlc.reload} />
-              </RoomsFold>
-            </>
-          )}
-          <div className="rooms-row" data-testid="tlc-playbook-row">
-            <strong>The playbook</strong>
-            {data.playbook_document_id ? (
-              <a href="#/documents" data-testid="tlc-playbook-link" onClick={(ev) => { ev.preventDefault(); openDocument(data.playbook_document_id!); }}>
-                Open it in Documents →
-              </a>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <span className={globalSendingOn ? "badge badge-ok" : "badge badge-bad"} data-testid="tlc-global-sending-state">
+                  {globalSendingOn ? "ON" : "OFF"}
+                </span>
+                <button
+                  type="button"
+                  className={globalSendingOn ? "btn-danger" : "btn-primary"}
+                  disabled={switchBusy}
+                  onClick={() => void toggleGlobalSending()}
+                  data-testid="tlc-global-sending-toggle"
+                >
+                  {switchBusy ? "Updating…" : globalSendingOn ? "Turn OFF" : "Turn ON"}
+                </button>
+              </div>
+            </div>
+            {switchMsg && <p className="notice small" role="status" style={{ marginTop: "10px" }}>{switchMsg}</p>}
+          </section>
+
+          <section className="card" data-testid="tlc-active-event-card">
+            <div className="rooms-card-head">
+              <h3>Active Event</h3>
+              {activeEvent && (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  {activeEvent.pilot === 1 && <span className="badge badge-quiet">Pilot</span>}
+                  <span className={STAGE_BADGE[activeEvent.stage]} data-testid="tlc-active-event-stage">
+                    {activeEvent.stage}
+                  </span>
+                </div>
+              )}
+            </div>
+            {!activeEvent ? (
+              <p className="state-empty">No TLC events scheduled yet.</p>
             ) : (
-              <span className="muted small">Not in Documents yet.</span>
+              <>
+                <div style={{ marginTop: "6px" }}>
+                  <strong>{monthWords(activeEvent.month)}</strong>
+                  {" — "}
+                  {activeEvent.topic ? activeEvent.topic : <span className="muted">Topic not set</span>}
+                </div>
+                <ReadinessPillsRow event={activeEvent} />
+              </>
             )}
+          </section>
+
+          {/* ── 3 Clean Tabs ──────────────────────────────────────────────────────────────── */}
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", margin: "12px 0" }} role="tablist" aria-label="The Learning Club tabs" data-testid="tlc-tabs">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "events"}
+              className={tab === "events" ? "btn-primary" : "btn-ghost"}
+              onClick={() => setTab("events")}
+              data-testid="tlc-tab-events"
+            >
+              Events ({events.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "sponsors"}
+              className={tab === "sponsors" ? "btn-primary" : "btn-ghost"}
+              onClick={() => setTab("sponsors")}
+              data-testid="tlc-tab-sponsors"
+            >
+              Sponsors (Wynn) ({sponsors.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "drafts"}
+              className={tab === "drafts" ? "btn-primary" : "btn-ghost"}
+              onClick={() => setTab("drafts")}
+              data-testid="tlc-tab-drafts"
+            >
+              Drafts Queue ({drafts.length})
+            </button>
           </div>
 
-          <HowThisWorksFold page="The Learning Club" testId="tlc-how">
-            <ul className="card-list small">
-              <li>One New York room a month, 3–4 hours on one topic, paid for by brand sponsors, with a $10 ticket. Each club is sized to its sponsors; the goal is $25,000 from sponsors, so the firm keeps $10,000 after costs.</li>
-              <li>Parker picks each club three months ahead and names a backup; if too few brands say yes by the switch date, the backup takes over by itself.</li>
-              <li>Wynn pitches brands in short emails signed by Sequoia. Each email waits for her approval before it goes, and Stop sending is one tap at the top of this page.</li>
-              <li>Brands that say yes move through: said yes → call → agreed → paid. Green means the money is agreed or paid.</li>
-              <li>Unlike a Room, a club has no category exclusivity: two brands that sell the same kind of thing may both sponsor it.</li>
-              <li>Who is paying for each Room (not a club) is on the Room sponsors page.</li>
-            </ul>
-          </HowThisWorksFold>
+          {tab === "events" && (
+            <EventsTab events={events} onChanged={overview.reload} />
+          )}
+          {tab === "sponsors" && (
+            <SponsorsTab events={events} sponsors={sponsors} maxProspects={maxProspects} />
+          )}
+          {tab === "drafts" && (
+            <DraftsQueueTab drafts={drafts} globalSendingOn={globalSendingOn} onChanged={overview.reload} />
+          )}
         </>
       )}
     </section>
   );
 }
 
-function ClubRow(props: { ev: TlcEvent; onSaved: () => void }): JSX.Element {
-  const e = props.ev;
-  const seats = e.seats ?? { min: 25, max: 40 };
-  const goal = e.goal ?? { goalUsd: 25_000, costBudgetUsd: 15_000 };
-  const backup = backupOf(e);
-  return (
-    <li data-testid={`tlc-club-${e.id}`}>
-      <details>
-        <summary>
-          <span className="rooms-card-head">
-            <strong>{e.event_date ? dayWords(e.event_date, { weekday: true, year: false }) : monthWords(e.month)} · {e.topic ?? "not picked yet"}</strong>
-            <span className="muted small">{e.pilot === 1 ? "Free pilot" : `${usdK(cashIn(e))} / ${usdK(goal.goalUsd)}`}</span>
-          </span>
-          <span className="rooms-summary-line muted small">
-            {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people
-            {e.pilot === 1 ? " · our first one, free" : backup ? ` · backup ${backup.topic}${e.switch_deadline ? `, switches ${dayWords(e.switch_deadline, { year: false })}` : ""}` : " · no backup named"}
-            {" · "}{STATUS_WORDS[e.status] ?? "being planned"} · tap to open ▾
-          </span>
-        </summary>
-        <div className="small">
-          {e.one_pager_url ? (
-            <p>
-              <a href={e.one_pager_url} target="_blank" rel="noreferrer">The internal one-pager</a> ·{" "}
-              <a href={`${e.one_pager_url}?doc=pitch`} target="_blank" rel="noreferrer">The brand pitch</a>
-              {backup && (
-                <>
-                  {" "}· Backup: <a href={`${e.one_pager_url}?doc=backup-internal`} target="_blank" rel="noreferrer">its one-pager</a> ·{" "}
-                  <a href={`${e.one_pager_url}?doc=backup-pitch`} target="_blank" rel="noreferrer">its brand pitch</a>
-                  {e.switch_deadline && <span className="muted"> (switches in by itself on {dayWords(e.switch_deadline)} if too few brands say yes)</span>}
-                </>
-              )}
-            </p>
-          ) : (
-            <p className="muted">No one-pager yet: the topic is not picked.</p>
-          )}
-          <RoomSize ev={e} onSaved={props.onSaved} />
-        </div>
-      </details>
-    </li>
-  );
-}
+/** Alias preserving the `LearningClubPanel` export name alongside `LearningClubPage`. */
+export const LearningClubPanel = LearningClubPage;
 
-/**
- * SENDING, AT THE TOP, ALWAYS (owner, 22 Oct 2026; make-it-calm). ON or OFF in words, "Stop sending"
- * one tap away, and why nothing is going yet. The three approval steps are folded below it.
- */
-function SendingCard(props: { approvals: TlcApprovals; gate: SendGate; onChange: () => void }): JSX.Element {
-  const { approvals, gate } = props;
-  const [message, setMessage] = useState<string | null>(null);
-  const stop = async (): Promise<void> => {
-    const res = await api<{ detail?: string }>("/api/tlc/approve", { method: "POST", body: { what: "brand_send_off" } });
-    setMessage(res.status === 200 ? "Sending to brands is off. Nothing more goes to any brand." : res.data?.detail ?? "That did not save. Try again.");
-    props.onChange();
-  };
+// ── Tab 1: Events ─────────────────────────────────────────────────────────────────────────────────
+
+function EventsTab({ events, onChanged }: { events: readonly TlcV2Event[]; onChanged: () => void }): JSX.Element {
+  if (events.length === 0) {
+    return (
+      <section className="card" data-testid="tlc-events-tab">
+        <p className="state-empty">No TLC events yet.</p>
+      </section>
+    );
+  }
   return (
-    <section className="card" data-testid="tlc-brand-sending">
-      {approvals.sending ? (
-        <div className="rooms-card-head">
-          <span className="badge badge-ok">Sending to brands is ON</span>
-          <button type="button" data-testid="tlc-stop-sending" onClick={() => void stop()}>Stop sending to brands</button>
-        </div>
-      ) : (
-        <p><span className="badge badge-quiet">Sending to brands is OFF</span> Nothing goes to any brand.</p>
-      )}
-      {!gate.open && gate.reasons.length > 0 && (
-        <p className="muted small" data-testid="tlc-gate-reasons">
-          Why nothing is going yet:{" "}
-          {gate.reasons.map((r, i) => (
-            <span key={r}>
-              {i > 0 && "; "}
-              {/tap to (allow|open your Outside email list)/.test(r) ? <a href="#/outside-email" data-testid="tlc-outside-email-link">{r}</a> : r}
-            </span>
-          ))}
-        </p>
-      )}
-      {gate.outside_email_allowed && (
-        <p className="muted small" data-testid="tlc-outside-email-allowed">TLC brand sales is on your <a href="#/outside-email">Outside email list (tap to open)</a>.</p>
-      )}
-      {message && <p className="notice" role="status">{message}</p>}
+    <section data-testid="tlc-events-tab">
+      {events.map((ev) => (
+        <EventStageCard key={ev.id} event={ev} onChanged={onChanged} />
+      ))}
     </section>
   );
 }
 
-/**
- * BRAND SENDING, IN THREE PLAIN STEPS (owner, 22 Oct 2026; make-it-calm). Approve the brand pitch,
- * approve the playbook, then start sending. Each asks "are you sure?" first. An approval is of the
- * exact words on screen: the button sends the hash of what was shown, and any later change clears
- * it and says so here.
- */
-function SendingSteps(props: { approvals: TlcApprovals; playbookId: string | null; onChange: () => void }): JSX.Element {
-  const { approvals } = props;
-  const [confirming, setConfirming] = useState<null | "pitch" | "playbook" | "brand_send_on">(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const both = approvals.pitch.state === "APPROVED" && approvals.playbook.state === "APPROVED";
+function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: () => void }): JSX.Element {
+  const [venueName, setVenueName] = useState(event.venue_name ?? "");
+  const [venueAddress, setVenueAddress] = useState(event.venue_address ?? "");
+  const [confirmedDate, setConfirmedDate] = useState(event.confirmed_date ?? "");
+  const [rsvpUrl, setRsvpUrl] = useState(event.rsvp_url ?? "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState<null | "lock" | "unlock" | "cancel">(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
 
-  const send = async (what: "pitch" | "playbook" | "brand_send_on"): Promise<void> => {
-    const body: Record<string, string> = { what };
-    if (what === "pitch") body.hash = approvals.pitch.hash;
-    if (what === "playbook") body.hash = approvals.playbook.hash;
-    const res = await api<{ detail?: string }>("/api/tlc/approve", { method: "POST", body });
-    setConfirming(null);
-    setMessage(
-      res.status === 200
-        ? { pitch: "The brand pitch is approved, exactly as it reads now.", playbook: "The playbook is approved, exactly as it reads now.", brand_send_on: "Sending to brands is on. Each email still waits for your approval." }[what]
-        : res.data?.detail ?? "That did not save. Try again.",
-    );
-    props.onChange();
+  const isTerminal = event.stage === "DONE" || event.stage === "CANCELLED";
+  const isLocked = event.stage === "LOCKED" || event.stage === "INVITING";
+
+  const handleLock = async (): Promise<void> => {
+    setBusy("lock");
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string }>(`/api/tlc/v2/events/${event.id}/lock`, {
+      method: "POST",
+      body: {
+        venue_name: venueName.trim(),
+        venue_address: venueAddress.trim(),
+        confirmed_date: confirmedDate.trim(),
+        rsvp_url: rsvpUrl.trim(),
+      },
+    });
+    setBusy(null);
+    if (res.status === 200) {
+      setMsg({ kind: "ok", text: "Event locked. Confirmed venue, date, and RSVP are saved." });
+      onChanged();
+    } else {
+      setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not lock event." });
+    }
   };
 
-  const Confirm = (p: { what: "pitch" | "playbook" | "brand_send_on"; sentence: string; yes: string }): JSX.Element =>
-    confirming === p.what ? (
-      <div className="notice" role="alert">
-        <p>{p.sentence}</p>
-        <button type="button" onClick={() => void send(p.what)}>{p.yes}</button>{" "}
-        <button type="button" className="link-button" onClick={() => setConfirming(null)}>Cancel, change nothing</button>
+  const handleUnlock = async (): Promise<void> => {
+    setBusy("unlock");
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string; voidedCards?: number }>(`/api/tlc/v2/events/${event.id}/unlock`, {
+      method: "POST",
+      body: { reason: reason.trim() || "Unlocked for rescheduling" },
+    });
+    setBusy(null);
+    if (res.status === 200) {
+      const voided = res.data?.voidedCards ?? 0;
+      setReason("");
+      setMsg({ kind: "ok", text: `Event unlocked for rescheduling (${voided} pending approval card${voided === 1 ? "" : "s"} voided).` });
+      onChanged();
+    } else {
+      setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not unlock event." });
+    }
+  };
+
+  const handleCancel = async (): Promise<void> => {
+    setBusy("cancel");
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string; voidedCards?: number }>(`/api/tlc/v2/events/${event.id}/cancel`, {
+      method: "POST",
+      body: { reason: reason.trim() || "Cancelled by operator" },
+    });
+    setBusy(null);
+    if (res.status === 200) {
+      const voided = res.data?.voidedCards ?? 0;
+      setReason("");
+      setMsg({ kind: "ok", text: `Event cancelled (${voided} pending approval card${voided === 1 ? "" : "s"} voided).` });
+      onChanged();
+    } else {
+      setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not cancel event." });
+    }
+  };
+
+  return (
+    <section className="card" data-testid={`tlc-event-card-${event.id}`}>
+      <div className="rooms-card-head">
+        <div>
+          <strong>{monthWords(event.month)}</strong>
+          {" — "}
+          {event.topic ? event.topic : <span className="muted">Topic not set</span>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          {event.pilot === 1 && <span className="badge badge-quiet">Pilot</span>}
+          <span className={STAGE_BADGE[event.stage]} data-testid={`tlc-event-stage-${event.id}`}>
+            {event.stage}
+          </span>
+        </div>
       </div>
-    ) : (
-      <></>
-    );
 
-  return (
-    <div data-testid="tlc-steps">
-      {message && <p className="notice" role="status">{message}</p>}
-      <ol className="card-list">
-        <li data-testid="tlc-step-pitch">
-          <strong>Step 1. Approve the brand pitch.</strong> <span className={STATE_WORDS[approvals.pitch.state].badge}>{STATE_WORDS[approvals.pitch.state].words}</span>
-          {approvals.pitch.state === "APPROVED" && approvals.pitch.approved_at && <span className="muted small"> on {dayWords(approvals.pitch.approved_at)}</span>}
-          <div className="small">
-            Read what a brand will see:{" "}
-            {approvals.pitches.map((p, i) => (
-              <span key={p.month}>
-                {i > 0 && " · "}
-                {p.url ? <a href={p.url} target="_blank" rel="noreferrer">{monthWords(p.month)}: {p.topic} (tap to open)</a> : `${monthWords(p.month)}: ${p.topic}`}
-              </span>
-            ))}
+      <ReadinessPillsRow event={event} />
+
+      {!isTerminal && (
+        <div style={{ marginTop: "12px" }}>
+          <div className="form-row">
+            <label>
+              Venue name
+              <input
+                type="text"
+                value={venueName}
+                onChange={(e) => setVenueName(e.target.value)}
+                placeholder="e.g. The Ludlow Loft"
+                data-testid={`tlc-venue-name-${event.id}`}
+              />
+            </label>
+            <label>
+              Venue address
+              <input
+                type="text"
+                value={venueAddress}
+                onChange={(e) => setVenueAddress(e.target.value)}
+                placeholder="e.g. 180 Ludlow St, New York, NY 10002"
+                data-testid={`tlc-venue-address-${event.id}`}
+              />
+            </label>
           </div>
-          {approvals.pitch.state !== "APPROVED" && confirming !== "pitch" && <button type="button" onClick={() => setConfirming("pitch")}>Approve the brand pitch</button>}
-          <Confirm what="pitch" sentence="You are approving these pitches exactly as they read now. If any word changes later, this approval clears and this page will say so." yes="Yes, approve the brand pitch" />
-        </li>
-        <li data-testid="tlc-step-playbook">
-          <strong>Step 2. Approve the playbook.</strong> <span className={STATE_WORDS[approvals.playbook.state].badge}>{STATE_WORDS[approvals.playbook.state].words}</span>
-          <div className="small">
-            {props.playbookId ? (
-              <a href="#/documents" onClick={(ev) => { ev.preventDefault(); openDocument(props.playbookId!); }}>Read the playbook (tap to open)</a>
-            ) : (
-              <span className="muted">The playbook is not in Documents yet.</span>
+          <div className="form-row">
+            <label>
+              Confirmed date &amp; time (ISO, America/New_York)
+              <input
+                type="text"
+                value={confirmedDate}
+                onChange={(e) => setConfirmedDate(e.target.value)}
+                placeholder="2027-02-11T18:00:00-05:00"
+                data-testid={`tlc-confirmed-date-${event.id}`}
+              />
+            </label>
+            <label>
+              RSVP URL (https://)
+              <input
+                type="url"
+                value={rsvpUrl}
+                onChange={(e) => setRsvpUrl(e.target.value)}
+                placeholder="https://lu.ma/tlc-pilot"
+                data-testid={`tlc-rsvp-url-${event.id}`}
+              />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>
+              Reason (for Unlock / Reschedule or Cancel)
+              <input
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Optional note recorded on audit trail"
+                data-testid={`tlc-event-reason-${event.id}`}
+              />
+            </label>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" }}>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy !== null}
+              onClick={() => void handleLock()}
+              data-testid={`tlc-lock-btn-${event.id}`}
+            >
+              {busy === "lock" ? "Locking…" : "Lock Event"}
+            </button>
+            {isLocked && (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={busy !== null}
+                onClick={() => void handleUnlock()}
+                data-testid={`tlc-unlock-btn-${event.id}`}
+              >
+                {busy === "unlock" ? "Unlocking…" : "Unlock / Reschedule"}
+              </button>
             )}
+            <button
+              type="button"
+              className="btn-danger"
+              disabled={busy !== null}
+              onClick={() => void handleCancel()}
+              data-testid={`tlc-cancel-btn-${event.id}`}
+            >
+              {busy === "cancel" ? "Cancelling…" : "Cancel Event"}
+            </button>
           </div>
-          {approvals.playbook.state !== "APPROVED" && confirming !== "playbook" && <button type="button" onClick={() => setConfirming("playbook")}>Approve the playbook</button>}
-          <Confirm what="playbook" sentence="You are approving the playbook exactly as it reads now. If it changes later, this approval clears." yes="Yes, approve the playbook" />
-        </li>
-        <li data-testid="tlc-step-start">
-          <strong>Step 3. Start sending to brands.</strong>{" "}
-          {approvals.sending ? (
-            <span className="badge badge-ok">On</span>
-          ) : both ? (
-            confirming !== "brand_send_on" && <button type="button" onClick={() => setConfirming("brand_send_on")}>Start sending to brands</button>
-          ) : (
-            <span className="muted small">Approve steps 1 and 2 first.</span>
-          )}
-          <Confirm what="brand_send_on" sentence="Brands will start getting short emails signed by you, a few a day, and each one waits for your approval before it goes. You can stop at any time." yes="Yes, start sending" />
-        </li>
-      </ol>
-    </div>
-  );
-}
-
-function CallLink(props: { callLink: string | null; onChange: () => void }): JSX.Element {
-  const [link, setLink] = useState(props.callLink ?? "");
-  const [message, setMessage] = useState<string | null>(null);
-  const save = async (): Promise<void> => {
-    const res = await api<{ detail?: string }>("/api/tlc/approve", { method: "POST", body: { what: "call_link", call_link: link.trim() } });
-    setMessage(res.status === 200 ? "Your call link is saved." : res.data?.detail ?? "That did not save. Try again.");
-    props.onChange();
-  };
-  return (
-    <div className="form-row">
-      <label>
-        Your call link (brands who say yes get it with the pitch)
-        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" maxLength={400} />
-      </label>
-      <button type="button" onClick={() => void save()}>Save the call link</button>
-      {message && <span className="muted small" role="status">{message}</span>}
-    </div>
-  );
-}
-
-/**
- * THE ROOM, SIZED TO ITS SPONSORS (owner, 22 Oct 2026). Shows the planned size and goal in words;
- * "Change the room size" opens two numbers and a goal, then a plain Save. Everything that speaks
- * of the room (the pitch, the drip, the booking pack, the ticket cap) reads what is saved here.
- */
-function RoomSize(props: { ev: TlcEvent; onSaved: () => void }): JSX.Element {
-  const seats = props.ev.seats ?? { min: 25, max: 40 };
-  const goal = props.ev.goal ?? { goalUsd: 25_000, costBudgetUsd: 15_000 };
-  const [open, setOpen] = useState(false);
-  const [min, setMin] = useState(String(seats.min));
-  const [max, setMax] = useState(String(seats.max));
-  const [g, setG] = useState(String(goal.goalUsd));
-  const [msg, setMsg] = useState<string | null>(null);
-  const save = async (): Promise<void> => {
-    const res = await api<{ detail?: string }>(`/api/tlc/events/${props.ev.id}/plan`, { method: "POST", body: { seats_min: Number(min), seats_max: Number(max), sponsor_goal_usd: Number(g) } });
-    setMsg(res.status === 200 ? "Saved." : res.data?.detail ?? "That did not save. Try again.");
-    if (res.status === 200) { setOpen(false); props.onSaved(); }
-  };
-  return (
-    <div className="small" data-testid={`tlc-room-${props.ev.id}`}>
-      Room: {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people{props.ev.pilot === 1 ? " · free, so no sponsor goal" : ` · Goal $${goal.goalUsd.toLocaleString("en-US")} from sponsors (costs up to $${goal.costBudgetUsd.toLocaleString("en-US")})`}{" "}
-      {!open && <button type="button" className="link-button" onClick={() => setOpen(true)}>Change the room size</button>}
-      {msg && <span className="muted"> {msg}</span>}
-      {open && (
-        <div className="form-row">
-          <label>Fewest people<input inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} /></label>
-          <label>Most people<input inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} /></label>
-          <label>Sponsor goal ($)<input inputMode="numeric" value={g} onChange={(e) => setG(e.target.value)} /></label>
-          <button type="button" onClick={() => void save()}>Save the room size</button>{" "}
-          <button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel, change nothing</button>
         </div>
       )}
-    </div>
+
+      {msg && (
+        <p className={msg.kind === "ok" ? "notice notice-ok small" : "notice notice-bad small"} role="status" style={{ marginTop: "10px" }}>
+          {msg.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ── Tab 2: Sponsors (Wynn) ────────────────────────────────────────────────────────────────────────
+
+function SponsorsTab({
+  events,
+  sponsors,
+  maxProspects,
+}: {
+  events: readonly TlcV2Event[];
+  sponsors: readonly TlcV2Sponsor[];
+  maxProspects: number;
+}): JSX.Element {
+  const eventMonthById = new Map(events.map((e) => [e.id, e.month]));
+  const activeEvents = events.filter((e) => e.stage !== "DONE" && e.stage !== "CANCELLED");
+
+  return (
+    <section className="card" data-testid="tlc-sponsors-tab">
+      <div className="rooms-card-head">
+        <div>
+          <h3>Sponsors (Wynn)</h3>
+          <p className="muted small" style={{ margin: "4px 0 0" }}>
+            Active named prospects only — hard cap of {maxProspects} active named prospects per event. Role inboxes are blocked.
+          </p>
+        </div>
+        <span className="badge badge-quiet" data-testid="tlc-sponsor-cap-badge">
+          Max {maxProspects} / event
+        </span>
+      </div>
+
+      {activeEvents.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", margin: "10px 0" }}>
+          {activeEvents.map((ev) => (
+            <span
+              key={ev.id}
+              className={ev.active_named_sponsors >= maxProspects ? "badge badge-gate" : "badge badge-quiet"}
+            >
+              {monthWords(ev.month, true)}: {ev.active_named_sponsors} / {maxProspects}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {sponsors.length === 0 ? (
+        <p className="state-empty">No active named sponsor prospects yet.</p>
+      ) : (
+        <div className="table-wrap">
+          <div className="table-scroll">
+            <table data-testid="tlc-sponsors-table">
+              <thead>
+                <tr>
+                  <th>Brand</th>
+                  <th>Person</th>
+                  <th>Email</th>
+                  <th>Stage</th>
+                  <th>Next Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sponsors.map((s) => (
+                  <tr key={s.id} data-testid={`tlc-sponsor-row-${s.id}`}>
+                    <td>
+                      <strong>{s.brand}</strong>
+                      {eventMonthById.get(s.event_id) && (
+                        <div className="muted small">{monthWords(eventMonthById.get(s.event_id), true)}</div>
+                      )}
+                    </td>
+                    <td>{s.contact_name ?? <span className="muted">—</span>}</td>
+                    <td>{s.contact_email}</td>
+                    <td><span className="badge badge-quiet">{s.stage}</span></td>
+                    <td className="small">{sponsorNextAction(s)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── Tab 3: Drafts Queue ───────────────────────────────────────────────────────────────────────────
+
+function DraftsQueueTab({
+  drafts,
+  globalSendingOn,
+  onChanged,
+}: {
+  drafts: readonly TlcV2Draft[];
+  globalSendingOn: boolean;
+  onChanged: () => void;
+}): JSX.Element {
+  if (drafts.length === 0) {
+    return (
+      <section className="card" data-testid="tlc-drafts-tab">
+        <h3>Drafts Queue</h3>
+        <p className="state-empty">No pending outbound TLC emails. Every draft queued by Wynn appears here with its exact verbatim body before sending.</p>
+      </section>
+    );
+  }
+
+  return (
+    <section data-testid="tlc-drafts-tab">
+      {drafts.map((d) => (
+        <DraftCard key={d.id} draft={d} globalSendingOn={globalSendingOn} onChanged={onChanged} />
+      ))}
+    </section>
+  );
+}
+
+function DraftCard({
+  draft,
+  globalSendingOn,
+  onChanged,
+}: {
+  draft: TlcV2Draft;
+  globalSendingOn: boolean;
+  onChanged: () => void;
+}): JSX.Element {
+  const [busy, setBusy] = useState<null | "approve" | "kill">(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
+
+  const neverBounceBlocked = draft.neverbounce_result === "invalid" || draft.neverbounce_result === "bounced";
+  const blockReasons = [...draft.gate.reasons];
+  if (!globalSendingOn && !blockReasons.some((r) => /global sending/i.test(r))) {
+    blockReasons.unshift("Global Sending switch is OFF");
+  }
+  if (neverBounceBlocked && !blockReasons.some((r) => /neverbounce|bounced/i.test(r))) {
+    blockReasons.push(`NeverBounce status is ${draft.neverbounce_result}`);
+  }
+  if (!draft.approval_card_id) {
+    blockReasons.push("Missing approval card ID");
+  }
+
+  const canApprove = globalSendingOn && !neverBounceBlocked && draft.gate.can_approve && Boolean(draft.approval_card_id);
+
+  const handleApprove = async (): Promise<void> => {
+    if (!canApprove || !draft.approval_card_id) return;
+    setBusy("approve");
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string }>(`/api/approvals/${draft.approval_card_id}/decide`, {
+      method: "POST",
+      body: { decision: "approved", note: "Approved in TLC Drafts Queue" },
+    });
+    setBusy(null);
+    if (res.status === 200) {
+      setMsg({ kind: "ok", text: "Approved for external send." });
+      onChanged();
+    } else {
+      setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not approve draft." });
+    }
+  };
+
+  const handleKill = async (): Promise<void> => {
+    setBusy("kill");
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string }>(`/api/tlc/v2/drafts/${draft.id}/kill`, {
+      method: "POST",
+      body: { reason: "Killed in Drafts Queue" },
+    });
+    setBusy(null);
+    if (res.status === 200) {
+      setMsg({ kind: "ok", text: "Draft killed and rejected." });
+      onChanged();
+    } else {
+      setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not kill draft." });
+    }
+  };
+
+  return (
+    <section className="card" data-testid={`tlc-draft-card-${draft.id}`}>
+      <div className="rooms-card-head">
+        <div>
+          <strong>{draft.brand}</strong>
+          {" · "}
+          <span className="muted small">
+            {draft.kind === "guest_invite" ? "Guest Invite" : "Sponsor Pitch"} (Step {draft.step + 1}) · {monthWords(draft.event_month, true)}
+          </span>
+        </div>
+        <span className={STAGE_BADGE[draft.event_stage]} data-testid={`tlc-draft-stage-${draft.id}`}>
+          {draft.event_stage}
+        </span>
+      </div>
+
+      <div className="small" style={{ marginTop: "10px", display: "grid", gap: "4px" }}>
+        <div><strong>From:</strong> {draft.from}</div>
+        <div><strong>To:</strong> {draft.to}</div>
+        <div><strong>Cc:</strong> {draft.cc.length > 0 ? draft.cc.join(", ") : "None"}</div>
+        <div><strong>Subject:</strong> {draft.subject}</div>
+        <div>
+          <strong>Readiness Check:</strong>{" "}
+          Global Sending: <span className={globalSendingOn ? "badge badge-ok" : "badge badge-bad"}>{globalSendingOn ? "ON" : "OFF"}</span>{" "}
+          NeverBounce: <span className={neverBounceBlocked ? "badge badge-bad" : "badge badge-quiet"}>{draft.neverbounce_result ?? "pending"}</span>{" "}
+          Gate: <span className={canApprove ? "badge badge-ok" : "badge badge-gate"}>{canApprove ? "READY" : "BLOCKED"}</span>
+        </div>
+      </div>
+
+      <div style={{ marginTop: "10px" }}>
+        <div className="small muted" style={{ marginBottom: "4px" }}>Verbatim email body:</div>
+        <pre
+          data-testid={`tlc-draft-body-${draft.id}`}
+          style={{
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            margin: 0,
+            padding: "12px",
+            borderRadius: "6px",
+            border: "1px solid var(--wp-border)",
+            background: "var(--wp-bg)",
+            fontFamily: "inherit",
+            fontSize: "0.92rem",
+            lineHeight: 1.5,
+          }}
+        >
+          {draft.body}
+        </pre>
+      </div>
+
+      {!canApprove && blockReasons.length > 0 && (
+        <div className="notice notice-gate small" style={{ marginTop: "10px" }} data-testid={`tlc-draft-blocked-${draft.id}`}>
+          <strong>Approve &amp; Send External Email disabled:</strong> {blockReasons.join(" · ")}
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "12px" }}>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={!canApprove || busy !== null}
+          onClick={() => void handleApprove()}
+          data-testid={`tlc-draft-approve-${draft.id}`}
+        >
+          {busy === "approve" ? "Approving…" : "Approve & Send External Email"}
+        </button>
+        <button
+          type="button"
+          className="btn-danger"
+          disabled={busy !== null}
+          onClick={() => void handleKill()}
+          data-testid={`tlc-draft-kill-${draft.id}`}
+        >
+          {busy === "kill" ? "Killing…" : "Kill"}
+        </button>
+      </div>
+
+      {msg && (
+        <p className={msg.kind === "ok" ? "notice notice-ok small" : "notice notice-bad small"} role="status" style={{ marginTop: "10px" }}>
+          {msg.text}
+        </p>
+      )}
+    </section>
   );
 }
 
