@@ -4,6 +4,8 @@ import { backupOf, emailOwner, type TlcEventRow } from "./learningClub";
 import { committedCashUsd } from "./tlcVolume";
 import { COMMITTED_STAGES, dayWords, goNoGoOf } from "../../shared/tlc/goNoGo";
 import { brandDisplayName, goalOf, monthWords } from "../../shared/tlc/learningClub";
+import { isPilot, PILOT_GUESTS, PILOT_WORDS } from "../../shared/tlc/pilot";
+import { needsNameCount } from "./tlcNamedPerson";
 import { isoWeekOf } from "./jobs";
 import { wallClockIn } from "../../shared/time/zonedClock";
 
@@ -38,7 +40,7 @@ export const TLC_WEEKLY_PACE = 5;
 interface DealRow {
   id: string; brand: string; stage: string; first_sent_at: string | null; replied_at: string | null; stop_reason: string | null;
   yes_at: string | null; tier: string | null; cash_offer_usd: number | null; in_kind_value_usd: number | null; drip_step: number;
-  samples_sent_at: string | null; pending_step: number | null; pending_since: string | null;
+  samples_sent_at: string | null; pending_step: number | null; pending_since: string | null; hold_reason?: string | null;
 }
 
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -49,13 +51,14 @@ const names = (rows: DealRow[], max = 6) => {
 };
 
 /** Where one brand stands, in her words. */
-export function brandStageWords(d: Pick<DealRow, "stage" | "first_sent_at" | "stop_reason" | "yes_at" | "samples_sent_at" | "pending_step">): string {
+export function brandStageWords(d: Pick<DealRow, "stage" | "first_sent_at" | "stop_reason" | "yes_at" | "samples_sent_at" | "pending_step" | "hold_reason">): string {
   if ((COMMITTED_STAGES as readonly string[]).includes(d.stage)) return "signed on";
   if (d.stage === "DECLINED") return "said no";
   if (d.stage === "STOPPED") return "stopped";
   if (d.stage === "CALL" || d.stage === "WAITING_ON_OWNERS") return "a call is set";
   if (d.yes_at) return d.samples_sent_at ? `asked for the teaser, PDF sent ${day(d.samples_sent_at)}` : "asked for the teaser";
   if (d.stop_reason === "REPLIED") return "replied";
+  if (d.hold_reason) return d.first_sent_at ? "emailed, the rest held until someone is named" : "held until someone is named";
   if (d.first_sent_at) return d.pending_step !== null ? "emailed, follow-up waiting for you" : "emailed, no reply yet";
   return d.pending_step !== null ? "first email waiting for you" : "queued";
 }
@@ -101,8 +104,10 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
   const failed = (await db.prepare("SELECT d.brand FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE d.firm_scope = ?1 AND m.state = 'FAILED'").bind(firmScope).all<{ brand: string }>()).results ?? [];
   if (failed.length) stuck.push(`${failed.length} approved email${failed.length === 1 ? "" : "s"} did not send: ${[...new Set(failed.map((f) => brandDisplayName(f.brand)))].join(", ")}. Wynn retries them.`);
   const ways = (await db.prepare("SELECT brand FROM tlc_way_in WHERE firm_scope = ?1 AND state = 'OPEN'").bind(firmScope).all<{ brand: string }>()).results ?? [];
-  if (ways.length) stuck.push(`Must-pitch brands with no address yet: ${ways.map((w) => w.brand).join(", ")}. Wynn tries NeverBounce-checked inboxes each week; add a contact on the TLC page if you have one.`);
+  if (ways.length) stuck.push(`Must-pitch brands with no named person yet: ${ways.map((w) => w.brand).join(", ")}. Wynn looks for a named person each week; add a contact on the TLC page if you have one.`);
 
+  let needName = 0;
+  let heldForName = 0;
   const clubSections: Array<{ label: string; bullets: string[] }> = [];
   for (const ev of clubs) {
     const label = `${monthWords(ev.month)}: ${ev.topic ?? "no topic yet"}`;
@@ -111,7 +116,7 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
       continue;
     }
     const deals = (await db.prepare(
-      `SELECT d.id, d.brand, d.stage, d.first_sent_at, d.replied_at, d.stop_reason, d.yes_at, d.tier, d.cash_offer_usd, d.in_kind_value_usd, d.drip_step,
+      `SELECT d.id, d.brand, d.stage, d.first_sent_at, d.replied_at, d.stop_reason, d.yes_at, d.tier, d.cash_offer_usd, d.in_kind_value_usd, d.drip_step, d.hold_reason,
               (SELECT sent_at FROM tlc_samples s WHERE s.deal_id = d.id AND s.state = 'SENT') AS samples_sent_at,
               (SELECT m.step FROM tlc_drip_message m JOIN approval_card a ON a.id = m.approval_card_id WHERE m.deal_id = d.id AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review' LIMIT 1) AS pending_step,
               (SELECT m.created_at FROM tlc_drip_message m JOIN approval_card a ON a.id = m.approval_card_id WHERE m.deal_id = d.id AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review' LIMIT 1) AS pending_since
@@ -123,13 +128,21 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
       const w = brandStageWords(d);
       byWords.set(w, [...(byWords.get(w) ?? []), d]);
     }
-    const order = ["signed on", "a call is set", "asked for the teaser", "replied", "emailed, follow-up waiting for you", "emailed, no reply yet", "first email waiting for you", "queued", "said no", "stopped"];
+    const order = ["signed on", "a call is set", "asked for the teaser", "replied", "emailed, follow-up waiting for you", "emailed, no reply yet", "emailed, the rest held", "first email waiting for you", "queued", "held until", "said no", "stopped"];
     const stageLines = [...byWords.entries()]
       .sort((a, b) => order.findIndex((o) => a[0].startsWith(o)) - order.findIndex((o) => b[0].startsWith(o)))
       .map(([w, rows]) => (rows.length <= 3 || w.startsWith("asked") || w === "signed on" || w === "a call is set" ? `${names(rows)}: ${w}` : `${rows.length} brands ${w}`));
     const replies = deals.filter((d) => d.replied_at || d.stop_reason === "REPLIED").length;
     const cash = await committedCashUsd(env, ev.id);
     const inKind = deals.filter((d) => (COMMITTED_STAGES as readonly string[]).includes(d.stage)).reduce((s, d) => s + (d.in_kind_value_usd ?? 0), 0);
+    const people = await needsNameCount(env, ev.id);
+    needName += isPilot(ev) ? 0 : people.listed;
+    heldForName += people.held;
+    if (isPilot(ev)) {
+      // A free pilot has no sponsor target, so no goal, pace, switch or go/no-go line is said about it.
+      clubSections.push({ label, bullets: [`${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker is looking for a free room. Nothing is booked.", ...stageLines] });
+      continue;
+    }
     const goal = goalOf(ev).goalUsd;
     const backup = backupOf(ev);
     const gng = goNoGoOf(ev);
@@ -148,6 +161,7 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
       ],
     });
   }
+  if (needName || heldForName) stuck.push(`${needName} listed brand${needName === 1 ? " waits" : "s wait"} for a named person, and the emails to ${heldForName} more are held because nobody there is named. Wynn writes only to a named person and keeps looking; nothing needed from you.`);
   const closed = await closedWithoutReply(env, now, firmScope);
   const sections = [
     { label: "Waiting on you", bullets: yours.length ? yours : ["Nothing. All clear."] },

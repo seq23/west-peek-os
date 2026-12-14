@@ -707,6 +707,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `${d.unaccounted?.length ? `; NAMED STOP [DRIP_DUE_UNACCOUNTED] ${d.unaccounted.length} due email(s) ended the pass with no draft, no HELD row and no named wait: ${d.unaccounted.join(", ")}` : ""}` +
         `${d.followUpsQueued ? `, ${d.followUpsQueued} follow-up(s) queued` : ""}` +
         `${d.sequenceEnded?.length ? `; past day 14, never sent (HELD): ${d.sequenceEnded.join(", ")}` : ""}` +
+        `${d.heldForName?.length ? `; held, nobody named: ${d.heldForName.join(", ")}` : ""}${d.nameWaiting?.length ? `; ${d.nameWaiting.length} waiting for their contact's name to be checked` : ""}${out.prospects.needsName.length ? `; ${out.prospects.needsName.length} listed brand(s) wait for a named person` : ""}` +
         `${d.noTopic?.length ? `; ${d.noTopic.length} waiting for their club's topic` : ""}` +
         `${d.ownerWrites?.length ? `; ${d.ownerWrites.length} first email(s) left to her (she contacted the brand)` : ""}` +
         `${d.heldForCategory?.length ? `, ${d.heldForCategory.length} waiting for their category: ${d.heldForCategory.join(", ")}` : ""}` +

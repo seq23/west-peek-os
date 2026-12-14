@@ -3,6 +3,7 @@ import { BrandThreadError } from "./tlcBrandThread";
 import { mailOf, type Mail } from "../effects/mail";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
+import { namedSql } from "./tlcNamedPerson";
 import { runAi } from "../ai/runAi";
 import { mailAuthority } from "../../shared/intake/partnerAuthority";
 import { newTextOf } from "../../shared/events/packetDecisionToken";
@@ -51,7 +52,7 @@ async function pendingDrafts(env: Env, firmScope: string): Promise<PendingDraft[
             (SELECT s.id FROM tlc_samples s WHERE s.deal_id = d.id AND s.state IN ('READY','SENT') AND s.pdf_r2_key IS NOT NULL) AS samples_id
        FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN tlc_event e ON e.id = d.event_id
        JOIN approval_card a ON a.id = m.approval_card_id
-      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review'`,
+      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review' AND d.hold_reason IS NULL AND ${namedSql("d")}`,
   ).bind(firmScope).all<PendingDraft>()).results ?? [];
   const pitch = (await env.WP_OS_DB.prepare(
     `SELECT 'pitch' AS kind, f.deal_id AS message_id, f.approval_card_id AS card_id, f.subject, f.body, 0 AS step, NULL AS redraft_note, d.updated_at AS created_at,
@@ -166,7 +167,7 @@ async function shortClubs(env: Env, cardId: string, firmScope: string, now: Date
     m.why.push(...(p.dropped ?? []).slice(0, 2), ...(p.wayIn ?? []).map((w) => w.split(". Pages checked")[0]!).slice(0, 2));
     byMonth.set(p.month, m);
   }
-  const events = (await env.WP_OS_DB.prepare("SELECT id, month FROM tlc_event WHERE firm_scope = ?1 AND status IN ('TOPIC_READY','GO','ESCALATED') ORDER BY month").bind(firmScope).all<{ id: string; month: string }>()).results ?? [];
+  const events = (await env.WP_OS_DB.prepare("SELECT id, month FROM tlc_event WHERE firm_scope = ?1 AND pilot = 0 AND status IN ('TOPIC_READY','GO','ESCALATED') ORDER BY month").bind(firmScope).all<{ id: string; month: string }>()).results ?? [];
   // A club that started new brands this week from Parker's list is not short, whatever Wynn's own search found.
   const { startedThisWeek } = await import("./tlcVolume");
   const fromList = new Set<string>();

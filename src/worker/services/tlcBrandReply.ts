@@ -1,4 +1,5 @@
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
+import { pilotInvite, withPilotLine } from "../../shared/tlc/pilot";
 import { atItsHeight, brandCommunityWords, overstatedCommunityClaims } from "../../shared/community/size";
 import type { Env } from "../env";
 import type { RouteContext } from "../router";
@@ -108,6 +109,8 @@ export interface BrandReplyDeps {
   thread?: ThreadFinder;
   /** Who reads an inbound brand message first (services/inboundRead.ts); tests pass a stub, production FIRST_READERS. */
   read?: readonly Reader[];
+  /** Who says whether a contact is a named person (services/tlcNamedPerson.ts); tests pass a fake. */
+  names?: import("./tlcNamedPerson").NameDeps;
 }
 
 interface ReplyRow {
@@ -416,7 +419,7 @@ async function redraftFor(env: Env, r: ReplyRow, note: string, now: Date, deps: 
   const tries = (r.research_tries ?? 0) + 1;
   const retry = missing.length > 0 && tries < RESEARCH_TRIES ? new Date(now.getTime() + RESEARCH_RETRY_MINUTES * 60_000).toISOString() : null;
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, draft_body = ?2, change_note = ?3, report_text = ?4, research_due = ?6, research_tries = ?7, held_reason = ?8, previous_draft = ?5, version = ?9, changes_json = ?10 WHERE id = ?1")
-    .bind(r.id, draft, note, report, r.draft_body, retry, missing.length ? tries : 0, missing.length ? `${NOTE_UNANSWERED}: no change line for ${missing.join(" and ")}'s note (try ${tries} of ${RESEARCH_TRIES})` : null, version, JSON.stringify(changes)).run();
+    .bind(r.id, withPilotLine(draft, ev), note, report, r.draft_body, retry, missing.length ? tries : 0, missing.length ? `${NOTE_UNANSWERED}: no change line for ${missing.join(" and ")}'s note (try ${tries} of ${RESEARCH_TRIES})` : null, version, JSON.stringify(changes)).run();
   return "DRAFTED";
 }
 
@@ -816,7 +819,7 @@ export async function takeBrandReply(env: Env, deal: TlcDealRow, msg: BrandMessa
     `INSERT OR IGNORE INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope,
        samples_id, offered_slots_json, agreed_slot, research_due, held_reason, kind, tier, attachments_json, send_to, send_cc_json)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'DRAFTED', ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)`,
-  ).bind(`tbr_${crypto.randomUUID()}`, deal.id, mid, msg.subject.slice(0, 300), words.slice(0, 8000), msg.receivedAt, intent, subject.slice(0, 300), body, deal.firm_scope,
+  ).bind(`tbr_${crypto.randomUUID()}`, deal.id, mid, msg.subject.slice(0, 300), words.slice(0, 8000), msg.receivedAt, intent, subject.slice(0, 300), ev ? withPilotLine(body, ev) : body, deal.firm_scope,
     samplesId, offered && offered.length ? JSON.stringify(offered) : null, agreed, hold?.due ?? null, hold?.why ?? null,
     kind ?? (samplesId ? "SAMPLES" : agreed || offered ? "CALL" : "ANSWER"), tier, attachments.length ? JSON.stringify(attachments) : null,
     recipients.to, recipients.cc.length ? JSON.stringify(recipients.cc) : null).run();
@@ -1073,10 +1076,11 @@ export async function processBrandReplies(env: Env, now: Date, firmScope = "west
   }
   const retried = await retryApprovedSends(env, now, firmScope, d);
   const refreshed = await refreshStaleSheets(env, now, firmScope, d);
+  const invites = await draftPilotInvites(env, now, firmScope);
   const notice = await sendReplyApprovals(env, now, firmScope);
   // After the inbox was read, so a reply that arrived cancels the follow-up before it could go.
   const resends = await resendUnanswered(env, now, firmScope, inboxRead, d).catch((err) => `pricing follow-ups: NAMED STOP [RESEND_FAILED] ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
-  return `brand replies: ${refreshed ? `${refreshed}; ` : ""}${counts.DRAFTED} drafted, ${counts.WAITING ? `${counts.WAITING} need no reply (waiting on them), ` : ""}${counts.AUTO_REPLY} auto-reply (drip resumed), ${counts.STOPPED ? `${counts.STOPPED} address(es) stopped (repeated auto-replies or an unread inbox), ` : ""}${counts.NO} declined; ${polled};${retried.length ? ` approved and sent on their own: ${retried.length};` : ""} ${notice}; ${resends}`;
+  return `brand replies: ${refreshed ? `${refreshed}; ` : ""}${counts.DRAFTED} drafted, ${counts.WAITING ? `${counts.WAITING} need no reply (waiting on them), ` : ""}${counts.AUTO_REPLY} auto-reply (drip resumed), ${counts.STOPPED ? `${counts.STOPPED} address(es) stopped (repeated auto-replies or an unread inbox), ` : ""}${counts.NO} declined; ${polled};${retried.length ? ` approved and sent on their own: ${retried.length};` : ""}${invites ? ` ${invites};` : ""} ${notice}; ${resends}`;
 }
 
 // ── The one approval email a day ───────────────────────────────────────────────────────────────
@@ -1729,6 +1733,47 @@ export async function resendUnanswered(env: Env, now: Date, firmScope: string, i
   return `pricing follow-ups: OUTPUT ${n.sent} resend_sent (${n.waiting} armed and waiting, ${n.cancelled} cancelled by a reply)${stops.length ? `; ${stops.join("; ")}` : ""}`;
 }
 
+/*
+ * AN INVITATION TO THE FREE PILOT, TO A BRAND THAT ASKED THE PRICE AND WENT QUIET (owner, 13 Dec 2026: "go back to Pinecone
+ * (the one brand that asked the price)"). Armed one answer at a time, a `tlc_setting` row keyed
+ * `brand_pilot_invite:<tlc_brand_reply id>` (migration 0331 arms Pinecone's). Once: a draft on the same people and the same
+ * conversation as that answer, which then goes through the usual approval email to Sequoia. It sends nothing. If the
+ * brand wrote back meanwhile, the deal ended, or no pilot is coming, the order is CANCELLED with the reason.
+ */
+export const PILOT_INVITE = "PILOT_INVITE";
+const PILOT_INVITE_PREFIX = "brand_pilot_invite:";
+/** One answer, one row: the invitation's row is told apart from the message it goes under by this ending. */
+const PILOT_INVITE_SUFFIX = "#pilot-invite";
+export async function draftPilotInvites(env: Env, now: Date, firmScope: string): Promise<string> {
+  const orders = (await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key LIKE ?1").bind(`${PILOT_INVITE_PREFIX}%`).all<{ key: string; value: string | null }>()).results ?? [];
+  const said: string[] = [];
+  for (const o of orders) {
+    if ((() => { try { return (JSON.parse(o.value ?? "null") as { state?: string } | null)?.state; } catch { return null; } })() !== "ARMED") continue;
+    const r = await env.WP_OS_DB.prepare("SELECT * FROM tlc_brand_reply WHERE id = ?1 AND firm_scope = ?2").bind(o.key.slice(PILOT_INVITE_PREFIX.length), firmScope).first<ReplyRow>();
+    const settle = (state: string, why: string) => env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = ?2, set_at = ?3 WHERE key = ?1").bind(o.key, JSON.stringify({ state, reason: why, at: now.toISOString() }), now.toISOString()).run();
+    const deal = r ? await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>() : null;
+    const pilot = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE firm_scope = ?1 AND pilot = 1 AND topic IS NOT NULL AND status NOT IN ('DONE','CANCELLED') AND event_date > ?2 ORDER BY event_date LIMIT 1").bind(firmScope, now.toISOString().slice(0, 10)).first<TlcEventRow>();
+    const newer = r ? await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_brand_reply WHERE deal_id = ?1 AND id != ?2 AND intent != 'AUTO_REPLY' AND (received_at > ?3 OR state IN ('DRAFTED','NOTIFIED','SENDING')) LIMIT 1").bind(r.deal_id, r.id, r.sent_at ?? "9").first() : null;
+    const stop = !r || !deal || r.state !== "SENT" || !r.sent_at ? "the answer it follows was never sent"
+      : ["DECLINED", "STOPPED"].includes(deal.stage) ? "the deal ended"
+      : newer ? "the brand wrote back, so the invitation is not needed"
+      : !pilot ? "no free pilot is coming" : null;
+    if (stop || !r || !deal || !pilot) { await settle("CANCELLED", stop ?? ""); said.push(`pilot invitation cancelled: ${stop}`); continue; }
+    const { to, cc } = answerRecipients({ ...r, contact_email: deal.contact_email });
+    const who = personWords(to, deal).name;
+    const day = new Date(`${pilot.event_date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+    const body = signedBrandEmail(pilotInvite({ hi: hiLine(who.includes("@") ? null : who), brand: brandDisplayName(deal.brand), topic: pilot.topic!, day }));
+    await env.WP_OS_DB.prepare(
+      `INSERT OR IGNORE INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope, kind, send_to, send_cc_json)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'QUESTION', ?7, ?8, 'DRAFTED', ?9, ?10, ?11, ?12)`,
+    ).bind(`tbr_${crypto.randomUUID()}`, deal.id, `${r.brand_message_id}${PILOT_INVITE_SUFFIX}`, r.their_subject, r.their_text, r.received_at, r.draft_subject, body, firmScope, PILOT_INVITE, to, cc.length ? JSON.stringify(cc) : null).run();
+    await settle("DRAFTED", "the draft is with Sequoia for approval");
+    await appendEvent(env, { eventType: "tlc.pilot_invite_drafted", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope, payload: { follows: r.id } });
+    said.push(`pilot invitation drafted for ${brandDisplayName(deal.brand)}`);
+  }
+  return said.join("; ");
+}
+
 /** Our own conversation with an address (the last email we sent it), or a NAMED STOP: nothing goes out unthreaded. */
 async function ownThread(env: Env, to: string, finder?: ThreadFinder): Promise<{ gmail_thread_id: string; in_reply_to: string; references: string[] }> {
   const found = await followUpThread(env, to, null, finder);
@@ -1745,7 +1790,7 @@ async function sendApproved(env: Env, owner: Actor, r: ReplyRow & { brand: strin
   // WYNN NEVER DROPS THE THREAD (owner, 13 Nov 2026): the conversation is found in her mailbox before anything is
   // made; when it cannot be found this throws a NAMED STOP and nothing goes out (services/tlcBrandThread.ts).
   // The sample event goes on our own conversation with that address, never the desk's thread (sampleEventToContact).
-  const thread = r.kind === "SAMPLE_EVENT" ? await ownThread(env, to, deps.thread) : await replyThread(env, r.brand_message_id, to, deps.thread);
+  const thread = r.kind === "SAMPLE_EVENT" ? await ownThread(env, to, deps.thread) : await replyThread(env, r.kind === PILOT_INVITE ? r.brand_message_id.slice(0, -PILOT_INVITE_SUFFIX.length) : r.brand_message_id, to, deps.thread);
   // The samples PDF goes with a yes to the samples, made NOW from her preview, once; the priced pitch only in answer
   // to a yes after a call (her rule). A PDF that cannot be made stops the send before anything leaves.
   const samples = r.samples_id ? await finalizeSamplesPdf(env, r.samples_id, deps.samples ?? {}) : null;
@@ -1882,7 +1927,8 @@ export async function dealThread(env: Env, deal: TlcDealRow & { people_json?: st
     const addrs = (v: string) => (v.match(/[^\s<>,;:"'()]+@[^\s<>,;:"'()]+\.[a-z]{2,}/gi) ?? []).map((a) => a.toLowerCase());
     const from = addrs(header("From"))[0] ?? (r.from_address ?? r.send_to ?? deal.contact_email);
     const to = addrs(header("To")).filter((a) => a !== INTAKE_MAILBOX.toLowerCase());
-    items.push({ at: r.received_at, ours: false, from: nameOf(from), to: (to.length ? to : [TLC_OWNER.email]).map(nameOf), cc: addrs(header("Cc")).filter((a) => a !== INTAKE_MAILBOX.toLowerCase()).map(nameOf), subject: r.their_subject, body: theirWordsOnly(r.their_text), files: [], what: `"${threadGist(theirWordsOnly(r.their_text))}"` });
+    // An invitation we wrote on our own answers no new message: theirs is already in the list.
+    if (r.kind !== PILOT_INVITE) items.push({ at: r.received_at, ours: false, from: nameOf(from), to: (to.length ? to : [TLC_OWNER.email]).map(nameOf), cc: addrs(header("Cc")).filter((a) => a !== INTAKE_MAILBOX.toLowerCase()).map(nameOf), subject: r.their_subject, body: theirWordsOnly(r.their_text), files: [], what: `"${threadGist(theirWordsOnly(r.their_text))}"` });
     if (r.state === "SENT" && r.sent_at) {
       const s = await sent(r.effect_request_id ?? null);
       items.push({ at: r.sent_at, ours: true, from: nameOf(TLC_OWNER.email), to: s.to.map(nameOf), cc: s.cc.map(nameOf), subject: r.draft_subject, body: withoutFooter(r.draft_body), files: s.files, what: s.files.length ? `Our answer, with ${s.files.join(" and ")}` : `Our answer: "${threadGist(withoutFooter(r.draft_body))}"` });

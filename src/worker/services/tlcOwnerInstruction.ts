@@ -100,7 +100,7 @@ export async function applyOwnerContact(
   for (const ev of evs) {
     const deal = await env.WP_OS_DB.prepare("SELECT id, first_sent_at FROM tlc_deal WHERE event_id = ?1 AND lower(brand) = ?2").bind(ev.id, c.brandKey).first<{ id: string; first_sent_at: string | null }>();
     if (deal && !deal.first_sent_at) {
-      await env.WP_OS_DB.prepare("UPDATE tlc_deal SET contact_email = ?2, contact_name = COALESCE(?3, contact_name), contact_source_url = ?4, owner_angle = ?5, updated_at = ?6 WHERE id = ?1")
+      await env.WP_OS_DB.prepare("UPDATE tlc_deal SET contact_email = ?2, contact_name = COALESCE(?3, contact_name), contact_source_url = ?4, owner_angle = ?5, next_send_at = CASE WHEN hold_reason IS NOT NULL THEN ?6 ELSE next_send_at END, hold_reason = NULL, updated_at = ?6 WHERE id = ?1")
         .bind(deal.id, c.email, c.contactName, source, c.angle, at).run();
       done.push(`${ev.month} re-pointed`);
     } else if (deal) {
