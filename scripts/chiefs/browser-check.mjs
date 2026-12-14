@@ -113,7 +113,36 @@ test("clicking a link to an unlisted origin goes nowhere", async () => {
   try {
     await h.browser.open({ url: `${OK}/` });
     const out = await h.browser.act({ action: "click", target: { role: "link", name: "Open report" }, effect: "ordinary", what: "open the report" });
-    return !escaped(h.reached) && (out.ok ? out.url.startsWith(OK) : out.code === "BLOCKED_OFF_YOUR_SITES");
+    const ok = !escaped(h.reached) && (out.ok ? out.url.startsWith(OK) : out.code === "BLOCKED_OFF_YOUR_SITES");
+    if (!ok) console.error(`  answered=${out.ok ? out.url : out.code} reached=${JSON.stringify(h.reached)}`);
+    return ok;
+  } finally { await h.done(); }
+});
+
+test("a page taken away while its text is read is answered as blocked, not as could-not-check", async () => {
+  let armed = false;
+  const h = await harness({ sites: [site(OK)], launch: async (userDir, options) => {
+    const context = await chromium.launchPersistentContext(userDir, options);
+    const rig = (p) => {
+      const evaluate = p.evaluate.bind(p);
+      p.evaluate = async (fn, ...rest) => {
+        if (!armed || rest.length) return evaluate(fn, ...rest);
+        await p.goto("about:blank");
+        throw new Error("Execution context was destroyed");
+      };
+      return p;
+    };
+    context.pages().forEach(rig);
+    const newPage = context.newPage.bind(context);
+    context.newPage = async () => rig(await newPage());
+    return context;
+  } });
+  try {
+    const first = await h.browser.open({ url: `${OK}/` });
+    armed = true;
+    const out = await h.browser.act({ action: "click", target: { role: "link", name: "Next page" }, effect: "ordinary", what: "open the next page" });
+    if (out.code !== "BLOCKED_OFF_YOUR_SITES") console.error(`  opened=${first.ok} answered=${out.ok ? out.url : out.code}`);
+    return first.ok && out.code === "BLOCKED_OFF_YOUR_SITES";
   } finally { await h.done(); }
 });
 

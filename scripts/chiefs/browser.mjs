@@ -622,7 +622,13 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
       if (postGuards.captcha.detected) {
         return refused("CAPTCHA", { reason: postGuards.captcha.reason, detail: "A CAPTCHA or human-verification challenge appeared. Agents never bypass CAPTCHAs; ask the partner to complete it." });
       }
-      try { return { ok: true, url: page.url(), page: await text(after) }; } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
+      // A blocked navigation can take the page away after the check above, while its text is being read: say where the
+      // browser ended up, and never hand back text read from a page that is no longer on the list.
+      let body = null;
+      try { body = await text(after); } catch { /* answered below, from where the page is now */ }
+      const ended = resolveSite(await currentSites(true) ?? [], page.url());
+      if (!ended) return refused("BLOCKED_OFF_YOUR_SITES");
+      return body === null || ended.origin !== after.origin ? refused("BROWSER_COULD_NOT_CHECK") : { ok: true, url: page.url(), page: body };
     },
 
     /** How many downloads Chrome began (each cancelled at once); the check expects none to begin at all. */
