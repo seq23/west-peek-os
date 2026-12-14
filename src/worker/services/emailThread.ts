@@ -396,7 +396,7 @@ export async function steerFromReply(
   if (thread && !followUp && thread.object_type === "work_card") {
     const was = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(thread.object_id).first<{ state: string }>();
     if (was && ["DONE", "CANCELLED"].includes(was.state)) {
-      const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, deps.readWords ?? defaultReadReplyIntent);
+      const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, (e, asked) => (deps.readWords ?? defaultReadReplyIntent)(e, { ...asked, newEmail: false })); // A reply: its own card's read still follows when it joins nothing.
       if (decision.kind === "JOIN" && decision.cardId !== thread.object_id) {
         await appendEvent(env, { eventType: "work.reply_on_closed_card_joined_open_site_job", actorType: "system", actorId: "email_thread", objectType: "work_card", objectId: decision.cardId, firmScope: decision.thread.firm_scope, payload: { replied_on: thread.object_id, why: decision.why.slice(0, 200) } });
         thread = decision.thread;

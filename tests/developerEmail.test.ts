@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { givesTo } from "./helpers/siteReader";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
@@ -221,7 +222,7 @@ describe("a developer email to someone on the thread, copied, in his thread, wit
 describe("tell-partner.mjs opens the same PARTNER_MESSAGE the email door makes", () => {
   it("same kind, employee, partner, instruction and title; asked for by the partner the Mac acts for", async () => {
     const SENTENCE = "Wesley, tell Scooter: the questions sheet and the DDQ are ready for Monday.";
-    const viaEmail = await openAssignmentCard(env, { subject: "note", partnerAddress: SEQUOIA, chiefOfStaff: "Walker", raw: SENTENCE, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const viaEmail = await openAssignmentCard(env, { subject: "note", partnerAddress: SEQUOIA, chiefOfStaff: "Walker", raw: SENTENCE, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: givesTo("Wesley") });
     const res = await handleRequest(
       new Request("https://test.local/api/work-cards", { method: "POST", headers: { "x-wpos-dev-user": MAC.email, "content-type": "application/json" }, body: JSON.stringify(tellPartnerRequest(SENTENCE)) }),
       env,

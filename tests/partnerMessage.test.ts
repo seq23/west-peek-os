@@ -13,6 +13,7 @@ import { parsePartnerMessageAsk, partnerMessageTitle } from "../src/shared/intak
 import { execSubject } from "../src/shared/email/execEmail";
 import { saidNothing, cannotDo } from "./helpers/interpret";
 import type { Interpreter } from "../src/worker/services/instruction";
+import { givesTo } from "./helpers/siteReader";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { replyIntent } from "./helpers/aiShapes";
 
@@ -447,6 +448,7 @@ describe("the email door — \"Walker, tell Scooter: …\"", () => {
       raw: "Nobody, tell Scooter: this should not go anywhere.",
       limits: EMAILED_TASK_LIMITS,
       emlKey: null,
+      readWords: givesTo("Nobody"),
     });
     const row = await cardRow(cardId);
     // Left as an ordinary assignment card — no PARTNER_MESSAGE kind was stamped, and the reason is
@@ -480,6 +482,7 @@ describe("the email door — \"Walker, tell Scooter: …\"", () => {
       raw: `Porter, tell Scooter: ${RELAY_BODY}`,
       limits: EMAILED_TASK_LIMITS,
       emlKey: null,
+      readWords: givesTo("Porter"),
     });
     const chief = await cardRow(chiefCardId);
     expect(String(chief.description)).toMatch(/Handed to Porter/);
@@ -562,6 +565,7 @@ describe("the partner-message title and subject (wc_222a10a1)", () => {
       raw: WRAPPED,
       limits: EMAILED_TASK_LIMITS,
       emlKey: null,
+      readWords: givesTo("Porter"),
     });
     const handed = await firstDescendant(chiefCardId);
     expect(handed!.kind).toBe("PARTNER_MESSAGE");
@@ -708,6 +712,7 @@ describe("tell both partners: the email-partner door on any work card (24 Nov 20
       raw: "Porter, tell Scooter and Sequoia: the Q3 packet is filed.",
       limits: EMAILED_TASK_LIMITS,
       emlKey: null,
+      readWords: givesTo("Porter"),
     });
     const handed = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE assigned_from_card_id = ?1").bind(id).first<Record<string, unknown>>();
     expect(handed).toMatchObject({ kind: "PARTNER_MESSAGE", owner_id: "aie_porter", result_recipient: SCOOTER_EMAIL });
