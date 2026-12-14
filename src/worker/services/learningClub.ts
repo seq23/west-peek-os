@@ -2283,16 +2283,18 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
     if (room.name && room.free && isUrl(room.url) && (await check(room.url))) rooms.push(room);
   }
   if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room for ${dayWords(ev.event_date)} with a live page. Name a place or a person to ask and Parker looks again.`);
-  await env.WP_OS_DB.prepare("UPDATE tlc_event SET booking_pack_json = ?2, booking_pack_at = ?3, updated_at = ?3 WHERE id = ?1").bind(ev.id, JSON.stringify({ rooms }), now.toISOString()).run();
-  await emailOwner(env, {
+  const sent = await emailOwner(env, {
     employee: "Parker",
     email: {
       what: `Free rooms for the ${monthWords(ev.month)} pilot`,
       tldr: `${rooms.length} room${rooms.length === 1 ? "" : "s"} that could be free on ${dayWords(ev.event_date)} for about ${PILOT_GUESTS} people. This club is ${PILOT_WORDS}. I have booked nothing and asked nobody.`,
-      sections: rooms.map((r) => ({ label: r.name, bullets: [`Free: ${r.free}`, `Not free: ${r.not}`, ...(r.ask ? [`How to ask: ${r.ask}`] : []), r.url] })),
+      sections: rooms.map((r) => ({ label: r.name, bullets: [`Free: ${r.free}`, `Not free: ${r.not}`, ...(r.ask ? [`How to ask: ${r.ask}`] : []), r.url] })).concat([{ label: "Your call", bullets: ["Pick one and ask for it the way its page says. Parker books nothing."] }]),
     },
     objectType: "tlc_event", objectId: ev.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope,
   });
+  // Never "emailed" when it was not: the card stays open and the next pass looks again.
+  if (sent.length === 0) return { finished: false, blocked: false, progressed: false, detail: "the free-room email did not go; tried again next pass" };
+  await env.WP_OS_DB.prepare("UPDATE tlc_event SET booking_pack_json = ?2, booking_pack_at = ?3, updated_at = ?3 WHERE id = ?1").bind(ev.id, JSON.stringify({ rooms }), now.toISOString()).run();
   await finish(env, card.id, rooms.map((r) => `• ${r.name}: free: ${r.free}; not free: ${r.not} — ${r.url}`).join("\n"));
   return { finished: true, blocked: false, progressed: false, detail: `${rooms.length} free room(s) for ${ev.month} emailed; nothing booked` };
 }

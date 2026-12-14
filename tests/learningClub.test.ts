@@ -468,7 +468,7 @@ describe("the Learning Club in the database", () => {
     const tick = async (at: Date) => {
       await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(opened.cardId).run();
       return sweepOnce(env, at, {
-        tlc: (e, c) => runTlcCard(e, c, { search: async (_e, _a, prompt) => { prompts.push(prompt); return { ok: true, text: brands, detail: "ok" }; }, urlCheck: live, pageText: async (u) => (u.includes("leaf") ? "Partnerships: ana@leaf.example" : "no address here"), now: at }),
+        tlc: (e, c) => runTlcCard(e, c, { search: async (_e, _a, prompt) => { prompts.push(prompt); return { ok: true, text: brands, detail: "ok" }; }, urlCheck: live, pageText: async (u) => (u.includes("leaf") ? "Partnerships: Ana Lee, ana@leaf.example" : "no address here"), now: at }),
       });
     };
     // TWO SMALLER SEARCHES PER CLUB (24 Oct 2026): a club's must-pitch brands alone, then three of Wynn's own.
