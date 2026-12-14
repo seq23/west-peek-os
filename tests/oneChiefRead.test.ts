@@ -267,11 +267,11 @@ describe("a reply is read by the writer's own chief, whoever's card it is on", (
     await t.db.prepare("INSERT INTO work_card (id, title, requested_by_email, firm_scope, created_by, owner_type, owner_id, state) VALUES (?1, 'Finished', ?2, 'west-peek', 'system', 'AI', 'aie_wynn', 'DONE')").bind(id, SCOOTER).run();
     expect((await t.db.prepare("SELECT COUNT(*) AS n FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id WHERE c.state = 'OPEN'").first<{ n: number }>())!.n, "he has website jobs open, so the join is asked").toBeGreaterThan(0);
     const { token } = await startThread(env, { objectType: "work_card", objectId: id, cardKind: "TEST", employee: "Wynn", to: SCOOTER, subject: "Wynn: finished", firmScope: "west-peek" });
-    answer = () => replyIntent({ door: "ANSWER", reason: "a remark", sites: [] });
+    answer = () => replyIntent({ door: "ANSWER", reason: "a remark", sites: ["westpeek.agency"] });
     asked.length = 0;
-    await deliver("Re: Wynn: finished", "The westpeek.agency page reads well.", crypto.randomUUID(), SCOOTER, threadReference(token));
-    const reads = asked.filter((a) => a.prompt.includes("reads well") && a.prompt.includes("A Managing Partner of West Peek wrote"));
-    expect(reads.length).toBeGreaterThan(0);
+    await deliver("Re: Wynn: finished", "Porter, please change the heading on westpeek.agency.", crypto.randomUUID(), SCOOTER, threadReference(token));
+    const reads = asked.filter((a) => a.prompt.includes("change the heading") && a.prompt.includes("A Managing Partner of West Peek wrote"));
+    expect(reads[0]!.prompt, "the first one asks whether it joins an open site job").toContain("who has open website jobs");
     for (const r of reads) expect(r.prompt).not.toContain("first_read");
   });
 });
