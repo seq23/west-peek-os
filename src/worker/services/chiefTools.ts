@@ -105,7 +105,8 @@ const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.
   options: z.array(z.string().max(300)).max(3).optional(),
 }).strict() }).strict();
 const correspondenceSchema = leaseSchema.extend({ tool: z.literal("correspondence"), args: correspondenceArgs }).strict();
-const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail") }).strict();
+// The laptop always sends `args` (workspace-mcp.mjs), empty for this tool: refusing it kept every daily read from happening.
+const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail"), args: z.object({}).strict().optional() }).strict();
 const requestSchema = z.union([correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
