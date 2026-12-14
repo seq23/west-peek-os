@@ -117,7 +117,8 @@ function openDocument(id: string): void {
 }
 
 function backupOf(e: TlcEvent): { topic: string } | null {
-  if (!e.backup_json) return null;
+  // A free pilot never switches, so it has no backup to show.
+  if (!e.backup_json || e.pilot === 1) return null;
   try {
     const b = JSON.parse(e.backup_json) as { topic?: unknown };
     return typeof b.topic === "string" ? { topic: b.topic } : null;
@@ -728,7 +729,7 @@ function RoomSize(props: { ev: TlcEvent; onSaved: () => void }): JSX.Element {
   };
   return (
     <div className="small" data-testid={`tlc-room-${props.ev.id}`}>
-      Room: {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people · Goal ${goal.goalUsd.toLocaleString("en-US")} from sponsors (costs up to ${goal.costBudgetUsd.toLocaleString("en-US")}){" "}
+      Room: {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people{props.ev.pilot === 1 ? " · free, so no sponsor goal" : ` · Goal $${goal.goalUsd.toLocaleString("en-US")} from sponsors (costs up to $${goal.costBudgetUsd.toLocaleString("en-US")})`}{" "}
       {!open && <button type="button" className="link-button" onClick={() => setOpen(true)}>Change the room size</button>}
       {msg && <span className="muted"> {msg}</span>}
       {open && (

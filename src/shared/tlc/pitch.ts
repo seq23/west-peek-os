@@ -431,7 +431,8 @@ export function renderBrandPitch(v: TlcClubView, sponsor: TlcSponsorView | null 
   const takeHome = brandSafe(v.takeHome);
   const safety = safetyLines(v.topic, `${v.angle ?? ""} ${v.handsOn ?? ""} ${v.aiSegment ?? ""}`);
   const levels = brandLevels(null, v.topic);
-  const why = [
+  // A free pilot is there to be seen, not sold: nothing about the brand's product, its goals or a room sized to them.
+  const why = v.pilot ? ["See a Learning Club for yourself, as our guest.", "Nothing to prepare and nothing to staff: we host every segment. Bring a laptop or a phone."] : [
     "Every guest will work hands-on with your product in the hands-on hour, where it fits the topic.",
     "Nothing to staff: we host every segment, and you send someone only if you want to.",
     `A room that chose this topic: every guest will be there for ${v.topic}.`,
@@ -441,13 +442,13 @@ export function renderBrandPitch(v: TlcClubView, sponsor: TlcSponsorView | null 
     `${mast("West Peek Rooms · The Learning Club")}
 <h1>${esc(v.topic)}</h1>
 ${hook ? `<p class="lede">${esc(hook)}</p>` : ""}
-<p class="when">${esc(monthWords(v.month))} (date flexible) · New York City · ${BRAND_GUESTS_WORDS}</p>
+<p class="when">${esc(monthWords(v.month))} (date flexible) · New York City · ${v.pilot ? `about ${PILOT_GUESTS} guests` : BRAND_GUESTS_WORDS}</p>
 <div class="two"><div>
-<h2>Why this room works for your brand</h2>
+<h2>${v.pilot ? "Why come" : "Why this room works for your brand"}</h2>
 <ul>${why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
 </div><div>
 <h2>Who will be in the room</h2>
-<ul><li>Rooms of ${BRAND_ROOM_WORDS} New Yorkers per event, sized to your goals, who will choose this topic.</li>
+<ul><li>${v.pilot ? `About ${PILOT_GUESTS} New Yorkers who will choose this topic.` : `Rooms of ${BRAND_ROOM_WORDS} New Yorkers per event, sized to your goals, who will choose this topic.`}</li>
 <li>Founders, operators, creatives and builders, curated from a community of ${BRAND_COMMUNITY_SHORT}.</li>
 <li>${v.pilot ? "The session will run: arrive, learn, an hour hands-on, share, close." : "Taught by someone who does this for a living. The session will run: arrive, learn, an hour hands-on, a real meal, go deeper, share, close."}</li>
 ${v.aiSegment ? `<li>The AI segment: ${esc(brandSafe(v.aiSegment))}</li>` : ""}
