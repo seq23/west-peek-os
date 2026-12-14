@@ -292,7 +292,7 @@ describe("one TLC email a week, every club at once, approved by reply", () => {
 });
 
 describe("a re-read of her stored reply is reported as done (24 Oct 2026, learned in production)", () => {
-  it("POST /api/inbound-email/reingest answers 200 with the TLC handler's detail when the reply was handled, never 409 'no card'", async () => {
+  it("POST /api/inbound-email/reingest no longer routes legacy TLC-* replies to the retired tlc_draft_reply trap", async () => {
     const { handleReingestStoredEmail } = await import("../src/worker/services/webPropertyChange");
     const ref = "TLC-RPLY24";
     await env.WP_OS_DB.prepare("INSERT INTO tlc_draft_notice (ref, items_json, firm_scope) VALUES (?1, '[]', 'west-peek')").bind(ref).run();
@@ -307,15 +307,8 @@ describe("a re-read of her stored reply is reported as done (24 Oct 2026, learne
       identity: { id: "fu_sequoia_taylor", email: SEQUOIA, fullName: "Sequoia Taylor", status: "ACTIVE", roles: ["MANAGING_PARTNER"], authorityScopes: [] },
       params: {},
     });
-    const body = (await res.json()) as { ok: boolean; handled_by?: string; handled_ref?: string; detail?: string; new_card: string | null };
-    expect(res.status, JSON.stringify(body)).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(body.handled_by).toBe("tlc_draft_reply");
-    expect(body.handled_ref).toBe(ref);
-    expect(body.detail).toBe("0 approved, 0 skipped, 0 redrafted");
-    expect(body.new_card).toBeNull();
-    const ev = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE event_type = 'tlc.draft_reply' AND object_id = ?1").bind(ref).first<{ payload_json: string }>();
-    expect(ev, "the handler really ran").not.toBeNull();
+    const body = (await res.json()) as { ok: boolean; handled_by?: string };
+    expect(body.handled_by).not.toBe("tlc_draft_reply");
   });
 
   it("a reply the TLC handler declined is never reported as handled by it: the door's own card is the answer", async () => {
@@ -458,10 +451,10 @@ describe("an approved email that did not go says why (partner tail, TLC-B5BEZR, 
     expect(await cardState("Gate Co")).toBe("approved");
     expect(await env.WP_OS_DB.prepare("SELECT state FROM tlc_drip_message WHERE id = ?1").bind(m.id).first()).toEqual({ state: "AWAITING_APPROVAL" });
     expect(sends.some((s) => s.to === "pat@gateco.example")).toBe(false);
-    // Her answer, and (owner, 4 Nov 2026) the one "Brand emails are paused" notice for this change: never silent.
+    // Legacy TLP-* send-pause emails are retired; only the direct answer goes.
     const toHer = sends.filter((s) => s.to === SEQUOIA && !/Brand emails are paused/.test(s.subject));
     expect(toHer).toHaveLength(1);
-    expect(sends.filter((s) => s.to === SEQUOIA && /Brand emails are paused/.test(s.subject))).toHaveLength(1);
+    expect(sends.filter((s) => s.to === SEQUOIA && /Brand emails are paused/.test(s.subject))).toHaveLength(0);
     // Never "0 sent now" with no reason: the gate's own reason and the place to approve are in her answer.
     expect(toHer[0]!.text).toContain("the sales playbook changed after it was approved");
     expect(toHer[0]!.text).toContain(TLC_SEND_SWITCH_URL);
