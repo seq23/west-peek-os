@@ -1083,12 +1083,16 @@ it("live asks: ask 1 sent on her page grades PASS only when its changes went thr
   expect(await grade()).toMatchObject({ verdict: "FAIL", why: "an empty answer" });
 });
 
+// What the laptop really sends for a tool with no options (scripts/chiefs/workspace-mcp.mjs): an empty `args`, never none.
+// The tests sent none, so they passed while every real daily read was refused (14 Dec 2026).
+const LAPTOP_ARGS = {};
+
 it("daily mail: one compact read of every connected inbox, each outcome recorded on the card", async () => {
   await connect("aie_walker", scooter.email);
   inbox = { threads: { t1: { from: "Founder <founder@example.test>", subject: "Fixture term question", unread: true },
     t2: { from: "Fixture Newsletter <news@example.test>", subject: "Fixture digest", unread: false } } };
   const run = await session("aie_walker", scooter.email);
-  const read = (await tool(run, "daily_mail")).body as { ok: boolean; accounts: { account: string; ok: boolean; threads: { thread_id: string; unread: boolean }[] }[] };
+  const read = (await tool(run, "daily_mail", LAPTOP_ARGS)).body as { ok: boolean; accounts: { account: string; ok: boolean; threads: { thread_id: string; unread: boolean }[] }[] };
   expect(read.ok).toBe(true);
   expect(read.accounts).toHaveLength(1);
   expect(read.accounts[0]).toMatchObject({ account, ok: true });
@@ -1103,7 +1107,7 @@ it.each(["list", "t2"])("daily mail: an inbox that cannot be read (%s down) is a
   await connect("aie_walker", scooter.email);
   inbox = { threads: { t1: { from: "a@example.test", subject: "Fixture one", unread: true }, t2: { from: "b@example.test", subject: "Fixture two", unread: true } }, down };
   const run = await session("aie_walker", scooter.email);
-  const read = (await tool(run, "daily_mail")).body as { ok: boolean; code: string; accounts: { ok: boolean; code?: string; threads?: unknown[] }[] };
+  const read = (await tool(run, "daily_mail", LAPTOP_ARGS)).body as { ok: boolean; code: string; accounts: { ok: boolean; code?: string; threads?: unknown[] }[] };
   expect(read).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
   expect(read.accounts[0]).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
   expect(read.accounts[0]!.threads).toBeUndefined();
@@ -1116,7 +1120,7 @@ it("daily mail: an inbox busier than the pages read is PARTLY_READ, never READ, 
   await connect("aie_walker", scooter.email);
   inbox = { threads: { t1: { from: "a@example.test", subject: "Fixture one", unread: true } }, busy: true };
   const run = await session("aie_walker", scooter.email);
-  await tool(run, "daily_mail");
+  await tool(run, "daily_mail", LAPTOP_ARGS);
   expect(google.filter((call) => call.url.pathname === "/gmail/v1/users/me/threads")).toHaveLength(DAILY_MAIL_PAGES);
   expect(google.filter((call) => call.url.pathname === "/gmail/v1/users/me/threads").at(-1)!.url.searchParams.get("pageToken")).toBe("more");
   const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(run).first<string>("work_card_id");
@@ -1127,11 +1131,11 @@ it("daily mail: an inbox busier than the pages read is PARTLY_READ, never READ, 
 
 it("daily mail: no connected inbox is NO_MAIL_ACCOUNT, and a broken sign-in is MAIL_UNREADABLE", async () => {
   const bare = await session("aie_walker", scooter.email);
-  expect((await tool(bare, "daily_mail")).body).toMatchObject({ ok: false, code: "NO_MAIL_ACCOUNT", accounts: [] });
+  expect((await tool(bare, "daily_mail", LAPTOP_ARGS)).body).toMatchObject({ ok: false, code: "NO_MAIL_ACCOUNT", accounts: [] });
   await connect("aie_walker", scooter.email);
   rows.clear(); // the stored grant is gone: the sign-in cannot be used
   const run = await session("aie_walker", scooter.email);
-  expect((await tool(run, "daily_mail")).body).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
+  expect((await tool(run, "daily_mail", LAPTOP_ARGS)).body).toMatchObject({ ok: false, code: "MAIL_UNREADABLE" });
   expect(google.filter((call) => call.url.pathname.startsWith("/gmail/"))).toHaveLength(0);
 });
 
