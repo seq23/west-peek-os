@@ -7,13 +7,26 @@ import { aiOutboundSwitches } from "../../shared/policy/aiOutbound";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import {
+  EXTERNAL_EMAIL_APPROVAL_PREFIX,
+  ExternalEmailApprovalError,
+  assertExternalEmailApprovalValid,
   formatChiefSpendSummary,
+  formatExternalEmailApproval,
   laidOutProblems,
   lintExecEmail,
   renderExecEmail,
   type ChiefDailySpendEntry,
   type ExecEmailInput,
+  type ExternalEmailApprovalSpec,
 } from "../../shared/email/execEmail";
+
+export {
+  EXTERNAL_EMAIL_APPROVAL_PREFIX,
+  ExternalEmailApprovalError,
+  assertExternalEmailApprovalValid,
+  formatExternalEmailApproval,
+  type ExternalEmailApprovalSpec,
+};
 import { COMMITTED_RUN_STATUSES } from "../ai/spend";
 import { recordThreadDelivery, startThread } from "./emailThread";
 import { answerHeaders, messageReference, threadReference } from "../../shared/email/thread";
@@ -119,6 +132,13 @@ export interface PartnerEmailInput {
    * (reads existing spend logs only; NO hard daily dollar budget cap).
    */
   includeChiefSpend?: boolean;
+  /**
+   * Mandatory hard gate for external-email approval notices: when provided, the rendered subject MUST
+   * start with `[ACTION: WILL SEND EXTERNAL EMAIL]` and the rendered body MUST contain the exact
+   * verbatim From, To, Cc, Subject, and complete word-for-word body. Throws `ExternalEmailApprovalError`
+   * if violated. Internal non-external emails omit this and are unaffected.
+   */
+  externalEmailApproval?: ExternalEmailApprovalSpec | null;
 }
 
 export interface ChiefDailySpendSummary {
@@ -272,6 +292,9 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
       ? { ...input.email, chiefSpendSummary: (await chiefDailySpendSummary(env, input.firmScope)).line }
       : input.email;
   const rendered = renderExecEmail(emailInput);
+  if (input.externalEmailApproval) {
+    assertExternalEmailApprovalValid(rendered.subject, rendered.text, input.externalEmailApproval);
+  }
   const events = input.events ?? { sent: "deliverable.emailed_to_partner", notSent: "deliverable.email_not_sent" };
   const actor = { objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope, actorId: input.actorId ?? "work_sweep", actorType: "system" as const };
 
@@ -363,6 +386,9 @@ export async function sendPartnersEmail(
   const asked = input.to.map((a) => a.trim().toLowerCase());
   const to = (await isTlcPartnerMail(env, input)) ? tlcAddressed(asked) : asked;
   const rendered = renderExecEmail(input.email);
+  if (input.externalEmailApproval) {
+    assertExternalEmailApprovalValid(rendered.subject, rendered.text, input.externalEmailApproval);
+  }
   const events = input.events ?? { sent: "deliverable.emailed_to_partner", notSent: "deliverable.email_not_sent" };
   const actor = { objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope, actorId: input.actorId ?? "work_sweep", actorType: "system" as const };
   const joined = to.join(", ");
@@ -416,7 +442,8 @@ export async function sendPartnersEmail(
 export function lintPlainLetter(subject: string, text: string, employee: string, opts: { theirSubject?: boolean } = {}): string[] {
   const v: string[] = [];
   if (!subject.trim()) v.push("the subject is empty");
-  if (!opts.theirSubject && subject.length > SUBJECT_MAX_PLAIN) v.push(`subject is ${subject.length} characters; the limit is ${SUBJECT_MAX_PLAIN}`);
+  const maxLen = subject.startsWith(EXTERNAL_EMAIL_APPROVAL_PREFIX) ? 140 : SUBJECT_MAX_PLAIN;
+  if (!opts.theirSubject && subject.length > maxLen) v.push(`subject is ${subject.length} characters; the limit is ${maxLen}`);
   if (text.trim().length < 40) v.push("the letter says almost nothing");
   const last = text.trim().split("\n").slice(-2).join(" ");
   if (!last.includes(employee)) v.push(`the letter is not signed by ${employee}`);
@@ -456,8 +483,13 @@ export async function sendPartnersLetter(
     events?: { sent: string; notSent: string };
     /** 11 Nov 2026: the approved final deck PDF, to the two partners only (services/deckPreview.ts finishDeck). */
     attachments?: readonly EmailAttachment[];
+    /** Mandatory hard gate when this partner letter asks to approve an external outbound email. */
+    externalEmailApproval?: ExternalEmailApprovalSpec | null;
   },
 ): Promise<PartnerEmailOutcome & { recipients: string[] }> {
+  if (input.externalEmailApproval) {
+    assertExternalEmailApprovalValid(input.subject, input.text, input.externalEmailApproval);
+  }
   const to = [...new Set(input.to.map((a) => a.trim().toLowerCase()))];
   const events = input.events ?? { sent: "deliverable.emailed_to_partner", notSent: "deliverable.email_not_sent" };
   const actor = { objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope, actorId: input.actorId ?? "work_sweep", actorType: "system" as const };

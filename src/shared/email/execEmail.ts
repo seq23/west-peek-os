@@ -176,10 +176,145 @@ export function boldNumbers(line: string): string {
  */
 export const ACTION_REQUIRED = "ACTION REQUIRED: ";
 
+/**
+ * MANDATORY HARD GATE FOR EXTERNAL-EMAIL APPROVALS (TLC Clean Rebuild, PR 1).
+ * Any partner approval email that asks to send an external outbound email MUST:
+ *   1. Start its subject with `[ACTION: WILL SEND EXTERNAL EMAIL]`
+ *   2. Include the exact verbatim From, To, Cc, Subject, and complete word-for-word body (no truncation/summary).
+ */
+export const EXTERNAL_EMAIL_APPROVAL_PREFIX = "[ACTION: WILL SEND EXTERNAL EMAIL]";
+
+export interface ExternalEmailApprovalSpec {
+  from: string;
+  to: string | readonly string[];
+  cc?: string | readonly string[] | null;
+  subject: string;
+  body: string;
+}
+
+export class ExternalEmailApprovalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ExternalEmailApprovalError";
+  }
+}
+
+function normalizeAddressList(value: string | readonly string[] | null | undefined): string {
+  if (!value) return "";
+  if (typeof value === "string") return value.trim();
+  return value.map((v) => v.trim()).filter(Boolean).join(", ");
+}
+
+/**
+ * Formats the mandatory subject + verbatim email block for an external-email approval notice.
+ * Throws `ExternalEmailApprovalError` if any required field (`from`, `to`, `subject`, `body`) is missing.
+ */
+export function formatExternalEmailApproval(spec: ExternalEmailApprovalSpec): { subject: string; block: string } {
+  const from = (spec.from ?? "").trim();
+  const to = normalizeAddressList(spec.to);
+  const cc = normalizeAddressList(spec.cc) || "(none)";
+  const rawSubject = (spec.subject ?? "").trim();
+  const body = spec.body ?? "";
+
+  if (!from) throw new ExternalEmailApprovalError("External email approval is missing From");
+  if (!to) throw new ExternalEmailApprovalError("External email approval is missing To");
+  if (!rawSubject) throw new ExternalEmailApprovalError("External email approval is missing Subject");
+  if (!body.trim()) throw new ExternalEmailApprovalError("External email approval is missing verbatim body");
+
+  const subject = rawSubject.startsWith(EXTERNAL_EMAIL_APPROVAL_PREFIX)
+    ? rawSubject
+    : `${EXTERNAL_EMAIL_APPROVAL_PREFIX} ${rawSubject}`;
+
+  const block = [
+    "--- EXACT EXTERNAL EMAIL TO BE SENT ---",
+    `From: ${from}`,
+    `To: ${to}`,
+    `Cc: ${cc}`,
+    `Subject: ${rawSubject}`,
+    "",
+    body,
+    "--- END EXACT EXTERNAL EMAIL ---",
+  ].join("\n");
+
+  return { subject, block };
+}
+
+/**
+ * Hard gate verifying an external-email approval notice carries:
+ *   a) Subject starting with `[ACTION: WILL SEND EXTERNAL EMAIL]`
+ *   b) Exact verbatim From, To, Cc, Subject, and complete word-for-word body.
+ * Throws `ExternalEmailApprovalError` if any requirement fails.
+ */
+export function assertExternalEmailApprovalValid(
+  subject: string,
+  body: string,
+  expected?: ExternalEmailApprovalSpec,
+): void {
+  const trimmedSubject = (subject ?? "").trim();
+  if (!trimmedSubject.startsWith(EXTERNAL_EMAIL_APPROVAL_PREFIX)) {
+    throw new ExternalEmailApprovalError(
+      `External email approval subject must start with "${EXTERNAL_EMAIL_APPROVAL_PREFIX}"`,
+    );
+  }
+  const text = body ?? "";
+  if (!text.trim()) {
+    throw new ExternalEmailApprovalError("External email approval body is empty");
+  }
+  for (const header of ["From", "To", "Cc", "Subject"] as const) {
+    if (!new RegExp(`^${header}:\\s+\\S`, "m").test(text)) {
+      throw new ExternalEmailApprovalError(
+        `External email approval body is missing verbatim "${header}:" header line`,
+      );
+    }
+  }
+
+  const subjectLineMatch = /^Subject:\s+.+$/m.exec(text);
+  const afterSubject = subjectLineMatch
+    ? text
+        .slice(subjectLineMatch.index + subjectLineMatch[0].length)
+        .replace(/---\s*END EXACT EXTERNAL EMAIL\s*---[\s\S]*$/i, "")
+        .trim()
+    : "";
+  if (!afterSubject) {
+    throw new ExternalEmailApprovalError(
+      "External email approval body is missing the verbatim outbound email body after Subject:",
+    );
+  }
+
+  if (expected) {
+    const expectedFrom = (expected.from ?? "").trim();
+    const expectedTo = normalizeAddressList(expected.to);
+    const expectedCc = normalizeAddressList(expected.cc);
+    const expectedSubject = (expected.subject ?? "").trim();
+    const expectedBody = expected.body ?? "";
+
+    if (!expectedFrom || !text.includes(`From: ${expectedFrom}`)) {
+      throw new ExternalEmailApprovalError("External email approval body does not match verbatim From");
+    }
+    if (!expectedTo || !text.includes(`To: ${expectedTo}`)) {
+      throw new ExternalEmailApprovalError("External email approval body does not match verbatim To");
+    }
+    if (expectedCc && !text.includes(`Cc: ${expectedCc}`)) {
+      throw new ExternalEmailApprovalError("External email approval body does not match verbatim Cc");
+    }
+    if (!expectedSubject || !text.includes(`Subject: ${expectedSubject}`)) {
+      throw new ExternalEmailApprovalError("External email approval body does not match verbatim Subject");
+    }
+    if (!expectedBody.trim() || !text.includes(expectedBody)) {
+      throw new ExternalEmailApprovalError(
+        "External email approval body does not contain the complete word-for-word outbound email body",
+      );
+    }
+  }
+}
+
 /** The subject with a leading ACTION_REQUIRED (any number of them) taken off. Pure. */
 export function withoutActionRequired(subject: string): string {
   let s = subject;
-  while (s.startsWith(ACTION_REQUIRED)) s = s.slice(ACTION_REQUIRED.length).trimStart();
+  while (s.startsWith(ACTION_REQUIRED) || s.startsWith(EXTERNAL_EMAIL_APPROVAL_PREFIX)) {
+    if (s.startsWith(ACTION_REQUIRED)) s = s.slice(ACTION_REQUIRED.length).trimStart();
+    else s = s.slice(EXTERNAL_EMAIL_APPROVAL_PREFIX.length).trimStart();
+  }
   return s;
 }
 
@@ -277,7 +412,8 @@ function normaliseSections(sections: readonly ExecEmailSection[], cut = true): E
 /** What makes a laid-out email unfit to send: an empty part, an over-long subject, markdown stars, an /api/ address. */
 export function laidOutProblems(e: RenderedExecEmail): string[] {
   const v: string[] = [];
-  if (!e.subject.trim() || e.subject.length > 100 || /[\r\n]/.test(e.subject)) v.push("the subject is empty, over 100 characters or on two lines");
+  const maxLen = e.subject.startsWith(EXTERNAL_EMAIL_APPROVAL_PREFIX) ? 140 : 100;
+  if (!e.subject.trim() || e.subject.length > maxLen || /[\r\n]/.test(e.subject)) v.push(`the subject is empty, over ${maxLen} characters or on two lines`);
   if (!e.text.trim() || !e.html.trim()) v.push("a part is empty");
   if (/\*\*|TL;DR/.test(e.text)) v.push("markdown stars or a TL;DR in the plain text");
   if (/\/api\/(?!tlc-pitch\/samples\/)/.test(e.text)) v.push("an /api/ address in the text");
