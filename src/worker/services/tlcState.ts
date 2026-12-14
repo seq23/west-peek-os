@@ -1,0 +1,461 @@
+/**
+ * The Learning Club (TLC) clean 5-stage state machine (PR 1).
+ *
+ * Stages:
+ *   IDEA -> SPONSOR_SEARCH -> LOCKED -> INVITING -> DONE | CANCELLED
+ *
+ * Pilot events (`pilot = 1`) transition `IDEA -> LOCKED` directly, skipping `SPONSOR_SEARCH`.
+ * No guest/VIP invite may be drafted or sent until `LOCKED` with all 4 confirmed fields + `locked_at`.
+ * No `SPONSOR_SEARCH` pitch may contain a calendar day or weekday string (month + year only).
+ */
+
+export type TlcEventStage = "IDEA" | "SPONSOR_SEARCH" | "LOCKED" | "INVITING" | "DONE" | "CANCELLED";
+export type TlcOutboundKind = "sponsor_pitch" | "guest_invite";
+
+export const TLC_EVENT_STAGES: readonly TlcEventStage[] = [
+  "IDEA",
+  "SPONSOR_SEARCH",
+  "LOCKED",
+  "INVITING",
+  "DONE",
+  "CANCELLED",
+] as const;
+
+export interface TlcEventStateRow {
+  id: string;
+  month: string;
+  event_date: string;
+  slot?: string | null;
+  topic: string | null;
+  angle?: string | null;
+  status: string;
+  stage: string | null;
+  pilot: number | null;
+  confirmed_date: string | null;
+  venue_name: string | null;
+  venue_address: string | null;
+  rsvp_url: string | null;
+  locked_at: string | null;
+  firm_scope?: string;
+}
+
+export interface LockEventInput {
+  venue_name: string;
+  venue_address: string;
+  confirmed_date: string;
+  rsvp_url: string;
+}
+
+export interface ReadinessPills {
+  topic: boolean;
+  venue: boolean;
+  date: boolean;
+  rsvp: boolean;
+  sponsor: boolean;
+}
+
+export class TlcStateError extends Error {
+  readonly code: string;
+  readonly httpStatus: number;
+
+  constructor(code: string, message: string, httpStatus = 400) {
+    super(message);
+    this.name = "TlcStateError";
+    this.code = code;
+    this.httpStatus = httpStatus;
+  }
+}
+
+const VALID_STAGE_SET = new Set<string>(TLC_EVENT_STAGES);
+
+export function resolveEventStage(event: Pick<TlcEventStateRow, "stage" | "status">): TlcEventStage {
+  if (event.stage && VALID_STAGE_SET.has(event.stage)) {
+    return event.stage as TlcEventStage;
+  }
+  if (event.status === "CANCELLED") return "CANCELLED";
+  if (event.status === "DONE" || event.status === "COMPLETED") return "DONE";
+  return "IDEA";
+}
+
+export function isNonEmpty(value: string | null | undefined): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+export function hasAllLockFields(
+  event: Pick<TlcEventStateRow, "venue_name" | "venue_address" | "confirmed_date" | "rsvp_url" | "locked_at">,
+): boolean {
+  return (
+    isNonEmpty(event.venue_name) &&
+    isNonEmpty(event.venue_address) &&
+    isNonEmpty(event.confirmed_date) &&
+    isNonEmpty(event.rsvp_url) &&
+    isNonEmpty(event.locked_at)
+  );
+}
+
+const ISO_DATE_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?$/;
+
+export function validateLockInput(input: LockEventInput): LockEventInput {
+  const venue_name = (input.venue_name ?? "").trim();
+  const venue_address = (input.venue_address ?? "").trim();
+  const confirmed_date = (input.confirmed_date ?? "").trim();
+  const rsvp_url = (input.rsvp_url ?? "").trim();
+
+  if (!venue_name) {
+    throw new TlcStateError("INVALID_LOCK_INPUT", "venue_name is required to lock an event");
+  }
+  if (!venue_address) {
+    throw new TlcStateError("INVALID_LOCK_INPUT", "venue_address is required to lock an event");
+  }
+  if (!confirmed_date || !ISO_DATE_TIME_RE.test(confirmed_date) || Number.isNaN(Date.parse(confirmed_date))) {
+    throw new TlcStateError(
+      "INVALID_LOCK_INPUT",
+      "confirmed_date must be a valid ISO date+time string (e.g. 2027-02-11T18:00:00-05:00)",
+    );
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rsvp_url);
+  } catch {
+    throw new TlcStateError("INVALID_LOCK_INPUT", "rsvp_url must be a valid https:// URL");
+  }
+  if (parsedUrl.protocol !== "https:" || !parsedUrl.hostname) {
+    throw new TlcStateError("INVALID_LOCK_INPUT", "rsvp_url must use https://");
+  }
+
+  return { venue_name, venue_address, confirmed_date, rsvp_url };
+}
+
+const CALENDAR_DATE_PATTERNS: readonly RegExp[] = [
+  // Full weekday names
+  /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/i,
+  // Abbreviated weekdays before a day number, comma, or month
+  /\b(?:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat)\.?(?=\s+\d{1,2}\b|,|\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b)/i,
+  // Month + calendar day (1-31, never 4-digit year like "March 2027")
+  /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b/i,
+  // Calendar day + Month (e.g. "11 February", "11th Feb")
+  /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b/i,
+  // Numeric slash/dash dates (e.g. "2/11", "02/11/2027", "2-11")
+  /\b(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])(?:[/-](?:\d{2}|\d{4}))?\b/,
+  // ISO full date (e.g. "2027-02-11"; does NOT match month-only "2027-02")
+  /\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/,
+  // Ordinal day numbers (e.g. "11th", "18th", "21st")
+  /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)\b/i,
+];
+
+/**
+ * Returns the offending calendar day/weekday substring if `draftText` names a specific date,
+ * or null when the text is month-only / date-free.
+ */
+export function findCalendarDateViolation(draftText: string): string | null {
+  for (const re of CALENDAR_DATE_PATTERNS) {
+    const m = re.exec(draftText);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+/**
+ * Enforces the stage outbound gate before any draft is queued or sent.
+ * Throws `TlcStateError` on any violation.
+ */
+export function assertStageAllowsOutbound(
+  event: Pick<
+    TlcEventStateRow,
+    "id" | "stage" | "status" | "pilot" | "venue_name" | "venue_address" | "confirmed_date" | "rsvp_url" | "locked_at"
+  >,
+  kind: TlcOutboundKind,
+  draftText: string,
+): void {
+  const stage = resolveEventStage(event);
+
+  if (stage === "IDEA" || stage === "DONE" || stage === "CANCELLED") {
+    throw new TlcStateError(
+      "STAGE_BLOCKS_OUTBOUND",
+      `Outbound "${kind}" is blocked while event ${event.id} is in stage ${stage}`,
+    );
+  }
+
+  if (stage === "SPONSOR_SEARCH") {
+    if (kind === "guest_invite") {
+      throw new TlcStateError(
+        "STAGE_BLOCKS_GUEST_INVITE",
+        `Guest invites are blocked while event ${event.id} is in SPONSOR_SEARCH; lock the event first`,
+      );
+    }
+    if (event.pilot === 1) {
+      throw new TlcStateError(
+        "PILOT_NO_SPONSOR_PITCH",
+        `Pilot event ${event.id} does not accept sponsor pitches`,
+      );
+    }
+    const violation = findCalendarDateViolation(draftText);
+    if (violation) {
+      throw new TlcStateError(
+        "SPONSOR_SEARCH_DATE_BLOCKED",
+        `SPONSOR_SEARCH draft must use month + year only; found specific date/weekday "${violation}"`,
+      );
+    }
+    return;
+  }
+
+  // LOCKED or INVITING
+  if (kind === "sponsor_pitch" && event.pilot === 1) {
+    throw new TlcStateError(
+      "PILOT_NO_SPONSOR_PITCH",
+      `Pilot event ${event.id} does not accept sponsor pitches`,
+    );
+  }
+  if (!hasAllLockFields(event)) {
+    throw new TlcStateError(
+      "EVENT_NOT_LOCKED",
+      `Event ${event.id} in stage ${stage} is missing required lock fields (venue_name, venue_address, confirmed_date, rsvp_url, locked_at)`,
+    );
+  }
+}
+
+export function readinessPills(
+  event: Pick<TlcEventStateRow, "topic" | "venue_name" | "venue_address" | "confirmed_date" | "rsvp_url" | "pilot">,
+  activeSponsorCount: number,
+): ReadinessPills {
+  return {
+    topic: isNonEmpty(event.topic),
+    venue: isNonEmpty(event.venue_name) && isNonEmpty(event.venue_address),
+    date: isNonEmpty(event.confirmed_date),
+    rsvp: isNonEmpty(event.rsvp_url),
+    sponsor: event.pilot === 1 ? true : activeSponsorCount > 0,
+  };
+}
+
+async function loadEvent(db: D1Database, eventId: string): Promise<TlcEventStateRow> {
+  const row = await db
+    .prepare("SELECT * FROM tlc_event WHERE id = ?1")
+    .bind(eventId)
+    .first<TlcEventStateRow>();
+  if (!row) {
+    throw new TlcStateError("EVENT_NOT_FOUND", `TLC event ${eventId} not found`, 404);
+  }
+  return row;
+}
+
+/**
+ * Transitions an event to `LOCKED` after validating all 4 required fields.
+ * Works identically for `pilot = 1` (`IDEA -> LOCKED`) and sponsored (`SPONSOR_SEARCH -> LOCKED`).
+ */
+export async function lockEvent(
+  db: D1Database,
+  eventId: string,
+  input: LockEventInput,
+  now: Date = new Date(),
+): Promise<TlcEventStateRow> {
+  const validated = validateLockInput(input);
+  const existing = await loadEvent(db, eventId);
+  const currentStage = resolveEventStage(existing);
+  if (currentStage === "DONE" || currentStage === "CANCELLED") {
+    throw new TlcStateError(
+      "INVALID_STAGE_TRANSITION",
+      `Cannot lock event ${eventId} from terminal stage ${currentStage}`,
+    );
+  }
+  const nowIso = now.toISOString();
+  await db
+    .prepare(
+      `UPDATE tlc_event
+          SET stage = 'LOCKED',
+              status = 'GO',
+              venue_name = ?2,
+              venue_address = ?3,
+              confirmed_date = ?4,
+              rsvp_url = ?5,
+              locked_at = ?6,
+              updated_at = ?6
+        WHERE id = ?1`,
+    )
+    .bind(
+      eventId,
+      validated.venue_name,
+      validated.venue_address,
+      validated.confirmed_date,
+      validated.rsvp_url,
+      nowIso,
+    )
+    .run();
+  return loadEvent(db, eventId);
+}
+
+/**
+ * Unlocks / reschedules a `LOCKED` or `INVITING` event.
+ * Sets stage back to `IDEA` (if `pilot = 1`) or `SPONSOR_SEARCH`, clears `locked_at`,
+ * and atomically voids/rejects all unexecuted approval_card / external_effect_request / tlc_drip_message rows for that event.
+ */
+export async function unlockEvent(
+  db: D1Database,
+  eventId: string,
+  reason: string,
+  now: Date = new Date(),
+): Promise<{ event: TlcEventStateRow; voidedCards: number; voidedMessages: number }> {
+  const existing = await loadEvent(db, eventId);
+  const currentStage = resolveEventStage(existing);
+  if (currentStage === "DONE" || currentStage === "CANCELLED") {
+    throw new TlcStateError(
+      "INVALID_STAGE_TRANSITION",
+      `Cannot unlock event ${eventId} from terminal stage ${currentStage}`,
+    );
+  }
+  const cleanReason = (reason ?? "").trim() || "Event unlocked for rescheduling";
+  const note = `EVENT_UNLOCKED: ${cleanReason}`.slice(0, 300);
+  const targetStage: TlcEventStage = existing.pilot === 1 ? "IDEA" : "SPONSOR_SEARCH";
+  const legacyStatus = isNonEmpty(existing.topic) ? "TOPIC_READY" : "PLANNING";
+  const nowIso = now.toISOString();
+
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE tlc_event
+            SET stage = ?2,
+                status = ?3,
+                locked_at = NULL,
+                updated_at = ?4
+          WHERE id = ?1`,
+      )
+      .bind(eventId, targetStage, legacyStatus, nowIso),
+    db
+      .prepare(
+        `UPDATE approval_card
+            SET state = 'rejected',
+                decision_note = ?2,
+                decided_at = ?3
+          WHERE state IN ('drafted','pending_review','approved','revise_requested')
+            AND (
+              id IN (
+                SELECT m.approval_card_id
+                  FROM tlc_drip_message m
+                  JOIN tlc_deal d ON d.id = m.deal_id
+                 WHERE d.event_id = ?1 AND m.approval_card_id IS NOT NULL AND m.state != 'SENT'
+              )
+              OR (object_type = 'tlc_event' AND object_id = ?1)
+              OR json_extract(payload_json, '$.event_id') = ?1
+            )`,
+      )
+      .bind(eventId, note, nowIso),
+    db
+      .prepare(
+        `UPDATE external_effect_request
+            SET state = 'DENIED'
+          WHERE state IN ('REQUESTED','APPROVED')
+            AND (
+              id IN (
+                SELECT m.effect_request_id
+                  FROM tlc_drip_message m
+                  JOIN tlc_deal d ON d.id = m.deal_id
+                 WHERE d.event_id = ?1 AND m.effect_request_id IS NOT NULL AND m.state != 'SENT'
+              )
+              OR json_extract(payload_json, '$.event_id') = ?1
+            )`,
+      )
+      .bind(eventId),
+    db
+      .prepare(
+        `UPDATE tlc_drip_message
+            SET state = 'HELD',
+                held_reason = ?2
+          WHERE state IN ('AWAITING_APPROVAL','HELD')
+            AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)`,
+      )
+      .bind(eventId, note),
+  ]);
+
+  const voidedCards = results[1]?.meta?.changes ?? 0;
+  const voidedMessages = results[3]?.meta?.changes ?? 0;
+  return { event: await loadEvent(db, eventId), voidedCards, voidedMessages };
+}
+
+/**
+ * Atomically cancels an event: sets `stage = 'CANCELLED'` and `status = 'CANCELLED'`,
+ * stops active deals, and voids/rejects all unexecuted `approval_card`, `external_effect_request`,
+ * and `tlc_drip_message` rows for that `event_id`.
+ */
+export async function cancelEvent(
+  db: D1Database,
+  eventId: string,
+  reason: string,
+  now: Date = new Date(),
+): Promise<{ event: TlcEventStateRow; voidedCards: number; voidedMessages: number }> {
+  await loadEvent(db, eventId);
+  const cleanReason = (reason ?? "").trim() || "Event cancelled";
+  const note = `EVENT_CANCELLED: ${cleanReason}`.slice(0, 300);
+  const nowIso = now.toISOString();
+
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE tlc_event
+            SET stage = 'CANCELLED',
+                status = 'CANCELLED',
+                locked_at = NULL,
+                dropped_at = COALESCE(dropped_at, ?2),
+                dropped_reason = ?3,
+                updated_at = ?2
+          WHERE id = ?1`,
+      )
+      .bind(eventId, nowIso, cleanReason),
+    db
+      .prepare(
+        `UPDATE tlc_deal
+            SET stage = 'STOPPED',
+                next_send_at = NULL,
+                updated_at = ?2
+          WHERE event_id = ?1
+            AND stage IN ('PROSPECT','PITCHED','CALL','WAITING_ON_OWNERS')`,
+      )
+      .bind(eventId, nowIso),
+    db
+      .prepare(
+        `UPDATE approval_card
+            SET state = 'rejected',
+                decision_note = ?2,
+                decided_at = ?3
+          WHERE state IN ('drafted','pending_review','approved','revise_requested')
+            AND (
+              id IN (
+                SELECT m.approval_card_id
+                  FROM tlc_drip_message m
+                  JOIN tlc_deal d ON d.id = m.deal_id
+                 WHERE d.event_id = ?1 AND m.approval_card_id IS NOT NULL AND m.state != 'SENT'
+              )
+              OR (object_type = 'tlc_event' AND object_id = ?1)
+              OR json_extract(payload_json, '$.event_id') = ?1
+            )`,
+      )
+      .bind(eventId, note, nowIso),
+    db
+      .prepare(
+        `UPDATE external_effect_request
+            SET state = 'DENIED'
+          WHERE state IN ('REQUESTED','APPROVED')
+            AND (
+              id IN (
+                SELECT m.effect_request_id
+                  FROM tlc_drip_message m
+                  JOIN tlc_deal d ON d.id = m.deal_id
+                 WHERE d.event_id = ?1 AND m.effect_request_id IS NOT NULL AND m.state != 'SENT'
+              )
+              OR json_extract(payload_json, '$.event_id') = ?1
+            )`,
+      )
+      .bind(eventId),
+    db
+      .prepare(
+        `UPDATE tlc_drip_message
+            SET state = 'HELD',
+                held_reason = ?2
+          WHERE state IN ('AWAITING_APPROVAL','HELD')
+            AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)`,
+      )
+      .bind(eventId, note),
+  ]);
+
+  const voidedCards = results[2]?.meta?.changes ?? 0;
+  const voidedMessages = results[4]?.meta?.changes ?? 0;
+  return { event: await loadEvent(db, eventId), voidedCards, voidedMessages };
+}

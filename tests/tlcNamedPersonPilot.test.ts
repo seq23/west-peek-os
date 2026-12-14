@@ -186,6 +186,8 @@ describe("2 · follow-ups to unnamed contacts are held", () => {
     expect((await one<{ state: string }>("SELECT state FROM tlc_drip_message WHERE id = 'm0_inbox'"))!.state).toBe("SENT");
     // Even when something gives it a date again (an auto-reply's return date does), it stays held.
     await run("UPDATE tlc_deal SET next_send_at = ?1 WHERE id = 'inbox'", NOW.toISOString());
+    // Human approval releases the named person's queued follow-up (DRIP_STEP_2_POLICY disabled).
+    await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE decided_by = 'policy:drip_step_2' AND state = 'approved'");
     for (const m of [30, 60]) {
       const next = await drip(new Date(NOW.getTime() + m * 60_000));
       expect(next.followUpsQueued ?? 0).toBe(0);

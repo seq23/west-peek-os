@@ -138,6 +138,9 @@ describe("B · a brand she emailed herself gets its follow-ups, the first with t
     expect((JSON.parse(m.payload_json) as { attachments: Array<{ filename: string; contentType: string }> }).attachments).toEqual([expect.objectContaining({ contentType: "application/pdf" })]);
     // Armed once: a draft exists now, so nothing re-arms it (a skip would leave it HELD, still never re-armed).
     expect(await armOwnerFollowUps(env, MONDAY)).toEqual([]);
+    // Isolate Voice Co from later test cases now that DRIP_STEP_2_POLICY does not auto-send it.
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL WHERE brand = 'Voice Co'").run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD' WHERE deal_id = (SELECT id FROM tlc_deal WHERE brand = 'Voice Co')").run();
   });
 });
 
@@ -265,6 +268,10 @@ describe("G · email 1 never carries or waits for the samples PDF; email 2 carri
     expect((JSON.parse(q.payload_json!) as { attachments: Array<{ contentType: string }> }).attachments).toEqual([expect.objectContaining({ contentType: "application/pdf" })]);
     expect(await env.WP_OS_DB.prepare("SELECT decided_by, decision_note FROM approval_card WHERE id = ?1").bind(q.approval_card_id).first()).toEqual({ decided_by: "policy:drip_step_2", decision_note: DRIP_STEP_2_RULE });
     sends.length = 0;
+    // DRIP_STEP_2_POLICY receipt is refused; human approval releases the follow-up.
+    const { verifyAuthorizationReceipt } = await import("../src/worker/services/authorize");
+    expect(await verifyAuthorizationReceipt(env, q.approval_card_id!, "effect.email.send", { objectType: "external_effect_request" })).toMatchObject({ ok: false, reason: "receipt_policy_not_applicable" });
+    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(q.approval_card_id).run();
     await runDrip(env, new Date(day3.getTime() + 120_000), "west-peek", DRIP_DEPS);
     expect(sends.filter((s) => s.to.includes("pdfco.example"))).toHaveLength(1);
     expect(await env.WP_OS_DB.prepare("SELECT state FROM tlc_samples WHERE deal_id = 'tld_PdfCo'").first()).toEqual({ state: "SENT" });
