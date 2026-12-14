@@ -219,6 +219,8 @@ export async function siteCardDecision(
       readWords,
     );
     console.log(`site_follow_up_read: ${read.source === "MODEL" && read.sites !== undefined ? "READ" : "NO_READER"} chose ${(read.sites ?? []).join(", ") || "none"} open ${open.length}`);
+    // The chief gave it to someone other than Porter: not a follow-up on a website job, whatever sites it names.
+    if (read.source === "MODEL" && read.door === "ROUTE" && read.seat && read.seat.toLowerCase() !== "porter") return { kind: "NOT_SITE_MAIL" };
     if (read.source !== "MODEL" || read.sites === undefined) {
       return { kind: "UNCLEAR", partner, candidates: open.slice(0, 4).map((c) => ({ cardId: c.id, label: candidateLabel(c), host: hostsOf(c.property_host)[0] ?? null })) };
     }

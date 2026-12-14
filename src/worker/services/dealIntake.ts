@@ -1120,69 +1120,6 @@ export async function openAssignmentCard(
   // ALL KINDS (owner, 6 Oct 2026): a deadline in their words sets the priority of the work, whatever it is for. It is
   // the FIRST READ's (partnerUnderstood.ts#applyFirstReadDeadline), one model read per email, never a second read here.
 
-  // An email addressed to a chief goes through the chief session, whatever the work is.
-  // A different, explicitly addressed specialist keeps their own intake.
-  const addressee = addresseeIn(written);
-  if (addressee && chiefSessionFor(seatId(addressee))) {
-    const { openPartnerSession } = await import("./partnerSession");
-    await openPartnerSession(env, { cardId: card.id, request: `${strippedSubject(input.subject)}\n\n${written}`.trim(), requestedBy: input.partnerAddress, firmScope: FIRM_SCOPE });
-    return card.id;
-  }
-
-  const partnerMessage = parsePartnerMessageAsk(input.subject, written);
-  if (partnerMessage && !chiefSessionFor(seatId(partnerMessage.employeeName.trim().toLowerCase()))) {
-    const chief = await env.WP_OS_DB.prepare("SELECT id, name FROM ai_employee WHERE id = ?1")
-      .bind(seatId(input.chiefOfStaff))
-      .first<{ id: string; name: string }>();
-    const { assignCard } = await import("./employeeWork");
-    const handed = await assignCard(
-      env,
-      {
-        id: card.id,
-        title: card.title,
-        description: card.description ?? null,
-        next_action: card.next_action ?? null,
-        state: card.state,
-        owner_type: "AI",
-        owner_id: chief?.id ?? seatId(input.chiefOfStaff),
-        allows_browser: 0,
-        model_access: "PUBLIC_MODEL_APPROVED",
-        prompt: null,
-        firm_scope: FIRM_SCOPE,
-        requested_by_email: input.partnerAddress.toLowerCase(),
-      },
-      { id: chief?.id ?? seatId(input.chiefOfStaff), name: chief?.name ?? input.chiefOfStaff },
-      partnerMessage.employeeName,
-      `Tell ${toldNames(partnerMessage)}: ${partnerMessage.instruction}`,
-    );
-    if (handed.ok) {
-      // The title is the email subject: her first clause, cut readably — never the first hard-wrapped
-      // line of the email body (`partnerMessageTitle`, card wc_222a10a1).
-      await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'PARTNER_MESSAGE', result_recipient = ?2, prompt = ?3, title = ?4 WHERE id = ?1")
-        .bind(
-          handed.cardId,
-          partnerMessage.partner.email,
-          partnerMessage.instruction,
-          partnerMessageTitle(toldNames(partnerMessage), partnerMessage.instruction),
-        )
-        .run();
-      await (await import("./ccPartners")).recordMessageCopy(env, handed.cardId, partnerMessage.copy?.email);
-      await env.WP_OS_DB.prepare(
-        "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• Handed to ' || ?2 || ' as work card ' || ?3 || ': a message for ' || ?4 || '.', 1, 16000) WHERE id = ?1",
-      )
-        .bind(card.id, handed.toName, handed.cardId, partnerMessage.partner.fullName)
-        .run();
-    } else {
-      await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2 WHERE id = ?1")
-        .bind(
-          card.id,
-          `A message for ${partnerMessage.partner.fullName}, meant for ${partnerMessage.employeeName}, but it could not be handed to them: ${handed.reason}.`,
-        )
-        .run();
-    }
-    return card.id;
-  }
-
   /*
    * INTAKE LEARNS DRIVE (20 Sep 2026, Plan A). Any Google Drive folder link in a partner's email
    * is recorded on the card. When the email also names one of the firm's web properties, this is
@@ -1237,7 +1174,7 @@ export async function openAssignmentCard(
     objectType: "work_card",
     objectId: card.id,
     firmScope: FIRM_SCOPE,
-    payload: { chose: readChose ? (read.sites ?? []) : null, hint: hint?.property_host ?? null, used: readChose ? "READ" : "HINT", reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
+    payload: { chose: readChose ? (read.sites ?? []) : null, hint: hint?.property_host ?? null, used: readChose ? "READ" : "HINT", chief: read.chief ?? null, reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
   }).catch(() => undefined);
   /*
    * NOTHING ACTED ON BEFORE THE READ (her ruling 10 Dec 2026). No model read this email at the door (every reader out or
@@ -1247,11 +1184,82 @@ export async function openAssignmentCard(
    * signature's site and let the keywords decide it ten minutes later.
    */
   if (read.source !== "MODEL") {
+    // Nobody could read it, and it opens with a chief's name: that chief's own session reads it, as it always has.
+    const addressee = addresseeIn(written);
+    if (addressee && chiefSessionFor(seatId(addressee))) {
+      const { openPartnerSession } = await import("./partnerSession");
+      await openPartnerSession(env, { cardId: card.id, request: `${strippedSubject(input.subject)}\n\n${written}`.trim(), requestedBy: input.partnerAddress, firmScope: FIRM_SCOPE });
+      return card.id;
+    }
     await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2 WHERE id = ?1")
       .bind(card.id, "Waiting for a model to read this email. Nothing has been done with it yet: it is read again every few minutes, and the work starts from that read.")
       .run();
     return card.id;
   }
+
+  /*
+   * THE CHIEF DECIDES, THEN THE WORDS ARE PARSED (her words 13 Dec 2026: "i thought walker and wren checked every email to
+   * os@ first?!"). A name at the top of the email and the "X, tell Y: …" pattern used to hand the work on before anyone
+   * had read it. Now the pattern only fills in the message card, and only for the employee the read chose.
+   */
+  const seat = read.door === "ROUTE" ? (read.seat?.toLowerCase() ?? null) : null;
+  const partnerMessage = seat ? parsePartnerMessageAsk(input.subject, written) : null;
+  if (partnerMessage && partnerMessage.employeeName.trim().toLowerCase() === seat && !chiefSessionFor(seatId(seat))) {
+    const chief = await env.WP_OS_DB.prepare("SELECT id, name FROM ai_employee WHERE id = ?1")
+      .bind(seatId(input.chiefOfStaff))
+      .first<{ id: string; name: string }>();
+    const { assignCard } = await import("./employeeWork");
+    const handed = await assignCard(
+      env,
+      {
+        id: card.id,
+        title: card.title,
+        description: card.description ?? null,
+        next_action: card.next_action ?? null,
+        state: card.state,
+        owner_type: "AI",
+        owner_id: chief?.id ?? seatId(input.chiefOfStaff),
+        allows_browser: 0,
+        model_access: "PUBLIC_MODEL_APPROVED",
+        prompt: null,
+        firm_scope: FIRM_SCOPE,
+        requested_by_email: input.partnerAddress.toLowerCase(),
+      },
+      { id: chief?.id ?? seatId(input.chiefOfStaff), name: chief?.name ?? input.chiefOfStaff },
+      partnerMessage.employeeName,
+      `Tell ${toldNames(partnerMessage)}: ${partnerMessage.instruction}`,
+      { why: whyChosen(input.chiefOfStaff, read) },
+    );
+    if (handed.ok) {
+      // The title is the email subject: her first clause, cut readably — never the first hard-wrapped
+      // line of the email body (`partnerMessageTitle`, card wc_222a10a1).
+      await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'PARTNER_MESSAGE', result_recipient = ?2, prompt = ?3, title = ?4 WHERE id = ?1")
+        .bind(
+          handed.cardId,
+          partnerMessage.partner.email,
+          partnerMessage.instruction,
+          partnerMessageTitle(toldNames(partnerMessage), partnerMessage.instruction),
+        )
+        .run();
+      await (await import("./ccPartners")).recordMessageCopy(env, handed.cardId, partnerMessage.copy?.email);
+      await env.WP_OS_DB.prepare(
+        "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• ' || ?5 || ' Handed to ' || ?2 || ' as work card ' || ?3 || ': a message for ' || ?4 || '.', 1, 16000) WHERE id = ?1",
+      )
+        .bind(card.id, handed.toName, handed.cardId, partnerMessage.partner.fullName, chiefsReading(input.chiefOfStaff, read))
+        .run();
+    } else {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = ?2 WHERE id = ?1")
+        .bind(
+          card.id,
+          `A message for ${partnerMessage.partner.fullName}, meant for ${partnerMessage.employeeName}, but it could not be handed to them: ${handed.reason}.`,
+        )
+        .run();
+    }
+    return card.id;
+  }
+
+  // Work the chief gave to someone else, a thank-you or a plain question is never a website job because a site is named in it.
+  if ((seat && seat !== "porter") || read.nothing || (read.door === "ANSWER" && read.kind === "QUESTION" && !read.changes)) web = null;
 
   /*
    * ONE BUILD DOOR (13 Nov 2026). No property named: the plain-words read decides. A build of any
@@ -1329,6 +1337,7 @@ export async function openAssignmentCard(
         { id: chief?.id ?? input.chiefOfStaff, name: chief?.name ?? input.chiefOfStaff },
         PORTER_NAME,
         brief,
+        { why: whyChosen(input.chiefOfStaff, read) },
       );
       if (handed.ok) {
         await openWebPropertyChange(env, { cardId: handed.cardId, ask: web, firmScope: FIRM_SCOPE, assumedFrom });
@@ -1339,9 +1348,9 @@ export async function openAssignmentCard(
         // NO "GOT IT" BEFORE THE READ DECIDES (9 Dec 2026): a site only guessed (no reader answered) waits for the first read's Got it.
         if (web.site_from !== "HINT") await sendReceived(env, handed.cardId, { tldr: [input.receivedTldr, registeredNow.length ? `Registered ${registeredNow.join(", ")} as a repo I may work on; it is cloned on the Mac if it is not there yet.` : null, web.new_repo ? `This is something new, so it gets its own repo, seq23/${web.target_repo}, with a free preview link.` : null].filter(Boolean).join(" ") || null, replyOnThread: input.replyOnThread ?? null });
         await env.WP_OS_DB.prepare(
-          "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• Handed to Porter as work card ' || ?2 || ': a web property change, worked on the Mac.', 1, 16000) WHERE id = ?1",
+          "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• ' || ?3 || ' Handed to Porter as work card ' || ?2 || ': a web property change, worked on the Mac.', 1, 16000) WHERE id = ?1",
         )
-          .bind(card.id, handed.cardId)
+          .bind(card.id, handed.cardId, chiefsReading(input.chiefOfStaff, read))
           .run();
       } else {
         // Porter is not employed right now: the chief keeps the card with the reading on it.
@@ -1355,6 +1364,17 @@ export async function openAssignmentCard(
 
   await routeByPlainWords(env, card, input, written, read);
   return card.id;
+}
+
+/** The reader's reason without the lane's name in front ("CLAUDE: …"): what a person reads on the card. */
+const chiefsReason = (read: ReplyIntent): string => read.reason.replace(/^[A-Z_]+: /, "").trim().replace(/[.\s]*$/, ".");
+/** Whose decision it was: the chief's, or a plain read's when the chief's own had a problem (CHIEF_READ_FELL_BACK). */
+const stoodIn = (chief: string, read: ReplyIntent): string => (read.chief ? "" : ` (${chief}'s own read did not finish, so a plain read decided this for ${chief}.)`);
+const whyChosen = (chief: string, read: ReplyIntent): string => `${chiefsReason(read)}${stoodIn(chief, read)}`;
+/** One line on the chief's card: what they read it as and why. */
+function chiefsReading(chief: string, read: ReplyIntent): string {
+  const as = read.nothing ? "nothing to do" : read.door === "ROUTE" ? `work for ${read.seat ?? "an employee not named"}` : read.door === "BUILD" ? "a build for Porter" : read.door === "ANSWER" ? "a question to answer" : "unclear";
+  return `${chief} read this as ${as}: ${whyChosen(chief, read)}`;
 }
 
 /** The one reader, at the front door: the subject and what the partner wrote. */
@@ -1380,12 +1400,11 @@ async function routeByPlainWords(
   card: { id: string; title: string; description?: string | null; next_action?: string | null; state: string },
   input: { subject: string; partnerAddress: string; chiefOfStaff: string; readWords?: ReplyIntentReader },
   written: string,
-  already: ReplyIntent | null,
+  read: ReplyIntent,
 ): Promise<void> {
-  const read = already ?? (await readPlainWords(env, card.id, input, written));
   const chiefFirst = input.chiefOfStaff.trim().split(/\s+/)[0]!.toLowerCase();
   const seat = read.door === "ROUTE" && read.seat ? AI_EMPLOYEE_ROSTER.find((e) => e.name.toLowerCase() === read.seat!.toLowerCase()) ?? null : null;
-  const reading = read.source === "MODEL" ? `${read.nothing ? "nothing to do" : read.door === "ROUTE" ? `work for ${read.seat ?? "an employee not named"}` : read.door === "BUILD" ? "a build" : read.door === "ANSWER" ? "a question to answer" : "unclear"} (${read.reason})` : `not read (${read.reason})`;
+  const reading = chiefsReading(input.chiefOfStaff, read);
   await appendEvent(env, {
     eventType: "inbound_email.read",
     actorType: "system",
@@ -1393,7 +1412,7 @@ async function routeByPlainWords(
     objectType: "work_card",
     objectId: card.id,
     firmScope: FIRM_SCOPE,
-    payload: { intent: read.kind, door: read.door ?? null, seat: read.seat ?? null, nothing: read.nothing ?? false, source: read.source, reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
+    payload: { intent: read.kind, door: read.door ?? null, seat: read.seat ?? null, nothing: read.nothing ?? false, source: read.source, chief: read.chief ?? null, reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
   });
   if (seat && !chiefSessionFor(seatId(seat.name)) && seat.name.toLowerCase() !== chiefFirst && seat.name !== "Porter") {
     const chief = await env.WP_OS_DB.prepare("SELECT id, name FROM ai_employee WHERE id = ?1").bind(seatId(input.chiefOfStaff)).first<{ id: string; name: string }>();
@@ -1423,20 +1442,20 @@ async function routeByPlainWords(
        * Ventures 415-355-4860 B" (her signature), which the finished email then quoted back to her
        * as "What you asked". Her whole email already travels under "the original request".
        */
-      `${strippedSubject(input.subject) || "A partner's email"}\n${read.reason}\nTheir whole email is under "the original request" below; work from that, not from this line.`,
-      { title: strippedSubject(input.subject) || `A partner's email for ${seat.name}` },
+      `${strippedSubject(input.subject) || "A partner's email"}\n${chiefsReason(read)}\nTheir whole email is under "the original request" below; work from that, not from this line.`,
+      { title: strippedSubject(input.subject) || `A partner's email for ${seat.name}`, why: whyChosen(input.chiefOfStaff, read) },
     );
     if (handed.ok) {
       await env.WP_OS_DB.prepare("UPDATE request_attachment SET work_card_id = ?2 WHERE work_card_id = ?1").bind(card.id, handed.cardId).run();
       await env.WP_OS_DB.prepare(
-        "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• Read as ' || ?3 || '. Handed to ' || ?2 || ' as work card ' || ?4 || '.', 1, 16000) WHERE id = ?1",
+        "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• ' || ?3 || ' Handed to ' || ?2 || ' as work card ' || ?4 || '.', 1, 16000) WHERE id = ?1",
       )
         .bind(card.id, handed.toName, reading, handed.cardId)
         .run();
       return;
     }
   }
-  await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• Read as ' || ?2 || '.', 1, 16000) WHERE id = ?1").bind(card.id, reading).run();
+  await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1").bind(card.id, reading).run();
   /*
    * NO DEAD END ON THE CHIEF'S DESK (14 Nov 2026, "emailing the OS feels like typing to Claude"). What no door claimed
    * (a question, several asks at once, unclear words, a reader that could not run) used to wait for the chief's general

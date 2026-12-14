@@ -269,6 +269,9 @@ export function partnerWordsPrompt(input: PartnerWordsInput, known = ""): string
     "BUILD — make, build, fix or change something: a website, app, dashboard, page, form, tool, repo, or a screen inside West Peek OS. Porter does every build.\n" +
     "ROUTE — work for one employee that is not a build; put that employee's first name in seat.\n" +
     "For BUILD, buildIn says where: OS — a dashboard, screen, page or tool inside West Peek OS itself (the firm's own operating system, its cards, records and agents); EXISTING — a change to a site or app the firm already has; NEW — something that does not exist yet (a new site, app, dashboard or tool of its own).\n" +
+    (input.newEmail
+      ? "You decide who does it; a name in the email is a sign, not the answer. ROUTE to the employee the email is addressed to when the work can be theirs. An email addressed to Wren or Walker, or that needs a chief's own judgment, is ROUTE with that name, whatever the work is, unless it asks them only to pass it on: then the employee who will do it. An email that asks an employee to tell a partner something is ROUTE with that employee. Several separate asks for different people are ROUTE with the chief whose email it is.\n"
+      : "") +
     `The employees: ${seatsLine()}.\n\n` +
     (input.sites
       ? "3. sites, which of the firm's sites or apps the email is about (one or several, or none). Decide from the MEANING of the whole email: its subject, its body, the people, events and projects it names (a person or project belongs to the site that serves them), and any link in the body. " +

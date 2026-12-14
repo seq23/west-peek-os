@@ -250,7 +250,8 @@ export async function assignCard(
   by: { id: string; name: string },
   to: string,
   brief: string,
-  opts: { title?: string } = {},
+  /** `why`: the reason the chief who read the email gave for choosing this employee. */
+  opts: { title?: string; why?: string } = {},
 ): Promise<{ ok: true; cardId: string; toName: string } | { ok: false; reason: string }> {
   const target = await env.WP_OS_DB.prepare("SELECT id, name, role, status FROM ai_employee WHERE lower(name) = lower(?1) OR id = ?2")
     .bind(to.trim(), seatId(to.trim()))
@@ -271,7 +272,7 @@ export async function assignCard(
     {
       title: (opts.title?.trim() || brief.split(/\r?\n/)[0]!).slice(0, 90),
       description: [
-        `${by.name} handed this to you${card.requested_by_email ? `; it was asked for by ${card.requested_by_email} by email` : ""}.`,
+        `${by.name} handed this to you${card.requested_by_email ? `; it was asked for by ${card.requested_by_email} by email` : ""}.${opts.why ? ` Why you: ${opts.why}` : ""}`,
         "",
         "THE BRIEF, in their words:",
         brief,
