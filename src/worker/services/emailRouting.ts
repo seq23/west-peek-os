@@ -200,6 +200,7 @@ export async function siteCardDecision(
       {
         cardId: `route:${partner}`,
         firmScope: "west-peek",
+        from: partner,
         text: `${message.subject}\n\n${body}`.trim(),
         where: "a new email to the firm's operating system (os@) from a partner who has open website jobs; it may be a follow-up on one of them",
         sites: {

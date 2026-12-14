@@ -1358,9 +1358,9 @@ export async function openAssignmentCard(
 }
 
 /** The one reader, at the front door: the subject and what the partner wrote. */
-async function readPlainWords(env: Env, cardId: string, input: { subject: string; readWords?: ReplyIntentReader }, written: string, sites?: SiteChoice): Promise<ReplyIntent> {
+async function readPlainWords(env: Env, cardId: string, input: { subject: string; partnerAddress: string; readWords?: ReplyIntentReader }, written: string, sites?: SiteChoice): Promise<ReplyIntent> {
   const words = `${strippedSubject(input.subject)}\n\n${written}`.trim();
-  return readReplyIntent(env, { cardId, firmScope: FIRM_SCOPE, text: words, where: "a new email to the firm's operating system (os@), not a reply; no job is open for it yet", ...(sites ? { sites } : {}) }, input.readWords ?? defaultReadReplyIntent);
+  return readReplyIntent(env, { cardId, firmScope: FIRM_SCOPE, text: words, from: input.partnerAddress, where: "a new email to the firm's operating system (os@), not a reply; no job is open for it yet", ...(sites ? { sites } : {}) }, input.readWords ?? defaultReadReplyIntent);
 }
 
 /**

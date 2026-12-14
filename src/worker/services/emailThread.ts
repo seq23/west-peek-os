@@ -661,6 +661,7 @@ export async function steerFromReply(
           cardId: cardRow.id,
           firmScope: thread.firm_scope,
           text: written,
+          from: partner.email,
           where: replyWhere(cardRow),
           sites: { list: sitesListFor(siteList), hints: `a reply on the job "${cardRow.title.slice(0, 120)}"; the addresses and site names written anywhere in it, signature included, would suggest ${guess ?? "no site"}` },
         },
@@ -942,7 +943,7 @@ async function reopenForRework(
   already: ReplyIntent | null,
   reader: ReplyIntentReader,
 ): Promise<boolean> {
-  const read = already ?? (await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: written, where: replyWhere(card) }, reader));
+  const read = already ?? (await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: written, from: partner.email, where: replyWhere(card) }, reader));
   if (read.kind !== "CONTINUE" || read.nothing) return false;
   const verdict = { reason: read.reason, aiRunId: read.aiRunId };
   await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
