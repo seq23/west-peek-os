@@ -32,6 +32,7 @@ interface TlcEvent {
   goal?: { goalUsd: number; costBudgetUsd: number };
   backup_json?: string | null;
   switch_deadline?: string | null;
+  pilot?: number | null;
   deals?: Array<{ stage: string; tier?: string | null; cash_offer_usd: number | null }>;
 }
 interface TlcIdeaNote { id: string; body: string; author: string; created_at: string }
@@ -531,11 +532,11 @@ function ClubRow(props: { ev: TlcEvent; onSaved: () => void }): JSX.Element {
         <summary>
           <span className="rooms-card-head">
             <strong>{e.event_date ? dayWords(e.event_date, { weekday: true, year: false }) : monthWords(e.month)} · {e.topic ?? "not picked yet"}</strong>
-            <span className="muted small">{usdK(cashIn(e))} / {usdK(goal.goalUsd)}</span>
+            <span className="muted small">{e.pilot === 1 ? "Free pilot" : `${usdK(cashIn(e))} / ${usdK(goal.goalUsd)}`}</span>
           </span>
           <span className="rooms-summary-line muted small">
             {seats.min === seats.max ? seats.min : `${seats.min}–${seats.max}`} people
-            {backup ? ` · backup ${backup.topic}${e.switch_deadline ? `, switches ${dayWords(e.switch_deadline, { year: false })}` : ""}` : " · no backup named"}
+            {e.pilot === 1 ? " · our first one, free" : backup ? ` · backup ${backup.topic}${e.switch_deadline ? `, switches ${dayWords(e.switch_deadline, { year: false })}` : ""}` : " · no backup named"}
             {" · "}{STATUS_WORDS[e.status] ?? "being planned"} · tap to open ▾
           </span>
         </summary>

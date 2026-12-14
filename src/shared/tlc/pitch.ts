@@ -1,4 +1,5 @@
 import { BRAND_COMMUNITY_SHORT, COMMUNITY_ABOUT } from "../community/size";
+import { PILOT_GUESTS, PILOT_WORDS } from "./pilot";
 import { SERIES_LEVELS, seriesCounts, seriesOf, usd as seriesUsd, type SeriesPricing } from "./series";
 import { MAAX_BOLD_WOFF2, MAAX_REGULAR_WOFF2, WP_MONOGRAM_PNG } from "./brandAssets";
 import { TLC_ABOUT_COMMUNITY, TLC_ABOUT_WEST_PEEK } from "./aboutWestPeek";
@@ -58,6 +59,8 @@ export interface TlcClubView {
   aiSegment?: string | null;
   /** The club's own planned room size (the partners set it; internal, never what a brand is told). */
   seats?: Seats;
+  /** A free pilot club (shared/tlc/pilot.ts): said plainly, and no partner levels. */
+  pilot?: boolean;
 }
 export interface TlcInternalView extends TlcClubView {
   origin: string | null;
@@ -446,19 +449,21 @@ ${hook ? `<p class="lede">${esc(hook)}</p>` : ""}
 <h2>Who will be in the room</h2>
 <ul><li>Rooms of ${BRAND_ROOM_WORDS} New Yorkers per event, sized to your goals, who will choose this topic.</li>
 <li>Founders, operators, creatives and builders, curated from a community of ${BRAND_COMMUNITY_SHORT}.</li>
-<li>Taught by someone who does this for a living. The session will run: arrive, learn, an hour hands-on, a real meal, go deeper, share, close.</li>
+<li>${v.pilot ? "The session will run: arrive, learn, an hour hands-on, share, close." : "Taught by someone who does this for a living. The session will run: arrive, learn, an hour hands-on, a real meal, go deeper, share, close."}</li>
 ${v.aiSegment ? `<li>The AI segment: ${esc(brandSafe(v.aiSegment))}</li>` : ""}
 ${takeHome ? `<li>They will leave with: ${esc(takeHome)}</li>` : ""}</ul>
 </div></div>
 ${safety.length ? `<p class="note">${safety.map(esc).join(" ")}</p>` : ""}
-<h2>Partner levels, per event</h2>
+${v.pilot ? `<h2>Our first one, free</h2>
+<p>This evening is ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. There is nothing to pay and nothing to prepare: come and see it.</p>
+<div class="two"><div class="yes"><h2>To come</h2><p>Reply with who would like to join us.</p>` : `<h2>Partner levels, per event</h2>
 <div class="tiers">${levels.map((l) => `<div class="tier" data-level="${l.key}"><b><span class="name">${esc(l.label)}</span><span class="dot"> · </span><span class="price">${esc(priceWords(l))}</span></b>${l.marked ? `<em class="mark">${esc(l.marked)}</em>` : ""}<span class="adds">${l.head ? `${esc(l.head)} ` : ""}${esc(l.adds.join("; "))}.</span></div>`).join("")}</div>
 <p>${esc(SERIES_PRICE_WORDS)}</p>
 <p>A few brands can partner on each club.</p>
 <div class="two"><div class="yes">
 <h2>To say yes</h2>
 <ol><li>Reply with the level.</li><li>We send a one-page agreement and an invoice; payment is due within 14 days.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>
-</div><section class="box"><h2>About West Peek</h2><p>${esc(TLC_ABOUT_COMMUNITY)}</p></section></div>
+`}</div><section class="box"><h2>About West Peek</h2><p>${esc(TLC_ABOUT_COMMUNITY)}</p></section></div>
 <footer><span><strong>${esc(TLC_OWNER.name)}</strong> · ${esc(TLC_OWNER.firm)} · <a href="mailto:${TLC_OWNER.email}">${TLC_OWNER.email}</a></span></footer>`,
   );
 }
@@ -612,12 +617,12 @@ ${sourcesList(v.sources)}
 ${v.aiSegment ? `<p><strong>AI segment:</strong> ${esc(v.aiSegment)}</p>` : ""}
 ${v.categories.some((c) => c.ai_partner) ? `<p><strong>AI partner:</strong> ${v.categories.filter((c) => c.ai_partner).map((c) => `${esc(c.category)}${c.example_brands.length ? ` (targets: ${esc(c.example_brands.join(", then "))})` : ""}`).join("; ")}. Cash at any tier, or in kind (credits, an expert); in kind never counts toward the goal. One frontier-model company per club: first yes is seated.</p>` : ""}
 <h2>The economics</h2>
-<ul><li>Goal: ${usd(goal)} raised from sponsors; costs up to ${usd(budget)} (venue, food, decor, materials); ${usd(TLC_NET_TARGET_USD)} net. Under ${usd(TLC_NET_FLOOR_USD)} net at a go-check escalates to you.${goal === 25_000 ? ` ${esc(TLC_TARGET_PATH)}` : ""}</li>
+<ul>${v.pilot ? `<li>A free pilot: ${PILOT_WORDS}. It costs $0 (a free or donated room, no paid host, no tickets) and has no sponsor goal, so it is never switched or dropped for want of one.</li><li>Room: about ${PILOT_GUESTS} people.</li>` : `<li>Goal: ${usd(goal)} raised from sponsors; costs up to ${usd(budget)} (venue, food, decor, materials); ${usd(TLC_NET_TARGET_USD)} net. Under ${usd(TLC_NET_FLOOR_USD)} net at a go-check escalates to you.${goal === 25_000 ? ` ${esc(TLC_TARGET_PATH)}` : ""}</li>
 <li>Tiers: ${TLC_TIER_KEYS.map((t) => `${esc(TLC_TIERS[t].label)}${TLC_TIERS[t].priceUsd ? ` ${usd(TLC_TIERS[t].priceUsd!)}` : ""}`).join("; ")}. Custom amounts are fine; neither size nor count is capped. No category exclusivity.</li>
 <li>Agreed so far: ${usd(v.committedUsd)} of ${usd(goal)} (${pct}%) · ${v.committedPartners} partner${v.committedPartners === 1 ? "" : "s"}.</li>
 ${v.inKind?.length ? `<li>In kind (cost relief, not counted toward the goal): ${v.inKind.map((x) => `${esc(x.brand)}${x.what ? ` (${esc(x.what)})` : ""}`).join("; ")}.</li>` : ""}
 <li>Room: planned for ${seatsWords(seats)} people. Tickets $${TLC_TICKET_PRICE_USD} each; they add to the net, the goal never depends on them.</li>
-<li>${esc(seasonOption())}</li></ul>
+<li>${esc(seasonOption())}</li>`}</ul>
 <h2>Sponsor categories</h2>
 <table><thead><tr><th>Category</th><th>Why it fits</th><th>Example brands</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="two"><div><h2>Risks</h2>

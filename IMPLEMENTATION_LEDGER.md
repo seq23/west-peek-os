@@ -7372,6 +7372,8 @@ from January 2027; $10 paid ticket; $10,000 net target from sponsors ($7,500 flo
   never writes email 1 for an owner-contacted brand.
 - **C · must-pitch brands never wait on her for an address** (`tlcMustPitch.wayInFallback`): Wynn's found address, then
   role inboxes on the brand's domains, through NeverBounce (valid only), weekly, at most 6 checks a brand.
+  Removed 13 Dec 2026 (`0331`): Wynn writes only to a named person, so role inboxes are never tried; the weekly search
+  looks for a person instead (`services/tlcNamedPerson.ts`).
 - **D · asking for the teaser is not a yes to the event** (owner, 31 Oct 2026): progress and partners-panel words say
   "asked for the teaser"; "signed on" counts AGREED or beyond only. The stage stays pre-call (CHECK constraint, and her
   26 Oct rule that only a brand's own call request moves it to CALL).

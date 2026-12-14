@@ -2,7 +2,9 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { neverBounceCheck } from "../effects/neverBounceClient";
 import { goalOf, isBettingCategory, monthWords, sponsorMixProblems, TLC_DRIP_DAYS, TLC_NO_BETTING_THROUGH } from "../../shared/tlc/learningClub";
+import { defaultPersonReader, namedSql, personCleared, type NameDeps } from "./tlcNamedPerson";
 import { brandKey } from "../../shared/tlc/mustPitch";
+import { isPilot, PILOT_GUESTS, PILOT_WORDS } from "../../shared/tlc/pilot";
 import { addressSendable, goalReached, orderProspects, progressLine, weekStartUtc, weeklyRoom, type AddressResult, type ProspectBand } from "../../shared/tlc/volume";
 
 /**
@@ -168,14 +170,14 @@ async function prospectsReady(env: Env, eventId: string): Promise<ProspectRow[]>
   return (await env.WP_OS_DB.prepare("SELECT * FROM tlc_prospect WHERE event_id = ?1 AND promoted_at IS NULL AND dropped_reason IS NULL").bind(eventId).all<ProspectRow>()).results ?? [];
 }
 
-/** How many listed brands a club still has ready to pitch (Wynn searches for more only when this runs low). */
+/** How many listed brands a club still has ready to pitch: only those with a named person (13 Dec 2026), so a list of unnamed inboxes never stops Wynn searching. */
 export async function readyCount(env: Env, eventId: string): Promise<number> {
-  return (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_prospect WHERE event_id = ?1 AND promoted_at IS NULL AND dropped_reason IS NULL").bind(eventId).first<{ n: number }>())?.n ?? 0;
+  return (await env.WP_OS_DB.prepare(`SELECT COUNT(*) AS n FROM tlc_prospect p WHERE p.event_id = ?1 AND p.promoted_at IS NULL AND p.dropped_reason IS NULL AND ${namedSql("p")}`).bind(eventId).first<{ n: number }>())?.n ?? 0;
 }
 
-/** New brands started for a club this ISO week, from any source (Parker's list, Wynn's own search, must-pitch). */
+/** New brands started for a club this ISO week, from any source. One held before its first email took nobody's place. */
 export async function startedThisWeek(env: Env, eventId: string, now: Date): Promise<number> {
-  return (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_deal WHERE event_id = ?1 AND created_at >= ?2").bind(eventId, weekStartUtc(now)).first<{ n: number }>())?.n ?? 0;
+  return (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_deal WHERE event_id = ?1 AND created_at >= ?2 AND NOT (hold_reason IS NOT NULL AND first_sent_at IS NULL)").bind(eventId, weekStartUtc(now)).first<{ n: number }>())?.n ?? 0;
 }
 
 export interface PromoteResult {
@@ -183,7 +185,12 @@ export interface PromoteResult {
   dropped: string[];
   waiting: string[];
   stopped: string[];
+  /** Listed brands with no named person yet: kept on the list and sent back to research, never dropped for it. */
+  needsName: string[];
 }
+
+/** Names one pass may check, so a long list never spends the pass's time (the next pass goes on). */
+export const NAME_CHECKS_PER_PASS = 8;
 
 /**
  * WYNN'S TEN A WEEK. For each open club, nearest first: nothing when its goal is met; otherwise up to the week's room
@@ -196,12 +203,15 @@ export async function promoteProspects(
   now: Date,
   firmScope = "west-peek",
   fetchImpl: typeof fetch = fetch,
+  names: NameDeps = {},
 ): Promise<PromoteResult> {
-  const out: PromoteResult = { promoted: [], dropped: [], waiting: [], stopped: [] };
-  const { openEvents, categoryRival, CATEGORY_QUIET_DAYS } = await import("./learningClub");
+  const out: PromoteResult = { promoted: [], dropped: [], waiting: [], stopped: [], needsName: [] };
+  let nameChecks = 0;
+  const reads: NameDeps = { ...names, person: (e, i) => (nameChecks++ < NAME_CHECKS_PER_PASS ? (names.person ?? defaultPersonReader)(e, i) : Promise.resolve(null)) };
+  const { sellableEvents, categoryRival, CATEGORY_QUIET_DAYS } = await import("./learningClub");
   const { ownerContactedBrands, queueDeal } = await import("./tlcMustPitch");
   const mine = await ownerContactedBrands(env, firmScope);
-  for (const ev of await openEvents(env, now, firmScope)) {
+  for (const ev of await sellableEvents(env, now, firmScope)) {
     if (await outreachStopped(env, ev)) {
       out.stopped.push(monthWords(ev.month));
       continue;
@@ -234,15 +244,22 @@ export async function promoteProspects(
       const cat = (p.category ?? "").trim().toLowerCase();
       if (cat && (await categoryRival(env, { id: "", event_id: ev.id, category: p.category, firm_scope: ev.firm_scope, created_at: now.toISOString() } as never, now))) continue;
       // A brand already queued in this category but not yet written to holds it too (it will be pitched first).
-      if (cat && (await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND lower(trim(category)) = ?2 AND stage = 'PROSPECT' AND stop_reason IS NULL AND first_sent_at IS NULL LIMIT 1").bind(ev.id, cat).first())) continue;
+      if (cat && (await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND lower(trim(category)) = ?2 AND stage = 'PROSPECT' AND stop_reason IS NULL AND hold_reason IS NULL AND first_sent_at IS NULL LIMIT 1").bind(ev.id, cat).first())) continue;
       // ONE LIVE THREAD PER ADDRESS: the same inbox is never pitched for two clubs at once.
       const thread = await env.WP_OS_DB.prepare(
         `SELECT 1 FROM tlc_deal WHERE contact_email = lower(?1) AND stage NOT IN ('DECLINED','STOPPED')
-            AND (stop_reason = 'REPLIED' OR (stop_reason IS NULL AND (drip_step < ?2 OR last_sent_at >= ?3))) LIMIT 1`,
+            AND (stop_reason = 'REPLIED' OR (stop_reason IS NULL AND hold_reason IS NULL AND (drip_step < ?2 OR last_sent_at >= ?3))) LIMIT 1`,
       ).bind(p.contact_email, TLC_DRIP_DAYS.length, new Date(now.getTime() - CATEGORY_QUIET_DAYS * 86_400_000).toISOString()).first();
       if (thread) { out.waiting.push(`${p.brand} (${monthWords(ev.month)}): its inbox is already in a live thread`); continue; }
       const gone = await brandStopped(env, p.brand, p.contact_email);
       if (gone) { await drop(`the brand ${gone === "UNSUBSCRIBED" ? "asked us to stop" : "said no"}`); continue; }
+      // A NAMED PERSON, OR IT STAYS ON THE LIST (owner, 13 Dec 2026): checked before NeverBounce is paid to look.
+      const person = await personCleared(env, p, true, now, reads);
+      if (!person.ok) {
+        if ("wait" in person) out.waiting.push(`${p.brand} (${monthWords(ev.month)}): ${person.wait}`);
+        else out.needsName.push(`${p.brand} (${monthWords(ev.month)}): ${person.needsName}`);
+        continue;
+      }
       // NEVERBOUNCE BEFORE THE FIRST EMAIL.
       const addr = await addressCleared(env, p.contact_email, now, fetchImpl);
       if (!addr.ok) {
@@ -267,8 +284,10 @@ export async function promoteProspects(
 /** Each open club's line for the weekly email: agreed cash against the goal, pitched / replied / yes, and what is ready. */
 export async function clubProgress(env: Env, firmScope: string, now: Date): Promise<string[]> {
   const { openEvents } = await import("./learningClub");
+  const { needsNameCount } = await import("./tlcNamedPerson");
   const lines: string[] = [];
   for (const ev of await openEvents(env, now, firmScope)) {
+    if (isPilot(ev)) { lines.push(`${monthWords(ev.month)} (${ev.topic}): ${PILOT_WORDS}. About ${PILOT_GUESTS} guests, no sponsor needed, so Wynn is not pitching it.`); continue; }
     const counts = await env.WP_OS_DB.prepare(
       `SELECT SUM(CASE WHEN first_sent_at IS NOT NULL THEN 1 ELSE 0 END) AS pitched,
               SUM(CASE WHEN replied_at IS NOT NULL OR stop_reason = 'REPLIED' THEN 1 ELSE 0 END) AS replied,
@@ -288,6 +307,7 @@ export async function clubProgress(env: Env, firmScope: string, now: Date): Prom
       yes: counts?.yes ?? 0,
       teaser: counts?.teaser ?? 0,
       ready: await readyCount(env, ev.id),
+      needsName: (await needsNameCount(env, ev.id)).listed,
       stopped: goalReached(committedUsd, goalUsd),
     }));
   }

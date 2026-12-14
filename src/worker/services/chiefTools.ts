@@ -220,7 +220,9 @@ const refused = (code: string, status: number) => reply({ ok: false, code }, sta
  */
 export async function teamResults(env: Env, now: Date = new Date()) {
   const { results } = await env.WP_OS_DB.prepare(
-    `SELECT e.month, e.topic, e.event_date, e.status, e.go_no_go_date, e.dropped_reason,
+    `SELECT e.month, e.topic, e.event_date, CASE WHEN e.pilot = 1 AND e.status NOT IN ('DONE', 'CANCELLED') THEN 'PILOT' ELSE e.status END AS status,
+            CASE WHEN e.pilot = 1 THEN NULL ELSE e.go_no_go_date END AS go_no_go_date, e.dropped_reason,
+            COALESCE(SUM(d.hold_reason = 'NEEDS_NAME' AND d.stop_reason IS NULL), 0) AS held_until_someone_is_named,
             COUNT(d.first_sent_at) AS brands_emailed,
             COALESCE(SUM(d.first_sent_at IS NOT NULL AND TRIM(COALESCE(d.contact_name, '')) = ''), 0) AS emailed_with_no_named_person,
             COALESCE(SUM(EXISTS (SELECT 1 FROM tlc_brand_reply r WHERE r.deal_id = d.id AND r.intent <> 'AUTO_REPLY')), 0) AS brands_that_answered,
@@ -231,7 +233,7 @@ export async function teamResults(env: Env, now: Date = new Date()) {
       WHERE e.firm_scope = ?1 AND e.event_date >= ?3
       GROUP BY e.id ORDER BY e.event_date LIMIT 12`,
   ).bind(HOME_FIRM_SCOPE, new Date(now.getTime() - 14 * 86_400_000).toISOString(), now.toISOString().slice(0, 10)).all();
-  return { learningClub: { owners: ["Parker (topics, venue)", "Wynn (sponsors)"], aim: "each club has a cash sponsor agreed by its go or no-go date", clubs: results ?? [] } };
+  return { learningClub: { owners: ["Parker (topics, venue)", "Wynn (sponsors)"], aim: "each club has a cash sponsor agreed by its go or no-go date; a club whose status is PILOT is our first one, free: it has no sponsor target and no go or no-go date", clubs: results ?? [] } };
 }
 
 async function readTeam(env: Env, manager: string, employeeId?: string) {

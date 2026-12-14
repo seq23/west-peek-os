@@ -1,4 +1,5 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { contactsAreChecked } from "./helpers/namedContacts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { addressesPassed } from "./helpers/addressCheck";
@@ -70,6 +71,7 @@ async function batch(now: Date, answer: unknown, pages: Record<string, string> =
 beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>);
+  await contactsAreChecked(t.db);
   for (const [m, d, topic] of [["2027-01", "2027-01-21", "The Longevity Reset"], ["2027-02", "2027-02-11", "Fragrance Lab: AI meets the nose"], ["2027-03", "2027-03-18", "Build Your Own AI Agent"]] as const) {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token) VALUES (?1, ?2, ?3, 'EVENING', ?4, 'A hands-on evening.', 'TOPIC_READY', '[]', ?5)")
       .bind(`tlc_${m}`, m, d, topic, `${m.replace("-", "")}`.padEnd(32, "a")).run();
@@ -110,7 +112,7 @@ describe("the owner's seeds", () => {
 describe("must-pitch brands come first", () => {
   it("are named in the prompt before the model's own search, and are queued first and outside the five-per-club cap", async () => {
     const six = ["One", "Two", "Three", "Four", "Five", "Six"].map((n) => ({ month: "2027-01", brand: `${n} Co`, category: "Wellness", contact_name: `${n} Person`, contact_email: `${n.toLowerCase()}@${n.toLowerCase()}.example`, contact_source_url: `https://${n.toLowerCase()}.example/team` }));
-    const pages: Record<string, string> = Object.fromEntries(six.map((b) => [b.contact_source_url, `Partnerships: ${b.contact_email}`]));
+    const pages: Record<string, string> = Object.fromEntries(six.map((b) => [b.contact_source_url, `Partnerships: ${b.contact_name}, ${b.contact_email}`]));
     pages["https://anthropic.example/events"] = "Events and community: Dev Rel <devrel@anthropic.example>";
     const { prompt } = await batch(
       WEEK1,
@@ -132,7 +134,9 @@ describe("must-pitch brands come first", () => {
     expect(prompt.slice(first, prompt.indexOf("Find brands to sponsor these clubs"))).not.toMatch(/Up to \d+ brands per club/);
     expect(prompt).toContain("- Anthropic, for January 2027 and March 2027.");
     expect(prompt).toContain("- Google, for March 2027.");
-    expect(prompt).toMatch(/partnerships, events, community, a startup program or developer relations/);
+    // 13 Dec 2026: the ask is for a person, by name, on the page that shows the address.
+    expect(prompt).toMatch(/runs partnerships, brand marketing, community or events/);
+    expect(prompt).toMatch(/startup program or developer relations/);
     expect(prompt).toMatch(/Up to 3 brands per club/);
     const deals = (await env.WP_OS_DB.prepare("SELECT brand, event_id, contact_email, contact_source_url FROM tlc_deal ORDER BY rowid").all<{ brand: string; event_id: string; contact_email: string; contact_source_url: string }>()).results!;
     // Her brands first; then the model's own for January: three, then two more (five a club). Six Co is over the second search's cap.

@@ -10,6 +10,8 @@ import { SEARCH_MODEL, servedBySearchLane } from "./liveSearch";
 import { blockCard } from "./blocks";
 import { cannotDetail, steerFor, type Interpreter } from "./instruction";
 import { steeredPrompt } from "../../shared/work/instruction";
+import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted, personOnPage } from "./tlcNamedPerson";
+import { isPilot, PILOT_GUESTS, PILOT_WORDS, withPilotLine } from "../../shared/tlc/pilot";
 import { pageTextOf, urlIsLive } from "../effects/urlLiveness";
 import { createWorkCardInternal } from "./workCards";
 import { sweepIdentity, type SweepCard } from "./workSweep";
@@ -33,7 +35,7 @@ import { addressReadOffPage, approvedDayZeroFor, handleMustPitch, liveMustPitch,
 import { brandKey } from "../../shared/tlc/mustPitch";
 import { TLC_BENCH_LOW, TLC_NEW_BRANDS_PER_EVENT_WEEK } from "../../shared/tlc/volume";
 import { ACTION_REQUIRED, type ExecEmailInput } from "../../shared/email/execEmail";
-import { COMMITTED_STAGES, DROPPED_NO_SPONSOR, goNoGoDate, goNoGoOf, goNoGoReached } from "../../shared/tlc/goNoGo";
+import { COMMITTED_STAGES, dayWords, DROPPED_NO_SPONSOR, goNoGoDate, goNoGoOf, goNoGoReached } from "../../shared/tlc/goNoGo";
 import {
   BOOKING_PACK_SHAPE,
   BRAND_SEND_SETTING,
@@ -197,6 +199,8 @@ export interface TlcEventRow {
   go_no_go_date?: string | null;
   dropped_at?: string | null;
   dropped_reason?: string | null;
+  /** 1: a free pilot club (0331, shared/tlc/pilot.ts): no sponsor target, switch, go/no-go or pitching. */
+  pilot?: number | null;
   firm_scope: string;
 }
 
@@ -235,6 +239,8 @@ export interface TlcDealRow {
   /** The brand's own lines on its one-pager: {build: [...], asks: [...]} (migration 0311). */
   sheet_json?: string | null;
   people_json?: string | null;
+  /** Set while the brand's emails are held (NEEDS_NAME, services/tlcNamedPerson.ts). */
+  hold_reason?: string | null;
   firm_scope: string;
 }
 
@@ -442,7 +448,7 @@ export async function openTopicsCard(env: Env, now: Date, firmScope = "west-peek
 }
 
 export async function openBrandBatchCard(env: Env, now: Date, firmScope = "west-peek"): Promise<{ opened: boolean; cardId: string | null; title: string; detail: string }> {
-  const open = await openEvents(env, now, firmScope);
+  const open = await sellableEvents(env, now, firmScope);
   if (open.length === 0) {
     return { opened: false, cardId: null, title: "", detail: "no club has an agreed topic yet, so there is nothing to sell this week (named stop: waits for Parker's picks to clear their veto window)" };
   }
@@ -455,6 +461,28 @@ export async function openBrandBatchCard(env: Env, now: Date, firmScope = "west-
     firmScope,
   });
   return { ...out, detail: out.opened ? `opened "${out.title}"` : `"${out.title}" is already open` };
+}
+
+/**
+ * THE LISTED BRANDS WITH NOBODY NAMED GO BACK TO RESEARCH AT ONCE (13 Dec 2026), not on the next Monday: one card a week,
+ * names only, and only while some brand has never been looked for. The Monday batch does the same search in its turn.
+ */
+export const NAMES_CARD_PREFIX = "Wynn: named contacts for the brand list";
+async function openNamesCard(env: Env, now: Date, firmScope: string): Promise<string | null> {
+  for (const e of await sellableEvents(env, now, firmScope)) {
+    const fresh = await env.WP_OS_DB.prepare(`SELECT 1 FROM tlc_prospect p WHERE p.event_id = ?1 AND p.promoted_at IS NULL AND p.dropped_reason IS NULL AND p.name_checked_at IS NULL AND TRIM(COALESCE(p.contact_name, '')) = '' LIMIT 1`).bind(e.id).first();
+    if (!fresh) continue;
+    const c = await openCard(env, {
+      title: `${NAMES_CARD_PREFIX} ${isoWeekOf(now)}`,
+      kind: "TLC_BRAND_BATCH",
+      owner: WYNN,
+      description: "Brands on the list with no named person. Wynn finds who runs partnerships, brand marketing, community or events at each one, with the public page that shows the name and the address. A brand with no one found stays on the list.",
+      nextAction: "Search a few brands at a time, check each page shows the person and the address, and put the name on the brand.",
+      firmScope,
+    });
+    return c.opened ? `opened "${c.title}"` : null;
+  }
+  return null;
 }
 
 export async function openTrendStoryCard(env: Env, now: Date, firmScope = "west-peek"): Promise<{ opened: boolean; cardId: string | null; title: string; detail: string }> {
@@ -472,10 +500,19 @@ export async function openTrendStoryCard(env: Env, now: Date, firmScope = "west-
   return { ...out, detail: out.opened ? `opened "${out.title}"` : `"${out.title}" is already open` };
 }
 
-/** Clubs that can be sold: a topic past its veto window (or further along) and still in the future. */
+/** The clubs Wynn pitches brands for: the open ones, less a free pilot, which has no sponsor target (13 Dec 2026). */
+export async function sellableEvents(env: Env, now: Date, firmScope: string): Promise<TlcEventRow[]> {
+  return (await openClubs(env, now, firmScope)).filter((e) => !isPilot(e)).slice(0, 3);
+}
+
+/** Open clubs, nearest three: a topic past its veto window (or further along) and still in the future. */
 export async function openEvents(env: Env, now: Date, firmScope: string): Promise<TlcEventRow[]> {
+  return (await openClubs(env, now, firmScope)).slice(0, 3);
+}
+
+async function openClubs(env: Env, now: Date, firmScope: string): Promise<TlcEventRow[]> {
   const rows = await eventsFrom(env, "SELECT * FROM tlc_event WHERE firm_scope = ?1 AND status IN ('TOPIC_READY','GO','ESCALATED') ORDER BY month", firmScope);
-  return rows.filter((e) => daysUntil(e.event_date, now) > 0).slice(0, 3);
+  return rows.filter((e) => daysUntil(e.event_date, now) > 0);
 }
 
 // ── The drip pass, every half hour ──────────────────────────────────────────────────────────────
@@ -491,12 +528,13 @@ export async function openEvents(env: Env, now: Date, firmScope: string): Promis
  */
 export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"): Promise<{ batch: string | null; drip: DripResult; notice: string; prospects: import("./tlcVolume").PromoteResult }> {
   const passStartedAt = Date.now();
-  const open = await openEvents(env, now, firmScope);
+  const open = await sellableEvents(env, now, firmScope);
   let batch: string | null = null;
   if (open.length > 0) {
     const deals = await env.WP_OS_DB.prepare(`SELECT COUNT(*) AS n FROM tlc_deal WHERE event_id IN (${open.map(() => "?").join(",")})`).bind(...open.map((e) => e.id)).first<{ n: number }>();
     const batchOpen = await env.WP_OS_DB.prepare("SELECT 1 FROM work_card WHERE kind = 'TLC_BRAND_BATCH' AND firm_scope = ?1 AND state NOT IN ('DONE','CANCELLED') LIMIT 1").bind(firmScope).first();
     if ((deals?.n ?? 0) === 0 && !batchOpen) batch = (await openBrandBatchCard(env, now, firmScope)).detail;
+    else if (!batchOpen) batch = await openNamesCard(env, now, firmScope);
   }
   const { recomposeBrandNames, recomposeGuestCounts, recomposeSecondEmails, repairLeakedDrafts, sendDraftNotice } = await import("./tlcDraftNotice");
   // Before the drip, so an approved draft waiting for its allowance goes with the brand's clean name.
@@ -512,15 +550,12 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
   // first, none for a club that reached its goal. They join the drip here and are drafted on this same pass.
   const { promoteProspects } = await import("./tlcVolume");
   const prospects = await promoteProspects(env, now, firmScope);
-  // Her own first emails get their follow-up date (B, 31 Oct 2026), and a must-pitch brand stuck at "needs a way in"
-  // gets the NeverBounce fallback (C), before the drip drafts what is due.
+  // Her own first emails get their follow-up date (B, 31 Oct 2026) before the drip drafts what is due.
   await armOwnerFollowUps(env, now, firmScope);
   // HER EMAILED BRAND CONTACTS FIRST (0284): an address she gave Wynn by email, on any thread, is on its brand's deal
-  // before the fallback looks for one and before the drip drafts.
+  // before the drip drafts.
   const { applyOwnerEmailInstructions } = await import("./tlcOwnerInstruction");
   await applyOwnerEmailInstructions(env, now, firmScope).catch((err) => appendEvent(env, { eventType: "tlc.owner_email_contact_failed", actorType: "system", actorId: "tlc_drip", objectType: "tlc_way_in", objectId: "owner-email", firmScope, payload: { error: String(err).slice(0, 300) } }));
-  const { wayInFallback } = await import("./tlcMustPitch");
-  await wayInFallback(env, now, firmScope).catch(() => null);
   // The budget counts from the start of the pass: the replies, sheets and prospects above spend it too.
   const drip = await runDrip(env, now, firmScope, {}, undefined, { composeBudgetMs: Math.max(0, DRIP_COMPOSE_BUDGET_MS - (Date.now() - passStartedAt)) });
   const repaired = await repairLeakedDrafts(env, now, firmScope);
@@ -547,7 +582,7 @@ export async function armOwnerFollowUps(env: Env, now: Date, firmScope = "west-p
   if (mine.size === 0) return [];
   const rows = (await env.WP_OS_DB.prepare(
     `SELECT d.* FROM tlc_deal d
-      WHERE d.firm_scope = ?1 AND d.stage = 'PITCHED' AND d.stop_reason IS NULL AND d.replied_at IS NULL AND d.next_send_at IS NULL
+      WHERE d.firm_scope = ?1 AND d.stage = 'PITCHED' AND d.stop_reason IS NULL AND d.replied_at IS NULL AND d.next_send_at IS NULL AND d.hold_reason IS NULL
         AND d.first_sent_at IS NOT NULL AND d.drip_step >= 1 AND d.drip_step < ?2
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step)`,
   ).bind(firmScope, TLC_DRIP_DAYS.length).all<TlcDealRow>()).results ?? [];
@@ -581,7 +616,7 @@ export interface DailyResult {
  * goes for it, and its topic goes back on the ideas list. Wynn says so in the Monday roundup. Returns true when dropped.
  */
 export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<boolean> {
-  if (ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
+  if (isPilot(ev) || ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
   if (!goNoGoReached(ev, now)) return false;
   const committed = await env.WP_OS_DB.prepare(`SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND stage IN (${COMMITTED_STAGES.map((x) => `'${x}'`).join(",")}) LIMIT 1`).bind(ev.id).first();
   if (committed) return false;
@@ -609,6 +644,22 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
       // GO / NO-GO (31 Oct 2026): seven weeks out with no sponsor committed in writing, the club is dropped.
       if (await applyGoNoGo(env, ev, now, firmScope)) { out.dropped = [...(out.dropped ?? []), ev.month]; continue; }
       const hasTopic = Boolean(ev.topic) && ["TOPIC_READY", "GO", "ESCALATED"].includes(ev.status);
+      // A FREE PILOT (13 Dec 2026) has no sponsor target, so none of the money and topic rules below are for it. It needs
+      // one thing: a free room. Parker looks for one, once, and books nothing.
+      if (isPilot(ev)) {
+        if (hasTopic) {
+          const c = await openCard(env, {
+            title: `Parker: free room for the pilot, ${monthWords(ev.month)}`,
+            kind: "TLC_BOOKING_PACK",
+            owner: PARKER,
+            description: `Find a free or donated room in ${TLC_CITY} for about ${PILOT_GUESTS} people on ${dayWords(ev.event_date)}: "${ev.topic}", ${PILOT_WORDS}. List what is free and what is not. Parker books nothing.`,
+            nextAction: "Search rooms that are free to use, check each page, and say for each what is free and what is not.",
+            firmScope,
+          });
+          if (c.opened) out.bookingPacksOpened.push(ev.month);
+        }
+        continue;
+      }
       // SIX WEEKS OUT: the booking pack, options only.
       if (hasTopic && !ev.booking_pack_at && days <= TLC_BOOKING_PACK_DAYS) {
         const c = await openCard(env, {
@@ -749,6 +800,10 @@ export interface DripResult {
   ownerWrites?: string[];
   /** NAMED STOP [DRIP_DUE_UNACCOUNTED]: due deals that ended the pass with no message row and no named wait (deal ids). */
   unaccounted?: string[];
+  /** Brands held this pass: nobody is named, so nothing more goes to them until someone is. */
+  heldForName?: string[];
+  /** Due brands whose contact's name could not be checked yet; tried again next pass. */
+  nameWaiting?: string[];
   /** Deals re-timed to a new sequence, once per change of TLC_DRIP_DAYS. */
   retimed?: string[];
   spamPauseCleared?: string;
@@ -868,6 +923,7 @@ export async function categoryRival(env: Env, deal: TlcDealRow, now: Date, sentO
     `SELECT d.brand FROM tlc_deal d
       WHERE d.event_id = ?1 AND d.id != ?2 AND lower(trim(d.category)) = lower(trim(?3)) AND d.firm_scope = ?4
         AND d.stage NOT IN ('DECLINED','STOPPED') AND (d.stop_reason IS NULL OR d.stop_reason = 'REPLIED')
+        AND (d.hold_reason IS NULL OR d.stop_reason = 'REPLIED')
         AND (
           d.stop_reason = 'REPLIED' OR d.stage IN ('CALL','WAITING_ON_OWNERS','AGREED','PAID','DELIVERED')
           OR (d.first_sent_at IS NOT NULL AND NOT ((d.drip_step >= ?5 OR (d.drip_step >= 1 AND d.next_send_at IS NULL)) AND d.last_sent_at < ?6))
@@ -928,7 +984,7 @@ export async function retimeDrip(env: Env, now: Date, firmScope = "west-peek"): 
   if (done?.value === days) return [];
   const rows = (await env.WP_OS_DB.prepare(
     `SELECT d.* FROM tlc_deal d
-      WHERE d.firm_scope = ?1 AND d.stage = 'PITCHED' AND d.stop_reason IS NULL AND d.first_sent_at IS NOT NULL
+      WHERE d.firm_scope = ?1 AND d.stage = 'PITCHED' AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.first_sent_at IS NOT NULL
         AND d.drip_step >= 1 AND d.drip_step < ?2
         AND (d.next_send_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step))`,
   ).bind(firmScope, TLC_DRIP_DAYS.length).all<TlcDealRow>()).results ?? [];
@@ -998,6 +1054,12 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     result.pause = await tellSendPause(env, now, firmScope, gate).catch((err) => `the pause notice could not be sent: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  // 0 · ONLY A NAMED PERSON IS WRITTEN TO (owner, 13 Dec 2026; services/tlcNamedPerson.ts): a first email or follow-up to
+  // an unnamed contact is held now, with why. A name nobody could check yet waits: not drafted, not sent.
+  const names = await holdUnnamed(env, now, firmScope, replyDeps.names);
+  if (names.held.length) result.heldForName = names.held.map(brandDisplayName);
+  result.held += names.held.length;
+
   // 1 · Execute what a partner has approved (gate re-checked: a switch turned off stops it here).
   if (gate.open) {
     const approved = (await env.WP_OS_DB.prepare(
@@ -1020,11 +1082,16 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     const { brandStopped, dripAddressCheck, outreachStopped, refuseAddress, stopBrandEverywhere } = await import("./tlcVolume");
     // The nearest club's approved emails go first, so the day's allowance is spent where the date is closest.
     for (const m of approved) {
+      if (names.waiting.has(m.deal_id)) continue;
       if (sendRoom <= 0) { result.waitingForAllowance += 1; continue; }
       const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(m.deal_id).first<TlcDealRow>();
       // She wrote email 1 herself: Wynn never sends a first email for that brand. Her approved follow-up to her own email goes.
       if (deal && !deal.stop_reason && m.step === 0 && (await ownerContactedBrands(env, firmScope)).has(brandKey(deal.brand))) {
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'Sequoia contacted this brand directly; replies go to her, no drip' WHERE id = ?1").bind(m.id).run();
+        continue;
+      }
+      if (deal?.hold_reason && !deal.stop_reason) {
+        await holdForName(env, deal, "nobody is named", now);
         continue;
       }
       if (!deal || deal.stop_reason) {
@@ -1092,7 +1159,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   // 2 · Compose what is due.
   const due = (await env.WP_OS_DB.prepare(
     `SELECT d.* FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
-      WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
+      WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
         AND d.drip_step < ?2 AND d.next_send_at IS NOT NULL AND d.next_send_at <= ?3
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'AWAITING_APPROVAL')
@@ -1104,6 +1171,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
 
   const volume = await import("./tlcVolume");
   for (const deal of due) {
+    if (names.waiting.has(deal.id)) { result.nameWaiting = [...(result.nameWaiting ?? []), brandDisplayName(deal.brand)]; waiting.add(deal.id); continue; }
     if (Date.now() - startedAt >= composeBudgetMs) {
       result.leftForNextPass = [...(result.leftForNextPass ?? []), brandDisplayName(deal.brand)];
       waiting.add(deal.id);
@@ -1196,6 +1264,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       const m = await ownerAngleMail(env, { brand: deal.brand, contact_name: deal.contact_name, owner_angle: deal.owner_angle }, { month: ev.month, topic: ev.topic }, angleWriter);
       toFile = { subject: m.subject, text: m.text };
     }
+    toFile = { ...toFile, text: withPilotLine(toFile.text, ev) };
     // Email 1 never carries the PDF and never waits for it (owner, 4 Nov 2026): it is made ahead when it can be, so her
     // weekly email can link it. Email 2 carries it, and only email 2 is held while it cannot be made.
     // Emails 3 and 4 never carry the samples (email 2 did), so no model call is spent building them for those.
@@ -1785,7 +1854,7 @@ export function buildBrandBatchPrompt(
       "",
       "The owner says these brands MUST be pitched for The Learning Club:",
       ...mustPitch.map((m) => `- ${m.brand}, for ${m.months.map(monthWords).join(" and ")}. Why: ${m.reasons.join(" ")}`),
-      "For each, find a NAMED person whose job is partnerships, events, community, a startup program or developer relations, and their email address exactly as it appears on a live public page, with that page's URL. No guessed addresses. If no address is printed on any page, still return the brand with an empty contact_email, and list every page you checked in pages_checked.",
+      `For each, find ${NAMES_ASK} (a startup program or developer relations lead counts too). Still return the brand when they are empty, and list every page you checked in pages_checked.`,
       'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":"","pages_checked":[""]}],"brands":[]}',
     ].join("\n");
   }
@@ -1801,7 +1870,7 @@ export function buildBrandBatchPrompt(
       ? [
           "FIRST, before choosing any brand of your own: the owner says these brands MUST be pitched. They do not count toward the 5 per club.",
           ...mustPitch.map((m) => `- ${m.brand}, for ${m.months.map(monthWords).join(" and ")}. Why: ${m.reasons.join(" ")}`),
-          "For each, find a NAMED person whose job is partnerships, events, community, a startup program or developer relations, and their email address exactly as it appears on a live public page, with that page's URL. No guessed addresses. If no address is printed on any page, still return the brand with an empty contact_email, and list every page you checked in pages_checked.",
+          `For each, find ${NAMES_ASK} (a startup program or developer relations lead counts too). Still return the brand when they are empty, and list every page you checked in pages_checked.`,
           "",
         ]
       : []),
@@ -1816,7 +1885,7 @@ export function buildBrandBatchPrompt(
     "Never a peptide seller. No betting brands (sportsbooks such as DraftKings or FanDuel, casinos) before April 2027, and never a betting brand beside a trading or investing brand. Prediction markets (Kalshi, Polymarket) and Robinhood are not betting brands: pitch them in any month, Q1 included, for investing or money topics such as Money Reset.",
     exclude.length ? `Already contacted for that club (do not repeat): ${exclude.join("; ")}.` : "",
     "",
-    `Up to ${Math.min(picks, TLC_BRANDS_PER_CLUB)} brands per club (the must-pitch brands above are extra). For each: a NAMED person whose job is partnerships, events, community or brand marketing, their email address exactly as it appears on a live public page, and that page's URL. No guessed addresses. If you cannot find an address on a page, leave the brand out.`,
+    `Up to ${Math.min(picks, TLC_BRANDS_PER_CLUB)} brands per club (the must-pitch brands above are extra). For each, find ${NAMES_ASK}, and leave the brand out.`,
     mustPitch.length
       ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","contact_source_url":"","why_fit":""}]}'
       : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","contact_source_url":"","why_fit":""}]}',
@@ -2190,10 +2259,50 @@ function options(raw: unknown): BookingPack["hosts"] {
   return ((raw as Array<Record<string, unknown>>) ?? []).map((o) => ({ name: str(o.name), priceUsd: num(o.price_usd), bookBy: str(o.book_by), url: str(o.url), note: str(o.note) || undefined })).filter((o) => o.name && isUrl(o.url) && Number.isFinite(o.priceUsd));
 }
 
+/**
+ * A FREE ROOM FOR THE PILOT (owner, 13 Dec 2026): rooms that cost nothing to use, each with what is free and what is not,
+ * read off a live page. She chooses and asks; Parker books nothing. A search that did not run is tried again; a search
+ * that found no free room says so.
+ */
+async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>): Promise<TlcRunResult> {
+  const found = await search(env, actorFor(PARKER, card.firm_scope), [
+    personaPrompt("Parker", "Event Marketing Coordinator"),
+    "",
+    `Find rooms in ${TLC_CITY} that can be used FREE (a library or community room, a coworking space or brand showroom that hosts community events, a donated office) for about ${PILOT_GUESTS} people on ${ev.event_date}, 6 to 9:30 pm: "${ev.topic}". Guests bring their own laptops and phones, so it needs wifi, power and a screen.`,
+    "You never book, reserve, apply or pay for anything. Leave out any room whose page shows a rental fee for this use.",
+    "For each: its name, the live page that says so, how a person asks for it, exactly what is free, and exactly what is not (cleaning, security, insurance, a deposit, food rules, closing time). Write \"not stated\" when the page does not say.",
+    "",
+    'Return ONLY JSON: {"rooms":[{"name":"","url":"","how_to_ask":"","free":"","not_free":""}]}',
+  ].join("\n"));
+  if (!found.ok) return searchFailed(env, card, "Parker", found, now);
+  const raw = (jsonIn(found.text)?.rooms as Array<Record<string, unknown>> | undefined) ?? [];
+  const rooms = [];
+  for (const r of raw.slice(0, 8)) {
+    const room = { name: str(r.name), url: str(r.url), ask: str(r.how_to_ask), free: str(r.free), not: str(r.not_free) || "not stated" };
+    if (room.name && room.free && isUrl(room.url) && (await check(room.url))) rooms.push(room);
+  }
+  if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room for ${dayWords(ev.event_date)} with a live page. Name a place or a person to ask and Parker looks again.`);
+  const sent = await emailOwner(env, {
+    employee: "Parker",
+    email: {
+      what: `Free rooms for the ${monthWords(ev.month)} pilot`,
+      tldr: `${rooms.length} room${rooms.length === 1 ? "" : "s"} that could be free on ${dayWords(ev.event_date)} for about ${PILOT_GUESTS} people. This club is ${PILOT_WORDS}. I have booked nothing and asked nobody.`,
+      sections: rooms.map((r) => ({ label: r.name, bullets: [`Free: ${r.free}`, `Not free: ${r.not}`, ...(r.ask ? [`How to ask: ${r.ask}`] : []), r.url] })).concat([{ label: "Your call", bullets: ["Pick one and ask for it the way its page says. Parker books nothing."] }]),
+    },
+    objectType: "tlc_event", objectId: ev.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope,
+  });
+  // Never "emailed" when it was not: the card stays open and the next pass looks again.
+  if (sent.length === 0) return { finished: false, blocked: false, progressed: false, detail: "the free-room email did not go; tried again next pass" };
+  await env.WP_OS_DB.prepare("UPDATE tlc_event SET booking_pack_json = ?2, booking_pack_at = ?3, updated_at = ?3 WHERE id = ?1").bind(ev.id, JSON.stringify({ rooms }), now.toISOString()).run();
+  await finish(env, card.id, rooms.map((r) => `• ${r.name}: free: ${r.free}; not free: ${r.not} — ${r.url}`).join("\n"));
+  return { finished: true, blocked: false, progressed: false, detail: `${rooms.length} free room(s) for ${ev.month} emailed; nothing booked` };
+}
+
 async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>): Promise<TlcRunResult> {
   const month = /(\w+ \d{4})$/.exec(card.title)?.[1];
   const ev = (await eventsFrom(env, "SELECT * FROM tlc_event WHERE firm_scope = ?1", card.firm_scope)).find((e) => monthWords(e.month) === month);
   if (!ev?.topic) return nothingGood(env, card, "Parker", "The club this pack is for has no agreed topic any more. Drop this card; a new one opens when the topic is set.");
+  if (isPilot(ev)) return runPilotRoom(env, card, ev, now, search, check);
   const found = await search(env, actorFor(PARKER, card.firm_scope), buildBookingPackPrompt(ev, await storedPlaybook(env), await researchLibrary(env, card.firm_scope)));
   if (!found.ok) return searchFailed(env, card, "Parker", found, now);
   const raw = jsonIn(found.text) ?? {};
@@ -2263,7 +2372,8 @@ async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcS
  * records what it did on the event spine (`tlc.batch_club_done`), and hands the card back. The last club's
  * tick writes the card's summary from those records.
  */
-interface BatchClubRecord { event_id: string; month: string; part?: "must" | "picks" | "picks2"; added: string[]; dropped: string[]; queued: string[]; wayIn: string[]; changed: number }
+type BatchPart = "must" | "names" | "picks" | "picks2";
+interface BatchClubRecord { event_id: string; month: string; part?: BatchPart; named?: string[]; added: string[]; dropped: string[]; queued: string[]; wayIn: string[]; changed: number }
 
 async function batchRecords(env: Env, cardId: string): Promise<BatchClubRecord[]> {
   const rows = (await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE object_id = ?1 AND event_type = 'tlc.batch_club_done' ORDER BY created_at").bind(cardId).all<{ payload_json: string }>()).results ?? [];
@@ -2271,29 +2381,34 @@ async function batchRecords(env: Env, cardId: string): Promise<BatchClubRecord[]
 }
 
 async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>): Promise<TlcRunResult> {
-  const events = await openEvents(env, now, card.firm_scope);
+  const events = await sellableEvents(env, now, card.firm_scope);
   if (events.length === 0) {
     await finish(env, card.id, "• No club is open for selling this week.");
     return { finished: true, blocked: false, progressed: false, detail: "no open club" };
   }
   const done = await batchRecords(env, card.id);
-  const next = await nextBatchStep(env, card, events, done);
+  const next = await nextBatchStep(env, card, events, done, now);
   if (next) {
     const rec = await brandBatchForClub(env, card, next.ev, events, next.part, now, search, check, pageText);
     if ("failed" in rec) return rec.failed;
     await appendEvent(env, { eventType: "tlc.batch_club_done", actorType: "ai_employee", actorId: WYNN, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: rec as unknown as Record<string, unknown> });
     done.push(rec);
-    if (await nextBatchStep(env, card, events, done)) {
-      return { finished: false, blocked: false, progressed: true, detail: `${monthWords(next.ev.month)} (${next.part === "must" ? "brands we must pitch" : next.part === "picks" ? "Wynn's own picks" : "Wynn's own picks, second search"}): ${rec.added.length + rec.queued.length} brand(s) queued; the next search follows on the next tick` };
+    if (await nextBatchStep(env, card, events, done, now)) {
+      return { finished: false, blocked: false, progressed: true, detail: `${monthWords(next.ev.month)} (${next.part === "must" ? "brands we must pitch" : next.part === "names" ? "named people for listed brands" : next.part === "picks" ? "Wynn's own picks" : "Wynn's own picks, second search"}): ${next.part === "names" ? `${rec.named?.length ?? 0} named` : `${rec.added.length + rec.queued.length} brand(s) queued`}; the next search follows on the next tick` };
     }
   }
   const added = done.flatMap((d) => d.added);
   const dropped = done.flatMap((d) => d.dropped);
   const queued = done.flatMap((d) => d.queued);
   const wayIn = done.flatMap((d) => d.wayIn);
+  const named = done.flatMap((d) => d.named ?? []);
   const changed = done.reduce((n, d) => n + d.changed, 0);
-  const mustLines = [queued.length ? `• Brands we must pitch, queued first: ${queued.join("; ")}.` : "", ...wayIn.map((w) => `• Needs a way in: ${w}`)].filter(Boolean);
+  const mustLines = [queued.length ? `• Brands we must pitch, queued first: ${queued.join("; ")}.` : "", ...wayIn.map((w) => `• Needs a way in: ${w}`), named.length ? `• A named person found for ${named.join(", ")}.` : ""].filter(Boolean);
   await recordFloor(env, { deliverable: "tlc_brand_batch", ok: true, headline: added.length, measures: { added: added.length, dropped: dropped.length, must_pitch_queued: queued.length, needs_a_way_in: wayIn.length }, sample: added.join("\n") });
+  if (card.title.startsWith(NAMES_CARD_PREFIX)) {
+    await finish(env, card.id, named.length ? mustLines.join("\n") : "• No page named a person for these brands. They stay on the list and are looked for again next week.");
+    return { finished: true, blocked: false, progressed: false, detail: `${named.length} brand(s) now have a named person` };
+  }
   // NEVER A NAG: a week whose only news is a new or changed "Needs a way in" item finishes, and the item
   // itself is the stop she sees (TLC panel and Approvals). An unchanged week with nothing queued blocks as before.
   // A week where every club was covered by Parker's list (or its goal) is a finished week, never a nag.
@@ -2306,7 +2421,7 @@ async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSe
     await finish(env, card.id, [...coveredLines, ...mustLines].join("\n"));
     return { finished: true, blocked: false, progressed: false, detail: `${coveredLines.length} club(s) covered by Parker's list or their goal` };
   }
-  if (added.length === 0 && queued.length === 0 && changed === 0) {
+  if (added.length === 0 && queued.length === 0 && changed === 0 && named.length === 0) {
     return nothingGood(env, card, "Wynn", [`No brand came with an address that is really on its page (${dropped.slice(0, 6).join("; ") || "nothing returned"}). Name brands or a category to try and Wynn runs it again.`, ...mustLines].join("\n"));
   }
   const gate = brandSendGate(await tlcSettings(env), await tlcOutside(env), await contentHashes(env));
@@ -2329,22 +2444,28 @@ async function batchDeals(env: Env, events: readonly TlcEventRow[]): Promise<Arr
   return (await env.WP_OS_DB.prepare(`SELECT brand, event_id FROM tlc_deal WHERE event_id IN (${events.map(() => "?").join(",")})`).bind(...events.map((e) => e.id)).all<{ brand: string; event_id: string }>()).results ?? [];
 }
 
-/** Wynn's own brands one search asks for: none in the must-pitch search, then 3, then the rest of the club's 5. */
-const picksIn = (part: "must" | "picks" | "picks2"): number => (part === "must" ? 0 : part === "picks" ? TLC_BRANDS_PER_SEARCH : TLC_BRANDS_PER_CLUB - TLC_BRANDS_PER_SEARCH);
+/** Names searches one card runs per club: with NAMES_PER_SEARCH, about a week's ten new brands. */
+const NAMES_SEARCHES = 4;
 
-async function nextBatchStep(env: Env, card: SweepCard, events: readonly TlcEventRow[], done: readonly BatchClubRecord[]): Promise<{ ev: TlcEventRow; part: "must" | "picks" | "picks2" } | null> {
+/** Wynn's own brands one search asks for: none in the must-pitch search, then 3, then the rest of the club's 5. */
+const picksIn = (part: BatchPart): number => (part === "must" || part === "names" ? 0 : part === "picks" ? TLC_BRANDS_PER_SEARCH : TLC_BRANDS_PER_CLUB - TLC_BRANDS_PER_SEARCH);
+
+async function nextBatchStep(env: Env, card: SweepCard, events: readonly TlcEventRow[], done: readonly BatchClubRecord[], now: Date): Promise<{ ev: TlcEventRow; part: BatchPart } | null> {
   // A record written before the two-search split (no `part`, 24 Oct 2026 18:10Z) that queued and dropped
   // none of Wynn's own picks was a must-pitch search in effect: the club still gets its picks search.
-  const partOf = (d: BatchClubRecord): "must" | "picks" | "picks2" => d.part ?? (d.added.length + d.dropped.length > 0 ? "picks" : "must");
-  const has = (ev: TlcEventRow, part: "must" | "picks" | "picks2") => done.some((d) => d.event_id === ev.id && partOf(d) === part);
+  const partOf = (d: BatchClubRecord): BatchPart => d.part ?? (d.added.length + d.dropped.length > 0 ? "picks" : "must");
+  const has = (ev: TlcEventRow, part: BatchPart) => done.some((d) => d.event_id === ev.id && partOf(d) === part);
   const existing = await batchDeals(env, events);
   for (const ev of events) {
     // MORE VOLUME (owner, 26 Oct 2026): a club that reached its goal gets no search; a club whose list from Parker still
     // holds a week's worth of brands needs no search of Wynn's own picks this week.
     const covered = await clubCovered(env, ev);
     if (covered === "goal") continue;
-    if (!has(ev, "must") && !has(ev, "picks") && (await mustFor(env, card, ev, events, existing)).length > 0) return { ev, part: "must" };
-    if (covered === "list") continue;
+    const namesOnly = card.title.startsWith(NAMES_CARD_PREFIX);
+    if (!namesOnly && !has(ev, "must") && !has(ev, "picks") && (await mustFor(env, card, ev, events, existing)).length > 0) return { ev, part: "must" };
+    // THE LISTED BRANDS WITH NOBODY NAMED COME BEFORE ANY NEW BRAND (owner, 13 Dec 2026), a few per search.
+    if (!has(ev, "picks") && done.filter((d) => d.event_id === ev.id && partOf(d) === "names").length < NAMES_SEARCHES && (await namesWanted(env, ev.id, now, 1)).length > 0) return { ev, part: "names" };
+    if (namesOnly || covered === "list") continue;
     if (!has(ev, "picks")) return { ev, part: "picks" };
     // OWNER, 24 Oct 2026: about five new brands per club per week, in two searches small enough for the seat.
     if (!has(ev, "picks2")) return { ev, part: "picks2" };
@@ -2361,8 +2482,17 @@ async function clubCovered(env: Env, ev: TlcEventRow): Promise<"goal" | "list" |
 
 /** One search for one club: either its must-pitch brands alone, or up to TLC_BRANDS_PER_SEARCH of Wynn's own picks. */
 async function brandBatchForClub(
-  env: Env, card: SweepCard, ev: TlcEventRow, events: readonly TlcEventRow[], part: "must" | "picks" | "picks2", now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>,
+  env: Env, card: SweepCard, ev: TlcEventRow, events: readonly TlcEventRow[], part: BatchPart, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>,
 ): Promise<BatchClubRecord | { failed: TlcRunResult }> {
+  if (part === "names") {
+    const wanted = await namesWanted(env, ev.id, now);
+    const found = await search(env, actorFor(WYNN, card.firm_scope), buildNamesPrompt(personaPrompt("Wynn", "TLC Sales & Partnerships"), wanted.map((w) => w.brand)));
+    const contacts = found.ok ? jsonIn(found.text)?.contacts : null;
+    // Research that did not run or gave no list is "waiting": no brand is marked as looked for.
+    if (!found.ok || !Array.isArray(contacts)) return { failed: await searchFailed(env, card, "Wynn", found.ok ? { detail: "the names search gave no list" } : found, now) };
+    const got = await applyNames(env, wanted, (contacts as Array<Record<string, unknown>>).map((c) => ({ brand: str(c.brand), name: str(c.contact_name), email: str(c.contact_email), source: str(c.contact_source_url) })), now, pageText);
+    return { event_id: ev.id, month: ev.month, part, named: got.named, added: [], dropped: [], queued: [], wayIn: [], changed: 0 };
+  }
   const existing = await batchDeals(env, events);
   // BRANDS WE MUST PITCH FIRST (owner, 23 Oct 2026), outside the five-per-club cap, in their own search.
   const must = part === "must" ? await mustFor(env, card, ev, events, existing) : [];
@@ -2405,6 +2535,7 @@ async function brandBatchForClub(
     // THE ADDRESS IS READ OFF THE PAGE, not taken on the model's word — the one check, shared with must-pitch.
     const notOnPage = await addressReadOffPage(email, source, check, pageText);
     if (notOnPage) { dropped.push(`${brand}: ${notOnPage}`); continue; }
+    if (!personOnPage((await pageText(source)) ?? "", str(b.contact_name), email)) { dropped.push(`${brand}: no named person on the page`); continue; }
     if (await queueDeal(env, { eventId: ev.id, brand, category: cat || null, contactName: str(b.contact_name) || null, contactEmail: email, contactSourceUrl: source, whyFit: str(b.why_fit) || null, firmScope: card.firm_scope }, now)) {
       added.push(`${brand} (${monthWords(ev.month)})`);
       count += 1;
@@ -2814,6 +2945,7 @@ export function clubViewOf(ev: TlcEventRow): TlcClubView {
     handsOn: s("hands_on"),
     takeHome: s("take_home"),
     recap: ev.recap,
+    ...(isPilot(ev) ? { pilot: true } : {}),
   };
 }
 
