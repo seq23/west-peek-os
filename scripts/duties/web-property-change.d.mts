@@ -63,6 +63,9 @@ export function itemsOf(result: unknown): Array<{ item: string; state: string; n
 /** Spending from an email is a named stop (13 Nov 2026): what in a result would cost money. */
 export const SPEND_STOP: string;
 export function spendIn(parsed: unknown): string[];
+export function listedSpendIn(parsed: unknown): string[];
+export function purchaseRunsIn(parsed: unknown): string[];
+export function pagesConfiguredNames(project: string | null, token: string | undefined): Promise<{ names: Set<string> | null; why: string | null }>;
 export function readResult(text: string, phase: string): { result: Record<string, unknown> | null; problem: string | null };
 export function createNewRepo(
   repoPath: string,

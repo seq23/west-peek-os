@@ -178,21 +178,33 @@ export function liveLandGate(states) {
 
 /*
  * NOTHING THAT COSTS MONEY HAPPENS FROM AN EMAIL (owner, 13 Nov 2026: agents never spend money; she or Scooter pays).
- * A domain, a paid plan or upgrade, an app-store fee, a SaaS signup, a paid API key: the model never does it, it lists
- * it in `spend`, and a run the model asks for that reads as a purchase counts the same. Either one turns the whole
- * result into NAMED STOP [SPEND_NEEDS_THE_OWNER], here, at the one place every model result is read — before any run,
- * any delivery config, any PR read. The Worker holds the card on it and emails nobody.
+ * A domain, a paid plan or upgrade, an app-store fee, a SaaS signup, a paid API key: the model never does it.
+ *
+ * A RUN that reads as a purchase is the model reaching for the money itself: that turns the whole result into
+ * NAMED STOP [SPEND_NEEDS_THE_OWNER], here, at the one place every model result is read, before any run.
+ *
+ * A paid item it only LISTS in `spend` was not bought, and the prompt's contract is "list it and build everything
+ * else" — so it never discards the rest (13 Dec 2026, wc_66dc2168: Porter's plan for Scooter's vote-code fix and his
+ * staff CSV named "Resend Pro" and the whole plan, CSV included, was thrown away and the card held a week emailing
+ * nobody). The item rides on as a named line ("Not bought: …") in the plan's decided list or the build's proof,
+ * which the partner reads in the plan or preview email, and the free work goes on.
  */
 export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
 const SPEND_WORDS = /\b(?:buy|purchase|checkout|subscribe|paid[-_ ]?plan|plan[-_ ]?upgrade|register[-_ ]?domain|domains?[-_ ]?(?:register|buy|purchase)|app[-_ ]?store[-_ ]?fee|developer[-_ ]?program)\b/i;
 
-/** What in this result would spend money, in a few words each; empty when nothing would. */
-export function spendIn(parsed) {
+/** The paid items the model listed and did not buy, in a few words each; empty when none. */
+export function listedSpendIn(parsed) {
   const out = [];
   for (const sp of Array.isArray(parsed?.spend) ? parsed.spend : []) {
     const what = typeof sp === "string" ? sp : String(sp?.what ?? sp?.item ?? "").trim();
     if (what) out.push(what.slice(0, 200));
   }
+  return out;
+}
+
+/** The runs in this result that read as a purchase; empty when none would. */
+export function purchaseRunsIn(parsed) {
+  const out = [];
   for (const r of Array.isArray(parsed?.runs) ? parsed.runs : []) {
     const line = `${String(r?.script ?? "")} ${(Array.isArray(r?.args) ? r.args : []).join(" ")}`.trim();
     if (SPEND_WORDS.test(line)) out.push(`the run \`${line.slice(0, 160)}\``);
@@ -200,15 +212,26 @@ export function spendIn(parsed) {
   return out;
 }
 
+/** What in this result would spend money or names a paid item, in a few words each; empty when nothing would. */
+export const spendIn = (parsed) => [...listedSpendIn(parsed), ...purchaseRunsIn(parsed)];
+
 /** The few plain words the model gave this change for the email subject, when it gave any (the Worker checks the length). */
 export const changeNameOf = (result) => (typeof result?.change_name === "string" && result.change_name.trim() ? { change_name: result.change_name.trim() } : {});
 
 /** Read a result file strictly. Null with a reason when the phase said nothing usable. */
 export function readResult(text, phase) {
   const read = readResultShape(text, phase);
-  const spend = read.result ? spendIn(read.result) : [];
-  if (spend.length === 0) return read;
-  return { result: { phase, status: "failed", spend, reason: `${SPEND_STOP} this needs money spent, which only the owner approves: ${spend.join("; ")}. Nothing was bought; the card waits for her.`.slice(0, 1500) }, problem: null };
+  if (!read.result) return read;
+  const buying = purchaseRunsIn(read.result);
+  if (buying.length) return { result: { phase, status: "failed", spend: buying, reason: `${SPEND_STOP} this needs money spent, which only the owner approves: ${buying.join("; ")}. Nothing was bought; the card waits for her.`.slice(0, 1500) }, problem: null };
+  const listed = listedSpendIn(read.result);
+  if (listed.length === 0) return read;
+  const lines = listed.map((w) => `Not bought: ${w} — only an owner pays, so it was built without it; a partner can buy it later.`);
+  const result = { ...read.result };
+  if (phase === "PLAN") result.decided = [...lines, ...(Array.isArray(result.decided) ? result.decided : [])];
+  else result.proof = [lines.join(" "), typeof result.proof === "string" ? result.proof : ""].filter(Boolean).join(" ");
+  delete result.spend;
+  return { result, problem: null };
 }
 
 function readResultShape(text, phase) {
@@ -2545,13 +2568,13 @@ async function ensurePagesDomain(book, job, env, progress) {
 }
 
 /** Every var and binding NAME the Pages project has, production and preview together. Never a value. Null when unreadable. */
-async function pagesConfiguredNames(project, token) {
+export async function pagesConfiguredNames(project, token) {
   if (!project || !token) return { names: null, why: !project ? "no Pages project declared" : "no CLOUDFLARE_API_TOKEN" };
   try {
     const res = await fetch(`${CF_API}/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${encodeURIComponent(project)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.success) return { names: null, why: `Cloudflare answered ${res.status} for ${project}` };
-    const changeNames = new Set();
+    const names = new Set();
     for (const environment of PAGES_ENVIRONMENTS) {
       const cfg = body.result?.deployment_configs?.[environment] ?? {};
       for (const [k, v] of Object.entries(cfg)) if (v && typeof v === "object" && !Array.isArray(v) && /env_vars|_databases|_namespaces|_buckets|services|_producers|_datasets|bindings|^ai/.test(k)) for (const name of Object.keys(v)) names.add(name);
@@ -2804,7 +2827,7 @@ async function runSeveral(job, ctx) {
     const reports = [];
     const joined = { items: [], answers: [], review_holds: [], missing_materials: [], filled_materials: [], visible_placeholders: [], carried_jobs: [], missing_secrets: [], runs: [], deliverables: [] };
     let anyRebuilt = false;
-    const changeNames = new Set();
+    const names = new Set();
     const notes = [];
     // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
