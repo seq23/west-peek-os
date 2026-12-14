@@ -143,11 +143,11 @@ export interface NameWanted { kind: "prospect" | "deal"; id: string; brand: stri
 export async function namesWanted(env: Env, eventId: string, now: Date, limit = NAMES_PER_SEARCH): Promise<NameWanted[]> {
   const before = new Date(now.getTime() - RECHECK_DAYS * 86_400_000 + 3_600_000).toISOString();
   return (await env.WP_OS_DB.prepare(
-    `SELECT 'deal' AS kind, d.id, d.brand, d.event_id, d.name_checked_at AS at, 0 AS band FROM tlc_deal d
+    `SELECT kind, id, brand, event_id FROM (SELECT 'deal' AS kind, d.id, d.brand, d.event_id, d.name_checked_at AS at, 0 AS band FROM tlc_deal d
       WHERE d.event_id = ?1 AND (d.hold_reason = '${NEEDS_NAME}' OR NOT ${namedSql("d")}) AND d.first_sent_at IS NULL AND d.stage = 'PROSPECT' AND d.stop_reason IS NULL AND (d.name_checked_at IS NULL OR d.name_checked_at < ?2)
      UNION ALL
      SELECT 'prospect', p.id, p.brand, p.event_id, p.name_checked_at, CASE WHEN p.band = 'TITLE' THEN 1 ELSE 1 + p.rank END FROM tlc_prospect p
-      WHERE p.event_id = ?1 AND p.promoted_at IS NULL AND p.dropped_reason IS NULL AND NOT ${namedSql("p")} AND (p.name_checked_at IS NULL OR p.name_checked_at < ?2)
+      WHERE p.event_id = ?1 AND p.promoted_at IS NULL AND p.dropped_reason IS NULL AND NOT ${namedSql("p")} AND (p.name_checked_at IS NULL OR p.name_checked_at < ?2))
       ORDER BY at IS NOT NULL, at, band, brand LIMIT ?3`,
   ).bind(eventId, before, limit).all<NameWanted>()).results ?? [];
 }

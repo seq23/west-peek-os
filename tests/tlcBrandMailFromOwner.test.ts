@@ -1,4 +1,5 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { contactsAreChecked } from "./helpers/namedContacts";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -64,6 +65,7 @@ describe("in the database", () => {
   beforeAll(async () => {
     t = await createTestDb();
     env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Env;
+    await contactsAreChecked(t.db);
     vi.stubGlobal("fetch", async (url: string | URL | Request) => {
       calls.push(String(url));
       if (String(url) === "https://oauth2.googleapis.com/token") return new Response(JSON.stringify({ error: "unauthorized_client" }), { status: 401 });

@@ -1,4 +1,5 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { contactsAreChecked } from "./helpers/namedContacts";
 import { DRIP_STEP_2_RULE } from "../src/shared/tlc/dripPolicy";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
@@ -7,7 +8,6 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { applyGoNoGo, armOwnerFollowUps, contentHashes, openBrandBatchCard, runDrip, type TlcEventRow } from "../src/worker/services/learningClub";
 import { sendDraftNotice, unlistedDrafts } from "../src/worker/services/tlcDraftNotice";
-import { wayInCandidates, wayInFallback } from "../src/worker/services/tlcMustPitch";
 import { brandStageWords, buildRoundup, roundupDue, sendWeeklyRoundup } from "../src/worker/services/tlcRoundup";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { stageAfterReply } from "../src/shared/tlc/brandReply";
@@ -43,6 +43,7 @@ const sentMailbox = gmailReadStub({ sentMail: true });
 beforeAll(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await contactsAreChecked(t.db);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     // Her mailbox, for reads: a follow-up goes only as a reply on its first email's conversation (tlcBrandThread.ts).
     const read = sentMailbox(String(url));
@@ -137,34 +138,6 @@ describe("B · a brand she emailed herself gets its follow-ups, the first with t
     expect((JSON.parse(m.payload_json) as { attachments: Array<{ filename: string; contentType: string }> }).attachments).toEqual([expect.objectContaining({ contentType: "application/pdf" })]);
     // Armed once: a draft exists now, so nothing re-arms it (a skip would leave it HELD, still never re-armed).
     expect(await armOwnerFollowUps(env, MONDAY)).toEqual([]);
-  });
-});
-
-describe("C · a must-pitch brand never waits on her for an address", () => {
-  it("tries Wynn's found address, then the brand's own role inboxes; the first NeverBounce-valid one queues it", async () => {
-    expect(wayInCandidates({ brand: "Harlem Perfume Co.", why: "no address on a page", pages_checked_json: JSON.stringify(["https://www.harlemperfumeco.com/pages/contact", "https://www.linkedin.com/company/x"]), found_email: null }).slice(0, 2))
-      .toEqual(["partnerships@harlemperfumeco.com", "partners@harlemperfumeco.com"]);
-    // Dedcool is on her seeded list for February.
-    await env.WP_OS_DB.prepare("INSERT INTO tlc_way_in (brand_key, brand, firm_scope, state, months_json, pages_checked_json, why, opened_at, checked_at, changed_at, found_email) VALUES ('dedcool', 'Dedcool', 'west-peek', 'OPEN', '[\"2027-02\"]', '[\"https://dedcool.example/pages/contact\"]', 'collabs@dedcool.example is not on https://dedcool.example/pages/contact', ?1, ?1, ?1, 'collabs@dedcool.example')").bind(MONDAY.toISOString()).run();
-    const asked: string[] = [];
-    const out = await wayInFallback(env, MONDAY, "west-peek", async (e) => { asked.push(e); return e === "partnerships@dedcool.example" ? "valid" : "refused"; });
-    expect(asked.slice(0, 2)).toEqual(["collabs@dedcool.example", "partnerships@dedcool.example"]);
-    expect(out.queued.some((q) => q.startsWith("Dedcool"))).toBe(true);
-    const d = await env.WP_OS_DB.prepare("SELECT contact_email, contact_source_url, stage FROM tlc_deal WHERE brand = 'Dedcool' AND event_id = 'tlc_2027-02'").first<{ contact_email: string; contact_source_url: string; stage: string }>();
-    expect(d).toEqual({ contact_email: "partnerships@dedcool.example", contact_source_url: "neverbounce-valid:partnerships@dedcool.example", stage: "PROSPECT" });
-    expect((await env.WP_OS_DB.prepare("SELECT state FROM tlc_way_in WHERE brand_key = 'dedcool'").first<{ state: string }>())?.state).toBe("FOUND");
-  });
-
-  it("none valid: the item stays open and is not re-checked (or re-charged) until next week", async () => {
-    await env.WP_OS_DB.prepare("INSERT INTO tlc_way_in (brand_key, brand, firm_scope, state, months_json, pages_checked_json, why, opened_at, checked_at, changed_at) VALUES ('phlur', 'Phlur', 'west-peek', 'OPEN', '[\"2027-02\"]', '[]', 'no address on a page', ?1, ?1, ?1)").bind(MONDAY.toISOString()).run();
-    let n = 0;
-    await wayInFallback(env, MONDAY, "west-peek", async () => { n += 1; return "refused"; });
-    expect(n).toBeGreaterThan(0);
-    expect(n).toBeLessThanOrEqual(6);
-    const again = n;
-    await wayInFallback(env, new Date(MONDAY.getTime() + 86_400_000), "west-peek", async () => { n += 1; return "refused"; });
-    expect(n).toBe(again);
-    expect((await env.WP_OS_DB.prepare("SELECT state FROM tlc_way_in WHERE brand_key = 'phlur'").first<{ state: string }>())?.state).toBe("OPEN");
   });
 });
 

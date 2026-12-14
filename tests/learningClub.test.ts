@@ -1,4 +1,5 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { contactsAreChecked } from "./helpers/namedContacts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
@@ -382,6 +383,7 @@ const picksJson = (months: string[], topics: string[]) => JSON.stringify({
 beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>);
+  await contactsAreChecked(t.db);
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_parker','aie_wynn')").run();
 });
 afterAll(async () => { await disposeTestDb(t); });

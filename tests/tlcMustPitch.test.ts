@@ -1,4 +1,5 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { contactsAreChecked } from "./helpers/namedContacts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { addressesPassed } from "./helpers/addressCheck";
@@ -70,6 +71,7 @@ async function batch(now: Date, answer: unknown, pages: Record<string, string> =
 beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>);
+  await contactsAreChecked(t.db);
   for (const [m, d, topic] of [["2027-01", "2027-01-21", "The Longevity Reset"], ["2027-02", "2027-02-11", "Fragrance Lab: AI meets the nose"], ["2027-03", "2027-03-18", "Build Your Own AI Agent"]] as const) {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token) VALUES (?1, ?2, ?3, 'EVENING', ?4, 'A hands-on evening.', 'TOPIC_READY', '[]', ?5)")
       .bind(`tlc_${m}`, m, d, topic, `${m.replace("-", "")}`.padEnd(32, "a")).run();
