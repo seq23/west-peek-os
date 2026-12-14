@@ -739,7 +739,7 @@ export async function runModel(opts, deps = {}) {
   const brainSpent = deps.brainSpent ?? claudeSpentUsage;
   const r = await runInOrder({
     route,
-    runBrain: deps.runBrain ?? (() => spawnClaude(opts)),
+    runBrain: deps.runBrain ?? (() => spawnClaude({ ...opts, model: route.models?.claude ?? opts.model })),
     runWorker: deps.runWorker ?? (() => spawnCodex(opts)),
     // agy (her Google AI Pro plan) stands in the row where the chain list puts it; skipped by name at 0% (model plan draft 3).
     // A caller that injects its own Claude or Codex (a test, a dry run) never starts the real agy by accident.
