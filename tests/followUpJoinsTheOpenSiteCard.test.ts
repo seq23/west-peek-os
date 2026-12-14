@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
-import { openSiteCardFor, steerFromReply } from "../src/worker/services/emailThread";
+import { openSiteCardFor, startThread, steerFromReply } from "../src/worker/services/emailThread";
+import { threadReference } from "../src/shared/email/thread";
+import { createWorkCardInternal } from "../src/worker/services/workCards";
+import { systemIdentity } from "../src/worker/services/dealIntake";
 import { blockCard } from "../src/worker/services/blocks";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
@@ -192,6 +195,39 @@ describe("a partner's new email about an open site job is a follow-up on that jo
     expect(note?.body).toMatch(/remove my email/);
     expect(stripLateThreadPrefix(note!.body).late, "the runner treats it like a late reply: it can approve or force nothing").toBe(true);
     expect(await cardCount()).toBe(before);
+  });
+
+  /*
+   * 14 DEC 2026, wc_5f2e58ee: Scooter's "push the voting fix ... live tonight" came back on the thread of a DONE card for
+   * the same site while the fix itself waited on his word. The build door opened a second card; the open one never heard him.
+   */
+  async function doneSiteCardThread(title: string): Promise<{ cardId: string; token: string }> {
+    const card = await createWorkCardInternal(env, systemIdentity(), { title, owner_type: "AI", owner_id: "aie_porter", firm_scope: "west-peek", priority: "NORMAL" } as never);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2, state = 'DONE' WHERE id = ?1").bind(card.id, SCOOTER).run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE' WHERE id = ?1").bind(card.id).run();
+    const { token } = await startThread(env, { objectType: "work_card", objectId: card.id, cardKind: "WEB_PROPERTY_CHANGE", employee: "Porter", to: SCOOTER, subject: `Porter: ${title}: it is live`, firmScope: "west-peek" });
+    return { cardId: card.id, token };
+  }
+  const replyOn = (token: string, subject: string, body: string) =>
+    steerFromReply(env, { fromHeader: `Scooter Taylor <${SCOOTER}>`, authenticationResults: GOOD_AUTH, subject, raw: [`From: Scooter Taylor <${SCOOTER}>`, "To: os@joinwestpeek.com", `Subject: ${subject}`, "", body, "", "On Sun, 13 Dec 2026 at 12:12, Porter <porter@joinwestpeek.com> wrote:", "> It is live."].join("\n"), inReplyTo: threadReference(token), references: null, emlKey: null });
+
+  it("A REPLY ON A FINISHED JOB'S THREAD ABOUT THE SAME SITE STEERS THE OPEN JOB: no second card, kept as instructions, the done card stays done", async () => {
+    const done = await doneSiteCardThread("Change joinwestpeek.com: the hero");
+    const before = await cardCount();
+    const out = await replyOn(done.token, "Re: Porter: Change joinwestpeek.com: the hero: it is live", "Hey Porter!\n\nPlease push the community site (joinwestpeek.com) Update form fix live tonight.");
+    expect(out.steered).toBe(true);
+    expect(out.thread?.object_id, "the open job for that site is steered, not the finished card").toBe(porterId);
+    expect(await cardCount(), "no stray card for the same site").toBe(before);
+    expect(out.answered, "a reply on another job's thread never answers this job's block").toBe(false);
+    const note = await env.WP_OS_DB.prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(porterId).first<{ body: string }>();
+    expect(note?.body).toMatch(/Update form fix live tonight/);
+    expect((await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(done.cardId).first<{ state: string }>())?.state).toBe("DONE");
+  });
+
+  it("a reply on a finished job's thread about ANOTHER site never joins the open job", async () => {
+    const done = await doneSiteCardThread("Change westpeek.live: the tagline");
+    const out = await replyOn(done.token, "Re: Porter: Change westpeek.live: the tagline: it is live", "Thanks! Can you also change the tagline on westpeek.live to say Live every Thursday?");
+    expect(out.thread?.object_id).not.toBe(porterId);
   });
 
   it("at the door, the same new-subject email creates nothing", async () => {
