@@ -49,7 +49,7 @@ const MAX_ASKS = 12;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
 /** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
-export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null; dryRun?: boolean }) => Promise<ReadOut>;
+export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null; dryRun?: boolean; expectedOutputTokens?: number }) => Promise<ReadOut>;
 /**
  * What one reader gave back. `reader` names who answered (CLAUDE, CODEX, WORKERS_AI, GEMINI). `out` says the reader
  * was not there to ask (usage spent, Mac asleep, no binding, the privacy router refused it): not a failed read, so
@@ -99,7 +99,7 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: ask.sensitivity as never,
-      budgetContext: { judgement: true, neverPaid: true, expectedOutputTokens: 700, ...ask.budgetContext, ...(input.confidential === true ? { confidential: true } : {}) },
+      budgetContext: { judgement: true, neverPaid: true, expectedOutputTokens: input.expectedOutputTokens ?? 700, ...ask.budgetContext, ...(input.confidential === true ? { confidential: true } : {}) },
       routing: { category: "OPERATIONS" },
     });
     // The lane that answered, read back from the run row (a chain that moved on rewrote it there).
@@ -717,7 +717,7 @@ export function parseUnderstood(text: string, written: string, files: readonly s
 /** How much of the OS's OTHER context (profile, practices, the card) rides beside the brain's sections, which are never cut. */
 export const KNOWN_OTHER_MAX = 4000;
 
-function understoodPrompt(subject: string, written: string, files: readonly string[] = [], known = "", today = centralDay(new Date()), wrote: Date = new Date()): string {
+export function understoodPrompt(subject: string, written: string, files: readonly string[] = [], known = "", today = centralDay(new Date()), wrote: Date = new Date()): string {
   return [
     "A Managing Partner of the firm just emailed the work below. List each separate thing he is asking for.",
     "Rules: copy his EXACT words for each ask (a phrase or sentence from his email, unchanged, no rewording, no summary): asks.",
@@ -762,13 +762,37 @@ interface Candidate {
   held_reason: string | null;
 }
 
-async function wordsOf(env: Env, row: Candidate): Promise<string> {
+/** What the door kept of the chief's one read of a new email, for the sweep to settle (`replyIntent.ts#oneReadOf`). */
+interface DoorRead { words: string; text: string; reader: string | null; runId: string | null }
+
+/**
+ * THE CHIEF'S READ, KEPT FOR THE SWEEP (13 Dec 2026: one read per new email). The row is the sweep's own claim, left
+ * waiting exactly as a row with no reader is, so the next tick takes it, the card waits for it, and a lost answer is
+ * simply read again. `saveBrief` writes the finished brief over it.
+ */
+export async function keepDoorRead(env: Env, input: { inboundId: string; cardId: string; read: DoorRead }): Promise<void> {
+  await env.WP_OS_DB.prepare(
+    `INSERT OR IGNORE INTO partner_understood (inbound_message_id, work_card_id, partner_email, firm_scope, detail, brief_json)
+       SELECT id, ?2, lower(json_extract(mail_authority_json, '$.partner')), firm_scope, ?3, ?4 FROM inbound_message WHERE id = ?1 AND json_extract(mail_authority_json, '$.partner') IS NOT NULL`,
+  )
+    .bind(input.inboundId, input.cardId, `${WAITING_FOR_READER}: read at the door; the Got it is next`, JSON.stringify({ door: input.read }))
+    .run();
+}
+
+async function doorReadOf(env: Env, inboundId: string): Promise<DoorRead | null> {
+  const row = await env.WP_OS_DB.prepare("SELECT json_extract(brief_json, '$.door') AS door FROM partner_understood WHERE inbound_message_id = ?1").bind(inboundId).first<{ door: string | null }>().catch(() => null);
+  const door = row?.door ? (JSON.parse(row.door) as DoorRead) : null;
+  return door && readStructured(UNDERSTOOD_OUTPUT, door.text) ? door : null;
+}
+
+async function wordsOf(env: Env, row: Candidate, door: DoorRead | null): Promise<string> {
   // WHAT THE DOOR ACTUALLY READ (15 Nov 2026): a reply's steer carries his typed words AND each voice note's and linked
   // recording's transcript, so the Got it answers what was heard, never only what was typed.
   if (row.message_id) {
     const steer = await env.WP_OS_DB.prepare("SELECT body FROM work_steer WHERE message_id = ?1 ORDER BY created_at DESC LIMIT 1").bind(row.message_id).first<{ body: string }>().catch(() => null);
     if (steer?.body?.trim()) return steer.body.trim();
   }
+  if (door) return door.words;
   let raw = "";
   try {
     raw = row.r2_key && env.WP_OS_DOCUMENTS ? ((await (await env.WP_OS_DOCUMENTS.get(row.r2_key))?.text()) ?? "") : "";
@@ -896,7 +920,7 @@ export async function briefBlockFor(env: Env, cardId: string): Promise<string> {
   const rows = (
     await env.WP_OS_DB.prepare(
       `SELECT u.inbound_message_id AS id, u.brief_json, u.reader, m.received_at FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id
-        WHERE u.work_card_id = ?1 AND u.brief_json IS NOT NULL ORDER BY m.received_at DESC LIMIT 3`,
+        WHERE u.work_card_id = ?1 AND u.brief_json IS NOT NULL AND json_extract(u.brief_json, '$.door') IS NULL ORDER BY m.received_at DESC LIMIT 3`,
     )
       .bind(cardId)
       .all<{ id: string; brief_json: string; reader: string | null; received_at: string }>()
@@ -961,7 +985,7 @@ export async function sendUnderstoodReplies(env: Env, now: Date, read: SeatRead 
             -- Not answered yet, or claimed and waiting for a reader that was there and failed (read again).
             AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id AND NOT (u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%'))
           -- New mail before mail already waiting, so one long wait never holds a fresh email back.
-          ORDER BY EXISTS (SELECT 1 FROM partner_understood x WHERE x.inbound_message_id = m.id) ASC, m.received_at ASC
+          ORDER BY EXISTS (SELECT 1 FROM partner_understood x WHERE x.inbound_message_id = m.id AND x.brief_json IS NULL) ASC, m.received_at ASC
           LIMIT ?3`,
       )
         .bind(since, until, UNDERSTOOD_PER_TICK, new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
@@ -1019,7 +1043,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     .bind(row.id, row.card_id, partner?.email ?? String(row.partner ?? ""), row.firm_scope)
     .run();
   if ((claimed.meta?.changes ?? 0) !== 1) {
-    const retaken = await env.WP_OS_DB.prepare(`UPDATE partner_understood SET detail = 'reading again' WHERE inbound_message_id = ?1 AND state = 'CLAIMED' AND detail LIKE '${WAITING_FOR_READER}%'`).bind(row.id).run();
+    const retaken = await env.WP_OS_DB.prepare(`UPDATE partner_understood SET detail = 'reading again', work_card_id = ?2 WHERE inbound_message_id = ?1 AND state = 'CLAIMED' AND detail LIKE '${WAITING_FOR_READER}%'`).bind(row.id, row.card_id).run();
     if ((retaken.meta?.changes ?? 0) !== 1) return false;
   }
   if (!partner) {
@@ -1027,7 +1051,8 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     return false;
   }
 
-  const written = await wordsOf(env, row);
+  const door = await doorReadOf(env, row.id);
+  const written = await wordsOf(env, row, door);
   const subject = (row.subject ?? "").trim() || row.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || row.title;
   const filed = ((await env.WP_OS_DB.prepare("SELECT filename FROM request_attachment WHERE work_card_id = ?1 AND created_at >= ?2 ORDER BY created_at, filename").bind(row.card_id, row.received_at).all<{ filename: string }>().catch(() => ({ results: [] as Array<{ filename: string }> }))).results ?? []).map((r) => r.filename);
   const known = await knownFor(env, row.card_id, row.firm_scope, partner.email, written);
@@ -1045,7 +1070,16 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const { otherOpenJobs, otherJobsText } = await import("./firstReadDecides");
   const others = isReply ? otherJobsText(await otherOpenJobs(env, row.card_id, partner.email), row.title) : "";
   if (others) known.text = [known.text, others].filter(Boolean).join("\n\n");
-  const understood = await understand(env, { subject, written, read, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at), from: partner.email });
+  /*
+   * NO SECOND READ (13 Dec 2026). The chief read this new email where it came in, and that answer is the first read. It is
+   * read again only when there is something the door could not have seen: a voice note heard since, his other open jobs
+   * (for an email that joined one), or a question waiting for his answer.
+   */
+  const doorServes = door && !others && !asked && !/(?:^|\n)Voice note \(/.test(written);
+  const ladder: readonly Reader[] = typeof read === "function" ? [{ name: "SEAT", read }] : read;
+  // The door's answer is the first rung: one with none of his asks in it goes on to a model in this same tick, never round and round.
+  const reader = doorServes ? [{ name: "DOOR", read: async () => ({ ok: true, text: door.text, detail: "read at the door", runId: door.runId, reader: door.reader }) }, ...ladder] : ladder;
+  const understood = await understand(env, { subject, written, read: reader, employeeId: row.owner_id, firmScope: row.firm_scope, files: filed, known: known.text, standingHolds: known.standingHolds, today: centralDay(new Date(row.received_at)), wrote: new Date(row.received_at), from: partner.email });
   /*
    * NOTHING IS ACTED ON BEFORE A MODEL HAS READ IT (her ruling 10 Dec 2026: "nothing acted on before the read"). No
    * model read his words (every reader out or failed, whatever the age): the row stays claimed and the next tick reads

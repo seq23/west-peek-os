@@ -1038,7 +1038,7 @@ export async function openAssignmentCard(
     receivedTldr?: string | null;
     /** A thread token an earlier note to this partner carried, so the RECEIVED lands in the same conversation. */
     replyOnThread?: string | null;
-    /** The plain-words reader, injectable so a test proves the routing without a model. */
+    /** The chief's one read of this email (`replyIntent.ts#oneReadOf`), or a test's reader. */
     readWords?: ReplyIntentReader;
   },
 ): Promise<string> {
@@ -1360,7 +1360,7 @@ export async function openAssignmentCard(
 /** The one reader, at the front door: the subject and what the partner wrote. */
 async function readPlainWords(env: Env, cardId: string, input: { subject: string; partnerAddress: string; readWords?: ReplyIntentReader }, written: string, sites?: SiteChoice): Promise<ReplyIntent> {
   const words = `${strippedSubject(input.subject)}\n\n${written}`.trim();
-  return readReplyIntent(env, { cardId, firmScope: FIRM_SCOPE, text: words, from: input.partnerAddress, where: "a new email to the firm's operating system (os@), not a reply; no job is open for it yet", ...(sites ? { sites } : {}) }, input.readWords ?? defaultReadReplyIntent);
+  return readReplyIntent(env, { cardId, firmScope: FIRM_SCOPE, text: words, from: input.partnerAddress, newEmail: true, where: "a new email to the firm's operating system (os@), not a reply; no job is open for it yet", ...(sites ? { sites } : {}) }, input.readWords ?? defaultReadReplyIntent);
 }
 
 /**
