@@ -76,7 +76,7 @@ export function check(src) {
   if (!/due > dripEndsAt\(firstSentAt\) \? null/.test(shared)) f.push("nextDripAt no longer refuses a follow-up after day 14");
   if (!/if \(dripWindowClosed\(deal\.drip_step, deal\.first_sent_at/.test(service) || !/if \(dripWindowClosed\(m\.step, deal\.first_sent_at/.test(service)) f.push("the drip no longer checks day 14 both before drafting and before sending a follow-up");
   if (!/DRIP_POLICY_FIRST_STEP = 1;/.test(dripPolicy) || !/DRIP_POLICY_LAST_STEP = TLC_DRIP_DAYS\.length - 1;/.test(dripPolicy)) f.push("the follow-up policy's steps moved: it must be steps 1 to the last, never email 1");
-  if (!/m\.step BETWEEN \?3 AND \?4[\s\S]{0,200}\.bind\(card\.object_id, card\.id, DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP\)/.test(authorize)) f.push("the authorizer no longer limits the policy decider to the drip's follow-ups");
+  if (!/if \(card\.decided_by === DRIP_STEP_2_POLICY\)\s*\{\s*return \{ ok: false, reason: "receipt_policy_not_applicable" \};/.test(authorize)) f.push("the authorizer no longer refuses silent DRIP_STEP_2_POLICY auto-approval");
   if (!/step BETWEEN \?2 AND \?3"\)\s*\.bind\(requestId, DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP\)/.test(executor)) f.push("the executor's owner guard no longer limits what passes without her to the drip's follow-ups");
   if (!/kind === "COMPLAINED"\)[\s\S]{0,200}pauseForSpamComplaint\(/.test(service)) f.push("a spam complaint no longer pauses brand sending");
   if (!/putSetting\(env, BRAND_SEND_SETTING, "off"/.test(spamPause)) f.push("the spam-complaint pause no longer turns the brand-send switch off");
@@ -215,7 +215,7 @@ function selfTest() {
     ["late follow-up drafted", { service: good.service.replace("if (dripWindowClosed(deal.drip_step, deal.first_sent_at", "if (false && dripWindowClosed(deal.drip_step, deal.first_sent_at") }],
     ["late follow-up sent", { service: good.service.replace("if (dripWindowClosed(m.step, deal.first_sent_at", "if (false && dripWindowClosed(m.step, deal.first_sent_at") }],
     ["policy sends email 1", { dripPolicy: good.dripPolicy.replace("DRIP_POLICY_FIRST_STEP = 1;", "DRIP_POLICY_FIRST_STEP = 0;") }],
-    ["authorizer any step", { authorize: good.authorize.replace("m.step BETWEEN ?3 AND ?4", "m.step >= 0") }],
+    ["authorizer allows silent drip policy", { authorize: good.authorize.replace('return { ok: false, reason: "receipt_policy_not_applicable" };', 'return { ok: true, reason: "receipt_valid_policy_drip_step_2", card };') }],
     ["executor any step", { executor: good.executor.replace("step BETWEEN ?2 AND ?3\")", "step >= 0\")") }],
     ["complaint ignored", { service: good.service.replace("pauseForSpamComplaint(env,", "noteComplaint(env,") }],
     ["complaint leaves switch on", { spamPause: good.spamPause.replace('putSetting(env, BRAND_SEND_SETTING, "off"', 'putSetting(env, "brand_send_note", "off"') }],
