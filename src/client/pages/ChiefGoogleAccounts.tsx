@@ -6,6 +6,8 @@ interface Account {
   address: string;
   enabled: boolean;
   disconnecting: boolean;
+  /** False for the firm's shared inbox when the other partner connected it: usable, but theirs to switch off. */
+  mine: boolean;
 }
 
 export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) {
@@ -13,10 +15,8 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
   const { data, loading, status, reload } = useApi<{ accounts: Account[] }>(path);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [consent, setConsent] = useState("");
   const [disconnect, setDisconnect] = useState<string | null>(null);
-  const typedYesRequired = id === "aie_walker";
-  const disabled = busy || (typedYesRequired && consent !== "yes");
+  const disabled = busy;
 
   useEffect(() => {
     const location = new URL(window.location.href);
@@ -33,14 +33,13 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
     setBusy(true);
     setNotice("");
     const response = await api<{ url?: string; detail?: string }>(path, {
-      method: "POST", body: { ...action, ...(typedYesRequired ? { consent } : {}) },
+      method: "POST", body: action,
     });
     if (response.status === 200 && response.data?.url) {
       window.location.assign(response.data.url);
       return;
     }
     setBusy(false);
-    setConsent("");
     setDisconnect(null);
     setNotice(response.status === 200 ? "Google access updated." : response.data?.detail ?? "Could not update Google access.");
     reload();
@@ -54,13 +53,13 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
         {name} never sends mail from it, never shares or deletes a file for good, and never invites anyone outside the firm.
         It changes only files and events no one outside the firm can see, so it also reads who your calendar is shared with.
         Personal Gmail is included.</p>
-      {typedYesRequired && <label htmlFor={`google-yes-${id}`}>Type yes for each account change
-        <input id={`google-yes-${id}`} value={consent} onChange={(event) => setConsent(event.target.value)} maxLength={3} autoComplete="off" />
-      </label>}
       {loading && !data && <p>Loading accounts…</p>}
       {status !== null && status !== 200 && <p>Could not load Google accounts. <button type="button" onClick={reload}>Try again</button></p>}
       {notice && <p role="status">{notice}</p>}
-      {data?.accounts.map((account) => (
+      {data?.accounts.filter((account) => !account.mine).map((account) => (
+        <p key={account.address} style={{ overflowWrap: "anywhere" }}>{account.address} · {account.enabled && !account.disconnecting ? "On" : "Off"} · shared by both chiefs, connected by the other partner</p>
+      ))}
+      {data?.accounts.filter((account) => account.mine).map((account) => (
         <div className="form-row" key={account.address}>
           <p style={{ overflowWrap: "anywhere" }}>{account.address} · {account.disconnecting ? "Revocation pending" : account.enabled ? "On" : "Off"}</p>
           <button type="button" role="switch" aria-checked={account.enabled} aria-label={`Access to ${account.address}`}

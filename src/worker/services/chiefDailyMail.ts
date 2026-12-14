@@ -24,7 +24,9 @@ export type MailAccount = { account: string; ok: true; threads: Thread[]; more: 
 async function readableInboxes(env: Env, chief: string): Promise<string[]> {
   const seat = chiefSessionFor(chief);
   if (!seat) return [];
-  const listed = (await chiefAccountList(env, seat.principal.firmUserId)).filter((a) => a.enabled && !a.disconnecting);
+  // The shared inbox is in the daily read of the chief whose partner connected it, so the two never both work one email;
+  // the other chief opens it on request, through the same door.
+  const listed = (await chiefAccountList(env, seat.principal.firmUserId)).filter((a) => a.mine && a.enabled && !a.disconnecting);
   const allowed: string[] = [];
   for (const { address } of listed) if (await chiefAccountGate(env, chief, address, "gmail")) allowed.push(address);
   return allowed;
