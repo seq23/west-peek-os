@@ -803,6 +803,17 @@ async function wordsOf(env: Env, row: Candidate, door: DoorRead | null): Promise
   return own || (row.prompt ?? "").trim() || (row.subject ?? "").trim();
 }
 
+/** The event on a card a new email was handed on as (`dealIntake.ts`): which chief read it, and who got it. */
+export const GAVE_EMAIL_TO = "inbound_email.given_to";
+
+/** "Walker read this and gave it to me.", for the receipt of whoever has the work; null when no chief handed it on. */
+export async function whoGaveIt(env: Env, cardId: string): Promise<string | null> {
+  const row = await env.WP_OS_DB.prepare(
+    "SELECT json_extract(payload_json, '$.chief') AS chief, json_extract(payload_json, '$.chief_read_it') AS own FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = ?2 LIMIT 1",
+  ).bind(cardId, GAVE_EMAIL_TO).first<{ chief: string; own: number }>().catch(() => null);
+  return row ? (row.own ? `${row.chief} read this and gave it to me.` : `This was read for ${row.chief} and given to me.`) : null;
+}
+
 async function employeeName(env: Env, id: string | null): Promise<string> {
   if (!id) return "West Peek";
   const row = await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(id).first<{ name: string }>();
@@ -1164,7 +1175,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   }
   const unopened = await filesNotOpened(env, row.card_id, row.received_at);
   const who = await employeeName(env, row.owner_id);
-  const email = gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds });
+  const email = gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
   const replyOnThread = await threadRootFor(env, row.card_id);
   const result = await sendOrPreview(env, {
     to: partner.email,
@@ -1204,7 +1215,7 @@ export function gotItNext(heldReason: string | null | undefined, next: string): 
 }
 
 /** The "Got it" itself: his asks in his words, every file that could not be opened, what happens next. Pure. */
-export function gotItEmail(input: { employee: string; subject: string; asks: readonly string[]; next: string; unopened: ReadonlyArray<{ filename: string; reason: string }>; noted?: readonly string[]; filed?: readonly string[]; holds?: readonly string[] }) {
+export function gotItEmail(input: { employee: string; subject: string; asks: readonly string[]; next: string; unopened: ReadonlyArray<{ filename: string; reason: string }>; noted?: readonly string[]; filed?: readonly string[]; holds?: readonly string[]; gave?: string | null }) {
   const { asks, next, unopened } = input;
   const holds = input.holds ?? [];
   const filed = input.filed ?? [];
@@ -1248,7 +1259,7 @@ export function gotItEmail(input: { employee: string; subject: string; asks: rea
   return {
     employee: input.employee,
     what: `got it — ${input.subject.slice(0, 80)}`,
-    tldr: `Got it. ${asks.length === 1 ? "One thing" : `${asks.length} things`} you asked, in your words, below. ${next}`,
+    tldr: `Got it. ${input.gave ? `${input.gave} ` : ""}${asks.length === 1 ? "One thing" : `${asks.length} things`} you asked, in your words, below. ${next}`,
     tldrBullets: [] as string[],
     sections,
     details: rest.length ? rest.join("\n\n") : null,

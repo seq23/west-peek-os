@@ -1,3 +1,4 @@
+import { chiefOfStaffFor } from "../../shared/work/chiefOfStaff";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
@@ -1151,7 +1152,7 @@ async function tellPartnerAboutClosedCard(env: Env, card: ClosedCardRow, partner
   const job = card.title.replace(/^Change [^:]+:\s*/, "").replace(/^"|"$/g, "").slice(0, 70);
   const line =
     why === "build"
-      ? `Your email came in as a reply to an older job ("${job}") that is already closed, so nothing started from it. To start it, send the same message as a new email to os@joinwestpeek.com (not a reply), and Porter will pick it up right away. Sequoia has a copy too.`
+      ? `Your email came in as a reply to an older job ("${job}") that is already closed, so nothing started from it. To start it, send the same message as a new email to os@joinwestpeek.com (not a reply), and ${chiefOfStaffFor(partner.fullName)} will read it and get it to the right person. Sequoia has a copy too.`
       : `Your email came in as a reply to an older job ("${job}") that is already closed, and we could not answer it from that job, so Sequoia has it and will reply. If it is a new request, send it as a new email to os@joinwestpeek.com (not a reply) and it will start right away.`;
   await (await import("./handOff")).tellPartner(env, { cardId: card.id, to: partner, label: why === "build" ? "Not started yet" : "One question", line, subjectTail: why === "build" ? "send as a new email" : "with Sequoia", onThread: thread.token });
 }

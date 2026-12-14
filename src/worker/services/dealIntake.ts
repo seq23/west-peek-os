@@ -4,6 +4,7 @@ import { parsePartnerMessageAsk, partnerMessageTitle, toldNames } from "../../sh
 import { addresseeIn, isWebPropertyChange, OS_PROPERTY, OS_REPO, parseWebPropertyAsk, partsFromHosts, registrationsIn, sitesChosen, sitesListFor } from "../../shared/intake/webPropertyChange";
 import { loadRegistry, registerFromEmail, registerNewRepo, registryEntryFor } from "./webPropertyRegistry";
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader, type SiteChoice } from "./replyIntent";
+import { GAVE_EMAIL_TO } from "./partnerUnderstood";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { mailOf, topHeadersOf, type Mail } from "../effects/mail";
 import { storeAttachments } from "./requestMaterials";
@@ -1231,6 +1232,7 @@ export async function openAssignmentCard(
       { why: whyChosen(input.chiefOfStaff, read) },
     );
     if (handed.ok) {
+      await gaveTo(env, handed.cardId, handed.toName, input.chiefOfStaff, read);
       // The title is the email subject: her first clause, cut readably — never the first hard-wrapped
       // line of the email body (`partnerMessageTitle`, card wc_222a10a1).
       await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'PARTNER_MESSAGE', result_recipient = ?2, prompt = ?3, title = ?4 WHERE id = ?1")
@@ -1340,6 +1342,7 @@ export async function openAssignmentCard(
         { why: whyChosen(input.chiefOfStaff, read) },
       );
       if (handed.ok) {
+        await gaveTo(env, handed.cardId, handed.toName, input.chiefOfStaff, read);
         await openWebPropertyChange(env, { cardId: handed.cardId, ask: web, firmScope: FIRM_SCOPE, assumedFrom });
         // The attachments follow the request to Porter's card, and the partner hears RECEIVED —
         // "got it, I'm on it", what was understood, what comes next — once (her decision, 21 Sep).
@@ -1375,6 +1378,19 @@ const whyChosen = (chief: string, read: ReplyIntent): string => `${chiefsReason(
 function chiefsReading(chief: string, read: ReplyIntent): string {
   const as = read.nothing ? "nothing to do" : read.door === "ROUTE" ? `work for ${read.seat ?? "an employee not named"}` : read.door === "BUILD" ? "a build for Porter" : read.door === "ANSWER" ? "a question to answer" : "unclear";
   return `${chief} read this as ${as}: ${whyChosen(chief, read)}`;
+}
+
+/** The hand-off, on the card that got the work: the receipts and the notice say who read the email and who has it from here. */
+async function gaveTo(env: Env, cardId: string, toName: string, chief: string, read: ReplyIntent): Promise<void> {
+  await appendEvent(env, {
+    eventType: GAVE_EMAIL_TO,
+    actorType: "system",
+    actorId: "inbound_email",
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: FIRM_SCOPE,
+    payload: { chief, chief_read_it: Boolean(read.chief), to: toName, reason: chiefsReason(read).slice(0, 300) },
+  }).catch(() => undefined);
 }
 
 /** The one reader, at the front door: the subject and what the partner wrote. */
@@ -1446,6 +1462,7 @@ async function routeByPlainWords(
       { title: strippedSubject(input.subject) || `A partner's email for ${seat.name}`, why: whyChosen(input.chiefOfStaff, read) },
     );
     if (handed.ok) {
+      await gaveTo(env, handed.cardId, handed.toName, input.chiefOfStaff, read);
       await env.WP_OS_DB.prepare("UPDATE request_attachment SET work_card_id = ?2 WHERE work_card_id = ?1").bind(card.id, handed.cardId).run();
       await env.WP_OS_DB.prepare(
         "UPDATE work_card SET state = 'DONE', next_action = NULL, description = substr(COALESCE(description, '') || char(10) || '• ' || ?3 || ' Handed to ' || ?2 || ' as work card ' || ?4 || '.', 1, 16000) WHERE id = ?1",

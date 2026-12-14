@@ -131,7 +131,10 @@ export const NO_TRIGGER_ROUTE = {
    * THE ONE CASE PORTER DOES NOT HAND TO A PERSON, added 9 Sep 2026.
    *
    * Operator: "porter receives and hands to wren or walker and we just email os@joinwestpeek.com".
-   * When Porter can PROVE the message came from a Managing Partner — SPF, DKIM and DMARC all
+   * REPLACED 13 Dec 2026 ("i thought walker and wren checked every email to os@ first?!"): the partner's own chief
+   * reads it first and decides who does it; Porter is one of the people a chief gives work to.
+   *
+   * When the door can PROVE the message came from a Managing Partner — SPF, DKIM and DMARC all
    * passing with an aligned signature, and the sender on a two-address allow-list — waiting for a
    * human to triage it is the wrong answer, because she was asking for something.
    *
@@ -141,8 +144,8 @@ export const NO_TRIGGER_ROUTE = {
    * is deliberately NO hashtag for this: a public word may route, but must never authorise.
    */
   fromAPartner:
-    "If it authenticates as Sequoia or Scooter, Porter hands it straight to their own chief of staff " +
-    "as an assignment. Anything that fails that check is read as mail, never as an instruction.",
+    "If it authenticates as Sequoia or Scooter, their own chief of staff reads it first (Wren for Sequoia, Walker for " +
+    "Scooter) and does it or gives it to the right employee. Anything that fails that check is read as mail, never as an instruction.",
 };
 
 /**

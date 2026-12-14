@@ -36,14 +36,16 @@ own copy), `blogHelp.ts` (below). Each builds the sections; none touches a trans
 
 Send your chief an email at `os@joinwestpeek.com` from your verified partner address, or open your chief under Employees and write in the message box. Sequoia’s messages go to Wren. Scooter’s messages go to Walker. Wren leads the West Peek OS team. Walker works for Scooter and reports to Wren.
 
-A direct email, a message from the employee page and each daily wake use the same Mac session. The chief starts with the partner’s saved preferences and holds. The daily wake queues at 10:00 a.m. Central on the existing Workers schedule. Page replies and the daily session’s report are shown on that partner’s employee page. For an email, keep replying on the thread. Questions about one part of the work can be answered while the rest continues.
+**Who reads it first (13 Dec 2026).** Your own chief reads every new email you send to os@ before anything is done with it, at any hour, knowing your saved preferences. (A #wp tag, the words that start the fund deck, and replies to brand drafts or packets go straight to their own door, as before.) That one read decides who does the work, lists what you asked, and fills the "Got it". Work for someone else goes straight to them, with the chief's name and reason on the card, and the "Got it" says who read it and who has it. Work the chief keeps (a question, several asks at once, anything you address to them by name) opens the chief's full session on the same card. A reply on a job still goes to that job. If the chief's own read fails, a plain read takes its place and the card says so; if no model is free, nothing is done and the email is read again every few minutes.
+
+Work the chief keeps, a message from the employee page and each daily wake use the same Mac session. The chief starts with the partner’s saved preferences and holds. The daily wake queues at 10:00 a.m. Central on the existing Workers schedule. Page replies and the daily session’s report are shown on that partner’s employee page. For an email, keep replying on the thread. Questions about one part of the work can be answered while the rest continues.
 
 Ask in your own words. A request to the chief for a blog draft or a message uses the same session as any other request. Porter’s site and repository work and other specialists’ own work still have their established intake and approval paths. Wednesday prep, Wren’s on-request morning brief, and Walker’s monthly leads note and weekly hire search keep their delivery schedules.
 
 ## A web property change is a routed request worked on her Mac (Plan A, 20 Sep 2026)
 
 A partner emails `os@joinwestpeek.com` naming one of the firm's web properties — **the email is
-the specification** (Porter reads the partner's own words; quoted replies and signatures are
+the specification** (the partner's chief reads it first and gives it to Porter, who works from the partner's own words; quoted replies and signatures are
 stripped) and everything else is an asset it may reference: files attached to the email (kept by
 name, listed under ATTACHMENTS: on the Mac), a **Google Drive folder link** written in the partner's
 own text (never one in a quoted thread), links to pages. "Swap the founders photo for the one
@@ -51,7 +53,7 @@ attached" is a whole request; so is "change the tagline to X". Porter can fetch 
 image by URL when the request says so (source recorded; rights are an ASK unless the asset is the
 partners' own or a featured company's own; a login-only page is a BLOCK).
 
-Open the email to Porter ("Hey Porter") and say "the site": Porter reads it as the property you
+Open the email to Porter ("Hey Porter") and say "the site": your chief reads it as the property you
 last had him on (stated in his RECEIVED email — reply if not), or asks which site if there is
 nothing recent. Reply to any of his notes with "Re:" kept and he reads it as your answer. Any AI
 employee may READ a public page without asking; paying, logging in or submitting still asks.
@@ -70,8 +72,8 @@ and **DONE** with the proof. A change with nothing to ask is built without askin
 
 A partner emails `os@joinwestpeek.com` a **Google Drive folder link** and names one of the firm's
 web properties — `westpeek.ventures`, `westpeekproductions.com` or `joinwestpeek.com` (or "the
-ventures site", "the productions site", "the community site"). Porter reads it at the door
-(`src/shared/intake/webPropertyChange.ts`, called from `openAssignmentCard`): every Drive folder
+ventures site", "the productions site", "the community site"). The partner's chief reads it at the door
+(`openAssignmentCard`) and says which site it is about: every Drive folder
 link on a partner's email is recorded on the card (`work_card.request_json`), and with a property
 named the chief of staff hands the card to **Porter** at once, `kind = 'WEB_PROPERTY_CHANGE'`,
 with the folder, the property and the repo on `web_property_change`. A folder with no property

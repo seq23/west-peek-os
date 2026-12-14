@@ -1607,16 +1607,26 @@ async function handleInboundEmailOnce(
       .bind(authority.partnerAddress!)
       .first<{ id: string }>();
     if (partnerUser) {
+      // Who read it and who has it, from what happened: never a hand-over that did not.
+      const chief = authority.chiefOfStaff!;
+      const read = (await kept.chiefRead.answer()?.catch(() => null)) ?? null;
+      const given = await env.WP_OS_DB.prepare("SELECT k.id, e.name FROM work_card k JOIN ai_employee e ON e.id = k.owner_id WHERE k.assigned_from_card_id = ?1 ORDER BY k.created_at DESC LIMIT 1")
+        .bind(assignmentCardId)
+        .first<{ id: string; name: string }>();
+      const took =
+        read?.source !== "MODEL" ? `Your email is in; ${chief} has not read it yet`
+        : read.chief ? `${chief} read your email and ${given ? `gave it to ${given.name}` : "has it"}`
+        : `Your email was read for ${chief}, ${given ? `and ${given.name} has it` : `who has it`}`;
       await notifyQuietly(env, {
         kind: "MEETING",
         severity: "INFO",
-        title: `${ROUTING_EMPLOYEE} took your email and gave it to ${authority.chiefOfStaff}`,
+        title: took,
         body:
-          `"${summary.subject || "(no subject)"}" arrived at ${INTAKE_MAILBOX}, authenticated as you, and is now a work card ` +
-          `on ${authority.chiefOfStaff}'s desk. Open it on Work to see who it goes to and what happens. ` +
+          `"${summary.subject || "(no subject)"}" arrived at ${INTAKE_MAILBOX}, authenticated as you. ` +
+          `${read?.source !== "MODEL" ? "No model was free to read it, so it is read again every few minutes until one is. " : ""}Open it on Work to see what happens. ` +
           `It cannot approve anything or send anything outside the firm — those still come back to you.`,
         objectType: "work_card",
-        objectId: assignmentCardId,
+        objectId: given?.id ?? assignmentCardId,
         firmUserId: partnerUser.id,
         dedupeKey: `mail_assignment:${assignmentCardId}`,
         firmScope,

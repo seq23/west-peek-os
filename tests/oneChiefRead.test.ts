@@ -60,6 +60,8 @@ beforeEach(() => {
   chiefFails = false;
 });
 
+/** The bell on Scooter's desk for that email. */
+const notice = async (subject: string) => (await t.db.prepare("SELECT title FROM notification WHERE body LIKE ?1 ORDER BY created_at DESC LIMIT 1").bind(`"${subject}" arrived at%`).first<{ title: string }>())?.title;
 /** Every tick until the mail in hand is settled (a tick takes two). */
 const sweep = async () => { for (let i = 0; i < 3; i += 1) await sendUnderstoodReplies(env, new Date()); };
 
@@ -72,6 +74,9 @@ describe("one new email costs one read, by the writer's own chief", () => {
     await sweep();
     expect(asked, "the sweep asks no model again").toHaveLength(1);
     expect(sent.map((s) => s.to)).toEqual([SCOOTER]);
+    expect(sent[0]!.text, "Walker kept it, so his own receipt names no one else").not.toContain("gave it to me");
+    expect(sent[0]!.text).toContain("— Walker");
+    expect(await notice("March dinner")).toBe("Walker read your email and has it");
     expect(sent[0]!.text).toContain(ASK);
     const [card] = await cards("March dinner");
     const brief = await briefBlockFor(env, card!.id);
@@ -87,6 +92,9 @@ describe("one new email costs one read, by the writer's own chief", () => {
     await sweep();
     expect(asked).toHaveLength(1);
     const wynn = (await cards("Venue list")).find((c) => c.owner_id === "aie_wynn");
+    expect(sent.at(-1)!.text).toContain("Walker read this and gave it to me.");
+    expect(sent.at(-1)!.text).toContain("— Wynn");
+    expect(await notice("Venue list")).toBe("Walker read your email and gave it to Wynn");
     expect(await briefBlockFor(env, wynn!.id)).toContain(ASK);
   });
 
@@ -97,6 +105,7 @@ describe("one new email costs one read, by the writer's own chief", () => {
     answer = both({ door: "BUILD", buildIn: "EXISTING", sites: ["westpeek.live"], reason: "another site" }, firstRead({ asks: ["update the rooms section on westpeek.live"] }));
     await deliver("Rooms page", "Porter, update the rooms section on westpeek.live.");
     expect(asked).toHaveLength(1);
+    expect(sent.at(-1)!.text, "Porter's receipt says who read it").toContain("Walker read this and gave it to me.");
     const open = await t.db.prepare("SELECT COUNT(*) AS n FROM web_property_change").first<{ n: number }>();
     expect(open!.n).toBe(2);
     await sweep();
@@ -188,6 +197,7 @@ describe("the chief's read decides before any name or pattern in the words does"
     await deliver("Plain read", `Please ${ASK}.`);
     const found = await all("Plain read");
     expect(found.find((c) => c.owner_id === "aie_wynn")!.description).toContain("Walker's own read did not finish");
+    expect(await notice("Plain read")).toBe("Your email was read for Walker, and Wynn has it");
   });
 
   it("no model at all: nothing is handed on from the words, the card waits, and a note to Walker by name opens his session", async () => {
@@ -197,6 +207,7 @@ describe("the chief's read decides before any name or pattern in the words does"
     expect(more).toEqual([]);
     expect(waiting!.kind).toBeNull();
     expect(waiting!.next_action).toContain("Waiting for a model to read this email");
+    expect(await notice("Nobody home")).toBe("Your email is in; Walker has not read it yet");
     await deliver("Nobody home two", "Walker, where are we on the hall?");
     expect((await all("Nobody home two")).map((c) => c.kind)).toEqual(["PARTNER_SESSION"]);
   });
