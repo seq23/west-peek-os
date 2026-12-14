@@ -49,8 +49,6 @@ import {
   LOCAL_JOB_RUN_KIND,
   WEB_PROPERTY_CHANGE_KIND,
   localJobKind,
-  macDayOpenedAt,
-  macDayWords,
   readLocalJobReport,
   type ClaudeModelAlias,
   type LocalJobPart,
@@ -503,25 +501,7 @@ export async function sendStuck(env: Env, card: WebPropertyChangeCard, cause: st
  * asleep, that Porter starts the moment it wakes, and that the owner of the Mac can be asked to wake
  * it. The subject says "Waiting for the Mac", never "Blocked"; the card is not blocked either.
  */
-export async function sendAsleep(env: Env, card: WebPropertyChangeCard, cause: string, reason: string, overnight = false): Promise<{ sent: boolean; reason: string }> {
-  /*
-   * OUTSIDE THE MAC'S DAY (22 Nov 2026, #572): the claimer takes work only `macDayWords()`. A job queued at night is
-   * not a sleeping Mac and must not be called one; the partner hears, once, that it starts when the Mac's day opens.
-   * Never "if you want it sooner, tell Sequoia": the hours are hers to keep.
-   */
-  if (overnight) {
-    return tellRequester(env, card, { kind: "STUCK", cause }, {
-      what: stageSubject((await porterContext(env, card.id))?.title ?? card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").slice(0, 60), STAGE.ASLEEP),
-      tldr: `Queued: I build on Sequoia's Mac, which takes work ${macDayWords()}, so this starts when it next opens. Nothing you sent is lost and nothing is needed from you.`,
-      sections: [
-        { label: "Why", bullets: [reason] },
-        {
-          label: "What happens next",
-          bullets: ["The job waits in the queue and starts by itself when the Mac's day opens; you hear from me as it goes.", `The card: https://os.joinwestpeek.com/#/work (card ${card.id})`],
-        },
-      ],
-    });
-  }
+export async function sendAsleep(env: Env, card: WebPropertyChangeCard, cause: string, reason: string): Promise<{ sent: boolean; reason: string }> {
   return tellRequester(env, card, { kind: "STUCK", cause }, {
     what: stageSubject((await porterContext(env, card.id))?.title ?? card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").slice(0, 60), STAGE.ASLEEP),
     tldr: `Not started yet: the lane I build on (Sequoia's Mac) is asleep. I'll get to work the moment it wakes; nothing you sent is lost.`,
@@ -530,7 +510,7 @@ export async function sendAsleep(env: Env, card: WebPropertyChangeCard, cause: s
       {
         label: "What happens next",
         bullets: [
-          `The job waits in the queue and runs by itself when the Mac wakes (it takes work ${macDayWords()}); I do not need anything from you.`,
+          `The job waits in the queue and runs by itself when the Mac wakes, at any hour; I do not need anything from you.`,
           "If you want it sooner, tell Sequoia to open the Mac.",
           `The card: https://os.joinwestpeek.com/#/work (card ${card.id})`,
         ],
@@ -902,13 +882,81 @@ async function refreshQueuedJob(env: Env, card: WebPropertyChangeCard, row: WebP
   } catch {
     return;
   }
-  const attachments = (await attachmentsFor(env, card.id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` }));
-  const plan = payload.plan && typeof payload.plan === "object" ? { ...(payload.plan as Record<string, unknown>), answers: list(row.answers_json), approved_at: row.plan_approved_at } : payload.plan;
-  const next = { ...payload, attachments, plan };
   const before = JSON.stringify(payload);
-  const after = JSON.stringify(next);
+  const after = await withCurrentFilesAndAnswers(env, card, row, payload);
   if (before === after) return;
   await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET job_json = ?2 WHERE id = ?1 AND status = 'QUEUED'").bind(run.id, after).run();
+}
+
+async function withCurrentFilesAndAnswers(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, payload: Record<string, unknown>): Promise<string> {
+  const attachments = (await attachmentsFor(env, card.id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` }));
+  const plan = payload.plan && typeof payload.plan === "object" ? { ...(payload.plan as Record<string, unknown>), answers: list(row.answers_json), approved_at: row.plan_approved_at } : payload.plan;
+  return JSON.stringify({ ...payload, attachments, plan });
+}
+
+/** What a PLAN job is asked to plan from: the request, and every reply since it. */
+function planRequest(row: Pick<WebPropertyChangeRow, "request_text" | "ask" | "answers_json">): string {
+  const replies = list(row.answers_json);
+  if (!replies.length) return row.request_text ?? row.ask;
+  return `${row.request_text ?? row.ask ?? ""}\n\n${HIS_REPLIES_SINCE}\n${replies.map((a, i) => `--- reply ${i + 1} ---\n${a}`).join("\n")}`;
+}
+
+/**
+ * A JOB STARTS WITH EVERYTHING HE HAS SAID BY THEN (her words, 14 Dec 2026: "fix this problem at the root"). Scooter's
+ * plan was queued at 00:05; his two emails of 07:28 and 07:30 went on the card as notes, which a PLAN job never reads,
+ * so it would have planned without them, been thrown away and been written again (`applyPlan`). Called by the claim
+ * itself, the last moment before the Mac starts:
+ *   PLAN           every partner note still unread joins the request.
+ *   BUILD, CHANGES the words kept for the next build join this one: it is the next build, and it has not started.
+ *   any phase      files and the plan's answers as they stand now.
+ * Words that arrive after the claim take the roads they always did (`applyPlan`, `keptForNextBuild`). Returns the job
+ * the Mac is handed. The job is written before a note is marked read, so a failure here loses nothing: the note is
+ * still unread and those same roads pick it up.
+ */
+export async function jobAsClaimed(env: Env, run: SeatRunRow): Promise<string | null> {
+  if (!run.work_card_id || !run.job_json) return run.job_json;
+  const card = await readSiteCard(env, run.work_card_id);
+  let row = card ? await readWebPropertyChange(env, card.id) : null;
+  if (!card || !row || row.current_run_id !== run.id) return run.job_json;
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(run.job_json) as Record<string, unknown>;
+  } catch {
+    return run.job_json;
+  }
+  let markRead = async (): Promise<void> => {};
+  if (payload.phase === "PLAN") {
+    const unread = await notesSince(env, card, "");
+    const words = unread.map((n) => stripLateThreadPrefix(n.body).text.trim()).filter(Boolean);
+    if (words.length) {
+      row = { ...row, answers_json: JSON.stringify([...list(row.answers_json), ...words.map((w) => w.slice(0, PARTNER_ANSWER_MAX))]) };
+      payload.request = planRequest(row);
+      markRead = async () => {
+        await update(env, card.id, { answers_json: row!.answers_json });
+        for (const n of unread) await env.WP_OS_DB.prepare("UPDATE work_card_note SET acknowledged_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), response = ?2 WHERE id = ?1 AND acknowledged_at IS NULL").bind(n.id, PLANNED_IN).run();
+        await appendFinding(env, card.id, `${unread.length === 1 ? "A reply" : `${unread.length} replies`} came while the plan was waiting to start; the plan is being written from ${unread.length === 1 ? "it" : "them"} too ("${words.join(" / ").slice(0, 200)}").`);
+      };
+    }
+  }
+  const rebuild = payload.rebuild as { intent?: unknown; changes?: unknown } | null | undefined;
+  // Never joined to a developer's instruction: `rebuildWords` tells the two apart by exact text, so his wait for the next.
+  if (payload.phase === "BUILD" && rebuild?.intent === "CHANGES" && !(await rebuildWords(env, card.id, row)).developer) {
+    const kept = await keptForNextBuild(env, card.id);
+    const changes = joinWords(typeof rebuild.changes === "string" ? rebuild.changes : null, kept.words);
+    // Too long to carry whole: the next build takes them, as before. Never a reply cut short.
+    if (kept.words && changes && changes.length <= PARTNER_ANSWER_MAX) {
+      row = { ...row, rebuilt_for: changes, answers_json: JSON.stringify([...list(row.answers_json), kept.words.slice(0, PARTNER_ANSWER_MAX)]) };
+      payload.rebuild = { ...rebuild, changes };
+      markRead = async () => {
+        await update(env, card.id, { rebuilt_for: changes, answers_json: row!.answers_json });
+        await kept.take("Rebuilding the preview with your changes.");
+      };
+    }
+  }
+  const job = await withCurrentFilesAndAnswers(env, card, row, payload);
+  if (job !== run.job_json) await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET job_json = ?2 WHERE id = ?1 AND status = 'CLAIMED'").bind(run.id, job).run();
+  await markRead();
+  return job;
 }
 
 // ── Parking a phase ───────────────────────────────────────────────────────────────────────────
@@ -1010,7 +1058,7 @@ export async function parkPhase(
      * replies rode on `plan.answers`, which a PLAN job does not have. When a reply came while the plan was being written,
      * the plan is written again (`applyPlan`), and this is where it reads what he said since.
      */
-    request: phase === "PLAN" && list(row.answers_json).length ? `${row.request_text ?? row.ask ?? ""}\n\n${HIS_REPLIES_SINCE}\n${list(row.answers_json).map((a, i) => `--- reply ${i + 1} ---\n${a}`).join("\n")}` : (row.request_text ?? row.ask),
+    request: phase === "PLAN" ? planRequest(row) : (row.request_text ?? row.ask),
     attachments: (await attachmentsFor(env, card.id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` })),
     pr: row.pr_url ? { url: row.pr_url, number: row.pr_number, branch: row.branch, check_state: row.check_state, check_green_at: row.check_green_at, preview_url: row.preview_url, land_approved_at: row.land_approved_at, forced_by: row.forced_by, preview_emailed_at: row.preview_emailed_at ?? null, publish_approved_at: row.publish_approved_at ?? null } : null,
     // 0240: a materials check asked for by her reply or the button, and what the last build used.
@@ -2534,7 +2582,7 @@ async function macMissedRuns(env: Env, cardId: string): Promise<Array<{ id: stri
 /**
  * A CARD THE SLEEPING MAC STOPPED RESUMES BY ITSELF WHEN THE MAC IS BACK (22 Nov 2026, review of #577). The MAC_ASLEEP
  * wait tells the partner "it resumes by itself the next time the Mac is open"; until now nothing did that, so two
- * real cards sat BLOCKED for two Mac days on that promise. Each sweep tick inside the Mac's day, a card blocked
+ * real cards sat BLOCKED for two Mac days on that promise. Each sweep tick, a card blocked
  * because its newest LOCAL_JOB ran out its queue ceiling unclaimed goes back in the queue once a claimer has said
  * hello (subscription_seat_device) since it was blocked; the next tick parks the same phase again. WHY IT IS BLOCKED
  * DECIDES, not only its last job (22 Nov 2026): the block must be the one the missed run wrote (`block_context`, see
@@ -2545,8 +2593,6 @@ async function macMissedRuns(env: Env, cardId: string): Promise<Array<{ id: stri
  * Shape of `releaseSpendSettingBlocks`. A held card is left exactly as it is.
  */
 export async function releaseMacAsleepBlocks(env: Env, now: Date = new Date()): Promise<string[]> {
-  const { macDayOpen } = await import("../../shared/work/localJobs");
-  if (!macDayOpen(now)) return [];
   const { isFresh } = await import("../ai/subscriptionSeats");
   const seen = await env.WP_OS_DB.prepare("SELECT MAX(last_seen_at) AS at FROM subscription_seat_device").first<{ at: string | null }>();
   if (!seen?.at || !isFresh(seen.at, now)) return [];
@@ -2586,7 +2632,7 @@ export async function releaseMacAsleepBlocks(env: Env, now: Date = new Date()): 
       .bind(r.id, r.block_context)
       .run();
     if ((res.meta?.changes ?? 0) === 0) continue;
-    await appendFinding(env, r.id, `Back in the queue by itself: the Mac checked in at ${seen.at}, inside its day, after this stopped for want of it.`);
+    await appendFinding(env, r.id, `Back in the queue by itself: the Mac checked in at ${seen.at}, after this stopped for want of it.`);
     await appendEvent(env, {
       eventType: "work_card.auto_released",
       actorType: "system",
@@ -2671,6 +2717,9 @@ export const STOP_AT_LANDING = "Read while this was already on its way live. It 
 
 /** How a reply the plan never saw is acknowledged: it is planned in (see `applyPlan`). */
 export const REPLANNED_WITH_REPLY = "Planned in: the plan being written started before you wrote this, so it is being written again with your words. Nothing was sent or built from the one that missed them.";
+
+/** How a reply that came while the plan waited to start is acknowledged (see `jobAsClaimed`). */
+export const PLANNED_IN = "Planned in: this came before the plan was started, so the plan is being written from it too.";
 
 /** The heading the PLAN job's request puts over his replies, when a plan is written again. */
 export const HIS_REPLIES_SINCE = "HIS REPLIES SINCE THIS REQUEST, oldest first. Where a reply changes or corrects the request, the reply wins; plan from both:";
@@ -4162,18 +4211,10 @@ export async function runWebPropertyChangeCard(
        * happens next. A run returned and re-claimed inside the ceiling says nothing.
        */
       const now = new Date();
-      /*
-       * IDLE IS COUNTED INSIDE THE MAC'S DAY ONLY (22 Nov 2026). A job queued at 23:00 has not been "waiting for a
-       * sleeping Mac" for eleven hours at 10:01; the claimer was closed on purpose. Outside the day the partner hears
-       * once that it is queued for the morning; inside it, idle starts at the later of the queueing and the opening.
-       */
-      const openedAt = macDayOpenedAt(now);
+      // The Mac takes work at any hour it is on (her words, 14 Dec 2026), so idle counts from the queueing, day or night.
       const idleFrom = Date.parse(run.status === "QUEUED" ? run.created_at : (run.progressed_at ?? run.claimed_at ?? run.created_at));
       const ceilingMs = Math.max(5, Number(rules.stuck_after_minutes ?? "45") || 45) * 60_000;
-      if (run.status === "QUEUED" && !openedAt && now.getTime() - idleFrom > ceilingMs && stuckWindowOpen(rules.stuck_window_ct, now)) {
-        await sendAsleep(env, card, `overnight:${run.id}`, `it arrived outside those hours, and the ${row.phase.toLowerCase()} is the next step`, true);
-      }
-      const idleMs = openedAt ? now.getTime() - Math.max(idleFrom, openedAt.getTime()) : 0;
+      const idleMs = now.getTime() - idleFrom;
       if (run.status === "QUEUED" && idleMs > ceilingMs && stuckWindowOpen(rules.stuck_window_ct, now)) {
         /*
          * A MAC THAT IS ASLEEP IS NOT A BLOCK (28 Sep 2026). Whether the job was never claimed

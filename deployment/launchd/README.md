@@ -129,11 +129,11 @@ launchctl list | grep westpeek.os.local-jobs
 tail -f /tmp/westpeek-os-local-jobs.log
 ```
 
-**The Mac's day (owner's ruling 21 Nov 2026, Central).** The claimer is a LIGHT job: it claims only
-10:00-21:59 CT, behind `~/bin/mac-window run LIGHT`, and asks `mac-window check LIGHT` before every
-claim. At 22:00 it finishes the job in hand and exits 0 (`OUTSIDE_WINDOW ...`); launchd ticks it every 15 minutes and the first tick after 10:00 CT starts it. A job queued overnight stays QUEUED (its queue ceiling is 18 hours, longer than the 12 closed
-hours) and is claimed once at 10:00. The heartbeat's DNS re-checks and Drive watches pause with it.
-Boss OS's `npm run mac-day:check` proves the installed plist.
+**Round the clock (her words, 14 Dec 2026).** The claimer takes a job at any hour the Mac is on; West
+Peek OS does not keep the Mac's quiet hours. It starts through `~/bin/mac-window run`, whose all-hours
+list names it, because that guard also keeps a pause on her word. A job queued while the Mac is asleep
+or off stays QUEUED (its queue ceiling is 18 hours) and is claimed once when the Mac is back. What a
+partner writes while a job waits is in the job when the Mac claims it (`webPropertyChange.ts#jobAsClaimed`).
 
 Job working directories live under `~/GitHub/wpos-jobs/` (one worktree `wt-<card>` and one package
 directory `pkg-<card>` per card, one run directory per run with the prompt, the CLI output and the

@@ -10,12 +10,10 @@ import { claimRun, parkRun, reapSeatRuns, readRun } from "../src/worker/ai/subsc
 import { LOCAL_JOB_KINDS } from "../src/shared/work/localJobs";
 
 /**
- * THE LOCAL-JOB CLAIMER KEEPS THE MAC'S DAY (owner's ruling 21 Nov 2026, Central): it claims only
- * 10:00-21:59 CT, behind `~/bin/mac-window`. How it breaks, each proven here:
- *   - OUTAGE: the guard says "outside" (or is missing) and the claimer still claims. It must exit
- *     with a named line having made no request at all.
- *   - DATA: a job queued just before 22:00 is closed by its queue ceiling before 10:00, or claimed
- *     twice when the window opens. It must still be QUEUED at the next window and claimed once.
+ * THE LOCAL-JOB CLAIMER WORKS AT ANY HOUR (her words, 14 Dec 2026: "west peek OS should not adhere to quiet hours for my
+ * mac"). How it breaks, each proven here:
+ *   - HOURS: the Mac's guard says "outside" and the claimer stops for it. It must go on to its own checks.
+ *   - DATA: a job queued while the Mac sleeps overnight is closed before it wakes, or claimed twice when it does.
  */
 const CLAIMER = path.resolve(__dirname, "../scripts/claimer/local-job-claimer.mjs");
 let dir: string;
@@ -47,42 +45,28 @@ function runClaimer(guard: string, extra: Record<string, string> = {}) {
   });
 }
 
-describe("outage: the claimer never claims outside its window", () => {
-  it("the guard says outside: one OUTSIDE_WINDOW line, exit 0, and no request reaches the Worker", () => {
-    const r = runClaimer(fakeGuard("closed", 'echo "OUTSIDE_WINDOW LIGHT opens 10:00"; exit 1'));
-    expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/^OUTSIDE_WINDOW ventures\.westpeek\.os\.local-jobs LIGHT \(mac-window: LIGHT opens 10:00\): nothing claimed; queued jobs stay queued/m);
-    expect(hits, "no heartbeat, no claim").toEqual([]);
-  });
-
-  it("no guard on the machine (missing, or an answer it does not understand): a named stop, a non-zero exit, no request", () => {
-    for (const guard of [path.join(dir, "no-such-mac-window"), fakeGuard("broken", "exit 2")]) {
-      const r = runClaimer(guard);
-      expect(r.status).toBe(78);
-      expect(r.stdout).toMatch(/NAMED STOP \[MAC_WINDOW_MISSING\] ventures\.westpeek\.os\.local-jobs/);
-      expect(hits).toEqual([]);
+describe("hours: the claimer does not ask the Mac what time it is", () => {
+  it("a guard that says closed, and no guard at all, change nothing: it goes on to its own checks (here: no claude on PATH)", () => {
+    for (const guard of [fakeGuard("closed", 'echo "OUTSIDE_WINDOW LIGHT opens 10:00"; exit 1'), path.join(dir, "no-such-mac-window")]) {
+      const r = runClaimer(guard, { PATH: "/usr/bin:/bin" });
+      expect(r.stdout).not.toMatch(/OUTSIDE_WINDOW|MAC_WINDOW_MISSING/);
+      expect(r.stdout).toMatch(/This machine cannot run jobs: missing [^\n]*claude/);
+      expect(r.status, "non-zero, so launchd retries").toBe(1);
     }
-  });
-
-  it("the guard says inside: the claimer passes the gate and goes on to its own checks (here: no claude on PATH)", () => {
-    const r = runClaimer(fakeGuard("open", "echo INSIDE; exit 0"), { PATH: "/usr/bin:/bin" });
-    expect(r.stdout).not.toMatch(/OUTSIDE_WINDOW|MAC_WINDOW_MISSING/);
-    expect(r.stdout).toMatch(/This machine cannot run jobs: missing [^\n]*claude/);
-    expect(r.status, "non-zero, so launchd retries inside the window").toBe(1);
   });
 });
 
-describe("data: a job queued before 22:00 waits out the closed hours and is claimed once", () => {
+describe("data: a job queued while the Mac sleeps waits for it and is claimed once", () => {
   let t: TestDb;
   let env: Env;
   beforeAll(async () => { t = await createTestDb(); env = makeTestEnv(t.db, {} as Partial<Env>); });
   afterAll(async () => { await disposeTestDb(t); });
 
   it.each(LOCAL_JOB_KINDS.map((k) => [k.kind, k.queueMaxSeconds] as const))("%s: queued 21:59 CT, still QUEUED at 13:00 CT, claimed once, a second claim gets nothing", async (kind, ceiling) => {
-    const queuedAt = new Date("2026-11-23T03:59:00.000Z"); // Sun 22 Nov 21:59 CST, the last LIGHT minute
+    const queuedAt = new Date("2026-11-23T03:59:00.000Z"); // Sun 22 Nov 21:59 CST
     const id = await parkRun(env, { seat: "claude_code", purpose: `macday ${kind}`, prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED", runKind: "LOCAL_JOB", jobJson: JSON.stringify({ card_kind: kind, queue_max_seconds: ceiling }), maxSeconds: 600 });
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET created_at = ?2 WHERE id = ?1").bind(id, queuedAt.toISOString()).run();
-    // The reaper runs every minute all night; the window opens at 10:00 and a 3-hour build may hold the claimer till 13:00.
+    // The reaper runs every minute all night; the Mac may wake late, with a 3-hour build ahead of this one.
     for (const at of ["2026-11-23T09:59:00Z", "2026-11-23T15:59:00Z", "2026-11-23T16:00:00Z", "2026-11-23T19:00:00Z"]) {
       const out = await reapSeatRuns(env, new Date(at));
       expect(out.abandoned, `not closed at ${at}`).not.toContain(id);
@@ -97,7 +81,7 @@ describe("data: a job queued before 22:00 waits out the closed hours and is clai
 
   it("the ceiling still bounds the wait: a job nobody took for longer than it is closed, so a queue is never inert", async () => {
     const ceiling = LOCAL_JOB_KINDS[0]!.queueMaxSeconds;
-    expect(ceiling, "outlasts the closed hours 22:00-10:00 with room to work down a queue").toBeGreaterThanOrEqual(12 * 3600 + 3 * 3600);
+    expect(ceiling, "outlasts a twelve-hour night with room to work down a queue").toBeGreaterThanOrEqual(12 * 3600 + 3 * 3600);
     const id = await parkRun(env, { seat: "claude_code", purpose: "macday stale", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED", runKind: "LOCAL_JOB", jobJson: JSON.stringify({ queue_max_seconds: ceiling }) });
     const created = new Date("2026-11-20T03:59:00.000Z");
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET created_at = ?2 WHERE id = ?1").bind(id, created.toISOString()).run();

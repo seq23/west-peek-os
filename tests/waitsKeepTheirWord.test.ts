@@ -7,7 +7,6 @@ import { sweepDriveWatches } from "../src/worker/services/driveWatches";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { runDueJobs } from "../src/worker/services/jobs";
-import { MAC_DAY, macDayOpen, macDayOpenedAt, macDayWords } from "../src/shared/work/localJobs";
 
 /*
  * THE WAITS KEEP THEIR WORD (22 Nov 2026). Since #572 the Mac takes work only 10:00-21:59 Central. The DNS re-check
@@ -100,7 +99,6 @@ describe("a queued wait survives the night", () => {
   it("a record added at 21:45 Central is found by the Worker's own cron at 03:00 and the partner is emailed then", async () => {
     const row = await waitFor("night.topbarz.xyz", "night.pages.dev");
     const threeAm = new Date("2030-01-15T09:00:00.000Z"); // 03:00 CST
-    expect(macDayOpen(threeAm), "the Mac is closed for the night").toBe(false);
     await env.WP_OS_DB.prepare("UPDATE web_property_dns SET last_checked_at = ?2, created_at = ?3 WHERE id = ?1").bind(row.id, "2030-01-15T03:45:00.000Z", "2030-01-15T03:45:00.000Z").run();
     // The real minute-cron entry point, with nothing scheduled due and with a scheduled job due alike.
     const results = await runDueJobs(env, threeAm, { limit: 0 });
@@ -109,16 +107,10 @@ describe("a queued wait survives the night", () => {
     expect((await env.WP_OS_DB.prepare("SELECT active_at FROM web_property_dns WHERE id = ?1").bind(row.id).first<{ active_at: string | null }>())!.active_at).not.toBeNull();
   });
 
-  it("the Mac's day the copy names is the day the claimer keeps", () => {
-    expect(macDayWords()).toBe("between 10am and 10pm Central");
-    expect(MAC_DAY).toMatchObject({ opensHour: 10, closesHour: 22, zone: "America/Chicago" });
-    expect(macDayOpen(new Date("2030-01-15T15:59:00.000Z")), "09:59 CST").toBe(false);
-    expect(macDayOpen(new Date("2030-01-15T16:00:00.000Z")), "10:00 CST").toBe(true);
-    expect(macDayOpen(new Date("2030-01-16T03:59:00.000Z")), "21:59 CST").toBe(true);
-    expect(macDayOpen(new Date("2030-01-16T04:00:00.000Z")), "22:00 CST").toBe(false);
-    expect(macDayOpenedAt(new Date("2030-07-15T16:30:00.000Z"))!.toISOString(), "11:30 CDT opened at 10:00 CDT").toBe("2030-07-15T15:00:00.000Z");
-    expect(macDayOpenedAt(new Date("2030-07-15T12:00:00.000Z")), "07:00 CDT").toBeNull();
-    expect(porterWait("MAC_ASLEEP").clear).toContain(macDayWords());
+  it("a sleeping Mac is the only wait the copy names: never set hours", () => {
+    const { why, clear } = porterWait("MAC_ASLEEP");
+    expect(why).toMatch(/day and night/);
+    expect(`${why} ${clear}`).not.toMatch(/10am|10pm/);
   });
 });
 

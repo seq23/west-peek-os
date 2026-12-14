@@ -168,8 +168,14 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
 
   let job: unknown = null;
   if (run.run_kind === "LOCAL_JOB") {
+    // Everything he has written by now starts with it (14 Dec 2026). A failed read hands out the job as it was queued.
+    const { jobAsClaimed } = await import("./webPropertyChange");
+    const asClaimed = await jobAsClaimed(ctx.env, run).catch((err) => {
+      console.error(`jobAsClaimed ${run.id}: ${err instanceof Error ? err.message : String(err)}`);
+      return run.job_json;
+    });
     try {
-      job = JSON.parse(run.job_json ?? "null");
+      job = JSON.parse(asClaimed ?? "null");
     } catch {
       job = null;
     }
