@@ -14,3 +14,6 @@ export function readsSites(pick?: string[] | ((text: string) => string[]), base?
     return { ...read, source: "MODEL" as const, sites };
   };
 }
+
+/** A chief's read that gives the email to `seat`. */
+export const givesTo = (seat: string): ReplyIntentReader => async (_env, input) => ({ ...parseReplyIntent(replyIntent({ door: "ROUTE", seat, reason: `it is for ${seat}` }), input.text), aiRunId: null, chief: "aie_wren" });

@@ -4,7 +4,7 @@ import { privateMaterialConstraint, privateMaterialSentence } from "../../shared
 import { ccAck, ccAsksIn, isOnlyACc, resolveCc } from "../../shared/work/ccPartners";
 import { approvingPartner, yourYesIsEnough } from "../../shared/work/partnerOwnership";
 import { firstReadOf, logDecision, propertyNamed, type FirstRead } from "./firstReadDecides";
-import { firstReadQuestions } from "./partnerUnderstood";
+import { firstReadQuestions, whoGaveIt } from "./partnerUnderstood";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
@@ -461,9 +461,10 @@ export async function sendReceived(env: Env, cardId: string, input: { tldr?: str
     : `If any decision is yours to make — brand, copy meaning, legal wording, a public claim, image rights, money — I'll send you the plan with those questions; one word back is enough. If none is, the next thing you'll get is ${afterBuild}.`;
   const assumption = row.property_assumed_from ? `I'm reading "the site" as ${row.property_assumed_from} — reply if not.` : null;
   const unresolved = row.target_repo === UNRESOLVED_REPO ? "You said \"the site\" and I have nothing recent to go on — I'll ask you which one." : null;
+  const gave = await whoGaveIt(env, cardId);
   return tellRequester(env, card, { kind: "RECEIVED", cause: "" }, {
     what: stageSubject(asked, STAGE.RECEIVED),
-    tldr: input.tldr?.trim() || `Got it — I'm on it. ${assumption ? `${assumption} ` : ""}${unresolved ? `${unresolved} ` : ""}${next}`,
+    tldr: input.tldr?.trim() ? [input.tldr.trim(), gave].filter(Boolean).join(" ") : `Got it — I'm on it. ${gave ? `${gave} ` : ""}${assumption ? `${assumption} ` : ""}${unresolved ? `${unresolved} ` : ""}${next}`,
     sections: [
       {
         label: "What I understood",

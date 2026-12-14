@@ -63,7 +63,10 @@ export function withSiteRead(actual: RunAi): RunAi {
       // Only the read of a NEW email (the door's, the follow-up router's) is answered here; a reply's read goes on as before.
       const newEmail = prompt.includes("a new email to the firm's operating system (os@)");
       if (list === undefined || words === undefined || !newEmail) return actual.runAi(env, input);
-      return { run: { id: "run_site_stand_in", status: "COMPLETED", output_text: replyIntent({ intent: "CONTINUE", door: "BUILD", buildIn: "EXISTING", reason: "stand-in read", sites: plainSites(words, list, hints) }), failure_reason: null } } as never;
+      // An email that speaks to a chief by name is theirs, as the door's prompt asks of the model.
+      const chief = /\n\s*(?:hey |hi )?(wren|walker)\b/i.exec(`\n${words}`)?.[1]?.toLowerCase();
+      const who = chief ? { door: "ROUTE" as const, seat: chief === "wren" ? "Wren" : "Walker" } : { door: "BUILD" as const, buildIn: "EXISTING" as const };
+      return { run: { id: "run_site_stand_in", status: "COMPLETED", output_text: replyIntent({ intent: "CONTINUE", ...who, reason: "stand-in read", sites: plainSites(words, list, hints) }), failure_reason: null } } as never;
     }) as RunAi["runAi"],
   };
 }

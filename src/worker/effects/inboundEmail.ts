@@ -20,7 +20,8 @@ import { handleDriveShare, joinSharesNamedIn } from "../services/driveShares";
 import { openPortfolioUpdateCard } from "../services/portfolioReporting";
 import { EMAIL_TRIGGERS, INTAKE_MAILBOX, NO_TRIGGER_ROUTE, ROUTING_EMPLOYEE, seatId, strippedSubject, triggersIn, type EmailTrigger } from "../../shared/intake/emailTriggers";
 import { applyReplyDecision } from "../services/packetReplyDecision";
-import { writtenAndQuoted } from "../../shared/intake/replyBody";
+import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
+import { oneReadOf, type OneRead } from "../services/replyIntent";
 import { steerFromReply } from "../services/emailThread";
 import { fundDeckStart } from "../../shared/deck/start";
 
@@ -509,6 +510,8 @@ export interface KeptMessage {
    * with `text` whenever a secret is scrubbed out of it; every reader in this request reads this, never a new parse.
    */
   mail?: Mail | null;
+  /** The chief's one read of this email, kept for the sweep when it goes on a card (`linkStoredMessage`). */
+  chiefRead?: OneRead;
   /** True when a message claiming a partner's address failed authentication and was NOT kept. */
   refusedAsSpoof: boolean;
 }
@@ -719,6 +722,11 @@ function notKept(kept: KeptMessage): string {
 
 async function linkStoredMessage(env: Env, kept: KeptMessage, cardId: string | null | undefined): Promise<void> {
   if (!kept.rowId || !cardId) return;
+  const read = (await kept.chiefRead?.answer()?.catch(() => null))?.firstRead;
+  if (read) {
+    const { keepDoorRead } = await import("../services/partnerUnderstood");
+    await keepDoorRead(env, { inboundId: kept.rowId, cardId, read }).catch((err) => console.error("keeping the chief's read failed; the sweep reads this email itself", err));
+  }
   await env.WP_OS_DB.prepare("UPDATE inbound_message SET work_card_id = ?2 WHERE id = ?1 AND work_card_id IS NULL")
     .bind(kept.rowId, cardId)
     .run();
@@ -758,6 +766,12 @@ async function linkStoredMessage(env: Env, kept: KeptMessage, cardId: string | n
  * indexed against the card, and done. Attempted but refused → the same routing card the small path
  * has always opened, with the reason on it. Not a reply at all → false, and the caller's ladder runs.
  */
+/** The chief's one read of this email, whoever asks first (replyIntent.ts): his own words, or the subject when he wrote none. */
+function chiefReadOf(subject: string, mail: Mail | null): OneRead {
+  const about = strippedSubject(subject) || subject;
+  return oneReadOf({ subject: about, words: partnersOwnWords(mail?.text ?? "").trim() || about, files: mail ? requestAttachments(mail).attachments.map((f) => f.filename) : [] });
+}
+
 async function handleIfReply(
   env: Env,
   input: {
@@ -1001,7 +1015,7 @@ async function handleIfReply(
     emlKey: kept.key,
     routeAs: input.routeAs ?? null,
     messageId: inboundMessageKey(message.headers),
-  });
+  }, { readWords: kept.chiefRead?.read });
   /*
    * RULE 1d (9 Oct 2026): THE ROUTER COULD NOT TELL WHICH OPEN JOB THIS IS. Porter asks the partner
    * once, in plain words, and opens nothing; his answer (or 24 hours) routes the stored message.
@@ -1329,6 +1343,7 @@ async function handleInboundEmailOnce(
       const rawText = partnerText;
       // THE SAME REPLY CHECK AS A SMALL MESSAGE, before any card is opened (27 Sep 2026): a
       // partner's oversize reply steers the card it answers and creates nothing new.
+      kept.chiefRead = chiefReadOf(subject, mail);
       if (await handleIfReply(env, { message, subject, sender, raw: rawText, kept, inReplyTo, references, firmScope, quotedOnly: [], routeAs: options.routeAs ?? null, onHandled: options.onHandled })) return;
       const cardId = await openAssignmentCard(env, {
         subject,
@@ -1338,6 +1353,7 @@ async function handleInboundEmailOnce(
         mail,
         limits: EMAILED_TASK_LIMITS,
         emlKey: storedKey,
+        readWords: kept.chiefRead.read,
         storeNote: notKept(kept),
         receivedTldr: options.receivedTldr ?? null,
         replyOnThread: options.replyOnThread ?? null,
@@ -1485,6 +1501,7 @@ async function handleInboundEmailOnce(
    * ONE REPLY CHECK, FOR EVERY SIZE. A reply that decided a packet, steered a card, or tried to and
    * was refused is finished here; an ordinary email falls through to the ladder below.
    */
+  kept.chiefRead = chiefReadOf(subject, mail);
   if (await handleIfReply(env, { message, subject, sender, raw, kept, inReplyTo, references, firmScope, quotedOnly: summary.quotedOnly ?? [], routeAs: options.routeAs ?? null, onHandled: options.onHandled })) return;
 
   /*
@@ -1569,6 +1586,7 @@ async function handleInboundEmailOnce(
       mail,
       limits: EMAILED_TASK_LIMITS,
       emlKey: kept.key,
+      readWords: kept.chiefRead.read,
       storeNote: notKept(kept),
       receivedTldr: options.receivedTldr ?? null,
       replyOnThread: options.replyOnThread ?? null,
@@ -1593,16 +1611,26 @@ async function handleInboundEmailOnce(
       .bind(authority.partnerAddress!)
       .first<{ id: string }>();
     if (partnerUser) {
+      // Who read it and who has it, from what happened: never a hand-over that did not.
+      const chief = authority.chiefOfStaff!;
+      const read = (await kept.chiefRead.answer()?.catch(() => null)) ?? null;
+      const given = await env.WP_OS_DB.prepare("SELECT k.id, e.name FROM work_card k JOIN ai_employee e ON e.id = k.owner_id WHERE k.assigned_from_card_id = ?1 ORDER BY k.created_at DESC LIMIT 1")
+        .bind(assignmentCardId)
+        .first<{ id: string; name: string }>();
+      const took =
+        read?.source !== "MODEL" ? `Your email is in; ${chief} has not read it yet`
+        : read.chief ? `${chief} read your email and ${given ? `gave it to ${given.name}` : "has it"}`
+        : `Your email was read for ${chief}, ${given ? `and ${given.name} has it` : `who has it`}`;
       await notifyQuietly(env, {
         kind: "MEETING",
         severity: "INFO",
-        title: `${ROUTING_EMPLOYEE} took your email and gave it to ${authority.chiefOfStaff}`,
+        title: took,
         body:
-          `"${summary.subject || "(no subject)"}" arrived at ${INTAKE_MAILBOX}, authenticated as you, and is now a work card ` +
-          `on ${authority.chiefOfStaff}'s desk. Open it on Work to see who it goes to and what happens. ` +
+          `"${summary.subject || "(no subject)"}" arrived at ${INTAKE_MAILBOX}, authenticated as you. ` +
+          `${read?.source !== "MODEL" ? `${chief} reads it as soon as a model is free; it is tried again every few minutes. ` : ""}Open it on Work to see what happens. ` +
           `It cannot approve anything or send anything outside the firm — those still come back to you.`,
         objectType: "work_card",
-        objectId: assignmentCardId,
+        objectId: given?.id ?? assignmentCardId,
         firmUserId: partnerUser.id,
         dedupeKey: `mail_assignment:${assignmentCardId}`,
         firmScope,

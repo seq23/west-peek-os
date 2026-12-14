@@ -73,6 +73,8 @@ describe("which open site job a new email joins comes from the read of the whole
     expect(d.kind === "JOIN" && d.cardId).toBe(topbarz);
     // The reader saw the whole email, the site list, his open job, and the signature's guess labelled as a hint.
     expect(seen[0]!.text).toContain("topbarz edits from scooter");
+    // The read is told who wrote, so their own chief takes it (13 Dec 2026).
+    expect(seen[0]!.from).toBe(SEQUOIA);
     expect(seen[0]!.sites?.list).toContain("voting.topbarz.xyz");
     expect(seen[0]!.sites?.hints).toMatch(/signature included, would suggest westpeek\.ventures/);
     expect(seen[0]!.sites?.hints).toMatch(/open website jobs are for voting\.topbarz\.xyz/);

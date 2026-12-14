@@ -275,7 +275,7 @@ describe("the monthly card on Walker's desk", () => {
     expect(note.text).toMatch(/I'm Walker, your chief of staff/);
     expect(note.text).toMatch(/below the standard/);
     expect(note.text).toMatch(/os@joinwestpeek\.com/);
-    expect(note.text).toMatch(/Porter routes it/);
+    expect(note.text, "he reads it first; Porter never routes it (13 Dec 2026)").not.toMatch(/Porter/);
     // A transport, so the send is real up to the provider's door.
     const { vi } = await import("vitest");
     const sends: string[] = [];

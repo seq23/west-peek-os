@@ -1,3 +1,4 @@
+import { chiefOfStaffFor } from "../../shared/work/chiefOfStaff";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
@@ -396,7 +397,7 @@ export async function steerFromReply(
   if (thread && !followUp && thread.object_type === "work_card") {
     const was = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(thread.object_id).first<{ state: string }>();
     if (was && ["DONE", "CANCELLED"].includes(was.state)) {
-      const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, deps.readWords ?? defaultReadReplyIntent);
+      const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, (e, asked) => (deps.readWords ?? defaultReadReplyIntent)(e, { ...asked, newEmail: false })); // A reply: its own card's read still follows when it joins nothing.
       if (decision.kind === "JOIN" && decision.cardId !== thread.object_id) {
         await appendEvent(env, { eventType: "work.reply_on_closed_card_joined_open_site_job", actorType: "system", actorId: "email_thread", objectType: "work_card", objectId: decision.cardId, firmScope: decision.thread.firm_scope, payload: { replied_on: thread.object_id, why: decision.why.slice(0, 200) } });
         thread = decision.thread;
@@ -682,6 +683,7 @@ export async function steerFromReply(
           cardId: cardRow.id,
           firmScope: thread.firm_scope,
           text: written,
+          from: partner.email,
           where: replyWhere(cardRow),
           sites: { list: sitesListFor(siteList), hints: `a reply on the job "${cardRow.title.slice(0, 120)}"; the addresses and site names written anywhere in it, signature included, would suggest ${guess ?? "no site"}` },
         },
@@ -963,7 +965,7 @@ async function reopenForRework(
   already: ReplyIntent | null,
   reader: ReplyIntentReader,
 ): Promise<boolean> {
-  const read = already ?? (await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: written, where: replyWhere(card) }, reader));
+  const read = already ?? (await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: written, from: partner.email, where: replyWhere(card) }, reader));
   if (read.kind !== "CONTINUE" || read.nothing) return false;
   const verdict = { reason: read.reason, aiRunId: read.aiRunId };
   await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
@@ -1150,7 +1152,7 @@ async function tellPartnerAboutClosedCard(env: Env, card: ClosedCardRow, partner
   const job = card.title.replace(/^Change [^:]+:\s*/, "").replace(/^"|"$/g, "").slice(0, 70);
   const line =
     why === "build"
-      ? `Your email came in as a reply to an older job ("${job}") that is already closed, so nothing started from it. To start it, send the same message as a new email to os@joinwestpeek.com (not a reply), and Porter will pick it up right away. Sequoia has a copy too.`
+      ? `Your email came in as a reply to an older job ("${job}") that is already closed, so nothing started from it. To start it, send the same message as a new email to os@joinwestpeek.com (not a reply), and ${chiefOfStaffFor(partner.fullName)} will read it and get it to the right person. Sequoia has a copy too.`
       : `Your email came in as a reply to an older job ("${job}") that is already closed, and we could not answer it from that job, so Sequoia has it and will reply. If it is a new request, send it as a new email to os@joinwestpeek.com (not a reply) and it will start right away.`;
   await (await import("./handOff")).tellPartner(env, { cardId: card.id, to: partner, label: why === "build" ? "Not started yet" : "One question", line, subjectTail: why === "build" ? "send as a new email" : "with Sequoia", onThread: thread.token });
 }

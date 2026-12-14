@@ -98,10 +98,28 @@ export function checkDoor(files) {
   if (!open.length) violations.push("openAssignmentCard() is gone");
   else {
     examined += 1;
-    const chief = open.indexOf("if (addressee && chiefSessionFor");
-    const specialist = open.indexOf("parseWebPropertyAsk(input.subject, written, registry)");
-    if (chief < 0 || specialist < 0 || chief > specialist || !open.slice(chief, specialist).includes("await openPartnerSession(")) {
-      violations.push("openAssignmentCard() does not give a chief's own mail to the session before specialist routing");
+    /*
+     * THE CHIEF'S READ DECIDES FIRST (13 Dec 2026: "i thought walker and wren checked every email to os@ first?!"). This
+     * pinned a name match ahead of everything, so a word at the top of the email routed it before anyone had read it.
+     * What it protected still holds, after the read: an unread email that names a chief opens that chief's session, and
+     * work the read gave to anyone but Porter is never filed as Porter's website job.
+     */
+    const read = open.indexOf("await readPlainWords(");
+    const byName = open.indexOf("addresseeIn(written)");
+    const byPattern = open.indexOf("parsePartnerMessageAsk(");
+    if (read < 0 || [byName, byPattern].some((at) => at >= 0 && at < read)) {
+      violations.push("openAssignmentCard() routes by a name or a pattern before the chief has read the email");
+    }
+    const unread = open.indexOf('if (read.source !== "MODEL") {');
+    const waits = open.indexOf("Waiting for a model to read this email");
+    const named = open.indexOf("if (addressee && chiefSessionFor");
+    if (unread < 0 || named < unread || waits < named || !open.slice(named, waits).includes("await openPartnerSession(")) {
+      violations.push("openAssignmentCard() does not give a chief's own mail to the session when no model could read it");
+    }
+    const notPorters = open.search(/if \(\(seat && seat !== "porter"\)[^\n]*\) web = null;/);
+    const porters = open.indexOf("openWebPropertyChange(env");
+    if (notPorters < 0 || porters < 0 || notPorters > porters) {
+      violations.push("openAssignmentCard() can file a chief's own mail as a website job: the read gave it to someone other than Porter");
     }
     /*
      * EVERY MESSAGE IS STORED ONCE, AT THE ENTRY (22 Sep 2026, 0226). `openAssignmentCard` used to
@@ -306,7 +324,11 @@ function selfTest() {
   const noStrip = check({ ...files, dutyScripts: { ...files.dutyScripts, [scriptRel]: { ...files.dutyScripts[scriptRel], stripped: files.dutyScripts[scriptRel].stripped.replace(/import \{[^}]*claudeChildEnv[^}]*\} from "\.\.\/lib\/vault-env\.mjs";/, "const VAULT_INJECTED_VAR = 'X'; const strippedNote = String; const envForRepoRun = (b) => b; const vaultLookup = () => ({}); function claudeChildEnv(b) { return { ...b }; }") } } });
   say(noStrip.violations.some((v) => /does not import claudeChildEnv/.test(v)) && noStrip.violations.some((v) => /defines its own claudeChildEnv/.test(v)), "a duty script with its own env copy instead of the shared vault strip is caught");
   const missingSession = check({ ...files, door: files.door.replace("await openPartnerSession(env", "await otherRunner(env") });
-  say(missingSession.violations.some((v) => /chief's own mail/.test(v)), "the mail path must file the chief session before specialist routing");
+  say(missingSession.violations.some((v) => /when no model could read it/.test(v)), "an unread email that names a chief must open that chief's session");
+  const nameFirst = check({ ...files, door: files.door.replace("const written = await readableMessage(", "const early = addresseeIn(written); const written = await readableMessage(") });
+  say(nameFirst.violations.some((v) => /before the chief has read/.test(v)), "a name match ahead of the chief's read must be refused");
+  const takenByPorter = check({ ...files, door: files.door.replace(/ web = null;/, " web = web;") });
+  say(takenByPorter.violations.some((v) => /someone other than Porter/.test(v)), "work the read gave to someone else must never be a website job");
   const emlMinted = check({ ...files, door: files.door.replace("const emlKey = input.emlKey;", "let emlKey = input.emlKey;\n  if (!emlKey && env.WP_OS_DOCUMENTS) { emlKey = `inbound-email/${crypto.randomUUID()}.eml`; env.WP_OS_DOCUMENTS.put(emlKey, input.raw); }") });
   say(emlMinted.violations.some((v) => /stores its own \.eml/.test(v)), "a door that mints and stores its own copy of the message again is caught");
   const emlOptionalAt = files.door.indexOf("limits: readonly string[];");

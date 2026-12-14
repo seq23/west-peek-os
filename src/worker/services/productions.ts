@@ -1313,7 +1313,7 @@ export function renderIntroNote(): { subject: string; text: string } {
       "",
       "You will get two emails from me on the first of each month: ten organisations that could buy Community-as-a-Service, and five press pitches drafted for you to send. Nothing goes to a prospect or a journalist from here; that stays yours.",
       "",
-      "If you want anything from me or the team, email os@joinwestpeek.com from this address. Porter routes it to whoever's job it is — usually me — and the finished work comes back to your inbox.",
+      "If you want anything from me or the team, email os@joinwestpeek.com from this address. I read it first and do it or give it to whoever's job it is, and the finished work comes back to your inbox.",
       "",
       "— Walker",
     ].join("\n"),
