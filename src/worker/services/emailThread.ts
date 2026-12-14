@@ -383,6 +383,27 @@ export async function steerFromReply(
       return { ...NOT_A_REPLY, clarify: decision.candidates };
     }
   }
+  /*
+   * A REPLY ON A FINISHED JOB'S THREAD THAT IS ABOUT A SITE JOB STILL OPEN STEERS THAT JOB (14 Dec 2026, wc_5f2e58ee).
+   * Scooter's "push the voting fix and staff-only confirmed-votes export live tonight" came back on the thread of the
+   * DONE "Top Barz is live" card while the voting fix itself (wc_66dc2168, PR #39) waited on his word. The closed card
+   * had no build to steer, so the build door opened a second Porter card for the same site, which queued behind the
+   * spent AI plans past his deadline, and the open job never heard him. A finished card's thread is only where he
+   * happened to reply: the reply is routed exactly like a new email about a site (rule 1c, `siteCardDecision`, the one
+   * read of what it is about), and when that read joins one of his open website jobs it steers that job, with a new
+   * email's standing (instructions, never the answer to its block). Anything else falls through to the doors below.
+   */
+  if (thread && !followUp && thread.object_type === "work_card") {
+    const was = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(thread.object_id).first<{ state: string }>();
+    if (was && ["DONE", "CANCELLED"].includes(was.state)) {
+      const decision = await siteCardDecision(env, { ...message, mail }, message.routeAs ?? null, deps.readWords ?? defaultReadReplyIntent);
+      if (decision.kind === "JOIN" && decision.cardId !== thread.object_id) {
+        await appendEvent(env, { eventType: "work.reply_on_closed_card_joined_open_site_job", actorType: "system", actorId: "email_thread", objectType: "work_card", objectId: decision.cardId, firmScope: decision.thread.firm_scope, payload: { replied_on: thread.object_id, why: decision.why.slice(0, 200) } });
+        thread = decision.thread;
+        followUp = { cardId: decision.thread.object_id, subject: message.subject };
+      }
+    }
+  }
   if (!thread && tokens.length === 0) return NOT_A_REPLY;
   if (!thread) {
     return {
