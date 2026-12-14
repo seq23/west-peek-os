@@ -3,8 +3,8 @@
  *
  * The partners are starting blogs. Operator: a partner emails os@joinwestpeek.com with "help me
  * make an outline for a blog post on X and do research", "write a blog post on X", or "help me
- * come up with a phrase I can repeat across posts to build authority", and Porter routes it to
- * that partner's chief of staff as a BLOG_HELP card with the ask parsed into a MODE.
+ * come up with a phrase I can repeat across posts to build authority", and that partner's
+ * chief of staff has it as a BLOG_HELP card with the ask parsed into a MODE.
  *
  * PURE AND DETERMINISTIC, on purpose. The alternative — asking a model what the email means —
  * would read the same email differently on different days, and the reading is written on the
