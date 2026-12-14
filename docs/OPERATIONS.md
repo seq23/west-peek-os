@@ -117,6 +117,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   conversation found means `NAMED STOP [TLC_BRAND_THREAD_NOT_FOUND]` and nothing goes out; the last
   door (`brandMailAsOwner` in `effects/executor.ts`) refuses any such email without Gmail's thread
   id and an In-Reply-To (`TLC_BRAND_THREAD_REQUIRED`).
+- **Wynn writes only to a named person (13 Dec 2026, migration 0331, `services/tlcNamedPerson.ts`):** a contact's name
+  is read by a model once (`tlc_person_check`), and a first email also needs the source page to show the name and the
+  address. No answer yet means waiting. An unnamed deal has `tlc_deal.hold_reason = 'NEEDS_NAME'` and a HELD row saying
+  why; an unnamed prospect stays listed and goes back to research. Contacts she gives, and addresses a brand's own reply
+  sends us to, need no name.
+- **A free pilot club is `tlc_event.pilot = 1`:** no topic switch, go/no-go, swap, pace check, booking pack or brand
+  pitching; Parker gets one free-room card (`shared/tlc/pilot.ts`).
 - **The same email again after 7 quiet days** (`resendUnanswered` in `services/tlcBrandReply.ts`).
   Armed one answer at a time, on her word only: one `tlc_setting` row, key
   `brand_reply_resend:<tlc_brand_reply id>`, value `{"state":"ARMED","due":"<ISO>","note":"<her

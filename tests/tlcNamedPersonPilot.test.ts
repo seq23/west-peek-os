@@ -186,7 +186,11 @@ describe("2 · follow-ups to unnamed contacts are held", () => {
     expect((await one<{ state: string }>("SELECT state FROM tlc_drip_message WHERE id = 'm0_inbox'"))!.state).toBe("SENT");
     // Even when something gives it a date again (an auto-reply's return date does), it stays held.
     await run("UPDATE tlc_deal SET next_send_at = ?1 WHERE id = 'inbox'", NOW.toISOString());
-    for (const m of [30, 60]) await drip(new Date(NOW.getTime() + m * 60_000));
+    for (const m of [30, 60]) {
+      const next = await drip(new Date(NOW.getTime() + m * 60_000));
+      expect(next.followUpsQueued ?? 0).toBe(0);
+      expect((await held("inbox"))!.state).toBe("HELD");
+    }
     expect((await held("inbox"))!.state).toBe("HELD");
     expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
   });
