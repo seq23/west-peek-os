@@ -547,7 +547,7 @@ describe("Scooter emails a package for the ventures site", () => {
     expect(job!.seat).toBe("claude_code");
     const payload = JSON.parse(job!.job_json!) as { phase: string; model: string; target_repo: string; drive: { folder_id: string }; rules: Record<string, string>; script: string };
     expect(payload.phase).toBe("PLAN");
-    expect(payload.model, "the plan phase runs on the strongest model by the seeded rule").toBe("opus");
+    expect(payload.model, "the plan phase runs on the seat-invocation model (Sonnet, owner 14 Dec 2026)").toBe("sonnet");
     expect(payload.target_repo).toBe("join-west-peek-main");
     expect(payload.drive.folder_id).toBe(FOLDER);
     expect(payload.rules.land_on_green).toBe("on");
@@ -700,8 +700,8 @@ describe("Scooter emails a package for the ventures site", () => {
     const job = (await liveJobFor(porterCardId))!;
     const payload = JSON.parse(job.job_json!) as { phase: string; model: string; plan: { text: string; answers: string[]; approved_at: string } };
     expect(payload.phase).toBe("BUILD");
-    // Every phase writes, decides or merges: Opus (owner, 5 Nov 2026).
-    expect(payload.model).toBe("opus");
+    // Background jobs run on Sonnet (owner, 14 Dec 2026).
+    expect(payload.model).toBe("sonnet");
     expect(payload.plan.text).toMatch(/^# Plan: ventures site update/);
     expect(payload.plan.answers[0]).toMatch(/keep black\/white/);
     expect((payload.plan as unknown as { asks: Array<{ recommended: string }> }).asks[0]!.recommended).toMatch(/keep black\/white/);
@@ -788,7 +788,7 @@ describe("Scooter emails a package for the ventures site", () => {
     const job = (await liveJobFor(porterCardId))!;
     const payload = JSON.parse(job.job_json!) as { phase: string; model: string; pr: { url: string; number: number | null; branch: string | null; check_green_at: string; land_approved_at: string } };
     expect(payload.phase).toBe("LAND");
-    expect(payload.model).toBe("opus");
+    expect(payload.model).toBe("sonnet");
     expect(payload.pr.check_green_at).toBe(row.check_green_at);
     expect(payload.pr.land_approved_at).toBe(row.land_approved_at);
     // The LAND job must know WHICH PR: the first real newsletter job (21 Sep 2026) was queued with
