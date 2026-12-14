@@ -1,6 +1,6 @@
 import { sendUnderstoodReplies } from "../src/worker/services/partnerUnderstood";
 import { firstRead } from "./helpers/aiShapes";
-import { LOCAL_JOB_KINDS, macDayOpen, macDayWords, type LocalJobPayload } from "../src/shared/work/localJobs";
+import { LOCAL_JOB_KINDS, type LocalJobPayload } from "../src/shared/work/localJobs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
@@ -18,7 +18,7 @@ import { workCard } from "../src/worker/services/employeeWork";
 import { sweepIdentity } from "../src/worker/services/workSweep";
 import { preApprovalIn } from "../src/shared/work/approvalReply";
 import { readLocalJobReport, WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
-import { KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SINCE, releaseMacAsleepBlocks, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
+import { jobAsClaimed, KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SINCE, releaseMacAsleepBlocks, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
@@ -1194,6 +1194,27 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(again.rebuild!.changes, "and the first round, never previewed, is still in it").toMatch(/New inquiry/);
   });
 
+  it("PREVIEW: changes sent while the rebuild waits to start are built by that rebuild, so one preview carries both rounds", async () => {
+    const p = await atPreview("preview waiting rebuild");
+    const token = await p.token();
+    const from = sent.length;
+    await replyFrom(SCOOTER, "Please make the inquiry email subject read New inquiry", token);
+    expect((await tickFor(p.id)).summary).toMatch(/Changes after the preview; BUILD queued/);
+    const queued = (await liveJobFor(p.id))!;
+    await replyFrom(SCOOTER, "Please put the sign-up form at the top. Can the homepage go live on its own?", token);
+    await tickFor(p.id); // kept: the rebuild is queued
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(queued.id, new Date().toISOString()).run();
+    const claimed = (await readRun(env, queued.id))!;
+    const job = JSON.parse((await jobAsClaimed(env, claimed))!) as LocalJobPayload;
+    expect(job.rebuild!.changes).toMatch(/New inquiry[\s\S]*sign-up form at the top/);
+    const row = (await readWebPropertyChange(env, p.id))!;
+    expect(row.rebuilt_for, "a retry of this build owes both").toBe(job.rebuild!.changes);
+    const items = [{ item: "the ask", state: "done", done_when: [{ check: "it works on the preview", met: true }] }];
+    expect((await reportRun(env, { runId: claimed.id, deviceId: "mac-test-jobs", outputText: JSON.stringify({ phase: "BUILD", status: "ok", items, pr_url: row.pr_url, pr_number: 9, changed: true, head_sha: "w-1", check_state: "GREEN", preview_url: "https://p9w.west-peek-ventures.pages.dev" }) })).accepted).toBe(true);
+    expect((await tickFor(p.id)).outcome, "no second rebuild").toBe("BLOCKED");
+    expect(sent.slice(from).filter((m) => m.to === SCOOTER && /preview ready/i.test(m.subject)), "one preview").toHaveLength(1);
+  });
+
   it("ONE ROUND, EVERY REPLY (15 Nov 2026, wc_c548d043): replies while the rebuild is queued or on the Mac are all built before any preview, and the one preview marks every ask, whole", async () => {
     const p = await atPreview("preview round");
     const token = await p.token();
@@ -1467,49 +1488,30 @@ describe("STUCK is sent once, only when idle past the ceiling inside the window"
     await env.WP_OS_DB.prepare("UPDATE work_kind_rule SET value = '06-22' WHERE kind = ?1 AND rule_key = 'stuck_window_ct'").bind(WEB_PROPERTY_CHANGE_KIND).run();
   });
 
-  it("a build queued after the Mac's day survives the night: the partner hears once, in the true hours, and a pre-#572 twelve-hour ceiling does not close it before 10:00", async () => {
-    /*
-     * 22 Nov 2026 (#572): the claimer takes work only between 10:00 and 21:59 Central. A build queued at 21:30 sits
-     * until 10:00. The partner must not hear "the Mac is asleep" (it is closed on purpose), must hear the real hours
-     * once, and a job that still carries the old twelve-hour ceiling must not be closed at 09:30, before the Mac opens.
-     */
+  it("a build queued at night is never told it waits for set hours: the partner hears once, in the morning, that the Mac is asleep, and an old twelve-hour ceiling does not close it", async () => {
     const before = sent.length;
     const chiefId = await openAssignmentCard(env, { subject: "night test", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: "Change the header on westpeek.ventures.", limits: EMAILED_TASK_LIMITS, emlKey: null });
     const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
     await tickFor(id); // PLAN parked
     const run = (await liveJobFor(id))!;
-    // 21:30 Central on a January evening (CST, so the hours below are exact): queued just before the Mac closes,
-    // carrying the twelve hours every job had before #572.
-    const queued = new Date("2030-01-15T03:30:00.000Z");
+    const queued = new Date("2030-01-15T03:30:00.000Z"); // 21:30 Central, with the Mac asleep
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET created_at = ?2, job_json = json_set(job_json, '$.queue_max_seconds', 43200) WHERE id = ?1").bind(run.id, queued.toISOString()).run();
     const step = () => runWebPropertyChangeCard(env, { id, title: "t", kind: WEB_PROPERTY_CHANGE_KIND, owner_id: "aie_porter", state: "IN_PROGRESS", work_attempts: 0, firm_scope: "west-peek", requested_by_email: SCOOTER });
     const toScooter = () => sent.slice(before).filter((m) => m.to === SCOOTER && /: Waiting for the Mac$/.test(m.subject));
     try {
-      // 23:00 Central: outside the partner-email window, so nothing is said at night.
       vi.useFakeTimers({ toFake: ["Date"], now: new Date(queued.getTime() + 90 * 60_000) });
       expect((await step()).held).toBe(true);
       expect(toScooter(), "no email to a partner at 23:00").toHaveLength(0);
-      // 06:30 Central the next morning: the window is open, the Mac's day is not. Said once, in the true hours.
-      vi.setSystemTime(new Date(queued.getTime() + 9 * 3600_000));
-      expect((await step()).held).toBe(true);
+      vi.setSystemTime(new Date(queued.getTime() + 9 * 3600_000)); // 06:30 Central
+      await step();
       await step();
       const told = toScooter();
       expect(told, "said once").toHaveLength(1);
-      expect(told[0]!.text).toContain(`takes work ${macDayWords()}`);
-      expect(told[0]!.text).not.toMatch(/is asleep/);
-      expect(told[0]!.text).not.toMatch(/tell Sequoia to open the Mac/);
-      // 09:45 Central, 12h15m after queueing (before the Mac opens): its own twelve hours would have closed it. Today's floor holds.
-      const morning = new Date(queued.getTime() + 12.25 * 3600_000);
-      expect(macDayOpen(morning), "the Mac's day is still closed").toBe(false);
-      const reaped = await reapSeatRuns(env, morning);
-      expect(reaped.abandoned, "never closed through the closed hours").not.toContain(run.id);
+      expect(told[0]!.text).toMatch(/is asleep/);
+      expect(told[0]!.text, "no set hours are promised").not.toMatch(/10am|10pm/);
+      const reaped = await reapSeatRuns(env, new Date(queued.getTime() + 12.25 * 3600_000));
+      expect(reaped.abandoned, "the floor outlasts its old twelve hours").not.toContain(run.id);
       expect((await readRun(env, run.id))!.status).toBe("QUEUED");
-      expect((await card(id)).state).not.toBe("BLOCKED");
-      // Twenty minutes into the Mac's day it has not been idle "45 minutes": no second notice yet.
-      vi.setSystemTime(new Date(queued.getTime() + 12 * 3600_000 + 50 * 60_000)); // 10:20 Central
-      expect(macDayOpen(new Date())).toBe(true);
-      await step();
-      expect(toScooter(), "idle counts from the opening at 10:00, not from 21:30").toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
@@ -1654,6 +1656,30 @@ describe("a reply while a job is on the Mac is built in, never sent past (27 Nov
     expect(built.plan_text).toMatch(/one rotating line/);
     const build = JSON.parse((await liveJobFor(id))!.job_json!) as { plan: { answers: string[] } };
     expect(build.plan.answers[0]).toMatch(/single rotating line/);
+  });
+
+  it("PLAN: what he wrote while the job waited to start is in the job the Mac is handed, and the plan written from it goes ahead with no second round", async () => {
+    const subject = "waiting plan";
+    const chiefId = await openAssignmentCard(env, { subject, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: `${subject}: westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}waiting`, limits: EMAILED_TASK_LIMITS, emlKey: null });
+    const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
+    await tickFor(id); // parks PLAN; the Mac is asleep
+    const queued = (await liveJobFor(id))!;
+    await new Promise((r) => setTimeout(r, 5));
+    await replyFrom(SCOOTER, "Please add a search bar for artists, as its own preview.", await threadOf(id));
+    await replyFrom(SCOOTER, "The winner has a 60 day window to claim the prize.", await threadOf(id));
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(queued.id, new Date().toISOString()).run();
+    const claimed = (await readRun(env, queued.id))!;
+    const job = JSON.parse((await jobAsClaimed(env, claimed))!) as LocalJobPayload;
+    expect(String(job.request)).toMatch(/--- reply 1 ---\n[\s\S]*search bar for artists[\s\S]*--- reply 2 ---\n[\s\S]*60 day window/);
+    expect(String(job.request), "his first request is still there").toContain(subject);
+    expect((await readRun(env, claimed.id))!.job_json, "a run handed back and claimed again keeps them").toBe(JSON.stringify(job));
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card_note WHERE work_card_id = ?1 AND acknowledged_at IS NULL").bind(id).first()).toEqual({ n: 0 });
+    // A second read of the same claim adds nothing twice.
+    expect(await jobAsClaimed(env, (await readRun(env, claimed.id))!)).toBe(JSON.stringify(job));
+    expect((await reportRun(env, { runId: claimed.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(PLAN_REPORT("# Plan\n\nSearch bar; 60 days.")) })).accepted).toBe(true);
+    expect((await tickFor(id)).summary, "straight to the build, never written again").toMatch(/BUILD queued/);
+    const build = JSON.parse((await liveJobFor(id))!.job_json!) as { plan: { answers: string[] } };
+    expect(build.plan.answers.join("\n")).toMatch(/search bar for artists[\s\S]*60 day window/);
   });
 
   it("BUILD: his change while the FIRST build is on the Mac is kept; that build rebuilds for it before any preview, and one preview carries it", async () => {

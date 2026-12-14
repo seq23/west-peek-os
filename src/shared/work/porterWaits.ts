@@ -21,7 +21,6 @@
  * on every kind.
  */
 
-import { macDayWords } from "./localJobs";
 
 export type PorterWaitKind =
   | "PREVIEW_APPROVAL"
@@ -148,8 +147,8 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
   }),
   MAC_ASLEEP: (f) => ({
     waiting: "the Mac",
-    why: `builds and sessions run on Sequoia's Mac, which takes work ${macDayWords()}, and no machine picked this job up inside those hours before its queue ceiling — the Mac was asleep, its lid closed, or off power${f.why ? `; this job is ${f.why}` : ""}`,
-    clear: `nothing — it resumes by itself the next time the Mac is open, ${macDayWords()}; if it stays stuck, reply ${q("try again")}`,
+    why: `builds and sessions run on Sequoia's Mac, day and night whenever it is on, and no machine picked this job up before its queue ceiling — the Mac was asleep, its lid closed, or off power${f.why ? `; this job is ${f.why}` : ""}`,
+    clear: `nothing — it resumes by itself the next time the Mac is open; if it stays stuck, reply ${q("try again")}`,
     selfClearing: true,
   }),
   SEAT_RESET: (f) => ({
