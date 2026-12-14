@@ -1,11 +1,11 @@
 #!/bin/bash
-# INSTALL OR RELOAD THE LOCAL-JOB CLAIMER'S LAUNCHD JOB (22 Nov 2026, the Mac's day).
+# INSTALL OR RELOAD THE LOCAL-JOB CLAIMER'S LAUNCHD JOB (22 Nov 2026).
 #
 # The one way ventures.westpeek.os.local-jobs reaches ~/Library/LaunchAgents: writes $HOME into the
 # repo's template (this repo is public, so the file carries __HOME__), checks it, and reloads it through
 # ~/bin/launchd-reload, the Mac's one reloader. That never kills a running job: while the claimer is
 # mid-job the reload is DEFERRED and `launchd-reload --pending` (tz-watch, hourly) applies it when the
-# claimer is idle. Outside its window the claimer exits at once, so the reload lands within the hour.
+# claimer is idle.
 #
 #   npm run launchd:install:local-jobs
 #
@@ -21,7 +21,7 @@ STATE="${LAUNCHD_RELOAD_STATE:-$HOME/.local/state/launchd-reload}"
 LCTL="${LAUNCHCTL:-launchctl}"
 DEST="$AGENTS/$LABEL.plist"
 
-[ -x "$GUARD" ] || { echo "NAMED STOP [MAC_WINDOW_MISSING] $GUARD is not here: the claimer would run unguarded, so nothing was installed"; exit 1; }
+[ -x "$GUARD" ] || { echo "NAMED STOP [MAC_WINDOW_MISSING] $GUARD is not here: a pause on her word would not hold it, so nothing was installed"; exit 1; }
 [ -x "$RELOAD" ] || { echo "NAMED STOP [LAUNCHD_RELOAD_MISSING] $RELOAD is not here; nothing was installed"; exit 1; }
 
 TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT

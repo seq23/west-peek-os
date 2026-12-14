@@ -17,18 +17,15 @@
   NO SECRET IS IN THIS FILE: the two Access token halves and the Drive service account come out of
   the encrypted vault at launch through `vault.mjs run --` and exist only in the child's environment.
 
-  THE MAC'S DAY (owner's ruling 21 Nov 2026, Central): a LIGHT job, claiming only 10:00-21:59 CT. It
-  runs behind `~/bin/mac-window run LIGHT` (woken outside the window, the guard prints OUTSIDE_WINDOW,
-  leaves one pending record and exits 0), and the claimer asks `mac-window check LIGHT` before every
-  claim, so at 22:00 it finishes the job in hand and exits 0. launchd ticks it every 15 minutes
-  (StartInterval) and at boot (RunAtLoad): outside the window each tick is one OUTSIDE_WINDOW line,
-  inside the first tick after 10:00 CT starts it. No clock hour, so the Mac's zone never moves it.
+  ROUND THE CLOCK (her words, 14 Dec 2026: "west peek OS should not adhere to quiet hours for my mac").
+  It claims at any hour the Mac is on. It still starts through `~/bin/mac-window run`, which is where a
+  pause on her word is kept; that guard's all-hours list names this label. launchd ticks it every 15
+  minutes (StartInterval) and at boot (RunAtLoad); while it runs, launchd starts no second copy.
 
   KeepAlive restarts it on a NON-ZERO exit only: when the repo's HEAD moved while it was idle
-  (`restartIfRepoMoved` exits 75; that is how landed code reaches this long-lived process), when a
-  tool or the vault is missing, or with no guard (78). A clean exit 0 is the window closing, so it is
-  not restarted overnight. ThrottleInterval so a missing vault or tool is one line every five minutes
-  inside the window, not a spin.
+  (`restartIfRepoMoved` exits 75; that is how landed code reaches this long-lived process), or when a
+  tool or the vault is missing. ThrottleInterval so a missing vault or tool is one line every five
+  minutes, not a spin.
 
   Install or reload ONLY with `npm run launchd:install:local-jobs` (it writes __HOME__ and reloads
   through ~/bin/launchd-reload). Proven by boss-os `npm run mac-day:check` (Schedule row wpos-local-jobs).
@@ -49,8 +46,7 @@
 
   <key>RunAtLoad</key>
   <true/>
-  <!-- A tick every 15 minutes, never a clock hour: the guard reads Central itself, so a Mac on Eastern
-       (she travels) still starts at 10:00-10:15 CT. While the claimer runs, launchd starts no second copy. -->
+  <!-- A tick every 15 minutes, day and night. While the claimer runs, launchd starts no second copy. -->
   <key>StartInterval</key>
   <integer>900</integer>
   <key>KeepAlive</key>
