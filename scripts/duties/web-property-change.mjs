@@ -292,6 +292,12 @@ function readResultShape(text, phase) {
   if (parsed.status === "ok" && phase === "LAND" && !(typeof parsed.live_proof === "string" && parsed.live_proof.trim())) return { result: null, problem: "an ok LAND must carry the live proof" };
   // 0237: what is missing is a list of { item, where } — the thing, and where it goes on the site.
   if (parsed.missing_materials !== undefined) {
+    /*
+     * "ITEM — WHERE" IS THE SAME ANSWER (14 Dec 2026, wc_add618eb): a builder that wrote each entry as one string with
+     * a dash between the thing and its place lost a whole paid attempt to the shape alone. The script splits it; an
+     * entry without both halves is still refused.
+     */
+    if (Array.isArray(parsed.missing_materials)) parsed.missing_materials = parsed.missing_materials.map(splitMaterial);
     if (!Array.isArray(parsed.missing_materials) || parsed.missing_materials.some((m) => !(m && typeof m === "object" && String(m.item ?? "").trim() && String(m.where ?? "").trim()))) {
       return { result: null, problem: "missing_materials must be a list of { item, where } — both named, so the partner knows what to send and where it goes" };
     }
@@ -387,14 +393,30 @@ export function checkStateOf(checks) {
   return "PENDING";
 }
 
+/** "the logo — the header" → { item, where }; anything else is returned as it came. */
+export function splitMaterial(m) {
+  if (typeof m !== "string") return m;
+  const at = m.search(/\s[—–]\s|\s-{1,2}\s/);
+  if (at === -1) return m;
+  const item = m.slice(0, at).trim();
+  const where = m.slice(at).replace(/^\s[—–-]{1,2}\s/, "").trim();
+  return item && where ? { item, where } : m;
+}
+
 /** The job context block handed to the model under the prompt file. */
-/** Keep all standing rules and the phase's full contract. An unfamiliar prompt fails open to the full text. */
+/**
+ * Keep all standing rules and the phase's full contract. An unfamiliar prompt fails open to the full text.
+ * BUILD KEEPS REVIEW (14 Dec 2026, wc_add618eb): the fresh-eyes review runs inside the BUILD job on the BUILD prompt and
+ * is told to follow "## Phase REVIEW". Cut out, the reviewer guessed the review file's shape, the script could not read
+ * it, and two good builds were charged as REVIEW_UNREADABLE until the card blocked as stuck with its preview live.
+ */
+const PHASE_SECTIONS = { PLAN: ["PLAN"], BUILD: ["BUILD", "REVIEW"], REVIEW: ["REVIEW"], LAND: ["LAND"] };
 export function porterPhasePrompt(text, phase) {
   const headings = [...text.matchAll(/^## Phase (\S+)\s*$/gm)];
   const names = headings.map((heading) => heading[1]);
-  const index = names.indexOf(phase);
-  if (names.join(",") !== "PLAN,BUILD,REVIEW,LAND" || index === -1) return text;
-  return text.slice(0, headings[0].index) + text.slice(headings[index].index, headings[index + 1]?.index);
+  if (names.join(",") !== "PLAN,BUILD,REVIEW,LAND" || !PHASE_SECTIONS[phase]) return text;
+  const section = (name) => text.slice(headings[names.indexOf(name)].index, headings[names.indexOf(name) + 1]?.index);
+  return text.slice(0, headings[0].index) + PHASE_SECTIONS[phase].map(section).join("");
 }
 
 function readPorterPrompt(phase) {
