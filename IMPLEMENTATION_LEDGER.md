@@ -7596,3 +7596,25 @@ Why: the owner asked that the floors above cannot quietly slide. No new employee
 
 - Wren and Walker share the Mac session card for daily wakes, direct authenticated email and messages on their employee pages. The page shows only that partner’s messages and session reports. The session starts with the existing partner practices and profile.
 - Local D1 and fixture reports exercise the queue and response. A live Mac model turn and the broader account and tool dispatcher require separate verification.
+
+## 15 Dec 2026 — TLC fix 3 of 5: the Dec 14 rules run where mail actually goes
+
+Why: the stage rule, the shared-inbox ban, the ten-brand cap and the pilot rule (14 Dec) ran only on the v2 queue in
+`services/tlcOutreach.ts`. Wynn's real brand email goes through `runDrip` and the reply path, which asked none of them;
+and every live club sat at stage IDEA because nothing moved a club on, so turning the stage rule on as it stood would
+have stopped all outreach.
+- `services/tlcSendChecks.ts` (new) is the one place the rules are asked. `dripHoldReason`: a free pilot is never
+  pitched; a shared inbox (info@, hello@, partnerships@ …) is never written to unless she gave it or the brand's own
+  reply sent us there; the club's stage must allow a sponsor pitch, and while it looks for sponsors a pitch names a
+  month, never a day (the mailing-address footer is not read). `prospectCapWait` / `prospectRoom`: at most ten brands
+  in play per club. `replyClubBlock`: an answer on a live conversation stops only when its club is cancelled, dropped
+  or over (it may name a day or time).
+- `runDrip`: the rules are asked where a draft is written (held with why, or waiting for a slot) and again before an
+  approved email is sent (held with why, never sent). The job summary names both.
+- `sendOnThread`: refuses an answer for a club that is cancelled, dropped or over (NAMED STOP TLC_CLUB_CLOSED).
+- `promoteProspects`: the week's room is never more than the club's free slots.
+- A club opens for sponsors once its topic is ready, not at Lock: `runTopics` sets SPONSOR_SEARCH (a pilot keeps its
+  stage); a vetoed topic goes back to IDEA; a club dropped at go/no-go is stage CANCELLED. Migration 0335 moves the
+  ready clubs 0332 left at IDEA and marks cancelled clubs. A row still at IDEA whose topic is ready reads as
+  SPONSOR_SEARCH in the checks, so one missed write never strands a club.
+- Tests: `tests/tlcSendChecks.test.ts`; the pilot test now expects the pilot's draft held.

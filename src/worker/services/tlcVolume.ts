@@ -216,7 +216,10 @@ export async function promoteProspects(
       out.stopped.push(monthWords(ev.month));
       continue;
     }
-    let room = weeklyRoom(await startedThisWeek(env, ev.id, now));
+    // TEN BRANDS IN PLAY PER CLUB AT MOST (Dec 14 rule, wired here 15 Dec 2026; services/tlcSendChecks.ts): the week's
+    // room is never more than the club's free slots, so the rest stay on Parker's list for later.
+    const { prospectRoom } = await import("./tlcSendChecks");
+    let room = Math.min(weeklyRoom(await startedThisWeek(env, ev.id, now)), await prospectRoom(env, ev.id));
     if (room <= 0) continue;
     const cats = (() => {
       try { return JSON.parse(ev.sponsor_categories_json ?? "[]") as Array<{ category: string; bench?: boolean; excluded_brands?: string[] }>; } catch { return []; }

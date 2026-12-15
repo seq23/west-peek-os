@@ -1595,6 +1595,11 @@ async function sendOnThread(
   payload: { subject: string; text: string; gmail_thread_id: string; in_reply_to: string } & Record<string, unknown>,
   title: string, approval: string, onFiled: (requestId: string, cardId: string) => Promise<unknown> = async () => undefined,
 ): Promise<string> {
+  // A CANCELLED, DROPPED OR FINISHED CLUB GETS NO MORE MAIL (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts). An answer
+  // on a live conversation may name a day or time, so only this stage rule applies to it, checked before anything is filed.
+  const { replyClubBlock } = await import("./tlcSendChecks");
+  const closed = await replyClubBlock(env, r.deal_id);
+  if (closed) throw new Error(`NAMED STOP [TLC_CLUB_CLOSED] ${closed}`);
   const { approvedFor } = await import("./learningClub");
   const requestId = `eer_${crypto.randomUUID()}`;
   await env.WP_OS_DB.prepare(
