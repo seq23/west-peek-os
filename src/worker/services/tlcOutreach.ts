@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { json, type RouteContext } from "../router";
 import { actorFromIdentity, authorize, type Actor } from "./authorize";
+import { partnerByEmail } from "../../shared/registry/partners";
 import {
   assertStageAllowsOutbound,
   cancelEvent,
@@ -24,6 +26,7 @@ import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
 import { sendPartnerEmail } from "./execEmail";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
+import { PARTNERS } from "../../shared/registry/partners";
 
 export const TLC_DRAFTS_QUEUE_URL = "https://os.joinwestpeek.com/#/learning-club";
 
@@ -629,6 +632,11 @@ export async function killDraft(
     db
       .prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2 WHERE id = ?1 AND state != 'SENT'")
       .bind(row.id, note),
+    // A KILLED DRAFT STAYS GONE (TLC fix 4): the brand's next pass found its step due again and filed it back. Its
+    // clock stops here, and the drip never files a step she killed (learningClub.ts, step 2).
+    db
+      .prepare("UPDATE tlc_deal SET next_send_at = NULL, updated_at = ?3 WHERE id = ?1 AND drip_step = (SELECT step FROM tlc_drip_message WHERE id = ?2)")
+      .bind(row.deal_id, row.id, nowIso),
   ];
 
   if (row.approval_card_id) {
@@ -683,6 +691,20 @@ async function requireTlcManage(ctx: RouteContext): Promise<Actor | Response> {
   });
   if (authz.decision !== "ALLOW") {
     return json({ error: "forbidden", detail: authz.reason }, { status: 403 });
+  }
+  return actor;
+}
+
+/**
+ * LOCK, UNLOCK, CANCEL AND KILL ARE THE PARTNERS' (TLC fix 5, 15 Dec 2026). "sponsor.manage" let anyone with that
+ * permission lock a club, cancel one, or kill a brand's email. These four now also need a Managing Partner; reading
+ * the overview does not.
+ */
+async function requireTlcPartner(ctx: RouteContext): Promise<Actor | Response> {
+  const actor = await requireTlcManage(ctx);
+  if (actor instanceof Response) return actor;
+  if (actor.type !== "HUMAN" || !partnerByEmail(ctx.identity!.email)) {
+    return json({ error: "forbidden", detail: "Only a Managing Partner can lock, unlock or cancel a club, or kill a draft." }, { status: 403 });
   }
   return actor;
 }
@@ -766,9 +788,22 @@ export async function handleTlcV2Overview(ctx: RouteContext): Promise<Response> 
   });
 
   const drafts = await listDraftsQueue(ctx.env, "west-peek");
+  // THE REAL SEND GATE (15 Dec 2026): the switch alone said ON while an unapproved pitch kept every email from going.
+  // The page shows the gate's own answer and its reasons, and the approvals it rests on, with their buttons.
+  const { approvalsView, brandGateFor, tlcSettings } = await import("./learningClub");
+  const { listReplyQueue } = await import("./tlcBrandReply");
+  const sendGate = await brandGateFor(ctx.env);
+  const approvals = await approvalsView(ctx.env, await tlcSettings(ctx.env));
+  const replies = await listReplyQueue(ctx.env, "west-peek");
 
   return json({
     global_sending_on: globalSendingOn,
+    send_gate: sendGate,
+    approvals,
+    replies,
+    is_partner: partnerIdOf(ctx) !== null,
+    // Hands off until money or booking (owner, 15 Dec 2026; shared/tlc/handsOff.ts).
+    hands_off_on: (await ctx.env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(HANDS_OFF_SETTING).first<{ value: string | null }>())?.value === "on",
     max_active_prospects: MAX_ACTIVE_PROSPECTS,
     events: eventViews,
     sponsors: activeSponsors,
@@ -785,7 +820,7 @@ const lockBodySchema = z.object({
 
 /** POST /api/tlc/v2/events/:id/lock */
 export async function handleTlcV2Lock(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = lockBodySchema.safeParse(await ctx.request.json().catch(() => null));
   if (!parsed.success) {
@@ -821,7 +856,7 @@ const reasonBodySchema = z.object({
 
 /** POST /api/tlc/v2/events/:id/unlock */
 export async function handleTlcV2Unlock(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = reasonBodySchema.safeParse((await ctx.request.json().catch(() => ({}))) ?? {});
   const reason = parsed.success ? parsed.data.reason ?? "Unlocked by operator" : "Unlocked by operator";
@@ -844,7 +879,7 @@ export async function handleTlcV2Unlock(ctx: RouteContext): Promise<Response> {
 
 /** POST /api/tlc/v2/events/:id/cancel */
 export async function handleTlcV2Cancel(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = reasonBodySchema.safeParse((await ctx.request.json().catch(() => ({}))) ?? {});
   const reason = parsed.success ? parsed.data.reason ?? "Cancelled by operator" : "Cancelled by operator";
@@ -857,7 +892,7 @@ export async function handleTlcV2Cancel(ctx: RouteContext): Promise<Response> {
       objectType: "tlc_event",
       objectId: result.event.id,
       firmScope: result.event.firm_scope ?? "west-peek",
-      payload: { reason, voided_cards: result.voidedCards, voided_messages: result.voidedMessages },
+      payload: { reason, voided_cards: result.voidedCards, voided_messages: result.voidedMessages, voided_replies: result.voidedReplies },
     });
     return json({ ok: true, ...result });
   } catch (err) {
@@ -867,13 +902,44 @@ export async function handleTlcV2Cancel(ctx: RouteContext): Promise<Response> {
 
 /** POST /api/tlc/v2/drafts/:id/kill */
 export async function handleTlcV2KillDraft(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = reasonBodySchema.safeParse((await ctx.request.json().catch(() => ({}))) ?? {});
   const reason = parsed.success ? parsed.data.reason ?? "Killed in Drafts Queue" : "Killed in Drafts Queue";
   try {
     const result = await killDraft(ctx.env, ctx.params.id!, actor.firmUserId ?? "unknown", reason);
     return json(result);
+  } catch (err) {
+    return errorResponse(err);
+  }
+}
+
+/** The partner signed in, by firm user id, or null: only the two partners decide what goes to a brand. */
+function partnerIdOf(ctx: RouteContext): string | null {
+  const actor = actorFromIdentity(ctx.identity!);
+  if (actor.type !== "HUMAN") return null;
+  return PARTNERS.find((p) => p.firmUserId === actor.firmUserId)?.firmUserId ?? null;
+}
+
+const replyDecisionSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("approve") }),
+  z.object({ decision: z.literal("skip") }),
+  z.object({ decision: z.literal("notes"), note: z.string().trim().min(1).max(4000) }),
+]);
+
+/**
+ * POST /api/tlc/v2/replies/:id/decide — a partner approves, skips or sends notes on one of Wynn's answers to a brand.
+ * Partners only. The rules are the email answer's (tlcBrandReply.decideBrandReplyInApp): two rounds for anything priced.
+ */
+export async function handleTlcV2ReplyDecide(ctx: RouteContext): Promise<Response> {
+  const partnerId = partnerIdOf(ctx);
+  if (!partnerId) return json({ error: "forbidden", detail: "only a partner decides what goes to a brand" }, { status: 403 });
+  const parsed = replyDecisionSchema.safeParse(await ctx.request.json().catch(() => null));
+  if (!parsed.success) return json({ error: "invalid_input", detail: "decision is approve, skip, or notes with a note" }, { status: 400 });
+  const { decideBrandReplyInApp } = await import("./tlcBrandReply");
+  try {
+    const out = await decideBrandReplyInApp(ctx.env, ctx.params.id!, partnerId, parsed.data);
+    return out.ok ? json(out) : json({ error: "not_decided", detail: out.detail }, { status: out.status });
   } catch (err) {
     return errorResponse(err);
   }

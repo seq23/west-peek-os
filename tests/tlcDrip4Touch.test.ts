@@ -1,6 +1,6 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
-import { DRIP_STEP_2_POLICY, DRIP_STEP_2_RULE } from "../src/shared/tlc/dripPolicy";
+import { HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, TLC_HANDS_OFF_RULE } from "../src/shared/tlc/handsOff";
 import { verifyAuthorizationReceipt } from "../src/worker/services/authorize";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
@@ -9,6 +9,9 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { DRIP_PAST_DAY_14, DRIP_TIMED_FOR_SETTING, contentHashes, recordBrandMail, retimeDrip, runDrip } from "../src/worker/services/learningClub";
 import { SPAM_PAUSE_SETTING, TLC_DRIP_DAYS } from "../src/shared/tlc/learningClub";
+import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+
+const verified = (a: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${a.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${a}; dmarc=pass header.from=${a.split("@")[1]}`;
 
 /**
  * THE FOUR-EMAIL DRIP (owner, 6 Nov 2026; risk brain R-EML-04). Fake brands and addresses only.
@@ -77,7 +80,8 @@ afterEach(() => { sends.length = 0; });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
 describe("the four emails, day 0/3/7/14, then never again", () => {
-  it("emails 2, 3 and 4 each go on their own on their day, decided by the policy; nothing goes after email 4", async () => {
+  it("with hands-off mode on, emails 2, 3 and 4 each go on their own on their day, decided by the policy; nothing goes after email 4", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES (?1, 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(HANDS_OFF_SETTING).run();
     const id = await pitched("Fourco");
     expect(TLC_DRIP_DAYS).toEqual([0, 3, 7, 14]);
     for (const [n, step] of [[3, 1], [7, 2], [14, 3]] as const) {
@@ -88,11 +92,9 @@ describe("the four emails, day 0/3/7/14, then never again", () => {
       expect(queued.newDrafts, `day ${n}: never a draft for her`).toEqual([]);
       expect(queued.followUpsQueued, `day ${n}`).toBe(1);
       const card = await env.WP_OS_DB.prepare("SELECT a.id, a.object_id, a.decided_by, a.decision_note FROM tlc_drip_message m JOIN approval_card a ON a.id = m.approval_card_id WHERE m.deal_id = ?1 AND m.step = ?2").bind(id, step).first<{ id: string; object_id: string; decided_by: string; decision_note: string }>();
-      expect(card).toMatchObject({ decided_by: DRIP_STEP_2_POLICY, decision_note: DRIP_STEP_2_RULE });
-      // Silent drip auto-approval is disabled: DRIP_STEP_2_POLICY receipt is refused without human approval.
-      expect(await verifyAuthorizationReceipt(env, card!.id, "effect.email.send", { objectType: "external_effect_request", objectId: card!.object_id })).toMatchObject({ ok: false, reason: "receipt_policy_not_applicable" });
-      // Human approval by Sequoia releases the follow-up.
-      await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(card!.id).run();
+      expect(card).toMatchObject({ decided_by: TLC_HANDS_OFF_POLICY, decision_note: TLC_HANDS_OFF_RULE });
+      expect(await verifyAuthorizationReceipt(env, card!.id, "effect.email.send", { objectType: "external_effect_request", objectId: card!.object_id })).toMatchObject({ ok: true });
+      // The next pass sends it, with nobody approving it.
       await runDrip(env, day(n, 2), "west-peek", DRIP_DEPS);
       expect(to("fourco"), `email ${step + 1} went on day ${n}`).toHaveLength(1);
       sends.length = 0;
@@ -102,6 +104,7 @@ describe("the four emails, day 0/3/7/14, then never again", () => {
     for (const n of [15, 21, 60]) await runDrip(env, day(n), "west-peek", DRIP_DEPS);
     expect(to("fourco"), "never a fifth email").toHaveLength(0);
     expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_drip_message WHERE deal_id = ?1").bind(id).first<{ n: number }>())!.n).toBe(4);
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'off' WHERE key = ?1").bind(HANDS_OFF_SETTING).run();
   });
 
   it("a due follow-up always ends in one visible outcome: a draft on its thread, or a HELD row that says why; never neither", async () => {
@@ -181,7 +184,7 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
   it("one complaint: that brand stopped for good, the switch off, every other brand's due email held, one email to her; on again clears it", async () => {
     const bad = await pitched("Spamco");
     const other = await pitched("Calmco");
-    expect(await recordBrandMail(env, { from: "Pat <pat@spamco.example>", subject: "Re: this is spam", now: day(2) })).toMatchObject({ matched: 1, stop: "COMPLAINED" });
+    expect(await recordBrandMail(env, { from: "Pat <pat@spamco.example>", subject: "Re: this is spam", now: day(2), authenticationResults: verified("pat@spamco.example") })).toMatchObject({ matched: 1, stop: "COMPLAINED" });
     expect(await dealRow(bad)).toMatchObject({ stop_reason: "UNSUBSCRIBED", stage: "STOPPED", next_send_at: null });
     const settings = await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key IN ('brand_send', ?1) ORDER BY key").bind(SPAM_PAUSE_SETTING).all<{ key: string; value: string }>();
     expect(settings.results!.map((r) => r.key)).toEqual(["brand_send", SPAM_PAUSE_SETTING]);
@@ -199,11 +202,26 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
     const back = await runDrip(env, day(4), "west-peek", DRIP_DEPS);
     expect(back.spamPauseCleared).toMatch(/cleared/);
     expect(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first()).toBeNull();
-    // Human approval required for follow-up (DRIP_STEP_2_POLICY disabled).
-    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE decided_by = ?1 AND state = 'approved'").bind(DRIP_STEP_2_POLICY).run();
+    // Hands-off mode is off here: her approval releases the waiting follow-up.
+    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id IN (SELECT approval_card_id FROM tlc_drip_message WHERE state = 'AWAITING_APPROVAL')").run();
     await runDrip(env, day(4, 5), "west-peek", DRIP_DEPS);
     expect(to("calmco")).toHaveLength(1);
     expect(to("spamco")).toHaveLength(0);
     expect((await dealRow(other))!.drip_step).toBe(2);
+  });
+
+  it("a complaint that is not verified as the sender's stops that brand but does not pause sending (TLC fix 5)", async () => {
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'on' WHERE key = 'brand_send'").run();
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).run();
+    const forged = await pitched("Forgedco");
+    expect(await recordBrandMail(env, { from: "Pat <pat@forgedco.example>", subject: "Re: this is spam", now: day(2) })).toMatchObject({ matched: 1, stop: "COMPLAINED" });
+    expect(await dealRow(forged)).toMatchObject({ stop_reason: "UNSUBSCRIBED", stage: "STOPPED" });
+    expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = 'brand_send'").first<{ value: string }>())!.value).toBe("on");
+    expect(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first()).toBeNull();
+    // A header the sender wrote themselves does not count either.
+    const second = await pitched("Selfsignco");
+    await recordBrandMail(env, { from: "Pat <pat@selfsignco.example>", subject: "Re: this is spam", now: day(2), authenticationResults: "mx.selfsignco.example; dkim=pass; spf=pass; dmarc=pass" });
+    expect(await dealRow(second)).toMatchObject({ stop_reason: "UNSUBSCRIBED" });
+    expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = 'brand_send'").first<{ value: string }>())!.value).toBe("on");
   });
 });
