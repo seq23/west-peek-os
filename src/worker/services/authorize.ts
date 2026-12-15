@@ -1,4 +1,5 @@
 import { DRIP_STEP_2_POLICY } from "../../shared/tlc/dripPolicy";
+import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
 import type { Env } from "../env";
 import type { FirmUserIdentity } from "../auth";
 import { PRIVACY_LABELS, type PrivacyLabel } from "../../shared/privacy";
@@ -264,6 +265,17 @@ export async function verifyAuthorizationReceipt(
    */
   if (card.decided_by === DRIP_STEP_2_POLICY) {
     return { ok: false, reason: "receipt_policy_not_applicable" };
+  }
+  /*
+   * HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts). The one policy decider accepted:
+   * only for an `email.send` request, and only while `handsOffCovers` holds for that request when it would send (the
+   * mode on, the switch on, no spam pause, a drip email or a plain answer with no price, file or time).
+   */
+  if (card.decided_by === TLC_HANDS_OFF_POLICY) {
+    if (actionKey !== "effect.email.send" || card.object_type !== "external_effect_request") return { ok: false, reason: "receipt_policy_not_applicable" };
+    const { handsOffCovers } = await import("./tlcHandsOff");
+    const covered = await handsOffCovers(env, card.object_id);
+    return covered.ok ? { ok: true, reason: "receipt_valid_hands_off", card } : { ok: false, reason: `receipt_policy_not_applicable:${covered.reason}` };
   }
   const required = JSON.parse(card.required_approver_roles_json) as string[];
   const approverRoles = await rolesOfFirmUser(env, card.decided_by);

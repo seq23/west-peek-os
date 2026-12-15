@@ -87,8 +87,6 @@ export const TLC_FIRST_MONTH = "2027-01";
 export const TLC_TOPICS_AHEAD = 3;
 /** Days before the event the go-ahead is checked. */
 export const TLC_GO_CHECK_DAYS = [21, 14] as const;
-/** The paid-ticket gate is checked at the 2-weeks-out point. */
-export const TLC_TICKET_GATE_DAYS = 14;
 /** The booking pack goes to the partners ~6 weeks out; a topic with no interested brand is flagged then. */
 export const TLC_BOOKING_PACK_DAYS = 42;
 /**
@@ -503,21 +501,18 @@ export const ESCALATION_OPTIONS = [
 ] as const;
 
 /**
- * GO when sponsor cash minus committed costs is at least $7,500 AND (at two weeks out) at least 25
- * tickets are PAID. Checked at 21 and 14 days out; anything short escalates to both partners with
- * the three ways out. Between checkpoints the verdict is NOT_YET.
+ * GO when sponsor cash minus committed costs is at least $7,500 and booked costs are inside the budget.
+ * Checked at 21 and 14 days out; anything short escalates to both partners with the three ways out.
+ * Between checkpoints the verdict is NOT_YET. TICKETS ARE NOT COUNTED (owner, 15 Dec 2026): paid
+ * tickets are never entered in West Peek OS, so a ticket count here could only ever read short.
  */
-export function goAheadCheck(input: { daysOut: number; economics: EventEconomics; seats?: Seats; costBudgetUsd?: number }): GoCheck {
-  const seats = input.seats ?? TLC_SEATS;
+export function goAheadCheck(input: { daysOut: number; economics: EventEconomics; costBudgetUsd?: number }): GoCheck {
   const checkpoint = (TLC_GO_CHECK_DAYS as readonly number[]).includes(input.daysOut) ? input.daysOut : null;
   if (checkpoint === null) return { verdict: "NOT_YET", checkpoint, reasons: [], options: [] };
   const e = input.economics;
   const reasons: string[] = [];
   if (!e.hitsFloor) {
     reasons.push(`Sponsor cash minus committed costs is $${e.sponsorNetUsd.toLocaleString("en-US")}, under the $${TLC_NET_FLOOR_USD.toLocaleString("en-US")} floor.`);
-  }
-  if (checkpoint <= TLC_TICKET_GATE_DAYS && e.paidTickets < seats.min) {
-    reasons.push(`${e.paidTickets} paid ticket(s), under the ${seats.min} needed two weeks out.`);
   }
   if (e.overCostCap) reasons.push(`Committed costs are over the $${(input.costBudgetUsd ?? TLC_COST_BUDGET_USD).toLocaleString("en-US")} budget.`);
   return reasons.length
@@ -529,7 +524,7 @@ export function goAheadCheck(input: { daysOut: number; economics: EventEconomics
 
 export type TicketVerdict = "OPEN" | "FULL";
 
-/** 40 seats. A ticket past 40 is refused before payment is taken; 25 paid is the go-ahead floor. */
+/** 40 seats. A ticket past 40 is refused before payment is taken. Tickets are not part of the go-ahead. */
 export function ticketVerdict(paid: number, seats: Seats = TLC_SEATS): { verdict: TicketVerdict; seatsLeft: number; meetsFloor: boolean } {
   return { verdict: paid >= seats.max ? "FULL" : "OPEN", seatsLeft: Math.max(0, seats.max - paid), meetsFloor: paid >= seats.min };
 }
@@ -1125,7 +1120,7 @@ export const TLC_PLAYBOOK: readonly string[] = [
   "Price, every one PER EVENT, offered lowest first, each level adding to the one below: Partner $5,000; Lead partner $10,000 (the level brands like this one would benefit most from); Presenting partner $15,000, the only level sold with \"Presented by <Brand>\"; Title partner $25,000, \"The Learning Club: <topic>, with <Brand>\", the only cash partner that night, shown only to a brand research marks as large enough to fund a whole room, or one that asks to own the room. Product partner, in kind, only for a brand with a physical product guests can hold; never for software or a service. A series of six is the same per-event price for each club, as a founding partner; no discount is invented. Never a level below $5,000.",
   "Goal per club: $25,000 raised from sponsors, costs up to $15,000, $10,000 net; under $7,500 net at a go-check escalates. At least 5 partners at $5,000, or larger sponsors at $10,000 to $15,000, or any mix. In-kind venue or product lowers cost and never counts toward the $25,000. Tickets add to the net but the goal never depends on them.",
   "Sponsors in a club are complementary, never competitors: one brand per kind of product that would compete (one drink base, then mixers, glassware, wellness, food). Never approach a brand that competes with an agreed or featured partner. This is how we put a room together, not a promise to a brand: we never offer or claim category exclusivity.",
-  "Who we write to: a named person at the brand whose job is partnerships, events, community or brand marketing, at an address read off a live page. Never a guessed address. Never a contact without an email.",
+  "Who we write to: a named person at the brand whose job is partnerships, events, community or brand marketing, shown with that role on a live page, at their own address, which NeverBounce must call valid. Never a shared inbox, never a made-up address, never a contact without an email.",
   "How we write: signed by Sequoia Taylor, West Peek Ventures; replies go to her. Short, plain, warm, professional. Lead with the brand's own reason. One ask: \"Would you be open to exploring a partnership?\" No pitch, price or attachment until they reply. No inflated claims, no numbers we cannot show, no invented case studies. The first Learning Club is in 2027: describe it in the future tense; never imply past clubs, past partners, past guests or a track record, and never say outright that it has not run. Never mention charging guests or a ticket price to a brand. Never offer or mention a venue, the brand's office or their space: these are our own branded events.",
   "Cadence: the first email and up to three follow-ups, at day 0, 3, 7 and 14 from the first send, then never again. Sequoia approves email 1, which carries no attachment.",
   "Emails 2, 3 and 4 are the only emails that go without her approval of each one. Email 2 carries the brand's 3-page samples PDF and waits until that PDF is made.",

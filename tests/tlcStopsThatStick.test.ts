@@ -1,0 +1,159 @@
+import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateKeyPairSync } from "node:crypto";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { gmailReadStub } from "./helpers/gmailMailbox";
+import type { Env } from "../src/worker/env";
+import { contentHashes, DRIP_PASS_WALL_MS, fileDraft, runDrip, runTlcDaily, type TlcDealRow } from "../src/worker/services/learningClub";
+import { killDraft } from "../src/worker/services/tlcOutreach";
+import type { NameDeps } from "../src/worker/services/tlcNamedPerson";
+// Her "approved" is read by the stand-in model, as in tlcBrandReply.test.ts.
+vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
+
+/**
+ * STOPS THAT STICK, FOR THE DRIP (TLC fix 4 of 5, 15 Dec 2026): a draft she killed is never filed again; one approved
+ * email is sent by one pass only; the daily run sends no brand email. Fake brands, people and addresses only.
+ */
+let t: TestDb;
+let env: Env;
+const NOW = new Date("2026-12-15T13:30:00.000Z");
+const at = (days: number) => new Date(NOW.getTime() + days * 86_400_000);
+const sends: Array<{ to: string; subject: string; text: string }> = [];
+const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
+const mailbox = gmailReadStub({ sentMail: true });
+
+let mailDown = false;
+const people: string[] = [];
+const yes: NameDeps = { person: async (_e, i) => { people.push(i.name); return !/team/i.test(i.name); }, page: async () => "Partnerships: Maya Chen maya@brand.example, Rhode Team team@brand.example" };
+const drip = (now = NOW, names: NameDeps = yes) => runDrip(env, now, "west-peek", { ...DRIP_DEPS, mailbox: null, names });
+
+beforeAll(() => {
+  vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const read = mailbox(String(url));
+    if (read) return read;
+    const u = String(url);
+    if (u.startsWith("https://api.neverbounce.com/")) return Response.json({ status: "success", result: "valid" });
+    if (u === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "ya29.test" });
+    if (u.endsWith("/messages/send")) {
+      const raw = Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString();
+      sends.push({ to: /^To: (.*)$/m.exec(raw)?.[1] ?? "", subject: /^Subject: (.*)$/m.exec(raw)?.[1] ?? "", text: raw });
+      return Response.json({ id: `gm_${sends.length}` });
+    }
+    if (u.includes("api.resend.com")) {
+      if (mailDown) return new Response("down", { status: 500 });
+      const b = JSON.parse(String(init?.body)) as { to: string | string[]; subject: string; text?: string };
+      sends.push({ to: String(b.to), subject: b.subject, text: b.text ?? "" });
+      return Response.json({ id: `re_${sends.length}` });
+    }
+    throw new Error(`unexpected fetch ${u}`);
+  });
+});
+afterAll(() => vi.unstubAllGlobals());
+
+beforeEach(async () => {
+  t = await createTestDb();
+  env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await run("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', 'sequoia@westpeek.ventures', 'Sequoia Taylor', 'ACTIVE')");
+  await run("UPDATE tlc_must_pitch SET removed_at = '2026-12-01' WHERE removed_at IS NULL");
+  const backup = JSON.stringify({ topic: "Find Your Voice: AI for creators", angle: "Guests make a short piece with AI tools.", packet: { hands_on: "Each guest makes a short piece." }, categories: [{ category: "Voice AI", why: "fits", example_brands: [] }], seats_min: 30, seats_max: 40 });
+  for (const [m, d, topic, sw, go] of [["2027-02", "2027-02-11", "Fragrance Lab", "2026-12-15", "2026-12-18"], ["2027-03", "2027-03-18", "Build Your Own AI Agent", "2027-01-15", "2027-01-28"]] as const) {
+    await run("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, backup_json, switch_deadline, go_no_go_date) VALUES (?1, ?2, ?3, 'EVENING', ?4, 'A hands-on evening.', 'TOPIC_READY', '[]', ?5, ?6, ?7, ?8)", `tlc_${m}`, m, d, topic, m.replace("-", "").padEnd(32, "c"), backup, sw, go);
+  }
+  sends.length = 0;
+  mailDown = false;
+  people.length = 0;
+});
+afterEach(async () => { await disposeTestDb(t); });
+
+async function run(sql: string, ...b: unknown[]): Promise<void> { await t.db.prepare(sql).bind(...b).run(); }
+const one = <T = Record<string, unknown>>(sql: string, ...b: unknown[]) => t.db.prepare(sql).bind(...b).first<T>();
+const dealRow = (id: string) => one<TlcDealRow>("SELECT * FROM tlc_deal WHERE id = ?1", id).then((d) => d!);
+async function insert(table: string, row: Record<string, unknown>): Promise<void> {
+  const k = Object.keys(row);
+  await run(`INSERT INTO ${table} (${k.join(", ")}) VALUES (${k.map((_, i) => `?${i + 1}`).join(", ")})`, ...k.map((x) => row[x]));
+}
+async function deal(id: string, o: Record<string, unknown> = {}): Promise<string> {
+  await insert("tlc_deal", { id, event_id: "tlc_2027-03", brand: id, category: null, contact_name: null, contact_email: `hello@${id}.example`, contact_source_url: "https://brand.example/team", next_send_at: NOW.toISOString(), created_at: at(-3).toISOString(), ...o });
+  return id;
+}
+/** A brand emailed three days ago whose second email is due now. */
+const emailed = async (id: string, o: Record<string, unknown> = {}) => {
+  await deal(id, { stage: "PITCHED", drip_step: 1, first_sent_at: at(-3).toISOString(), last_sent_at: at(-3).toISOString(), ...o });
+  await insert("tlc_drip_message", { id: `m0_${id}`, deal_id: id, step: 0, subject: `${id} + a small room in New York`, body: "x", state: "SENT", sent_at: at(-3).toISOString() });
+  return id;
+};
+const MAYA = { contact_name: "Maya Chen", contact_email: "maya@brand.example" };
+async function openGate(): Promise<void> {
+  const h = await contentHashes(env);
+  await run("INSERT INTO tlc_setting (key, value) VALUES ('pitch_approved_hash', ?1), ('playbook_approved_hash', ?2), ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value", h.pitch, h.playbook);
+  await run("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')");
+}
+const toBrands = () => sends.filter((s) => /\.example/.test(s.to));
+
+const msg = (dealId: string, step = 1) => one<{ id: string; state: string; held_reason: string | null; send_claimed_at: string | null; effect_request_id: string; approval_card_id: string }>("SELECT * FROM tlc_drip_message WHERE deal_id = ?1 AND step = ?2", dealId, step);
+/** A follow-up she approved, waiting for the next pass to send it. */
+async function approvedFollowUp(id: string): Promise<string> {
+  await openGate();
+  await emailed(id, MAYA);
+  const card = await fileDraft(env, await dealRow(id), { subject: `Re: ${id} + a small room in New York`, text: "Hi Maya,\n\nA short note back." }, "west-peek", null, [], DRIP_DEPS.thread);
+  await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1", card);
+  return (await msg(id))!.id;
+}
+
+describe("a draft she killed stays gone", () => {
+  it("killing a follow-up stops the brand's clock; a pass that finds the step due again files nothing", async () => {
+    await openGate();
+    await emailed("killco", MAYA);
+    await drip();
+    const m = (await msg("killco"))!;
+    expect(m.state).toBe("AWAITING_APPROVAL");
+    await killDraft(env, m.id, "fu_sequoia_taylor", "Not this one", NOW);
+    expect((await dealRow("killco")).next_send_at).toBeNull();
+    // Something sets its clock again (a retime, an old path): the killed step is still never filed.
+    await run("UPDATE tlc_deal SET next_send_at = ?2 WHERE id = ?1", "killco", NOW.toISOString());
+    await drip(at(0.1));
+    expect(await msg("killco")).toMatchObject({ state: "HELD", held_reason: "KILLED: Not this one" });
+    expect(await one("SELECT COUNT(*) AS n FROM tlc_drip_message WHERE deal_id = 'killco' AND state = 'AWAITING_APPROVAL'")).toEqual({ n: 0 });
+    expect(toBrands()).toEqual([]);
+  });
+});
+
+describe("one approved email, one send", () => {
+  it("an email another pass has claimed is left to that pass", async () => {
+    const id = await approvedFollowUp("claimco");
+    await run("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", id, NOW.toISOString());
+    await drip();
+    expect(toBrands()).toEqual([]);
+    expect((await msg("claimco"))!.state).toBe("AWAITING_APPROVAL");
+  });
+
+  it("a claim left by a killed pass: an email that already went is recorded as sent, never sent again", async () => {
+    const id = await approvedFollowUp("deadpass");
+    const m = (await msg("deadpass"))!;
+    await run("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", id, new Date(NOW.getTime() - DRIP_PASS_WALL_MS - 60_000).toISOString());
+    await run("UPDATE external_effect_request SET state = 'EXECUTED', executed_at = ?2 WHERE id = ?1", m.effect_request_id, NOW.toISOString());
+    await drip();
+    expect(toBrands()).toEqual([]);
+    expect((await msg("deadpass"))!.state).toBe("SENT");
+    expect((await dealRow("deadpass")).drip_step).toBe(2);
+  });
+
+  it("an approved email with no claim goes once, and a second pass sends nothing more", async () => {
+    await approvedFollowUp("onceco");
+    await drip();
+    await drip(at(0.01));
+    expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
+    expect((await msg("onceco"))!.state).toBe("SENT");
+  });
+
+  it("the daily run sends no brand email; the drip pass does", async () => {
+    // February's switch deadline is today in this fixture: its backup topic would change the pitch she approved.
+    await run("UPDATE tlc_event SET switch_deadline = '2027-01-15' WHERE id = 'tlc_2027-02'");
+    await approvedFollowUp("dailyco");
+    await runTlcDaily(env, NOW);
+    expect(toBrands()).toEqual([]);
+    expect((await msg("dailyco"))!.state).toBe("AWAITING_APPROVAL");
+    await drip();
+    expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
+  });
+});
