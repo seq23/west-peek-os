@@ -1,4 +1,5 @@
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
+import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
 import { recordFloor } from "./floorLog";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -793,6 +794,7 @@ export interface DripResult {
   /** Email 1s filed while the samples PDF could not be made yet (never held for it; made again on the next pass). */
   samplesPending?: string[];
   /** Follow-ups (email 2, with the samples PDF) queued to go on their own, decided by the drip-step-2 policy. */
+  /** Drip emails decided by the hands-off policy this pass (they go on the next pass, through every send check). */
   followUpsQueued?: number;
   /** Follow-ups that never went: the sequence passed day 14 (owner, 6 Nov 2026). Each has a HELD row saying so and counts in `held`. */
   sequenceEnded?: string[];
@@ -951,23 +953,6 @@ async function samplesPdfFor(env: Env, deal: TlcDealRow, ev: TlcEventRow, deps: 
   } catch (err) {
     return { ok: false, why: `${SAMPLES_NOT_READY}: the samples PDF could not be made (${(err instanceof Error ? err.message : String(err)).slice(0, 200)}); held, tried again next pass` };
   }
-}
-
-/**
- * THE FOLLOW-UPS GO ON THEIR OWN (owner, 4 Nov 2026, widened 6 Nov 2026: every brand email needs her approval except the
- * drip's follow-ups, emails 2 to 4). Their cards are decided by the policy (DRIP_STEP_2_POLICY), with the rule quoted,
- * never by a person: nobody read them. The authorizer accepts that decider for this card's object only, and the
- * executor's owner-approval guard lets only drip steps 2 to 4 through without her decision.
- */
-async function approveFollowUpByPolicy(env: Env, cardId: string, firmScope: string): Promise<void> {
-  const { DRIP_STEP_2_POLICY, DRIP_STEP_2_RULE } = await import("../../shared/tlc/dripPolicy");
-  await env.WP_OS_DB.batch([
-    env.WP_OS_DB.prepare("INSERT INTO approval_decision (id, approval_card_id, decision, decided_by, note) VALUES (?1, ?2, 'approved', ?3, ?4)")
-      .bind(`apd_${crypto.randomUUID()}`, cardId, DRIP_STEP_2_POLICY, DRIP_STEP_2_RULE),
-    env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = ?2, decided_at = ?3, decision_note = ?4 WHERE id = ?1 AND state IN ('drafted','pending_review')")
-      .bind(cardId, DRIP_STEP_2_POLICY, new Date().toISOString(), DRIP_STEP_2_RULE),
-  ]);
-  await appendEvent(env, { eventType: "approval.decided_by_policy", actorType: "system", actorId: "tlc_drip", objectType: "approval_card", objectId: cardId, firmScope, payload: { policy: DRIP_STEP_2_POLICY, rule: DRIP_STEP_2_RULE } });
 }
 
 /** The sequence the deals were last timed for; a different TLC_DRIP_DAYS re-times every live sequence once. */
@@ -1168,6 +1153,8 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   }
 
   // 2 · Compose what is due.
+  const { approveByHandsOff, handsOffOn } = await import("./tlcHandsOff");
+  const handsOff = await handsOffOn(env);
   const due = (await env.WP_OS_DB.prepare(
     `SELECT d.* FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
       WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
@@ -1331,8 +1318,14 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       result.threadHeld = [...(result.threadHeld ?? []), brandDisplayName(deal.brand)];
       continue;
     }
-    if (deal.drip_step >= 1) {
-      await approveFollowUpByPolicy(env, cardId, firmScope);
+    /*
+     * HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts). With the partners' hands-off
+     * mode on, the drip email (first or follow-up) is decided by the policy and goes on the next pass, through every
+     * check in step 1. With it off, it is a draft in the Drafts Queue like any other. (The old follow-up policy was
+     * refused by the authorizer since the clean rebuild, so its emails failed and were refiled on every pass.)
+     */
+    if (handsOff) {
+      await approveByHandsOff(env, cardId, firmScope);
       result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
       continue;
     }
@@ -2807,7 +2800,7 @@ export async function handleTlcResearchLinkAdd(ctx: RouteContext): Promise<Respo
 }
 
 const settingSchema = z.object({
-  what: z.enum(["pitch", "playbook", "brand_send_on", "brand_send_off", "call_link"]),
+  what: z.enum(["pitch", "playbook", "brand_send_on", "brand_send_off", "call_link", "hands_off_on", "hands_off_off"]),
   /** The hash of the content the partner was shown. An approval of anything else is refused. */
   hash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   call_link: z.string().url().max(400).optional(),
@@ -2854,6 +2847,10 @@ export async function handleTlcApprove(ctx: RouteContext): Promise<Response> {
     await set(CALL_LINK_SETTING, parsed.data.call_link);
   }
   if (w === "brand_send_off") await set(BRAND_SEND_SETTING, "off");
+  // HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts): a partner's switch, default off.
+  if (w === "hands_off_on" || w === "hands_off_off") {
+    await set(HANDS_OFF_SETTING, w === "hands_off_on" ? "on" : "off");
+  }
   if (w === "brand_send_on") {
     const s = await tlcSettings(ctx.env);
     if (approvalState(s, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords) !== "APPROVED" || approvalState(s, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) !== "APPROVED") {
@@ -3050,6 +3047,7 @@ export async function approvalsView(env: Env, settings: Record<string, string | 
     pitch: { state: pitch, hash: hashes.pitch, approved_at: pitch === "NOT_APPROVED" ? null : pm?.set_at ?? null },
     playbook: { state: playbook, hash: hashes.playbook, approved_at: playbook === "NOT_APPROVED" ? null : bm?.set_at ?? null },
     sending: settings[BRAND_SEND_SETTING] === "on",
+    hands_off: settings[HANDS_OFF_SETTING] === "on",
     pitches: evs.map((e) => ({ month: e.month, topic: e.topic, url: e.pitch_token ? pitchPublicUrl(e.pitch_token) : null, pdf_url: e.pitch_token ? `${pitchPublicUrl(e.pitch_token)}/pdf` : null })),
   };
 }

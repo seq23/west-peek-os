@@ -1077,10 +1077,12 @@ export async function processBrandReplies(env: Env, now: Date, firmScope = "west
   const retried = await retryApprovedSends(env, now, firmScope, d);
   const refreshed = await refreshStaleSheets(env, now, firmScope, d);
   const invites = await draftPilotInvites(env, now, firmScope);
+  // Hands off until money or booking: plain answers go on their own first; what is left goes to her (15 Dec 2026).
+  const handsOff = await sendHandsOffReplies(env, now, firmScope, d).catch((err) => `hands-off answers: not sent (${err instanceof Error ? err.message : String(err)})`.slice(0, 300));
   const notice = await sendReplyApprovals(env, now, firmScope);
   // After the inbox was read, so a reply that arrived cancels the follow-up before it could go.
   const resends = await resendUnanswered(env, now, firmScope, inboxRead, d).catch((err) => `pricing follow-ups: NAMED STOP [RESEND_FAILED] ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
-  return `brand replies: ${refreshed ? `${refreshed}; ` : ""}${counts.DRAFTED} drafted, ${counts.WAITING ? `${counts.WAITING} need no reply (waiting on them), ` : ""}${counts.AUTO_REPLY} auto-reply (drip resumed), ${counts.STOPPED ? `${counts.STOPPED} address(es) stopped (repeated auto-replies or an unread inbox), ` : ""}${counts.NO} declined; ${polled};${retried.length ? ` approved and sent on their own: ${retried.length};` : ""}${invites ? ` ${invites};` : ""} ${notice}; ${resends}`;
+  return `brand replies: ${refreshed ? `${refreshed}; ` : ""}${counts.DRAFTED} drafted, ${counts.WAITING ? `${counts.WAITING} need no reply (waiting on them), ` : ""}${counts.AUTO_REPLY} auto-reply (drip resumed), ${counts.STOPPED ? `${counts.STOPPED} address(es) stopped (repeated auto-replies or an unread inbox), ` : ""}${counts.NO} declined; ${polled};${retried.length ? ` approved and sent on their own: ${retried.length};` : ""}${invites ? ` ${invites};` : ""}${handsOff ? ` ${handsOff};` : ""} ${notice}; ${resends}`;
 }
 
 // ── The one approval email a day ───────────────────────────────────────────────────────────────
@@ -1493,6 +1495,133 @@ export async function applyBrandReplyApproval(
   return { handled: true, ref, detail: [...lines, ...(redrafted ? [`${redrafted} redrafted`] : [])].join("; ") || "nothing to do" };
 }
 
+/** A brand-reply draft as the Drafts Queue shows it: the exact words, who it goes to, and where its approval stands. */
+export interface ReplyQueueItem {
+  id: string; deal_id: string; event_id: string; event_month: string; brand: string; kind: string | null; intent: string;
+  to: string; cc: string[]; subject: string; body: string; their_text: string; state: string; round: "OWNER" | "PARTNERS";
+  pricing: boolean; needed: string[]; answered: string; held_reason: string | null; page_url: string | null; received_at: string;
+  books_call: boolean;
+}
+
+/** Who has to approve a reply draft: her alone on round 1; her and each copied partner on round 2 (a priced draft). */
+async function approversFor(env: Env, r: { round?: string | null }): Promise<string[]> {
+  if (!inPartnerRound(r)) return [TLC_OWNER.firmUserId];
+  const copies = await approvalCopies(env);
+  return [TLC_OWNER.firmUserId, ...copies.cc.map((a) => partnerByEmail(a)!.firmUserId)];
+}
+
+/**
+ * EVERY BRAND-REPLY DRAFT THAT WAITS ON A PARTNER, FOR THE DRAFTS QUEUE (15 Dec 2026). Wynn's answers to brands (the
+ * priced one-pager, the agreement and the invoice among them) live in tlc_brand_reply, which the queue never read, so
+ * after the email doors were retired they had no place to be approved. Research still running is left out (nothing to
+ * approve yet).
+ */
+export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise<ReplyQueueItem[]> {
+  const rows = (await env.WP_OS_DB.prepare(
+    `SELECT r.*, d.brand, d.contact_email, d.contact_name, d.event_id, e.month AS event_month
+       FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id JOIN tlc_event e ON e.id = d.event_id
+      WHERE r.firm_scope = ?1 AND r.state IN ('DRAFTED','NOTIFIED') AND r.research_due IS NULL
+      ORDER BY r.received_at`,
+  ).bind(firmScope).all<ReplyRow & { brand: string; contact_email: string; contact_name: string | null; event_id: string; event_month: string; page_token?: string | null }>()).results ?? [];
+  const out: ReplyQueueItem[] = [];
+  for (const r of rows) {
+    const needed = await approversFor(env, r);
+    const { to, cc } = answerRecipients(r);
+    out.push({
+      id: r.id, deal_id: r.deal_id, event_id: r.event_id, event_month: r.event_month, brand: brandDisplayName(r.brand), kind: r.kind ?? null, intent: r.intent,
+      to, cc, subject: r.draft_subject, body: withBrandFooter(r.draft_body), their_text: theirGist(r.their_text), state: r.state,
+      round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
+      answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: r.held_reason ?? null,
+      page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot),
+    });
+  }
+  return out;
+}
+
+export type InAppDecision = { decision: "approve" } | { decision: "skip" } | { decision: "notes"; note: string };
+export type InAppOutcome = { ok: true; detail: string } | { ok: false; status: number; detail: string };
+
+/**
+ * A PARTNER DECIDES A BRAND-REPLY DRAFT IN THE DRAFTS QUEUE (15 Dec 2026). The same rules as her email answer
+ * (applyBrandReplyApproval): round 1 is hers alone; a draft with prices she approves goes to round 2, where nothing
+ * reaches the brand until every partner on it has approved; notes redraft it (once everyone on the round has answered);
+ * only one approval can claim a draft, so a second press or an email answer at the same time sends nothing.
+ */
+export async function decideBrandReplyInApp(env: Env, replyId: string, approverId: string, choice: InAppDecision, deps: BrandReplyDeps = {}): Promise<InAppOutcome> {
+  const now = deps.now ?? new Date();
+  const r = await env.WP_OS_DB.prepare("SELECT r.*, d.brand, d.contact_email, d.stage FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id WHERE r.id = ?1")
+    .bind(replyId).first<ReplyRow & { brand: string; contact_email: string; stage: string }>();
+  if (!r) return { ok: false, status: 404, detail: "no such draft" };
+  if (!["DRAFTED", "NOTIFIED"].includes(r.state) || r.research_due) return { ok: false, status: 409, detail: `this draft is ${r.state.toLowerCase()}, so there is nothing to decide` };
+  const needed = await approversFor(env, r);
+  if (!needed.includes(approverId)) return { ok: false, status: 403, detail: inPartnerRound(r) ? "you are not one of the partners on this draft" : "only Sequoia approves round 1 of a brand answer" };
+  const brand = brandDisplayName(r.brand);
+  const who = firstNameOf(approverId);
+  // Every write below names the state and notice this decision was made on: a change in between makes it a no-op.
+  const same = "id = ?1 AND state = ?2 AND COALESCE(notice_ref, '') = ?3";
+  const at = [r.id, r.state, r.notice_ref ?? ""] as const;
+  const partnerRound = needed.length > 1;
+  const recordInput = async (input: { approved: boolean; note: string | null }): Promise<PartnerInputs | null> => {
+    const before = r.inputs_json ?? null;
+    const next: PartnerInputs = { ...inputsOf(before), [approverId]: { ...input, at: now.toISOString() } };
+    const rec = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET inputs_json = ?4 WHERE ${same} AND COALESCE(inputs_json, '') = ?5`)
+      .bind(...at, JSON.stringify(next), before ?? "").run();
+    return (rec.meta?.changes ?? 0) === 0 ? null : next;
+  };
+  const notesOf = (inputs: PartnerInputs) => needed.filter((id) => inputs[id]?.note).map((id) => `${firstNameOf(id)}: ${inputs[id]!.note}`).join("\n\n");
+  const log = (detail: string) => appendEvent(env, { eventType: "tlc.brand_reply_decided", actorType: "firm_user", actorId: approverId, objectType: "tlc_brand_reply", objectId: r.id, firmScope: r.firm_scope, payload: { via: "drafts_queue", decision: choice.decision, detail } }).then(() => ({ ok: true as const, detail }));
+
+  if (choice.decision === "skip") {
+    const done = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'SKIPPED', held_reason = ?4 WHERE ${same}`).bind(...at, `skipped by ${who} in the Drafts Queue`).run();
+    if ((done.meta?.changes ?? 0) === 0) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
+    return log(`${brand}: skipped by ${who}, nothing sent`);
+  }
+  if (choice.decision === "notes") {
+    const note = choice.note.trim();
+    if (!note) return { ok: false, status: 400, detail: "write what to change" };
+    if (approverId === TLC_OWNER.firmUserId) await learnRules(env, note, `queue:${r.id}`, r.firm_scope);
+    if (partnerRound) {
+      const inputs = await recordInput({ approved: false, note });
+      if (!inputs) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
+      if (!needed.every((id) => inputs[id])) return log(`${brand}: ${who}'s notes are saved; Wynn waits for ${namesOf(needed.filter((id) => !inputs[id]))} before changing anything`);
+      await redraftFor(env, { ...r, research_tries: 0 }, notesOf(inputs), now, deps);
+      return log(`${brand}: everyone answered; Wynn redrafted it with all the notes`);
+    }
+    await redraftFor(env, { ...r, research_tries: 0 }, note, now, deps);
+    return log(`${brand}: Wynn redrafted it for your note`);
+  }
+  // APPROVE. A priced draft on round 1 goes to round 2 (her and Scooter); nothing reaches the brand yet.
+  if (!partnerRound && carriesPricing(r)) {
+    const moved = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE ${same}`).bind(...at).run();
+    if ((moved.meta?.changes ?? 0) === 0) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
+    await sendReplyApprovals(env, now, r.firm_scope).catch(() => "");
+    return log(`${brand}: you approved it; it now waits for both partners, and nothing goes to ${brand} until you have both approved`);
+  }
+  if (partnerRound) {
+    const inputs = await recordInput({ approved: true, note: null });
+    if (!inputs) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
+    if (!needed.every((id) => inputs[id])) return log(`${brand}: ${who} approved; waiting on ${namesOf(needed.filter((id) => !inputs[id]))}, nothing sent yet`);
+    if (needed.some((id) => !inputs[id]!.approved)) {
+      await redraftFor(env, { ...r, research_tries: 0 }, notesOf(inputs), now, deps);
+      return log(`${brand}: everyone answered; Wynn redrafted it with all the notes`);
+    }
+  }
+  // THE CLAIM: one approval moves it to SENDING; a second press, or her email answer at the same moment, sends nothing.
+  const claim = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'SENDING' WHERE ${same}`).bind(...at).run();
+  if ((claim.meta?.changes ?? 0) === 0) return { ok: false, status: 409, detail: "this draft was already decided" };
+  const owner = await actorForFirmUser(env, TLC_OWNER.firmUserId);
+  if (!owner) {
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = ?2 WHERE id = ?1 AND state = 'SENDING'").bind(r.id, r.state).run();
+    return { ok: false, status: 500, detail: `${TLC_OWNER.email} is not an active person in the OS` };
+  }
+  try {
+    const calendar = await sendApproved(env, owner, r, now, deps, `Approved in the Drafts Queue by ${needed.map(firstNameOf).join(" and ")}.`);
+    return log(`${brand}: sent from ${TLC_OWNER.email}, on their thread${calendar ? `; ${calendar}` : ""}`);
+  } catch (err) {
+    return log(`${brand}: ${await sendFailed(env, r, err, now)}`);
+  }
+}
+
 /**
  * AN APPROVED SEND NEVER NEEDS A PERSON TO PUSH IT (10 Nov 2026: three tries 30 minutes apart gave up after an hour
  * and left Pinecone's approved answer FAILED). A PDF that cannot be made yet is tried again on its own for 24 hours:
@@ -1591,7 +1720,7 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
  * always carries the thread (the executor refuses a brand email after the first without one).
  */
 async function sendOnThread(
-  env: Env, owner: Actor, r: { id: string; deal_id: string; firm_scope: string }, to: string, cc: readonly string[],
+  env: Env, owner: Actor | null, r: { id: string; deal_id: string; firm_scope: string }, to: string, cc: readonly string[],
   payload: { subject: string; text: string; gmail_thread_id: string; in_reply_to: string } & Record<string, unknown>,
   title: string, approval: string, onFiled: (requestId: string, cardId: string) => Promise<unknown> = async () => undefined,
 ): Promise<string> {
@@ -1600,6 +1729,11 @@ async function sendOnThread(
   const { replyClubBlock } = await import("./tlcSendChecks");
   const closed = await replyClubBlock(env, r.deal_id);
   if (closed) throw new Error(`NAMED STOP [TLC_CLUB_CLOSED] ${closed}`);
+  if (!owner) {
+    // HANDS OFF (owner, 15 Dec 2026; shared/tlc/handsOff.ts): no person decides this card; the policy does, after the
+    // answer row names its request, so the authorizer can check that this exact answer is one the policy covers.
+    return sendOnThreadHandsOff(env, r, to, cc, payload, title, onFiled);
+  }
   const { approvedFor } = await import("./learningClub");
   const requestId = `eer_${crypto.randomUUID()}`;
   await env.WP_OS_DB.prepare(
@@ -1616,6 +1750,80 @@ async function sendOnThread(
   const { executeExternalEffect } = await import("../effects/executor");
   await executeExternalEffect(approvedFor(env, card.id, to, cc), wynnActor(r.firm_scope), requestId, card.id);
   return requestId;
+}
+
+/** `sendOnThread` with the card decided by the hands-off policy instead of a person. */
+async function sendOnThreadHandsOff(
+  env: Env, r: { id: string; deal_id: string; firm_scope: string }, to: string, cc: readonly string[],
+  payload: { subject: string; text: string; gmail_thread_id: string; in_reply_to: string } & Record<string, unknown>,
+  title: string, onFiled: (requestId: string, cardId: string) => Promise<unknown>,
+): Promise<string> {
+  const { approvedFor } = await import("./learningClub");
+  const requestId = `eer_${crypto.randomUUID()}`;
+  await env.WP_OS_DB.prepare(
+    "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, 'AI', ?4, ?5)",
+  ).bind(requestId, to, JSON.stringify(payload), WYNN, TLC_BRAND_SALES_JOB).run();
+  const { requestApproval } = await import("./approvals");
+  const card = await requestApproval(env, wynnActor(r.firm_scope), {
+    action_key: "effect.email.send", object_type: "external_effect_request", object_id: requestId,
+    title, summary: `To: ${to}${cc.length ? `\nCc: ${cc.join(", ")}` : ""}\n${payload.subject}\n\n${payload.text}`.slice(0, 1800),
+    payload: { deal_id: r.deal_id, brand_reply_id: r.id }, submit: true,
+  });
+  await onFiled(requestId, card.id);
+  const { approveByHandsOff } = await import("./tlcHandsOff");
+  await approveByHandsOff(env, card.id, r.firm_scope, WYNN);
+  const { executeExternalEffect } = await import("../effects/executor");
+  await executeExternalEffect(approvedFor(env, card.id, to, cc), wynnActor(r.firm_scope), requestId, card.id);
+  return requestId;
+}
+
+/*
+ * HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026: "it needs to run 99.99% hands off until the end when its time
+ * to send a one pager asking for money and /or when its time to book things"; shared/tlc/handsOff.ts).
+ *
+ * Each pass, before her approval email is made: with the partners' hands-off mode on and the brand-send gate open,
+ * a drafted plain answer to a brand's question (no price, no file, no samples, no time; `replyWaitsForHer`) goes
+ * on its own, on the brand's thread, from her mailbox. One claim per answer (DRAFTED → SENDING), so it goes once.
+ * One try: an answer that could not go is back to DRAFTED with why, and her approval email carries it on this same
+ * pass. Everything else waits for her exactly as before.
+ */
+export const HANDS_OFF_TRIES = 1;
+export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west-peek", deps: BrandReplyDeps = {}): Promise<string> {
+  const { handsOffOn } = await import("./tlcHandsOff");
+  if (!(await handsOffOn(env))) return "";
+  const { brandGateFor } = await import("./learningClub");
+  const gate = await brandGateFor(env);
+  if (!gate.open) return "";
+  // A spam complaint stops everything, even if the switch reads on (the pause record is the stop, services/tlcSpamPause.ts).
+  const { SPAM_PAUSE_SETTING } = await import("../../shared/tlc/learningClub");
+  if ((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first<{ value: string | null }>())?.value) return "";
+  const { replyWaitsForHer } = await import("../../shared/tlc/handsOff");
+  const { brandStopped } = await import("./tlcVolume");
+  const rows = (await env.WP_OS_DB.prepare(
+    `SELECT r.*, d.brand, d.contact_email, d.stage FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id
+      WHERE r.firm_scope = ?1 AND r.state = 'DRAFTED' AND r.research_due IS NULL AND COALESCE(r.send_tries, 0) < ?2
+        AND d.stage NOT IN ('DECLINED','STOPPED') ORDER BY r.received_at`,
+  ).bind(firmScope, HANDS_OFF_TRIES).all<ReplyRow & { brand: string; contact_email: string; stage: string }>()).results ?? [];
+  const sent: string[] = [];
+  const back: string[] = [];
+  for (const r of rows) {
+    if (replyWaitsForHer(r)) continue;
+    if (await brandStopped(env, r.brand, r.contact_email)) continue;
+    const claim = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENDING' WHERE id = ?1 AND state = 'DRAFTED' AND research_due IS NULL")
+      .bind(r.id).run();
+    if ((claim.meta?.changes ?? 0) === 0) continue;
+    try {
+      await sendApproved(env, null, r, now, deps);
+      await appendEvent(env, { eventType: "tlc.brand_reply_sent_hands_off", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_brand_reply", objectId: r.id, firmScope, payload: { deal_id: r.deal_id } });
+      sent.push(brandDisplayName(r.brand));
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', notice_ref = NULL, send_tries = COALESCE(send_tries, 0) + 1, held_reason = ?2 WHERE id = ?1 AND state = 'SENDING'")
+        .bind(r.id, `Wynn tried to send this answer on its own and it did not go (${why.slice(0, 200)}); approve it to send`.slice(0, 300)).run();
+      back.push(brandDisplayName(r.brand));
+    }
+  }
+  return [sent.length ? `${sent.length} plain answer(s) sent on their own (${sent.join(", ")})` : "", back.length ? `${back.length} could not go on their own and wait for her (${back.join(", ")})` : ""].filter(Boolean).join("; ");
 }
 
 /*
@@ -1787,7 +1995,7 @@ async function ownThread(env: Env, to: string, finder?: ThreadFinder): Promise<{
 }
 
 /** Her approved answer, through the brand-sales lane: approval card, executor, her own Gmail, threaded. */
-async function sendApproved(env: Env, owner: Actor, r: ReplyRow & { brand: string; contact_email: string; stage: string }, now: Date, deps: BrandReplyDeps = {}): Promise<string | null> {
+async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand: string; contact_email: string; stage: string }, now: Date, deps: BrandReplyDeps = {}, approvalWords: string | null = null): Promise<string | null> {
   const { BRAND_REPLY_TO, approvedFor, clubViewOf, renderPdfFor } = await import("./learningClub");
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
   const ev = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>();
@@ -1820,7 +2028,7 @@ async function sendApproved(env: Env, owner: Actor, r: ReplyRow & { brand: strin
   const attachments = samples ? [samples] : stored.length ? stored : pitchAllowed && ev?.topic ? await renderPdfFor(env, clubViewOf(ev), ev.topic).catch(() => []) : [];
   await sendOnThread(env, owner, r, to, cc,
     { subject: r.draft_subject, text: withBrandFooter(r.draft_body), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
-    `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, `Approved by email reply (${r.notice_ref}).`,
+    `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, approvalWords ?? (owner ? `Approved by email reply (${r.notice_ref}).` : "Sent on its own: hands-off mode (a plain answer with no price, file or time)."),
     (requestId, cardId) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?2, approval_card_id = ?3 WHERE id = ?1").bind(r.id, requestId, cardId).run());
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.id, now.toISOString()).run();
   if (r.samples_id) await env.WP_OS_DB.prepare("UPDATE tlc_samples SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.samples_id, now.toISOString()).run();
