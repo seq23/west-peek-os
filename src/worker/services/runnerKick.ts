@@ -9,7 +9,7 @@
  * Never throws and never blocks the park for more than a few seconds: a failed start costs only the timer's wait.
  * The token (WP_OS_RUNNER_DISPATCH_TOKEN) may start workflows on west-peek-os; absent = nothing is sent.
  */
-import { localJobKind } from "../../shared/work/localJobs";
+import { jobLane } from "../../shared/work/localJobs";
 
 export const RUNNER_WORKFLOW_URL =
   "https://api.github.com/repos/seq23/west-peek-os/actions/workflows/local-jobs-runner.yml/dispatches";
@@ -19,11 +19,12 @@ type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type KickResult = "started" | "not a github job" | "no token" | `refused ${number}` | "unreachable";
 
-/** Does this job's kind run on the GitHub lane? Kinds come from shared/work/localJobs.ts only. Pure. */
+/** Does this job (kind and phase) run on the GitHub lane? Kinds come from shared/work/localJobs.ts only. Pure. */
 export function runsOnGithub(jobJson: string | null | undefined): boolean {
   if (!jobJson) return false;
   try {
-    return localJobKind((JSON.parse(jobJson) as { card_kind?: string }).card_kind)?.runsOn === "github";
+    const j = JSON.parse(jobJson) as { card_kind?: string; phase?: string };
+    return jobLane(j.card_kind, j.phase) === "github";
   } catch {
     return false;
   }

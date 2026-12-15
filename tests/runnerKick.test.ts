@@ -44,6 +44,12 @@ describe("kickGithubRunner", () => {
     expect(runsOnGithub(job("WEB_PROPERTY_CHANGE"))).toBe(true);
     expect(runsOnGithub(job("PARTNER_SESSION"))).toBe(true);
   });
+  it("a BUILD or LAND runs on the Mac, so it never starts the GitHub runner (wc_540eb071)", () => {
+    const phased = (phase: string) => JSON.stringify({ card_kind: "WEB_PROPERTY_CHANGE", phase });
+    expect(runsOnGithub(phased("PLAN"))).toBe(true);
+    expect(runsOnGithub(phased("BUILD"))).toBe(false);
+    expect(runsOnGithub(phased("LAND"))).toBe(false);
+  });
 });
 
 describe("parking a job starts the runner", () => {

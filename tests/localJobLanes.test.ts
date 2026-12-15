@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { claimRun, parkRun } from "../src/worker/ai/subscriptionSeats";
-import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, laneCondition } from "../src/shared/work/localJobs";
+import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, jobLane, laneCondition } from "../src/shared/work/localJobs";
 
 /*
  * WHICH MACHINE RUNS A JOB IS DECIDED BY ITS KIND, NEVER BY A RACE (owner, 14 Dec 2026: "we need to decide what
@@ -16,8 +16,8 @@ beforeAll(async () => { t = await createTestDb(); });
 afterAll(async () => { await disposeTestDb(t); });
 beforeEach(async () => { await t.db.prepare("DELETE FROM subscription_seat_run").run(); });
 
-const park = async (kind: string, minutesAgo = 0) => {
-  const id = await parkRun(env(), { seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED", runKind: "LOCAL_JOB", jobJson: JSON.stringify({ card_kind: kind }) });
+const park = async (kind: string, minutesAgo = 0, phase: string | undefined = kind === "WEB_PROPERTY_CHANGE" ? "PLAN" : undefined) => {
+  const id = await parkRun(env(), { seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED", runKind: "LOCAL_JOB", jobJson: JSON.stringify({ card_kind: kind, phase }) });
   if (minutesAgo) await t.db.prepare("UPDATE subscription_seat_run SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - minutesAgo * 60_000).toISOString(), id).run();
   return id;
 };
@@ -54,5 +54,35 @@ describe("the claim follows the lane", () => {
   it("a claimer with no lane still takes any job", async () => {
     const id = await park("WEB_PROPERTY_CHANGE");
     expect((await claim("mac-old", null))?.id).toBe(id);
+  });
+});
+
+/*
+ * A PHASE THAT WRITES TO A REPO RUNS WHERE A KEY CAN WRITE (15 Dec 2026, wc_540eb071). The GitHub runner's keys read
+ * every repo and push to none: Scooter's Top Voted build was built and proven on GitHub, then refused at `git push`
+ * (403) three times and blocked on him as "tried and could not finish". BUILD (push, open the PR) and LAND (merge)
+ * go to the Mac at once, with no 30-minute fallback wait; PLAN only reads and stays on GitHub.
+ */
+describe("a phase that pushes runs on the Mac", () => {
+  it("the web property change's BUILD and LAND are mac, PLAN is github", () => {
+    expect(jobLane("WEB_PROPERTY_CHANGE", "PLAN")).toBe("github");
+    expect(jobLane("WEB_PROPERTY_CHANGE", "BUILD")).toBe("mac");
+    expect(jobLane("WEB_PROPERTY_CHANGE", "LAND")).toBe("mac");
+    expect(jobLane("WEB_PROPERTY_CHANGE", null), "no phase: the kind's lane").toBe("github");
+    expect(jobLane("NOT_A_KIND", "BUILD")).toBeNull();
+  });
+  it("the GitHub runner never claims a BUILD or a LAND", async () => {
+    await park("WEB_PROPERTY_CHANGE", 0, "BUILD");
+    await park("WEB_PROPERTY_CHANGE", 600, "LAND");
+    expect(await claim("gh-runner-jobs", "github")).toBeNull();
+  });
+  it("the Mac claims a fresh BUILD at once, with no fallback wait", async () => {
+    const id = await park("WEB_PROPERTY_CHANGE", 0, "BUILD");
+    expect((await claim("mac-jobs", "mac"))?.id).toBe(id);
+  });
+  it("a job with no phase follows its kind's lane", async () => {
+    const id = await park("WEB_PROPERTY_CHANGE", 0, undefined);
+    expect(await claim("mac-jobs", "mac")).toBeNull();
+    expect((await claim("gh-runner-jobs", "github"))?.id).toBe(id);
   });
 });
