@@ -7596,3 +7596,18 @@ Why: the owner asked that the floors above cannot quietly slide. No new employee
 
 - Wren and Walker share the Mac session card for daily wakes, direct authenticated email and messages on their employee pages. The page shows only that partner’s messages and session reports. The session starts with the existing partner practices and profile.
 - Local D1 and fixture reports exercise the queue and response. A live Mac model turn and the broader account and tool dispatcher require separate verification.
+
+## 15 Dec 2026 — TLC fix 1 of 5: approvals work again
+
+Why: a hostile review of the 14 Dec TLC rebuild (#732, #733) found that retiring the email-reply approval doors left
+nothing able to approve Wynn's answers to brands (the priced one-pager, the agreement and the invoice among them),
+nothing able to re-approve a changed brand pitch, and a page that showed the switch as ON while the real gate was shut.
+- `tlcBrandReply.listReplyQueue` and `decideBrandReplyInApp`: every answer waiting on a partner is listed in the Drafts
+  Queue with its exact words and recipients, and a partner approves, skips or sends notes there. Same rules as the
+  email answer: round 1 is Sequoia's alone, anything priced needs both partners, one claim so nothing goes twice.
+- `POST /api/tlc/v2/replies/:id/decide`, partners only.
+- The brand-reply email door (`applyBrandReplyApproval`) is restored in `effects/inboundEmail.ts`, because Wynn still
+  sends those emails. The TLP-* and TLC-* reply doors stay retired.
+- `GET /api/tlc/v2/overview` returns the real `send_gate` with its reasons, the pitch and playbook `approvals` with
+  their hashes, and the `replies`. The page shows the gate's reasons and has Approve buttons for the pitch and playbook.
+- Tests: `tests/tlcApprovalsInApp.test.ts`. Not deployed; merging deploys.

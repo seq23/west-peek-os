@@ -883,8 +883,26 @@ async function handleIfReply(
       return true;
     }
   }
-  // Legacy TLC email-reply approval traps (TLP-* send-pause, TLR-* brand-reply, TLC-* draft digest)
-  // are retired: all TLC outbound approvals happen in the #/learning-club Drafts Queue.
+  {
+    // HER ANSWER TO WYNN'S BRAND-REPLY APPROVAL EMAIL ("approved" / her notes / "skip"), from her authenticated address.
+    // Restored 15 Dec 2026: Wynn still sends these emails (sendReplyApprovals), and with this door retired every answer
+    // to a brand, the priced one-pager and the agreement included, sat in NOTIFIED with nothing able to move it. The
+    // same drafts can also be decided in the #/learning-club Drafts Queue; both paths take the same one-time claim.
+    const { applyBrandReplyApproval } = await import("../services/tlcBrandReply");
+    const out = await applyBrandReplyApproval(env, { fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results"), subject, body: raw, mail })
+      .catch((err) => ({ handled: false, ref: null, detail: err instanceof Error ? err.message : String(err) }));
+    if (out.handled) {
+      await appendEvent(env, {
+        eventType: "inbound_email.received", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
+        objectId: `${message.from}:${subject}`.slice(0, 200), firmScope,
+        payload: { from: sender, to: message.to, subject, triggers: [], routed: [], mailbox: INTAKE_MAILBOX, tlc_brand_reply_approval: out.ref, detail: out.detail },
+      });
+      input.onHandled?.({ by: "tlc_brand_reply_approval", ref: out.ref, detail: out.detail });
+      return true;
+    }
+  }
+  // The TLP-* send-pause and TLC-* draft-digest reply doors stay retired: the pitch, the playbook and every drip draft
+  // are approved in the #/learning-club page.
   const replyDecision = await applyReplyDecision(env, {
     fromHeader: message.headers.get("from"),
     authenticationResults: message.headers.get("authentication-results"),

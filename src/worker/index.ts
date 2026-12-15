@@ -172,7 +172,7 @@ import { handleMustPitchAdd, handleMustPitchOverview, handleMustPitchRemove, han
 import { handleTlcSamplesPreview } from "./services/tlcSamples";
 import { handleTlcDraftPage, handleTlcReplyPage } from "./services/tlcBrandReply";
 import { handleTlcApprove, handleTlcDeal, handleTlcIdeaAdd, handleTlcIdeaNote, handleTlcIdeaStatus, handleTlcResearchLinkAdd, handleTlcOnePager, handleTlcOverview, handleTlcPitchPublic, handleTlcPlan, handleTlcTicket } from "./services/learningClub";
-import { handleTlcV2Cancel, handleTlcV2KillDraft, handleTlcV2Lock, handleTlcV2Overview, handleTlcV2Unlock } from "./services/tlcOutreach";
+import { handleTlcV2Cancel, handleTlcV2KillDraft, handleTlcV2ReplyDecide, handleTlcV2Lock, handleTlcV2Overview, handleTlcV2Unlock } from "./services/tlcOutreach";
 import { handleRoomsPartners } from "./services/partnersPanel";
 import {
   handleAdvanceSponsor, handleCreateSponsor, handleListSponsors, handleSponsorAttendeeExport,
@@ -1092,6 +1092,7 @@ const router = new Router()
   .post("/api/tlc/v2/events/:id/unlock", handleTlcV2Unlock)
   .post("/api/tlc/v2/events/:id/cancel", handleTlcV2Cancel)
   .post("/api/tlc/v2/drafts/:id/kill", handleTlcV2KillDraft)
+  .post("/api/tlc/v2/replies/:id/decide", handleTlcV2ReplyDecide)
   .post("/api/tlc/approve", handleTlcApprove)
   .post("/api/tlc/deals/:id", handleTlcDeal)
   .post("/api/tlc/events/:id/tickets", handleTlcTicket)
