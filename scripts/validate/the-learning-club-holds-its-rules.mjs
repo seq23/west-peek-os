@@ -187,7 +187,7 @@ export function check(src) {
   if (!/dripAddressCheck\(env, deal\.contact_email, m\.step, now, deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\)\)/.test(service)) f.push("the owner-supplied exception is not tied to her own source");
   // 8 · Hands off until money or booking (owner, 15 Dec 2026): off unless a partner turns it on; only a plain answer
   // with no price, file or time qualifies; the authorizer re-checks each send against the database.
-  if (!/if \(r\.kind && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
+  if (!/if \(r\.kind && r\.kind !== "ANSWER" && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
   if (!/return \(await settingValue\(env, HANDS_OFF_SETTING\)\) === "on";/.test(handsOffService) || !/if \(!\(await handsOffOn\(env\)\)\) return \{ ok: false/.test(handsOffService) || !/payload\.attachments\.length > 0\) return \{ ok: false/.test(handsOffService)) f.push("hands-off coverage no longer requires the partners' switch and no file on the request");
   if (!/if \(card\.decided_by === TLC_HANDS_OFF_POLICY\) \{[\s\S]{0,500}?handsOffCovers\(env, card\.object_id\)/.test(authorize)) f.push("the authorizer takes a hands-off decision without re-checking that the policy covers that email");
   if (!/queueDeal\(env, \{ eventId: ev\.id/.test(volumeService)) f.push("Wynn's list does not go into the drip through queueDeal");
@@ -266,7 +266,7 @@ function selfTest() {
     ["list bypasses queueDeal", { volumeService: good.volumeService.replace("queueDeal(env, { eventId: ev.id", "insertDeal(env, { eventId: ev.id") }],
     ["second deal insert in tlcVolume", { volumeService: `${good.volumeService}\nconst q = "INSERT INTO tlc_deal (id) VALUES (1)";\n` }],
     ["no NeverBounce", { volumeService: good.volumeService.replace("neverBounceCheck(", "pretendCheck(") }],
-    ["hands-off sends proposals", { handsOff: good.handsOff.replace('if (r.kind && r.kind !== "REPLY") return', "if (false) return") }],
+    ["hands-off sends proposals", { handsOff: good.handsOff.replace('if (r.kind && r.kind !== "ANSWER" && r.kind !== "REPLY") return', "if (false) return") }],
     ["hands-off sends a yes", { handsOff: good.handsOff.replace('if (r.intent !== "QUESTION") return', "if (false) return") }],
     ["hands-off books", { handsOff: good.handsOff.replace("if (r.agreed_slot || filled(r.offered_slots_json)) return", "if (false) return") }],
     ["hands-off sends prices", { handsOff: good.handsOff.replace("mentionsMoneyOrCommitment(r.draft_body)", "false") }],
