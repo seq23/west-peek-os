@@ -279,6 +279,36 @@ async function record(
 }
 
 /**
+ * THE DEVELOPER'S STUCK ALARM (owner, 14 Dec 2026: "if something is stuck we should get an email (well me the
+ * developer should get an emaiL)" … "seq.taylor@gmail should get those emails and sequoia@westpeek.ventures").
+ * The one send that leaves the partner-only rule: it goes to her two developer addresses only
+ * (`DEVELOPER_ALARM_TO`, fixed in code), never to anyone else, and only while the email switch is on.
+ * Sent once per block: the caller records `work_card.stuck_developer_emailed` and checks it first.
+ */
+export async function sendDeveloperAlarm(
+  env: Env,
+  input: { to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
+): Promise<{ sent: boolean; reason?: string }> {
+  const actor = { objectType: "work_card", objectId: input.objectId, firmScope: input.firmScope, actorId: "work_sweep", actorType: "system" as const };
+  const refuse = async (reason: string) => {
+    await record(env, actor, "work_card.stuck_developer_email_failed", { to: [...input.to], subject: input.rendered.subject, reason });
+    return { sent: false, reason };
+  };
+  if (!aiOutboundSwitches(env).toPartners) return refuse("WP_OS_AI_EMAIL_PARTNERS is off");
+  const sender = senderFor(input.employee);
+  if ("refusal" in sender) return refuse(sender.refusal);
+  // Straight to the transport, never through `transport()`: its wrong-thread correction adds the partners.
+  const payload = { to: input.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, headers: { "X-Priority": "1", Importance: "high" }, replyTo: INTAKE_MAILBOX };
+  const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(env, payload) : await sendViaResend(env, payload);
+  const sent = result.sent;
+  await record(env, actor, sent ? "work_card.stuck_developer_emailed" : "work_card.stuck_developer_email_failed", {
+    to: [...input.to],
+    subject: input.rendered.subject,
+  });
+  return sent ? { sent: true } : { sent: false, reason: "the transport refused it" };
+}
+
+/**
  * An employee emails a partner. The only way one does.
  */
 export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Promise<PartnerEmailOutcome> {
