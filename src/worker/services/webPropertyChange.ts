@@ -1,6 +1,7 @@
 import { committedLpNamedIn, committedLps } from "../ai/committedLps";
 import { stands } from "../../shared/text/wholeSentence";
-import { privateMaterialConstraint, privateMaterialSentence } from "../../shared/intake/privateMaterial";
+import { privateMaterialConstraint } from "../../shared/intake/askReading";
+import { cardReading } from "./askReading";
 import { ccAck, ccAsksIn, isOnlyACc, resolveCc } from "../../shared/work/ccPartners";
 import { approvingPartner, yourYesIsEnough } from "../../shared/work/partnerOwnership";
 import { firstReadOf, logDecision, propertyNamed, type FirstRead } from "./firstReadDecides";
@@ -1107,9 +1108,12 @@ export async function parkPhase(
       const last = (() => { try { const h = JSON.parse(row.run_history_json || "[]") as Array<{ status?: string; reason?: string }>; return Array.isArray(h) ? h.at(-1) : undefined; } catch { return undefined; } })();
       if (last?.status === "REFUSED" && last.reason) payload.constraints = [...(payload.constraints ?? []), last.reason];
     }
-    const privateAsk = privateMaterialSentence([payload.ask, payload.request, payload.card.title]);
-    if (privateAsk) {
-      payload.constraints = [...(payload.constraints ?? []), privateMaterialConstraint(privateAsk)];
+    // The chief's reading of his words decides privacy; a reading not yet had means the job waits for it (15 Dec 2026).
+    const reading = await cardReading(env, { id: card.id, firm_scope: card.firm_scope }, [payload.ask, payload.request, payload.card.title, ...(payload.plan?.answers ?? [])]);
+    if (!reading.ok) return { parked: false, reason: reading.reason };
+    payload.reading = { privacy: reading.privacy, live: reading.live };
+    if (reading.privacy) {
+      payload.constraints = [...(payload.constraints ?? []), privateMaterialConstraint(reading.privacy)];
       payload.private_model_only = true;
     }
   }

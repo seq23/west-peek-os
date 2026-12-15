@@ -69,7 +69,7 @@ import { promisify } from "node:util";
 import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
-import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../lib/private-proof.mjs";
+import { plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
@@ -1376,8 +1376,9 @@ async function prFor(worktree, branch) {
  */
 /** #357: gather what `privateProof` needs (manifest paths, the named documents' text, the PR's diff) and return its verdict. */
 async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
-  const constraints = job?.constraints ?? [];
-  const sentence = privateSentenceIn(constraints);
+  const sentence = privateSentenceOf(job);
+  // The chief's reading of his words decides it (15 Dec 2026); a job with none is unknown, never "not private".
+  if (sentence === undefined) return privateProof({ reading: undefined, paths: [], docs: [], diff: null });
   if (sentence === null) return { ok: true, checked: 0, line: null };
   let paths = [];
   try {
@@ -1419,7 +1420,7 @@ async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
     }
   }
   progress(`private-document check over ${docs.filter((d) => d.text).length} document(s)`);
-  return privateProof({ constraints, paths, docs, diff, publicTexts });
+  return privateProof({ reading: job.reading, paths, docs, diff, publicTexts });
 }
 
 /**

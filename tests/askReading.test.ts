@@ -1,0 +1,98 @@
+import { firstRead } from "./helpers/aiShapes";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
+import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
+import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { cardReading } from "../src/worker/services/askReading";
+import { privateMaterialConstraint, readingOf } from "../src/shared/intake/askReading";
+import type { Env } from "../src/worker/env";
+
+/**
+ * THE CHIEF READS MEANING (15 Dec 2026, wc_540eb071). A partner's "Don't publish anything yet." is a preview-only
+ * request, never a private document; "for you two and me only, so please don't copy or forward it" (13 Nov, issue #357)
+ * is privacy. The model's reading is stubbed (no network); everything else is the real first-read and card path.
+ */
+let t: TestDb;
+let env: Env;
+
+const genuineFrom = (address: string): string =>
+  `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; ` +
+  `dmarc=none header.from=westpeek.ventures policy.dmarc=none; ` +
+  `spf=pass (${TRUSTED_AUTHSERV_ID}: domain of ${address} designates 2607:f8b0:4864:20::f2e as permitted sender) smtp.mailfrom=${address}; arc=none`;
+
+let n = 0;
+function deliver(subject: string, body: string): Promise<void> {
+  const bytes = new TextEncoder().encode(body);
+  const headers = new Headers({ from: '"Sequoia Taylor" <sequoia@westpeek.ventures>', subject, "authentication-results": genuineFrom("sequoia@westpeek.ventures"), "message-id": `<reading-${++n}@example.test>` });
+  return handleInboundEmail({ from: "sequoia@westpeek.ventures", to: INTAKE_MAILBOX, headers, raw: new Blob([bytes]).stream(), rawSize: bytes.byteLength }, env);
+}
+const cardOf = async (subject: string) => (await env.WP_OS_DB.prepare("SELECT id, firm_scope FROM work_card WHERE title LIKE ?1 ORDER BY created_at DESC LIMIT 1").bind(`%${subject}%`).first<{ id: string; firm_scope: string }>())!;
+
+const VOTE_ASK = "Please add the voting page for the booth preview and send me the link. Don't publish anything yet.";
+const PLAN_ASK = "The plan doc is for you two and me only, so please don't copy or forward it.";
+const noModel: SeatRead = async () => { throw new Error("no model call expected"); };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  env = makeTestEnv(t.db, { WP_OS_DOCUMENTS: t.docs, WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key" });
+  vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+    if (String(url).includes("api.resend.com")) return new Response(JSON.stringify({ id: "re_1" }), { status: 200 });
+    throw new Error(`unexpected fetch in test: ${String(url)}`);
+  });
+});
+afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
+
+describe("the reading of a partner's email rides on its card", () => {
+  it("REPLAY wc_540eb071: 'Don't publish anything yet' reads as preview-only and no privacy, with no second model call", async () => {
+    await deliver("Voting page preview", `Hi Porter. ${VOTE_ASK}`);
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please add the voting page for the booth preview"], privacy: null, live: "preview_only" }) });
+    expect(await sendUnderstoodReplies(env, new Date(), read)).toBeGreaterThan(0);
+    const card = await cardOf("Voting page preview");
+    const r = await cardReading(env, card, [VOTE_ASK], noModel);
+    expect(r).toEqual({ ok: true, privacy: null, live: "preview_only" });
+  });
+
+  it("the 13 Nov sentence still reads as privacy, quoted, and becomes the standing constraint", async () => {
+    await deliver("Site build with plan", `Hi Porter. Please build the site from the folder. ${PLAN_ASK}`);
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please build the site from the folder."], privacy: PLAN_ASK, live: "unstated" }) });
+    await sendUnderstoodReplies(env, new Date(), read);
+    const card = await cardOf("Site build with plan");
+    const r = await cardReading(env, card, [PLAN_ASK], noModel);
+    expect(r).toMatchObject({ ok: true, privacy: PLAN_ASK });
+    expect(privateMaterialConstraint((r as { privacy: string }).privacy)).toContain(PLAN_ASK);
+  });
+
+  it("a first read with NO reading in it is 'not read': the card waits for the chief, never 'no privacy'", async () => {
+    await deliver("Older read", "Hi Porter. Please add a footer link.");
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please add a footer link."] }) });
+    await sendUnderstoodReplies(env, new Date(), read);
+    const card = await cardOf("Older read");
+    const down: SeatRead = async () => ({ ok: false, detail: "usage spent", text: "" });
+    const r = await cardReading(env, card, ["Please add a footer link."], down);
+    expect(r.ok).toBe(false);
+    expect((r as { reason: string }).reason).toContain("waiting for the chief");
+    const garbled: SeatRead = async () => ({ ok: true, detail: "ok", text: "not json" });
+    expect((await cardReading(env, card, ["Please add a footer link."], garbled)).ok).toBe(false);
+  });
+
+  it("an older email is read once by the chief, then kept (the second ask makes no model call)", async () => {
+    const card = await cardOf("Older read");
+    let calls = 0;
+    const chief: SeatRead = async () => { calls++; return { ok: true, detail: "ok", reader: "CLAUDE", text: JSON.stringify({ privacy: null, live: "go_live" }) }; };
+    expect(await cardReading(env, card, ["Please add a footer link."], chief)).toEqual({ ok: true, privacy: null, live: "go_live" });
+    expect(await cardReading(env, card, ["Please add a footer link."], noModel)).toEqual({ ok: true, privacy: null, live: "go_live" });
+    expect(calls).toBe(1);
+  });
+});
+
+describe("readingOf", () => {
+  it("a missing privacy field is not a reading; an empty one is 'none'; a seen sentence is never dropped", () => {
+    expect(readingOf({})).toBeNull();
+    expect(readingOf({ privacy: 5 })).toBeNull();
+    expect(readingOf({ privacy: null, live: "preview_only" })).toEqual({ privacy: null, live: "preview_only" });
+    expect(readingOf({ privacy: "  ", live: "nonsense" })).toEqual({ privacy: null, live: "unstated" });
+    expect(readingOf({ privacy: "Keep it private." })?.privacy).toBe("Keep it private.");
+  });
+});

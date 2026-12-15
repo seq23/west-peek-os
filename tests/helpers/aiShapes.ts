@@ -24,6 +24,9 @@ export function firstRead(o: {
   files?: Array<{ filename: string; purpose: string }>;
   next?: string | null;
   decision?: Decision | null;
+  /** The chief's reading of what he meant (askReading.ts); left out, the reader gave none. */
+  privacy?: string | null;
+  live?: "go_live" | "preview_only" | "unstated";
 } = {}): string {
   const d = o.decision;
   return JSON.stringify({
@@ -34,6 +37,7 @@ export function firstRead(o: {
     unclear: o.unclear ?? [],
     files: o.files ?? [],
     next: o.next ?? null,
+    ...(o.privacy !== undefined ? { privacy: o.privacy, live: o.live ?? "unstated" } : {}),
     decision: d ? { property: null, handOffTo: null, planApproved: null, holds: [], takeBack: null, cc: [], backBy: null, deadline: null, handOffAnswer: null, ...d } : null,
   });
 }
