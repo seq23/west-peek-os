@@ -147,6 +147,8 @@ describe("one approved email, one send", () => {
   });
 
   it("the daily run sends no brand email; the drip pass does", async () => {
+    // February's switch deadline is today in this fixture: its backup topic would change the pitch she approved.
+    await run("UPDATE tlc_event SET switch_deadline = '2027-01-15' WHERE id = 'tlc_2027-02'");
     await approvedFollowUp("dailyco");
     await runTlcDaily(env, NOW);
     expect(toBrands()).toEqual([]);

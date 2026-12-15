@@ -1058,7 +1058,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         WHERE m.state = 'AWAITING_APPROVAL' AND a.state = 'approved'
         ORDER BY e.month, m.created_at`,
     ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string }>()).results ?? [];
-    const { executeExternalEffect } = await import("../effects/executor");
+    const { EffectError, executeExternalEffect } = await import("../effects/executor");
     /*
      * THE WARM-UP CAP IS ON WHAT GOES OUT (24 Oct 2026). She approves a whole batch from one email, so the
      * drafts are composed together and the slow warm-up (5 a day in week one, then 10, 20, 30) is applied
@@ -1127,8 +1127,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       ).bind(m.id, now.toISOString(), new Date(now.getTime() - DRIP_PASS_WALL_MS).toISOString()).run();
       if ((claimed.meta?.changes ?? 0) === 0) continue;
       try {
-        const went = await env.WP_OS_DB.prepare("SELECT state FROM external_effect_request WHERE id = ?1").bind(m.effect_request_id).first<{ state: string }>();
-        if (went?.state !== "EXECUTED") await executeExternalEffect(approvedFor(env, m.approval_card_id, deal.contact_email), wynn, m.effect_request_id, m.approval_card_id);
+        // The executor refuses a request that already went ("already_executed"): that email is recorded as sent.
+        await executeExternalEffect(approvedFor(env, m.approval_card_id, deal.contact_email), wynn, m.effect_request_id, m.approval_card_id)
+          .catch((err: unknown) => { if (!(err instanceof EffectError && err.code === "already_executed")) throw err; });
         const first = deal.first_sent_at ?? now.toISOString();
         const step = m.step + 1;
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(m.id, now.toISOString()).run();

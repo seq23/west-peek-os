@@ -352,6 +352,8 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
     await migrate0331();
     // The outside-email list alone: an answer she approves does not wait for the new pitch's approval.
     await run("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')");
+    // Brand sending is on: with it off, her approved answer waits (TLC fix 4).
+    await run("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
     const { applyBrandReplyApproval } = await import("../src/worker/services/tlcBrandReply");
     const row = (await invite())[0]!;

@@ -168,12 +168,12 @@ describe("an unsubscribe or a cancelled club takes everything waiting with it", 
     expect((await env.WP_OS_DB.prepare("SELECT state FROM tlc_brand_reply WHERE id = 'tbr_may_wait'").first<{ state: string }>())!.state).toBe("SKIPPED");
     expect(await order(a.id)).toMatchObject({ state: "CANCELLED", reason: expect.stringContaining("EVENT_CANCELLED") });
     // And Lock does not bring it back.
-    await expect(lockEvent(env.WP_OS_DB, "tlc_2027-05", { venue_name: "Room", venue_address: "1 Main St, New York, NY", confirmed_date: "2027-05-13", rsvp_url: "https://example.test/rsvp" })).rejects.toThrow(TlcStateError);
+    await expect(lockEvent(env.WP_OS_DB, "tlc_2027-05", { venue_name: "Room", venue_address: "1 Main St, New York, NY", confirmed_date: "2027-05-13T18:00:00-04:00", rsvp_url: "https://example.test/rsvp" })).rejects.toThrow(TlcStateError);
   });
 
   it("Lock refuses a club the go-ahead check dropped, even with a stage Lock would accept", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, stage, dropped_at, sponsor_categories_json, pitch_token) VALUES ('tlc_2027-06', '2027-06', '2027-06-10', 'EVENING', 'Topic', 'Angle.', 'CANCELLED', 'IDEA', ?1, '[]', ?2)").bind(days(1).toISOString(), "g".repeat(32)).run();
-    await expect(lockEvent(env.WP_OS_DB, "tlc_2027-06", { venue_name: "Room", venue_address: "1 Main St, New York, NY", confirmed_date: "2027-06-10", rsvp_url: "https://example.test/rsvp" })).rejects.toMatchObject({ code: "EVENT_DROPPED" });
+    await expect(lockEvent(env.WP_OS_DB, "tlc_2027-06", { venue_name: "Room", venue_address: "1 Main St, New York, NY", confirmed_date: "2027-06-10T18:00:00-04:00", rsvp_url: "https://example.test/rsvp" })).rejects.toMatchObject({ code: "EVENT_DROPPED" });
     expect((await env.WP_OS_DB.prepare("SELECT status, stage FROM tlc_event WHERE id = 'tlc_2027-06'").first())).toEqual({ status: "CANCELLED", stage: "IDEA" });
   });
 });
