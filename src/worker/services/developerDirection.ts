@@ -8,6 +8,7 @@ import { messageReference, replySubject } from "../../shared/email/thread";
 import { previewFirstFor } from "../../shared/work/previewLane";
 import { OUTBOUND_ATTACHMENTS_MAX_BYTES, type EmailAttachment } from "../effects/emailTransport";
 import { readApprovalReply } from "../../shared/work/approvalReply";
+import { partnerActionEmail } from "../../shared/email/partnerAction";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
 import { approverNamedIn } from "../../shared/work/partnerOwnership";
@@ -343,14 +344,17 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
     answering = { messageId: hits[0]!.message_id };
     threadId = hits[0]!.id;
   }
+  // His asks are marked: ACTION REQUIRED in the subject, NOT LIVE UNTIL YOU REPLY / YOUR TO-DO in the body (ruling 14 Dec 2026).
+  const marked = partnerActionEmail(subject, text);
+  if ("error" in marked) return json({ error: "action_unmarked", detail: marked.error }, { status: 400 });
+  subject = marked.subject;
   const { alreadyTold, recordNotice, threadRootFor, SEND_FAILED } = await import("./requestReply");
   const { sendOrPreview } = await import("./previewApproval");
   const { doneReplyLaneFor } = await import("./kindRules");
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${subject}\n${text}`)))).slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
   const cause = `developer:${digest}`;
   if (await alreadyTold(ctx.env, card.id, "PREVIEW", cause)) return json({ error: "already_sent", detail: "these exact words were already sent on this job" }, { status: 409 });
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const html = text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("\n");
+  const html = marked.html;
   // Through the lane like every employee's email: the card's "Show me first?" tick still means what it says.
   const lane = await doneReplyLaneFor(ctx.env, { kind: card.kind, preview_first: card.preview_first, preview_owner_id: card.preview_owner_id }, { kind: "PREVIEW" });
   // A preview carries neither files nor the reply-to header, so a held email would quietly lose them: refused instead.

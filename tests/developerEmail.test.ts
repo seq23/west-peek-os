@@ -86,6 +86,19 @@ describe("the developer's email works on every job, partners only, once", () => 
     await sessionCard("wc_dev_nobody", {});
     expect((await mail("wc_dev_nobody", "Hi", "Words")).status).toBe(409);
   });
+
+  it("his asks are marked (ruling 14 Dec 2026): a to-do or not-live section puts ACTION REQUIRED on the subject; the flag alone is refused", async () => {
+    await sessionCard("wc_dev_action", { result_recipient: SCOOTER });
+    const from = sent.length;
+    const words = "Scooter,\n\nThe tag page is live.\n\nA) Not live until you reply:\nThe voter prize: what is it and when is the draw?\n\nB) Your to-do:\nTurn on Google signals in Analytics.";
+    expect((await mail("wc_dev_action", "Top Barz: your changes", words)).status).toBe(200);
+    expect(sent.slice(from).map((m) => m.subject)).toEqual(["ACTION REQUIRED: Top Barz: your changes"]);
+    const before = sent.length;
+    const res = await mail("wc_dev_action", "ACTION REQUIRED: Top Barz", "Everything is live.");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("action_unmarked");
+    expect(sent.length).toBe(before);
+  });
 });
 
 /*
