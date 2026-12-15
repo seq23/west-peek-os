@@ -1662,6 +1662,9 @@ export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west
   const { brandGateFor } = await import("./learningClub");
   const gate = await brandGateFor(env);
   if (!gate.open) return "";
+  // A spam complaint stops everything, even if the switch reads on (the pause record is the stop, services/tlcSpamPause.ts).
+  const { SPAM_PAUSE_SETTING } = await import("../../shared/tlc/learningClub");
+  if ((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first<{ value: string | null }>())?.value) return "";
   const { replyWaitsForHer } = await import("../../shared/tlc/handsOff");
   const { brandStopped } = await import("./tlcVolume");
   const rows = (await env.WP_OS_DB.prepare(

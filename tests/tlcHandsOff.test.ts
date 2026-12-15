@@ -65,7 +65,14 @@ beforeAll(async () => {
   await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES ('pitch_approved_hash', ?1), ('playbook_approved_hash', ?2), ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(h.pitch, h.playbook).run();
   await env.WP_OS_DB.prepare("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')").run();
 });
-afterEach(async () => { sends.length = 0; await unset(HANDS_OFF_SETTING); });
+// Each test starts clean: its drafts and any pause are its own.
+afterEach(async () => {
+  sends.length = 0;
+  await unset(HANDS_OFF_SETTING);
+  await unset(SPAM_PAUSE_SETTING);
+  await set("brand_send", "on");
+  await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'CLOSED' WHERE state = 'DRAFTED'").run();
+});
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
 describe("which answers may go on their own", () => {
