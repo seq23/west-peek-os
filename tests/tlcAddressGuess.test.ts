@@ -37,7 +37,12 @@ describe("the likely addresses", () => {
   });
   it("the domain is the brand's: the one research gave, else the page's host, never a social site or free mail", () => {
     expect(brandDomain("@Brand.Example", "https://linkedin.com/in/x")).toBe("brand.example");
-    expect(brandDomain("", "https://www.leaf.example/team")).toBe("leaf.example");
+    expect(brandDomain("", "https://www.leaf.example/team", "Leaf")).toBe("leaf.example");
+    // A publisher's page that names the person is no evidence of the brand's domain: no guess.
+    expect(brandDomain("", "https://www.forbes.com/profile/maya", "Leaf")).toBeNull();
+    expect(brandDomain("", "https://news.example/leaf-hires-maya", "Leaf")).toBeNull();
+    expect(brandDomain("", "https://www.leaf.example/team")).toBeNull();
+    expect(brandDomain("", "https://shop.leafandco.co.uk/about", "Leaf & Co")).toBe("shop.leafandco.co.uk");
     expect(brandDomain("", "https://www.linkedin.com/in/maya")).toBeNull();
     expect(brandDomain("gmail.com", "")).toBeNull();
   });

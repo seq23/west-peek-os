@@ -246,7 +246,7 @@ export async function handleMustPitch(
     let why = f ? (f.contact_name.trim() ? await contactReadOffPage(f.contact_name, email, source, check, pageText) : "no named person on the page") : "Wynn found no contact for it";
     // No address printed anywhere: work one out from the name and the brand's domain, one NeverBounce check at a time.
     if (why === null && !email) {
-      const pick = await guess({ name: f!.contact_name, domain: brandDomain(f!.email_domain, source) });
+      const pick = await guess({ name: f!.contact_name, domain: brandDomain(f!.email_domain, source, g.brand) });
       if (pick.ok) email = pick.email;
       else why = "why" in pick ? pick.why : `the address is not worked out yet: ${pick.wait}`;
     }

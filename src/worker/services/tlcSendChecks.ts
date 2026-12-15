@@ -67,13 +67,13 @@ export function dripHoldReason(club: ClubForCheck, deal: DealForCheck, text: str
 
 /**
  * Null when this deal's first email may go; otherwise why it waits. Counts the club's OTHER brands already written to
- * and still in play, so the brands already in a conversation are never pushed out by a new one.
+ * and still in play (a brand that replied is in a conversation, so it counts), so a new one never pushes them out.
  */
 export async function prospectCapWait(env: Env, deal: { id: string; event_id: string }): Promise<string | null> {
   const row = await env.WP_OS_DB.prepare(
     `SELECT COUNT(*) AS n FROM tlc_deal
       WHERE event_id = ?1 AND id != ?2 AND first_sent_at IS NOT NULL
-        AND stage NOT IN ('DECLINED','STOPPED') AND stop_reason IS NULL AND hold_reason IS NULL`,
+        AND stage NOT IN ('DECLINED','STOPPED') AND (stop_reason IS NULL OR stop_reason = 'REPLIED') AND hold_reason IS NULL`,
   ).bind(deal.event_id, deal.id).first<{ n: number }>();
   const live = Number(row?.n ?? 0);
   return live >= MAX_ACTIVE_PROSPECTS
@@ -85,7 +85,7 @@ export async function prospectCapWait(env: Env, deal: { id: string; event_id: st
 export async function prospectRoom(env: Env, eventId: string): Promise<number> {
   const row = await env.WP_OS_DB.prepare(
     `SELECT COUNT(*) AS n FROM tlc_deal
-      WHERE event_id = ?1 AND stage NOT IN ('DECLINED','STOPPED') AND stop_reason IS NULL AND hold_reason IS NULL`,
+      WHERE event_id = ?1 AND stage NOT IN ('DECLINED','STOPPED') AND (stop_reason IS NULL OR stop_reason = 'REPLIED') AND hold_reason IS NULL`,
   ).bind(eventId).first<{ n: number }>();
   return Math.max(0, MAX_ACTIVE_PROSPECTS - Number(row?.n ?? 0));
 }

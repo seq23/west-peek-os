@@ -1052,7 +1052,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         ORDER BY e.month, m.created_at`,
     ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string; subject: string; body: string }>()).results ?? [];
     const { EffectError, executeExternalEffect } = await import("../effects/executor");
-    const { dripHoldReason } = await import("./tlcSendChecks");
+    const { dripHoldReason, prospectCapWait } = await import("./tlcSendChecks");
     /*
      * THE WARM-UP CAP IS ON WHAT GOES OUT (24 Oct 2026). She approves a whole batch from one email, so the
      * drafts are composed together and the slow warm-up (5 a day in week one, then 10, 20, 30) is applied
@@ -1108,6 +1108,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       }
       // Approved together with a rival in its category: the first pitch waits (still approved) until that one is done.
       if (m.step === 0 && (await categoryRival(env, deal, now, true))) continue;
+      // THE TEN-BRAND CAP, AGAIN AT THE SEND: drafts filed together all passed it while none had gone; each first email
+      // counts the brands already written to now, so an approved eleventh waits (still approved) for a slot.
+      if (m.step === 0 && (await prospectCapWait(env, deal))) { result.waitingForAllowance += 1; continue; }
       // THE CLUB REACHED ITS GOAL (26 Oct 2026): its outreach stops; the approved email is held, never sent.
       const club = await env.WP_OS_DB.prepare("SELECT id, month, sponsor_goal_usd FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<{ id: string; month: string; sponsor_goal_usd: number | null }>();
       if (club && (await outreachStopped(env, club))) {
@@ -2584,7 +2587,7 @@ async function brandBatchForClub(
     if (notOk) { dropped.push(`${brand}: ${notOk}`); continue; }
     // No address printed anywhere: work one out from the name and the brand's domain (owner, 15 Dec 2026).
     if (!email) {
-      const pick = await pickAddress(env, { name: str(b.contact_name), domain: brandDomain(str(b.email_domain), source) }, now);
+      const pick = await pickAddress(env, { name: str(b.contact_name), domain: brandDomain(str(b.email_domain), source, brand) }, now);
       if (!pick.ok) { dropped.push(`${brand}: ${"why" in pick ? pick.why : `the address is not worked out yet (${pick.wait})`}`); continue; }
       email = pick.email;
     }

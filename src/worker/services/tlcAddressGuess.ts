@@ -66,18 +66,35 @@ export function guessesFor(name: string, domain: string): Array<{ pattern: Guess
   return out.slice(0, GUESS_LIMIT);
 }
 
-/** The brand's email domain: the one research gave, else the host of the page the person is on, if it is the brand's. */
-export function brandDomain(given: string | null | undefined, source: string | null | undefined): string | null {
+/**
+ * The brand's email domain: the one research gave, else the host of the page the person is on, but only when that
+ * host is visibly the brand's own (its name is the brand's name). A publisher's, directory's or event site's page
+ * that merely names the person is never a domain to guess on: no evidence, no guess.
+ */
+export function brandDomain(given: string | null | undefined, source: string | null | undefined, brand?: string | null): string | null {
   const clean = (d: string): string | null => {
     const host = d.trim().toLowerCase().replace(/^@/, "").replace(/^www\./, "");
     return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) && !NOT_A_BRAND_DOMAIN.has(host) ? host : null;
   };
   if (given && clean(given)) return clean(given);
+  let host: string | null = null;
   try {
-    return source ? clean(new URL(source).hostname) : null;
+    host = source ? clean(new URL(source).hostname) : null;
   } catch {
     return null;
   }
+  return host && hostIsBrands(host, brand) ? host : null;
+}
+
+/** The host's name (the label before the public suffix) is the brand's name, letters and digits only. */
+function hostIsBrands(host: string, brand: string | null | undefined): boolean {
+  const squash = (t: string): string => t.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
+  const name = squash(brand ?? "");
+  if (name.length < 3) return false;
+  const labels = host.split(".");
+  const second = labels[labels.length - 2] ?? "";
+  const core = squash((labels.length > 2 && second.length <= 3 ? labels[labels.length - 3] : second) ?? "");
+  return core === name || (core.length >= 4 && (name.startsWith(core) || core.startsWith(name)));
 }
 
 /** Which pattern a known person's known address follows, or null. */

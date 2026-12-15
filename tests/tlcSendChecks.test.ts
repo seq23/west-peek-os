@@ -150,7 +150,8 @@ describe("the drip asks the rules where it writes and where it sends", () => {
     await deal("own", { contact_name: "Lee Ortiz", contact_email: "lee@brand.example" });
     const out = await drip();
     expect(out.newDrafts.map((d) => d.brand)).toEqual(["own"]);
-    expect(out.ruleHeld).toEqual(["shared"]);
+    // The named-person check (#760) meets it first: no one's own address, so it waits for a name, with the shared-inbox why.
+    expect([...(out.ruleHeld ?? []), ...(out.heldForName ?? [])]).toEqual(["shared"]);
     expect(await message("shared")).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/shared inbox/) });
     expect(out.unaccounted ?? []).toEqual([]);
   });
@@ -183,6 +184,30 @@ describe("the drip asks the rules where it writes and where it sends", () => {
     await run("UPDATE tlc_deal SET stage = 'DECLINED', stop_reason = 'DECLINED' WHERE id = 'live0'");
     const next = await drip();
     expect(next.newDrafts.map((d) => d.brand)).toEqual(["eleventh"]);
+  });
+
+  it("a brand that replied is in a conversation and still holds its slot", async () => {
+    for (let i = 0; i < MAX_ACTIVE_PROSPECTS - 1; i++) await inPlay(i);
+    await deal("talking", { stage: "PITCHED", drip_step: 2, stop_reason: "REPLIED", contact_name: "Ana Ruiz", contact_email: "ana@talking.example", first_sent_at: at(-20).toISOString(), last_sent_at: at(-10).toISOString(), next_send_at: null });
+    expect(await prospectRoom(env, "tlc_2027-03")).toBe(0);
+    await deal("eleventh");
+    expect(await prospectCapWait(env, { id: "eleventh", event_id: "tlc_2027-03" })).toMatch(/at most 10/);
+  });
+
+  it("two first emails approved for the last slot: one goes, the other stays approved and waits", async () => {
+    await openGate();
+    for (let i = 0; i < MAX_ACTIVE_PROSPECTS - 1; i++) await inPlay(i);
+    await deal("first", { contact_name: "Lee Ortiz", contact_email: "lee@first.example" });
+    await deal("second", { contact_name: "Lee Ortiz", contact_email: "lee@second.example" });
+    // Both pass the cap when drafted: nine are in play and neither has gone yet.
+    const drafted = await drip();
+    expect(drafted.newDrafts.map((d) => d.brand).sort()).toEqual(["first", "second"]);
+    for (const d of drafted.newDrafts) await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1", d.cardId);
+    const sent = await drip();
+    expect(sent.sent).toBe(1);
+    expect(sent.waitingForAllowance).toBeGreaterThanOrEqual(1);
+    const states = [(await message("first"))!.state, (await message("second"))!.state].sort();
+    expect(states).toEqual(["AWAITING_APPROVAL", "SENT"]); // the waiting one keeps its approved card
   });
 
   it("Wynn's list adds no brand to a club that already has ten in play", async () => {

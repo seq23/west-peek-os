@@ -213,7 +213,7 @@ export async function applyNames(env: Env, wanted: readonly NameWanted[], found:
     if (!f || !text || !personOnPage(text, f.name)) { out.still.push(w.brand); continue; }
     if (!email) {
       const { brandDomain } = await import("./tlcAddressGuess");
-      const pick = await guess!({ name: f.name, domain: brandDomain(f.domain, f.source) });
+      const pick = await guess!({ name: f.name, domain: brandDomain(f.domain, f.source, w.brand) });
       if (!pick.ok) { out.still.push(w.brand); continue; }
       email = pick.email;
     }
