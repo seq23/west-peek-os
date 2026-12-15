@@ -1,6 +1,6 @@
 /** Types for the pure private-document proof (#357), held by tests/privateMaterial.test.ts. */
 export const PASSAGE_WORDS: number;
-export function privateSentenceOf(job: { reading?: { privacy?: string | null } | null } | null | undefined): string | null | undefined;
+export function privateSentenceOf(job: { reading?: { privacy?: string | null; live?: string } | null } | null | undefined): string | null | undefined;
 export function privateDocsIn(paths: readonly string[], sentence: string | null): string[];
 export function plainText(raw: string): string;
 export function addedText(diff: string): string;
