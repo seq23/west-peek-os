@@ -77,7 +77,7 @@ describe("a priced PDF never goes on one approval", () => {
   it("a yes answer after a call, with no dollar sign in its words, carries the priced pitch: it goes to both partners, nothing to the brand", async () => {
     const detail = await answered("tld_yes", "Yes Co", "pat@yesco.example", async (id) => {
       await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET intent = 'YES' WHERE id = ?1").bind(id).run();
-      await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'CALL' WHERE id = 'tld_yes'").run();
+      await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'WAITING_ON_OWNERS' WHERE id = 'tld_yes'").run();
     });
     expect(detail).toMatch(/both partners/);
     expect(toBrand, "nothing reached the brand").toHaveLength(0);
