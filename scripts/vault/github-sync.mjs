@@ -6,7 +6,7 @@
  * Security invariants:
  * - Values go ONLY to `gh secret set` on stdin, never argv, never logged, never echoed.
  * - The environment `local-jobs` is limited to main by its deployment rule, so a PR branch never sees it.
- * - Fail closed: an empty vault, a map over the size cap or no GitHub token aborts before anything is sent.
+ * - Fail closed: an empty vault, a map over the size cap aborts before anything is sent; a failed gh call is a named stop.
  * - Big keys the claimer never uses (store service accounts, backup keys, cloud API keys) are left out
  *   so the one secret stays under GitHub's 48 KB limit with a margin.
  */
@@ -42,12 +42,18 @@ export function planGithubSync(secrets) {
   return { names: Object.keys(kept), left, json, bytes };
 }
 
-/** Send the plan. `token` is a GitHub token with secrets write on the repo; passed in env, never argv. */
+/**
+ * Send the plan with this machine's own gh login (the vault's GitHub PAT cannot write environment
+ * secrets). `token`, when given, is used instead — in env, never argv.
+ */
 export function sendGithubSync(plan, token, run = spawnSync) {
-  if (!token) return { error: "no GitHub token (GITHUB_SEQ23_PAT) in the vault. CREDENTIAL GATE." };
+  const env = { ...process.env };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  if (token) env.GH_TOKEN = token;
   const r = run("gh", ["secret", "set", SECRET_NAME, "--env", ENVIRONMENT, "--repo", REPO], {
     input: plan.json,
-    env: { ...process.env, GH_TOKEN: token },
+    env,
     stdio: ["pipe", "ignore", "pipe"],
     encoding: "utf8",
   });
@@ -68,7 +74,12 @@ export function selfTest() {
       const r = sendGithubSync({ json: '{"A":"secret-v"}' }, "tok", (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; });
       return r.ok && !seen.args.join(" ").includes("secret-v") && !seen.args.join(" ").includes("tok") && seen.opts.input.includes("secret-v") && seen.opts.env.GH_TOKEN === "tok";
     }],
-    ["no token refuses", () => Boolean(sendGithubSync({ json: "{}" }, "").error)],
+    ["no token: the machine's own gh login, with no stray token in env", () => {
+      let seen;
+      const had = process.env.GH_TOKEN; process.env.GH_TOKEN = "stray";
+      try { sendGithubSync({ json: "{}" }, "", (c, a, o) => { seen = o; return { status: 0 }; }); } finally { if (had === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = had; }
+      return !("GH_TOKEN" in seen.env);
+    }],
   ];
   let ok = true;
   for (const [name, fn] of checks) {

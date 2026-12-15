@@ -375,7 +375,7 @@ async function main() {
       const dry = process.argv.includes("--dry-run");
       console.log(`${SECRET_NAME}: ${plan.names.length} names, ${plan.bytes} bytes; left out: ${plan.left.join(", ") || "none"}${dry ? " (dry run, nothing sent)" : ""}`);
       if (dry) break;
-      const sent = sendGithubSync(plan, secrets.GITHUB_SEQ23_PAT ?? process.env.GITHUB_SEQ23_PAT);
+      const sent = sendGithubSync(plan, null); // this Mac's gh login
       if (sent.error) fail(sent.error);
       console.log(`Synced ${SECRET_NAME} → GitHub environment ${ENVIRONMENT} (values never displayed).`);
       break;
