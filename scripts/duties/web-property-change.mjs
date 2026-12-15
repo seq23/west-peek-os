@@ -190,6 +190,7 @@ export function liveLandGate(states) {
  * which the partner reads in the plan or preview email, and the free work goes on.
  */
 export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
+export const PUSH_REFUSED_STOP = "NAMED STOP [PUSH_REFUSED]";
 const SPEND_WORDS = /\b(?:buy|purchase|checkout|subscribe|paid[-_ ]?plan|plan[-_ ]?upgrade|register[-_ ]?domain|domains?[-_ ]?(?:register|buy|purchase)|app[-_ ]?store[-_ ]?fee|developer[-_ ]?program)\b/i;
 
 /** The paid items the model listed and did not buy, in a few words each; empty when none. */
@@ -1358,7 +1359,10 @@ function branchIsAncestor(worktree, branch) {
 async function ensureStagedPr(names, job, progress) {
   const open = await prFor(names.worktree, names.branch).catch(() => null);
   if (open?.state === "OPEN") return open;
-  await git(names.worktree, "push", "-q", "-u", "origin", names.branch);
+  // A REFUSED PUSH IS THE LANE'S, NEVER THE PARTNER'S (#752, wc_540eb071): a key that cannot write says so by name.
+  await git(names.worktree, "push", "-q", "-u", "origin", names.branch).catch((err) => {
+    throw new Error(`${PUSH_REFUSED_STOP} git could not push ${names.branch}: ${String(err instanceof Error ? err.message : err).slice(0, 300)}`);
+  });
   const was = job.pr?.url ? ` It replaces ${job.pr.url} once approved.` : "";
   await sh("gh", ["pr", "create", "--base", "main", "--head", names.branch, "--title", `Staged rebuild of ${names.stagedFrom}`, "--body", `A rebuild staged on its own branch and preview so the preview the partner holds (${names.stagedFrom}) stays as it was until this one passes.${was}`], { cwd: names.worktree });
   progress(`opened the staged PR for ${names.branch}`);
