@@ -164,6 +164,7 @@ describe("1 · only a named person is written to", () => {
   it("names research puts a person on the brand only when the page shows them with their role; not found stays listed; search down marks nothing", async () => {
     await prospect("found");
     await prospect("wrong");
+    await prospect("worked");
     await deal("other", { stage: "STOPPED" });
     await run("UPDATE tlc_event SET pilot = 1 WHERE id = 'tlc_2027-02'");
     await runDripPass(env, NOW);
@@ -172,10 +173,13 @@ describe("1 · only a named person is written to", () => {
     const go = (text: string, ok = true) => runTlcCard(env, card as never, { now: NOW, search: async (_e, _a, p) => { prompts.push(p); return { ok, text, detail: ok ? "ok" : "seat down" }; }, urlCheck: async () => true, pageText: yes.page, interpret: (async () => ({ ok: true, understood: "", steer: "", cannot: [] })) as never });
     await go("", false);
     expect((await one<{ n: number }>("SELECT COUNT(*) AS n FROM tlc_prospect WHERE name_checked_at IS NOT NULL OR contact_name IS NOT NULL"))!.n).toBe(0);
-    await go(JSON.stringify({ contacts: [{ brand: "found", contact_name: "Maya Chen", contact_email: "maya@brand.example", contact_source_url: "https://brand.example/team" }, { brand: "wrong", contact_name: "Omar Reyes", contact_email: "omar@brand.example", contact_source_url: "https://brand.example/team" }] }));
+    await go(JSON.stringify({ contacts: [{ brand: "found", contact_name: "Maya Chen", contact_email: "maya@brand.example", contact_source_url: "https://brand.example/team" }, { brand: "wrong", contact_name: "Omar Reyes", contact_email: "omar@brand.example", contact_source_url: "https://brand.example/team" }, { brand: "worked", contact_name: "Maya Chen", contact_email: "", email_domain: "worked.example", contact_source_url: "https://brand.example/team" }] }));
     expect(prompts.at(-1)).toMatch(/partnerships, brand marketing, community or events/);
     expect(await one("SELECT contact_name, contact_email FROM tlc_prospect WHERE id = 'found'")).toEqual(MAYA);
     expect(await one("SELECT contact_name, dropped_reason FROM tlc_prospect WHERE id = 'wrong'")).toEqual({ contact_name: null, dropped_reason: null });
+    // No address printed anywhere (owner, 15 Dec 2026): worked out from the name and domain; NeverBounce's first valid is the one used.
+    expect(await one("SELECT contact_name, contact_email FROM tlc_prospect WHERE id = 'worked'")).toEqual({ contact_name: "Maya Chen", contact_email: "maya.chen@worked.example" });
+    expect(await one("SELECT kind, pattern FROM tlc_address_guess WHERE email = 'maya.chen@worked.example'")).toEqual({ kind: "VALID", pattern: "first.last" });
     expect(await namesWanted(env, "tlc_2027-03", NOW)).toEqual([expect.objectContaining({ id: "found" })].slice(1));
   });
 });

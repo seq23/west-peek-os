@@ -4,6 +4,7 @@ import { runAi } from "../ai/runAi";
 import { jsonIn, type TlcDealRow } from "./learningClub";
 import { TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
 import { isRoleInbox, ROLE_INBOX_LOCAL_PARTS } from "./tlcOutreach";
+import type { AddressGuesser } from "./tlcAddressGuess";
 
 /**
  * WYNN WRITES ONLY TO A NAMED PERSON (owner, 13 Dec 2026). 72 of the 86 brands emailed had nobody named and 67 went to a
@@ -181,7 +182,7 @@ export async function needsNameCount(env: Env, eventId: string): Promise<{ liste
   ).bind(eventId).first<{ listed: number; held: number }>()) ?? { listed: 0, held: 0 };
 }
 
-export const NAMES_ASK = "the person who runs partnerships, brand marketing, community or events there: their first and last name, with the URL of a public page that shows that name with their job title (a team page, a press release, a speaker page, an interview), and their own work email address. The address does not have to be on that page: give one you found printed elsewhere or in a contact-data source you can see, never one you made up; it is checked before anything is sent. contact_name is a person, never a team, a company or a job title. A shared inbox (press@, hello@, info@, partnerships@, marketing@, events@, team@) never counts. If you cannot find the person and their own address, leave contact_name and contact_email empty";
+export const NAMES_ASK = "the person who runs partnerships, brand marketing, community or events there: their first and last name, with the URL of a public page that shows that name with their job title (a team page, a press release, a speaker page, an interview), and email_domain, the domain the brand's staff email from (for example brand.com). Give their own work email in contact_email only if you saw it printed somewhere; otherwise leave contact_email empty and we work it out from the name and email_domain and check it before anything is sent. Never make an address up. contact_name is a person, never a team, a company or a job title. A shared inbox (press@, hello@, info@, partnerships@, marketing@, events@, team@) never counts. If you cannot find the person, leave contact_name and contact_email empty";
 
 export function buildNamesPrompt(persona: string, brands: readonly string[]): string {
   return [
@@ -190,21 +191,32 @@ export function buildNamesPrompt(persona: string, brands: readonly string[]): st
     "For each brand below, find " + NAMES_ASK + ".",
     ...brands.map((b) => `- ${b}`),
     "",
-    'Return ONLY JSON: {"contacts":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":""}]}',
+    'Return ONLY JSON: {"contacts":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":""}]}',
   ].join("\n");
 }
 
-/** Put what research found on each brand, when its page shows the person with a fitting role and the address is their own (not a shared inbox). Not found: it stays listed and is looked for again in a week. */
-export async function applyNames(env: Env, wanted: readonly NameWanted[], found: ReadonlyArray<{ brand: string; name: string; email: string; source: string }>, now: Date, page: PageReader): Promise<{ named: string[]; still: string[] }> {
+/**
+ * Put what research found on each brand, when its page shows the person with a fitting role and the address is their
+ * own (not a shared inbox). No address printed anywhere: `guess` works one out from the name and the brand's domain
+ * (owner, 15 Dec 2026). Not found: it stays listed and is looked for again in a week.
+ */
+export async function applyNames(env: Env, wanted: readonly NameWanted[], found: ReadonlyArray<{ brand: string; name: string; email: string; source: string; domain?: string }>, now: Date, page: PageReader, guess?: AddressGuesser): Promise<{ named: string[]; still: string[] }> {
   const out = { named: [] as string[], still: [] as string[] };
   const at = now.toISOString();
   for (const w of wanted) {
     const f = found.find((x) => key(x.brand) === key(w.brand));
-    const email = (f?.email ?? "").trim().toLowerCase();
-    const text = f && f.name.trim() && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email) && /^https?:\/\//.test(f.source) ? await page(f.source).catch(() => null) : null;
+    let email = (f?.email ?? "").trim().toLowerCase();
+    const usable = email === "" ? Boolean(guess) : /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email) && !isRoleInbox(email);
+    const text = f && f.name.trim() && usable && /^https?:\/\//.test(f.source) ? await page(f.source).catch(() => null) : null;
     const table = w.kind === "deal" ? "tlc_deal" : "tlc_prospect";
     await env.WP_OS_DB.prepare(`UPDATE ${table} SET name_checked_at = ?2 WHERE id = ?1`).bind(w.id, at).run();
-    if (!f || !text || isRoleInbox(email) || !personOnPage(text, f.name)) { out.still.push(w.brand); continue; }
+    if (!f || !text || !personOnPage(text, f.name)) { out.still.push(w.brand); continue; }
+    if (!email) {
+      const { brandDomain } = await import("./tlcAddressGuess");
+      const pick = await guess!({ name: f.name, domain: brandDomain(f.domain, f.source) });
+      if (!pick.ok) { out.still.push(w.brand); continue; }
+      email = pick.email;
+    }
     // A queued brand starts again at email 1; OR IGNORE: the address may already be another brand's in this club.
     const sql = w.kind === "deal"
       ? "UPDATE OR IGNORE tlc_deal SET contact_name = ?2, contact_email = ?3, contact_source_url = ?4, hold_reason = NULL, next_send_at = ?5, updated_at = ?5 WHERE id = ?1"

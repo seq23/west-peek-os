@@ -185,6 +185,9 @@ export function check(src) {
   if (!/dripAddressCheck\(env, deal\.contact_email, m\.step, now, deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\)\)/.test(service)) f.push("the owner-supplied exception is not tied to her own source");
   if (!/queueDeal\(env, \{ eventId: ev\.id/.test(volumeService)) f.push("Wynn's list does not go into the drip through queueDeal");
   if (!/export async function addressCleared\([\s\S]{0,700}?neverBounceCheck\(/.test(volumeService)) f.push("the address check does not ask NeverBounce");
+  // A worked-out address (owner, 15 Dec 2026): NeverBounce's "catchall" passes email 1 only for the ONE address chosen
+  // on a catch-all domain and kept in tlc_address_guess; any other catchall address is refused as before.
+  if (!/result === "catchall" && \(await env\.WP_OS_DB\.prepare\("SELECT 1 FROM tlc_address_guess WHERE email = \?1 AND kind = 'CATCHALL'"\)/.test(volumeService)) f.push("a catchall address other than the one chosen guess can receive a first email");
   return f;
 }
 
@@ -240,7 +243,8 @@ function selfTest() {
     ["must-pitch handling removed", { service: good.service.replace("handleMustPitch(", "skipMustPitch(") }],
     ["picks skip the contact check", { service: good.service.replace("await contactReadOffPage(str(b.contact_name), email, source, check, pageText)", "null") }],
     ["must-pitch skips the contact check", { mustPitch: good.mustPitch.replace("await contactReadOffPage(f.contact_name, email, source, check, pageText)", "null") }],
-    ["contact check lets a shared inbox through", { mustPitch: good.mustPitch.replace("if (isRoleInbox(email)) return", "if (false) return") }],
+    ["contact check lets a shared inbox through", { mustPitch: good.mustPitch.replace("if (email && isRoleInbox(email)) return", "if (false) return") }],
+    ["any catchall address passes email 1", { volumeService: good.volumeService.replace(`result === "catchall" && (await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_address_guess WHERE email = ?1 AND kind = 'CATCHALL'")`, `result === "catchall" && (await env.WP_OS_DB.prepare("SELECT 1")`) }],
     ["contact check stops reading the person off the page", { mustPitch: good.mustPitch.replace('return personOnPage((await pageText(source)) ?? "", name) ? null', "return true ? null") }],
     ["no-address brand dropped", { mustPitch: good.mustPitch.replace("INSERT INTO tlc_way_in", "SELECT 1 FROM tlc_way_in") }],
     ["second deal insert", { service: `${good.service}\nconst q = "INSERT INTO tlc_deal (id) VALUES (1)";\n` }],

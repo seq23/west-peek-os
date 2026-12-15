@@ -31,6 +31,7 @@ import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
+import { brandDomain, pickAddress } from "./tlcAddressGuess";
 import { approvedDayZeroFor, contactReadOffPage, handleMustPitch, liveMustPitch, ownerContactedBrands, mustPitchToSearch, OWNER_SUPPLIED_SOURCE, queueDeal, type MustPitchFinding } from "./tlcMustPitch";
 import { brandKey } from "../../shared/tlc/mustPitch";
 import { TLC_BENCH_LOW, TLC_NEW_BRANDS_PER_EVENT_WEEK } from "../../shared/tlc/volume";
@@ -1847,7 +1848,7 @@ export function buildBrandBatchPrompt(
       "The owner says these brands MUST be pitched for The Learning Club:",
       ...mustPitch.map((m) => `- ${m.brand}, for ${m.months.map(monthWords).join(" and ")}. Why: ${m.reasons.join(" ")}`),
       `For each, find ${NAMES_ASK} (a startup program or developer relations lead counts too). Still return the brand when they are empty, and list every page you checked in pages_checked.`,
-      'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":"","pages_checked":[""]}],"brands":[]}',
+      'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","pages_checked":[""]}],"brands":[]}',
     ].join("\n");
   }
   return [
@@ -1879,8 +1880,8 @@ export function buildBrandBatchPrompt(
     "",
     `Up to ${Math.min(picks, TLC_BRANDS_PER_CLUB)} brands per club (the must-pitch brands above are extra). For each, find ${NAMES_ASK}, and leave the brand out.`,
     mustPitch.length
-      ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","contact_source_url":"","why_fit":""}]}'
-      : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","contact_source_url":"","why_fit":""}]}',
+      ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}'
+      : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}',
   ].filter(Boolean).join("\n");
 }
 
@@ -2482,7 +2483,7 @@ async function brandBatchForClub(
     const contacts = found.ok ? jsonIn(found.text)?.contacts : null;
     // Research that did not run or gave no list is "waiting": no brand is marked as looked for.
     if (!found.ok || !Array.isArray(contacts)) return { failed: await searchFailed(env, card, "Wynn", found.ok ? { detail: "the names search gave no list" } : found, now) };
-    const got = await applyNames(env, wanted, (contacts as Array<Record<string, unknown>>).map((c) => ({ brand: str(c.brand), name: str(c.contact_name), email: str(c.contact_email), source: str(c.contact_source_url) })), now, pageText);
+    const got = await applyNames(env, wanted, (contacts as Array<Record<string, unknown>>).map((c) => ({ brand: str(c.brand), name: str(c.contact_name), email: str(c.contact_email), source: str(c.contact_source_url), domain: str(c.email_domain) })), now, pageText, (i) => pickAddress(env, i, now));
     return { event_id: ev.id, month: ev.month, part, named: got.named, added: [], dropped: [], queued: [], wayIn: [], changed: 0 };
   }
   const existing = await batchDeals(env, events);
@@ -2498,6 +2499,7 @@ async function brandBatchForClub(
     contact_name: str(m.contact_name),
     contact_email: str(m.contact_email),
     contact_source_url: str(m.contact_source_url),
+    email_domain: str(m.email_domain),
     pages_checked: Array.isArray(m.pages_checked) ? m.pages_checked.map(str).filter(Boolean) : [],
   }));
   const mp = await handleMustPitch(env, { events, existing, findings, firmScope: card.firm_scope, now, onlyBrands: new Set(must.map((m) => brandKey(m.brand))) }, check, pageText);
@@ -2509,7 +2511,7 @@ async function brandBatchForClub(
   for (const b of brands) {
     if (str(b.month) && str(b.month) !== ev.month) continue;
     const brand = str(b.brand);
-    const email = str(b.contact_email).toLowerCase();
+    let email = str(b.contact_email).toLowerCase();
     const source = str(b.contact_source_url);
     if (!brand) continue;
     // A must-pitch brand was handled above, first; it is never a second, capped pick.
@@ -2528,6 +2530,12 @@ async function brandBatchForClub(
     // must-pitch. The address may come from elsewhere (owner, 15 Dec 2026); NeverBounce checks it before email 1.
     const notOk = str(b.contact_name).trim() ? await contactReadOffPage(str(b.contact_name), email, source, check, pageText) : "no named person on the page";
     if (notOk) { dropped.push(`${brand}: ${notOk}`); continue; }
+    // No address printed anywhere: work one out from the name and the brand's domain (owner, 15 Dec 2026).
+    if (!email) {
+      const pick = await pickAddress(env, { name: str(b.contact_name), domain: brandDomain(str(b.email_domain), source) }, now);
+      if (!pick.ok) { dropped.push(`${brand}: ${"why" in pick ? pick.why : `the address is not worked out yet (${pick.wait})`}`); continue; }
+      email = pick.email;
+    }
     if (await queueDeal(env, { eventId: ev.id, brand, category: cat || null, contactName: str(b.contact_name) || null, contactEmail: email, contactSourceUrl: source, whyFit: str(b.why_fit) || null, firmScope: card.firm_scope }, now)) {
       added.push(`${brand} (${monthWords(ev.month)})`);
       count += 1;

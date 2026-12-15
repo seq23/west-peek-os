@@ -58,12 +58,37 @@ export type AddressAnswer = { ok: true } | { ok: false; refused: AddressResult }
 export async function addressCleared(env: Env, email: string, now: Date, fetchImpl: typeof fetch = fetch): Promise<AddressAnswer> {
   const key = email.trim().toLowerCase();
   const have = await env.WP_OS_DB.prepare("SELECT result FROM tlc_address_check WHERE email = ?1").bind(key).first<{ result: AddressResult }>();
-  if (have) return addressSendable(have.result) ? { ok: true } : { ok: false, refused: have.result };
+  if (have) return sendable(env, key, have.result);
   const answer = await neverBounceCheck(env.WP_OS_NEVERBOUNCE_API_KEY, key, fetchImpl);
   if (!answer.ok) return { ok: false, wait: answer.detail };
   await env.WP_OS_DB.prepare("INSERT INTO tlc_address_check (email, result, source, checked_at) VALUES (?1, ?2, 'neverbounce', ?3) ON CONFLICT (email) DO NOTHING")
     .bind(key, answer.result, now.toISOString()).run();
-  return addressSendable(answer.result) ? { ok: true } : { ok: false, refused: answer.result };
+  return sendable(env, key, answer.result);
+}
+
+/**
+ * Valid passes. "catchall" passes only for the ONE address chosen on a catch-all domain when a person's address was
+ * worked out (services/tlcAddressGuess.ts, owner 15 Dec 2026); a bounce stops it for good like any other.
+ */
+async function sendable(env: Env, key: string, result: AddressResult): Promise<AddressAnswer> {
+  if (addressSendable(result)) return { ok: true };
+  if (result === "catchall" && (await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_address_guess WHERE email = ?1 AND kind = 'CATCHALL'").bind(key).first())) return { ok: true };
+  return { ok: false, refused: result };
+}
+
+/**
+ * NEVERBOUNCE'S ANSWER FOR ONE ADDRESS, asked once and stored (a bounce stored for good is the answer too). Null when
+ * NeverBounce cannot be asked now. Used to work out a named person's address one guess at a time.
+ */
+export async function addressResult(env: Env, email: string, now: Date, fetchImpl: typeof fetch = fetch): Promise<AddressResult | null> {
+  const key = email.trim().toLowerCase();
+  const have = await env.WP_OS_DB.prepare("SELECT result FROM tlc_address_check WHERE email = ?1").bind(key).first<{ result: AddressResult }>();
+  if (have) return have.result;
+  const answer = await neverBounceCheck(env.WP_OS_NEVERBOUNCE_API_KEY, key, fetchImpl);
+  if (!answer.ok) return null;
+  await env.WP_OS_DB.prepare("INSERT INTO tlc_address_check (email, result, source, checked_at) VALUES (?1, ?2, 'neverbounce', ?3) ON CONFLICT (email) DO NOTHING")
+    .bind(key, answer.result, now.toISOString()).run();
+  return answer.result;
 }
 
 /** Did a real email to this address ever bounce? Then no email of any step goes to it again. */
