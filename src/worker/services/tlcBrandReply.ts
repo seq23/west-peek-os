@@ -10,6 +10,7 @@ import type { EmailAttachment } from "../effects/emailTransport";
 import { listGmailRaw } from "../effects/googleClient";
 import { serviceAccountToken } from "../effects/googleWorkspaceClient";
 import { BrandThreadError, followUpThread, replyThread, type ThreadFinder } from "./tlcBrandThread";
+import { CANCEL_ARMED_ORDERS_SQL } from "./tlcState";
 import { ACTION_REQUIRED, type ExecEmailInput } from "../../shared/email/execEmail";
 import { addressIn, authenticationVerdict } from "../../shared/intake/partnerAuthority";
 import { newTextOf } from "../../shared/events/packetDecisionToken";
@@ -23,7 +24,7 @@ import {
 import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeLine } from "../../shared/tlc/wynnDraftEmail";
 import { seriesPriceWords } from "../../shared/tlc/series";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
-import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt } from "../../shared/tlc/learningClub";
+import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { partnerByEmail, partnerByFirmUserId } from "../../shared/registry/partners";
 import { NO_MODEL_READER, WORD_LISTS, readerWords } from "../../shared/intake/inboundRead";
 import type { Reader } from "./partnerUnderstood";
@@ -980,8 +981,15 @@ export async function dealsForSender(env: Env, from: string, message: { text?: s
   if ([TLC_OWNER.email.toLowerCase(), INTAKE_MAILBOX.toLowerCase()].includes(address)) return [];
   const domain = emailDomain(address);
   const refs = referencedIds(message.text);
-  return (await env.WP_OS_DB.prepare(
-    `SELECT d.* FROM tlc_deal d WHERE d.stage NOT IN ('DECLINED','STOPPED')
+  const rows = (await env.WP_OS_DB.prepare(
+    `SELECT d.*,
+            CASE WHEN lower(d.contact_email) = ?1 THEN 1 ELSE 0 END AS by_address,
+            CASE WHEN EXISTS (SELECT 1 FROM external_effect_request e
+              WHERE e.id IN (SELECT effect_request_id FROM tlc_drip_message WHERE deal_id = d.id AND state = 'SENT'
+                UNION SELECT effect_request_id FROM tlc_brand_reply WHERE deal_id = d.id AND state = 'SENT'
+                UNION SELECT effect_request_id FROM tlc_pitch_followup WHERE deal_id = d.id AND state = 'SENT')
+              AND (e.gmail_thread_id = ?3 OR trim(e.rfc_message_id, '<>') IN (SELECT value FROM json_each(?4)))) THEN 1 ELSE 0 END AS by_thread
+       FROM tlc_deal d WHERE d.stage NOT IN ('DECLINED','STOPPED')
       AND (d.stop_reason IS NULL OR d.stop_reason = 'REPLIED')
       AND (lower(d.contact_email) = ?1
         OR (?2 != '' AND d.first_sent_at IS NOT NULL AND lower(substr(d.contact_email, instr(d.contact_email, '@') + 1)) = ?2)
@@ -990,7 +998,21 @@ export async function dealsForSender(env: Env, from: string, message: { text?: s
             UNION SELECT effect_request_id FROM tlc_brand_reply WHERE deal_id = d.id AND state = 'SENT'
             UNION SELECT effect_request_id FROM tlc_pitch_followup WHERE deal_id = d.id AND state = 'SENT')
           AND (e.gmail_thread_id = ?3 OR trim(e.rfc_message_id, '<>') IN (SELECT value FROM json_each(?4)))))`,
-  ).bind(address, FREE_MAIL_DOMAINS.has(domain) ? "" : domain, message.threadId ?? null, JSON.stringify(refs)).all<TlcDealRow>()).results ?? [];
+  ).bind(address, FREE_MAIL_DOMAINS.has(domain) ? "" : domain, message.threadId ?? null, JSON.stringify(refs)).all<TlcDealRow & { by_address: number; by_thread: number }>()).results ?? [];
+  /*
+   * THE THREAD FIRST, THEN THE SENDER, THEN THE DOMAIN (TLC fix 5, 15 Dec 2026). One message from a brand's domain
+   * matched every deal at that domain, so a colleague's note about one club was answered for every club pitched to
+   * that brand. A message on our own conversation belongs to that conversation's deal; else to the deal written to at
+   * that address; else, by domain alone, to one deal only: the one we wrote to most recently.
+   */
+  const strip = (r: TlcDealRow & { by_address: number; by_thread: number }): TlcDealRow => { const { by_address: _a, by_thread: _t, ...deal } = r; return deal as TlcDealRow; };
+  const onThread = rows.filter((r) => r.by_thread === 1);
+  if (onThread.length) return onThread.map(strip);
+  const atAddress = rows.filter((r) => r.by_address === 1);
+  if (atAddress.length) return atAddress.map(strip);
+  const latest = (r: TlcDealRow) => Date.parse(r.last_sent_at ?? r.first_sent_at ?? "") || 0;
+  const newest = [...rows].sort((a, b) => latest(b) - latest(a))[0];
+  return newest ? [strip(newest)] : [];
 }
 
 /** How many inbox messages one pass reads per search (25 a page): bounded, so a busy inbox never runs the pass out. */
@@ -1623,6 +1645,41 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
 }
 
 /**
+ * THE SWITCH AND THE SPAM PAUSE COVER EVERY SEND (TLC fix 4, 15 Dec 2026). An answer to a brand went out with brand
+ * sending off, because only the drip read the switch. Now every answer, follow-up and pilot invitation reads it first.
+ * An approved answer is kept, not lost: it waits (FAILED with a retry time, no try spent) and goes on the first pass
+ * after she turns sending back on.
+ */
+export class SendingOffError extends Error {
+  constructor(why: string) { super(`NAMED STOP [TLC_SENDING_OFF] ${why}; nothing went to the brand`); this.name = "SendingOffError"; }
+}
+export async function replySendingOff(env: Env): Promise<string | null> {
+  const rows = (await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key IN (?1, ?2)").bind(BRAND_SEND_SETTING, SPAM_PAUSE_SETTING).all<{ key: string; value: string | null }>()).results ?? [];
+  const v = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
+  // The switch decides, as in the drip's gate: a spam complaint turns it off, and she turning it on restarts sending.
+  if (v(BRAND_SEND_SETTING) === "on") return null;
+  return v(SPAM_PAUSE_SETTING) ? "a spam complaint paused all brand sending" : "brand sending is off";
+}
+
+/**
+ * NOTHING MORE GOES TO A BRAND THAT STOPPED, OR TO A CLUB THAT WAS CANCELLED (TLC fix 4): its answers waiting for
+ * approval, or waiting to be tried again, are skipped, and its armed follow-ups and pilot invitations are cancelled.
+ * An answer already SENDING is in flight and left alone. Returns how many answers were skipped.
+ */
+export async function voidPendingReplies(env: Env, dealIds: readonly string[], why: string, now: Date): Promise<number> {
+  if (dealIds.length === 0) return 0;
+  const at = now.toISOString();
+  let skipped = 0;
+  for (const id of dealIds) {
+    const done = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SKIPPED', send_retry_due = NULL, held_reason = ?2 WHERE deal_id = ?1 AND state IN ('DRAFTED','NOTIFIED','FAILED')")
+      .bind(id, why.slice(0, 300)).run();
+    skipped += done.meta?.changes ?? 0;
+    await env.WP_OS_DB.prepare(CANCEL_ARMED_ORDERS_SQL.replace("$DEALS", "SELECT ?3")).bind(why.slice(0, 300), at, id).run();
+  }
+  return skipped;
+}
+
+/**
  * AN APPROVED SEND NEVER NEEDS A PERSON TO PUSH IT (10 Nov 2026: three tries 30 minutes apart gave up after an hour
  * and left Pinecone's approved answer FAILED). A PDF that cannot be made yet is tried again on its own for 24 hours:
  * twice at SEND_RETRY_MINUTES, then hourly (30 + 30 + 23 x 60 minutes = 24 hours: the approval, then 25 tries).
@@ -1639,8 +1696,25 @@ export const sendRetryMinutes = (triesSoFar: number): number => (triesSoFar < 3 
  *   - the PDF itself is wrong (not 3 pages): back to her as a draft, saying what to shorten;
  *   - anything else: FAILED, named in her "done" email.
  */
+/** A reply that would carry a priced PDF and has had one approval only: back to round 2, nothing sent. */
+export class PricedPdfRoundError extends Error {
+  constructor() { super("NAMED STOP [TLC_PRICED_PDF_ROUND_2] this answer carries a PDF with prices, so both partners approve it first; nothing went to the brand"); }
+}
+
 async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unknown, now: Date): Promise<string> {
   const why = err instanceof Error ? err.message : String(err);
+  if (err instanceof PricedPdfRoundError) {
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, send_retry_due = NULL, send_tries = 0, held_reason = ?2 WHERE id = ?1")
+      .bind(r.id, "It carries the priced PDF, so it waits for both partners before it goes.").run();
+    return `NOT sent: it carries the priced PDF, so it now waits for both partners; nothing goes until you have both approved`;
+  }
+  if (err instanceof SendingOffError) {
+    // Kept approved, no try spent: it goes on the first pass after she turns sending back on (retryApprovedSends).
+    const due = new Date(now.getTime() + SEND_RETRY_MINUTES * 60_000).toISOString();
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'FAILED', send_retry_due = ?2, held_reason = ?3 WHERE id = ?1")
+      .bind(r.id, due, `approved; ${why}`.slice(0, 300)).run();
+    return `approved, not sent yet: ${why.replace(/^NAMED STOP \[TLC_SENDING_OFF\] /, "")}. It goes on its own once you turn brand sending back on`;
+  }
   const tries = (r.send_tries ?? 0) + 1;
   // Her mailbox could not be read to find the conversation (services/tlcBrandThread.ts): tried again the same way.
   const mailboxBusy = err instanceof BrandThreadError && err.retry;
@@ -1684,6 +1758,8 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
       WHERE r.firm_scope = ?1 AND r.state = 'FAILED' AND r.send_retry_due IS NOT NULL AND r.send_retry_due <= ?2`,
   ).bind(firmScope, now.toISOString()).all<ReplyRow & { brand: string; contact_email: string; stage: string }>()).results ?? [];
   if (due.length === 0) return [];
+  // Sending is off: nothing is claimed, made or tried; they stay approved for the first pass after it is on again.
+  if (await replySendingOff(env)) return [];
   const owner = await actorForFirmUser(env, TLC_OWNER.firmUserId);
   if (!owner) return [];
   const lines: string[] = [];
@@ -1724,6 +1800,16 @@ async function sendOnThread(
   payload: { subject: string; text: string; gmail_thread_id: string; in_reply_to: string } & Record<string, unknown>,
   title: string, approval: string, onFiled: (requestId: string, cardId: string) => Promise<unknown> = async () => undefined,
 ): Promise<string> {
+  // THE LAST LOOK BEFORE ANYTHING IS FILED (TLC fix 4): the switch, the spam pause, and a brand that asked us to stop.
+  const off = await replySendingOff(env);
+  if (off) throw new SendingOffError(off);
+  const stopped = await env.WP_OS_DB.prepare("SELECT stop_reason FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<{ stop_reason: string | null }>();
+  if (stopped?.stop_reason === "UNSUBSCRIBED") throw new Error("NAMED STOP [TLC_BRAND_UNSUBSCRIBED] the brand asked us to stop, so nothing more goes to it");
+  // A CANCELLED, DROPPED OR FINISHED CLUB GETS NO MORE MAIL (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts). An answer
+  // on a live conversation may name a day or time, so only this stage rule applies to it, checked before anything is filed.
+  const { replyClubBlock } = await import("./tlcSendChecks");
+  const closed = await replyClubBlock(env, r.deal_id);
+  if (closed) throw new Error(`NAMED STOP [TLC_CLUB_CLOSED] ${closed}`);
   if (!owner) {
     // HANDS OFF (owner, 15 Dec 2026; shared/tlc/handsOff.ts): no person decides this card; the policy does, after the
     // answer row names its request, so the authorizer can check that this exact answer is one the policy covers.
@@ -1847,6 +1933,7 @@ export async function resendUnanswered(env: Env, now: Date, firmScope: string, i
   const orders = (await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key LIKE ?1 ORDER BY key").bind(`${RESEND_SETTING_PREFIX}%`).all<{ key: string; value: string | null }>()).results ?? [];
   const n = { sent: 0, waiting: 0, cancelled: 0 };
   const stops: string[] = [];
+  const sendingOff = orders.length ? await replySendingOff(env) : null;
   for (const o of orders) {
     const order = (() => { try { const v = JSON.parse(o.value ?? "null") as ResendOrder | null; return v && typeof v === "object" && typeof v.state === "string" ? v : null; } catch { return null; } })();
     if (!order) { stops.push(`NAMED STOP [RESEND_ORDER_UNREADABLE] ${o.key}: its value is not a follow-up order, so nothing is sent for it`); continue; }
@@ -1891,6 +1978,8 @@ export async function resendUnanswered(env: Env, now: Date, firmScope: string, i
       continue;
     }
     if (now.getTime() < resendDueAt(r.sent_at, order.due)) { n.waiting += 1; continue; }
+    // Due, but brand sending is off: the order stays armed and goes on the first pass after it is on again.
+    if (sendingOff) { n.waiting += 1; continue; }
     // Never on a guess: this pass must have read her inbox, and her mailbox must hold nothing newer from the brand.
     if (!inboxRead) { stops.push(`NAMED STOP [RESEND_INBOX_NOT_READ] ${brand}: her inbox was not read on this pass, so the follow-up waits for the next one`); continue; }
     const owner = await actorForFirmUser(env, TLC_OWNER.firmUserId);
@@ -1991,6 +2080,9 @@ async function ownThread(env: Env, to: string, finder?: ThreadFinder): Promise<{
 
 /** Her approved answer, through the brand-sales lane: approval card, executor, her own Gmail, threaded. */
 async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand: string; contact_email: string; stage: string }, now: Date, deps: BrandReplyDeps = {}, approvalWords: string | null = null): Promise<string | null> {
+  // Before anything is made or looked up: with sending off it waits, approved (sendFailed).
+  const off = await replySendingOff(env);
+  if (off) throw new SendingOffError(off);
   const { BRAND_REPLY_TO, approvedFor, clubViewOf, renderPdfFor } = await import("./learningClub");
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
   const ev = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>();
@@ -2015,6 +2107,13 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
     files = [...files.filter((f) => !isSheet(f)), made];
     await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET attachments_json = ?2 WHERE id = ?1").bind(r.id, JSON.stringify(files)).run();
   }
+  /*
+   * A PRICED PDF NEVER GOES ON ONE ROUND (TLC fix 5, 15 Dec 2026). The two-round rule read the draft's kind and its
+   * words; a plain "yes" answer with no dollar sign in it still carried the priced one-page pitch (or a stored levels
+   * sheet), so it could reach the brand on her approval alone. Whatever path approved it, a draft that would carry
+   * prices in its PDF and has not been through both partners goes back to round 2 here, and nothing is sent.
+   */
+  if (!inPartnerRound(r) && (files.some(isSheet) || (!samples && files.length === 0 && pitchAllowed))) throw new PricedPdfRoundError();
   for (const f of files) {
     const a = await storedAttachment(env, f);
     if (!a) throw new Error(`the attachment "${f.name}" is missing from the store, so nothing was sent`);

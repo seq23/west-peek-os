@@ -103,17 +103,17 @@ describe("the rules, pure", () => {
     expect(econ(22_499, 15_000, 0).hitsFloor).toBe(false);
   });
 
-  it("goes only at 21 and 14 days, and needs 25 PAID tickets two weeks out", () => {
+  it("goes only at 21 and 14 days, on sponsor money alone: tickets are never counted", () => {
     expect(goAheadCheck({ daysOut: 20, economics: econ(0, 0, 0) }).verdict).toBe("NOT_YET");
     expect(goAheadCheck({ daysOut: 21, economics: econ(10_000, 2_000, 3) }).verdict).toBe("GO");
-    const short = goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 24) });
+    // Paid tickets are never entered in West Peek OS (owner, 15 Dec 2026), so none recorded two weeks out still goes.
+    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 0) }).verdict).toBe("GO");
+    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 0) }).reasons.join(" ")).not.toMatch(/ticket/);
+    const short = goAheadCheck({ daysOut: 14, economics: econ(7_000, 0, 40) });
     expect(short.verdict).toBe("ESCALATE");
-    expect(short.reasons.join(" ")).toMatch(/24 paid ticket/);
+    expect(short.reasons.join(" ")).toMatch(/under the \$7,500 floor/);
+    expect(short.reasons.join(" ")).not.toMatch(/ticket/);
     expect(short.options).toHaveLength(3);
-    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 25) }).verdict).toBe("GO");
-    // A room the partners sized for 60–75 needs 60 paid two weeks out, and caps tickets at 75.
-    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 59), seats: { min: 60, max: 75 } }).reasons.join(" ")).toMatch(/59 paid ticket\(s\), under the 60 needed/);
-    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 60), seats: { min: 60, max: 75 } }).verdict).toBe("GO");
     expect(ticketVerdict(74, { min: 60, max: 75 }).verdict).toBe("OPEN");
     expect(ticketVerdict(75, { min: 60, max: 75 }).verdict).toBe("FULL");
     expect(goAheadCheck({ daysOut: 21, economics: econ(7_000, 0, 40) }).verdict).toBe("ESCALATE");

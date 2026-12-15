@@ -16,8 +16,9 @@
  *   4 · THE NUMBERS ARE THE OWNER'S: drip 0/3/7/14 (pitch + up to three follow-ups, then never again; owner, 6 Nov 2026), 25–40 seats, $10 ticket max, $10,000 target,
  *       $7,500 floor, $5,000 cap, 3-day veto window, 21/14-day checks.
  *   5 · BRANDS WE MUST PITCH COME FIRST AND ARE NEVER DROPPED (owner, 23 Oct 2026). The batch calls
- *       `handleMustPitch(` before it reads the model's own picks; both paths pass the ONE address check
- *       `addressReadOffPage(` (the address must be in the page's text); a brand that fails it is written
+ *       `handleMustPitch(` before it reads the model's own picks; both paths pass the ONE contact check
+ *       `contactReadOffPage(` (the person shown with a fitting role on a live page, at their own address, never a
+ *       shared inbox; owner, 15 Dec 2026: "Loosen the rule"); a brand that fails it is written
  *       to tlc_way_in; and tlc_deal has ONE insert, `queueDeal`. No migration writes a way-in contact.
  *
  *   6 · MORE VOLUME, SAME RULES (owner, 26 Oct 2026). About 10 new brands per club per week
@@ -80,7 +81,7 @@ export function check(src) {
   if (!/DRIP_POLICY_FIRST_STEP = 1;/.test(dripPolicy) || !/DRIP_POLICY_LAST_STEP = TLC_DRIP_DAYS\.length - 1;/.test(dripPolicy)) f.push("the follow-up policy's steps moved: it must be steps 1 to the last, never email 1");
   if (!/if \(card\.decided_by === DRIP_STEP_2_POLICY\)\s*\{\s*return \{ ok: false, reason: "receipt_policy_not_applicable" \};/.test(authorize)) f.push("the authorizer no longer refuses silent DRIP_STEP_2_POLICY auto-approval");
   if (!/step BETWEEN \?2 AND \?3"\)\s*\.bind\(requestId, DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP\)/.test(executor)) f.push("the executor's owner guard no longer limits what passes without her to the drip's follow-ups");
-  if (!/kind === "COMPLAINED"\)[\s\S]{0,200}pauseForSpamComplaint\(/.test(service)) f.push("a spam complaint no longer pauses brand sending");
+  if (!/const verifiedComplaint = kind === "COMPLAINED" && authenticationVerdict\(input\.authenticationResults \?\? null, address\)\.passed;/.test(service) || !/if \(verifiedComplaint\) \{[\s\S]{0,200}pauseForSpamComplaint\(/.test(service)) f.push("a verified spam complaint no longer pauses brand sending (or an unverified one does)");
   if (!/putSetting\(env, BRAND_SEND_SETTING, "off"/.test(spamPause)) f.push("the spam-complaint pause no longer turns the brand-send switch off");
 
   // 1 · The send gate.
@@ -158,9 +159,14 @@ export function check(src) {
   const mustAt = batchBody.indexOf("handleMustPitch(");
   const picksAt = batchBody.indexOf("for (const b of brands)");
   if (mustAt < 0 || picksAt < 0 || !(mustAt < picksAt)) f.push("the brand batch does not handle the must-pitch brands before the model's own picks");
-  if (!/addressReadOffPage\(email, source, check, pageText\)/.test(batchBody)) f.push("the model's own picks do not pass the one address check");
-  if (!/addressReadOffPage\(email, source, check, pageText\)/.test(mustPitch)) f.push("must-pitch brands do not pass the one address check");
-  if (!/if \(!text\.toLowerCase\(\)\.includes\(email\)\) return/.test(mustPitch)) f.push("the address check no longer requires the address in the page's text");
+  // The one check (owner, 15 Dec 2026, "Loosen the rule"): the person shown with a fitting role on a live page, at their
+  // own address, never a shared inbox. The address need not be on the page; NeverBounce checks it before email 1.
+  if (!/contactReadOffPage\([^;\n]*?email, source, check, pageText\)/.test(batchBody)) f.push("the model's own picks do not pass the one contact check");
+  if (!/contactReadOffPage\([^;\n]*?email, source, check, pageText\)/.test(mustPitch.slice(mustPitch.indexOf("export async function handleMustPitch")))) f.push("must-pitch brands do not pass the one contact check");
+  const checkAt = mustPitch.indexOf("export async function contactReadOffPage(");
+  const checkBody = checkAt < 0 ? "" : mustPitch.slice(checkAt, mustPitch.indexOf("\n}\n", checkAt));
+  if (!/isRoleInbox\(email\)/.test(checkBody)) f.push("the contact check no longer refuses a shared inbox");
+  if (!/personOnPage\(/.test(checkBody)) f.push("the contact check no longer requires the person on the page");
   if (!/INSERT INTO tlc_way_in/.test(mustPitch)) f.push("a must-pitch brand with no address is not written as a Needs a way in item");
   const dealInserts = [service, mustPitch, volumeService].reduce((n, t) => n + (t.match(/INSERT (OR \w+ )?INTO tlc_deal\b/g) ?? []).length, 0);
   if (dealInserts !== 1) f.push(`tlc_deal has ${dealInserts} inserts; there must be one (queueDeal)`);
@@ -181,11 +187,14 @@ export function check(src) {
   if (!/dripAddressCheck\(env, deal\.contact_email, m\.step, now, deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\)\)/.test(service)) f.push("the owner-supplied exception is not tied to her own source");
   // 8 · Hands off until money or booking (owner, 15 Dec 2026): off unless a partner turns it on; only a plain answer
   // with no price, file or time qualifies; the authorizer re-checks each send against the database.
-  if (!/if \(r\.kind && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
+  if (!/if \(r\.kind && r\.kind !== "ANSWER" && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
   if (!/return \(await settingValue\(env, HANDS_OFF_SETTING\)\) === "on";/.test(handsOffService) || !/if \(!\(await handsOffOn\(env\)\)\) return \{ ok: false/.test(handsOffService) || !/payload\.attachments\.length > 0\) return \{ ok: false/.test(handsOffService)) f.push("hands-off coverage no longer requires the partners' switch and no file on the request");
   if (!/if \(card\.decided_by === TLC_HANDS_OFF_POLICY\) \{[\s\S]{0,500}?handsOffCovers\(env, card\.object_id\)/.test(authorize)) f.push("the authorizer takes a hands-off decision without re-checking that the policy covers that email");
   if (!/queueDeal\(env, \{ eventId: ev\.id/.test(volumeService)) f.push("Wynn's list does not go into the drip through queueDeal");
   if (!/export async function addressCleared\([\s\S]{0,700}?neverBounceCheck\(/.test(volumeService)) f.push("the address check does not ask NeverBounce");
+  // A worked-out address (owner, 15 Dec 2026): NeverBounce's "catchall" passes email 1 only for the ONE address chosen
+  // on a catch-all domain and kept in tlc_address_guess; any other catchall address is refused as before.
+  if (!/result === "catchall" && \(await env\.WP_OS_DB\.prepare\("SELECT 1 FROM tlc_address_guess WHERE email = \?1 AND kind = 'CATCHALL'"\)/.test(volumeService)) f.push("a catchall address other than the one chosen guess can receive a first email");
   return f;
 }
 
@@ -239,9 +248,11 @@ function selfTest() {
     ["price moved", { shared: good.shared.replace('PARTNER: { label: "Partner", priceUsd: 5_000', 'PARTNER: { label: "Partner", priceUsd: 2_500') }],
     ["must-pitch after the picks", { service: good.service.replace("handleMustPitch(", "handleMustPitchLater(").replace("for (const b of brands) {", "for (const b of brands) {\n    const late = await handleMustPitch(env);") }],
     ["must-pitch handling removed", { service: good.service.replace("handleMustPitch(", "skipMustPitch(") }],
-    ["picks skip the address check", { service: good.service.replace("addressReadOffPage(email, source, check, pageText)", "null") }],
-    ["must-pitch skips the address check", { mustPitch: good.mustPitch.replace("addressReadOffPage(email, source, check, pageText)", "null") }],
-    ["address check loosened", { mustPitch: good.mustPitch.replace("if (!text.toLowerCase().includes(email)) return", "if (false) return") }],
+    ["picks skip the contact check", { service: good.service.replace("await contactReadOffPage(str(b.contact_name), email, source, check, pageText)", "null") }],
+    ["must-pitch skips the contact check", { mustPitch: good.mustPitch.replace("await contactReadOffPage(f.contact_name, email, source, check, pageText)", "null") }],
+    ["contact check lets a shared inbox through", { mustPitch: good.mustPitch.replace("if (email && isRoleInbox(email)) return", "if (false) return") }],
+    ["any catchall address passes email 1", { volumeService: good.volumeService.replace(`result === "catchall" && (await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_address_guess WHERE email = ?1 AND kind = 'CATCHALL'")`, `result === "catchall" && (await env.WP_OS_DB.prepare("SELECT 1")`) }],
+    ["contact check stops reading the person off the page", { mustPitch: good.mustPitch.replace('return personOnPage((await pageText(source)) ?? "", name) ? null', "return true ? null") }],
     ["no-address brand dropped", { mustPitch: good.mustPitch.replace("INSERT INTO tlc_way_in", "SELECT 1 FROM tlc_way_in") }],
     ["second deal insert", { service: `${good.service}\nconst q = "INSERT INTO tlc_deal (id) VALUES (1)";\n` }],
     ["way-in contact in a migration", { migrations: [...good.migrations, ["9999_y.sql", "INSERT INTO tlc_way_in (brand_key) VALUES ('x');"]] }],
@@ -255,7 +266,7 @@ function selfTest() {
     ["list bypasses queueDeal", { volumeService: good.volumeService.replace("queueDeal(env, { eventId: ev.id", "insertDeal(env, { eventId: ev.id") }],
     ["second deal insert in tlcVolume", { volumeService: `${good.volumeService}\nconst q = "INSERT INTO tlc_deal (id) VALUES (1)";\n` }],
     ["no NeverBounce", { volumeService: good.volumeService.replace("neverBounceCheck(", "pretendCheck(") }],
-    ["hands-off sends proposals", { handsOff: good.handsOff.replace('if (r.kind && r.kind !== "REPLY") return', "if (false) return") }],
+    ["hands-off sends proposals", { handsOff: good.handsOff.replace('if (r.kind && r.kind !== "ANSWER" && r.kind !== "REPLY") return', "if (false) return") }],
     ["hands-off sends a yes", { handsOff: good.handsOff.replace('if (r.intent !== "QUESTION") return', "if (false) return") }],
     ["hands-off books", { handsOff: good.handsOff.replace("if (r.agreed_slot || filled(r.offered_slots_json)) return", "if (false) return") }],
     ["hands-off sends prices", { handsOff: good.handsOff.replace("mentionsMoneyOrCommitment(r.draft_body)", "false") }],

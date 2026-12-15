@@ -238,7 +238,8 @@ describe("G · email 1 never carries or waits for the samples PDF; email 2 carri
   it("email 1 is filed and sends with no PDF present at all", async () => {
     await deal("Pdf Co", "2027-03");
     // Earlier tests here changed the clubs; she approves the content as it stands now, so the gate is open.
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY' WHERE id = 'tlc_2027-03'").run();
+    // The go-ahead check above dropped March, which now also closes its stage (TLC fix 3): it is opened again here.
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', stage = 'SPONSOR_SEARCH', dropped_at = NULL WHERE id = 'tlc_2027-03'").run();
     const h = await contentHashes(env);
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = CASE key WHEN 'pitch_approved_hash' THEN ?1 ELSE ?2 END WHERE key IN ('pitch_approved_hash','playbook_approved_hash')").bind(h.pitch, h.playbook).run();
     const first = await runDrip(env, MONDAY, "west-peek", broken);

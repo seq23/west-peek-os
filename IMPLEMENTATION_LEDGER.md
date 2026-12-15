@@ -7623,3 +7623,69 @@ Owner, 15 Dec 2026: "it needs to run 99.99% hands off until the end when its tim
 - **Follow-up loop ended:** `approveFollowUpByPolicy` is gone. Its `policy:drip_step_2` decisions were refused by the authorizer, so every follow-up failed and was refiled every pass. With hands-off off, a follow-up is now an ordinary draft in the Drafts Queue.
 - **Answers:** `sendHandsOffReplies` runs before her approval email each pass and claims each answer once (DRAFTED → SENDING). An answer that cannot go is back to DRAFTED with the reason and reaches her the same pass.
 - **Tests:** `tests/tlcHandsOff.test.ts` (new); `tlcPipelineRepairs`, `tlcDrip4Touch` and `tlcNamedPersonPilot` were updated for both modes. `validate:tlc` pins the allowlist, the default-off switch and the authorizer's re-check.
+
+## 15 Dec 2026 — TLC fix 3 of 5: the Dec 14 rules run where mail actually goes
+
+Why: the stage rule, the shared-inbox ban, the ten-brand cap and the pilot rule (14 Dec) ran only on the v2 queue in
+`services/tlcOutreach.ts`. Wynn's real brand email goes through `runDrip` and the reply path, which asked none of them;
+and every live club sat at stage IDEA because nothing moved a club on, so turning the stage rule on as it stood would
+have stopped all outreach.
+- `services/tlcSendChecks.ts` (new) is the one place the rules are asked. `dripHoldReason`: a free pilot is never
+  pitched; a shared inbox (info@, hello@, partnerships@ …) is never written to unless she gave it or the brand's own
+  reply sent us there; the club's stage must allow a sponsor pitch, and while it looks for sponsors a pitch names a
+  month, never a day (the mailing-address footer is not read). `prospectCapWait` / `prospectRoom`: at most ten brands
+  in play per club. `replyClubBlock`: an answer on a live conversation stops only when its club is cancelled, dropped
+  or over (it may name a day or time).
+- `runDrip`: the rules are asked where a draft is written (held with why, or waiting for a slot) and again before an
+  approved email is sent (held with why, never sent). The job summary names both.
+- `sendOnThread`: refuses an answer for a club that is cancelled, dropped or over (NAMED STOP TLC_CLUB_CLOSED).
+- `promoteProspects`: the week's room is never more than the club's free slots.
+- A club opens for sponsors once its topic is ready, not at Lock: `runTopics` sets SPONSOR_SEARCH (a pilot keeps its
+  stage); a vetoed topic goes back to IDEA; a club dropped at go/no-go is stage CANCELLED. Migration 0335 moves the
+  ready clubs 0332 left at IDEA and marks cancelled clubs. A row still at IDEA whose topic is ready reads as
+  SPONSOR_SEARCH in the checks, so one missed write never strands a club.
+- Tests: `tests/tlcSendChecks.test.ts`; the pilot test now expects the pilot's draft held.
+
+## 15 Dec 2026 — TLC fix 4 of 5: stops that stick
+
+Why: the hostile review of 15 Dec found that a stop held only on the drip. Answers to brands, follow-ups and retries
+went out with brand sending off; an unsubscribe or a cancelled club left answers waiting for approval and armed
+follow-ups in place; a killed draft was filed again on the next pass; Lock turned a dropped club back to GO; and the
+daily run sent brand email outside the drip pass's one-at-a-time claim.
+- `tlcBrandReply.ts`: `replySendingOff` reads the switch (a spam complaint turns it off). `sendApproved` and
+  `sendOnThread` check it first and throw `SendingOffError`; `sendFailed` keeps the answer approved with a retry time and
+  spends no try; `retryApprovedSends` and `resendUnanswered` claim nothing while it is off, and an armed follow-up stays
+  armed. `sendOnThread` also refuses a deal whose brand asked us to stop. `voidPendingReplies` skips a deal's answers
+  waiting for approval or a retry and cancels its armed follow-up and pilot-invitation orders.
+- `tlcVolume.ts` `stopBrandEverywhere`: voids replies on every deal of the brand, the one that just said it included.
+- `tlcState.ts`: `cancelEvent` skips its brands' waiting answers and cancels their armed orders (`voidedReplies`);
+  `lockEvent` refuses a club that is cancelled or was dropped (`EVENT_DROPPED`); `CANCEL_ARMED_ORDERS_SQL` lives here.
+- `tlcOutreach.ts` `killDraft` stops the deal's clock at that step, and the drip's due query never files a step whose
+  draft was killed.
+- Migration 0336 adds `tlc_drip_message.send_claimed_at`. Step 1 of the drip claims an approved email before it goes;
+  a claim older than one pass's wall limit was a killed pass's, and an email whose request already EXECUTED is recorded
+  as sent, never sent again. `runTlcDaily` no longer runs the drip.
+- Tests: `tests/tlcStopsReplies.test.ts`, `tests/tlcStopsThatStick.test.ts`. Nothing here sends real email; nothing
+  here was deployed.
+
+## 15 Dec 2026 — TLC fix 5 of 5: safer replies and cleanup
+
+Why: the hostile review of 15 Dec found that one message from a brand's domain was matched to every deal at that
+domain; a mail with a forged From and the words "this is spam" paused all brand sending; a yes answer could carry the
+priced one-page pitch on her approval alone; any user with the sponsor permission could lock, cancel or kill; Lock kept
+the planned date after the real one was confirmed; and the date check blocked plain pitches that named a range.
+- `tlcBrandReply.ts` `dealsForSender`: the conversation's deal first, then the deal at that exact address, then by
+  domain only the deal written to most recently.
+- `learningClub.ts` `recordBrandMail` takes the door's Authentication-Results header (`inboundEmail.ts`). A complaint
+  pauses all brand sending only when the receiving server verified the sender; an unverified one still stops that brand
+  for good, and her card says sending was not paused.
+- `tlcBrandReply.ts` `sendApproved`: a reply that would carry the priced pitch or a levels sheet and has had one
+  approval goes back to round 2 (`PricedPdfRoundError`), whatever path approved it. Nothing is sent.
+- `tlcOutreach.ts`: lock, unlock, cancel and kill need a Managing Partner (`requireTlcPartner`); the overview does not.
+- `tlcState.ts`: `lockEvent` moves `event_date` to the confirmed day in New York (`newYorkDay`). The date check no
+  longer reads a range, a share or a count ("10-15 people", "1/2 day", "our 3rd club") as a date.
+- Left as they are: migration 0331 and older comments name a real brand; applied migrations are never rewritten.
+  Paid tickets still come in only through `POST /api/tlc/events/:id/tickets`; a link from the ticket tool is a
+  decision for the partners.
+- Tests: `tests/tlcSaferReplies.test.ts`, plus cases in `tlcDrip4Touch` and `tlcStateMachine`. Nothing here sends real
+  email; nothing here was deployed.

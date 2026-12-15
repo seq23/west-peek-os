@@ -53,10 +53,10 @@ const filled = (json: string | null | undefined): boolean => {
 
 /**
  * Why a drafted answer waits for her, or null when hands-off mode may send it. An allowlist: only a plain answer
- * (kind REPLY or none) to a question, with no price, no file, no samples and no time, qualifies.
+ * (kind ANSWER, which the reply pipeline writes, REPLY or none) to a question, with no price, no file, no samples and no time, qualifies.
  */
 export function replyWaitsForHer(r: HandsOffReplyFacts): string | null {
-  if (r.kind && r.kind !== "REPLY") return "a proposal, confirmation or invitation waits for you";
+  if (r.kind && r.kind !== "ANSWER" && r.kind !== "REPLY") return "a proposal, confirmation or invitation waits for you";
   if (r.intent !== "QUESTION") return "a yes or a request for a call waits for you";
   if (r.round === "PARTNERS") return "a priced answer waits for both partners";
   if (r.samples_id) return "the sample pages wait for you";

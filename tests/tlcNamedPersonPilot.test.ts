@@ -114,11 +114,17 @@ const toBrands = () => sends.filter((s) => /\.example/.test(s.to));
 
 describe("1 · only a named person is written to", () => {
   const contact = { brand: "Rhode", contact_source_url: "https://brand.example/team" };
-  it("a person on the page with the address passes; a team, an empty name or a name not on the page does not", async () => {
+  it("a person shown on the page with a fitting role passes, wherever the address came from; a team, an empty name, a name not on the page or a shared inbox does not", async () => {
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, yes)).toEqual({ ok: true });
     expect(await personCleared(env, { ...contact, ...TEAM }, true, NOW, yes)).toHaveProperty("needsName");
     expect(await personCleared(env, { ...contact, contact_name: "  ", contact_email: "press@brand.example" }, true, NOW, yes)).toHaveProperty("needsName");
     expect(await personCleared(env, { ...contact, contact_name: "Omar Reyes", contact_email: "maya@brand.example" }, true, NOW, yes)).toHaveProperty("needsName");
+    // 15 Dec 2026 ("Loosen the rule"): the page shows the person and their role; the address may come from elsewhere.
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "maya.chen@brand.example" }, true, NOW, yes)).toEqual({ ok: true });
+    // ...but never a shared inbox, even with her name on it, and never a name shown with no fitting role.
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "press@brand.example" }, true, NOW, yes)).toEqual({ ok: false, needsName: "press@brand.example is a shared inbox, not Maya Chen's own address" });
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "hello@brand.example" }, false, NOW, yes)).toHaveProperty("needsName");
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "mc@brand.example" }, true, NOW, { ...yes, page: async () => "Our founders. Maya Chen started the company in her kitchen." })).toHaveProperty("needsName");
     // Read once, then kept.
     people.length = 0;
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, modelDown)).toEqual({ ok: true });
@@ -155,9 +161,10 @@ describe("1 · only a named person is written to", () => {
     expect(await one("SELECT state, why FROM tlc_way_in WHERE brand_key = 'acme'")).toEqual({ state: "OPEN", why: "no named person on the page" });
   });
 
-  it("names research puts a person on the brand only when the page shows both; not found stays listed; search down marks nothing", async () => {
+  it("names research puts a person on the brand only when the page shows them with their role; not found stays listed; search down marks nothing", async () => {
     await prospect("found");
     await prospect("wrong");
+    await prospect("worked");
     await deal("other", { stage: "STOPPED" });
     await run("UPDATE tlc_event SET pilot = 1 WHERE id = 'tlc_2027-02'");
     await runDripPass(env, NOW);
@@ -166,10 +173,13 @@ describe("1 · only a named person is written to", () => {
     const go = (text: string, ok = true) => runTlcCard(env, card as never, { now: NOW, search: async (_e, _a, p) => { prompts.push(p); return { ok, text, detail: ok ? "ok" : "seat down" }; }, urlCheck: async () => true, pageText: yes.page, interpret: (async () => ({ ok: true, understood: "", steer: "", cannot: [] })) as never });
     await go("", false);
     expect((await one<{ n: number }>("SELECT COUNT(*) AS n FROM tlc_prospect WHERE name_checked_at IS NOT NULL OR contact_name IS NOT NULL"))!.n).toBe(0);
-    await go(JSON.stringify({ contacts: [{ brand: "found", contact_name: "Maya Chen", contact_email: "maya@brand.example", contact_source_url: "https://brand.example/team" }, { brand: "wrong", contact_name: "Omar Reyes", contact_email: "omar@brand.example", contact_source_url: "https://brand.example/team" }] }));
+    await go(JSON.stringify({ contacts: [{ brand: "found", contact_name: "Maya Chen", contact_email: "maya@brand.example", contact_source_url: "https://brand.example/team" }, { brand: "wrong", contact_name: "Omar Reyes", contact_email: "omar@brand.example", contact_source_url: "https://brand.example/team" }, { brand: "worked", contact_name: "Maya Chen", contact_email: "", email_domain: "worked.example", contact_source_url: "https://brand.example/team" }] }));
     expect(prompts.at(-1)).toMatch(/partnerships, brand marketing, community or events/);
     expect(await one("SELECT contact_name, contact_email FROM tlc_prospect WHERE id = 'found'")).toEqual(MAYA);
     expect(await one("SELECT contact_name, dropped_reason FROM tlc_prospect WHERE id = 'wrong'")).toEqual({ contact_name: null, dropped_reason: null });
+    // No address printed anywhere (owner, 15 Dec 2026): worked out from the name and domain; NeverBounce's first valid is the one used.
+    expect(await one("SELECT contact_name, contact_email FROM tlc_prospect WHERE id = 'worked'")).toEqual({ contact_name: "Maya Chen", contact_email: "maya.chen@worked.example" });
+    expect(await one("SELECT kind, pattern FROM tlc_address_guess WHERE email = 'maya.chen@worked.example'")).toEqual({ kind: "VALID", pattern: "first.last" });
     expect(await namesWanted(env, "tlc_2027-03", NOW)).toEqual([expect.objectContaining({ id: "found" })].slice(1));
   });
 });
@@ -303,7 +313,10 @@ describe("3 · February is a free pilot", () => {
     await openGate();
     await deal("febdeal", { ...MAYA, event_id: "tlc_2027-02" });
     await drip();
-    expect((await one<{ body: string }>("SELECT body FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!.body).toContain(PILOT_WORDS);
+    // Since 15 Dec 2026 (TLC fix 3) the pilot rule runs where the draft is written: the email is held, never filed for approval.
+    const feb = (await one<{ body: string; state: string; held_reason: string }>("SELECT body, state, held_reason FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!;
+    expect(feb.body).toContain(PILOT_WORDS);
+    expect(feb).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/free pilot/) });
     expect(withPilotLine("Hi,\n\nx", { month: "2027-03", pilot: 0 })).toBe("Hi,\n\nx");
   });
 
@@ -354,6 +367,8 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
     await migrate0331();
     // The outside-email list alone: an answer she approves does not wait for the new pitch's approval.
     await run("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')");
+    // Brand sending is on: with it off, her approved answer waits (TLC fix 4).
+    await run("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
     const { applyBrandReplyApproval } = await import("../src/worker/services/tlcBrandReply");
     const row = (await invite())[0]!;

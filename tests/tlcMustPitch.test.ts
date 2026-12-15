@@ -175,7 +175,7 @@ describe("no address means a 'Needs a way in' item, never a silent drop", () => 
     expect(card!.description).toContain(`• Needs a way in: ${g.words}`);
   });
 
-  it("an address the model claims but the page does not carry is a way-in item too, and the page check is exactly as strict", async () => {
+  it("a person the page does not show is a way-in item too, and the page check is exactly as strict", async () => {
     await call("/api/tlc/must-pitch", { month: "2027-02", brand: "Leaf Labs", reason: "Tea partner" });
     await batch(WEEK2, {
       must_pitch: [

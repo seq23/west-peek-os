@@ -395,7 +395,7 @@ export async function handleInboundEmail(
   // and a pause that skipped it would let a sequence mail someone who opted out after the resume.
   if (!ASSIGNING_PARTNERS.includes((addressIn(sender) ?? "").toLowerCase())) {
     const { recordBrandMail } = await import("../services/learningClub");
-    await recordBrandMail(env, { from: sender, subject: decodeHeader(message.headers.get("subject") ?? "") }).catch((err) => {
+    await recordBrandMail(env, { from: sender, subject: decodeHeader(message.headers.get("subject") ?? ""), authenticationResults: message.headers.get("authentication-results") }).catch((err) => {
       console.warn("tlc brand mail not recorded", err instanceof Error ? err.message : String(err));
     });
   }

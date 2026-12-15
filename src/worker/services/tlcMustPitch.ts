@@ -5,6 +5,8 @@ import { json, type RouteContext } from "../router";
 import { actorFromIdentity, authorize } from "./authorize";
 import { PARTNERS } from "../../shared/registry/partners";
 import { personOnPage } from "./tlcNamedPerson";
+import { isRoleInbox } from "./tlcOutreach";
+import { brandDomain, pickAddress, type AddressGuesser } from "./tlcAddressGuess";
 import { nextDripAt } from "../../shared/tlc/learningClub";
 import { brandKey, CONTACT_EMAIL_RE, wayInListing, wayInWords } from "../../shared/tlc/mustPitch";
 
@@ -14,7 +16,7 @@ import { brandKey, CONTACT_EMAIL_RE, wayInListing, wayInWords } from "../../shar
  *
  * Her list, per club month. Every Monday brand batch handles these FIRST, outside the five-per-club
  * cap. Each is searched for a named partnerships, events, community, startup-program or
- * developer-relations contact, and the address must pass `addressReadOffPage` — the same check the
+ * developer-relations contact, and must pass `contactReadOffPage` (name and role on a live page, the person's own address) — the same check the
  * model's own picks pass, unchanged. A brand that fails it is never dropped: it becomes a "Needs a
  * way in" item on the TLC panel and on Approvals, naming the pages checked. She may add a name and an
  * address herself; that skips the page check because she supplied it. Either way the brand then joins
@@ -92,6 +94,8 @@ export interface MustPitchFinding {
   contact_name: string;
   contact_email: string;
   contact_source_url: string;
+  /** The brand's own email domain, when research gave it: used to work out an address it did not find printed. */
+  email_domain?: string;
   pages_checked: string[];
 }
 
@@ -109,16 +113,17 @@ const parseList = (raw: string | null | undefined): string[] => {
 };
 
 /**
- * THE ADDRESS IS READ OFF THE PAGE, not taken on the model's word. The one check every model-found brand
- * passes, must-pitch or not: a real address shape and a URL, the page answers, and the address is in
- * the page's text. Returns null when it passes, or the reason it did not.
+ * MAY THIS FOUND CONTACT BE QUEUED? (owner, 15 Dec 2026: "Loosen the rule".) The person's own address or none yet
+ * (then `pickAddress` works one out), never a shared inbox, and a live page that shows the person with a partnership, brand, marketing, community or events
+ * role. The address need not be on that page; NeverBounce must call it valid before the first email (tlcVolume).
+ * Returns why not, or null.
  */
-export async function addressReadOffPage(email: string, source: string, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>): Promise<string | null> {
-  if (!CONTACT_EMAIL_RE.test(email) || !isUrl(source)) return "no address on a page";
+export async function contactReadOffPage(name: string, email: string, source: string, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>): Promise<string | null> {
+  // No address at all is allowed here: it is worked out after this check passes (tlcAddressGuess). A bad one is not.
+  if ((email && !CONTACT_EMAIL_RE.test(email)) || !isUrl(source)) return "no address and page";
+  if (email && isRoleInbox(email)) return `${email} is a shared inbox`;
   if (!(await check(source))) return "the source page did not answer";
-  const text = (await pageText(source)) ?? "";
-  if (!text.toLowerCase().includes(email)) return `${email} is not on ${source}`;
-  return null;
+  return personOnPage((await pageText(source)) ?? "", name) ? null : "no named person on the page";
 }
 
 /** The one insert into tlc_deal. Every brand starts at PROSPECT on drip step 0; the drip decides the rest. Its created_at is the pass's own clock, so a week's new brands are counted on it (tlcVolume). */
@@ -208,6 +213,7 @@ export async function handleMustPitch(
   input: { events: ReadonlyArray<{ id: string; month: string }>; existing: ReadonlyArray<{ brand: string; event_id: string }>; findings: readonly MustPitchFinding[]; firmScope: string; now: Date; onlyBrands?: ReadonlySet<string> },
   check: (u: string) => Promise<boolean>,
   pageText: (u: string) => Promise<string | null>,
+  guess: AddressGuesser = (i) => pickAddress(env, i, input.now),
 ): Promise<{ queued: string[]; wayIn: string[]; changed: number }> {
   const { firmScope, now } = input;
   const at = now.toISOString();
@@ -234,15 +240,21 @@ export async function handleMustPitch(
     }
     const months = g.events.map((e) => e.month).sort();
     const f = input.findings.find((x) => brandKey(x.brand) === g.key);
-    const email = (f?.contact_email ?? "").trim().toLowerCase();
+    let email = (f?.contact_email ?? "").trim().toLowerCase();
     const source = (f?.contact_source_url ?? "").trim();
-    // A NAMED PERSON, ON THE PAGE WITH THE ADDRESS (owner, 13 Dec 2026): an inbox with nobody named is no way in.
-    const why = f ? (await addressReadOffPage(email, source, check, pageText)) ?? (personOnPage((await pageText(source)) ?? "", f.contact_name, email) ? null : "no named person on the page") : "Wynn found no contact for it";
+    // A NAMED PERSON WITH A FITTING ROLE ON THE PAGE, AND THEIR OWN ADDRESS (owner, 13 and 15 Dec 2026): a shared inbox is no way in.
+    let why = f ? (f.contact_name.trim() ? await contactReadOffPage(f.contact_name, email, source, check, pageText) : "no named person on the page") : "Wynn found no contact for it";
+    // No address printed anywhere: work one out from the name and the brand's domain, one NeverBounce check at a time.
+    if (why === null && !email) {
+      const pick = await guess({ name: f!.contact_name, domain: brandDomain(f!.email_domain, source, g.brand) });
+      if (pick.ok) email = pick.email;
+      else why = "why" in pick ? pick.why : `the address is not worked out yet: ${pick.wait}`;
+    }
     if (why === null) {
       for (const ev of g.events) {
         await queueDeal(env, { eventId: ev.id, brand: g.brand, category: null, contactName: f!.contact_name.trim() || null, contactEmail: email, contactSourceUrl: source, whyFit: g.reasons.join(" ") || null, firmScope }, now);
       }
-      await log(env, { brand: g.brand, month: months.join(","), action: "FOUND", by: "Wynn", at, detail: `${email} on ${source}`, firmScope });
+      await log(env, { brand: g.brand, month: months.join(","), action: "FOUND", by: "Wynn", at, detail: `${email} for ${f!.contact_name.trim()}, shown on ${source}`, firmScope });
       if (way) await env.WP_OS_DB.prepare("UPDATE tlc_way_in SET state = 'FOUND', checked_at = ?3, changed_at = ?3, why = NULL WHERE firm_scope = ?1 AND brand_key = ?2").bind(firmScope, g.key, at).run();
       queued.push(`${g.brand} (${months.join(", ")})`);
       continue;

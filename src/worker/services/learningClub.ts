@@ -11,7 +11,7 @@ import { SEARCH_MODEL, servedBySearchLane } from "./liveSearch";
 import { blockCard } from "./blocks";
 import { cannotDetail, steerFor, type Interpreter } from "./instruction";
 import { steeredPrompt } from "../../shared/work/instruction";
-import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted, personOnPage } from "./tlcNamedPerson";
+import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted } from "./tlcNamedPerson";
 import { isPilot, PILOT_GUESTS, PILOT_WORDS, withPilotLine } from "../../shared/tlc/pilot";
 import { pageTextOf, urlIsLive } from "../effects/urlLiveness";
 import { createWorkCardInternal } from "./workCards";
@@ -32,7 +32,8 @@ import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
-import { addressReadOffPage, approvedDayZeroFor, handleMustPitch, liveMustPitch, ownerContactedBrands, mustPitchToSearch, OWNER_SUPPLIED_SOURCE, queueDeal, type MustPitchFinding } from "./tlcMustPitch";
+import { brandDomain, pickAddress } from "./tlcAddressGuess";
+import { approvedDayZeroFor, contactReadOffPage, handleMustPitch, liveMustPitch, ownerContactedBrands, mustPitchToSearch, OWNER_SUPPLIED_SOURCE, queueDeal, type MustPitchFinding } from "./tlcMustPitch";
 import { brandKey } from "../../shared/tlc/mustPitch";
 import { TLC_BENCH_LOW, TLC_NEW_BRANDS_PER_EVENT_WEEK } from "../../shared/tlc/volume";
 import { ACTION_REQUIRED, type ExecEmailInput } from "../../shared/email/execEmail";
@@ -458,7 +459,7 @@ export async function openBrandBatchCard(env: Env, now: Date, firmScope = "west-
     title: `Wynn: TLC brand batch ${isoWeekOf(now)}`,
     kind: "TLC_BRAND_BATCH",
     owner: WYNN,
-    description: `This week's new brands for the open clubs: ${open.map((e) => `${monthWords(e.month)} (${e.topic})`).join("; ")}. A named person and an address read off a live page for each, or the brand is left out.`,
+    description: `This week's new brands for the open clubs: ${open.map((e) => `${monthWords(e.month)} (${e.topic})`).join("; ")}. A named person shown with their role on a live page, at their own address (never a shared inbox), for each, or the brand is left out.`,
     nextAction: "Search, keep only brands with a live source page carrying the address, queue each for the four-email sequence.",
     firmScope,
   });
@@ -611,13 +612,16 @@ export interface DailyResult {
  * DROPPED: CANCELLED with dropped_at and the reason (never deleted), its waiting brand drafts are held so nothing more
  * goes for it, and its topic goes back on the ideas list. Wynn says so in the Monday roundup. Returns true when dropped.
  */
+/** The stage a club takes when its topic is ready: SPONSOR_SEARCH, unless it is a free pilot or already further on. */
+export const OPEN_FOR_SPONSORS_SQL = "CASE WHEN COALESCE(pilot, 0) = 1 THEN stage WHEN stage IS NULL OR stage = 'IDEA' THEN 'SPONSOR_SEARCH' ELSE stage END";
+
 export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<boolean> {
   if (isPilot(ev) || ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
   if (!goNoGoReached(ev, now)) return false;
   const committed = await env.WP_OS_DB.prepare(`SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND stage IN (${COMMITTED_STAGES.map((x) => `'${x}'`).join(",")}) LIMIT 1`).bind(ev.id).first();
   if (committed) return false;
   const at = now.toISOString();
-  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
+  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
   await env.WP_OS_DB.prepare(
     "UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'the club was dropped at its go/no-go date' WHERE state = 'AWAITING_APPROVAL' AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)",
   ).bind(ev.id).run();
@@ -712,7 +716,7 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
           }
           out.goChecks.push({ month: ev.month, checkpoint: pace.checkpoint, verdict: pace.behind ? "BEHIND_PACE" : "ON_PACE" });
         }
-        const check = goAheadCheck({ daysOut: days, economics: econNow, seats: seatsOf(ev), costBudgetUsd: goalOf(ev).costBudgetUsd });
+        const check = goAheadCheck({ daysOut: days, economics: econNow, costBudgetUsd: goalOf(ev).costBudgetUsd });
         const done = list<{ checkpoint: number }>(ev.go_checks_json);
         if (check.checkpoint !== null && !done.some((d) => d.checkpoint === check.checkpoint)) {
           const econ = await economicsFor(env, ev);
@@ -725,12 +729,12 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
               what: `${check.verdict === "GO" ? "" : ACTION_REQUIRED}TLC ${monthWords(ev.month)}: ${check.verdict === "GO" ? "go-ahead" : "short of the go-ahead"}, ${check.checkpoint} days out`,
               tldr:
                 check.verdict === "GO"
-                  ? `The ${ev.topic} club clears the go-ahead ${check.checkpoint} days out: ${econ.paidTickets} paid tickets, sponsor net $${econ.sponsorNetUsd.toLocaleString("en-US")}.`
+                  ? `The ${ev.topic} club clears the go-ahead ${check.checkpoint} days out: sponsor net $${econ.sponsorNetUsd.toLocaleString("en-US")}.`
                   : `The ${ev.topic} club is short ${check.checkpoint} days out. ${check.reasons.join(" ")}`,
               tldrBullets: check.verdict === "GO" ? undefined : ['Reply "add sponsor", "cut cost" or "move date"'],
               sections: [
-                { label: "Where it stands", bullets: [`Paid tickets: ${econ.paidTickets} of ${seatsOf(ev).max} (${seatsOf(ev).min} needed two weeks out)`, `Sponsor net: $${econ.sponsorNetUsd.toLocaleString("en-US")} (floor $${TLC_NET_FLOOR_USD.toLocaleString("en-US")}, target $${TLC_NET_TARGET_USD.toLocaleString("en-US")})`, `Net with tickets after fees: $${econ.netUsd.toLocaleString("en-US")}`, `Booked costs: $${(ev.committed_costs_usd ?? 0).toLocaleString("en-US")} (cap $${TLC_COST_CAP_USD.toLocaleString("en-US")})`] },
-                check.options.length ? { label: "The three ways out", bullets: check.options } : { label: "What happens next", bullets: ["Nothing needed from you. Wynn keeps selling and the tickets stay open until the seats are gone."] },
+                { label: "Where it stands", bullets: [`Sponsor net: $${econ.sponsorNetUsd.toLocaleString("en-US")} (floor $${TLC_NET_FLOOR_USD.toLocaleString("en-US")}, target $${TLC_NET_TARGET_USD.toLocaleString("en-US")})`, `Booked costs: $${(ev.committed_costs_usd ?? 0).toLocaleString("en-US")} (cap $${TLC_COST_CAP_USD.toLocaleString("en-US")})`] },
+                check.options.length ? { label: "The three ways out", bullets: check.options } : { label: "What happens next", bullets: ["Nothing needed from you. Wynn keeps working the sponsors and the club goes ahead."] },
               ],
             },
             objectType: "tlc_event",
@@ -748,11 +752,8 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
   }
   // A SWAPPED MONTH GOES STRAIGHT BACK TO PARKER.
   if (out.swapFlagged.length) await openTopicsCard(env, now, firmScope);
-  try {
-    out.drip = await runDrip(env, now, firmScope);
-  } catch (err) {
-    out.failures.push(`drip: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  // NO DRIP HERE (TLC fix 4): the daily run sent brand email too, outside the drip pass's one-at-a-time claim, so the
+  // two could execute the same approved email at once. Brand email goes only on the drip pass (tlc_drip, every 30 minutes).
   return out;
 }
 
@@ -784,6 +785,10 @@ export interface DripResult {
   samplesHeld?: string[];
   /** Follow-ups not filed because their conversation could not be found in her mailbox (NAMED STOP, nothing sent). */
   threadHeld?: string[];
+  /** Emails held by the Dec 14 rules on the real send path (services/tlcSendChecks.ts): stage, pilot or a shared inbox. */
+  ruleHeld?: string[];
+  /** First emails waiting because their club already has ten brands in play; each goes when a slot frees up. */
+  capWaiting?: string[];
   /** Email 1s filed while the samples PDF could not be made yet (never held for it; made again on the next pass). */
   samplesPending?: string[];
   /** Follow-ups (email 2, with the samples PDF) queued to go on their own, decided by the drip-step-2 policy. */
@@ -1040,13 +1045,14 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   // 1 · Execute what a partner has approved (gate re-checked: a switch turned off stops it here).
   if (gate.open) {
     const approved = (await env.WP_OS_DB.prepare(
-      `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id FROM tlc_drip_message m
+      `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id, m.subject, m.body FROM tlc_drip_message m
          JOIN approval_card a ON a.id = m.approval_card_id
          LEFT JOIN tlc_deal d ON d.id = m.deal_id LEFT JOIN tlc_event e ON e.id = d.event_id
         WHERE m.state = 'AWAITING_APPROVAL' AND a.state = 'approved'
         ORDER BY e.month, m.created_at`,
-    ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string }>()).results ?? [];
-    const { executeExternalEffect } = await import("../effects/executor");
+    ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string; subject: string; body: string }>()).results ?? [];
+    const { EffectError, executeExternalEffect } = await import("../effects/executor");
+    const { dripHoldReason, prospectCapWait } = await import("./tlcSendChecks");
     /*
      * THE WARM-UP CAP IS ON WHAT GOES OUT (24 Oct 2026). She approves a whole batch from one email, so the
      * drafts are composed together and the slow warm-up (5 a day in week one, then 10, 20, 30) is applied
@@ -1075,6 +1081,17 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'the brand answered or was stopped before it went' WHERE id = ?1").bind(m.id).run();
         continue;
       }
+      // THE DEC 14 RULES, CHECKED AGAIN AT THE SEND (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts): the club's stage,
+      // the pilot rule and the shared-inbox ban. An approved email the rules refuse is held with why, never sent.
+      {
+        const club = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow & { stage?: string | null }>();
+        const rule = club ? dripHoldReason(club, deal, `${m.subject}\n${m.body}`) : "the club no longer exists";
+        if (rule) {
+          await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2 WHERE id = ?1").bind(m.id, rule.slice(0, 300)).run();
+          result.ruleHeld = [...(result.ruleHeld ?? []), brandDisplayName(deal.brand)];
+          continue;
+        }
+      }
       // ANYONE AT THIS BRAND ASKED US TO STOP OR SAID NO, for any club: nothing more goes to it (owner, 16 Nov 2026).
       const brandGone = await brandStopped(env, deal.brand, deal.contact_email);
       if (brandGone) {
@@ -1091,6 +1108,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       }
       // Approved together with a rival in its category: the first pitch waits (still approved) until that one is done.
       if (m.step === 0 && (await categoryRival(env, deal, now, true))) continue;
+      // THE TEN-BRAND CAP, AGAIN AT THE SEND: drafts filed together all passed it while none had gone; each first email
+      // counts the brands already written to now, so an approved eleventh waits (still approved) for a slot.
+      if (m.step === 0 && (await prospectCapWait(env, deal))) { result.waitingForAllowance += 1; continue; }
       // THE CLUB REACHED ITS GOAL (26 Oct 2026): its outreach stops; the approved email is held, never sent.
       const club = await env.WP_OS_DB.prepare("SELECT id, month, sponsor_goal_usd FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<{ id: string; month: string; sponsor_goal_usd: number | null }>();
       if (club && (await outreachStopped(env, club))) {
@@ -1107,8 +1127,17 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         continue;
       }
       if (!addr.ok && m.step === 0) { result.addressWaiting = (result.addressWaiting ?? 0) + 1; continue; }
+      // NO DOUBLE SENDS (TLC fix 4, migration 0336): one pass claims the email before it goes; a second pass that read
+      // the same row gets nothing. A claim older than one pass's wall limit was a killed pass's: the email's own record
+      // says whether it went, and one that went is recorded as sent, never sent again.
+      const claimed = await env.WP_OS_DB.prepare(
+        "UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1 AND state = 'AWAITING_APPROVAL' AND (send_claimed_at IS NULL OR send_claimed_at < ?3)",
+      ).bind(m.id, now.toISOString(), new Date(now.getTime() - DRIP_PASS_WALL_MS).toISOString()).run();
+      if ((claimed.meta?.changes ?? 0) === 0) continue;
       try {
-        await executeExternalEffect(approvedFor(env, m.approval_card_id, deal.contact_email), wynn, m.effect_request_id, m.approval_card_id);
+        // The executor refuses a request that already went ("already_executed"): that email is recorded as sent.
+        await executeExternalEffect(approvedFor(env, m.approval_card_id, deal.contact_email), wynn, m.effect_request_id, m.approval_card_id)
+          .catch((err: unknown) => { if (!(err instanceof EffectError && err.code === "already_executed")) throw err; });
         const first = deal.first_sent_at ?? now.toISOString();
         const step = m.step + 1;
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(m.id, now.toISOString()).run();
@@ -1142,6 +1171,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         AND d.drip_step < ?2 AND d.next_send_at IS NOT NULL AND d.next_send_at <= ?3
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'AWAITING_APPROVAL')
+        AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')
       ORDER BY e.month, d.next_send_at`,
   ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString()).all<TlcDealRow>()).results ?? [];
   result.due = due.length;
@@ -1244,6 +1274,29 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       toFile = { subject: m.subject, text: m.text };
     }
     toFile = { ...toFile, text: withPilotLine(toFile.text, ev) };
+    // THE DEC 14 RULES WHERE THE DRAFT IS WRITTEN (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts). A club still at
+    // IDEA, a free pilot, a pitch naming a day while the club looks for sponsors, or a shared inbox: held, with why.
+    {
+      const { dripHoldReason, prospectCapWait } = await import("./tlcSendChecks");
+      const rule = dripHoldReason(ev, deal, `${toFile.subject}\n${toFile.text}`);
+      if (rule) {
+        await env.WP_OS_DB.prepare(
+          `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, ?5, 'HELD', ?6)
+           ON CONFLICT (deal_id, step) DO UPDATE SET subject = excluded.subject, body = excluded.body, held_reason = excluded.held_reason
+           WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
+        ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, toFile.subject, toFile.text, rule.slice(0, 300)).run();
+        result.held += 1;
+        result.ruleHeld = [...(result.ruleHeld ?? []), brandDisplayName(deal.brand)];
+        continue;
+      }
+      // TEN BRANDS IN PLAY PER CLUB AT MOST: an eleventh first email waits for a slot; it is not dropped.
+      const capped = deal.drip_step === 0 ? await prospectCapWait(env, deal) : null;
+      if (capped) {
+        result.capWaiting = [...(result.capWaiting ?? []), brandDisplayName(deal.brand)];
+        waiting.add(deal.id);
+        continue;
+      }
+    }
     // Email 1 never carries the PDF and never waits for it (owner, 4 Nov 2026): it is made ahead when it can be, so her
     // weekly email can link it. Email 2 carries it, and only email 2 is held while it cannot be made.
     // Emails 3 and 4 never carry the samples (email 2 did), so no model call is spent building them for those.
@@ -1352,7 +1405,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
  * club's sales card so it is read. Matched on the sender's address, or — for a bounce, which comes
  * from a mail server — on the subject we sent.
  */
-export async function recordBrandMail(env: Env, input: { from: string; subject: string; text?: string; messageId?: string | null; now?: Date }): Promise<{ matched: number; stop: string | null }> {
+export async function recordBrandMail(env: Env, input: { from: string; subject: string; text?: string; messageId?: string | null; now?: Date; authenticationResults?: string | null }): Promise<{ matched: number; stop: string | null }> {
   const now = (input.now ?? new Date()).toISOString();
   // A "not a fit" answer to the P.S. is a stop for good, read off the subject or, when the door has it, the new text.
   const first = classifyBrandMail(input);
@@ -1376,7 +1429,15 @@ export async function recordBrandMail(env: Env, input: { from: string; subject: 
     for (const d of deals) await recordBounce(env, d.contact_email, new Date(now));
   }
   // A SPAM COMPLAINT (owner, 6 Nov 2026): that brand is stopped for good (stored as an opt-out) and ALL brand sending pauses.
-  if (kind === "COMPLAINED") {
+  /*
+   * ONLY A COMPLAINT THAT IS REALLY FROM ITS SENDER PAUSES EVERYTHING (TLC fix 5, 15 Dec 2026). Anyone can write a
+   * From line and the words "this is spam"; that alone paused all brand sending. The receiving server's verdict on the
+   * message (SPF, DKIM, DMARC, aligned with the From) must pass. One that does not still stops that brand for good
+   * (the safe direction), and her card says it was not verified and that sending was not paused.
+   */
+  const { authenticationVerdict } = await import("../../shared/intake/partnerAuthority");
+  const verifiedComplaint = kind === "COMPLAINED" && authenticationVerdict(input.authenticationResults ?? null, address).passed;
+  if (verifiedComplaint) {
     const { pauseForSpamComplaint } = await import("./tlcSpamPause");
     await pauseForSpamComplaint(env, { brands: deals.map((d) => d.brand), subject: input.subject, now: new Date(now), firmScope: deals[0]!.firm_scope });
   }
@@ -1394,7 +1455,7 @@ export async function recordBrandMail(env: Env, input: { from: string; subject: 
     const card = await env.WP_OS_DB.prepare("SELECT id FROM work_card WHERE kind = 'TLC_BRAND_BATCH' AND firm_scope = ?1 ORDER BY created_at DESC LIMIT 1").bind(d.firm_scope).first<{ id: string }>();
     if (card) {
       await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || ?2, 1, 16000), updated_at = ?3 WHERE id = ?1")
-        .bind(card.id, `• ${now.slice(0, 16)}Z ${d.brand} (${ev ? monthWords(ev.month) : d.event_id}): ${kind === "REPLIED" ? `replied — "${input.subject.slice(0, 120)}". Sequence stopped; take it to a call and record the offer.` : kind === "BOUNCED" ? "the address bounced. Sequence stopped." : kind === "COMPLAINED" ? "marked our email as spam. Stopped for good; ALL brand sending is paused until she turns it back on." : "asked us to stop. Sequence stopped for good."}`, now)
+        .bind(card.id, `• ${now.slice(0, 16)}Z ${d.brand} (${ev ? monthWords(ev.month) : d.event_id}): ${kind === "REPLIED" ? `replied — "${input.subject.slice(0, 120)}". Sequence stopped; take it to a call and record the offer.` : kind === "BOUNCED" ? "the address bounced. Sequence stopped." : kind === "COMPLAINED" ? (verifiedComplaint ? "marked our email as spam. Stopped for good; ALL brand sending is paused until she turns it back on." : "a message says our email was marked as spam, but it could not be verified as theirs. This brand is stopped for good; brand sending was NOT paused.") : "asked us to stop. Sequence stopped for good."}`, now)
         .run();
     }
   }
@@ -1840,7 +1901,7 @@ export function buildBrandBatchPrompt(
       "The owner says these brands MUST be pitched for The Learning Club:",
       ...mustPitch.map((m) => `- ${m.brand}, for ${m.months.map(monthWords).join(" and ")}. Why: ${m.reasons.join(" ")}`),
       `For each, find ${NAMES_ASK} (a startup program or developer relations lead counts too). Still return the brand when they are empty, and list every page you checked in pages_checked.`,
-      'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":"","pages_checked":[""]}],"brands":[]}',
+      'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","pages_checked":[""]}],"brands":[]}',
     ].join("\n");
   }
   return [
@@ -1872,8 +1933,8 @@ export function buildBrandBatchPrompt(
     "",
     `Up to ${Math.min(picks, TLC_BRANDS_PER_CLUB)} brands per club (the must-pitch brands above are extra). For each, find ${NAMES_ASK}, and leave the brand out.`,
     mustPitch.length
-      ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","contact_source_url":"","why_fit":""}]}'
-      : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","contact_source_url":"","why_fit":""}]}',
+      ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}'
+      : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}',
   ].filter(Boolean).join("\n");
 }
 
@@ -2005,7 +2066,7 @@ async function runTopics(env: Env, card: SweepCard, now: Date, search: TlcSearch
     if (unread.length) await env.WP_OS_DB.prepare("UPDATE work_card_note SET acknowledged_at = ?2, response = ?3 WHERE work_card_id = ?1 AND acknowledged_at IS NULL").bind(card.id, now.toISOString(), heard).run();
     const windowOver = proposed.every((e) => (e.veto_until ?? "") <= now.toISOString());
     for (const e of proposed.filter((x) => vetoed.has(x.month))) {
-      await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'PLANNING', topic = NULL, angle = NULL, veto_until = NULL, vetoed_topics_json = ?2, updated_at = ?3 WHERE id = ?1")
+      await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'PLANNING', stage = CASE WHEN stage = 'SPONSOR_SEARCH' THEN 'IDEA' ELSE stage END, topic = NULL, angle = NULL, veto_until = NULL, vetoed_topics_json = ?2, updated_at = ?3 WHERE id = ?1")
         .bind(e.id, JSON.stringify([...list<string>(e.vetoed_topics_json), e.topic]), now.toISOString()).run();
     }
     // A "no" sends those months straight back to the pick below; the rest keep their window.
@@ -2014,7 +2075,9 @@ async function runTopics(env: Env, card: SweepCard, now: Date, search: TlcSearch
       return { finished: false, blocked: false, progressed: true, held: true, waitUntil: until, detail: `waiting out the ${TLC_VETO_DAYS}-day veto window (until ${until})` };
     }
     if (vetoed.size === 0) {
-      for (const e of proposed) await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', veto_until = NULL, updated_at = ?2 WHERE id = ?1").bind(e.id, now.toISOString()).run();
+      // A CLUB OPENS FOR SPONSORS ONCE ITS TOPIC IS READY (TLC fix 3, 15 Dec 2026), not at Lock: a sponsored club moves
+      // from IDEA to SPONSOR_SEARCH here. A free pilot never looks for sponsors, so its stage stays as it was.
+      for (const e of proposed) await env.WP_OS_DB.prepare(`UPDATE tlc_event SET status = 'TOPIC_READY', stage = ${OPEN_FOR_SPONSORS_SQL}, veto_until = NULL, updated_at = ?2 WHERE id = ?1`).bind(e.id, now.toISOString()).run();
       await finish(env, card.id, `• No partner said no within ${TLC_VETO_DAYS} days: ${proposed.map((e) => `${monthWords(e.month)} — ${e.topic}`).join("; ")} proceed. Wynn sells them from Monday.`);
       await appendEvent(env, { eventType: "tlc.topics_proceed", actorType: "ai_employee", actorId: PARKER, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { months: proposed.map((e) => e.month) } });
       return { finished: true, blocked: false, progressed: false, detail: `${proposed.length} topic(s) proceed after the veto window` };
@@ -2475,7 +2538,7 @@ async function brandBatchForClub(
     const contacts = found.ok ? jsonIn(found.text)?.contacts : null;
     // Research that did not run or gave no list is "waiting": no brand is marked as looked for.
     if (!found.ok || !Array.isArray(contacts)) return { failed: await searchFailed(env, card, "Wynn", found.ok ? { detail: "the names search gave no list" } : found, now) };
-    const got = await applyNames(env, wanted, (contacts as Array<Record<string, unknown>>).map((c) => ({ brand: str(c.brand), name: str(c.contact_name), email: str(c.contact_email), source: str(c.contact_source_url) })), now, pageText);
+    const got = await applyNames(env, wanted, (contacts as Array<Record<string, unknown>>).map((c) => ({ brand: str(c.brand), name: str(c.contact_name), email: str(c.contact_email), source: str(c.contact_source_url), domain: str(c.email_domain) })), now, pageText, (i) => pickAddress(env, i, now));
     return { event_id: ev.id, month: ev.month, part, named: got.named, added: [], dropped: [], queued: [], wayIn: [], changed: 0 };
   }
   const existing = await batchDeals(env, events);
@@ -2491,6 +2554,7 @@ async function brandBatchForClub(
     contact_name: str(m.contact_name),
     contact_email: str(m.contact_email),
     contact_source_url: str(m.contact_source_url),
+    email_domain: str(m.email_domain),
     pages_checked: Array.isArray(m.pages_checked) ? m.pages_checked.map(str).filter(Boolean) : [],
   }));
   const mp = await handleMustPitch(env, { events, existing, findings, firmScope: card.firm_scope, now, onlyBrands: new Set(must.map((m) => brandKey(m.brand))) }, check, pageText);
@@ -2502,7 +2566,7 @@ async function brandBatchForClub(
   for (const b of brands) {
     if (str(b.month) && str(b.month) !== ev.month) continue;
     const brand = str(b.brand);
-    const email = str(b.contact_email).toLowerCase();
+    let email = str(b.contact_email).toLowerCase();
     const source = str(b.contact_source_url);
     if (!brand) continue;
     // A must-pitch brand was handled above, first; it is never a second, capped pick.
@@ -2517,10 +2581,16 @@ async function brandBatchForClub(
     const mix = sponsorMixProblems(ev.month, [...list<{ category: string; bench?: boolean }>(ev.sponsor_categories_json), { category: cat }]);
     if (mix.length) { dropped.push(`${brand}: ${mix.join("; ")}`); continue; }
     if (existing.some((d) => d.event_id === ev.id && d.brand.toLowerCase() === brand.toLowerCase())) continue;
-    // THE ADDRESS IS READ OFF THE PAGE, not taken on the model's word — the one check, shared with must-pitch.
-    const notOnPage = await addressReadOffPage(email, source, check, pageText);
-    if (notOnPage) { dropped.push(`${brand}: ${notOnPage}`); continue; }
-    if (!personOnPage((await pageText(source)) ?? "", str(b.contact_name), email)) { dropped.push(`${brand}: no named person on the page`); continue; }
+    // THE PERSON AND THEIR ROLE ARE READ OFF THE PAGE, not taken on the model's word — the one check, shared with
+    // must-pitch. The address may come from elsewhere (owner, 15 Dec 2026); NeverBounce checks it before email 1.
+    const notOk = str(b.contact_name).trim() ? await contactReadOffPage(str(b.contact_name), email, source, check, pageText) : "no named person on the page";
+    if (notOk) { dropped.push(`${brand}: ${notOk}`); continue; }
+    // No address printed anywhere: work one out from the name and the brand's domain (owner, 15 Dec 2026).
+    if (!email) {
+      const pick = await pickAddress(env, { name: str(b.contact_name), domain: brandDomain(str(b.email_domain), source, brand) }, now);
+      if (!pick.ok) { dropped.push(`${brand}: ${"why" in pick ? pick.why : `the address is not worked out yet (${pick.wait})`}`); continue; }
+      email = pick.email;
+    }
     if (await queueDeal(env, { eventId: ev.id, brand, category: cat || null, contactName: str(b.contact_name) || null, contactEmail: email, contactSourceUrl: source, whyFit: str(b.why_fit) || null, firmScope: card.firm_scope }, now)) {
       added.push(`${brand} (${monthWords(ev.month)})`);
       count += 1;

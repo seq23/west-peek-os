@@ -33,7 +33,7 @@ async function draft(id: string, body: string, o: { kind?: string | null; intent
   ).bind(`tld_${id}`, `${id} Co`, `pat@${id}.example`).run();
   await env.WP_OS_DB.prepare(
     "INSERT INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope, kind, attachments_json, offered_slots_json) VALUES (?1, ?2, ?3, ?4, 'Tell me more.', ?5, ?6, ?4, ?7, 'DRAFTED', 'west-peek', ?8, ?9, ?10)",
-  ).bind(`tbr_${id}`, `tld_${id}`, `${id}@brand.example`, `Re: ${id} Co + a small room in New York`, AT.toISOString(), o.intent ?? "QUESTION", body, o.kind ?? null, o.attachments ?? "[]", o.offered ?? null).run();
+  ).bind(`tbr_${id}`, `tld_${id}`, `${id}@brand.example`, `Re: ${id} Co + a small room in New York`, AT.toISOString(), o.intent ?? "QUESTION", body, o.kind === undefined ? "ANSWER" : o.kind, o.attachments ?? "[]", o.offered ?? null).run();
   return `tbr_${id}`;
 }
 
@@ -80,6 +80,10 @@ describe("which answers may go on their own", () => {
     const plain = { kind: null, intent: "QUESTION", draft_body: "Hi Pat,\n\nThe room is 60 founders and operators. Happy to share past speakers." };
     expect(replyWaitsForHer(plain)).toBeNull();
     expect(replyWaitsForHer({ ...plain, kind: "REPLY" })).toBeNull();
+    // the kind the reply pipeline writes for a plain answer (tlcBrandReply processOne): it must qualify
+    expect(replyWaitsForHer({ ...plain, kind: "ANSWER" })).toBeNull();
+    expect(replyWaitsForHer({ ...plain, kind: "CALL" })).not.toBeNull();
+    expect(replyWaitsForHer({ ...plain, kind: "SAMPLES" })).not.toBeNull();
     expect(replyWaitsForHer({ ...plain, kind: "PROPOSAL" })).toMatch(/proposal/);
     expect(replyWaitsForHer({ ...plain, kind: "CONFIRM" })).toMatch(/confirmation/);
     expect(replyWaitsForHer({ ...plain, kind: "PILOT_INVITE" })).not.toBeNull();

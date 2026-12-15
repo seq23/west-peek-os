@@ -118,7 +118,7 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
   },
   tlc_brand_batch: {
     what:
-      "Every Monday, Wynn finds new brands for the open clubs — a named person and an address read off a live page — and queues each for four emails. " +
+      "Every Monday, Wynn finds new brands for the open clubs — a named person shown with their role on a live page, at their own checked address — and queues each for four emails. " +
       "Nothing goes to a brand until the owner has approved the one-pager and the playbook and sending is switched on; each email is then approved on Approvals.",
     why: "So the pipeline grows every week and nothing reaches a brand without the owner's say-so.",
     deliveredBy: ["Wynn"],
@@ -131,7 +131,7 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
   tlc_daily: {
     what:
       "Every day: the booking pack six weeks out (options only; the partners book and pay), a swap flag for a topic no brand wants, " +
-      "the go-ahead check at 21 and 14 days (sponsor net ≥ $7,500 and 25 paid tickets, else both partners get the three ways out), and the brand emails due.",
+      "the go-ahead check at 21 and 14 days (sponsor net ≥ $7,500 and costs inside the budget, else both partners get the three ways out), and the brand emails due.",
     why: "So money and dates are checked on a clock rather than remembered.",
     deliveredBy: ["Parker", "Wynn"],
   },
