@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { markActionSubject } from "../../shared/email/partnerAction";
 
 /**
  * Every outbound call to Google, in one file (P51).
@@ -389,7 +390,7 @@ export async function sendViaGmail(
 ): Promise<GmailSendResult> {
   // Supplying our own RFC id avoids an extra read permission/request after the send.
   const messageId = `<${crypto.randomUUID()}@${message.from.split("@")[1]?.replace(/[^a-zA-Z0-9.-]/g, "") || "localhost"}>`;
-  const raw = gmailRaw({ ...message, messageId });
+  const raw = gmailRaw({ ...message, subject: markActionSubject(message.subject, message.text), messageId });
 
   // base64url, which is what Gmail wants — not standard base64.
   const bytes = new TextEncoder().encode(raw);

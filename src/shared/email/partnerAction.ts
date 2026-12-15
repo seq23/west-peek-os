@@ -63,3 +63,17 @@ export function partnerActionEmail(subject: string, text: string): PartnerAction
   flush();
   return { subject: outSubject, html: blocks.join("\n"), sections };
 }
+
+/**
+ * EVERY EMAIL, NOT ONLY PARTNER ONES (owner ruling 14 Dec 2026: "this should be a rule for all emails to anyone me or
+ * scooter that need our action or if we email someone outside of our firm and it needs their action"). Applied at each
+ * send transport (Resend, Cloudflare, Gmail), so no composer can forget it: a body with a NOT LIVE UNTIL YOU REPLY or
+ * YOUR TO-DO heading line goes out with a subject that leads with ACTION REQUIRED. A subject already led by an
+ * ACTION mark (including the external-send approval prefix) is left as it is. Nothing is refused here: the transport
+ * never blocks mail over wording; the partner door (partnerActionEmail) is where a bare flag is refused. Pure.
+ */
+export function markActionSubject(subject: string, text: string): string {
+  if (/^\s*(action required\b|\[action:)/i.test(subject)) return subject;
+  const asks = text.replace(/\r\n/g, "\n").split("\n").some((l) => headingOf(l) !== null);
+  return asks ? `${ACTION_REQUIRED}${subject.trim()}` : subject;
+}

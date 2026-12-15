@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { markActionSubject } from "../../shared/email/partnerAction";
 import { applyPreviewBoundary, attachmentsBytes, defuseTriggers, OUTBOUND_ATTACHMENTS_MAX_BYTES } from "./emailTransport";
 import type { EmailPayload, EmailSendResult } from "./emailTransport";
 
@@ -74,7 +75,7 @@ export async function sendViaResend(
    * `applyPreviewBoundary` in emailTransport.ts for why the rule lives at the transport rather than
    * in each of the callers that can reach one.
    */
-  const payload = applyPreviewBoundary(env, request);
+  const payload = applyPreviewBoundary(env, { ...request, subject: markActionSubject(request.subject, request.text) });
   const blocked = emailSendBlockedReason(env);
   if (blocked) return { sent: false, provider: "resend", provider_message_id: null, detail: blocked };
 
