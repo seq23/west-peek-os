@@ -366,9 +366,23 @@ async function main() {
       console.log("Cloudflare secret sync complete.");
       break;
     }
+    case "sync:github": {
+      // The GitHub jobs runner's environment: one JSON secret, values on stdin only.
+      const { planGithubSync, sendGithubSync, SECRET_NAME, ENVIRONMENT } = await import("./github-sync.mjs");
+      const secrets = readVault(loadMasterKey());
+      const plan = planGithubSync(secrets);
+      if (plan.error) fail(plan.error);
+      const dry = process.argv.includes("--dry-run");
+      console.log(`${SECRET_NAME}: ${plan.names.length} names, ${plan.bytes} bytes; left out: ${plan.left.join(", ") || "none"}${dry ? " (dry run, nothing sent)" : ""}`);
+      if (dry) break;
+      const sent = sendGithubSync(plan, null); // this Mac's gh login
+      if (sent.error) fail(sent.error);
+      console.log(`Synced ${SECRET_NAME} → GitHub environment ${ENVIRONMENT} (values never displayed).`);
+      break;
+    }
     default:
       console.error(
-        "usage: vault.mjs init | import <path> | set <NAME> | status | run -- <cmd...> | remove <NAME> | doctor | sync:cloudflare",
+        "usage: vault.mjs init | import <path> | set <NAME> | status | run -- <cmd...> | remove <NAME> | doctor | sync:cloudflare | sync:github [--dry-run]",
       );
       process.exit(1);
   }
