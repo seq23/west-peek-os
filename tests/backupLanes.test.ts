@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { BACKUP_SEATS, WORK_KINDS, kindLanes, lanesFor, planLanes, workerRowFor } from "../src/shared/ai/seatOrder";
+import { chiefDraftLanes } from "../src/worker/services/partnerSession";
 import { chiefSeats, lanesWithBackup, loadRoles, macLanes } from "../scripts/lib/model-roles.mjs";
 
 /*
@@ -20,7 +21,7 @@ describe("her agy and Codex lanes sit behind her switch", () => {
       expect(own(lanesWithBackup(table, k)).filter(isBackup), `${k} on the Mac`).toEqual([]);
       if (k !== "FIRST_READ") expect(macLanes(k).order.filter((r: string) => r === "codex" || r.startsWith("agy:")), `${k} Mac order`).toEqual([]);
     }
-    expect(chiefSeats(table)).toEqual(["claude_code"]);
+    expect(chiefSeats(table)).toEqual(["claude_code", "claude_api"]);
     expect(BACKUP_SEATS).toEqual(["codex"]);
   });
 
@@ -40,6 +41,16 @@ describe("her agy and Codex lanes sit behind her switch", () => {
       expect(own(lanesWithBackup(loadRoles().table, k, true)), `${k}: the Mac reads the same rule`).toEqual(lanes);
     }
     expect(chiefSeats(loadRoles().table, true)).toContain("codex");
+  });
+
+  // Her order for the chiefs, 14 Dec 2026, word for word: "claude agy cdx gemini free cloudflare openrouter claude api".
+  // The same order is Boss OS's model plan (chains.json, kind agents), the source of truth.
+  it("the chiefs' session follows her order: Claude seat, agy, Codex, Gemini free, Cloudflare, OpenRouter, Claude API last", () => {
+    const table = loadRoles().table;
+    expect(table.chief_session.lanes.map((s: { lane: string }) => s.lane)).toEqual(
+      ["claude_seat", "agy_claude", "agy_gemini", "codex_seat", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
+    expect(chiefSeats(table, true)).toEqual(["claude_code", "agy:claude-opus-5-5-high", "agy:gemini-4-neon-high", "codex", "claude_api"]);
+    expect(chiefDraftLanes()).toEqual(["google_free", "workers_ai", "openrouter_free"]);
   });
 
   it("the switch's default in the one list is off", () => {

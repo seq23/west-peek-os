@@ -113,11 +113,28 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
   return [...own.slice(0, at + 1), ...extra, ...own.slice(at + 1)];
 }
 
-/** The chiefs' session seats: Codex only when her backup switch is on. */
+/**
+ * The chiefs' session seats on the Mac, in the plan's order (chief_session.lanes, her ruling 14 Dec 2026):
+ * "claude_code", then "agy:<model>" and "codex" only when her backup switch is on, then "claude_api" last. The free
+ * lanes are not here: they draft in the Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
+ */
 export function chiefSeats(table, backupOn = false) {
-  const seats = table.chief_session?.seats ?? [];
-  return backupOn ? seats : seats.filter((k) => !(table.backup?.seats ?? []).includes(k));
+  const backup = table.backup?.lanes ?? [];
+  const seats = [];
+  for (const step of table.chief_session?.lanes ?? []) {
+    const def = table.lanes?.[step.lane];
+    if (!def || def.free) continue;
+    if (backup.includes(step.lane) && !backupOn) continue;
+    if (step.lane === "claude_api") seats.push("claude_api");
+    else if (def.mac === "claude") seats.push("claude_code");
+    else if (def.mac === "codex") seats.push("codex");
+    else if (def.mac === "agy") seats.push(`agy:${step.model}`);
+  }
+  return seats;
 }
+
+/** The plan's model for the chiefs' capped Claude API turn. */
+export const chiefApiModel = (table) => (table.chief_session?.lanes ?? []).find((s) => s.lane === "claude_api")?.model ?? "opus";
 
 /**
  * A kind's lanes as the Mac runs them: `{ order, skipped }`. `order` holds "claude", "codex" and "agy:<model>";

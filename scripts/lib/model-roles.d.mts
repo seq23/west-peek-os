@@ -9,7 +9,7 @@ export interface Roles {
     lanes: Record<string, { company: string; where: string; worker?: string; mac?: string; free?: boolean; agy_group?: string; hook?: string }>;
     kinds: Record<string, { kind: number | string; second_opinion?: boolean; lanes: Array<{ lane: string; model?: string; masked_only?: boolean }> }>;
     default_kind: JobClass;
-    chief_session: { seats: string[]; draftLanes: string[] };
+    chief_session: { lanes: { lane: string; model?: string }[] };
     backup?: { lanes: string[]; seats: string[]; after: string[]; default: string };
     seat_invocation?: Record<string, { model?: string }>;
   };
@@ -27,6 +27,7 @@ export declare function loadRoles(text?: string, orderText?: string): Roles;
 export declare function confidentialMarkerIn(text: string): string | null;
 export declare function lanesWithBackup(table: Roles["table"], workClass: string, backupOn?: boolean): Array<{ lane: string; model?: string; masked_only?: boolean }>;
 export declare function chiefSeats(table: Roles["table"], backupOn?: boolean): string[];
+export declare function chiefApiModel(table: Roles["table"]): string;
 export declare function macLanes(workClass: string, roles?: Roles, backupOn?: boolean): { order: MacRoute[]; skipped: Array<{ lane: string; reason: string }>; models: { claude?: string } };
 export declare function agyGroupOf(model: string): string;
 export declare function agyUsable(group: string, read?: () => string): { ok: boolean; why: string };
