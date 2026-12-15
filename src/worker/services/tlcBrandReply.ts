@@ -980,8 +980,15 @@ export async function dealsForSender(env: Env, from: string, message: { text?: s
   if ([TLC_OWNER.email.toLowerCase(), INTAKE_MAILBOX.toLowerCase()].includes(address)) return [];
   const domain = emailDomain(address);
   const refs = referencedIds(message.text);
-  return (await env.WP_OS_DB.prepare(
-    `SELECT d.* FROM tlc_deal d WHERE d.stage NOT IN ('DECLINED','STOPPED')
+  const rows = (await env.WP_OS_DB.prepare(
+    `SELECT d.*,
+            CASE WHEN lower(d.contact_email) = ?1 THEN 1 ELSE 0 END AS by_address,
+            CASE WHEN EXISTS (SELECT 1 FROM external_effect_request e
+              WHERE e.id IN (SELECT effect_request_id FROM tlc_drip_message WHERE deal_id = d.id AND state = 'SENT'
+                UNION SELECT effect_request_id FROM tlc_brand_reply WHERE deal_id = d.id AND state = 'SENT'
+                UNION SELECT effect_request_id FROM tlc_pitch_followup WHERE deal_id = d.id AND state = 'SENT')
+              AND (e.gmail_thread_id = ?3 OR trim(e.rfc_message_id, '<>') IN (SELECT value FROM json_each(?4)))) THEN 1 ELSE 0 END AS by_thread
+       FROM tlc_deal d WHERE d.stage NOT IN ('DECLINED','STOPPED')
       AND (d.stop_reason IS NULL OR d.stop_reason = 'REPLIED')
       AND (lower(d.contact_email) = ?1
         OR (?2 != '' AND d.first_sent_at IS NOT NULL AND lower(substr(d.contact_email, instr(d.contact_email, '@') + 1)) = ?2)
@@ -990,7 +997,21 @@ export async function dealsForSender(env: Env, from: string, message: { text?: s
             UNION SELECT effect_request_id FROM tlc_brand_reply WHERE deal_id = d.id AND state = 'SENT'
             UNION SELECT effect_request_id FROM tlc_pitch_followup WHERE deal_id = d.id AND state = 'SENT')
           AND (e.gmail_thread_id = ?3 OR trim(e.rfc_message_id, '<>') IN (SELECT value FROM json_each(?4)))))`,
-  ).bind(address, FREE_MAIL_DOMAINS.has(domain) ? "" : domain, message.threadId ?? null, JSON.stringify(refs)).all<TlcDealRow>()).results ?? [];
+  ).bind(address, FREE_MAIL_DOMAINS.has(domain) ? "" : domain, message.threadId ?? null, JSON.stringify(refs)).all<TlcDealRow & { by_address: number; by_thread: number }>()).results ?? [];
+  /*
+   * THE THREAD FIRST, THEN THE SENDER, THEN THE DOMAIN (TLC fix 5, 15 Dec 2026). One message from a brand's domain
+   * matched every deal at that domain, so a colleague's note about one club was answered for every club pitched to
+   * that brand. A message on our own conversation belongs to that conversation's deal; else to the deal written to at
+   * that address; else, by domain alone, to one deal only: the one we wrote to most recently.
+   */
+  const strip = (r: TlcDealRow & { by_address: number; by_thread: number }): TlcDealRow => { const { by_address: _a, by_thread: _t, ...deal } = r; return deal as TlcDealRow; };
+  const onThread = rows.filter((r) => r.by_thread === 1);
+  if (onThread.length) return onThread.map(strip);
+  const atAddress = rows.filter((r) => r.by_address === 1);
+  if (atAddress.length) return atAddress.map(strip);
+  const latest = (r: TlcDealRow) => Date.parse(r.last_sent_at ?? r.first_sent_at ?? "") || 0;
+  const newest = [...rows].sort((a, b) => latest(b) - latest(a))[0];
+  return newest ? [strip(newest)] : [];
 }
 
 /** How many inbox messages one pass reads per search (25 a page): bounded, so a busy inbox never runs the pass out. */
@@ -1510,8 +1531,18 @@ export const sendRetryMinutes = (triesSoFar: number): number => (triesSoFar < 3 
  *   - the PDF itself is wrong (not 3 pages): back to her as a draft, saying what to shorten;
  *   - anything else: FAILED, named in her "done" email.
  */
+/** A reply that would carry a priced PDF and has had one approval only: back to round 2, nothing sent. */
+export class PricedPdfRoundError extends Error {
+  constructor() { super("NAMED STOP [TLC_PRICED_PDF_ROUND_2] this answer carries a PDF with prices, so both partners approve it first; nothing went to the brand"); }
+}
+
 async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unknown, now: Date): Promise<string> {
   const why = err instanceof Error ? err.message : String(err);
+  if (err instanceof PricedPdfRoundError) {
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, send_retry_due = NULL, send_tries = 0, held_reason = ?2 WHERE id = ?1")
+      .bind(r.id, "It carries the priced PDF, so it waits for both partners before it goes.").run();
+    return `NOT sent: it carries the priced PDF, so it now waits for both partners; nothing goes until you have both approved`;
+  }
   const tries = (r.send_tries ?? 0) + 1;
   // Her mailbox could not be read to find the conversation (services/tlcBrandThread.ts): tried again the same way.
   const mailboxBusy = err instanceof BrandThreadError && err.retry;
@@ -1807,6 +1838,13 @@ async function sendApproved(env: Env, owner: Actor, r: ReplyRow & { brand: strin
     files = [...files.filter((f) => !isSheet(f)), made];
     await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET attachments_json = ?2 WHERE id = ?1").bind(r.id, JSON.stringify(files)).run();
   }
+  /*
+   * A PRICED PDF NEVER GOES ON ONE ROUND (TLC fix 5, 15 Dec 2026). The two-round rule read the draft's kind and its
+   * words; a plain "yes" answer with no dollar sign in it still carried the priced one-page pitch (or a stored levels
+   * sheet), so it could reach the brand on her approval alone. Whatever path approved it, a draft that would carry
+   * prices in its PDF and has not been through both partners goes back to round 2 here, and nothing is sent.
+   */
+  if (!inPartnerRound(r) && (files.some(isSheet) || (!samples && files.length === 0 && pitchAllowed))) throw new PricedPdfRoundError();
   for (const f of files) {
     const a = await storedAttachment(env, f);
     if (!a) throw new Error(`the attachment "${f.name}" is missing from the store, so nothing was sent`);

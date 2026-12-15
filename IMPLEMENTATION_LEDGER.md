@@ -7596,3 +7596,25 @@ Why: the owner asked that the floors above cannot quietly slide. No new employee
 
 - Wren and Walker share the Mac session card for daily wakes, direct authenticated email and messages on their employee pages. The page shows only that partner’s messages and session reports. The session starts with the existing partner practices and profile.
 - Local D1 and fixture reports exercise the queue and response. A live Mac model turn and the broader account and tool dispatcher require separate verification.
+
+## 15 Dec 2026 — TLC fix 5 of 5: safer replies and cleanup
+
+Why: the hostile review of 15 Dec found that one message from a brand's domain was matched to every deal at that
+domain; a mail with a forged From and the words "this is spam" paused all brand sending; a yes answer could carry the
+priced one-page pitch on her approval alone; any user with the sponsor permission could lock, cancel or kill; Lock kept
+the planned date after the real one was confirmed; and the date check blocked plain pitches that named a range.
+- `tlcBrandReply.ts` `dealsForSender`: the conversation's deal first, then the deal at that exact address, then by
+  domain only the deal written to most recently.
+- `learningClub.ts` `recordBrandMail` takes the door's Authentication-Results header (`inboundEmail.ts`). A complaint
+  pauses all brand sending only when the receiving server verified the sender; an unverified one still stops that brand
+  for good, and her card says sending was not paused.
+- `tlcBrandReply.ts` `sendApproved`: a reply that would carry the priced pitch or a levels sheet and has had one
+  approval goes back to round 2 (`PricedPdfRoundError`), whatever path approved it. Nothing is sent.
+- `tlcOutreach.ts`: lock, unlock, cancel and kill need a Managing Partner (`requireTlcPartner`); the overview does not.
+- `tlcState.ts`: `lockEvent` moves `event_date` to the confirmed day in New York (`newYorkDay`). The date check no
+  longer reads a range, a share or a count ("10-15 people", "1/2 day", "our 3rd club") as a date.
+- Left as they are: migration 0331 and older comments name a real brand; applied migrations are never rewritten.
+  Paid tickets still come in only through `POST /api/tlc/events/:id/tickets`; a link from the ticket tool is a
+  decision for the partners.
+- Tests: `tests/tlcSaferReplies.test.ts`, plus cases in `tlcDrip4Touch` and `tlcStateMachine`. Nothing here sends real
+  email; nothing here was deployed.

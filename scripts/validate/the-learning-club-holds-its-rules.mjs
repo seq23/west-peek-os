@@ -78,7 +78,7 @@ export function check(src) {
   if (!/DRIP_POLICY_FIRST_STEP = 1;/.test(dripPolicy) || !/DRIP_POLICY_LAST_STEP = TLC_DRIP_DAYS\.length - 1;/.test(dripPolicy)) f.push("the follow-up policy's steps moved: it must be steps 1 to the last, never email 1");
   if (!/if \(card\.decided_by === DRIP_STEP_2_POLICY\)\s*\{\s*return \{ ok: false, reason: "receipt_policy_not_applicable" \};/.test(authorize)) f.push("the authorizer no longer refuses silent DRIP_STEP_2_POLICY auto-approval");
   if (!/step BETWEEN \?2 AND \?3"\)\s*\.bind\(requestId, DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP\)/.test(executor)) f.push("the executor's owner guard no longer limits what passes without her to the drip's follow-ups");
-  if (!/kind === "COMPLAINED"\)[\s\S]{0,200}pauseForSpamComplaint\(/.test(service)) f.push("a spam complaint no longer pauses brand sending");
+  if (!/const verifiedComplaint = kind === "COMPLAINED" && authenticationVerdict\(input\.authenticationResults \?\? null, address\)\.passed;/.test(service) || !/if \(verifiedComplaint\) \{[\s\S]{0,200}pauseForSpamComplaint\(/.test(service)) f.push("a verified spam complaint no longer pauses brand sending (or an unverified one does)");
   if (!/putSetting\(env, BRAND_SEND_SETTING, "off"/.test(spamPause)) f.push("the spam-complaint pause no longer turns the brand-send switch off");
 
   // 1 · The send gate.

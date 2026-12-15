@@ -1359,7 +1359,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
  * club's sales card so it is read. Matched on the sender's address, or — for a bounce, which comes
  * from a mail server — on the subject we sent.
  */
-export async function recordBrandMail(env: Env, input: { from: string; subject: string; text?: string; messageId?: string | null; now?: Date }): Promise<{ matched: number; stop: string | null }> {
+export async function recordBrandMail(env: Env, input: { from: string; subject: string; text?: string; messageId?: string | null; now?: Date; authenticationResults?: string | null }): Promise<{ matched: number; stop: string | null }> {
   const now = (input.now ?? new Date()).toISOString();
   // A "not a fit" answer to the P.S. is a stop for good, read off the subject or, when the door has it, the new text.
   const first = classifyBrandMail(input);
@@ -1383,7 +1383,15 @@ export async function recordBrandMail(env: Env, input: { from: string; subject: 
     for (const d of deals) await recordBounce(env, d.contact_email, new Date(now));
   }
   // A SPAM COMPLAINT (owner, 6 Nov 2026): that brand is stopped for good (stored as an opt-out) and ALL brand sending pauses.
-  if (kind === "COMPLAINED") {
+  /*
+   * ONLY A COMPLAINT THAT IS REALLY FROM ITS SENDER PAUSES EVERYTHING (TLC fix 5, 15 Dec 2026). Anyone can write a
+   * From line and the words "this is spam"; that alone paused all brand sending. The receiving server's verdict on the
+   * message (SPF, DKIM, DMARC, aligned with the From) must pass. One that does not still stops that brand for good
+   * (the safe direction), and her card says it was not verified and that sending was not paused.
+   */
+  const { authenticationVerdict } = await import("../../shared/intake/partnerAuthority");
+  const verifiedComplaint = kind === "COMPLAINED" && authenticationVerdict(input.authenticationResults ?? null, address).passed;
+  if (verifiedComplaint) {
     const { pauseForSpamComplaint } = await import("./tlcSpamPause");
     await pauseForSpamComplaint(env, { brands: deals.map((d) => d.brand), subject: input.subject, now: new Date(now), firmScope: deals[0]!.firm_scope });
   }
@@ -1401,7 +1409,7 @@ export async function recordBrandMail(env: Env, input: { from: string; subject: 
     const card = await env.WP_OS_DB.prepare("SELECT id FROM work_card WHERE kind = 'TLC_BRAND_BATCH' AND firm_scope = ?1 ORDER BY created_at DESC LIMIT 1").bind(d.firm_scope).first<{ id: string }>();
     if (card) {
       await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || ?2, 1, 16000), updated_at = ?3 WHERE id = ?1")
-        .bind(card.id, `• ${now.slice(0, 16)}Z ${d.brand} (${ev ? monthWords(ev.month) : d.event_id}): ${kind === "REPLIED" ? `replied — "${input.subject.slice(0, 120)}". Sequence stopped; take it to a call and record the offer.` : kind === "BOUNCED" ? "the address bounced. Sequence stopped." : kind === "COMPLAINED" ? "marked our email as spam. Stopped for good; ALL brand sending is paused until she turns it back on." : "asked us to stop. Sequence stopped for good."}`, now)
+        .bind(card.id, `• ${now.slice(0, 16)}Z ${d.brand} (${ev ? monthWords(ev.month) : d.event_id}): ${kind === "REPLIED" ? `replied — "${input.subject.slice(0, 120)}". Sequence stopped; take it to a call and record the offer.` : kind === "BOUNCED" ? "the address bounced. Sequence stopped." : kind === "COMPLAINED" ? (verifiedComplaint ? "marked our email as spam. Stopped for good; ALL brand sending is paused until she turns it back on." : "a message says our email was marked as spam, but it could not be verified as theirs. This brand is stopped for good; brand sending was NOT paused.") : "asked us to stop. Sequence stopped for good."}`, now)
         .run();
     }
   }

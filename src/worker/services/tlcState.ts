@@ -135,12 +135,13 @@ const CALENDAR_DATE_PATTERNS: readonly RegExp[] = [
   /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b/i,
   // Calendar day + Month (e.g. "11 February", "11th Feb")
   /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b/i,
-  // Numeric slash/dash dates (e.g. "2/11", "02/11/2027", "2-11")
-  /\b(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])(?:[/-](?:\d{2}|\d{4}))?\b/,
+  // Numeric dates: "2/11", "02/11/2027", "2-11-2027". Never a range or a share ("10-15 people", "a 3-4 hour
+  // evening", "1/2 day"; TLC fix 5, 15 Dec 2026: those blocked plain sponsor pitches), so a bare dash form needs its year.
+  /\b(?:0?[1-9]|1[0-2])(?:\/(?:0?[1-9]|[12]\d|3[01])(?:\/(?:\d{2}|\d{4}))?|-(?:0?[1-9]|[12]\d|3[01])-(?:\d{2}|\d{4}))\b(?!\s*(?:-|hours?|hrs?|h\b|minutes?|mins?|days?|weeks?|months?|years?|people|persons?|guests?|attendees?|seats?|brands?|sponsors?|founders?|builders?|teams?|%|x\b))/i,
   // ISO full date (e.g. "2027-02-11"; does NOT match month-only "2027-02")
   /\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/,
-  // Ordinal day numbers (e.g. "11th", "18th", "21st")
-  /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)\b/i,
+  // Ordinal day numbers (e.g. "11th", "18th", "21st"), but not a count ("our 3rd club", "the 1st time").
+  /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)\b(?!\s+(?:times?|events?|clubs?|years?|rounds?|editions?|cohorts?|places?|annual|anniversary|floors?|grades?|steps?|sessions?|parties|party|edition|issue|season|month)\b)/i,
 ];
 
 /**
@@ -239,6 +240,15 @@ async function loadEvent(db: D1Database, eventId: string): Promise<TlcEventState
 }
 
 /**
+ * THE CONFIRMED DATE IS THE CLUB'S DATE (TLC fix 5, 15 Dec 2026). Lock stored the confirmed date beside the planned
+ * `event_date`, and every email, page, countdown and go/no-go check kept reading the planned one. Lock now moves
+ * `event_date` to the confirmed day, read in New York (every club is in New York).
+ */
+export function newYorkDay(confirmedDate: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(confirmedDate));
+}
+
+/**
  * Transitions an event to `LOCKED` after validating all 4 required fields.
  * Works identically for `pilot = 1` (`IDEA -> LOCKED`) and sponsored (`SPONSOR_SEARCH -> LOCKED`).
  */
@@ -266,6 +276,7 @@ export async function lockEvent(
               venue_name = ?2,
               venue_address = ?3,
               confirmed_date = ?4,
+              event_date = ?7,
               rsvp_url = ?5,
               locked_at = ?6,
               updated_at = ?6
@@ -278,6 +289,7 @@ export async function lockEvent(
       validated.confirmed_date,
       validated.rsvp_url,
       nowIso,
+      newYorkDay(validated.confirmed_date),
     )
     .run();
   return loadEvent(db, eventId);

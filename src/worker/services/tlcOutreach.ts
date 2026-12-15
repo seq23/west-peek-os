@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { json, type RouteContext } from "../router";
 import { actorFromIdentity, authorize, type Actor } from "./authorize";
+import { partnerByEmail } from "../../shared/registry/partners";
 import {
   assertStageAllowsOutbound,
   cancelEvent,
@@ -687,6 +688,20 @@ async function requireTlcManage(ctx: RouteContext): Promise<Actor | Response> {
   return actor;
 }
 
+/**
+ * LOCK, UNLOCK, CANCEL AND KILL ARE THE PARTNERS' (TLC fix 5, 15 Dec 2026). "sponsor.manage" let anyone with that
+ * permission lock a club, cancel one, or kill a brand's email. These four now also need a Managing Partner; reading
+ * the overview does not.
+ */
+async function requireTlcPartner(ctx: RouteContext): Promise<Actor | Response> {
+  const actor = await requireTlcManage(ctx);
+  if (actor instanceof Response) return actor;
+  if (actor.type !== "HUMAN" || !partnerByEmail(ctx.identity!.email)) {
+    return json({ error: "forbidden", detail: "Only a Managing Partner can lock, unlock or cancel a club, or kill a draft." }, { status: 403 });
+  }
+  return actor;
+}
+
 function errorResponse(err: unknown): Response {
   if (err instanceof TlcStateError || err instanceof TlcOutreachError) {
     return json({ error: err.code, detail: err.message }, { status: err.httpStatus });
@@ -785,7 +800,7 @@ const lockBodySchema = z.object({
 
 /** POST /api/tlc/v2/events/:id/lock */
 export async function handleTlcV2Lock(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = lockBodySchema.safeParse(await ctx.request.json().catch(() => null));
   if (!parsed.success) {
@@ -821,7 +836,7 @@ const reasonBodySchema = z.object({
 
 /** POST /api/tlc/v2/events/:id/unlock */
 export async function handleTlcV2Unlock(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = reasonBodySchema.safeParse((await ctx.request.json().catch(() => ({}))) ?? {});
   const reason = parsed.success ? parsed.data.reason ?? "Unlocked by operator" : "Unlocked by operator";
@@ -844,7 +859,7 @@ export async function handleTlcV2Unlock(ctx: RouteContext): Promise<Response> {
 
 /** POST /api/tlc/v2/events/:id/cancel */
 export async function handleTlcV2Cancel(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = reasonBodySchema.safeParse((await ctx.request.json().catch(() => ({}))) ?? {});
   const reason = parsed.success ? parsed.data.reason ?? "Cancelled by operator" : "Cancelled by operator";
@@ -867,7 +882,7 @@ export async function handleTlcV2Cancel(ctx: RouteContext): Promise<Response> {
 
 /** POST /api/tlc/v2/drafts/:id/kill */
 export async function handleTlcV2KillDraft(ctx: RouteContext): Promise<Response> {
-  const actor = await requireTlcManage(ctx);
+  const actor = await requireTlcPartner(ctx);
   if (actor instanceof Response) return actor;
   const parsed = reasonBodySchema.safeParse((await ctx.request.json().catch(() => ({}))) ?? {});
   const reason = parsed.success ? parsed.data.reason ?? "Killed in Drafts Queue" : "Killed in Drafts Queue";

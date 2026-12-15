@@ -122,6 +122,12 @@ describe("TLC 5-stage state machine", () => {
       expect(findCalendarDateViolation(badText), `expected violation for: ${badText}`).not.toBeNull();
       expect(() => assertStageAllowsOutbound(ev, "sponsor_pitch", badText)).toThrow(TlcStateError);
     }
+
+    // A range, a share or a count is not a date (TLC fix 5)
+    for (const fine of ["About 10-15 people in the room", "A 3-4 hour evening", "Half the room, 1/2 day of building", "Our 3rd club this year", "The 1st time we run this"]) {
+      expect(findCalendarDateViolation(fine), `no violation expected for: ${fine}`).toBeNull();
+    }
+    expect(findCalendarDateViolation("Confirmed for 2-11-2027")).not.toBeNull();
   });
 
   it("in LOCKED / INVITING: allows guest_invite only when all 5 lock fields are present", () => {
@@ -189,6 +195,7 @@ describe("TLC 5-stage state machine", () => {
     expect(lockedPilot.stage).toBe("LOCKED");
     expect(lockedPilot.status).toBe("GO");
     expect(lockedPilot.locked_at).toBeTruthy();
+    expect(lockedPilot.event_date, "the confirmed day becomes the club's date").toBe("2027-06-10");
 
     // Sponsored SPONSOR_SEARCH -> LOCKED
     const lockedSponsored = await lockEvent(env.WP_OS_DB, "tlc_2027-07", {

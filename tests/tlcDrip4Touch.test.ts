@@ -9,6 +9,9 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { DRIP_PAST_DAY_14, DRIP_TIMED_FOR_SETTING, contentHashes, recordBrandMail, retimeDrip, runDrip } from "../src/worker/services/learningClub";
 import { SPAM_PAUSE_SETTING, TLC_DRIP_DAYS } from "../src/shared/tlc/learningClub";
+import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+
+const verified = (a: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${a.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${a}; dmarc=pass header.from=${a.split("@")[1]}`;
 
 /**
  * THE FOUR-EMAIL DRIP (owner, 6 Nov 2026; risk brain R-EML-04). Fake brands and addresses only.
@@ -181,7 +184,7 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
   it("one complaint: that brand stopped for good, the switch off, every other brand's due email held, one email to her; on again clears it", async () => {
     const bad = await pitched("Spamco");
     const other = await pitched("Calmco");
-    expect(await recordBrandMail(env, { from: "Pat <pat@spamco.example>", subject: "Re: this is spam", now: day(2) })).toMatchObject({ matched: 1, stop: "COMPLAINED" });
+    expect(await recordBrandMail(env, { from: "Pat <pat@spamco.example>", subject: "Re: this is spam", now: day(2), authenticationResults: verified("pat@spamco.example") })).toMatchObject({ matched: 1, stop: "COMPLAINED" });
     expect(await dealRow(bad)).toMatchObject({ stop_reason: "UNSUBSCRIBED", stage: "STOPPED", next_send_at: null });
     const settings = await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key IN ('brand_send', ?1) ORDER BY key").bind(SPAM_PAUSE_SETTING).all<{ key: string; value: string }>();
     expect(settings.results!.map((r) => r.key)).toEqual(["brand_send", SPAM_PAUSE_SETTING]);
@@ -205,5 +208,20 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
     expect(to("calmco")).toHaveLength(1);
     expect(to("spamco")).toHaveLength(0);
     expect((await dealRow(other))!.drip_step).toBe(2);
+  });
+
+  it("a complaint that is not verified as the sender's stops that brand but does not pause sending (TLC fix 5)", async () => {
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'on' WHERE key = 'brand_send'").run();
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).run();
+    const forged = await pitched("Forgedco");
+    expect(await recordBrandMail(env, { from: "Pat <pat@forgedco.example>", subject: "Re: this is spam", now: day(2) })).toMatchObject({ matched: 1, stop: "COMPLAINED" });
+    expect(await dealRow(forged)).toMatchObject({ stop_reason: "UNSUBSCRIBED", stage: "STOPPED" });
+    expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = 'brand_send'").first<{ value: string }>())!.value).toBe("on");
+    expect(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first()).toBeNull();
+    // A header the sender wrote themselves does not count either.
+    const second = await pitched("Selfsignco");
+    await recordBrandMail(env, { from: "Pat <pat@selfsignco.example>", subject: "Re: this is spam", now: day(2), authenticationResults: "mx.selfsignco.example; dkim=pass; spf=pass; dmarc=pass" });
+    expect(await dealRow(second)).toMatchObject({ stop_reason: "UNSUBSCRIBED" });
+    expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = 'brand_send'").first<{ value: string }>())!.value).toBe("on");
   });
 });
