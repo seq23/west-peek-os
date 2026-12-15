@@ -119,7 +119,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   id and an In-Reply-To (`TLC_BRAND_THREAD_REQUIRED`).
 - **Wynn writes only to a named person (13 Dec 2026, migration 0331, `services/tlcNamedPerson.ts`):** a contact's name
   is read by a model once (`tlc_person_check`), and a first email also needs a live source page to show the name with a
-  partnership, brand, marketing, community or events role beside it (15 Dec 2026, migration 0335: "Loosen the rule"). The
+  partnership, brand, marketing, community or events role beside it (15 Dec 2026, migration 0337: "Loosen the rule"). The
   address may come from elsewhere; NeverBounce must call it valid before email 1. A shared inbox (press@, hello@, info@,
   partnerships@ …) is never a person, for any email. When no address is printed anywhere, Wynn works one out from the
   name and the brand's email domain (`services/tlcAddressGuess.ts`, owner 15 Dec 2026): first.last@, first@, flast@ and
