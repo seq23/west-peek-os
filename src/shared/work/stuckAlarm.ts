@@ -1,7 +1,7 @@
 /**
  * A STUCK CARD RINGS THE DEVELOPER, IN RED (owner, 14 Dec 2026: "if something is stuck we should get an email (well me
  * the developer should get an emaiL)" … "and it should have a subj line that its glaring and obvious and there should be
- * red" … "seq.taylor@gmail should get those emails and sequoia@westpeek.ventures").
+ * red" … "seq.taylor@gmail should get those emails and [her partner address]").
  *
  * And the root cause she asked for ("what is the common denominator and fix the root"). The 30 days to 14 Dec 2026 held
  * 68 failed tries on 16 cards; 58 were site changes. Nearly every one failed AFTER the build, at a check whose answer a
@@ -10,6 +10,7 @@
  * and spent all its tries (one card 14, two 11) before anyone was told. A refusal like that now blocks on the FIRST try
  * and rings the developer at once; a passing fault (a seat out of usage, a review file not written) keeps its retries.
  */
+import { partnerByName } from "../registry/partners";
 
 /** Refusals a rebuild with the same input cannot clear. Each was a real repeat in the 30-day read. */
 export const FIXED_REFUSALS: readonly { name: string; re: RegExp }[] = [
@@ -25,7 +26,7 @@ export function fixedRefusal(detail: string | null | undefined): string | null {
 }
 
 /** Who the stuck alarm goes to: the developer's two inboxes (her words, 14 Dec 2026). */
-export const DEVELOPER_ALARM_TO: readonly string[] = ["seq.taylor@gmail.com", "sequoia@westpeek.ventures"];
+export const DEVELOPER_ALARM_TO: readonly string[] = ["seq.taylor@gmail.com", partnerByName("Sequoia")!.email];
 
 export const STUCK_SUBJECT_PREFIX = "🔴 STUCK — NEEDS YOU:";
 
