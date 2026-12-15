@@ -203,7 +203,7 @@ export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chi
  * be read, or the masked text still names a committed LP, Gemini is skipped (an `out` reader), never sent unmasked.
  * Figures and deal terms are not masked: the router's own check refuses them before any request is formed.
  */
-export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free", use: "mail" | "chief-draft" = "mail"): Promise<ReadOut> {
+export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free" | "openrouter_free", use: "mail" | "chief-draft" = "mail"): Promise<ReadOut> {
   // Text tied to a committed LP was declared private by its caller: no mask can be shown to cover it.
   if (input.confidential === true) return { ok: false, text: "", detail: "declared confidential (tied to a committed LP): never masked for a free lane", out: true };
   const chiefDraft = use === "chief-draft";

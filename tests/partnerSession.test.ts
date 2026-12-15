@@ -135,7 +135,8 @@ describe("step 3 · no stopwatch", () => {
       const [first] = await runs(id);
       expect((await macReports(first!.id, seatsOut)).accepted).toBe(true);
       expect(await runPartnerSessionCard(withFreeRoutes, await card(id))).toMatchObject({ finished: false, held: true });
-      expect(draftCalls.map((call) => call.providerKey)).toEqual(["workers_ai", "google_free"]);
+      // Her order (14 Dec 2026): Gemini free before Cloudflare; Gemini answered, so the walk stopped there.
+      expect(draftCalls.map((call) => call.providerKey)).toEqual(["google_free"]);
       expect(draftCalls.every((call) => call.neverPaid && call.prompt.includes("$25 community event tickets"))).toBe(true);
       expect((await card(id)).state).toBe("IN_PROGRESS");
       expect(await notices(id, "DONE")).toHaveLength(0);

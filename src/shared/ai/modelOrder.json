@@ -71,9 +71,17 @@
   },
   "default_kind": "HIGH_STAKES",
   "chief_session": {
-    "$comment": "The chiefs' own session ladder (Wren, Walker), unchanged by draft 3's first build: see docs/AI_GOVERNANCE.md, Not built.",
-    "seats": ["claude_code", "codex"],
-    "draftLanes": ["workers_ai", "google_free"]
+    "$comment": "The chiefs' own session order (Wren, Walker), her ruling 14 Dec 2026: \"claude agy cdx gemini free cloudflare openrouter claude api (the westepeek agents use info@westepek account)\". West Peek's own Claude seat (info@ plan token) first; agy and Codex next, only while her backup switch is on (they are her plans, 10 Dec 2026); then the free lanes, which write a masked text draft in the Worker (partnerSession.ts#draftAfterSeatOutage); then the Claude API on the info@ key, last, only after the free lanes had their turn and under a per-run dollar cap (partner-session.mjs). Read by model-roles.mjs#chiefSeats and partnerSession.ts; nothing else holds this order.",
+    "lanes": [
+      { "lane": "claude_seat" },
+      { "lane": "agy_claude", "model": "claude-opus-5-5-high" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
+      { "lane": "codex_seat" },
+      { "lane": "gemini_free" },
+      { "lane": "workers_ai_main" },
+      { "lane": "openrouter_free" },
+      { "lane": "claude_api", "model": "opus" }
+    ]
   },
   "seat_invocation": {
     "$comment": "What each seat's CLI is started with for a local job when its lane names no model (owner, 14 Dec 2026: switch background Mac jobs from Opus to Sonnet permanently).",

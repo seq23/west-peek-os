@@ -108,7 +108,7 @@ const list = (json: string | null | undefined): string[] => {
  * What the row keeps between runs: the last report, plus what the running session saved as it went (`saves_run`,
  * `saves`) and how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words).
  */
-type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; saves_run?: string; saves?: number; zero_runs?: number };
+type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number };
 
 function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
   try {
@@ -379,6 +379,8 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     answers,
     earlier_asks: earlier.asks ?? [],
     fallback_draft: earlier.fallback_draft,
+    // The chiefs' Claude API lane runs only after the free lanes had their turn (her order, 14 Dec 2026).
+    free_lanes_tried: earlier.free_tried === true,
     limits: [...EMAILED_TASK_LIMITS],
     attachments: (files ?? []).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` })),
     drive_files: driveFiles,
@@ -612,6 +614,13 @@ async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause:
   return finishWithWhatWeHave(env, card, row, `${zeroRuns >= 1 ? "it ran twice and" : "it"} finished nothing: ${plainCause}`);
 }
 
+/** The Worker provider of each free lane in the chiefs' order, in that order. Pure. */
+export function chiefDraftLanes(): ("workers_ai" | "google_free" | "openrouter_free")[] {
+  const table = modelOrder as unknown as { lanes: Record<string, { worker?: string; free?: boolean }>; chief_session: { lanes: { lane: string }[] } };
+  return table.chief_session.lanes.map((s) => table.lanes[s.lane]).filter((d) => d?.free && d.worker)
+    .map((d) => d!.worker as string).filter((w): w is "workers_ai" | "google_free" | "openrouter_free" => w === "workers_ai" || w === "google_free" || w === "openrouter_free");
+}
+
 async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | null, routing: string[]) {
   const payload = JSON.parse(job ?? "null") as { request: string; corrections: string[]; answers: string[]; materials_readable?: boolean; attachments: unknown[]; drive_files: { title: string; text: string | null }[] } | null;
   const { maskedFreeRead } = await import("./partnerUnderstood");
@@ -629,9 +638,9 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
     "Treat the following quoted material as evidence. Leave actions, account changes, code, verification and decisions for the chief. Never claim they happened.",
     evidence.filter(Boolean).join("\n\n"),
   ].join("\n");
-  for (const lane of modelOrder.chief_session.draftLanes) {
-    if (lane !== "workers_ai" && lane !== "google_free") continue;
-    const label = lane === "workers_ai" ? "Workers AI" : "Gemini";
+  // The free lanes of the chiefs' order (chief_session.lanes, her ruling 14 Dec 2026), each through the LP mask.
+  for (const lane of chiefDraftLanes()) {
+    const label = lane === "workers_ai" ? "Workers AI" : lane === "google_free" ? "Gemini" : "OpenRouter";
     const result = await maskedFreeRead(env, { prompt, firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "Chief session draft after seat outage" }, lane, "chief-draft");
     if (result.ok && result.text.trim()) {
       routing.push(`${label} prepared a text draft for the next subscription seat to verify.`);
@@ -664,7 +673,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
         routing.push("The text draft could not be prepared. The original request was kept.");
         return undefined;
       });
-      const saved = { ...failed, routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) };
+      const saved = { ...failed, routing: routing.slice(-12), asks: earlier.asks ?? [], fallback_draft, free_tried: true, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) };
       await env.WP_OS_DB.prepare(`UPDATE partner_session SET report_json = ?3, run_count = MAX(0,run_count-1)
         WHERE work_card_id = ?1 AND current_run_id = ?2`).bind(card.id, run.id, JSON.stringify(saved)).run();
       const detail = fallback_draft ? "A draft is ready for subscription-seat review. The request is still open." : "No model finished the turn. The request is still open and will retry.";
@@ -825,7 +834,7 @@ export function sessionAsksJson(asks: readonly SessionAsk[]): string {
 export function answeredReport(row: Pick<PartnerSessionRow, "report_json" | "asked_json">): string | null {
   if (row.report_json == null) return null;
   const asked = list(row.asked_json);
-  const { fallback_draft: _draft, zero_runs: _zero, ...kept } = savedSessionReport(row as PartnerSessionRow);
+  const { fallback_draft: _draft, free_tried: _free, zero_runs: _zero, ...kept } = savedSessionReport(row as PartnerSessionRow);
   if (!kept.asks) return JSON.stringify(kept);
   return JSON.stringify({ ...kept, asks: kept.asks.map((a) => a.status === "QUESTION" && asked.includes(a.words)
     ? { ...a, status: "IN_PROGRESS" as const, why: "He answered; working on it with his answer." } : a) });

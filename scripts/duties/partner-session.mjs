@@ -17,8 +17,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
-import { chiefSeats, loadRoles, spawnAgy } from "../lib/model-roles.mjs";
-import { SEAT_TOKEN_MISSING_WHY, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
+import { agyGroupOf, agyUsable, chiefApiModel, chiefSeats, loadRoles, spawnAgy } from "../lib/model-roles.mjs";
+import { SEAT_TOKEN_MISSING_WHY, claudeApiEnv, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
@@ -365,17 +365,25 @@ export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKEN
   };
 }
 
-function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false }) {
+/**
+ * THE CHIEFS' LAST LANE (her ruling 14 Dec 2026): the same walled Claude turn on West Peek's own API key (info@), never
+ * the plan token and never her personal key, capped per run by Claude Code's own `--max-budget-usd`. Pure.
+ */
+export const CHIEF_API_MAX_USD = 3;
+export const chiefApiEnv = (env) => claudeApiEnv(chiefChildEnvironment(env), undefined, undefined, env);
+
+function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, api = false }) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ code: -1, out: "", err: "", stopped: "The session was stopped before it started." });
     // The full-powered helper (scripts/chiefs/helper.mjs) runs only behind the developer's own command guard.
     const guardMissing = helper ? helperGuardMissing() : "";
     if (guardMissing) return resolve({ code: -1, out: "", err: guardMissing, stopped: guardMissing });
-    const args = helper ? helperClaudeArgs({ model }) : chiefClaudeArgs({ model, cwd, job, socket });
+    const args = [...(helper ? helperClaudeArgs({ model }) : chiefClaudeArgs({ model, cwd, job, socket })), ...(api ? ["--max-budget-usd", String(CHIEF_API_MAX_USD)] : [])];
+    if (api && !chiefApiEnv(process.env)) return resolve({ code: 1, out: "", err: "WP_ANTHROPIC_API_KEY is not in this run's environment" });
     // No West Peek plan token: the named stop WP_SEAT_TOKEN_MISSING, never a session on the Mac login.
-    if (!seatTokenPresent(process.env)) return resolve({ code: -1, out: "", err: SEAT_TOKEN_MISSING_WHY, stopped: SEAT_TOKEN_MISSING_WHY });
+    if (!api && !seatTokenPresent(process.env)) return resolve({ code: -1, out: "", err: SEAT_TOKEN_MISSING_WHY, stopped: SEAT_TOKEN_MISSING_WHY });
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
-      env: claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
+      env: api ? claudeApiEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) : claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
     let out = "";
     let err = "";
     let stopped;
@@ -528,19 +536,38 @@ export async function run(job, ctx, dependencies = {}) {
     const attachments = await stageChiefAttachments({ job, directory, env: ctx.env, signal, progress }, dependencies.loadAttachment);
     staged = attachments;
     const instructions = readFileSync(PROMPT_FILE, "utf8");
+    const table = loadRoles().table;
+    const runAgy = dependencies.runAgy ?? (({ prompt, model, cwd, signal }) => spawnAgy({ prompt, model, cwd, signal }));
     const seats = {
       claude_code: { label: "Claude Code", invoke: dependencies.runClaude ?? spawnClaude, spent: claudeSpentUsage, result: RESULT_FILE },
       codex: { label: "Codex", invoke: dependencies.runCodex ?? spawnCodex, spent: codexSpentUsage, result: "codex-result-SESSION.json" },
+      claude_api: { label: "The Claude API (West Peek's key)", invoke: (o) => (dependencies.runClaude ?? spawnClaude)({ ...o, model: chiefApiModel(table), api: true }),
+        spent: () => null, result: RESULT_FILE },
     };
+    const seatFor = (key) => seats[key] ?? (key.startsWith("agy:")
+      ? { label: `${key.slice(4)} via agy`, invoke: (o) => runAgy({ ...o, model: key.slice(4) }), spent: () => null, result: "agy-result-SESSION.json" } : null);
     const routing = [];
     const limits = [];
-    // Her backup switch is off by default (10 Dec 2026): Codex is a chief's seat only when the Worker stamped it on at the claim.
-    for (const key of chiefSeats(loadRoles().table, job.backup_lanes_on === true)) {
-      const seat = seats[key];
-      if (signal.aborted) break;
+    // THE PLAN'S ORDER (chief_session.lanes, her ruling 14 Dec 2026). Her backup switch is off by default (10 Dec 2026):
+    // agy and Codex are a chief's seats only when the Worker stamped it on at the claim.
+    for (const key of chiefSeats(table, job.backup_lanes_on === true)) {
+      const seat = seatFor(key);
+      if (!seat || signal.aborted) break;
       const noTextMaterials = job.materials_readable === false || job.attachments?.length;
       if (key === "codex" && (noTextMaterials || !(dependencies.codexUsable ?? codexSeatUsable)().ok)) {
         routing.push(noTextMaterials ? "Codex skipped because this turn needs access to its materials." : "Codex skipped because the ChatGPT subscription seat was unavailable.");
+        continue;
+      }
+      if (key.startsWith("agy:")) {
+        const usable = (dependencies.agyUsable ?? agyUsable)(agyGroupOf(key.slice(4)));
+        if (noTextMaterials || !usable.ok) {
+          routing.push(noTextMaterials ? `${seat.label} skipped because this turn needs access to its materials.` : `${seat.label} skipped: ${usable.why}.`);
+          continue;
+        }
+      }
+      // The API is last: only after the free lanes had their turn in the Worker (job.free_lanes_tried).
+      if (key === "claude_api" && job.free_lanes_tried !== true) {
+        routing.push("The Claude API waits until the free lanes have had their turn.");
         continue;
       }
       const resultPath = path.join(workDir, seat.result);
@@ -568,11 +595,11 @@ export async function run(job, ctx, dependencies = {}) {
         continue;
       }
       const result = readSessionResult(readChiefResult(resultPath));
-      const reason = key === "claude_code" ? "the primary interactive seat" : "the subscription fallback for the unavailable primary seat";
+      const reason = key === "claude_code" ? "the primary interactive seat" : key === "claude_api" ? "the capped last lane, after every seat and free lane" : "the fallback for the unavailable primary seat";
       return { ...result, routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
     }
     if (signal.aborted) return { phase: PHASE, status: "failed", reason: "The session was stopped.", routing };
-    return { phase: PHASE, status: "failed", reason: "Neither subscription seat could take the turn.", model_unavailable: true,
+    return { phase: PHASE, status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true,
       waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
   } finally {
     try { await tools?.close(); await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
