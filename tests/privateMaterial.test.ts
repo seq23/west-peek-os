@@ -1,34 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { privateMaterialConstraint, privateMaterialSentence } from "../src/shared/intake/privateMaterial";
-import { PASSAGE_WORDS, privateDocsIn, privateProof, privateSentenceIn } from "../scripts/lib/private-proof.mjs";
+import { privateMaterialConstraint } from "../src/shared/intake/askReading";
+import { PASSAGE_WORDS, privateDocsIn, privateProof, privateSentenceOf } from "../scripts/lib/private-proof.mjs";
 
 /**
- * #357 (13 Nov 2026): a partner's "keep this private" in a build request rides on the job as a standing constraint and
- * keeps it private-model-only (webPropertyChange.parkPhase). The phrasing below is a stand-in of the same shape, not
- * the partner's text.
+ * #357 (13 Nov 2026), reworked 15 Dec 2026 (wc_540eb071): a partner's "keep this private" is what the chief READS in his
+ * words (`askReading.ts`), never a word list. The sentence below is the 13 Nov request's own, quoted by her ruling; the
+ * rest is invented. The model's reading is stubbed; `tests/askReading.test.ts` runs it through the real first-read path.
  */
-describe("a partner's privacy instruction is read off the request", () => {
-  it("finds the sentence that asks for privacy, in the shapes partners write it", () => {
-    const req = "We're ready to build the site. Start with the plan in the folder. The plan doc is for you two and me only, so please don't copy or forward it. The brand folder will fill in.";
-    expect(privateMaterialSentence([req])).toBe("The plan doc is for you two and me only, so please don't copy or forward it.");
-    expect(privateMaterialSentence(["Use the deck. Keep this private."])).toBe("Keep this private.");
-    expect(privateMaterialSentence(["The pricing sheet is confidential."])).toBe("The pricing sheet is confidential.");
-    expect(privateMaterialSentence([null, "Do not forward the numbers doc to anyone."])).toBe("Do not forward the numbers doc to anyone.");
-  });
-
-  it("NEGATIVE: an ordinary request carries no privacy rule", () => {
-    for (const plain of [
-      "Change the hero copy on westpeekproductions.com and add the new logo from the folder.",
-      "Add a private beta sign-up form and a privacy policy page.",
-      "Copy the footer from the main site and forward the contact form to Scooter.",
-      // wc_540eb071 (15 Dec 2026): a preview-only ask is not a private document.
-      "Send me the preview link. Don't publish anything yet.",
-      "Please don't post it live until I've looked.",
-    ]) {
-      expect(privateMaterialSentence([plain]), plain).toBeNull();
-    }
-  });
-
+describe("the constraint a private reading puts on a job", () => {
   it("the constraint quotes the partner and forbids every public surface", () => {
     const c = privateMaterialConstraint("Keep this private.");
     expect(c).toContain('"Keep this private."');
@@ -44,7 +23,7 @@ describe("a partner's privacy instruction is read off the request", () => {
  */
 describe("BUILD proves what is private in the private document stayed out of the PR (#357)", () => {
   const SENTENCE = "The ledger doc is for you two and me only, so please don't copy or forward it.";
-  const CONSTRAINTS = ["Scooter's own track is never in the vote", privateMaterialConstraint(SENTENCE)];
+  const READING = { privacy: SENTENCE, live: "unstated" as const };
   const PATHS = ["00-start/Read me first.txt", "00-start/Orchard ledger v3", "01-site/Site brief.txt"];
   const DOC = "00-start/Orchard ledger v3";
   const SECRET = [
@@ -61,11 +40,12 @@ describe("BUILD proves what is private in the private document stayed out of the
   // The partner's public material: his README names the ledger as the source for the site.
   const README = "Start here. The ledger is the source for the website. The site brief has the page list.";
   const diffOf = (...added: string[]) => ["diff --git a/site/index.html b/site/index.html", "--- a/site/index.html", "+++ b/site/index.html", "@@ -1,2 +1,9 @@", " <main>", ...added.map((l) => `+${l}`), " </main>"].join("\n");
-  const run = (diff: string | null, publicTexts: string[] = [README]) => privateProof({ constraints: CONSTRAINTS, paths: PATHS, docs, diff, publicTexts });
+  const run = (diff: string | null, publicTexts: string[] = [README]) => privateProof({ reading: READING, paths: PATHS, docs, diff, publicTexts });
 
   it("the Worker's constraint is the one the Mac reads, and it names the document by the partner's own word or by a private file name", () => {
-    expect(privateSentenceIn(CONSTRAINTS)).toBe(SENTENCE);
-    expect(privateSentenceIn(["Scooter's own track is never in the vote"])).toBeNull();
+    expect(privateSentenceOf({ reading: READING })).toBe(SENTENCE);
+    expect(privateSentenceOf({ reading: { privacy: null, live: "preview_only" } })).toBeNull();
+    expect(privateSentenceOf({}), "a job with no reading is unknown, never 'not private'").toBeUndefined();
     expect(privateDocsIn(PATHS, SENTENCE), "'ledger' is his word for it").toEqual([DOC]);
     expect(privateDocsIn(["a/Plan (full, private)", "a/Site brief.txt"], "Keep this private.")).toEqual(["a/Plan (full, private)"]);
   });
@@ -109,13 +89,19 @@ describe("BUILD proves what is private in the private document stayed out of the
 
   it("a privacy rule with nothing checked is a failure: no document identified, the document unreadable, or the diff unreadable", () => {
     const clean = diffOf("<h1>Welcome</h1>");
-    const none = privateProof({ constraints: CONSTRAINTS, paths: ["01-site/Site brief.txt"], docs: [], diff: clean, publicTexts: [README] });
+    const none = privateProof({ reading: READING, paths: ["01-site/Site brief.txt"], docs: [], diff: clean, publicTexts: [README] });
     expect(none).toMatchObject({ ok: false, checked: 0 });
-    const unreadable = privateProof({ constraints: CONSTRAINTS, paths: PATHS, docs: [{ path: DOC, text: null }], diff: clean, publicTexts: [README] });
+    const unreadable = privateProof({ reading: READING, paths: PATHS, docs: [{ path: DOC, text: null }], diff: clean, publicTexts: [README] });
     expect(unreadable.ok).toBe(false);
     expect(unreadable.reason).toContain("could not be read");
     expect(run(null).ok).toBe(false);
     // No privacy rule on the job: nothing to prove, nothing fails.
-    expect(privateProof({ constraints: ["Scooter's own track is never in the vote"], paths: PATHS, docs: [], diff: clean })).toEqual({ ok: true, checked: 0, line: null });
+    expect(privateProof({ reading: { privacy: null, live: "unstated" }, paths: PATHS, docs: [], diff: clean })).toEqual({ ok: true, checked: 0, line: null });
+  });
+
+  it("NO READING on the job fails the proof as unknown, never passes as 'not private'", () => {
+    const out = privateProof({ reading: undefined, paths: PATHS, docs, diff: "x" });
+    expect(out.ok).toBe(false);
+    expect(out.reason).toContain("unknown");
   });
 });

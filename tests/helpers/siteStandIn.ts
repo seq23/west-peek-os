@@ -1,4 +1,5 @@
 import { replyIntent } from "./aiShapes";
+import { askReadingAnswer } from "./askReadingStandIn";
 
 /**
  * A STAND-IN for the model's read of which site an email is about, in tests (9 Dec 2026). Since the site comes from the
@@ -57,6 +58,8 @@ export function withSiteRead(actual: RunAi): RunAi {
     ...actual,
     runAi: (async (env: Parameters<RunAi["runAi"]>[0], input: Parameters<RunAi["runAi"]>[1]) => {
       const prompt = (input as { inputs?: string[] }).inputs?.join("\n") ?? "";
+      const reading = askReadingAnswer(prompt);
+      if (reading !== null) return { run: { id: "run_ask_reading_stand_in", status: "COMPLETED", output_text: reading, failure_reason: null } } as never;
       const list = /\nThe sites:\n([\s\S]*?)\nHints \(not the answer\)/.exec(prompt)?.[1];
       const words = /"""\n([\s\S]*?)\n"""/.exec(prompt)?.[1];
       const hints = /\nHints \(not the answer\): ([^\n]*)/.exec(prompt)?.[1] ?? "";

@@ -419,6 +419,8 @@ export async function announceOutcome(
   card: SweepCard,
   outcome: "DONE" | "BLOCKED" | "HANDED_ON",
   detail: string,
+  /** A fault the requester cannot clear though its block reason is not a lane's (a refused push, #752): told like a technical block. */
+  opts: { technical?: boolean } = {},
 ): Promise<{ emailed: string | null }> {
   if (card.kind === PARTNER_SESSION_KIND) {
     const session = await (await import("./partnerSession")).readSession(env, card.id);
@@ -554,7 +556,7 @@ export async function announceOutcome(
   if (outcome === "BLOCKED" && addressee) {
     const requester = (card.requested_by_email ?? "").trim().toLowerCase();
     const noRequesterToTell = !requester;
-    const technicalAndUnreachableByRequester = isTechnicalBlock(blockRow?.block_reason) && requester !== addressee.email;
+    const technicalAndUnreachableByRequester = (isTechnicalBlock(blockRow?.block_reason) || opts.technical === true) && requester !== addressee.email;
     if (noRequesterToTell || technicalAndUnreachableByRequester) {
       const reply = await replyToRequester(
         env,
@@ -827,6 +829,16 @@ async function firstSeatWaitAt(env: Env, cardId: string): Promise<number | null>
  */
 export function isSeatTrouble(text: string | null | undefined): boolean {
   return isSeatNoAnswer(text) || isSeatWait(text);
+}
+
+/**
+ * A PUSH THE REPO REFUSED IS THE LANE'S FAULT, NEVER THE PARTNER'S (#752, 15 Dec 2026, wc_540eb071). Three BUILDs were thrown
+ * away at `git push` because no runner key could write, and the card blocked as "tried and could not finish" on Scooter. No answer
+ * he could type fixes a key: the stop names who runs the lanes. The runner's own NAMED STOP, or git's own refusal words.
+ */
+export function isPushRefused(text: string | null | undefined): boolean {
+  const t = String(text ?? "");
+  return /NAMED STOP \[PUSH_REFUSED\]|Permission to \S+ denied|Write access to repository not granted|The requested URL returned error: 403|\[remote rejected\]/i.test(t);
 }
 
 async function noteFailedAttempt(env: Env, card: SweepCard, line: string, now: Date): Promise<void> {
@@ -1400,7 +1412,9 @@ export async function sweepOnce(
     await appendFailureNote(env, card.id, detail);
     // A search no route could do is a fault in the routes, which Scooter cannot clear: it names who runs them.
     // A seat that never answered is the same: a fault in the Mac's seats, never the partner's to clear.
-    const who = isProductionsKind(card.kind) && !searchStopped && !seatTrouble ? ("SCOOTER" as const) : ("SEQUOIA" as const);
+    // A refused push is a key or lane fault (#752): hers, like a seat.
+    const pushRefused = isPushRefused(`${lane.raw} ${detail}`);
+    const who = isProductionsKind(card.kind) && !searchStopped && !seatTrouble && !pushRefused ? ("SCOOTER" as const) : ("SEQUOIA" as const);
     const employee = await employeeName(env, card.owner_id);
     /*
      * WHICH BLOCK THIS IS, AND WHY IT MATTERS THAT THEY ARE DIFFERENT.
@@ -1432,7 +1446,7 @@ export async function sweepOnce(
       now,
     );
     // A Productions notice goes to Scooter's desk; a seat that never answered is not his to clear, so it stays on hers (the block).
-    if (!(seatTrouble && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why);
+    if (!((seatTrouble || pushRefused) && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why, { technical: pushRefused });
     // Whatever the partners were told, the developer always gets the red alarm, once per block.
     await emailDeveloperStuck(env, card, { employee, why, detail, refusal }).catch(() => undefined);
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" blocked after ${card.work_attempts} failed attempt(s) and handed to you: ${detail.slice(0, 140)}`, card, outcome: "BLOCKED" };

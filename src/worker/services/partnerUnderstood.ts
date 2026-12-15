@@ -21,6 +21,7 @@ import { TAKEN_OVER_PREFIX, isTakenOver } from "../../shared/work/takeover";
 import { notifyQuietly } from "./notifications";
 import { workSweepDueNow } from "./sweepNow";
 import { PREVIEW_PARTNER } from "../../shared/registry/partners";
+import { READING_FIELDS, READING_PROMPT, readingOf, type AskReading } from "../../shared/intake/askReading";
 import { SECTION_MAX_LINES } from "../../shared/email/execEmail";
 
 /**
@@ -544,6 +545,8 @@ export interface Brief {
   files: Array<{ filename: string; purpose: string | null }>;
   /** Who read it: CLAUDE, CODEX, WORKERS_AI, GEMINI, or null for the OS's own read. */
   reader: string | null;
+  /** What he meant about privacy and going live (`askReading.ts`); null when the reader gave none. */
+  reading?: AskReading | null;
 }
 
 export async function understand(
@@ -619,7 +622,7 @@ export async function understand(
   const questions = parsed ? [...parsed.questions, ...askedHolds] : questionsOf(written);
   const unclear = parsed ? parsed.unclear : [];
   const files = fileNames.map((filename) => ({ filename, purpose: parsed?.files.find((f) => f.filename === filename)?.purpose ?? null }));
-  const brief = (asks: string[]): Brief => ({ asks, holds, questions, unclear, files, reader, decision: parsed?.decision ?? null });
+  const brief = (asks: string[]): Brief => ({ asks, holds, questions, unclear, files, reader, decision: parsed?.decision ?? null, reading: parsed?.reading ?? null });
   const common = { runId, runIds, readerFailed: parsed ? false : readerFailed, readersTried };
   // A line is shown to him once: one the reader kept as a hold is not listed again as noted.
   const notHold = (n: string) => !holds.some((h) => norm(h) === norm(n));
@@ -671,15 +674,16 @@ export const UNDERSTOOD_OUTPUT = structuredOutput(
     files: z.array(z.object({ filename: z.string(), purpose: z.string() })).describe("what each attached file is for"),
     next: z.string().nullable().describe("what happens next, one plain sentence"),
     decision: FIRST_READ_DECISION.nullable(),
+    ...READING_FIELDS,
   }),
 );
 
 const unquote = (s: string) => s.trim().replace(/^["“]|["”]$/g, "").trim();
 
 /** The checked first read, kept only where it is his: asks, holds, questions and unclear words must be found in what he wrote; a file must really be on the card. */
-export function parseUnderstood(text: string, written: string, files: readonly string[] = []): { asks: string[]; next: string | null; none: boolean; holds: string[]; questions: string[]; unclear: Array<{ words: string; missing: string }>; files: Array<{ filename: string; purpose: string }>; decision: FirstReadDecision | null } {
+export function parseUnderstood(text: string, written: string, files: readonly string[] = []): { asks: string[]; next: string | null; none: boolean; holds: string[]; questions: string[]; unclear: Array<{ words: string; missing: string }>; files: Array<{ filename: string; purpose: string }>; decision: FirstReadDecision | null; reading: AskReading | null } {
   const read = readStructured(UNDERSTOOD_OUTPUT, text);
-  if (!read) return { decision: null, asks: [], next: null, none: false, holds: [], questions: [], unclear: [], files: [] };
+  if (!read) return { decision: null, reading: null, asks: [], next: null, none: false, holds: [], questions: [], unclear: [], files: [] };
   const body = norm(written);
   const his = (w: string) => w.length >= 3 && body.includes(norm(w));
   const asks: string[] = [];
@@ -711,7 +715,7 @@ export function parseUnderstood(text: string, written: string, files: readonly s
   }
   const decision = parseDecision(read.decision);
   if (decision?.elsewhere) decision.elsewhere = decision.elsewhere.map((e) => ({ ...e, words: unquote(e.words) })).filter((e) => his(e.words));
-  return { decision, asks: asks.slice(0, MAX_ASKS), next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes };
+  return { decision, asks: asks.slice(0, MAX_ASKS), next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes, reading: readingOf(read) };
 }
 
 /** How much of the OS's OTHER context (profile, practices, the card) rides beside the brain's sections, which are never cut. */
@@ -730,6 +734,7 @@ export function understoodPrompt(subject: string, written: string, files: readon
     "decision: always give it. Choose the actual kind: approve = he approves what he was shown to go ahead or go live as it is, with nothing to change first (restating what to publish is still approve); change = he asks for anything to be added, changed, removed or redone, even beside questions, a thank-you or a later approval (\"not approved yet\", \"changes first\", \"two more for the list\" are change, never approve); question = he only asks questions and asks for no change; stop = he says to stop or hold it; nothing = none of these. changes: true whenever he asks for any addition or change at all, whatever the kind. A site mentioned only as separate from the work is not the property. A project or dashboard is not a person. Asking to confirm a plan is not approving it. Use null when unspecified.",
     `In decision: handOffTo is the person he hands this work to, only when he actually hands it over now (never when he doubts it, negates it, makes it conditional, quotes someone or asks). takeBack is true only when he takes the work back himself now. cc lists the people he asks to copy on the finished email (empty when none). backBy is the last day (YYYY-MM-DD) of the window he says he will come back to this by ("this weekend" is that Sunday), counting from today, ${today}; null when he names none. deadline is a deadline he sets for the work ("by Monday noon", "today", "asap"): his exact words, and that time as Central YYYY-MM-DDTHH:MM (a day with no hour is 17:00 that day; "asap" is two hours after he wrote; he wrote at ${central(wrote)} Central); null when he sets none. handOffAnswer is his answer to the hand-off question Porter asked him, when one is shown below: yes only when he plainly confirms it, no when he declines it, unsure otherwise; null when no question is shown.`,
     "none: true only if he asks for nothing (a thank-you, an FYI); decision is still given.",
+    READING_PROMPT,
     "elsewhere and aboutThisCard: only when HIS OTHER OPEN JOBS are listed below. He often replies on whichever email is on top, so judge by what he asks for, not the subject line: a part about a different site, page or project that one of those jobs is building belongs to that job (give its id and his exact words for that part). A part that fits this card stays here. aboutThisCard is false only when no part of it is about this card.",
     ...(known.trim()
       ? [
@@ -917,6 +922,7 @@ async function saveBrief(env: Env, messageId: string, brief: Brief): Promise<voi
       questions: brief.questions.slice(0, BRIEF_LIST_BOUND),
       unclear: brief.unclear.slice(0, BRIEF_LIST_BOUND),
       files: brief.files,
+      ...(brief.reading ? { reading: brief.reading } : {}),
       more: { holds: Math.max(0, brief.holds.length - BRIEF_LIST_BOUND), questions: Math.max(0, brief.questions.length - BRIEF_LIST_BOUND), unclear: Math.max(0, brief.unclear.length - BRIEF_LIST_BOUND) },
     }), brief.reader ?? "OS")
     .run();

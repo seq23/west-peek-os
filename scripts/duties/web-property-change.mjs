@@ -69,7 +69,7 @@ import { promisify } from "node:util";
 import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
-import { plainText, privateDocsIn, privateProof, privateSentenceIn } from "../lib/private-proof.mjs";
+import { plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
 import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
@@ -190,6 +190,7 @@ export function liveLandGate(states) {
  * which the partner reads in the plan or preview email, and the free work goes on.
  */
 export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
+export const PUSH_REFUSED_STOP = "NAMED STOP [PUSH_REFUSED]";
 const SPEND_WORDS = /\b(?:buy|purchase|checkout|subscribe|paid[-_ ]?plan|plan[-_ ]?upgrade|register[-_ ]?domain|domains?[-_ ]?(?:register|buy|purchase)|app[-_ ]?store[-_ ]?fee|developer[-_ ]?program)\b/i;
 
 /** The paid items the model listed and did not buy, in a few words each; empty when none. */
@@ -1358,7 +1359,10 @@ function branchIsAncestor(worktree, branch) {
 async function ensureStagedPr(names, job, progress) {
   const open = await prFor(names.worktree, names.branch).catch(() => null);
   if (open?.state === "OPEN") return open;
-  await git(names.worktree, "push", "-q", "-u", "origin", names.branch);
+  // A REFUSED PUSH IS THE LANE'S, NEVER THE PARTNER'S (#752, wc_540eb071): a key that cannot write says so by name.
+  await git(names.worktree, "push", "-q", "-u", "origin", names.branch).catch((err) => {
+    throw new Error(`${PUSH_REFUSED_STOP} git could not push ${names.branch}: ${String(err instanceof Error ? err.message : err).slice(0, 300)}`);
+  });
   const was = job.pr?.url ? ` It replaces ${job.pr.url} once approved.` : "";
   await sh("gh", ["pr", "create", "--base", "main", "--head", names.branch, "--title", `Staged rebuild of ${names.stagedFrom}`, "--body", `A rebuild staged on its own branch and preview so the preview the partner holds (${names.stagedFrom}) stays as it was until this one passes.${was}`], { cwd: names.worktree });
   progress(`opened the staged PR for ${names.branch}`);
@@ -1376,8 +1380,9 @@ async function prFor(worktree, branch) {
  */
 /** #357: gather what `privateProof` needs (manifest paths, the named documents' text, the PR's diff) and return its verdict. */
 async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
-  const constraints = job?.constraints ?? [];
-  const sentence = privateSentenceIn(constraints);
+  const sentence = privateSentenceOf(job);
+  // The chief's reading of his words decides it (15 Dec 2026); a job with none is unknown, never "not private".
+  if (sentence === undefined) return privateProof({ reading: undefined, paths: [], docs: [], diff: null });
   if (sentence === null) return { ok: true, checked: 0, line: null };
   let paths = [];
   try {
@@ -1419,7 +1424,7 @@ async function privateProofFor(job, driveDir, worktree, ctx, jobDir, progress) {
     }
   }
   progress(`private-document check over ${docs.filter((d) => d.text).length} document(s)`);
-  return privateProof({ constraints, paths, docs, diff, publicTexts });
+  return privateProof({ reading: job.reading, paths, docs, diff, publicTexts });
 }
 
 /**

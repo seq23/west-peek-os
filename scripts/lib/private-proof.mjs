@@ -2,7 +2,7 @@
  * WHAT IS PRIVATE IN A PRIVATE DOCUMENT STAYS OUT OF THE PR (13 Nov 2026, issue #357).
  *
  * A partner's "keep this private" rides on the job as a standing constraint
- * (`src/shared/intake/privateMaterial.ts`). That constraint is an instruction to a model; this is
+ * (`src/shared/intake/askReading.ts`, read from his words by the chief). That constraint is an instruction to a model; this is
  * the check. After BUILD opens its PR, the script itself finds the private document(s) in the
  * package, reads them, and compares them with what the PR adds.
  *
@@ -25,17 +25,17 @@
  * A failure never repeats the document's words. Safety, not wording: this check stays
  * (tests/privateMaterial.test.ts).
  */
-export const PRIVATE_MARK = "PRIVATE MATERIAL";
 export const PASSAGE_WORDS = 8;
 
-/** The partner's sentence, out of the job's standing constraints; null when the job carries no privacy rule. */
-export function privateSentenceIn(constraints) {
-  for (const c of Array.isArray(constraints) ? constraints : []) {
-    const text = String(c ?? "");
-    if (!text.startsWith(PRIVATE_MARK)) continue;
-    return /the partner wrote: "([\s\S]*?)"\. Use that material/.exec(text)?.[1] ?? text;
-  }
-  return null;
+/**
+ * The partner's own privacy sentence, from the chief's reading of his words that rides on the job (`job.reading`,
+ * `src/shared/intake/askReading.ts`): a string, null when he asked for none, or undefined when the job carries no
+ * reading at all. No word list decides it (15 Dec 2026, wc_540eb071).
+ */
+export function privateSentenceOf(job) {
+  const r = job?.reading;
+  if (!r || typeof r !== "object" || !("privacy" in r)) return undefined;
+  return typeof r.privacy === "string" && r.privacy.trim() ? r.privacy.trim() : null;
 }
 
 const words = (s) => String(s ?? "").toLowerCase().normalize("NFKD").match(/[a-z0-9]+/g) ?? [];
@@ -164,8 +164,10 @@ export function passagesIn(docText, diff, publicTexts = []) {
  * THE VERDICT. `docs` = [{ path, text | null }] for the files `privateDocsIn` named (text null = unreadable);
  * `publicTexts` = the partner's request and the package's other documents.
  */
-export function privateProof({ constraints, paths, docs, diff, publicTexts = [] }) {
-  const sentence = privateSentenceIn(constraints);
+export function privateProof({ reading, paths, docs, diff, publicTexts = [] }) {
+  const sentence = privateSentenceOf({ reading });
+  // No reading is never "no privacy": the build waits for the chief's reading rather than pass on a guess.
+  if (sentence === undefined) return { ok: false, checked: 0, reason: "the chief's reading of the partner's words is not on the job, so whether anything is private is unknown" };
   if (sentence === null) return { ok: true, checked: 0, line: null };
   const named = privateDocsIn(paths, sentence);
   if (named.length === 0) return { ok: false, checked: 0, reason: "the partner asked for a document to stay private, but no file in the package could be identified as that document (none is named private or confidential, and none carries a word of the partner's sentence), so nothing proves it stayed out of the PR" };

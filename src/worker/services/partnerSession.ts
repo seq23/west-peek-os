@@ -26,7 +26,7 @@ import { appendEvent } from "../events";
 import { abandonRun, parkRun, readRun, type SeatRunRow } from "../ai/subscriptionSeats";
 import { redactInputs } from "../ai/scrub";
 import modelOrder from "../../shared/ai/modelOrder.json";
-import { privateMaterialSentence } from "../../shared/intake/privateMaterial";
+import { cardReading } from "./askReading";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { notifyQuietly } from "./notifications";
@@ -629,7 +629,13 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
     return;
   }
   const evidence = [payload.request, ...payload.corrections, ...payload.answers, ...payload.drive_files.flatMap((file) => [file.title, file.text])];
-  if (privateMaterialSentence(evidence)) {
+  // What he meant about privacy is the chief's reading of his words (15 Dec 2026); no reading yet means no free-lane draft.
+  const reading = await cardReading(env, { id: card.id, firm_scope: card.firm_scope }, [payload.request, ...payload.corrections, ...payload.answers]);
+  if (!reading.ok) {
+    routing.push(`Text draft skipped: ${reading.reason}.`);
+    return;
+  }
+  if (reading.privacy) {
     routing.push("Text draft skipped because the materials were marked private.");
     return;
   }
