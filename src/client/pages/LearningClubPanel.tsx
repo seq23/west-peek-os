@@ -1108,6 +1108,7 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
             className="small"
             style={{ width: "100%", marginTop: "10px" }}
             rows={2}
+            aria-label={`Notes for Wynn on the answer to ${reply.brand}`}
             placeholder="What to change (optional)"
             value={note}
             onChange={(e) => setNote(e.target.value)}
