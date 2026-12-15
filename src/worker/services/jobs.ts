@@ -717,6 +717,8 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `${d.addressRefused?.length ? `; address failed NeverBounce: ${d.addressRefused.join(", ")}` : ""}` +
         `${d.threadHeld?.length ? `; NAMED STOP [TLC_BRAND_THREAD_NOT_FOUND] follow-up not sent, no conversation to reply on in her mailbox: ${d.threadHeld.join(", ")}` : ""}` +
         `${d.addressWaiting ? `; ${d.addressWaiting} first email(s) waiting for NeverBounce` : ""}` +
+        `${d.ruleHeld?.length ? `; held by the club's stage, the pilot rule or a shared inbox: ${d.ruleHeld.join(", ")}` : ""}` +
+        `${d.capWaiting?.length ? `; ${d.capWaiting.length} first email(s) waiting for a slot (ten brands in play per club): ${d.capWaiting.join(", ")}` : ""}` +
         `${d.leftForNextPass?.length ? `; ${d.leftForNextPass.length} left for the next pass (time budget): ${d.leftForNextPass.join(", ")}` : ""}` +
         `${d.gate.open ? "" : ` (sending is off: ${d.gate.reasons.join("; ")})`}; notice: ${out.notice}${d.replies ? `; ${d.replies}` : ""}` +
         `${claim.released ? `; closed ${claim.released} earlier pass(es) killed at the 15-minute limit` : ""}.`,

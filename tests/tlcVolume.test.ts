@@ -154,12 +154,15 @@ describe("Wynn's ten a week, nearest club first", () => {
 
     // The same week: nothing more, however many passes run.
     expect((await promoteProspects(env, new Date("2026-11-12T10:00:00.000Z"))).promoted).toEqual([]);
-    // The next week: the rest of the list.
+    // The next week, both clubs still have ten brands in play (at most ten, 14 Dec 2026): nothing more goes in.
+    expect((await promoteProspects(env, new Date("2026-11-16T10:00:00.000Z"))).promoted).toEqual([]);
+    // Two January brands and three February brands say no: their places go to the rest of the list.
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'DECLINED', stop_reason = 'DECLINED' WHERE id IN (SELECT id FROM tlc_deal WHERE event_id = 'tlc_2027-01' ORDER BY brand LIMIT 2) OR id IN (SELECT id FROM tlc_deal WHERE event_id = 'tlc_2027-02' ORDER BY brand LIMIT 3)").run();
     const next = await promoteProspects(env, new Date("2026-11-16T10:00:00.000Z"));
     expect(next.promoted.sort()).toEqual(["Feb 10 (February 2027)", "Feb 11 (February 2027)", "Feb 12 (February 2027)", "Jan 09 (January 2027)", "Jan 10 (January 2027)"].sort());
     // Every promoted brand went in through the one insert, at drip step 0, and the list remembers it.
     expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_prospect WHERE promoted_at IS NOT NULL AND deal_id IS NOT NULL").first<{ n: number }>())!.n).toBe(27);
-    expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_deal WHERE stage = 'PROSPECT' AND drip_step = 0").first<{ n: number }>())!.n).toBe(28);
+    expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_deal WHERE stage = 'PROSPECT' AND drip_step = 0").first<{ n: number }>())!.n).toBe(23);
   });
 
   it("the half-hour pass moves the week's brands into the drip and drafts them, nothing sent while the gate is shut", async () => {

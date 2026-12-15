@@ -181,13 +181,15 @@ describe("2 · follow-ups to unnamed contacts are held", () => {
     await emailed("person", MAYA);
     const out = await drip();
     expect(out.heldForName).toEqual(["inbox"]);
-    expect(out.followUpsQueued).toBe(1);
+    // Hands-off mode is off: the named person's follow-up is a draft for her, not a policy decision.
+    expect(out.awaitingApproval).toBe(1);
+    expect(out.followUpsQueued ?? 0).toBe(0);
     expect(await held("inbox")).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/no named partnership person/) });
     expect((await one<{ state: string }>("SELECT state FROM tlc_drip_message WHERE id = 'm0_inbox'"))!.state).toBe("SENT");
     // Even when something gives it a date again (an auto-reply's return date does), it stays held.
     await run("UPDATE tlc_deal SET next_send_at = ?1 WHERE id = 'inbox'", NOW.toISOString());
-    // Human approval releases the named person's queued follow-up (DRIP_STEP_2_POLICY disabled).
-    await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE decided_by = 'policy:drip_step_2' AND state = 'approved'");
+    // Her approval releases the named person's follow-up.
+    await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id IN (SELECT approval_card_id FROM tlc_drip_message WHERE deal_id = 'person' AND state = 'AWAITING_APPROVAL')");
     for (const m of [30, 60]) {
       const next = await drip(new Date(NOW.getTime() + m * 60_000));
       expect(next.followUpsQueued ?? 0).toBe(0);
@@ -301,7 +303,10 @@ describe("3 · February is a free pilot", () => {
     await openGate();
     await deal("febdeal", { ...MAYA, event_id: "tlc_2027-02" });
     await drip();
-    expect((await one<{ body: string }>("SELECT body FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!.body).toContain(PILOT_WORDS);
+    // Since 15 Dec 2026 (TLC fix 3) the pilot rule runs where the draft is written: the email is held, never filed for approval.
+    const feb = (await one<{ body: string; state: string; held_reason: string }>("SELECT body, state, held_reason FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!;
+    expect(feb.body).toContain(PILOT_WORDS);
+    expect(feb).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/free pilot/) });
     expect(withPilotLine("Hi,\n\nx", { month: "2027-03", pilot: 0 })).toBe("Hi,\n\nx");
   });
 

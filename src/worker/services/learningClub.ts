@@ -1,4 +1,5 @@
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
+import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
 import { recordFloor } from "./floorLog";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -610,13 +611,16 @@ export interface DailyResult {
  * DROPPED: CANCELLED with dropped_at and the reason (never deleted), its waiting brand drafts are held so nothing more
  * goes for it, and its topic goes back on the ideas list. Wynn says so in the Monday roundup. Returns true when dropped.
  */
+/** The stage a club takes when its topic is ready: SPONSOR_SEARCH, unless it is a free pilot or already further on. */
+export const OPEN_FOR_SPONSORS_SQL = "CASE WHEN COALESCE(pilot, 0) = 1 THEN stage WHEN stage IS NULL OR stage = 'IDEA' THEN 'SPONSOR_SEARCH' ELSE stage END";
+
 export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<boolean> {
   if (isPilot(ev) || ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
   if (!goNoGoReached(ev, now)) return false;
   const committed = await env.WP_OS_DB.prepare(`SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND stage IN (${COMMITTED_STAGES.map((x) => `'${x}'`).join(",")}) LIMIT 1`).bind(ev.id).first();
   if (committed) return false;
   const at = now.toISOString();
-  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
+  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
   await env.WP_OS_DB.prepare(
     "UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'the club was dropped at its go/no-go date' WHERE state = 'AWAITING_APPROVAL' AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)",
   ).bind(ev.id).run();
@@ -780,9 +784,14 @@ export interface DripResult {
   samplesHeld?: string[];
   /** Follow-ups not filed because their conversation could not be found in her mailbox (NAMED STOP, nothing sent). */
   threadHeld?: string[];
+  /** Emails held by the Dec 14 rules on the real send path (services/tlcSendChecks.ts): stage, pilot or a shared inbox. */
+  ruleHeld?: string[];
+  /** First emails waiting because their club already has ten brands in play; each goes when a slot frees up. */
+  capWaiting?: string[];
   /** Email 1s filed while the samples PDF could not be made yet (never held for it; made again on the next pass). */
   samplesPending?: string[];
   /** Follow-ups (email 2, with the samples PDF) queued to go on their own, decided by the drip-step-2 policy. */
+  /** Drip emails decided by the hands-off policy this pass (they go on the next pass, through every send check). */
   followUpsQueued?: number;
   /** Follow-ups that never went: the sequence passed day 14 (owner, 6 Nov 2026). Each has a HELD row saying so and counts in `held`. */
   sequenceEnded?: string[];
@@ -943,23 +952,6 @@ async function samplesPdfFor(env: Env, deal: TlcDealRow, ev: TlcEventRow, deps: 
   }
 }
 
-/**
- * THE FOLLOW-UPS GO ON THEIR OWN (owner, 4 Nov 2026, widened 6 Nov 2026: every brand email needs her approval except the
- * drip's follow-ups, emails 2 to 4). Their cards are decided by the policy (DRIP_STEP_2_POLICY), with the rule quoted,
- * never by a person: nobody read them. The authorizer accepts that decider for this card's object only, and the
- * executor's owner-approval guard lets only drip steps 2 to 4 through without her decision.
- */
-async function approveFollowUpByPolicy(env: Env, cardId: string, firmScope: string): Promise<void> {
-  const { DRIP_STEP_2_POLICY, DRIP_STEP_2_RULE } = await import("../../shared/tlc/dripPolicy");
-  await env.WP_OS_DB.batch([
-    env.WP_OS_DB.prepare("INSERT INTO approval_decision (id, approval_card_id, decision, decided_by, note) VALUES (?1, ?2, 'approved', ?3, ?4)")
-      .bind(`apd_${crypto.randomUUID()}`, cardId, DRIP_STEP_2_POLICY, DRIP_STEP_2_RULE),
-    env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = ?2, decided_at = ?3, decision_note = ?4 WHERE id = ?1 AND state IN ('drafted','pending_review')")
-      .bind(cardId, DRIP_STEP_2_POLICY, new Date().toISOString(), DRIP_STEP_2_RULE),
-  ]);
-  await appendEvent(env, { eventType: "approval.decided_by_policy", actorType: "system", actorId: "tlc_drip", objectType: "approval_card", objectId: cardId, firmScope, payload: { policy: DRIP_STEP_2_POLICY, rule: DRIP_STEP_2_RULE } });
-}
-
 /** The sequence the deals were last timed for; a different TLC_DRIP_DAYS re-times every live sequence once. */
 export const DRIP_TIMED_FOR_SETTING = "drip_timed_for_days";
 
@@ -1052,13 +1044,14 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   // 1 · Execute what a partner has approved (gate re-checked: a switch turned off stops it here).
   if (gate.open) {
     const approved = (await env.WP_OS_DB.prepare(
-      `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id FROM tlc_drip_message m
+      `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id, m.subject, m.body FROM tlc_drip_message m
          JOIN approval_card a ON a.id = m.approval_card_id
          LEFT JOIN tlc_deal d ON d.id = m.deal_id LEFT JOIN tlc_event e ON e.id = d.event_id
         WHERE m.state = 'AWAITING_APPROVAL' AND a.state = 'approved'
         ORDER BY e.month, m.created_at`,
-    ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string }>()).results ?? [];
+    ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string; subject: string; body: string }>()).results ?? [];
     const { EffectError, executeExternalEffect } = await import("../effects/executor");
+    const { dripHoldReason } = await import("./tlcSendChecks");
     /*
      * THE WARM-UP CAP IS ON WHAT GOES OUT (24 Oct 2026). She approves a whole batch from one email, so the
      * drafts are composed together and the slow warm-up (5 a day in week one, then 10, 20, 30) is applied
@@ -1086,6 +1079,17 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       if (!deal || deal.stop_reason) {
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'the brand answered or was stopped before it went' WHERE id = ?1").bind(m.id).run();
         continue;
+      }
+      // THE DEC 14 RULES, CHECKED AGAIN AT THE SEND (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts): the club's stage,
+      // the pilot rule and the shared-inbox ban. An approved email the rules refuse is held with why, never sent.
+      {
+        const club = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow & { stage?: string | null }>();
+        const rule = club ? dripHoldReason(club, deal, `${m.subject}\n${m.body}`) : "the club no longer exists";
+        if (rule) {
+          await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2 WHERE id = ?1").bind(m.id, rule.slice(0, 300)).run();
+          result.ruleHeld = [...(result.ruleHeld ?? []), brandDisplayName(deal.brand)];
+          continue;
+        }
       }
       // ANYONE AT THIS BRAND ASKED US TO STOP OR SAID NO, for any club: nothing more goes to it (owner, 16 Nov 2026).
       const brandGone = await brandStopped(env, deal.brand, deal.contact_email);
@@ -1155,6 +1159,8 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   }
 
   // 2 · Compose what is due.
+  const { approveByHandsOff, handsOffOn } = await import("./tlcHandsOff");
+  const handsOff = await handsOffOn(env);
   const due = (await env.WP_OS_DB.prepare(
     `SELECT d.* FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
       WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
@@ -1264,6 +1270,29 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       toFile = { subject: m.subject, text: m.text };
     }
     toFile = { ...toFile, text: withPilotLine(toFile.text, ev) };
+    // THE DEC 14 RULES WHERE THE DRAFT IS WRITTEN (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts). A club still at
+    // IDEA, a free pilot, a pitch naming a day while the club looks for sponsors, or a shared inbox: held, with why.
+    {
+      const { dripHoldReason, prospectCapWait } = await import("./tlcSendChecks");
+      const rule = dripHoldReason(ev, deal, `${toFile.subject}\n${toFile.text}`);
+      if (rule) {
+        await env.WP_OS_DB.prepare(
+          `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, ?5, 'HELD', ?6)
+           ON CONFLICT (deal_id, step) DO UPDATE SET subject = excluded.subject, body = excluded.body, held_reason = excluded.held_reason
+           WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
+        ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, toFile.subject, toFile.text, rule.slice(0, 300)).run();
+        result.held += 1;
+        result.ruleHeld = [...(result.ruleHeld ?? []), brandDisplayName(deal.brand)];
+        continue;
+      }
+      // TEN BRANDS IN PLAY PER CLUB AT MOST: an eleventh first email waits for a slot; it is not dropped.
+      const capped = deal.drip_step === 0 ? await prospectCapWait(env, deal) : null;
+      if (capped) {
+        result.capWaiting = [...(result.capWaiting ?? []), brandDisplayName(deal.brand)];
+        waiting.add(deal.id);
+        continue;
+      }
+    }
     // Email 1 never carries the PDF and never waits for it (owner, 4 Nov 2026): it is made ahead when it can be, so her
     // weekly email can link it. Email 2 carries it, and only email 2 is held while it cannot be made.
     // Emails 3 and 4 never carry the samples (email 2 did), so no model call is spent building them for those.
@@ -1296,8 +1325,14 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       result.threadHeld = [...(result.threadHeld ?? []), brandDisplayName(deal.brand)];
       continue;
     }
-    if (deal.drip_step >= 1) {
-      await approveFollowUpByPolicy(env, cardId, firmScope);
+    /*
+     * HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts). With the partners' hands-off
+     * mode on, the drip email (first or follow-up) is decided by the policy and goes on the next pass, through every
+     * check in step 1. With it off, it is a draft in the Drafts Queue like any other. (The old follow-up policy was
+     * refused by the authorizer since the clean rebuild, so its emails failed and were refiled on every pass.)
+     */
+    if (handsOff) {
+      await approveByHandsOff(env, cardId, firmScope);
       result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
       continue;
     }
@@ -2019,7 +2054,7 @@ async function runTopics(env: Env, card: SweepCard, now: Date, search: TlcSearch
     if (unread.length) await env.WP_OS_DB.prepare("UPDATE work_card_note SET acknowledged_at = ?2, response = ?3 WHERE work_card_id = ?1 AND acknowledged_at IS NULL").bind(card.id, now.toISOString(), heard).run();
     const windowOver = proposed.every((e) => (e.veto_until ?? "") <= now.toISOString());
     for (const e of proposed.filter((x) => vetoed.has(x.month))) {
-      await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'PLANNING', topic = NULL, angle = NULL, veto_until = NULL, vetoed_topics_json = ?2, updated_at = ?3 WHERE id = ?1")
+      await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'PLANNING', stage = CASE WHEN stage = 'SPONSOR_SEARCH' THEN 'IDEA' ELSE stage END, topic = NULL, angle = NULL, veto_until = NULL, vetoed_topics_json = ?2, updated_at = ?3 WHERE id = ?1")
         .bind(e.id, JSON.stringify([...list<string>(e.vetoed_topics_json), e.topic]), now.toISOString()).run();
     }
     // A "no" sends those months straight back to the pick below; the rest keep their window.
@@ -2028,7 +2063,9 @@ async function runTopics(env: Env, card: SweepCard, now: Date, search: TlcSearch
       return { finished: false, blocked: false, progressed: true, held: true, waitUntil: until, detail: `waiting out the ${TLC_VETO_DAYS}-day veto window (until ${until})` };
     }
     if (vetoed.size === 0) {
-      for (const e of proposed) await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', veto_until = NULL, updated_at = ?2 WHERE id = ?1").bind(e.id, now.toISOString()).run();
+      // A CLUB OPENS FOR SPONSORS ONCE ITS TOPIC IS READY (TLC fix 3, 15 Dec 2026), not at Lock: a sponsored club moves
+      // from IDEA to SPONSOR_SEARCH here. A free pilot never looks for sponsors, so its stage stays as it was.
+      for (const e of proposed) await env.WP_OS_DB.prepare(`UPDATE tlc_event SET status = 'TOPIC_READY', stage = ${OPEN_FOR_SPONSORS_SQL}, veto_until = NULL, updated_at = ?2 WHERE id = ?1`).bind(e.id, now.toISOString()).run();
       await finish(env, card.id, `• No partner said no within ${TLC_VETO_DAYS} days: ${proposed.map((e) => `${monthWords(e.month)} — ${e.topic}`).join("; ")} proceed. Wynn sells them from Monday.`);
       await appendEvent(env, { eventType: "tlc.topics_proceed", actorType: "ai_employee", actorId: PARKER, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { months: proposed.map((e) => e.month) } });
       return { finished: true, blocked: false, progressed: false, detail: `${proposed.length} topic(s) proceed after the veto window` };
@@ -2770,7 +2807,7 @@ export async function handleTlcResearchLinkAdd(ctx: RouteContext): Promise<Respo
 }
 
 const settingSchema = z.object({
-  what: z.enum(["pitch", "playbook", "brand_send_on", "brand_send_off", "call_link"]),
+  what: z.enum(["pitch", "playbook", "brand_send_on", "brand_send_off", "call_link", "hands_off_on", "hands_off_off"]),
   /** The hash of the content the partner was shown. An approval of anything else is refused. */
   hash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   call_link: z.string().url().max(400).optional(),
@@ -2817,6 +2854,10 @@ export async function handleTlcApprove(ctx: RouteContext): Promise<Response> {
     await set(CALL_LINK_SETTING, parsed.data.call_link);
   }
   if (w === "brand_send_off") await set(BRAND_SEND_SETTING, "off");
+  // HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts): a partner's switch, default off.
+  if (w === "hands_off_on" || w === "hands_off_off") {
+    await set(HANDS_OFF_SETTING, w === "hands_off_on" ? "on" : "off");
+  }
   if (w === "brand_send_on") {
     const s = await tlcSettings(ctx.env);
     if (approvalState(s, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords) !== "APPROVED" || approvalState(s, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) !== "APPROVED") {
@@ -3013,6 +3054,7 @@ export async function approvalsView(env: Env, settings: Record<string, string | 
     pitch: { state: pitch, hash: hashes.pitch, approved_at: pitch === "NOT_APPROVED" ? null : pm?.set_at ?? null },
     playbook: { state: playbook, hash: hashes.playbook, approved_at: playbook === "NOT_APPROVED" ? null : bm?.set_at ?? null },
     sending: settings[BRAND_SEND_SETTING] === "on",
+    hands_off: settings[HANDS_OFF_SETTING] === "on",
     pitches: evs.map((e) => ({ month: e.month, topic: e.topic, url: e.pitch_token ? pitchPublicUrl(e.pitch_token) : null, pdf_url: e.pitch_token ? `${pitchPublicUrl(e.pitch_token)}/pdf` : null })),
   };
 }
