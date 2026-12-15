@@ -711,7 +711,7 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
           }
           out.goChecks.push({ month: ev.month, checkpoint: pace.checkpoint, verdict: pace.behind ? "BEHIND_PACE" : "ON_PACE" });
         }
-        const check = goAheadCheck({ daysOut: days, economics: econNow, seats: seatsOf(ev), costBudgetUsd: goalOf(ev).costBudgetUsd });
+        const check = goAheadCheck({ daysOut: days, economics: econNow, costBudgetUsd: goalOf(ev).costBudgetUsd });
         const done = list<{ checkpoint: number }>(ev.go_checks_json);
         if (check.checkpoint !== null && !done.some((d) => d.checkpoint === check.checkpoint)) {
           const econ = await economicsFor(env, ev);
@@ -724,12 +724,12 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
               what: `${check.verdict === "GO" ? "" : ACTION_REQUIRED}TLC ${monthWords(ev.month)}: ${check.verdict === "GO" ? "go-ahead" : "short of the go-ahead"}, ${check.checkpoint} days out`,
               tldr:
                 check.verdict === "GO"
-                  ? `The ${ev.topic} club clears the go-ahead ${check.checkpoint} days out: ${econ.paidTickets} paid tickets, sponsor net $${econ.sponsorNetUsd.toLocaleString("en-US")}.`
+                  ? `The ${ev.topic} club clears the go-ahead ${check.checkpoint} days out: sponsor net $${econ.sponsorNetUsd.toLocaleString("en-US")}.`
                   : `The ${ev.topic} club is short ${check.checkpoint} days out. ${check.reasons.join(" ")}`,
               tldrBullets: check.verdict === "GO" ? undefined : ['Reply "add sponsor", "cut cost" or "move date"'],
               sections: [
-                { label: "Where it stands", bullets: [`Paid tickets: ${econ.paidTickets} of ${seatsOf(ev).max} (${seatsOf(ev).min} needed two weeks out)`, `Sponsor net: $${econ.sponsorNetUsd.toLocaleString("en-US")} (floor $${TLC_NET_FLOOR_USD.toLocaleString("en-US")}, target $${TLC_NET_TARGET_USD.toLocaleString("en-US")})`, `Net with tickets after fees: $${econ.netUsd.toLocaleString("en-US")}`, `Booked costs: $${(ev.committed_costs_usd ?? 0).toLocaleString("en-US")} (cap $${TLC_COST_CAP_USD.toLocaleString("en-US")})`] },
-                check.options.length ? { label: "The three ways out", bullets: check.options } : { label: "What happens next", bullets: ["Nothing needed from you. Wynn keeps selling and the tickets stay open until the seats are gone."] },
+                { label: "Where it stands", bullets: [`Sponsor net: $${econ.sponsorNetUsd.toLocaleString("en-US")} (floor $${TLC_NET_FLOOR_USD.toLocaleString("en-US")}, target $${TLC_NET_TARGET_USD.toLocaleString("en-US")})`, `Booked costs: $${(ev.committed_costs_usd ?? 0).toLocaleString("en-US")} (cap $${TLC_COST_CAP_USD.toLocaleString("en-US")})`] },
+                check.options.length ? { label: "The three ways out", bullets: check.options } : { label: "What happens next", bullets: ["Nothing needed from you. Wynn keeps working the sponsors and the club goes ahead."] },
               ],
             },
             objectType: "tlc_event",

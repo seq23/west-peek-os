@@ -131,7 +131,7 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
   tlc_daily: {
     what:
       "Every day: the booking pack six weeks out (options only; the partners book and pay), a swap flag for a topic no brand wants, " +
-      "the go-ahead check at 21 and 14 days (sponsor net ≥ $7,500 and 25 paid tickets, else both partners get the three ways out), and the brand emails due.",
+      "the go-ahead check at 21 and 14 days (sponsor net ≥ $7,500 and costs inside the budget, else both partners get the three ways out), and the brand emails due.",
     why: "So money and dates are checked on a clock rather than remembered.",
     deliveredBy: ["Parker", "Wynn"],
   },
