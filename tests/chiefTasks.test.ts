@@ -900,12 +900,13 @@ it("11 'hand this heavy work to a worker': Codex or Claude only, the named files
     } finally { await h.done(); }
   }
 
-  // A PDF is never handed to Codex, which is started with no folder to read: Claude spent means failed, not a blind Codex run.
-  h = workerHarness((seat) => (seat === "claude" ? "spent" : { status: "ok", answer: "codex never saw the file" }));
+  // The full-powered helper (14 Dec 2026): Codex runs with the shell and the disk, so with Claude spent it opens the PDF
+  // in the worker's own folder itself, and both seats are started as the helper.
+  h = workerHarness((seat) => (seat === "claude" ? "spent" : { status: "ok", answer: "codex read the deck" }));
   try {
     await h.call("hand_to_worker", { task: "Summarise the deck", files: ["deck.pdf"] });
-    expect(await h.call("worker_result", { id: "w1" })).toMatchObject({ status: "failed" });
-    expect(h.ran.map((r) => r.seat)).toEqual(["claude"]);
+    expect(await h.call("worker_result", { id: "w1" })).toMatchObject({ status: "done", served_by: "codex" });
+    expect(h.ran.map((r) => r.seat)).toEqual(["claude", "codex"]);
   } finally { await h.done(); }
 
   // One at a time, and the session's end stops a running worker (said as failed).
