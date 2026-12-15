@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { json, type RouteContext } from "../router";
@@ -781,6 +782,8 @@ export async function handleTlcV2Overview(ctx: RouteContext): Promise<Response> 
     approvals,
     replies,
     is_partner: partnerIdOf(ctx) !== null,
+    // Hands off until money or booking (owner, 15 Dec 2026; shared/tlc/handsOff.ts).
+    hands_off_on: (await ctx.env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(HANDS_OFF_SETTING).first<{ value: string | null }>())?.value === "on",
     max_active_prospects: MAX_ACTIVE_PROSPECTS,
     events: eventViews,
     sponsors: activeSponsors,

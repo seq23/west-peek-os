@@ -187,6 +187,8 @@ interface TlcV2Overview {
   approvals?: TlcV2Approvals;
   replies?: TlcV2Reply[];
   is_partner?: boolean;
+  /** Hands off until money or booking (15 Dec 2026): plain emails go on their own; money and booking wait. */
+  hands_off_on?: boolean;
   max_active_prospects: number;
   events: TlcV2Event[];
   sponsors: TlcV2Sponsor[];
@@ -517,6 +519,7 @@ export function LearningClubPage(): JSX.Element {
 
   const data = overview.data;
   const globalSendingOn = data?.global_sending_on ?? false;
+  const handsOffOn = data?.hands_off_on ?? false;
   const events = data?.events ?? [];
   const sponsors = data?.sponsors ?? [];
   const drafts = data?.drafts ?? [];
@@ -539,10 +542,26 @@ export function LearningClubPage(): JSX.Element {
     });
     setSwitchBusy(false);
     if (res.status === 200) {
-      setSwitchMsg(globalSendingOn ? "Global Sending turned OFF. No external TLC email can send." : "Global Sending turned ON. Every outbound email still requires explicit approval in Drafts Queue.");
+      setSwitchMsg(globalSendingOn ? "Global Sending turned OFF. No external TLC email can send." : handsOffOn ? "Global Sending turned ON. Hands-off mode is on: plain emails go on their own; money and booking wait for you in the Drafts Queue." : "Global Sending turned ON. Every outbound email still requires explicit approval in Drafts Queue.");
       overview.reload();
     } else {
       setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update Global Sending switch.");
+    }
+  };
+
+  const toggleHandsOff = async (): Promise<void> => {
+    setSwitchBusy(true);
+    setSwitchMsg(null);
+    const res = await api<{ detail?: string; error?: string }>("/api/tlc/approve", {
+      method: "POST",
+      body: { what: handsOffOn ? "hands_off_off" : "hands_off_on" },
+    });
+    setSwitchBusy(false);
+    if (res.status === 200) {
+      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. Every brand email waits for approval in the Drafts Queue." : "Hands-off mode turned ON. First emails, follow-ups and plain answers go on their own once every check passes; prices, the one-pager, the agreement and anything that books wait for you.");
+      overview.reload();
+    } else {
+      setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update hands-off mode.");
     }
   };
 
@@ -577,6 +596,28 @@ export function LearningClubPage(): JSX.Element {
                   data-testid="tlc-global-sending-toggle"
                 >
                   {switchBusy ? "Updating…" : globalSendingOn ? "Turn OFF" : "Turn ON"}
+                </button>
+              </div>
+            </div>
+            <div className="rooms-card-head" style={{ marginTop: "12px" }} data-testid="tlc-hands-off">
+              <div>
+                <h3>Hands-off mode</h3>
+                <p className="muted small" style={{ margin: "4px 0 0" }}>
+                  Default OFF. When ON, first emails, follow-ups and plain answers with no price, file or time go on their own once every check passes. Prices, the one-pager, the agreement, the invoice and anything that books still wait for you.
+                </p>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <span className={handsOffOn ? "badge badge-ok" : "badge badge-quiet"} data-testid="tlc-hands-off-state">
+                  {handsOffOn ? "ON" : "OFF"}
+                </span>
+                <button
+                  type="button"
+                  className={handsOffOn ? "btn-danger" : "btn-primary"}
+                  disabled={switchBusy}
+                  onClick={() => void toggleHandsOff()}
+                  data-testid="tlc-hands-off-toggle"
+                >
+                  {switchBusy ? "Updating…" : handsOffOn ? "Turn OFF" : "Turn ON"}
                 </button>
               </div>
             </div>

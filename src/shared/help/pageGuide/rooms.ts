@@ -45,6 +45,7 @@ export const roomsGuide: PageGuide = {
   // Controls on #/learning-club (shares LearningClubPanel.tsx with IdeasCard/RoomsMap):
   notActs: {
     "tlc-global-sending-toggle": "Lives on #/learning-club (Global Sending switch), not Events & Rooms.",
+    "tlc-hands-off-toggle": "Lives on #/learning-club (hands-off mode switch, under Global Sending), not Events & Rooms.",
     "tlc-tab-events": "Tab switcher on #/learning-club.",
     "tlc-tab-sponsors": "Tab switcher on #/learning-club.",
     "tlc-tab-drafts": "Tab switcher on #/learning-club.",
