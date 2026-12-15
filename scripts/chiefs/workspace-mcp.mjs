@@ -122,7 +122,7 @@ server.registerTool("hand_to_chief", {
 }, (args) => request("hand_to_chief", args));
 
 server.registerTool("hand_to_worker", {
-  description: "Hand a long piece of work (a summary of many files, a long draft, an analysis) to a worker seat on the Mac: Codex or Claude, never any other model. Give the task in full and, in files, the exact names of this turn's ATTACHMENTS it needs. The worker has no tools: it cannot send, change or reach anything and only reads those files. One task at a time, three a session. It answers with an id; call worker_result with it.",
+  description: "Hand any piece of work to your full-powered helper on the Mac (Claude, Codex as backup): it has a shell, every web page, its own browser, git and gh, and can build, open and land a pull request, run scripts, research and write files. It never sees your mail or Drive: write the task in full, in your own words (with the partner's exact words for anything to land), and in files the exact names of this turn's ATTACHMENTS it needs. It never pays, types a password, passes a CAPTCHA or sends as anyone: those come back to you as what is needed. One task at a time, three a session. It answers with an id; call worker_result with it.",
   inputSchema: { task: z.string().min(3).max(8000), files: z.array(z.string().min(1).max(300)).max(10).optional() },
 }, (args) => request("hand_to_worker", args));
 

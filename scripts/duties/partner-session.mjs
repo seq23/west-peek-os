@@ -25,6 +25,7 @@ import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
+import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
@@ -340,7 +341,7 @@ function tokens(usage) {
     }, 0);
 }
 
-export function readChiefRunBudget() {
+export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKENS } = {}) {
   const byMessage = new Map();
   let total = 0;
   return (event) => {
@@ -353,21 +354,24 @@ export function readChiefRunBudget() {
           total += count - before;
         }
       }
-      if (total >= MAX_TOKENS) return "The session reached its token limit.";
+      if (total >= maxTokens) return "The session reached its token limit.";
     }
     if (event.type !== "result") return null;
-    if (event.subtype === "error_max_turns" || event.num_turns > MAX_TURNS) return "The session reached its turn limit.";
+    if (event.subtype === "error_max_turns" || event.num_turns > maxTurns) return "The session reached its turn limit.";
     if (event.is_error) return null;
     const count = tokens(event.usage);
     if (!Number.isFinite(count) || !Number.isSafeInteger(event.num_turns)) return "The session did not report its usage.";
-    return Math.max(total, count) >= MAX_TOKENS ? "The session reached its token limit." : null;
+    return Math.max(total, count) >= maxTokens ? "The session reached its token limit." : null;
   };
 }
 
-function spawnClaude({ prompt, model, cwd, signal, job, socket }) {
+function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false }) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ code: -1, out: "", err: "", stopped: "The session was stopped before it started." });
-    const args = chiefClaudeArgs({ model, cwd, job, socket });
+    // The full-powered helper (scripts/chiefs/helper.mjs) runs only behind the developer's own command guard.
+    const guardMissing = helper ? helperGuardMissing() : "";
+    if (guardMissing) return resolve({ code: -1, out: "", err: guardMissing, stopped: guardMissing });
+    const args = helper ? helperClaudeArgs({ model }) : chiefClaudeArgs({ model, cwd, job, socket });
     // No West Peek plan token: the named stop WP_SEAT_TOKEN_MISSING, never a session on the Mac login.
     if (!seatTokenPresent(process.env)) return resolve({ code: -1, out: "", err: SEAT_TOKEN_MISSING_WHY, stopped: SEAT_TOKEN_MISSING_WHY });
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
@@ -376,7 +380,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket }) {
     let err = "";
     let stopped;
     let receivedResult = false;
-    const budget = readChiefRunBudget();
+    const budget = helper ? readChiefRunBudget({ maxTurns: HELPER_MAX_TURNS, maxTokens: HELPER_MAX_TOKENS }) : readChiefRunBudget();
     const stop = (reason) => {
       stopped ??= reason;
       child.kill("SIGKILL");
@@ -461,8 +465,10 @@ async function judgeOnCodex(prompt, signal) {
   }
 }
 
-export async function spawnCodex({ prompt, cwd, signal, resultPath, socket }, exec = runFile) {
-  const running = exec("codex", chiefCodexArgs(resultPath, socket), {
+export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, helper = false }, exec = runFile) {
+  const guardMissing = helper ? helperGuardMissing() : "";
+  if (guardMissing) return { code: -1, out: "", err: guardMissing, stopped: guardMissing };
+  const running = exec("codex", helper ? helperCodexArgs(resultPath) : chiefCodexArgs(resultPath, socket), {
     cwd, signal, killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024,
   });
   running.child.stdin.on("error", () => { /* The process can exit before reading stdin. */ });
@@ -479,7 +485,7 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket }, ex
     if (event?.type !== "turn.completed") continue;
     const count = tokens(event.usage);
     if (!Number.isFinite(count)) return { stopped: "Codex did not report its usage." };
-    if (count >= MAX_TOKENS) return { stopped: "The session reached its token limit." };
+    if (count >= (helper ? HELPER_MAX_TOKENS : MAX_TOKENS)) return { stopped: "The session reached its token limit." };
     return { code: 0, out: "", err: "" };
   }
   return { code: -1, out: String(stdout ?? ""), err: String(stderr ?? "") };
