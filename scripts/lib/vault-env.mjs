@@ -111,6 +111,21 @@ export function claudeSeatEnv(base, onStripped, known = vaultNames(), tokenSourc
   return out;
 }
 
+/**
+ * THE CHIEFS' LAST LANE (her ruling 14 Dec 2026: "... openrouter claude api"): a `claude` child on West Peek's own API
+ * key (info@, WP_ANTHROPIC_API_KEY), never her personal key and never the Mac's login. The same strip as every child,
+ * then that one key. Its caller must cap the run (`--max-budget-usd`); validate:duty-executor checks it does.
+ * Returns null when the key is not in `tokenSource`, so the caller reports a named failure instead of starting.
+ */
+export const API_KEY_VAR = "WP_ANTHROPIC_API_KEY";
+export function claudeApiEnv(base, onStripped, known = vaultNames(), tokenSource = base) {
+  const key = String(tokenSource?.[API_KEY_VAR] ?? "").trim();
+  if (!key) return null;
+  const out = claudeChildEnv(base, onStripped, known);
+  out.ANTHROPIC_API_KEY = key;
+  return out;
+}
+
 /** Which account a `claude` child bills, for the run's log line. Names the account, never the value. */
 export function seatAccountNote(env) {
   return env?.CLAUDE_CODE_OAUTH_TOKEN ? "claude seat account: West Peek plan token (WP_CLAUDE_CODE_OAUTH_TOKEN, info@westpeek)" : `claude seat account: none (${SEAT_TOKEN_MISSING})`;

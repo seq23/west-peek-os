@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { agyGroupOf, agyUsable, chiefApiModel, chiefSeats, loadRoles, spawnAgy } from "../lib/model-roles.mjs";
-import { SEAT_TOKEN_MISSING_WHY, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
+import { SEAT_TOKEN_MISSING_WHY, claudeApiEnv, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
@@ -370,10 +370,7 @@ export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKEN
  * the plan token and never her personal key, capped per run by Claude Code's own `--max-budget-usd`. Pure.
  */
 export const CHIEF_API_MAX_USD = 3;
-export function chiefApiEnv(env) {
-  const key = String(env?.WP_ANTHROPIC_API_KEY ?? "").trim();
-  return key ? { ...chiefChildEnvironment(env), ANTHROPIC_API_KEY: key } : null;
-}
+export const chiefApiEnv = (env) => claudeApiEnv(chiefChildEnvironment(env), undefined, undefined, env);
 
 function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, api = false }) {
   return new Promise((resolve) => {
@@ -382,12 +379,11 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
     const guardMissing = helper ? helperGuardMissing() : "";
     if (guardMissing) return resolve({ code: -1, out: "", err: guardMissing, stopped: guardMissing });
     const args = [...(helper ? helperClaudeArgs({ model }) : chiefClaudeArgs({ model, cwd, job, socket })), ...(api ? ["--max-budget-usd", String(CHIEF_API_MAX_USD)] : [])];
-    const apiEnv = api ? chiefApiEnv(process.env) : null;
-    if (api && !apiEnv) return resolve({ code: 1, out: "", err: "WP_ANTHROPIC_API_KEY is not in this run's environment" });
+    if (api && !chiefApiEnv(process.env)) return resolve({ code: 1, out: "", err: "WP_ANTHROPIC_API_KEY is not in this run's environment" });
     // No West Peek plan token: the named stop WP_SEAT_TOKEN_MISSING, never a session on the Mac login.
     if (!api && !seatTokenPresent(process.env)) return resolve({ code: -1, out: "", err: SEAT_TOKEN_MISSING_WHY, stopped: SEAT_TOKEN_MISSING_WHY });
     const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
-      env: apiEnv ?? claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
+      env: api ? claudeApiEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) : claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
     let out = "";
     let err = "";
     let stopped;
