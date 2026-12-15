@@ -57,6 +57,11 @@ export interface PhaseSpec {
   purpose: string;
 }
 
+export type LocalJobLane = "github" | "mac";
+export const LOCAL_JOB_LANES: readonly LocalJobLane[] = ["github", "mac"];
+/** How long a GitHub job waits before the Mac may take it: six missed 5-minute GitHub ticks. */
+export const GITHUB_FALLBACK_SECONDS = 30 * 60;
+
 export interface LocalJobKindSpec {
   /** The `work_card.kind`. */
   kind: string;
@@ -64,6 +69,13 @@ export interface LocalJobKindSpec {
   script: string;
   /** Repo-relative path of the prompt file the script hands to `claude -p`. */
   promptFile: string;
+  /**
+   * WHERE IT RUNS (owner, 14 Dec 2026: "it should be more deterministic"). `github`: the GitHub runner claims it and
+   * the Mac takes it only once it has waited `GITHUB_FALLBACK_SECONDS` (GitHub down). `mac`: only the Mac claims it.
+   * A kind runs on GitHub when it needs nothing only her Mac has (a sign-in window, mic, screen, local files),
+   * ends within GitHub's 6-hour job limit, and every key it reads can be a GitHub secret. docs/LOCAL_JOBS_LANES.md.
+   */
+  runsOn: LocalJobLane;
   /** Each kind names its own phases; a web property change has PLAN, BUILD and LAND, a partner session has SESSION. */
   phases: Readonly<Partial<Record<LocalJobPhase, PhaseSpec>>>;
   /**
@@ -105,6 +117,7 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
   {
     kind: WEB_PROPERTY_CHANGE_KIND,
     script: "scripts/duties/web-property-change.mjs",
+    runsOn: "github",
     promptFile: "scripts/duties/web-property-change-prompt.md",
     phases: {
       PLAN: { model: CLAUDE_SEAT_START, maxSeconds: 40 * 60, purpose: "Pull the package, read the RUNBOOK, write the plan: decided and ask." },
@@ -122,6 +135,7 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
   {
     kind: PARTNER_SESSION_KIND,
     script: "scripts/duties/partner-session.mjs",
+    runsOn: "github",
     promptFile: "scripts/duties/partner-session-prompt.md",
     phases: {
       SESSION: { model: CLAUDE_SEAT_START, maxSeconds: 2 * 60 * 60, purpose: "Work the partner request or scheduled wake in one session. Report what was completed and which decisions remain open." },
@@ -129,6 +143,20 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
     queueMaxSeconds: LOCAL_JOB_QUEUE_SECONDS,
   },
 ];
+
+/**
+ * The SQL condition a claimer's lane adds to the LOCAL_JOB claim, on `subscription_seat_run`. GitHub: only `github`
+ * kinds. Mac: `mac` kinds, and a `github` kind once it has waited the fallback. A claimer that names no lane (an
+ * older one) gets no condition. Kinds come from this file only, never from the request.
+ */
+export function laneCondition(lane: LocalJobLane | null, nowIso: string): string {
+  if (!lane) return "";
+  const list = (l: LocalJobLane) => LOCAL_JOB_KINDS.filter((k) => k.runsOn === l).map((k) => `'${k.kind.replace(/'/g, "")}'`).join(", ") || "''";
+  const kind = "json_extract(job_json, '$.card_kind')";
+  const since = new Date(Date.parse(nowIso) - GITHUB_FALLBACK_SECONDS * 1000).toISOString();
+  if (lane === "github") return ` AND (run_kind <> 'LOCAL_JOB' OR ${kind} IN (${list("github")}))`;
+  return ` AND (run_kind <> 'LOCAL_JOB' OR ${kind} IN (${list("mac")}) OR (${kind} IN (${list("github")}) AND created_at <= '${since}'))`;
+}
 
 export function localJobKind(kind: string | null | undefined): LocalJobKindSpec | null {
   return LOCAL_JOB_KINDS.find((k) => k.kind === kind) ?? null;

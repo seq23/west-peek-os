@@ -142,6 +142,8 @@ const claimSchema = z.object({
    * before search is never handed a search row — it would answer from memory.
    */
   can_search: z.boolean().optional(),
+  /** 14 Dec 2026: "github" or "mac" — which local jobs this machine takes (src/shared/work/localJobs.ts runsOn). */
+  lane: z.enum(["github", "mac"]).optional(),
 });
 
 /**
@@ -163,7 +165,7 @@ export async function handleSubscriptionSeatClaim(ctx: RouteContext): Promise<Re
   const seats = parsed.data.seats as Seat[];
   for (const seat of seats) await recordHeartbeat(ctx.env, { seat, deviceId: parsed.data.device_id });
   const kinds = (parsed.data.kinds ?? ["ANSWER"]) as RunKind[];
-  const run = await claimRun(ctx.env, parsed.data.device_id, seats, new Date(), kinds, parsed.data.can_search === true);
+  const run = await claimRun(ctx.env, parsed.data.device_id, seats, new Date(), kinds, parsed.data.can_search === true, parsed.data.lane ?? null);
   if (!run) return json({ run: null, detail: "nothing parked" });
 
   let job: unknown = null;

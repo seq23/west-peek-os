@@ -538,7 +538,11 @@ export async function run(job, ctx, dependencies = {}) {
         continue;
       }
       const resultPath = path.join(workDir, seat.result);
-      const watch = watchFor(job, dependencies.scooterWatch ?? (() => scooterWatchNote(path.join(homedir(), "Library", "Logs", "scooter-watch"))));
+      // The watch's logs live on the Mac. On the GitHub runner they are not here, which is not "NOT RUNNING".
+      const watchDir = path.join(homedir(), "Library", "Logs", "scooter-watch");
+      const watch = watchFor(job, dependencies.scooterWatch ?? (() => (process.platform !== "darwin" && !existsSync(watchDir)
+        ? "Not read: this session runs on the GitHub runner and the Scooter watch logs live on the Mac. Do not report the watch as stopped."
+        : scooterWatchNote(watchDir))));
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
         (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note):\n${fenced(watch)}` : "");
       seatNow.lane = key;

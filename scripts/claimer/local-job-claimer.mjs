@@ -320,6 +320,11 @@ export function dutyFor(job, roles = loadRoles()) {
 
 const BASE_URL = process.env.WP_OS_BASE_URL ?? "https://os.joinwestpeek.com";
 const DEVICE_ID = process.env.WP_OS_JOBS_DEVICE_ID ?? `mac-${hostname()}-jobs`;
+/**
+ * Which jobs this machine takes (14 Dec 2026, src/shared/work/localJobs.ts `runsOn`): "github" on the GitHub
+ * runner (.github/workflows/local-jobs-runner.yml), "mac" everywhere else. The Worker filters the claim by it.
+ */
+const LANE = process.env.WP_OS_JOBS_LANE === "github" ? "github" : "mac";
 
 function accessHeaders() {
   // NEVER CF_ACCESS_CLIENT_ID: that token is the browser agent and answers 403 here (see memory
@@ -352,7 +357,9 @@ async function call(pathname, body, signal) {
 /** Keep the Mac awake for the job. Killed when the job ends, whatever way it ends. */
 function keepAwake() {
   try {
+    if (process.platform !== "darwin") return () => {};
     const c = spawn("caffeinate", ["-dimsu"], { stdio: "ignore" });
+    c.on("error", () => {});
     return () => {
       try {
         c.kill("SIGTERM");
@@ -525,7 +532,7 @@ async function cycle() {
   await pullChiefSignIns();
   // A job waits in the queue rather than run on packages that are not what the code asks for.
   if (!packages.ok) return { worked: false };
-  const claimed = await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND] });
+  const claimed = await call("/api/subscription-seats/claim", { device_id: DEVICE_ID, seats: [SEAT], kinds: [RUN_KIND], lane: LANE });
   const run = claimed.body?.run;
   if (!run) return { worked: false };
   if (run.run_kind !== RUN_KIND) {
@@ -554,11 +561,12 @@ async function toolPresent(bin) {
 
 async function main() {
   if (SELF_TEST) return selfTest();
-  const tools = { claude: await toolPresent("claude"), codex: await toolPresent("codex"), gh: await toolPresent("gh"), git: await toolPresent("git"), caffeinate: await toolPresent("caffeinate"), land: existsSync(path.join(homedir(), "bin", "land")) };
+  const tools = { claude: await toolPresent("claude"), gh: await toolPresent("gh"), git: await toolPresent("git"), ...(process.platform === "darwin" ? { caffeinate: await toolPresent("caffeinate") } : {}), land: existsSync(path.join(homedir(), "bin", "land")) };
   const missing = Object.entries(tools).filter(([, ok]) => !ok).map(([k]) => k);
   const service = Boolean(process.env.GSC_SERVICE_ACCOUNT_JSON);
   if (DOCTOR) {
-    console.log(`device: ${DEVICE_ID}`);
+    console.log(`device: ${DEVICE_ID} (lane ${LANE})`);
+    console.log(`codex: ${(await toolPresent("codex")) ? "ok" : "not here — its turns fall to the next lane"}`);
     console.log(`base url: ${BASE_URL}`);
     console.log(`access token in environment: ${accessHeaders() ? "yes" : "NO — the claimer cannot authenticate"}`);
     console.log(`drive service account in environment: ${service ? "yes" : "NO — the PLAN phase cannot pull a folder"}`);
@@ -576,7 +584,7 @@ async function main() {
     process.exit(1);
   }
   const STARTED_HEAD = repoHead();
-  console.log(`claiming ${RUN_KIND} runs as ${DEVICE_ID} on ${STARTED_HEAD ?? "an unknown HEAD"}`);
+  console.log(`claiming ${RUN_KIND} runs (lane ${LANE}) as ${DEVICE_ID} on ${STARTED_HEAD ?? "an unknown HEAD"}`);
   for (;;) {
     let worked = false;
     try {

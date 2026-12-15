@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
-import { LOCAL_JOB_QUEUE_SECONDS, readPartnerSessionReport } from "../../shared/work/localJobs";
+import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type LocalJobLane } from "../../shared/work/localJobs";
 import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
 import { capabilitiesAllow, clearEndedAttachments, clearRunAttachments, readRefs, type AttachmentKind, type SeatAttachmentRef } from "./seatAttachments";
@@ -677,6 +677,8 @@ export async function claimRun(
    * answer would read as research. (The proof rule in `reportRun` is the second wall, not the first.)
    */
   canSearch = false,
+  /** 14 Dec 2026: which machine is asking (`laneCondition`). Absent: an older claimer, no lane filter. */
+  lane: LocalJobLane | null = null,
 ): Promise<SeatRunRow | null> {
   /*
    * ONLY THE SEATS THIS MACHINE CAN ACTUALLY SERVE. A laptop with Claude Code installed and Codex
@@ -698,7 +700,7 @@ export async function claimRun(
     const candidates =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"} ORDER BY ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
+          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString())} ORDER BY ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
         )
           .bind(...seats, ...kinds)
           .all<{ id: string; seat: string; attachments_json: string | null }>()

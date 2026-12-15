@@ -1,0 +1,57 @@
+# West Peek OS jobs on GitHub ("go github", 14 Dec 2026).
+#
+# Runs the local-job claimer in the GITHUB lane (src/shared/work/localJobs.ts: kinds with
+# runsOn "github") every five minutes: one claim cycle a run. The Mac claimer stays the fallback and
+# takes a github kind only after it has waited 30 minutes. Lane rule: docs/LOCAL_JOBS_LANES.md.
+#
+# Secrets: ONE environment secret, WP_RUNNER_ENV, written from the vault by `npm run vault:sync:github`
+# (values on stdin only). The environment `local-jobs` is limited to main, so a PR never sees it.
+# Model runs use West Peek's plan token (WP_CLAUDE_CODE_OAUTH_TOKEN → CLAUDE_CODE_OAUTH_TOKEN), the
+# same login the Mac uses; standard runners on a public repo cost nothing.
+name: Local jobs runner
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: local-jobs-runner
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  claim:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: local-jobs
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tools (her ~/bin, claude CLI)
+        env:
+          WP_RUNNER_ENV: ${{ secrets.WP_RUNNER_ENV }}
+        run: |
+          git clone --depth 1 https://github.com/seq23/seq-bin.git "$HOME/bin"
+          npm i -g @anthropic-ai/claude-code
+          mkdir -p "$HOME/GitHub/wpos-jobs"
+          git config --global user.name "West Peek OS runner"
+          git config --global user.email "west-peek-os-runner@users.noreply.github.com"
+          GH_TOKEN="$(node -e 'process.stdout.write(JSON.parse(process.env.WP_RUNNER_ENV||"{}").GITHUB_SEQ23_PAT||"")')" gh auth setup-git
+      - name: Claim one job
+        env:
+          WP_RUNNER_ENV: ${{ secrets.WP_RUNNER_ENV }}
+          WP_OS_JOBS_DEVICE_ID: gh-runner-jobs
+          WP_OS_JOBS_LANE: github
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          node scripts/claimer/runner-env.mjs --once
