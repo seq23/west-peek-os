@@ -292,8 +292,8 @@ export async function emailDeveloperStuck(
  * THE CHIEF OF STAFF IS THE INTERNAL TAIL (owner, 14 Dec 2026: "the full agent chief of staff should receive the email and
  * route it to porter and watch that it is fixed and act as an internal tail on the job and fix any friction and the parnter
  * tail should just be added and superfluous"). A blocked card becomes a turn for Wren with the whole failure. While that
- * turn is open a repeat joins it (OPEN_HANDOFF_SQL); once a day the sweep hands any card still blocked to her again
- * (`retailStuckCards`), so she watches it until it is done.
+ * turn is open a repeat joins it; every tick `ringChiefs` hands her any blocked card not yet handed, and again a day later
+ * while it stays blocked, so she watches it until it is done.
  */
 export const STUCK_CHIEF = "aie_wren";
 /** Scooter's own work is tailed by HIS chief of staff (owner, 14 Dec 2026: "what about Walker?! scooter's own"). Pure. */
@@ -317,11 +317,22 @@ export async function handStuckToChief(
       : `Do this: find the cause; route the fix to Porter (systems and site work) or do it yourself (take_over, then hand_back with the fix in your note);`,
     `clear any friction in the way (a gate, a missing line, a wrong repo, a seat out of usage); check the card again until it is DONE.`,
     chief === "aie_walker"
-      ? `Email Scooter only when the fix truly needs him (his accounts, his yes). The developer alarm already went to Sequoia; you are the tail now.`
-      : `Email Sequoia only when the fix truly needs her (money, her accounts, a legal call). The developer alarm already went to her; you are the tail now.`,
+      ? `Email Scooter only when the fix truly needs him (his accounts, his yes). You are the tail now.`
+      : `Email Sequoia only when the fix truly needs her (money, her accounts, a legal call). You are the tail now.`,
   ].filter(Boolean).join("\n\n");
-  const { handToChief } = await import("./chiefWork");
-  const out = await handToChief(env, "work_sweep", { to: chief, words: words.slice(0, 2000) }, card.id);
+  // A FULL TURN, NOT A HAND-OFF NOTE (14 Dec 2026): a chief.handoff turn has no change power (it may only answer), so
+  // the tail opens an ordinary scheduled turn of the chief's own: take_over, hand_back and every tool of the seat.
+  // One open turn per stuck card: a card already being tailed is not filed twice.
+  const openTurn = await env.WP_OS_DB.prepare(
+    `SELECT json_extract(e.payload_json, '$.chief_card') AS id FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
+      WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
+        AND t.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`,
+  ).bind(card.id).first<{ id: string }>();
+  let out: { ok: true; card: string; already?: true } | { ok: false; code: string };
+  if (openTurn?.id) out = { ok: true, card: openTurn.id, already: true };
+  else {
+    out = await fileChiefTurnOnce(env, chief, `Stuck: ${card.title}`, words, card.firm_scope);
+  }
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed",
     actorType: "system",
@@ -329,30 +340,68 @@ export async function handStuckToChief(
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { to: chief, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: "already" in out } : { code: out.code }) },
+    payload: { to: chief, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
   }).catch(() => undefined);
   return out.ok;
 }
 
-/** Once a day, every card still BLOCKED after its alarm goes back to the chief: the tail does not let go. */
-export async function retailStuckCards(env: Env, now: Date, limit = 3): Promise<number> {
+/**
+ * THE WHOLE OS RINGS THE CHIEF (owner, 14 Dec 2026: "i want the entire ffucing westpeek OS to ring their doorbell and be on
+ * tehri radar and they should be on call for antyhing and everythign and be checking"). One scan, every tick, over every
+ * place that can stop: ANY blocked card, whoever blocked it (all fifteen callers of blockCard, not only the sweep), and
+ * any scheduled job run that failed. Each is handed to its chief once; a card still blocked a day after its last
+ * hand-off is handed again, so the chief keeps checking until it is DONE. A chief's own turn never rings herself.
+ */
+export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number> {
   const dayAgo = new Date(now.getTime() - 24 * 3600_000).toISOString();
-  const rows = await env.WP_OS_DB.prepare(
+  const cards = await env.WP_OS_DB.prepare(
     `SELECT c.* FROM work_card c
-      WHERE c.state = 'BLOCKED'
-        AND EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id AND e.event_type = 'work_card.stuck_chief_handed')
-        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id AND e.event_type = 'work_card.stuck_chief_handed' AND e.created_at > ?1)
-      LIMIT ?2`,
-  ).bind(dayAgo, limit).all<SweepCard>();
+      WHERE c.state = 'BLOCKED' AND COALESCE(c.owner_id, '') NOT IN ('aie_wren', 'aie_walker') AND c.kind IS NOT ?3
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+                         AND e.event_type = 'work_card.stuck_chief_handed' AND e.created_at > MAX(?1, COALESCE(c.blocked_at, '')))
+      ORDER BY c.blocked_at ASC LIMIT ?2`,
+  ).bind(dayAgo, limit, PARTNER_SESSION_KIND).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
   let n = 0;
-  for (const card of rows.results ?? []) {
+  for (const card of cards.results ?? []) {
     const last = await env.WP_OS_DB.prepare(
       "SELECT json_extract(payload_json, '$.detail') AS d FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.swept' ORDER BY created_at DESC LIMIT 1",
     ).bind(card.id).first<{ d: string | null }>();
-    const detail = last?.d ?? "";
-    if (await handStuckToChief(env, card, { employee: await employeeName(env, card.owner_id), why: "still blocked a day after the chief was handed it", detail, refusal: fixedRefusal(detail) }, now).catch(() => false)) n++;
+    const detail = last?.d ?? card.block_raw ?? "";
+    const why = card.next_action ?? card.block_reason ?? "it is blocked";
+    if (await handStuckToChief(env, card, { employee: await employeeName(env, card.owner_id), why, detail, refusal: fixedRefusal(detail) }, now).catch(() => false)) n++;
+  }
+  // A failed scheduled job is a stop too: the newest failures of the last day, once each.
+  const jobs = await env.WP_OS_DB.prepare(
+    `SELECT r.id, r.status, r.error, r.outcome_summary, r.firm_scope, j.name FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
+      WHERE r.status IN ('FAILED', 'DEAD_LETTER') AND r.started_at > ?1
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'job_run' AND e.object_id = r.id AND e.event_type = 'job_run.chief_rung')
+      ORDER BY r.started_at DESC LIMIT ?2`,
+  ).bind(dayAgo, limit).all<{ id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
+  for (const run of jobs.results ?? []) {
+    const words = [
+      `A SCHEDULED JOB STOPPED — yours to tail until it runs clean. "${run.name}" (run ${run.id}) ended ${run.status}.`,
+      `What it reported:\n${(run.error ?? run.outcome_summary ?? "").slice(0, 3000)}`,
+      `Do this: find the cause; route the fix to Porter (systems work) or fix it yourself; check its next run until it succeeds. Email Sequoia only when the fix truly needs her.`,
+    ].join("\n\n");
+    const out = await fileChiefTurnOnce(env, STUCK_CHIEF, `Job stopped: ${run.name}`, words, run.firm_scope).catch(() => ({ ok: false as const, code: "ERROR" }));
+    await appendEvent(env, {
+      eventType: "job_run.chief_rung", actorType: "system", actorId: "work_sweep", objectType: "job_run", objectId: run.id, firmScope: run.firm_scope,
+      payload: { to: STUCK_CHIEF, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card } : { code: out.code }) },
+    }).catch(() => undefined);
+    if (out.ok) n++;
   }
   return n;
+}
+
+async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string): Promise<{ ok: true; card: string } | { ok: false; code: string }> {
+  const { fileChiefTurn } = await import("./partnerSession");
+  const { WorkCardError } = await import("./workCards");
+  try {
+    return { ok: true, card: (await fileChiefTurn(env, sweepIdentity(firmScope), chief, "SCHEDULE", words.slice(0, 4000), firmScope, title.slice(0, 120))).card };
+  } catch (err) {
+    if (err instanceof WorkCardError && (err.status === 409 || err.status === 403)) return { ok: false, code: "CHIEF_OFF" };
+    throw err;
+  }
 }
 
 async function employeeName(env: Env, id: string | null): Promise<string> {
@@ -867,7 +916,7 @@ export async function sweepTick(
   const started = clock();
   const sweep = { leaseRenewMs: options.leaseRenewMs };
   const results: SweepResult[] = [await sweepOnce(env, now, runners, sweep)];
-  await retailStuckCards(env, now).catch(() => 0);
+  await ringChiefs(env, now).catch(() => 0);
   const seen = new Set(results[0]!.card ? [results[0]!.card.id] : []);
   while (results.length < SWEEP_CARDS_PER_TICK && results[results.length - 1]!.card && clock() - started < SWEEP_TICK_BUDGET_MS) {
     const next = await sweepOnce(env, new Date(now.getTime() + (clock() - started)), runners, { ...sweep, housekeeping: false });
@@ -1386,7 +1435,6 @@ export async function sweepOnce(
     if (!(seatTrouble && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why);
     // Whatever the partners were told, the developer always gets the red alarm, once per block.
     await emailDeveloperStuck(env, card, { employee, why, detail, refusal }).catch(() => undefined);
-    await handStuckToChief(env, card, { employee, why, detail, refusal }, now).catch(() => undefined);
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" blocked after ${card.work_attempts} failed attempt(s) and handed to you: ${detail.slice(0, 140)}`, card, outcome: "BLOCKED" };
   }
   // THE SWEEP RAN; THE CARD IS NOT DONE YET. Reporting this as a failed RUN painted "FAILED" on the

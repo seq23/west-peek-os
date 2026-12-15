@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
+import { ringChiefs, stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
 
@@ -16,7 +16,6 @@ describe("fixed refusals are named", () => {
   it("names the refusals that never change on a retry, and nothing else", () => {
     expect(fixedRefusal("WRONG_TARGET_REPO: the card names seq23/x")).not.toBeNull();
     expect(fixedRefusal("PLAN: repo foo is not checked out and the registry names no GitHub repo")).not.toBeNull();
-    expect(fixedRefusal("LAND failed: ~/bin/land stopped on validate-entity-graph")).not.toBeNull();
     expect(fixedRefusal("NAMED STOP [PRE_LAND_CHECK] preview not reachable")).not.toBeNull();
     expect(fixedRefusal("the model timed out")).toBeNull();
     expect(fixedRefusal("")).toBeNull();
@@ -79,10 +78,45 @@ describe("the sweep on a fixed refusal", () => {
       "SELECT event_type FROM event_record WHERE object_id = ?1 AND event_type LIKE 'work_card.stuck_developer_email%'",
     ).bind(c.id).all<{ event_type: string }>();
     expect(alarms.results.length, "one alarm attempt, sent or failed, is on the card's record").toBe(1);
+    // The whole OS rings the chief: the tick's scan hands every blocked card over, once.
+    await ringChiefs(env, new Date(NOW.getTime() + 60_000));
+    await ringChiefs(env, new Date(NOW.getTime() + 120_000));
     const handed = await env.WP_OS_DB.prepare(
       "SELECT json_extract(payload_json, '$.to') AS to_chief FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'",
     ).bind(c.id).all<{ to_chief: string }>();
     expect(handed.results.map((r) => r.to_chief), "the chief of staff is handed the stuck card: the internal tail").toEqual(["aie_wren"]);
+    const turn = await env.WP_OS_DB.prepare(
+      "SELECT c.owner_id, s.request_text FROM event_record e JOIN work_card c ON c.id = json_extract(e.payload_json, '$.chief_card') JOIN partner_session s ON s.work_card_id = c.id WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'",
+    ).bind(c.id).first<{ owner_id: string; request_text: string }>();
+    expect(turn?.owner_id).toBe("aie_wren");
+    expect(turn?.request_text, "the turn names the card so she can take it over").toContain(c.id);
+    const handoffMark = await env.WP_OS_DB.prepare(
+      "SELECT COUNT(*) AS n FROM event_record e JOIN event_record h ON h.object_id = json_extract(e.payload_json, '$.chief_card') AND h.event_type = 'chief.handoff' WHERE e.object_id = ?1",
+    ).bind(c.id).first<{ n: number }>();
+    expect(handoffMark?.n, "a full turn, never a no-power hand-off note").toBe(0);
+  });
+
+  it("a block from anywhere, not only the sweep, rings the chief; a chief's own turn never rings herself", async () => {
+    const { blockCard } = await import("../src/worker/services/blocks");
+    const other = await createWorkCardInternal(env, sweepIdentity(), { title: "Blocked elsewhere", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    await blockCard(env, { id: other.id, title: "Blocked elsewhere", firm_scope: "west-peek", owner_id: "aie_wyatt" }, { reason: "stopped_part_way", trying: "Blocked elsewhere", employee: "Wyatt", who: "SEQUOIA" }, NOW);
+    const own = await env.WP_OS_DB.prepare("SELECT id, title FROM work_card WHERE owner_id = 'aie_wren' LIMIT 1").first<{ id: string; title: string }>();
+    await blockCard(env, { id: own!.id, title: own!.title, firm_scope: "west-peek", owner_id: "aie_wren" }, { reason: "stopped_part_way", trying: own!.title, employee: "Wren", who: "SEQUOIA" }, NOW);
+    await ringChiefs(env, new Date(NOW.getTime() + 180_000), 10);
+    const rung = async (id: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(id).first<{ n: number }>())!.n;
+    expect(await rung(other.id)).toBe(1);
+    expect(await rung(own!.id)).toBe(0);
+  });
+
+  it("a failed scheduled job rings the chief once", async () => {
+    const job = await env.WP_OS_DB.prepare("SELECT id FROM scheduled_job LIMIT 1").first<{ id: string }>();
+    expect(job, "the seeded firm has scheduled jobs").toBeTruthy();
+    await env.WP_OS_DB.prepare("INSERT INTO job_run (id, job_id, idempotency_key, trigger_kind, status, started_at, error, requested_by) VALUES ('jr_t1', ?1, 'k_t1', 'SCHEDULED', 'FAILED', ?2, 'it broke', 'system')")
+      .bind(job!.id, NOW.toISOString()).run();
+    await ringChiefs(env, new Date(NOW.getTime() + 240_000), 10);
+    await ringChiefs(env, new Date(NOW.getTime() + 300_000), 10);
+    const n = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = 'jr_t1' AND event_type = 'job_run.chief_rung' AND json_extract(payload_json, '$.ok') = 1").first<{ n: number }>();
+    expect(n?.n).toBe(1);
   });
 
   it("Scooter's own work goes to Walker, his chief of staff; the rest to Wren", () => {

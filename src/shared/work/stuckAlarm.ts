@@ -15,8 +15,6 @@
 export const FIXED_REFUSALS: readonly { name: string; re: RegExp }[] = [
   { name: "wrong target repo", re: /WRONG_TARGET_REPO|Wrong target repo on the card/i },
   { name: "repo not checked out", re: /is not checked out and the registry names no GitHub repo/i },
-  { name: "private passage in the change", re: /passage\(s\) of the private document/i },
-  { name: "land refused the PR", re: /LAND failed: ~\/bin\/land stopped/i },
   { name: "waits on the partner before deploy", re: /NAMED STOP \[PRE_LAND_CHECK\]/i },
 ];
 
