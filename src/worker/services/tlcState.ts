@@ -36,6 +36,7 @@ export interface TlcEventStateRow {
   venue_address: string | null;
   rsvp_url: string | null;
   locked_at: string | null;
+  dropped_at?: string | null;
   firm_scope?: string;
 }
 
@@ -249,6 +250,14 @@ export function newYorkDay(confirmedDate: string): string {
 }
 
 /**
+ * Armed follow-up and pilot-invitation orders (tlc_setting rows keyed `brand_reply_resend:<reply id>` and
+ * `brand_pilot_invite:<reply id>`) for the deals that $DEALS selects: cancelled with ?1 (why) at ?2 (TLC fix 4).
+ */
+export const CANCEL_ARMED_ORDERS_SQL = `UPDATE tlc_setting SET value = json_set(value, '$.state', 'CANCELLED', '$.reason', ?1, '$.at', ?2), set_at = ?2
+  WHERE (key LIKE 'brand_reply_resend:%' OR key LIKE 'brand_pilot_invite:%') AND json_valid(value) AND json_extract(value, '$.state') = 'ARMED'
+    AND substr(key, instr(key, ':') + 1) IN (SELECT r.id FROM tlc_brand_reply r WHERE r.deal_id IN ($DEALS))`;
+
+/**
  * Transitions an event to `LOCKED` after validating all 4 required fields.
  * Works identically for `pilot = 1` (`IDEA -> LOCKED`) and sponsored (`SPONSOR_SEARCH -> LOCKED`).
  */
@@ -265,6 +274,14 @@ export async function lockEvent(
     throw new TlcStateError(
       "INVALID_STAGE_TRANSITION",
       `Cannot lock event ${eventId} from terminal stage ${currentStage}`,
+    );
+  }
+  // LOCK NEVER BRINGS BACK A DROPPED CLUB (TLC fix 4): a club cancelled or dropped by the go-ahead check kept a stage
+  // Lock accepted, and Lock set it to GO. Bringing one back is its own decision, not a side effect of booking a room.
+  if (existing.status === "CANCELLED" || isNonEmpty(existing.dropped_at)) {
+    throw new TlcStateError(
+      "EVENT_DROPPED",
+      `Cannot lock event ${eventId}: it was ${existing.status === "CANCELLED" ? "cancelled" : "dropped"}, so it is not brought back by a lock`,
     );
   }
   const nowIso = now.toISOString();
@@ -392,7 +409,7 @@ export async function cancelEvent(
   eventId: string,
   reason: string,
   now: Date = new Date(),
-): Promise<{ event: TlcEventStateRow; voidedCards: number; voidedMessages: number }> {
+): Promise<{ event: TlcEventStateRow; voidedCards: number; voidedMessages: number; voidedReplies: number }> {
   await loadEvent(db, eventId);
   const cleanReason = (reason ?? "").trim() || "Event cancelled";
   const note = `EVENT_CANCELLED: ${cleanReason}`.slice(0, 300);
@@ -465,9 +482,22 @@ export async function cancelEvent(
             AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)`,
       )
       .bind(eventId, note),
+    // Its brands' answers waiting for approval or a retry, and their armed follow-ups and pilot invitations (TLC fix 4).
+    db
+      .prepare(
+        `UPDATE tlc_brand_reply
+            SET state = 'SKIPPED',
+                send_retry_due = NULL,
+                held_reason = ?2
+          WHERE state IN ('DRAFTED','NOTIFIED','FAILED')
+            AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)`,
+      )
+      .bind(eventId, note),
+    db.prepare(CANCEL_ARMED_ORDERS_SQL.replace("$DEALS", "SELECT id FROM tlc_deal WHERE event_id = ?3")).bind(note, nowIso, eventId),
   ]);
 
   const voidedCards = results[2]?.meta?.changes ?? 0;
   const voidedMessages = results[4]?.meta?.changes ?? 0;
-  return { event: await loadEvent(db, eventId), voidedCards, voidedMessages };
+  const voidedReplies = results[5]?.meta?.changes ?? 0;
+  return { event: await loadEvent(db, eventId), voidedCards, voidedMessages, voidedReplies };
 }

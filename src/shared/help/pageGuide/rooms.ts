@@ -45,11 +45,14 @@ export const roomsGuide: PageGuide = {
   // Controls on #/learning-club (shares LearningClubPanel.tsx with IdeasCard/RoomsMap):
   notActs: {
     "tlc-global-sending-toggle": "Lives on #/learning-club (Global Sending switch), not Events & Rooms.",
+    "tlc-hands-off-toggle": "Lives on #/learning-club (hands-off mode switch, under Global Sending), not Events & Rooms.",
     "tlc-tab-events": "Tab switcher on #/learning-club.",
     "tlc-tab-sponsors": "Tab switcher on #/learning-club.",
     "tlc-tab-drafts": "Tab switcher on #/learning-club.",
     "tlc-lock-btn-": "Lives on #/learning-club Events tab.",
     "tlc-draft-approve-": "Lives on #/learning-club Drafts Queue tab.",
+    "tlc-approve-": "Lives on #/learning-club (approve the brand pitch and playbook again), not Events & Rooms.",
+    "tlc-reply-approve-": "Lives on #/learning-club Drafts Queue tab (Wynn's answers to brands).",
   },
   auto: [
     { what: "Parker proposes the month's Room, delivering any steer held for that month", when: "the 1st of the month before", job: "monthly_room_proposal" },

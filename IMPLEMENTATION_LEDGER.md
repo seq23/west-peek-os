@@ -7597,6 +7597,77 @@ Why: the owner asked that the floors above cannot quietly slide. No new employee
 - Wren and Walker share the Mac session card for daily wakes, direct authenticated email and messages on their employee pages. The page shows only that partner’s messages and session reports. The session starts with the existing partner practices and profile.
 - Local D1 and fixture reports exercise the queue and response. A live Mac model turn and the broader account and tool dispatcher require separate verification.
 
+## 15 Dec 2026 — TLC fix 1 of 5: approvals work again
+
+Why: a hostile review of the 14 Dec TLC rebuild (#732, #733) found that retiring the email-reply approval doors left
+nothing able to approve Wynn's answers to brands (the priced one-pager, the agreement and the invoice among them),
+nothing able to re-approve a changed brand pitch, and a page that showed the switch as ON while the real gate was shut.
+- `tlcBrandReply.listReplyQueue` and `decideBrandReplyInApp`: every answer waiting on a partner is listed in the Drafts
+  Queue with its exact words and recipients, and a partner approves, skips or sends notes there. Same rules as the
+  email answer: round 1 is Sequoia's alone, anything priced needs both partners, one claim so nothing goes twice.
+- `POST /api/tlc/v2/replies/:id/decide`, partners only.
+- The brand-reply email door (`applyBrandReplyApproval`) is restored in `effects/inboundEmail.ts`, because Wynn still
+  sends those emails. The TLP-* and TLC-* reply doors stay retired.
+- `GET /api/tlc/v2/overview` returns the real `send_gate` with its reasons, the pitch and playbook `approvals` with
+  their hashes, and the `replies`. The page shows the gate's reasons and has Approve buttons for the pitch and playbook.
+- Tests: `tests/tlcApprovalsInApp.test.ts`. Not deployed; merging deploys.
+
+## 15 Dec 2026 — TLC fix 2 of 5: hands off until money or booking
+
+Owner, 15 Dec 2026: "it needs to run 99.99% hands off until the end when its time to send a one pager asking for money and /or when its time to book things."
+
+- **New partner switch, default OFF:** `tlc_setting.hands_off`, set from the Learning Club page (`/api/tlc/approve` `hands_off_on` / `hands_off_off`, partners only). A deploy changes nothing that goes out until a partner turns it on.
+- **With it on:** Wynn's drip emails (the first email and follow-ups) and plain answers to a brand's question go without a partner approving each one. Their approval cards are decided by `policy:tlc_hands_off` with the rule quoted (`src/shared/tlc/handsOff.ts`). Every existing send check still runs: the switch, the approved pitch and playbook, the spam pause, a named person, NeverBounce, opt-outs, day 14, the category rule and the warm-up cap.
+- **What still waits for her:** a proposal, a confirmation, a pilot or sample-event invitation, any yes or call request, the samples, any time offered or agreed, any file, and any answer whose words name money or terms (`replyWaitsForHer`, an allowlist).
+- **Checked again when it sends:** `verifyAuthorizationReceipt` accepts the policy only while `handsOffCovers` holds for that exact request. That means the mode is on, the switch is on, there is no spam pause, and it is a drip email or a qualifying answer with no attachment and no money words. The executor's owner guard asks the same.
+- **Follow-up loop ended:** `approveFollowUpByPolicy` is gone. Its `policy:drip_step_2` decisions were refused by the authorizer, so every follow-up failed and was refiled every pass. With hands-off off, a follow-up is now an ordinary draft in the Drafts Queue.
+- **Answers:** `sendHandsOffReplies` runs before her approval email each pass and claims each answer once (DRAFTED → SENDING). An answer that cannot go is back to DRAFTED with the reason and reaches her the same pass.
+- **Tests:** `tests/tlcHandsOff.test.ts` (new); `tlcPipelineRepairs`, `tlcDrip4Touch` and `tlcNamedPersonPilot` were updated for both modes. `validate:tlc` pins the allowlist, the default-off switch and the authorizer's re-check.
+
+## 15 Dec 2026 — TLC fix 3 of 5: the Dec 14 rules run where mail actually goes
+
+Why: the stage rule, the shared-inbox ban, the ten-brand cap and the pilot rule (14 Dec) ran only on the v2 queue in
+`services/tlcOutreach.ts`. Wynn's real brand email goes through `runDrip` and the reply path, which asked none of them;
+and every live club sat at stage IDEA because nothing moved a club on, so turning the stage rule on as it stood would
+have stopped all outreach.
+- `services/tlcSendChecks.ts` (new) is the one place the rules are asked. `dripHoldReason`: a free pilot is never
+  pitched; a shared inbox (info@, hello@, partnerships@ …) is never written to unless she gave it or the brand's own
+  reply sent us there; the club's stage must allow a sponsor pitch, and while it looks for sponsors a pitch names a
+  month, never a day (the mailing-address footer is not read). `prospectCapWait` / `prospectRoom`: at most ten brands
+  in play per club. `replyClubBlock`: an answer on a live conversation stops only when its club is cancelled, dropped
+  or over (it may name a day or time).
+- `runDrip`: the rules are asked where a draft is written (held with why, or waiting for a slot) and again before an
+  approved email is sent (held with why, never sent). The job summary names both.
+- `sendOnThread`: refuses an answer for a club that is cancelled, dropped or over (NAMED STOP TLC_CLUB_CLOSED).
+- `promoteProspects`: the week's room is never more than the club's free slots.
+- A club opens for sponsors once its topic is ready, not at Lock: `runTopics` sets SPONSOR_SEARCH (a pilot keeps its
+  stage); a vetoed topic goes back to IDEA; a club dropped at go/no-go is stage CANCELLED. Migration 0335 moves the
+  ready clubs 0332 left at IDEA and marks cancelled clubs. A row still at IDEA whose topic is ready reads as
+  SPONSOR_SEARCH in the checks, so one missed write never strands a club.
+- Tests: `tests/tlcSendChecks.test.ts`; the pilot test now expects the pilot's draft held.
+
+## 15 Dec 2026 — TLC fix 4 of 5: stops that stick
+
+Why: the hostile review of 15 Dec found that a stop held only on the drip. Answers to brands, follow-ups and retries
+went out with brand sending off; an unsubscribe or a cancelled club left answers waiting for approval and armed
+follow-ups in place; a killed draft was filed again on the next pass; Lock turned a dropped club back to GO; and the
+daily run sent brand email outside the drip pass's one-at-a-time claim.
+- `tlcBrandReply.ts`: `replySendingOff` reads the switch (a spam complaint turns it off). `sendApproved` and
+  `sendOnThread` check it first and throw `SendingOffError`; `sendFailed` keeps the answer approved with a retry time and
+  spends no try; `retryApprovedSends` and `resendUnanswered` claim nothing while it is off, and an armed follow-up stays
+  armed. `sendOnThread` also refuses a deal whose brand asked us to stop. `voidPendingReplies` skips a deal's answers
+  waiting for approval or a retry and cancels its armed follow-up and pilot-invitation orders.
+- `tlcVolume.ts` `stopBrandEverywhere`: voids replies on every deal of the brand, the one that just said it included.
+- `tlcState.ts`: `cancelEvent` skips its brands' waiting answers and cancels their armed orders (`voidedReplies`);
+  `lockEvent` refuses a club that is cancelled or was dropped (`EVENT_DROPPED`); `CANCEL_ARMED_ORDERS_SQL` lives here.
+- `tlcOutreach.ts` `killDraft` stops the deal's clock at that step, and the drip's due query never files a step whose
+  draft was killed.
+- Migration 0336 adds `tlc_drip_message.send_claimed_at`. Step 1 of the drip claims an approved email before it goes;
+  a claim older than one pass's wall limit was a killed pass's, and an email whose request already EXECUTED is recorded
+  as sent, never sent again. `runTlcDaily` no longer runs the drip.
+- Tests: `tests/tlcStopsReplies.test.ts`, `tests/tlcStopsThatStick.test.ts`. Nothing here sends real email; nothing
+  here was deployed.
+
 ## 15 Dec 2026 — TLC fix 5 of 5: safer replies and cleanup
 
 Why: the hostile review of 15 Dec found that one message from a brand's domain was matched to every deal at that

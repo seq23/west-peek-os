@@ -53,6 +53,8 @@ const FILES = {
   authorize: "src/worker/services/authorize.ts",
   executor: "src/worker/effects/executor.ts",
   spamPause: "src/worker/services/tlcSpamPause.ts",
+  handsOff: "src/shared/tlc/handsOff.ts",
+  handsOffService: "src/worker/services/tlcHandsOff.ts",
 };
 
 // Product source is read WITHOUT its comments: a sentence explaining a rule must never satisfy it,
@@ -70,7 +72,7 @@ export function check(src) {
     if (!v || !v.trim()) f.push(`${k}: file missing or empty — a scan that read nothing is not a pass`);
   }
   if (f.length) return f;
-  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, dripPolicy, authorize, executor, spamPause } = src;
+  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, dripPolicy, authorize, executor, spamPause, handsOff, handsOffService } = src;
 
   // 7 · The four-email drip: never after day 14, the policy never sends email 1, a spam complaint stops everything.
   if (!/due > dripEndsAt\(firstSentAt\) \? null/.test(shared)) f.push("nextDripAt no longer refuses a follow-up after day 14");
@@ -177,6 +179,11 @@ export function check(src) {
   // 0284: an address SHE gave skips NeverBounce's "valid" bar, but never a bounce, and only for her own source.
   if (!/export async function ownerAddressCheck[\s\S]{0,200}if \(await addressBounced\(env, email\)\) return \{ ok: false, refused: "bounced" \};/.test(volume + "\n" + volumeService)) f.push("an address she gave can be written to after it bounced");
   if (!/dripAddressCheck\(env, deal\.contact_email, m\.step, now, deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\)\)/.test(service)) f.push("the owner-supplied exception is not tied to her own source");
+  // 8 · Hands off until money or booking (owner, 15 Dec 2026): off unless a partner turns it on; only a plain answer
+  // with no price, file or time qualifies; the authorizer re-checks each send against the database.
+  if (!/if \(r\.kind && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
+  if (!/return \(await settingValue\(env, HANDS_OFF_SETTING\)\) === "on";/.test(handsOffService) || !/if \(!\(await handsOffOn\(env\)\)\) return \{ ok: false/.test(handsOffService) || !/payload\.attachments\.length > 0\) return \{ ok: false/.test(handsOffService)) f.push("hands-off coverage no longer requires the partners' switch and no file on the request");
+  if (!/if \(card\.decided_by === TLC_HANDS_OFF_POLICY\) \{[\s\S]{0,500}?handsOffCovers\(env, card\.object_id\)/.test(authorize)) f.push("the authorizer takes a hands-off decision without re-checking that the policy covers that email");
   if (!/queueDeal\(env, \{ eventId: ev\.id/.test(volumeService)) f.push("Wynn's list does not go into the drip through queueDeal");
   if (!/export async function addressCleared\([\s\S]{0,700}?neverBounceCheck\(/.test(volumeService)) f.push("the address check does not ask NeverBounce");
   return f;
@@ -248,6 +255,13 @@ function selfTest() {
     ["list bypasses queueDeal", { volumeService: good.volumeService.replace("queueDeal(env, { eventId: ev.id", "insertDeal(env, { eventId: ev.id") }],
     ["second deal insert in tlcVolume", { volumeService: `${good.volumeService}\nconst q = "INSERT INTO tlc_deal (id) VALUES (1)";\n` }],
     ["no NeverBounce", { volumeService: good.volumeService.replace("neverBounceCheck(", "pretendCheck(") }],
+    ["hands-off sends proposals", { handsOff: good.handsOff.replace('if (r.kind && r.kind !== "REPLY") return', "if (false) return") }],
+    ["hands-off sends a yes", { handsOff: good.handsOff.replace('if (r.intent !== "QUESTION") return', "if (false) return") }],
+    ["hands-off books", { handsOff: good.handsOff.replace("if (r.agreed_slot || filled(r.offered_slots_json)) return", "if (false) return") }],
+    ["hands-off sends prices", { handsOff: good.handsOff.replace("mentionsMoneyOrCommitment(r.draft_body)", "false") }],
+    ["hands-off on by default", { handsOffService: good.handsOffService.replace('return (await settingValue(env, HANDS_OFF_SETTING)) === "on";', "return true;") }],
+    ["hands-off sends files", { handsOffService: good.handsOffService.replace("payload.attachments.length > 0) return { ok: false", "payload.attachments.length > 99) return { ok: false") }],
+    ["authorizer trusts hands-off blindly", { authorize: good.authorize.replace("handsOffCovers(env, card.object_id)", "({ ok: true, reason: \"x\" })") }],
     ["file missing", { service: null }],
   ];
   let caught = 0;
