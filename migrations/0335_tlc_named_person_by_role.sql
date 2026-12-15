@@ -10,3 +10,4 @@
 UPDATE tlc_person_check SET on_page = NULL WHERE on_page = 0;
 UPDATE tlc_deal SET name_checked_at = NULL WHERE hold_reason = 'NEEDS_NAME' AND stop_reason IS NULL AND first_sent_at IS NULL;
 UPDATE tlc_prospect SET name_checked_at = NULL WHERE promoted_at IS NULL AND dropped_reason IS NULL;
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0335_tlc_named_person_by_role');
