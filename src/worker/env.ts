@@ -143,6 +143,8 @@ export interface Env {
   WP_OS_BOSS_LEDGER?: Fetcher;
   /** Bearer for that pool: Boss OS's BOSS_LEDGER_TOKEN_WESTPEEK, pinned to scope west-peek. Same name in the vault. */
   WP_OS_BOSS_LEDGER_TOKEN?: string;
+  /** May start the local-jobs-runner workflow on west-peek-os (services/runnerKick.ts). Absent: GitHub jobs wait for its schedule. */
+  WP_OS_RUNNER_DISPATCH_TOKEN?: string;
   /** Boss OS Open Loops intake token (services/openLoops.ts): it can only post named stops. Vault name BOSS_OPEN_LOOPS_TOKEN; aliased. */
   WP_OS_BOSS_OPEN_LOOPS_TOKEN?: string;
   /** Boss OS Open Loops intake URL (seq23/boss-os docs/open-loops.md). Configuration; unset = nothing is reported. */
