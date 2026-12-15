@@ -106,3 +106,4 @@ export function partJobFor(job: any, p: any, parts: readonly any[]): any;
 export function joinPartReport(joined: any, repo: string, r: any): any;
 export function joinedFields(joined: any): any;
 export function cliResult(code: number, out: string, err: string, withheld?: readonly string[]): { code: number; out: string; err: string; withheld: string };
+export function splitMaterial(m: unknown): unknown;
