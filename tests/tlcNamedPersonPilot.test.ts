@@ -114,11 +114,17 @@ const toBrands = () => sends.filter((s) => /\.example/.test(s.to));
 
 describe("1 · only a named person is written to", () => {
   const contact = { brand: "Rhode", contact_source_url: "https://brand.example/team" };
-  it("a person on the page with the address passes; a team, an empty name or a name not on the page does not", async () => {
+  it("a person shown on the page with a fitting role passes, wherever the address came from; a team, an empty name, a name not on the page or a shared inbox does not", async () => {
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, yes)).toEqual({ ok: true });
     expect(await personCleared(env, { ...contact, ...TEAM }, true, NOW, yes)).toHaveProperty("needsName");
     expect(await personCleared(env, { ...contact, contact_name: "  ", contact_email: "press@brand.example" }, true, NOW, yes)).toHaveProperty("needsName");
     expect(await personCleared(env, { ...contact, contact_name: "Omar Reyes", contact_email: "maya@brand.example" }, true, NOW, yes)).toHaveProperty("needsName");
+    // 15 Dec 2026 ("Loosen the rule"): the page shows the person and their role; the address may come from elsewhere.
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "maya.chen@brand.example" }, true, NOW, yes)).toEqual({ ok: true });
+    // ...but never a shared inbox, even with her name on it, and never a name shown with no fitting role.
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "press@brand.example" }, true, NOW, yes)).toEqual({ ok: false, needsName: "press@brand.example is a shared inbox, not Maya Chen's own address" });
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "hello@brand.example" }, false, NOW, yes)).toHaveProperty("needsName");
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "mc@brand.example" }, true, NOW, { ...yes, page: async () => "Our founders. Maya Chen started the company in her kitchen." })).toHaveProperty("needsName");
     // Read once, then kept.
     people.length = 0;
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, modelDown)).toEqual({ ok: true });
@@ -155,7 +161,7 @@ describe("1 · only a named person is written to", () => {
     expect(await one("SELECT state, why FROM tlc_way_in WHERE brand_key = 'acme'")).toEqual({ state: "OPEN", why: "no named person on the page" });
   });
 
-  it("names research puts a person on the brand only when the page shows both; not found stays listed; search down marks nothing", async () => {
+  it("names research puts a person on the brand only when the page shows them with their role; not found stays listed; search down marks nothing", async () => {
     await prospect("found");
     await prospect("wrong");
     await deal("other", { stage: "STOPPED" });

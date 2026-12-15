@@ -10,7 +10,7 @@ import { SEARCH_MODEL, servedBySearchLane } from "./liveSearch";
 import { blockCard } from "./blocks";
 import { cannotDetail, steerFor, type Interpreter } from "./instruction";
 import { steeredPrompt } from "../../shared/work/instruction";
-import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted, personOnPage } from "./tlcNamedPerson";
+import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted } from "./tlcNamedPerson";
 import { isPilot, PILOT_GUESTS, PILOT_WORDS, withPilotLine } from "../../shared/tlc/pilot";
 import { pageTextOf, urlIsLive } from "../effects/urlLiveness";
 import { createWorkCardInternal } from "./workCards";
@@ -31,7 +31,7 @@ import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
-import { addressReadOffPage, approvedDayZeroFor, handleMustPitch, liveMustPitch, ownerContactedBrands, mustPitchToSearch, OWNER_SUPPLIED_SOURCE, queueDeal, type MustPitchFinding } from "./tlcMustPitch";
+import { approvedDayZeroFor, contactReadOffPage, handleMustPitch, liveMustPitch, ownerContactedBrands, mustPitchToSearch, OWNER_SUPPLIED_SOURCE, queueDeal, type MustPitchFinding } from "./tlcMustPitch";
 import { brandKey } from "../../shared/tlc/mustPitch";
 import { TLC_BENCH_LOW, TLC_NEW_BRANDS_PER_EVENT_WEEK } from "../../shared/tlc/volume";
 import { ACTION_REQUIRED, type ExecEmailInput } from "../../shared/email/execEmail";
@@ -457,7 +457,7 @@ export async function openBrandBatchCard(env: Env, now: Date, firmScope = "west-
     title: `Wynn: TLC brand batch ${isoWeekOf(now)}`,
     kind: "TLC_BRAND_BATCH",
     owner: WYNN,
-    description: `This week's new brands for the open clubs: ${open.map((e) => `${monthWords(e.month)} (${e.topic})`).join("; ")}. A named person and an address read off a live page for each, or the brand is left out.`,
+    description: `This week's new brands for the open clubs: ${open.map((e) => `${monthWords(e.month)} (${e.topic})`).join("; ")}. A named person shown with their role on a live page, at their own address (never a shared inbox), for each, or the brand is left out.`,
     nextAction: "Search, keep only brands with a live source page carrying the address, queue each for the four-email sequence.",
     firmScope,
   });
@@ -2524,10 +2524,10 @@ async function brandBatchForClub(
     const mix = sponsorMixProblems(ev.month, [...list<{ category: string; bench?: boolean }>(ev.sponsor_categories_json), { category: cat }]);
     if (mix.length) { dropped.push(`${brand}: ${mix.join("; ")}`); continue; }
     if (existing.some((d) => d.event_id === ev.id && d.brand.toLowerCase() === brand.toLowerCase())) continue;
-    // THE ADDRESS IS READ OFF THE PAGE, not taken on the model's word — the one check, shared with must-pitch.
-    const notOnPage = await addressReadOffPage(email, source, check, pageText);
-    if (notOnPage) { dropped.push(`${brand}: ${notOnPage}`); continue; }
-    if (!personOnPage((await pageText(source)) ?? "", str(b.contact_name), email)) { dropped.push(`${brand}: no named person on the page`); continue; }
+    // THE PERSON AND THEIR ROLE ARE READ OFF THE PAGE, not taken on the model's word — the one check, shared with
+    // must-pitch. The address may come from elsewhere (owner, 15 Dec 2026); NeverBounce checks it before email 1.
+    const notOk = str(b.contact_name).trim() ? await contactReadOffPage(str(b.contact_name), email, source, check, pageText) : "no named person on the page";
+    if (notOk) { dropped.push(`${brand}: ${notOk}`); continue; }
     if (await queueDeal(env, { eventId: ev.id, brand, category: cat || null, contactName: str(b.contact_name) || null, contactEmail: email, contactSourceUrl: source, whyFit: str(b.why_fit) || null, firmScope: card.firm_scope }, now)) {
       added.push(`${brand} (${monthWords(ev.month)})`);
       count += 1;

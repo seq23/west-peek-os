@@ -118,7 +118,7 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
   },
   tlc_brand_batch: {
     what:
-      "Every Monday, Wynn finds new brands for the open clubs — a named person and an address read off a live page — and queues each for four emails. " +
+      "Every Monday, Wynn finds new brands for the open clubs — a named person shown with their role on a live page, at their own checked address — and queues each for four emails. " +
       "Nothing goes to a brand until the owner has approved the one-pager and the playbook and sending is switched on; each email is then approved on Approvals.",
     why: "So the pipeline grows every week and nothing reaches a brand without the owner's say-so.",
     deliveredBy: ["Wynn"],

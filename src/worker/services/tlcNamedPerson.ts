@@ -3,12 +3,16 @@ import { appendEvent } from "../events";
 import { runAi } from "../ai/runAi";
 import { jsonIn, type TlcDealRow } from "./learningClub";
 import { TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
+import { isRoleInbox, ROLE_INBOX_LOCAL_PARTS } from "./tlcOutreach";
 
 /**
  * WYNN WRITES ONLY TO A NAMED PERSON (owner, 13 Dec 2026). 72 of the 86 brands emailed had nobody named and 67 went to a
  * shared inbox; none signed. A first email or a follow-up goes only when the contact is a person:
  *   · the name is one human being's full name, read by a model once per name and address ("Rhode Team" is not one);
- *   · for a first email, the page it came from shows both the name and the address.
+ *   · for a first email, the page it came from shows that name with a partnership, brand, marketing, community or
+ *     events role beside it (owner, 15 Dec 2026: "Loosen the rule"). The ADDRESS need not be on that page: it may
+ *     come from research or a data source, and NeverBounce must call it valid before email 1 (tlcVolume);
+ *   · a shared inbox (press@, hello@, info@, partnerships@ …) is never a person, whatever name is put on it.
  * Not known yet (no model, no page) is "wait", never yes. A brand with no name is never dropped: it goes back to research.
  *
  * Two kinds of address need no name, by her earlier rulings: one she gave or wrote to herself (31 Oct 2026), and one the
@@ -32,13 +36,29 @@ const plain = (s: string): string => s.normalize("NFKD").replace(/[̀-ͯ]/g, "")
 
 /** The rule as SQL on a deal or prospect row, for every list and count. Kept beside `personCleared`, which fills it. */
 export const namedSql = (t: string): string =>
-  `(${ANSWERED_SOURCES.map((s) => `${t}.contact_source_url LIKE '${s}%'`).join(" OR ")} OR EXISTS (SELECT 1 FROM tlc_person_check pc WHERE pc.name_key = lower(trim(COALESCE(${t}.contact_name, ''))) AND pc.email = lower(${t}.contact_email) AND pc.is_person = 1 AND COALESCE(pc.on_page, 1) = 1))`;
+  `(${ANSWERED_SOURCES.map((s) => `${t}.contact_source_url LIKE '${s}%'`).join(" OR ")} OR EXISTS (SELECT 1 FROM tlc_person_check pc WHERE pc.name_key = lower(trim(COALESCE(${t}.contact_name, ''))) AND pc.email = lower(${t}.contact_email) AND pc.is_person = 1 AND COALESCE(pc.on_page, 1) = 1 AND lower(substr(trim(${t}.contact_email), 1, instr(trim(${t}.contact_email), '@') - 1)) NOT IN (${ROLE_INBOX_LOCAL_PARTS.map((p) => `'${p}'`).join(", ")})))`;
 
-/** Does the page show this person's name and this address? */
-export function personOnPage(text: string, name: string, email: string): boolean {
+/**
+ * WORDS THAT MAKE A ROLE WORTH WRITING TO: the people who decide on a sponsorship. A title such as "Head of Brand
+ * Partnerships", "VP Marketing", "Community Lead" or "Developer Relations" carries one of these.
+ */
+export const ROLE_WORDS = /\b(?:partner(?:ship)?s?|alliances?|sponsor(?:ship)?s?|brand|marketing|cmo|community|events?|experiential|growth|communications|comms|public relations|social media|creators?|influencers?|developer relations|devrel|developer advocate|ecosystem|startups? program|business development)\b/;
+/** How near the role must sit to the name, in characters either way: one line of a team page or a byline. */
+const ROLE_REACH = 160;
+
+/**
+ * Does the page show this person's name with a fitting role beside it? (owner, 15 Dec 2026: the page shows the person
+ * and what they do; the address may come from elsewhere and is checked by NeverBounce.)
+ */
+export function personOnPage(text: string, name: string): boolean {
   const t = plain(text);
   const who = plain(name.trim()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return Boolean(who) && new RegExp(`(?<![a-z])${who}(?![a-z])`).test(t) && t.includes(email.trim().toLowerCase());
+  if (!who) return false;
+  const found = new RegExp(`(?<![a-z])${who}(?![a-z])`, "g");
+  for (let m = found.exec(t); m; m = found.exec(t)) {
+    if (ROLE_WORDS.test(t.slice(Math.max(0, m.index - ROLE_REACH), m.index + m[0].length + ROLE_REACH))) return true;
+  }
+  return false;
 }
 
 export const defaultPersonReader: PersonReader = async (env, i) => {
@@ -63,12 +83,13 @@ export const defaultPersonReader: PersonReader = async (env, i) => {
 
 const defaultPage: PageReader = async (url) => (await import("../effects/urlLiveness")).pageTextOf(url);
 
-/** MAY THIS CONTACT BE WRITTEN TO? `first`: a first email, which also needs the page to show the name and the address. */
+/** MAY THIS CONTACT BE WRITTEN TO? Never a shared inbox. `first`: a first email, which also needs the page to show the name with a fitting role. */
 export async function personCleared(env: Env, c: Contact & { brand: string }, first: boolean, now: Date, deps: NameDeps = {}): Promise<PersonAnswer> {
   if (ANSWERED_SOURCES.some((s) => c.contact_source_url.startsWith(s))) return { ok: true };
   const name = (c.contact_name ?? "").trim();
   if (!name) return { ok: false, needsName: "nobody is named" };
   const email = c.contact_email.trim().toLowerCase();
+  if (isRoleInbox(email)) return { ok: false, needsName: `${email} is a shared inbox, not ${name}'s own address` };
   const have = await env.WP_OS_DB.prepare("SELECT is_person, on_page FROM tlc_person_check WHERE name_key = ?1 AND email = ?2").bind(nameKey(name), email).first<{ is_person: number | null; on_page: number | null }>();
   const store = (is: number | null, on: number | null) => env.WP_OS_DB.prepare(
     "INSERT INTO tlc_person_check (name_key, email, is_person, on_page, checked_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (name_key, email) DO UPDATE SET is_person = COALESCE(excluded.is_person, is_person), on_page = COALESCE(excluded.on_page, on_page), checked_at = excluded.checked_at",
@@ -88,11 +109,11 @@ export async function personCleared(env: Env, c: Contact & { brand: string }, fi
     else {
       const text = await (deps.page ?? defaultPage)(c.contact_source_url).catch(() => null);
       if (!text) return { ok: false, wait: "the page the contact came from could not be read yet" };
-      on = personOnPage(text, name, email) ? 1 : 0;
+      on = personOnPage(text, name) ? 1 : 0;
     }
     await store(null, on);
   }
-  return on === 1 ? { ok: true } : { ok: false, needsName: `${name} and the address are not both on the page it came from` };
+  return on === 1 ? { ok: true } : { ok: false, needsName: `the page it came from does not show ${name} with a partnership, brand or events role` };
 }
 
 /** Hold a brand's remaining emails for want of a name: no date, no waiting draft, one row that says why. Nothing sent is touched. */
@@ -160,7 +181,7 @@ export async function needsNameCount(env: Env, eventId: string): Promise<{ liste
   ).bind(eventId).first<{ listed: number; held: number }>()) ?? { listed: 0, held: 0 };
 }
 
-export const NAMES_ASK = "the person who runs partnerships, brand marketing, community or events there: their first and last name, and their own email address exactly as printed, with the URL of the public page that shows both. contact_name is a person, never a team, a company or a job title. A shared inbox with nobody named (press@, hello@, info@, partnerships@) does not count. No guessed addresses. If no page shows both, leave contact_name and contact_email empty";
+export const NAMES_ASK = "the person who runs partnerships, brand marketing, community or events there: their first and last name, with the URL of a public page that shows that name with their job title (a team page, a press release, a speaker page, an interview), and their own work email address. The address does not have to be on that page: give one you found printed elsewhere or in a contact-data source you can see, never one you made up; it is checked before anything is sent. contact_name is a person, never a team, a company or a job title. A shared inbox (press@, hello@, info@, partnerships@, marketing@, events@, team@) never counts. If you cannot find the person and their own address, leave contact_name and contact_email empty";
 
 export function buildNamesPrompt(persona: string, brands: readonly string[]): string {
   return [
@@ -173,7 +194,7 @@ export function buildNamesPrompt(persona: string, brands: readonly string[]): st
   ].join("\n");
 }
 
-/** Put what research found on each brand, when its page shows the person and the address. Not found: it stays listed and is looked for again in a week. */
+/** Put what research found on each brand, when its page shows the person with a fitting role and the address is their own (not a shared inbox). Not found: it stays listed and is looked for again in a week. */
 export async function applyNames(env: Env, wanted: readonly NameWanted[], found: ReadonlyArray<{ brand: string; name: string; email: string; source: string }>, now: Date, page: PageReader): Promise<{ named: string[]; still: string[] }> {
   const out = { named: [] as string[], still: [] as string[] };
   const at = now.toISOString();
@@ -183,7 +204,7 @@ export async function applyNames(env: Env, wanted: readonly NameWanted[], found:
     const text = f && f.name.trim() && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email) && /^https?:\/\//.test(f.source) ? await page(f.source).catch(() => null) : null;
     const table = w.kind === "deal" ? "tlc_deal" : "tlc_prospect";
     await env.WP_OS_DB.prepare(`UPDATE ${table} SET name_checked_at = ?2 WHERE id = ?1`).bind(w.id, at).run();
-    if (!f || !text || !personOnPage(text, f.name, email)) { out.still.push(w.brand); continue; }
+    if (!f || !text || isRoleInbox(email) || !personOnPage(text, f.name)) { out.still.push(w.brand); continue; }
     // A queued brand starts again at email 1; OR IGNORE: the address may already be another brand's in this club.
     const sql = w.kind === "deal"
       ? "UPDATE OR IGNORE tlc_deal SET contact_name = ?2, contact_email = ?3, contact_source_url = ?4, hold_reason = NULL, next_send_at = ?5, updated_at = ?5 WHERE id = ?1"

@@ -16,8 +16,9 @@
  *   4 · THE NUMBERS ARE THE OWNER'S: drip 0/3/7/14 (pitch + up to three follow-ups, then never again; owner, 6 Nov 2026), 25–40 seats, $10 ticket max, $10,000 target,
  *       $7,500 floor, $5,000 cap, 3-day veto window, 21/14-day checks.
  *   5 · BRANDS WE MUST PITCH COME FIRST AND ARE NEVER DROPPED (owner, 23 Oct 2026). The batch calls
- *       `handleMustPitch(` before it reads the model's own picks; both paths pass the ONE address check
- *       `addressReadOffPage(` (the address must be in the page's text); a brand that fails it is written
+ *       `handleMustPitch(` before it reads the model's own picks; both paths pass the ONE contact check
+ *       `contactReadOffPage(` (the person shown with a fitting role on a live page, at their own address, never a
+ *       shared inbox; owner, 15 Dec 2026: "Loosen the rule"); a brand that fails it is written
  *       to tlc_way_in; and tlc_deal has ONE insert, `queueDeal`. No migration writes a way-in contact.
  *
  *   6 · MORE VOLUME, SAME RULES (owner, 26 Oct 2026). About 10 new brands per club per week
@@ -156,9 +157,14 @@ export function check(src) {
   const mustAt = batchBody.indexOf("handleMustPitch(");
   const picksAt = batchBody.indexOf("for (const b of brands)");
   if (mustAt < 0 || picksAt < 0 || !(mustAt < picksAt)) f.push("the brand batch does not handle the must-pitch brands before the model's own picks");
-  if (!/addressReadOffPage\(email, source, check, pageText\)/.test(batchBody)) f.push("the model's own picks do not pass the one address check");
-  if (!/addressReadOffPage\(email, source, check, pageText\)/.test(mustPitch)) f.push("must-pitch brands do not pass the one address check");
-  if (!/if \(!text\.toLowerCase\(\)\.includes\(email\)\) return/.test(mustPitch)) f.push("the address check no longer requires the address in the page's text");
+  // The one check (owner, 15 Dec 2026, "Loosen the rule"): the person shown with a fitting role on a live page, at their
+  // own address, never a shared inbox. The address need not be on the page; NeverBounce checks it before email 1.
+  if (!/contactReadOffPage\([^;\n]*?email, source, check, pageText\)/.test(batchBody)) f.push("the model's own picks do not pass the one contact check");
+  if (!/contactReadOffPage\([^;\n]*?email, source, check, pageText\)/.test(mustPitch.slice(mustPitch.indexOf("export async function handleMustPitch")))) f.push("must-pitch brands do not pass the one contact check");
+  const checkAt = mustPitch.indexOf("export async function contactReadOffPage(");
+  const checkBody = checkAt < 0 ? "" : mustPitch.slice(checkAt, mustPitch.indexOf("\n}\n", checkAt));
+  if (!/isRoleInbox\(email\)/.test(checkBody)) f.push("the contact check no longer refuses a shared inbox");
+  if (!/personOnPage\(/.test(checkBody)) f.push("the contact check no longer requires the person on the page");
   if (!/INSERT INTO tlc_way_in/.test(mustPitch)) f.push("a must-pitch brand with no address is not written as a Needs a way in item");
   const dealInserts = [service, mustPitch, volumeService].reduce((n, t) => n + (t.match(/INSERT (OR \w+ )?INTO tlc_deal\b/g) ?? []).length, 0);
   if (dealInserts !== 1) f.push(`tlc_deal has ${dealInserts} inserts; there must be one (queueDeal)`);
@@ -232,9 +238,10 @@ function selfTest() {
     ["price moved", { shared: good.shared.replace('PARTNER: { label: "Partner", priceUsd: 5_000', 'PARTNER: { label: "Partner", priceUsd: 2_500') }],
     ["must-pitch after the picks", { service: good.service.replace("handleMustPitch(", "handleMustPitchLater(").replace("for (const b of brands) {", "for (const b of brands) {\n    const late = await handleMustPitch(env);") }],
     ["must-pitch handling removed", { service: good.service.replace("handleMustPitch(", "skipMustPitch(") }],
-    ["picks skip the address check", { service: good.service.replace("addressReadOffPage(email, source, check, pageText)", "null") }],
-    ["must-pitch skips the address check", { mustPitch: good.mustPitch.replace("addressReadOffPage(email, source, check, pageText)", "null") }],
-    ["address check loosened", { mustPitch: good.mustPitch.replace("if (!text.toLowerCase().includes(email)) return", "if (false) return") }],
+    ["picks skip the contact check", { service: good.service.replace("await contactReadOffPage(str(b.contact_name), email, source, check, pageText)", "null") }],
+    ["must-pitch skips the contact check", { mustPitch: good.mustPitch.replace("await contactReadOffPage(f.contact_name, email, source, check, pageText)", "null") }],
+    ["contact check lets a shared inbox through", { mustPitch: good.mustPitch.replace("if (isRoleInbox(email)) return", "if (false) return") }],
+    ["contact check stops reading the person off the page", { mustPitch: good.mustPitch.replace('return personOnPage((await pageText(source)) ?? "", name) ? null', "return true ? null") }],
     ["no-address brand dropped", { mustPitch: good.mustPitch.replace("INSERT INTO tlc_way_in", "SELECT 1 FROM tlc_way_in") }],
     ["second deal insert", { service: `${good.service}\nconst q = "INSERT INTO tlc_deal (id) VALUES (1)";\n` }],
     ["way-in contact in a migration", { migrations: [...good.migrations, ["9999_y.sql", "INSERT INTO tlc_way_in (brand_key) VALUES ('x');"]] }],
