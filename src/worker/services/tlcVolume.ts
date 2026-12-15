@@ -165,8 +165,9 @@ export async function brandStopped(env: Env, brand: string, ...emails: string[])
 /** Stop every deal and unpromoted prospect of this brand, in every club. An unsubscribe outranks a no. */
 export async function stopBrandEverywhere(env: Env, input: { brand: string; emails: readonly string[]; reason: "UNSUBSCRIBED" | "DECLINED"; now: Date }): Promise<number> {
   const at = input.now.toISOString();
-  const deals = ((await env.WP_OS_DB.prepare("SELECT id, brand, contact_email, stop_reason FROM tlc_deal").all<StoppedRow & { stop_reason: string | null }>()).results ?? [])
-    .filter((d) => sameBrand(d, input.brand, input.emails) && d.stop_reason !== "UNSUBSCRIBED" && !(input.reason === "DECLINED" && d.stop_reason === "DECLINED"));
+  const ofBrand = ((await env.WP_OS_DB.prepare("SELECT id, brand, contact_email, stop_reason FROM tlc_deal").all<StoppedRow & { stop_reason: string | null }>()).results ?? [])
+    .filter((d) => sameBrand(d, input.brand, input.emails));
+  const deals = ofBrand.filter((d) => d.stop_reason !== "UNSUBSCRIBED" && !(input.reason === "DECLINED" && d.stop_reason === "DECLINED"));
   for (const d of deals) {
     await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stop_reason = ?2, stage = CASE WHEN stage = 'DECLINED' THEN stage ELSE 'STOPPED' END, next_send_at = NULL, updated_at = ?3 WHERE id = ?1").bind(d.id, input.reason, at).run();
     await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2 WHERE deal_id = ?1 AND state = 'AWAITING_APPROVAL'")
@@ -177,8 +178,12 @@ export async function stopBrandEverywhere(env: Env, input: { brand: string; emai
   for (const p of prospects) {
     await env.WP_OS_DB.prepare("UPDATE tlc_prospect SET dropped_reason = ?2 WHERE id = ?1").bind(p.id, input.reason === "UNSUBSCRIBED" ? "the brand asked us to stop" : "the brand said no").run();
   }
+  // Its answers waiting for approval, its armed follow-ups and pilot invitations go too, on every deal of the brand,
+  // the one that just said it included (TLC fix 4).
+  const { voidPendingReplies } = await import("./tlcBrandReply");
+  const repliesSkipped = await voidPendingReplies(env, ofBrand.map((d) => d.id), input.reason === "UNSUBSCRIBED" ? "the brand asked us to stop: never emailed again" : "the brand said no: nothing more goes to it", input.now);
   if (deals.length || prospects.length) {
-    await appendEvent(env, { eventType: "tlc.brand_stopped_everywhere", actorType: "ai_employee", actorId: "aie_wynn", objectType: "tlc_deal", objectId: brandNameKey(input.brand).slice(0, 120), payload: { reason: input.reason, deals: deals.length, prospects: prospects.length } });
+    await appendEvent(env, { eventType: "tlc.brand_stopped_everywhere", actorType: "ai_employee", actorId: "aie_wynn", objectType: "tlc_deal", objectId: brandNameKey(input.brand).slice(0, 120), payload: { reason: input.reason, deals: deals.length, prospects: prospects.length, replies_skipped: repliesSkipped } });
   }
   return deals.length;
 }
@@ -241,7 +246,10 @@ export async function promoteProspects(
       out.stopped.push(monthWords(ev.month));
       continue;
     }
-    let room = weeklyRoom(await startedThisWeek(env, ev.id, now));
+    // TEN BRANDS IN PLAY PER CLUB AT MOST (Dec 14 rule, wired here 15 Dec 2026; services/tlcSendChecks.ts): the week's
+    // room is never more than the club's free slots, so the rest stay on Parker's list for later.
+    const { prospectRoom } = await import("./tlcSendChecks");
+    let room = Math.min(weeklyRoom(await startedThisWeek(env, ev.id, now)), await prospectRoom(env, ev.id));
     if (room <= 0) continue;
     const cats = (() => {
       try { return JSON.parse(ev.sponsor_categories_json ?? "[]") as Array<{ category: string; bench?: boolean; excluded_brands?: string[] }>; } catch { return []; }

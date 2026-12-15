@@ -87,8 +87,6 @@ export const TLC_FIRST_MONTH = "2027-01";
 export const TLC_TOPICS_AHEAD = 3;
 /** Days before the event the go-ahead is checked. */
 export const TLC_GO_CHECK_DAYS = [21, 14] as const;
-/** The paid-ticket gate is checked at the 2-weeks-out point. */
-export const TLC_TICKET_GATE_DAYS = 14;
 /** The booking pack goes to the partners ~6 weeks out; a topic with no interested brand is flagged then. */
 export const TLC_BOOKING_PACK_DAYS = 42;
 /**
@@ -503,21 +501,18 @@ export const ESCALATION_OPTIONS = [
 ] as const;
 
 /**
- * GO when sponsor cash minus committed costs is at least $7,500 AND (at two weeks out) at least 25
- * tickets are PAID. Checked at 21 and 14 days out; anything short escalates to both partners with
- * the three ways out. Between checkpoints the verdict is NOT_YET.
+ * GO when sponsor cash minus committed costs is at least $7,500 and booked costs are inside the budget.
+ * Checked at 21 and 14 days out; anything short escalates to both partners with the three ways out.
+ * Between checkpoints the verdict is NOT_YET. TICKETS ARE NOT COUNTED (owner, 15 Dec 2026): paid
+ * tickets are never entered in West Peek OS, so a ticket count here could only ever read short.
  */
-export function goAheadCheck(input: { daysOut: number; economics: EventEconomics; seats?: Seats; costBudgetUsd?: number }): GoCheck {
-  const seats = input.seats ?? TLC_SEATS;
+export function goAheadCheck(input: { daysOut: number; economics: EventEconomics; costBudgetUsd?: number }): GoCheck {
   const checkpoint = (TLC_GO_CHECK_DAYS as readonly number[]).includes(input.daysOut) ? input.daysOut : null;
   if (checkpoint === null) return { verdict: "NOT_YET", checkpoint, reasons: [], options: [] };
   const e = input.economics;
   const reasons: string[] = [];
   if (!e.hitsFloor) {
     reasons.push(`Sponsor cash minus committed costs is $${e.sponsorNetUsd.toLocaleString("en-US")}, under the $${TLC_NET_FLOOR_USD.toLocaleString("en-US")} floor.`);
-  }
-  if (checkpoint <= TLC_TICKET_GATE_DAYS && e.paidTickets < seats.min) {
-    reasons.push(`${e.paidTickets} paid ticket(s), under the ${seats.min} needed two weeks out.`);
   }
   if (e.overCostCap) reasons.push(`Committed costs are over the $${(input.costBudgetUsd ?? TLC_COST_BUDGET_USD).toLocaleString("en-US")} budget.`);
   return reasons.length
@@ -529,7 +524,7 @@ export function goAheadCheck(input: { daysOut: number; economics: EventEconomics
 
 export type TicketVerdict = "OPEN" | "FULL";
 
-/** 40 seats. A ticket past 40 is refused before payment is taken; 25 paid is the go-ahead floor. */
+/** 40 seats. A ticket past 40 is refused before payment is taken. Tickets are not part of the go-ahead. */
 export function ticketVerdict(paid: number, seats: Seats = TLC_SEATS): { verdict: TicketVerdict; seatsLeft: number; meetsFloor: boolean } {
   return { verdict: paid >= seats.max ? "FULL" : "OPEN", seatsLeft: Math.max(0, seats.max - paid), meetsFloor: paid >= seats.min };
 }

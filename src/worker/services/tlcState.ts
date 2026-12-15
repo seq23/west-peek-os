@@ -36,6 +36,7 @@ export interface TlcEventStateRow {
   venue_address: string | null;
   rsvp_url: string | null;
   locked_at: string | null;
+  dropped_at?: string | null;
   firm_scope?: string;
 }
 
@@ -135,12 +136,13 @@ const CALENDAR_DATE_PATTERNS: readonly RegExp[] = [
   /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b/i,
   // Calendar day + Month (e.g. "11 February", "11th Feb")
   /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b/i,
-  // Numeric slash/dash dates (e.g. "2/11", "02/11/2027", "2-11")
-  /\b(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])(?:[/-](?:\d{2}|\d{4}))?\b/,
+  // Numeric dates: "2/11", "02/11/2027", "2-11-2027". Never a range or a share ("10-15 people", "a 3-4 hour
+  // evening", "1/2 day"; TLC fix 5, 15 Dec 2026: those blocked plain sponsor pitches), so a bare dash form needs its year.
+  /\b(?:0?[1-9]|1[0-2])(?:\/(?:0?[1-9]|[12]\d|3[01])(?:\/(?:\d{2}|\d{4}))?|-(?:0?[1-9]|[12]\d|3[01])-(?:\d{2}|\d{4}))\b(?!\s*(?:-|hours?|hrs?|h\b|minutes?|mins?|days?|weeks?|months?|years?|people|persons?|guests?|attendees?|seats?|brands?|sponsors?|founders?|builders?|teams?|%|x\b))/i,
   // ISO full date (e.g. "2027-02-11"; does NOT match month-only "2027-02")
   /\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/,
-  // Ordinal day numbers (e.g. "11th", "18th", "21st")
-  /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)\b/i,
+  // Ordinal day numbers (e.g. "11th", "18th", "21st"), but not a count ("our 3rd club", "the 1st time").
+  /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)\b(?!\s+(?:times?|events?|clubs?|years?|rounds?|editions?|cohorts?|places?|annual|anniversary|floors?|grades?|steps?|sessions?|parties|party|edition|issue|season|month)\b)/i,
 ];
 
 /**
@@ -239,6 +241,23 @@ async function loadEvent(db: D1Database, eventId: string): Promise<TlcEventState
 }
 
 /**
+ * THE CONFIRMED DATE IS THE CLUB'S DATE (TLC fix 5, 15 Dec 2026). Lock stored the confirmed date beside the planned
+ * `event_date`, and every email, page, countdown and go/no-go check kept reading the planned one. Lock now moves
+ * `event_date` to the confirmed day, read in New York (every club is in New York).
+ */
+export function newYorkDay(confirmedDate: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(confirmedDate));
+}
+
+/**
+ * Armed follow-up and pilot-invitation orders (tlc_setting rows keyed `brand_reply_resend:<reply id>` and
+ * `brand_pilot_invite:<reply id>`) for the deals that $DEALS selects: cancelled with ?1 (why) at ?2 (TLC fix 4).
+ */
+export const CANCEL_ARMED_ORDERS_SQL = `UPDATE tlc_setting SET value = json_set(value, '$.state', 'CANCELLED', '$.reason', ?1, '$.at', ?2), set_at = ?2
+  WHERE (key LIKE 'brand_reply_resend:%' OR key LIKE 'brand_pilot_invite:%') AND json_valid(value) AND json_extract(value, '$.state') = 'ARMED'
+    AND substr(key, instr(key, ':') + 1) IN (SELECT r.id FROM tlc_brand_reply r WHERE r.deal_id IN ($DEALS))`;
+
+/**
  * Transitions an event to `LOCKED` after validating all 4 required fields.
  * Works identically for `pilot = 1` (`IDEA -> LOCKED`) and sponsored (`SPONSOR_SEARCH -> LOCKED`).
  */
@@ -257,6 +276,14 @@ export async function lockEvent(
       `Cannot lock event ${eventId} from terminal stage ${currentStage}`,
     );
   }
+  // LOCK NEVER BRINGS BACK A DROPPED CLUB (TLC fix 4): a club cancelled or dropped by the go-ahead check kept a stage
+  // Lock accepted, and Lock set it to GO. Bringing one back is its own decision, not a side effect of booking a room.
+  if (existing.status === "CANCELLED" || isNonEmpty(existing.dropped_at)) {
+    throw new TlcStateError(
+      "EVENT_DROPPED",
+      `Cannot lock event ${eventId}: it was ${existing.status === "CANCELLED" ? "cancelled" : "dropped"}, so it is not brought back by a lock`,
+    );
+  }
   const nowIso = now.toISOString();
   await db
     .prepare(
@@ -266,6 +293,7 @@ export async function lockEvent(
               venue_name = ?2,
               venue_address = ?3,
               confirmed_date = ?4,
+              event_date = ?7,
               rsvp_url = ?5,
               locked_at = ?6,
               updated_at = ?6
@@ -278,6 +306,7 @@ export async function lockEvent(
       validated.confirmed_date,
       validated.rsvp_url,
       nowIso,
+      newYorkDay(validated.confirmed_date),
     )
     .run();
   return loadEvent(db, eventId);
@@ -380,7 +409,7 @@ export async function cancelEvent(
   eventId: string,
   reason: string,
   now: Date = new Date(),
-): Promise<{ event: TlcEventStateRow; voidedCards: number; voidedMessages: number }> {
+): Promise<{ event: TlcEventStateRow; voidedCards: number; voidedMessages: number; voidedReplies: number }> {
   await loadEvent(db, eventId);
   const cleanReason = (reason ?? "").trim() || "Event cancelled";
   const note = `EVENT_CANCELLED: ${cleanReason}`.slice(0, 300);
@@ -453,9 +482,22 @@ export async function cancelEvent(
             AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)`,
       )
       .bind(eventId, note),
+    // Its brands' answers waiting for approval or a retry, and their armed follow-ups and pilot invitations (TLC fix 4).
+    db
+      .prepare(
+        `UPDATE tlc_brand_reply
+            SET state = 'SKIPPED',
+                send_retry_due = NULL,
+                held_reason = ?2
+          WHERE state IN ('DRAFTED','NOTIFIED','FAILED')
+            AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)`,
+      )
+      .bind(eventId, note),
+    db.prepare(CANCEL_ARMED_ORDERS_SQL.replace("$DEALS", "SELECT id FROM tlc_deal WHERE event_id = ?3")).bind(note, nowIso, eventId),
   ]);
 
   const voidedCards = results[2]?.meta?.changes ?? 0;
   const voidedMessages = results[4]?.meta?.changes ?? 0;
-  return { event: await loadEvent(db, eventId), voidedCards, voidedMessages };
+  const voidedReplies = results[5]?.meta?.changes ?? 0;
+  return { event: await loadEvent(db, eventId), voidedCards, voidedMessages, voidedReplies };
 }
