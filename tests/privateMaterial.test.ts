@@ -21,6 +21,9 @@ describe("a partner's privacy instruction is read off the request", () => {
       "Change the hero copy on westpeekproductions.com and add the new logo from the folder.",
       "Add a private beta sign-up form and a privacy policy page.",
       "Copy the footer from the main site and forward the contact form to Scooter.",
+      // wc_540eb071 (15 Dec 2026): a preview-only ask is not a private document.
+      "Send me the preview link. Don't publish anything yet.",
+      "Please don't post it live until I've looked.",
     ]) {
       expect(privateMaterialSentence([plain]), plain).toBeNull();
     }

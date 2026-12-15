@@ -6,9 +6,14 @@
  * only the plan's judgement kept the document out. Now the sentence he wrote is read here and the job carries it as a
  * standing constraint (never quote or copy that material into the repo, a commit, a PR, a preview or an email) and
  * runs private-model-only. Safety, not wording: this stays.
+ *
+ * "Don't publish" / "don't post" are NOT privacy (15 Dec 2026, wc_540eb071, Scooter: "Don't publish anything yet").
+ * On a website ask they mean "preview only, do not go live", which the preview flow already honours; reading them as
+ * a private document failed BUILD's private-proof with no document to find. Privacy is copy, forward, share, or
+ * private/confidential/for-us-only.
  */
 const PRIVATE_SENTENCE =
-  /(?:\b(?:do\s+not|don'?t|please\s+don'?t|never)\s+(?:copy|forward|share|publish|post)\b|\bfor\s+(?:you\s+two|the\s+(?:two|three)\s+of\s+us|us)\s+(?:and\s+me\s+)?only\b|\b(?:keep|kept)\s+(?:it|this|that|them)\s+(?:private|confidential)\b|\b(?:is|are)\s+(?:private|confidential)\b|\bconfidential\b)/i;
+  /(?:\b(?:do\s+not|don'?t|please\s+don'?t|never)\s+(?:copy|forward|share)\b|\bfor\s+(?:you\s+two|the\s+(?:two|three)\s+of\s+us|us)\s+(?:and\s+me\s+)?only\b|\b(?:keep|kept)\s+(?:it|this|that|them)\s+(?:private|confidential)\b|\b(?:is|are)\s+(?:private|confidential)\b|\bconfidential\b)/i;
 
 /** The partner's own sentence that asks for privacy, or null. Reads sentence by sentence so the rule quotes his words. */
 export function privateMaterialSentence(texts: ReadonlyArray<string | null | undefined>): string | null {
