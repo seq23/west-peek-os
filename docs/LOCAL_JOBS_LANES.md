@@ -1,7 +1,8 @@
 # Where a West Peek OS job runs: GitHub or the Mac
 
 Decided 14 Dec 2026 ("go github"). The code is the rule: `LOCAL_JOB_LANES` and each kind's `runsOn` in
-`src/shared/work/localJobs.ts`; the claim filter is `laneCondition()`.
+`src/shared/work/localJobs.ts`, and a phase's own `runsOn` where it differs (`jobLane()`); the claim filter is
+`laneCondition()`.
 
 ## The test
 
@@ -9,7 +10,9 @@ A job kind runs on **GitHub** when all four hold:
 
 1. It needs no Mac-only step: no sign-in window, mic, screen or file that exists only on the Mac.
 2. It ends within GitHub's 6-hour job limit.
-3. Every key it reads can be a GitHub secret (it is in the vault and fits `WP_RUNNER_ENV`).
+3. Every key it reads can be a GitHub secret (it is in the vault and fits `WP_RUNNER_ENV`), and every key it
+   WRITES with can too. 15 Dec 2026 (wc_540eb071): no key in `WP_RUNNER_ENV` can push to a repo or merge a PR,
+   so a build proven on GitHub was refused at `git push` three times. A phase that pushes stays `mac` until one can.
 4. Its model runs on West Peek's plan token (`WP_CLAUDE_CODE_OAUTH_TOKEN`), or on a free model.
 
 Anything else stays on the **Mac**.
@@ -18,7 +21,8 @@ Anything else stays on the **Mac**.
 
 | Kind | Lane | Why |
 |---|---|---|
-| WEB_PROPERTY_CHANGE (every phase) | github | repo work, gh, land, the plan token |
+| WEB_PROPERTY_CHANGE PLAN | github | reads the repo, the plan token |
+| WEB_PROPERTY_CHANGE BUILD, LAND | mac | they push and merge; the runner's keys cannot write to any repo (fails test 3) |
 | PARTNER_SESSION (and CHIEF_WORKER inside it) | github | same; a step that needs a sign-in hands the job back with a named stop |
 | Codex seat runs | mac | the ChatGPT login is on the Mac |
 | Meet listener | mac | needs the Mac's mic and screen |

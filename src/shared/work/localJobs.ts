@@ -55,6 +55,13 @@ export interface PhaseSpec {
   maxSeconds: number;
   /** One line for the Work page and the prompt file. */
   purpose: string;
+  /**
+   * This phase's own lane, when it differs from its kind's `runsOn`. A phase that PUSHES to a repo or merges a PR
+   * runs on the Mac (15 Dec 2026, wc_540eb071): the GitHub runner's keys read every repo and write none, so Scooter's
+   * Top Voted build was proven, then refused at `git push` three times and blocked on him as "tried and could not
+   * finish". The Mac's gh login is the only key that writes. Back to github once WP_RUNNER_ENV holds a key that can.
+   */
+  runsOn?: LocalJobLane;
 }
 
 export type LocalJobLane = "github" | "mac";
@@ -127,8 +134,8 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
        * took 70 minutes to build, 2 to review, and was cut 18 minutes into the first fix: twice in one day the whole
        * run was thrown away at the cap and his preview waited another round. The ceiling now covers build + review loop.
        */
-      BUILD: { model: CLAUDE_SEAT_START, maxSeconds: BUILD_CEILING_SECONDS, purpose: "Build it in a worktree, prove it with the repo's validators and screenshots, open the PR." },
-      LAND: { model: CLAUDE_SEAT_START, maxSeconds: 40 * 60, purpose: "Land on green with ~/bin/land and prove it live with curl." },
+      BUILD: { model: CLAUDE_SEAT_START, maxSeconds: BUILD_CEILING_SECONDS, purpose: "Build it in a worktree, prove it with the repo's validators and screenshots, open the PR.", runsOn: "mac" },
+      LAND: { model: CLAUDE_SEAT_START, maxSeconds: 40 * 60, purpose: "Land on green with ~/bin/land and prove it live with curl.", runsOn: "mac" },
     },
     queueMaxSeconds: LOCAL_JOB_QUEUE_SECONDS,
   },
@@ -144,18 +151,27 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
   },
 ];
 
+/** Where one job runs: its phase's own lane, else its kind's. Null for a kind this file does not name. Pure. */
+export function jobLane(kind: string | null | undefined, phase: string | null | undefined): LocalJobLane | null {
+  const spec = localJobKind(kind);
+  if (!spec) return null;
+  return (phase ? spec.phases[phase as LocalJobPhase]?.runsOn : undefined) ?? spec.runsOn;
+}
+
 /**
- * The SQL condition a claimer's lane adds to the LOCAL_JOB claim, on `subscription_seat_run`. GitHub: only `github`
- * kinds. Mac: `mac` kinds, and a `github` kind once it has waited the fallback. A claimer that names no lane (an
- * older one) gets no condition. Kinds come from this file only, never from the request.
+ * The SQL condition a claimer's lane adds to the LOCAL_JOB claim, on `subscription_seat_run`. The lane is read per
+ * kind AND phase (`jobLane`). GitHub: only github jobs. Mac: mac jobs, and a github job once it has waited the
+ * fallback. A claimer that names no lane (an older one) gets no condition. Kinds and phases come from this file only.
  */
 export function laneCondition(lane: LocalJobLane | null, nowIso: string): string {
   if (!lane) return "";
-  const list = (l: LocalJobLane) => LOCAL_JOB_KINDS.filter((k) => k.runsOn === l).map((k) => `'${k.kind.replace(/'/g, "")}'`).join(", ") || "''";
-  const kind = "json_extract(job_json, '$.card_kind')";
+  const pairs = (l: LocalJobLane) =>
+    LOCAL_JOB_KINDS.flatMap((k) => ["", ...Object.keys(k.phases)].filter((p) => jobLane(k.kind, p) === l).map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`)).join(", ") || "''";
+  // A job with no phase is "<kind>:" and follows its kind's lane.
+  const job = "(json_extract(job_json, '$.card_kind') || ':' || COALESCE(json_extract(job_json, '$.phase'), ''))";
   const since = new Date(Date.parse(nowIso) - GITHUB_FALLBACK_SECONDS * 1000).toISOString();
-  if (lane === "github") return ` AND (run_kind <> 'LOCAL_JOB' OR ${kind} IN (${list("github")}))`;
-  return ` AND (run_kind <> 'LOCAL_JOB' OR ${kind} IN (${list("mac")}) OR (${kind} IN (${list("github")}) AND created_at <= '${since}'))`;
+  if (lane === "github") return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("github")}))`;
+  return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("mac")}) OR (${job} IN (${pairs("github")}) AND created_at <= '${since}'))`;
 }
 
 export function localJobKind(kind: string | null | undefined): LocalJobKindSpec | null {
