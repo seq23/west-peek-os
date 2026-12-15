@@ -7596,3 +7596,25 @@ Why: the owner asked that the floors above cannot quietly slide. No new employee
 
 - Wren and Walker share the Mac session card for daily wakes, direct authenticated email and messages on their employee pages. The page shows only that partner’s messages and session reports. The session starts with the existing partner practices and profile.
 - Local D1 and fixture reports exercise the queue and response. A live Mac model turn and the broader account and tool dispatcher require separate verification.
+
+## 15 Dec 2026 — TLC fix 4 of 5: stops that stick
+
+Why: the hostile review of 15 Dec found that a stop held only on the drip. Answers to brands, follow-ups and retries
+went out with brand sending off; an unsubscribe or a cancelled club left answers waiting for approval and armed
+follow-ups in place; a killed draft was filed again on the next pass; Lock turned a dropped club back to GO; and the
+daily run sent brand email outside the drip pass's one-at-a-time claim.
+- `tlcBrandReply.ts`: `replySendingOff` reads the switch (a spam complaint turns it off). `sendApproved` and
+  `sendOnThread` check it first and throw `SendingOffError`; `sendFailed` keeps the answer approved with a retry time and
+  spends no try; `retryApprovedSends` and `resendUnanswered` claim nothing while it is off, and an armed follow-up stays
+  armed. `sendOnThread` also refuses a deal whose brand asked us to stop. `voidPendingReplies` skips a deal's answers
+  waiting for approval or a retry and cancels its armed follow-up and pilot-invitation orders.
+- `tlcVolume.ts` `stopBrandEverywhere`: voids replies on every deal of the brand, the one that just said it included.
+- `tlcState.ts`: `cancelEvent` skips its brands' waiting answers and cancels their armed orders (`voidedReplies`);
+  `lockEvent` refuses a club that is cancelled or was dropped (`EVENT_DROPPED`); `CANCEL_ARMED_ORDERS_SQL` lives here.
+- `tlcOutreach.ts` `killDraft` stops the deal's clock at that step, and the drip's due query never files a step whose
+  draft was killed.
+- Migration 0336 adds `tlc_drip_message.send_claimed_at`. Step 1 of the drip claims an approved email before it goes;
+  a claim older than one pass's wall limit was a killed pass's, and an email whose request already EXECUTED is recorded
+  as sent, never sent again. `runTlcDaily` no longer runs the drip.
+- Tests: `tests/tlcStopsReplies.test.ts`, `tests/tlcStopsThatStick.test.ts`. Nothing here sends real email; nothing
+  here was deployed.

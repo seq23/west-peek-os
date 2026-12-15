@@ -629,6 +629,11 @@ export async function killDraft(
     db
       .prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2 WHERE id = ?1 AND state != 'SENT'")
       .bind(row.id, note),
+    // A KILLED DRAFT STAYS GONE (TLC fix 4): the brand's next pass found its step due again and filed it back. Its
+    // clock stops here, and the drip never files a step she killed (learningClub.ts, step 2).
+    db
+      .prepare("UPDATE tlc_deal SET next_send_at = NULL, updated_at = ?3 WHERE id = ?1 AND drip_step = (SELECT step FROM tlc_drip_message WHERE id = ?2)")
+      .bind(row.deal_id, row.id, nowIso),
   ];
 
   if (row.approval_card_id) {
@@ -857,7 +862,7 @@ export async function handleTlcV2Cancel(ctx: RouteContext): Promise<Response> {
       objectType: "tlc_event",
       objectId: result.event.id,
       firmScope: result.event.firm_scope ?? "west-peek",
-      payload: { reason, voided_cards: result.voidedCards, voided_messages: result.voidedMessages },
+      payload: { reason, voided_cards: result.voidedCards, voided_messages: result.voidedMessages, voided_replies: result.voidedReplies },
     });
     return json({ ok: true, ...result });
   } catch (err) {

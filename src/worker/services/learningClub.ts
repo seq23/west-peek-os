@@ -747,11 +747,8 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
   }
   // A SWAPPED MONTH GOES STRAIGHT BACK TO PARKER.
   if (out.swapFlagged.length) await openTopicsCard(env, now, firmScope);
-  try {
-    out.drip = await runDrip(env, now, firmScope);
-  } catch (err) {
-    out.failures.push(`drip: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  // NO DRIP HERE (TLC fix 4): the daily run sent brand email too, outside the drip pass's one-at-a-time claim, so the
+  // two could execute the same approved email at once. Brand email goes only on the drip pass (tlc_drip, every 30 minutes).
   return out;
 }
 
@@ -1122,8 +1119,16 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         continue;
       }
       if (!addr.ok && m.step === 0) { result.addressWaiting = (result.addressWaiting ?? 0) + 1; continue; }
+      // NO DOUBLE SENDS (TLC fix 4, migration 0336): one pass claims the email before it goes; a second pass that read
+      // the same row gets nothing. A claim older than one pass's wall limit was a killed pass's: the email's own record
+      // says whether it went, and one that went is recorded as sent, never sent again.
+      const claimed = await env.WP_OS_DB.prepare(
+        "UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1 AND state = 'AWAITING_APPROVAL' AND (send_claimed_at IS NULL OR send_claimed_at < ?3)",
+      ).bind(m.id, now.toISOString(), new Date(now.getTime() - DRIP_PASS_WALL_MS).toISOString()).run();
+      if ((claimed.meta?.changes ?? 0) === 0) continue;
       try {
-        await executeExternalEffect(approvedFor(env, m.approval_card_id, deal.contact_email), wynn, m.effect_request_id, m.approval_card_id);
+        const went = await env.WP_OS_DB.prepare("SELECT state FROM external_effect_request WHERE id = ?1").bind(m.effect_request_id).first<{ state: string }>();
+        if (went?.state !== "EXECUTED") await executeExternalEffect(approvedFor(env, m.approval_card_id, deal.contact_email), wynn, m.effect_request_id, m.approval_card_id);
         const first = deal.first_sent_at ?? now.toISOString();
         const step = m.step + 1;
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(m.id, now.toISOString()).run();
@@ -1155,6 +1160,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         AND d.drip_step < ?2 AND d.next_send_at IS NOT NULL AND d.next_send_at <= ?3
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'AWAITING_APPROVAL')
+        AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')
       ORDER BY e.month, d.next_send_at`,
   ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString()).all<TlcDealRow>()).results ?? [];
   result.due = due.length;
