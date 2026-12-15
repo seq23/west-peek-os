@@ -25,6 +25,7 @@ import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
 import { sendPartnerEmail } from "./execEmail";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
+import { PARTNERS } from "../../shared/registry/partners";
 
 export const TLC_DRAFTS_QUEUE_URL = "https://os.joinwestpeek.com/#/learning-club";
 
@@ -767,9 +768,20 @@ export async function handleTlcV2Overview(ctx: RouteContext): Promise<Response> 
   });
 
   const drafts = await listDraftsQueue(ctx.env, "west-peek");
+  // THE REAL SEND GATE (15 Dec 2026): the switch alone said ON while an unapproved pitch kept every email from going.
+  // The page shows the gate's own answer and its reasons, and the approvals it rests on, with their buttons.
+  const { approvalsView, brandGateFor, tlcSettings } = await import("./learningClub");
+  const { listReplyQueue } = await import("./tlcBrandReply");
+  const sendGate = await brandGateFor(ctx.env);
+  const approvals = await approvalsView(ctx.env, await tlcSettings(ctx.env));
+  const replies = await listReplyQueue(ctx.env, "west-peek");
 
   return json({
     global_sending_on: globalSendingOn,
+    send_gate: sendGate,
+    approvals,
+    replies,
+    is_partner: partnerIdOf(ctx) !== null,
     // Hands off until money or booking (owner, 15 Dec 2026; shared/tlc/handsOff.ts).
     hands_off_on: (await ctx.env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(HANDS_OFF_SETTING).first<{ value: string | null }>())?.value === "on",
     max_active_prospects: MAX_ACTIVE_PROSPECTS,
@@ -877,6 +889,37 @@ export async function handleTlcV2KillDraft(ctx: RouteContext): Promise<Response>
   try {
     const result = await killDraft(ctx.env, ctx.params.id!, actor.firmUserId ?? "unknown", reason);
     return json(result);
+  } catch (err) {
+    return errorResponse(err);
+  }
+}
+
+/** The partner signed in, by firm user id, or null: only the two partners decide what goes to a brand. */
+function partnerIdOf(ctx: RouteContext): string | null {
+  const actor = actorFromIdentity(ctx.identity!);
+  if (actor.type !== "HUMAN") return null;
+  return PARTNERS.find((p) => p.firmUserId === actor.firmUserId)?.firmUserId ?? null;
+}
+
+const replyDecisionSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("approve") }),
+  z.object({ decision: z.literal("skip") }),
+  z.object({ decision: z.literal("notes"), note: z.string().trim().min(1).max(4000) }),
+]);
+
+/**
+ * POST /api/tlc/v2/replies/:id/decide — a partner approves, skips or sends notes on one of Wynn's answers to a brand.
+ * Partners only. The rules are the email answer's (tlcBrandReply.decideBrandReplyInApp): two rounds for anything priced.
+ */
+export async function handleTlcV2ReplyDecide(ctx: RouteContext): Promise<Response> {
+  const partnerId = partnerIdOf(ctx);
+  if (!partnerId) return json({ error: "forbidden", detail: "only a partner decides what goes to a brand" }, { status: 403 });
+  const parsed = replyDecisionSchema.safeParse(await ctx.request.json().catch(() => null));
+  if (!parsed.success) return json({ error: "invalid_input", detail: "decision is approve, skip, or notes with a note" }, { status: 400 });
+  const { decideBrandReplyInApp } = await import("./tlcBrandReply");
+  try {
+    const out = await decideBrandReplyInApp(ctx.env, ctx.params.id!, partnerId, parsed.data);
+    return out.ok ? json(out) : json({ error: "not_decided", detail: out.detail }, { status: out.status });
   } catch (err) {
     return errorResponse(err);
   }
