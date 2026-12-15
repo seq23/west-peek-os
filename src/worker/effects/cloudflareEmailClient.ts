@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { markActionSubject } from "../../shared/email/partnerAction";
 import { applyPreviewBoundary, defuseTriggers } from "./emailTransport";
 import type { EmailPayload, EmailSendResult } from "./emailTransport";
 
@@ -88,7 +89,7 @@ export async function sendViaCloudflare(
    * mode this REPLACES the recipient list with Sequoia's address alone; outside preview the payload
    * is untouched. See `applyPreviewBoundary` in emailTransport.ts.
    */
-  const payload = applyPreviewBoundary(env, request);
+  const payload = applyPreviewBoundary(env, { ...request, subject: markActionSubject(request.subject, request.text) });
   const email = binding ?? env.EMAIL;
   const from = payload.from ?? emailFromAddress(env);
 
