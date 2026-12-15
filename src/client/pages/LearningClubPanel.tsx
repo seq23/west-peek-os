@@ -144,8 +144,49 @@ interface TlcV2Draft {
   };
 }
 
+interface TlcV2Approval {
+  state: "APPROVED" | "CHANGED" | "NOT_APPROVED";
+  hash: string;
+  approved_at: string | null;
+}
+
+interface TlcV2Approvals {
+  pitch: TlcV2Approval;
+  playbook: TlcV2Approval;
+  sending: boolean;
+  pitches: Array<{ month: string; topic: string | null; url: string | null; pdf_url: string | null }>;
+}
+
+interface TlcV2Reply {
+  id: string;
+  deal_id: string;
+  event_id: string;
+  event_month: string;
+  brand: string;
+  kind: string | null;
+  intent: string;
+  to: string;
+  cc: string[];
+  subject: string;
+  body: string;
+  their_text: string;
+  state: string;
+  round: "OWNER" | "PARTNERS";
+  pricing: boolean;
+  needed: string[];
+  answered: string;
+  held_reason: string | null;
+  page_url: string | null;
+  received_at: string;
+  books_call: boolean;
+}
+
 interface TlcV2Overview {
   global_sending_on: boolean;
+  send_gate?: { open: boolean; reasons: string[] };
+  approvals?: TlcV2Approvals;
+  replies?: TlcV2Reply[];
+  is_partner?: boolean;
   max_active_prospects: number;
   events: TlcV2Event[];
   sponsors: TlcV2Sponsor[];
@@ -479,6 +520,8 @@ export function LearningClubPage(): JSX.Element {
   const events = data?.events ?? [];
   const sponsors = data?.sponsors ?? [];
   const drafts = data?.drafts ?? [];
+  const replies = data?.replies ?? [];
+  const sendGate = data?.send_gate ?? null;
   const maxProspects = data?.max_active_prospects ?? 10;
 
   const activeEvent =
@@ -538,7 +581,22 @@ export function LearningClubPage(): JSX.Element {
               </div>
             </div>
             {switchMsg && <p className="notice small" role="status" style={{ marginTop: "10px" }}>{switchMsg}</p>}
+            {sendGate && (
+              <p
+                className={sendGate.open ? "notice notice-ok small" : "notice notice-gate small"}
+                style={{ marginTop: "10px" }}
+                data-testid="tlc-send-gate"
+              >
+                {sendGate.open
+                  ? "Brand emails can go out now."
+                  : `Brand emails are not going out: ${sendGate.reasons.join(" · ") || "the send gate is closed"}.`}
+              </p>
+            )}
           </section>
+
+          {data.approvals && (
+            <ApprovalsCard approvals={data.approvals} canDecide={data.is_partner !== false} onChanged={overview.reload} />
+          )}
 
           <section className="card" data-testid="tlc-active-event-card">
             <div className="rooms-card-head">
@@ -596,7 +654,7 @@ export function LearningClubPage(): JSX.Element {
               onClick={() => setTab("drafts")}
               data-testid="tlc-tab-drafts"
             >
-              Drafts Queue ({drafts.length})
+              Drafts Queue ({drafts.length + replies.length})
             </button>
           </div>
 
@@ -607,7 +665,10 @@ export function LearningClubPage(): JSX.Element {
             <SponsorsTab events={events} sponsors={sponsors} maxProspects={maxProspects} />
           )}
           {tab === "drafts" && (
-            <DraftsQueueTab drafts={drafts} globalSendingOn={globalSendingOn} onChanged={overview.reload} />
+            <>
+              <RepliesQueue replies={replies} canDecide={data.is_partner !== false} onChanged={overview.reload} />
+              <DraftsQueueTab drafts={drafts} globalSendingOn={globalSendingOn} onChanged={overview.reload} />
+            </>
           )}
         </>
       )}
@@ -900,6 +961,178 @@ function SponsorsTab({
             </table>
           </div>
         </div>
+      )}
+    </section>
+  );
+}
+
+// ── The approvals the send gate rests on ──────────────────────────────────────────────────────────
+
+const APPROVAL_WORDS: Record<TlcV2Approval["state"], string> = {
+  APPROVED: "Approved",
+  CHANGED: "Changed since you approved it",
+  NOT_APPROVED: "Not approved",
+};
+
+/**
+ * THE PITCH AND THE PLAYBOOK, APPROVED HERE (15 Dec 2026). Brand emails go only while both approvals match what would
+ * be sent now; a new club's topic changes the pitch. The email reply that re-approved them was retired on 14 Dec with
+ * no button in its place, so a changed pitch stopped every brand email with no way to start them again.
+ */
+function ApprovalsCard({ approvals, canDecide, onChanged }: { approvals: TlcV2Approvals; canDecide: boolean; onChanged: () => void }): JSX.Element {
+  const [busy, setBusy] = useState<null | "pitch" | "playbook">(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const approve = async (what: "pitch" | "playbook"): Promise<void> => {
+    setBusy(what);
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string }>("/api/tlc/approve", { method: "POST", body: { what, hash: approvals[what].hash } });
+    setBusy(null);
+    if (res.status === 200) {
+      setMsg(what === "pitch" ? "Brand pitch approved." : "Playbook approved.");
+      onChanged();
+    } else setMsg(res.data?.detail ?? res.data?.error ?? "Could not record the approval.");
+  };
+  const row = (what: "pitch" | "playbook", label: string): JSX.Element => {
+    const a = approvals[what];
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginTop: "6px" }}>
+        <strong>{label}:</strong>
+        <span className={a.state === "APPROVED" ? "badge badge-ok" : "badge badge-bad"} data-testid={`tlc-approval-${what}`}>
+          {APPROVAL_WORDS[a.state]}
+        </span>
+        {a.state !== "APPROVED" && canDecide && (
+          <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => void approve(what)} data-testid={`tlc-approve-${what}`}>
+            {busy === what ? "Approving…" : `Approve the ${label.toLowerCase()}`}
+          </button>
+        )}
+      </div>
+    );
+  };
+  return (
+    <section className="card" data-testid="tlc-approvals">
+      <h3>What brand emails are built from</h3>
+      {row("pitch", "Brand pitch")}
+      {approvals.pitches.length > 0 && (
+        <ul className="small" style={{ margin: "6px 0 0" }}>
+          {approvals.pitches.map((p) => (
+            <li key={p.month}>
+              {monthWords(p.month)}: {p.topic ?? "no topic yet"}
+              {p.url && (
+                <>
+                  {" · "}
+                  <a href={p.url} target="_blank" rel="noreferrer">read the pitch</a>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {row("playbook", "Playbook")}
+      {msg && <p className="notice small" role="status" style={{ marginTop: "8px" }}>{msg}</p>}
+    </section>
+  );
+}
+
+// ── Wynn's answers to brands (tlc_brand_reply), in the Drafts Queue ──────────────────────────────
+
+function RepliesQueue({ replies, canDecide, onChanged }: { replies: readonly TlcV2Reply[]; canDecide: boolean; onChanged: () => void }): JSX.Element | null {
+  if (replies.length === 0) return null;
+  return (
+    <section data-testid="tlc-replies-queue">
+      <h3>Answers to brands</h3>
+      {replies.map((r) => (
+        <ReplyCard key={r.id} reply={r} canDecide={canDecide} onChanged={onChanged} />
+      ))}
+    </section>
+  );
+}
+
+function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDecide: boolean; onChanged: () => void }): JSX.Element {
+  const [busy, setBusy] = useState<null | "approve" | "skip" | "notes">(null);
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
+  const decide = async (decision: "approve" | "skip" | "notes"): Promise<void> => {
+    setBusy(decision);
+    setMsg(null);
+    const res = await api<{ detail?: string; error?: string }>(`/api/tlc/v2/replies/${reply.id}/decide`, {
+      method: "POST",
+      body: decision === "notes" ? { decision, note } : { decision },
+    });
+    setBusy(null);
+    if (res.status === 200) {
+      setMsg({ kind: "ok", text: res.data?.detail ?? "Done." });
+      setNote("");
+      onChanged();
+    } else setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not record that." });
+  };
+  const approveWords = reply.pricing && reply.round === "OWNER"
+    ? "Approve (then both partners approve)"
+    : reply.books_call
+      ? "Approve, send, and book the call"
+      : "Approve & send";
+  return (
+    <section className="card" data-testid={`tlc-reply-card-${reply.id}`}>
+      <div className="rooms-card-head">
+        <div>
+          <strong>{reply.brand}</strong>
+          {" · "}
+          <span className="muted small">Answer to their reply · {monthWords(reply.event_month, true)}</span>
+        </div>
+        <div style={{ display: "flex", gap: "6px" }}>
+          {reply.pricing && <span className="badge badge-gate">Has prices</span>}
+          {reply.round === "PARTNERS" && <span className="badge badge-quiet">Both partners</span>}
+        </div>
+      </div>
+      <div className="small" style={{ marginTop: "8px", display: "grid", gap: "4px" }}>
+        <div><strong>They wrote:</strong> {reply.their_text}</div>
+        <div><strong>To:</strong> {reply.to}</div>
+        <div><strong>Cc:</strong> {reply.cc.length > 0 ? reply.cc.join(", ") : "None"}</div>
+        <div><strong>Subject:</strong> {reply.subject}</div>
+        <div><strong>Approvals:</strong> {reply.answered}</div>
+        {reply.held_reason && <div><strong>Note:</strong> {reply.held_reason}</div>}
+        {reply.page_url && (
+          <div>
+            <a href={reply.page_url} target="_blank" rel="noreferrer">Open the draft page</a>
+          </div>
+        )}
+      </div>
+      <pre
+        data-testid={`tlc-reply-body-${reply.id}`}
+        style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: "10px 0 0", padding: "12px", borderRadius: "6px", border: "1px solid var(--wp-line)", background: "var(--wp-surface-2)", fontFamily: "inherit", fontSize: "0.92rem", lineHeight: 1.5 }}
+      >
+        {reply.body}
+      </pre>
+      {canDecide ? (
+        <>
+          <textarea
+            className="small"
+            style={{ width: "100%", marginTop: "10px" }}
+            rows={2}
+            aria-label={`Notes for Wynn on the answer to ${reply.brand}`}
+            placeholder="What to change (optional)"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            data-testid={`tlc-reply-note-${reply.id}`}
+          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" }}>
+            <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => void decide("approve")} data-testid={`tlc-reply-approve-${reply.id}`}>
+              {busy === "approve" ? "Approving…" : approveWords}
+            </button>
+            <button type="button" className="btn-ghost" disabled={busy !== null || note.trim() === ""} onClick={() => void decide("notes")} data-testid={`tlc-reply-notes-${reply.id}`}>
+              {busy === "notes" ? "Sending notes…" : "Send notes to Wynn"}
+            </button>
+            <button type="button" className="btn-danger" disabled={busy !== null} onClick={() => void decide("skip")} data-testid={`tlc-reply-skip-${reply.id}`}>
+              {busy === "skip" ? "Skipping…" : "Skip"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted small" style={{ marginTop: "8px" }}>Only a partner can approve an answer to a brand.</p>
+      )}
+      {msg && (
+        <p className={msg.kind === "ok" ? "notice notice-ok small" : "notice notice-bad small"} role="status" style={{ marginTop: "10px" }}>
+          {msg.text}
+        </p>
       )}
     </section>
   );
