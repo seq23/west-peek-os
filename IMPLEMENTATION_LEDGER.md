@@ -7596,3 +7596,15 @@ Why: the owner asked that the floors above cannot quietly slide. No new employee
 
 - Wren and Walker share the Mac session card for daily wakes, direct authenticated email and messages on their employee pages. The page shows only that partner’s messages and session reports. The session starts with the existing partner practices and profile.
 - Local D1 and fixture reports exercise the queue and response. A live Mac model turn and the broader account and tool dispatcher require separate verification.
+
+## 15 Dec 2026 — TLC fix 2 of 5: hands off until money or booking
+
+Owner, 15 Dec 2026: "it needs to run 99.99% hands off until the end when its time to send a one pager asking for money and /or when its time to book things."
+
+- **New partner switch, default OFF:** `tlc_setting.hands_off`, set from the Learning Club page (`/api/tlc/approve` `hands_off_on` / `hands_off_off`, partners only). A deploy changes nothing that goes out until a partner turns it on.
+- **With it on:** Wynn's drip emails (the first email and follow-ups) and plain answers to a brand's question go without a partner approving each one. Their approval cards are decided by `policy:tlc_hands_off` with the rule quoted (`src/shared/tlc/handsOff.ts`). Every existing send check still runs: the switch, the approved pitch and playbook, the spam pause, a named person, NeverBounce, opt-outs, day 14, the category rule and the warm-up cap.
+- **What still waits for her:** a proposal, a confirmation, a pilot or sample-event invitation, any yes or call request, the samples, any time offered or agreed, any file, and any answer whose words name money or terms (`replyWaitsForHer`, an allowlist).
+- **Checked again when it sends:** `verifyAuthorizationReceipt` accepts the policy only while `handsOffCovers` holds for that exact request. That means the mode is on, the switch is on, there is no spam pause, and it is a drip email or a qualifying answer with no attachment and no money words. The executor's owner guard asks the same.
+- **Follow-up loop ended:** `approveFollowUpByPolicy` is gone. Its `policy:drip_step_2` decisions were refused by the authorizer, so every follow-up failed and was refiled every pass. With hands-off off, a follow-up is now an ordinary draft in the Drafts Queue.
+- **Answers:** `sendHandsOffReplies` runs before her approval email each pass and claims each answer once (DRAFTED → SENDING). An answer that cannot go is back to DRAFTED with the reason and reaches her the same pass.
+- **Tests:** `tests/tlcHandsOff.test.ts` (new); `tlcPipelineRepairs`, `tlcDrip4Touch` and `tlcNamedPersonPilot` were updated for both modes. `validate:tlc` pins the allowlist, the default-off switch and the authorizer's re-check.
