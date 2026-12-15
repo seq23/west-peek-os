@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS tlc_address_guess (
   chosen_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tlc_address_guess_person ON tlc_address_guess (name_key, domain);
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0335_tlc_named_person_by_role');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0337_tlc_named_person_by_role');
