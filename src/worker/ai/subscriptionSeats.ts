@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
+import { kickGithubRunner } from "../services/runnerKick";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type LocalJobLane } from "../../shared/work/localJobs";
 import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
@@ -612,6 +613,8 @@ export async function parkRun(
       input.attachments?.length ? JSON.stringify(input.attachments) : null,
     )
     .run();
+  // A job that runs on GitHub starts its runner now, not at the next five-minute tick (services/runnerKick.ts).
+  if (input.runKind === "LOCAL_JOB") await kickGithubRunner(env, input.jobJson);
   return id;
 }
 

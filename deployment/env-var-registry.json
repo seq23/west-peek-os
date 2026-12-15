@@ -264,6 +264,11 @@
       "required": false,
       "purpose": "Bearer for the Boss OS Claude API pool: Boss OS's BOSS_LEDGER_TOKEN_WESTPEEK, pinned to scope west-peek (vault name WP_OS_BOSS_LEDGER_TOKEN). Absent: every direct Claude call is refused (fail closed)."
     },
+    "WP_OS_RUNNER_DISPATCH_TOKEN": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "GitHub key that may start the local-jobs-runner workflow (vault alias of GITHUB_NOELLE_MACHINE_PAT): parkRun starts the runner the moment a GitHub-lane job is queued. Absent: no start, the five-minute schedule still claims the job."
+    },
     "WP_OS_BOSS_BRAINS": {
       "kind": "binding",
       "required": false,
