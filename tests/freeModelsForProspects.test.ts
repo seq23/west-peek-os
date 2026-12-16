@@ -304,15 +304,15 @@ describe("Fix 1: only a committed LP, or deal terms and fund figures, are confid
     const roles = loadRoles();
     const base = { kind: "WEB_PROPERTY_CHANGE", phase: "BUILD", materialDirs: [] };
     // Prospect and brand work is not LP data: a site BUILD is HARD_INTERNAL. Switch off (the default): Claude only;
-    // switch on: her agy and Codex after Claude.
-    const hardInternalOn = ["claude", "agy:claude-sonnet-5-5-high", "agy:gemini-4-neon-high", "codex"];
+    // switch on: her Codex, then agy, after Claude.
+    const hardInternalOn = ["claude", "codex", "agy:claude-sonnet-5-5-high", "agy:gemini-4-neon-high"];
     for (const prompt of ["Add a page for LP prospects and investors.", "Add the TLC brand page for the kids' workshop."]) {
       expect(routeFor({ ...base, prompt }, roles), prompt).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: ["claude"] });
       expect(routeFor({ ...base, prompt, backupOn: true }, roles), prompt).toMatchObject({ private: false, workClass: "HARD_INTERNAL", order: hardInternalOn });
     }
-    // A deal term, or the Worker's mark: the LP row, whatever the phase. Off: Claude only; on: Claude, Gemini 4 Neon
-    // via agy, Codex; never a free lane on the Mac.
-    const lpRowOn = ["claude", "agy:gemini-4-neon-high", "codex"];
+    // A deal term, or the Worker's mark: the LP row, whatever the phase. Off: Claude only; on: Claude, Codex, Gemini 4
+    // Neon via agy; never a free lane on the Mac.
+    const lpRowOn = ["claude", "codex", "agy:gemini-4-neon-high"];
     for (const turn of [{ prompt: "Publish the cap table." }, { prompt: "Thank our LP.", privateModelOnly: true }, { phase: "LAND", prompt: "Thank our LP.", privateModelOnly: true }]) {
       expect(routeFor({ ...base, ...turn }, roles), JSON.stringify(turn)).toMatchObject({ private: true, workClass: "LP", order: ["claude"] });
       expect(routeFor({ ...base, ...turn, backupOn: true }, roles), JSON.stringify(turn)).toMatchObject({ private: true, workClass: "LP", order: lpRowOn });

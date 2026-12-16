@@ -34,7 +34,7 @@ test("her switch: off by default, flips on and back off at 390 px, console clean
 
   await toggle.click();
   await expect(toggle).toBeChecked();
-  await expect(state).toContainText("only after West Peek's own Claude cannot");
+  await expect(state).toContainText("after West Peek's own Claude plan cannot, before its capped API credit");
   await expect(state).toContainText("Last changed");
   const box = await page.getByTestId("backup-lanes").boundingBox();
   expect(box && box.x + box.width).toBeLessThanOrEqual(390);

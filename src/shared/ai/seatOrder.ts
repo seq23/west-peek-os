@@ -39,8 +39,10 @@ export function planLanes(kind: WorkClass): readonly LaneStep[] {
  * HER OWN BACKUP ACCOUNTS ARE OFF UNLESS SHE FLIPS THEM ON (her rulings 10 Dec 2026: "replacing seq.tayolor claude with
  * info@westpeek claude and any mention of agy and codex taken out", amended "but i want agy and codex to be available
  * in a switch to flip manually if i want in the settings in the UX"). agy (both groups) and Codex run on HER plans, not
- * West Peek's: no kind uses them, the chiefs included, unless her switch is on; then they come only after West Peek's
- * own Claude (the seat and the capped API), agy first, then Codex. Every other lane keeps the plan's kind and order.
+ * West Peek's: no kind uses them, the chiefs included, unless her switch is on; then they come right after West Peek's
+ * own Claude plan seat, Codex first, then agy, and always ahead of the capped Claude API, which stays last (owner,
+ * 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last). Every other lane keeps the plan's kind
+ * and order.
  */
 const BACKUP = (ORDER_TABLE as unknown as { backup: { lanes: string[]; seats: string[]; after: string[] } }).backup;
 export const BACKUP_LANES: readonly string[] = Object.freeze([...BACKUP.lanes]);
@@ -93,7 +95,7 @@ export function workerRowFor(kind: WorkClass, backupOn = false): ModelOrderRow {
 export const MODEL_ORDER: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
   Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k)])) as Record<WorkClass, ModelOrderRow>,
 );
-/** The rows with her backup switch on (agy and Codex after West Peek's own Claude). */
+/** The rows with her backup switch on (Codex and agy after West Peek's own Claude plan, ahead of the API). */
 const MODEL_ORDER_BACKUP_ON: Readonly<Record<WorkClass, ModelOrderRow>> = Object.freeze(
   Object.fromEntries(WORK_KINDS.map((k) => [k, workerRowFor(k, true)])) as Record<WorkClass, ModelOrderRow>,
 );
@@ -182,10 +184,11 @@ export function orderFreeLanes<T>(lanes: readonly T[], workClass: WorkClass, key
 export function ladderFor<T>(workClass: WorkClass, lanes: { free: readonly T[]; seats: readonly T[]; behind: readonly T[]; behindIsFree: boolean; backup?: readonly T[] }): T[] {
   const row = MODEL_ORDER[workClass];
   const free = row.free === "NEVER" ? [] : lanes.free;
-  // HER BACKUP SEATS (Codex), only when her switch is on: after everything West Peek's own, its Claude API key included.
+  // HER BACKUP SEATS (Codex), only when her switch is on: right after West Peek's own Claude plan seat and ahead of
+  // anything paid in `behind` (owner, 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last).
   const backup = lanes.backup ?? [];
-  if (row.free !== "FIRST") return [...lanes.seats, ...free, ...lanes.behind, ...backup];
-  return lanes.behindIsFree ? [...free, ...lanes.behind, ...lanes.seats, ...backup] : [...free, ...lanes.seats, ...lanes.behind, ...backup];
+  if (row.free !== "FIRST") return [...lanes.seats, ...backup, ...free, ...lanes.behind];
+  return lanes.behindIsFree ? [...free, ...lanes.behind, ...lanes.seats, ...backup] : [...free, ...lanes.seats, ...backup, ...lanes.behind];
 }
 
 /**

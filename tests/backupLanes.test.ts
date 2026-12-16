@@ -6,8 +6,10 @@ import { chiefSeats, lanesWithBackup, loadRoles, macLanes } from "../scripts/lib
 
 /*
  * HER BACKUP ACCOUNTS (her rulings 10 Dec 2026): agy and Codex are taken out of West Peek OS's order and stay available
- * only behind her switch. Off (the default): no kind, and no chief's session, runs on them. On: they come only after
- * West Peek's own Claude (seat, then capped API), agy first, then Codex; every other lane keeps its kind and order.
+ * only behind her switch. Off (the default): no kind, and no chief's session, runs on them. On: they come right after
+ * West Peek's own Claude plan seat, Codex first, then agy, and always ahead of the capped Claude API, which stays last
+ * (owner, 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last); every other lane keeps its kind
+ * and order.
  */
 const own = (lanes: ReadonlyArray<{ lane: string }>) => lanes.map((l) => l.lane);
 const isBackup = (l: string) => /^agy_|^codex_seat$/.test(l);
@@ -29,27 +31,33 @@ describe("her agy and Codex lanes sit behind her switch", () => {
     for (const k of WORK_KINDS) expect(own(lanesFor(k, false)), k).toEqual(own(planLanes(k)).filter((l) => !isBackup(l)));
   });
 
-  it("on: agy then Codex, only after West Peek's own Claude seat and capped API, in every kind", () => {
+  it("on: Codex then agy, right after West Peek's own Claude plan seat and ahead of the capped Claude API, in every kind", () => {
     for (const k of WORK_KINDS) {
       const lanes = own(lanesFor(k, true));
-      const lastClaude = Math.max(lanes.lastIndexOf("claude_seat"), lanes.lastIndexOf("claude_api"));
+      const claudeSeat = lanes.lastIndexOf("claude_seat");
+      const api = lanes.indexOf("claude_api");
+      expect(claudeSeat, `${k}: West Peek's Claude plan is in the row`).toBeGreaterThanOrEqual(0);
+      expect(api, `${k}: the capped Claude API is the last lane`).toBe(lanes.length - 1);
       const backups = lanes.map((l, i) => [l, i] as const).filter(([l]) => isBackup(l));
       expect(backups.length, k).toBe(own(planLanes(k)).filter(isBackup).length);
-      for (const [l, i] of backups) expect(i, `${k}: ${l} after West Peek's Claude`).toBeGreaterThan(lastClaude);
+      for (const [l, i] of backups) {
+        expect(i, `${k}: ${l} after West Peek's Claude plan`).toBeGreaterThan(claudeSeat);
+        expect(i, `${k}: ${l} before the capped Claude API`).toBeLessThan(api);
+      }
       const order = backups.map(([l]) => l);
-      expect(order, `${k}: agy before Codex`).toEqual([...order].sort((a, b) => ["agy_claude", "agy_gemini", "codex_seat"].indexOf(a) - ["agy_claude", "agy_gemini", "codex_seat"].indexOf(b)));
+      expect(order, `${k}: Codex before agy`).toEqual([...order].sort((a, b) => ["codex_seat", "agy_claude", "agy_gemini"].indexOf(a) - ["codex_seat", "agy_claude", "agy_gemini"].indexOf(b)));
       expect(own(lanesWithBackup(loadRoles().table, k, true)), `${k}: the Mac reads the same rule`).toEqual(lanes);
     }
     expect(chiefSeats(loadRoles().table, true)).toContain("codex");
   });
 
-  // Her order for the chiefs, 14 Dec 2026, word for word: "claude agy cdx gemini free cloudflare openrouter claude api".
-  // The same order is Boss OS's model plan (chains.json, kind agents), the source of truth.
-  it("the chiefs' session follows her order: Claude seat, agy, Codex, Gemini free, Cloudflare, OpenRouter, Claude API last", () => {
+  // Her order for the chiefs (14 Dec 2026), reordered by the owner 16 Dec 2026: Claude plan first, then Codex and
+  // Antigravity, API credit last, never paid credit.
+  it("the chiefs' session follows her order: Claude seat, Codex, agy, Gemini free, Cloudflare, OpenRouter, Claude API last", () => {
     const table = loadRoles().table;
     expect(table.chief_session.lanes.map((s: { lane: string }) => s.lane)).toEqual(
-      ["claude_seat", "agy_claude", "agy_gemini", "codex_seat", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
-    expect(chiefSeats(table, true)).toEqual(["claude_code", "agy:claude-opus-5-5-high", "agy:gemini-4-neon-high", "codex", "claude_api"]);
+      ["claude_seat", "codex_seat", "agy_claude", "agy_gemini", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
+    expect(chiefSeats(table, true)).toEqual(["claude_code", "codex", "agy:claude-opus-5-5-high", "agy:gemini-4-neon-high", "claude_api"]);
     expect(chiefDraftLanes()).toEqual(["google_free", "workers_ai", "openrouter_free"]);
   });
 

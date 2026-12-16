@@ -11,7 +11,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 /*
  * HER BACKUP SWITCH (her rulings 10 Dec 2026): agy and Codex, on her own plans, are off unless she flips them on, on
  * the AI controls page. Only her account can read or flip it; every flip is an event; a failed read is OFF; the Mac
- * learns it from the job the Worker hands it at the claim; on, her Codex seat comes after everything West Peek's own.
+ * learns it from the job the Worker hands it at the claim; on, her Codex seat comes right after West Peek's own Claude plan, ahead of its API.
  */
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
@@ -93,12 +93,14 @@ describe("her agy and Codex switch", () => {
     expect(on.indexOf("claude")).toBeLessThan(Math.min(...backups(on).map((r) => on.indexOf(r as never))));
   });
 
-  it("on the Worker: her backup seat comes after everything West Peek's own, its Claude API key included", () => {
+  it("on the Worker: her backup seat comes right after West Peek's own Claude plan seat, ahead of its paid Claude API", () => {
     for (const kind of ["HIGH_STAKES", "FIRST_READ", "LP", "READING"] as const) {
-      for (const behindIsFree of [false, true]) {
-        const chain = ladderFor(kind, { free: ["free"], seats: ["claude_code"], behind: ["west_peek_claude_api"], behindIsFree, backup: ["codex"] });
-        expect(chain.at(-1), `${kind} behindIsFree=${behindIsFree}`).toBe("codex");
-      }
+      const chain = ladderFor(kind, { free: ["free"], seats: ["claude_code"], behind: ["west_peek_claude_api"], behindIsFree: false, backup: ["codex"] });
+      expect(chain.indexOf("codex"), kind).toBe(chain.indexOf("claude_code") + 1);
+      expect(chain.at(-1), `${kind}: the paid Claude API is last`).toBe("west_peek_claude_api");
     }
+    // When the spend lever is at Free only, everything behind is free too, so it stays with the free lanes.
+    expect(ladderFor("READING", { free: ["free"], seats: ["claude_code"], behind: ["free_behind"], behindIsFree: true, backup: ["codex"] }))
+      .toEqual(["free", "free_behind", "claude_code", "codex"]);
   });
 });

@@ -225,7 +225,7 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     expect(v2.models.every((m) => m.endsWith(":free") || m === "gemini-free"), `no paid model was asked: ${v2.models.join(", ")}`).toBe(true);
   }, 90_000);
 
-  it("HIGH_STAKES work with Claude Code out of usage: her switch off, Codex is never handed it; on, Codex only after every West Peek lane failed; Claude Code is never asked twice", async () => {
+  it("HIGH_STAKES work with Claude Code out of usage: her switch off, Codex is never handed it; on, Codex right after Claude Code and before West Peek's paid lanes; Claude Code is never asked twice", async () => {
     const HIGH = call({ budgetContext: { judgement: true, important: true, expectedOutputTokens: 200 } });
     await awake("claude_code");
     await awake("codex");
@@ -236,23 +236,17 @@ describe("MODERATE — the ladder as the owner drew it", () => {
     expect(off.status, off.failure_reason ?? "").toBe("COMPLETED");
     expect(off.output_text, "switch off: West Peek's paid lane, never her Codex").toContain("PAID LANE ANSWER");
     expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
-    // On, with every paid lane answering: still not Codex, because Codex comes after them.
+    // On, with every paid lane answering: Codex still answers first, because it comes right after Claude Code and
+    // ahead of the paid lanes (owner, 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last).
     await backupSwitch(true);
     c = claimer(["claude_code", "codex"]);
     v = vendors();
-    const { run: onPaid } = await runAi(env(), HIGH, { fetchImpl: v.fetchImpl });
-    await c.stop();
-    expect(onPaid.output_text).toContain("PAID LANE ANSWER");
-    expect(c.handled, "Claude Code is spent and Codex stands behind the paid lanes").toEqual([]);
-    // On, with every paid lane failing: Codex answers, last.
-    c = claimer(["claude_code", "codex"]);
-    v = vendors({ failModels: /./ });
     const { run } = await runAi(env(), HIGH, { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(run.output_text).toContain("SEAT ANSWER (codex)");
-    expect(c.handled.map((r) => r.seat)).toEqual(["codex"]);
-    expect(v.models.length, "the paid lanes were asked before her Codex").toBeGreaterThan(0);
+    expect(c.handled.map((r) => r.seat), "Claude Code is spent, so Codex is next").toEqual(["codex"]);
+    expect(v.models, "no paid lane was asked while her Codex could answer").toEqual([]);
     // And the next call does not even try the seat that said its plan is spent.
     const seats = await allSeatAvailability(env());
     expect(seats.find((s) => s.seat === "claude_code")?.available).toBe(false);
