@@ -1,7 +1,7 @@
 # West Peek OS — Repo-Local Agent Authority
 
 This file is repo-local written authority for any agent working inside `west-peek-os/`.
-It is subordinate to, and implements, the approved task at `../../TASK/APPROVED_TASK.md`.
+It is subordinate to, and implements, the approved task at `../../TASK/APPROVED_TASK.md` (outside this repo).
 P0–P12 built the governed substrate; the approved continuation task (2026-08-12) authorized
 **P13–P25**, which built the operating product on top of it. Both are implemented — see
 `IMPLEMENTATION_LEDGER.md` and `docs/WEST_PEEK_BLUEPRINT_COMPLIANCE_LEDGER.md`.
@@ -42,44 +42,20 @@ Parent authorities (IMMUTABLE — never modify, move, or rewrite):
 
 ## Layout
 
-- `src/worker/` — Cloudflare Worker API (entry `index.ts`). All server behavior.
-- `src/client/` — React/Vite UI (built to `dist/client`).
-- `src/shared/` — types, enums, registry reference data shared by worker/client/tests.
-- `migrations/` — D1 migrations `0001_…` … `0023_…`. Additive-first; applied migrations are never
-  rewritten. **firm_scope lives on the aggregate ROOT** (`intelligence_run`, `work_packet`,
-  `scheduled_job`, `notification`, `research_project`, `capability`, `connector`, `admin_source`,
-  `lp_engagement`, …); child rows inherit it through their foreign key rather than duplicating it,
-  so a scope can never disagree with itself. New action-type keys go in the TS registry, are emitted into the `0003` generated seed
-  block by `scripts/seed/generate-machine-seed.mjs`, AND are repeated as compensating
-  `INSERT OR IGNORE` in the new phase migration (the P4 convention).
-- `tests/` — vitest unit/integration (miniflare local D1; no credentials needed).
-- `e2e/` — Playwright browser tests against local `wrangler dev`.
-- `scripts/` — vault, backup/restore, validation, e2e preparation, packaging helpers.
-- `docs/` — ENVIRONMENT_CONTRACT, RECOVERY, adapter contracts, phase notes, and the design system.
-- `src/client/styles.css` — the design system. Its `:root` block is the ONLY place a colour, type
-  size, space, radius, duration, or easing is declared. Components consume `var(--wp-*)` tokens and
-  never declare colour (a style rule, not a CI gate since the 1 Nov 2026 test cleanup). Read
-  `docs/WEST_PEEK_DESIGN_SYSTEM.md` before changing any UI, and
-  `docs/WEST_PEEK_DESIGN_REFERENCE_AUDIT.md` for why each rule exists.
+- `src/worker/` API (entry `index.ts`) · `src/client/` React/Vite UI · `src/shared/` shared types and
+  registry data · `tests/` vitest · `e2e/` Playwright · `scripts/` · `docs/`.
+- `migrations/` — D1 migrations, numbered from `0001`. Additive-first; applied migrations are never
+  rewritten. **firm_scope lives on the aggregate ROOT**; child rows inherit it through their foreign
+  key. New action-type keys go in the TS registry, are emitted into the `0003` generated seed block by
+  `scripts/seed/generate-machine-seed.mjs`, AND are repeated as compensating `INSERT OR IGNORE` in the
+  new migration. Detail: `docs/OPERATIONS.md` § Repo conventions.
+- `src/client/styles.css` `:root` is the ONLY place a colour, type size, space, radius, duration or
+  easing is declared; components use `var(--wp-*)`. Read `docs/WEST_PEEK_DESIGN_SYSTEM.md` before any UI change.
 
-## The three doors a partner uses (6 Oct 2026) — see `RUNBOOK.md`
+## Partners, operations, deploying
 
-- **Any repo she names.** The property list is the `web_property_registry` table (seeded from
-  `src/shared/intake/webPropertyChange.ts`, immutable for the seeded hosts). A partner's email naming
-  a GitHub repo registers it at the door; the Mac clones it and generates a `RUNBOOK.md` from its own
-  config when it has none. Never "not a West Peek property", never "write a RUNBOOK first". A
-  hand-written RUNBOOK with no `## Porter may run` gets that section derived from package.json and
-  written back on the branch (`admittedScripts`); a data-op the repo lacks is written in the PR and
-  run on preview; production runs only on the partner's words (`productionAsked`). Never "no script".
-- **A key by email.** `SECRET NAME=value` on its own line in an authenticated partner's email →
-  encrypted in `secret_handoff`, scrubbed from every sink, vaulted by the Mac's claimer, injected by
-  name. The vault is checked first; a missing key is named in the next email, never a block.
-- **Every wait in three parts, cleared by email.** `src/shared/work/porterWaits.ts` is the only way
-  a partner-facing wait is written; `validate:open-repo-door` holds the runner to it.
-- The full numbered list of partner service rules, each tagged ALL-KINDS or REPO-ONLY with its code
-  anchor, is `docs/PARTNER_SERVICE_RULES.md` (`validate:partner-service-rules`).
-
-## Operations
+The three doors a partner uses (any repo she names, a key by email, every wait in three parts) are in
+`docs/PARTNER_SERVICE_RULES.md` § The three doors — see `RUNBOOK.md`.
 
 How production actually behaves (the Mac's identity, the work sweep, scheduled duties, retiring an
 employee, the health board, site forms, test traps) is `docs/OPERATIONS.md`; deploying is
@@ -95,39 +71,19 @@ employee, the health board, site forms, test traps) is `docs/OPERATIONS.md`; dep
 - `npm run backup:local` / `npm run restore:local` — D1 export/restore proof path.
 - `npm run vault:*` — encrypted secret vault operations (values never printed).
 - `npm run validate:authority` / `validate:ai-boundary` / `validate:network-boundary` — static boundary
-  scans plus their own self-tests and seed-freshness checks. If a scan legitimately needs narrowing,
-  narrow it precisely AND add a self-test fixture proving it still catches what it exists to catch
-  (see the two P16 refinements in `IMPLEMENTATION_LEDGER.md`).
-- Scheduling: ONE Cloudflare Cron Trigger calls the Worker's `scheduled()` handler (ADR-017). A
-  trigger cannot fire in local `wrangler dev`, so the same path is reachable at `POST /api/jobs/tick`
-  and is called directly in tests. Remote firing is UNPROVEN until deployment.
+  scans. If a scan legitimately needs narrowing, narrow it precisely AND add a self-test fixture
+  proving it still catches what it exists to catch.
+- Scheduling: ONE Cloudflare Cron Trigger calls `scheduled()` (ADR-017); locally the same path is
+  `POST /api/jobs/tick`. Remote firing is UNPROVEN until deployment.
 
-`vitest.config.ts` caps `maxWorkers` at 4: each suite stands up its own miniflare instance and binds
-a port, and past ~8 in flight the machine runs out of ephemeral ports (EADDRNOTAVAIL — a resource
-limit, not a test failure).
+## Test traps (why each holds: `docs/OPERATIONS.md` § Test traps)
 
-`e2e/d1-design-states.spec.ts` is the design system's own regression suite: it measures hover
-contrast, the focus ring, and the rule that no surface may render an ambiguous blank for a reader
-who lacks the authority to act on it. It provisions its own low-authority identity — read it before
-changing `styles.css`, an empty state, or a reserved control.
-
-Below 900px the primary nav is a sheet behind `data-testid="nav-toggle"`, so a Playwright spec that
-drives navigation at a phone width must go through `e2e/support/nav.ts` (`gotoSurface` /
-`openNavIfCollapsed`) rather than clicking a nav button directly. At laptop widths the rail is always
-on screen and every existing selector resolves unchanged.
-
-The e2e suite runs on ONE worker (`playwright.config.ts`): every spec drives the same local D1, so the
-isolation boundary is the database, not the file. If specs interleave, journeys corrupt each other's
-state.
-
-Several journeys also assume a **clean firm**. That precondition used to be a manual instruction here
-("`rm -rf .wrangler` before a full run"), which left `npm run e2e` non-idempotent: running it twice in
-a row failed six specs the second time, with assertion errors that look like product defects and are
-not. The precondition is now part of the command — `scripts/e2e/prepare-local.mjs` stops any stale
-listener on the e2e port and deletes the local D1 before Playwright starts, and
-`reuseExistingServer` is `false` so the suite can never attach to a server holding the database it
-just reset or serving an older build. Do not re-introduce the manual step, and do not set
-`reuseExistingServer` back to true. Override the port with `WPOS_E2E_PORT` if 8787 is taken.
+- `vitest.config.ts` caps `maxWorkers` at 4: past ~8 suites the machine runs out of ports (EADDRNOTAVAIL), not a test failure.
+- The e2e suite runs on ONE worker against one local D1. `scripts/e2e/prepare-local.mjs` resets it;
+  never re-introduce a manual `rm -rf .wrangler` step and never set `reuseExistingServer` back to true.
+  `WPOS_E2E_PORT` overrides 8787.
+- Below 900px the nav is a sheet: drive it through `e2e/support/nav.ts`, never a nav button directly.
+- Read `e2e/d1-design-states.spec.ts` before changing `styles.css`, an empty state, or a reserved control.
 
 ## Validation honesty
 
@@ -143,7 +99,7 @@ just reset or serving an older build. Do not re-introduce the manual step, and d
 
 ## Change rules for agents
 
-- Keep changes minimal and scoped to the active phase. Update `IMPLEMENTATION_LEDGER.md` after each phase.
+- Keep changes minimal and scoped. Record what each change built in `IMPLEMENTATION_LEDGER.md`.
 - Record canon deviations as ADRs in `ARCHITECTURAL_DECISIONS.md` (canon stays frozen).
 - Do not add dependencies without checking existing usage first; prefer Node/Worker built-ins.
 - Do not add Cloudflare products (Durable Objects, Vectorize, Queues…) without a real requirement.

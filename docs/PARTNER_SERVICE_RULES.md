@@ -77,3 +77,22 @@ ALL-KINDS rules are enforced at the shared layer:
   card (`deferCard`, from the sweep); R15/R17 — `doneLines`; R19 — the `partner_constraint` register;
   R21 — `drive_watch` rows at the door, read every 15 minutes, day and night, by the Worker's cron (`sweepDriveWatches`),
   loaded on arrival with no new email, "still empty" emailed once.
+
+## The three doors a partner uses (6 Oct 2026)
+
+Moved word for word from AGENTS.md on 16 Dec 2026 (the owner's ask that day: the rules file keeps commands, traps and pointers; the detail lives in docs).
+
+- **Any repo she names.** The property list is the `web_property_registry` table (seeded from
+  `src/shared/intake/webPropertyChange.ts`, immutable for the seeded hosts). A partner's email naming
+  a GitHub repo registers it at the door; the Mac clones it and generates a `RUNBOOK.md` from its own
+  config when it has none. Never "not a West Peek property", never "write a RUNBOOK first". A
+  hand-written RUNBOOK with no `## Porter may run` gets that section derived from package.json and
+  written back on the branch (`admittedScripts`); a data-op the repo lacks is written in the PR and
+  run on preview; production runs only on the partner's words (`productionAsked`). Never "no script".
+- **A key by email.** `SECRET NAME=value` on its own line in an authenticated partner's email →
+  encrypted in `secret_handoff`, scrubbed from every sink, vaulted by the Mac's claimer, injected by
+  name. The vault is checked first; a missing key is named in the next email, never a block.
+- **Every wait in three parts, cleared by email.** `src/shared/work/porterWaits.ts` is the only way
+  a partner-facing wait is written; `validate:open-repo-door` holds the runner to it.
+- The full numbered list of partner service rules, each tagged ALL-KINDS or REPO-ONLY with its code
+  anchor, is `docs/PARTNER_SERVICE_RULES.md` (`validate:partner-service-rules`).
