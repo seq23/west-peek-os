@@ -8,7 +8,7 @@ import { readerWords } from "../../shared/intake/inboundRead";
 import { approvesOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
-import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState } from "../../shared/tlc/learningClub";
+import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, pitchApprovalState } from "../../shared/tlc/learningClub";
 
 /**
  * BRAND EMAILS NEVER STOP SILENTLY (owner, 4 Nov 2026). Approved drafts sat unsent for three days: a sales-playbook
@@ -96,7 +96,7 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
   }
   const settings = await tlcSettings(env);
   const hashes = await contentHashes(env);
-  const pitch = approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords) === "CHANGED";
+  const pitch = pitchApprovalState(settings, hashes) === "CHANGED";
   const playbook = approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) === "CHANGED";
   if (!pitch && !playbook) return "sending is off for another reason (no content change to tell her about)";
   const key = `${pitch ? hashes.pitch : "-"}|${playbook ? hashes.playbook : "-"}`;
@@ -178,6 +178,9 @@ export async function applySendPauseApproval(
   await putSetting(env, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, by);
   await putSetting(env, APPROVED_TEXT_SETTING.pitch, texts.pitch, by);
   await putSetting(env, APPROVED_TEXT_SETTING.playbook, texts.playbook, by);
+  // Her approve covers the pitch's template too (shared `pitchApprovalState`): later months need no new approval.
+  const { approvePitchTemplate } = await import("./learningClub");
+  await approvePitchTemplate(env, by);
   await appendEvent(env, { eventType: "tlc.setting", actorType: "firm_user", actorId: by, objectType: "tlc_setting", objectId: "pitch_and_playbook", payload: { what: "approve by email", ref, pitch: hashes.pitch, playbook: hashes.playbook, reader: meant.reader } });
   return { handled: true, ref, detail: "the current brand pitch and playbook are approved; sending restarts on the next pass" };
 }

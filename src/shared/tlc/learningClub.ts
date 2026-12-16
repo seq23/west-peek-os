@@ -3,6 +3,7 @@ import { BRAND_COMMUNITY_LINE, COMMUNITY_ABOUT } from "../community/size";
 import { withBrandFooter, withoutBrandFooter } from "./brandFooter";
 import { PARTNERS } from "../registry/partners";
 import { FLOW_TEMPLATES, fillTemplate } from "./brandFlow";
+import { HANDS_OFF_SETTING, namesAPrice } from "./handsOff";
 /**
  * WEST PEEK ROOMS — THE LEARNING CLUB (TLC) EDITION. Owner-approved 22 Oct 2026.
  *
@@ -802,9 +803,24 @@ export interface ContentHashes {
   /** The words each hash is of, as she reads them (contentTexts): a restyle that keeps every word keeps her approval. */
   pitchWords?: string;
   playbookWords?: string;
+  /** The pitch as a TEMPLATE (fixed placeholder clubs, regular and pilot): its wording, layout and prices, no month's topic. */
+  pitchTemplate?: string;
+  pitchTemplateWords?: string;
+  /** Months whose OWN words (Parker's topic, angle, categories, segment…) name a price. Missing reads as unknown. */
+  clubWordsWithPrice?: string[];
 }
+/**
+ * APPROVE THE PITCH ONCE, NOT EVERY MONTH (owner, 16 Dec 2026: "it should not bother me and it should find sponors and
+ * come to me when its ready to send someone an ask for money and when someone responds yes"). The exact-content
+ * approval below changes whenever a new month's topic arrives or a club is dropped, so every month paused all brand
+ * mail and emailed her to re-approve. Each time she approves the pitch, the TEMPLATE she approved (the same pages
+ * rendered for fixed placeholder clubs: every fixed sentence, the layout and the partner prices) is kept beside it. With
+ * hands-off mode on, the pitch counts as approved while that template is unchanged and no month's own words name a
+ * price. A change to the template itself (new wording, new prices) still pauses sending and asks her, as before.
+ */
+export const PITCH_TEMPLATE_APPROVAL_HASH_SETTING = "pitch_template_approved_hash";
 /** Where the words she approved are kept, beside each hash (written on every approval). */
-export const APPROVED_WORDS_SETTING: Readonly<Record<string, string>> = { [PITCH_APPROVAL_HASH_SETTING]: "pitch_approved_text", [PLAYBOOK_APPROVAL_HASH_SETTING]: "playbook_approved_text" };
+export const APPROVED_WORDS_SETTING: Readonly<Record<string, string>> = { [PITCH_APPROVAL_HASH_SETTING]: "pitch_approved_text", [PLAYBOOK_APPROVAL_HASH_SETTING]: "playbook_approved_text", [PITCH_TEMPLATE_APPROVAL_HASH_SETTING]: "pitch_template_approved_text" };
 
 /**
  * APPROVED when the exact content she approved is what would go now. WHAT SHE APPROVES IS THE WORDS (owner, 6 Nov
@@ -821,6 +837,23 @@ export function approvalState(settings: Record<string, string | null | undefined
   if (!(typeof currentWords === "string" && currentWords.length > 0 && typeof words === "string")) return "CHANGED";
   return words === currentWords || withOwnerOrderedWording(words) === currentWords ? "APPROVED" : "CHANGED";
 }
+
+/**
+ * The brand pitch's approval, as every gate reads it. The exact approval decides, except with hands-off mode on: then a
+ * pitch she once approved, whose template she approved and is unchanged, with no month's own words naming a price, is
+ * APPROVED too. Fails closed: never approved, no template hash, no approved template, or an unknown price check leaves
+ * the exact answer standing.
+ */
+export function pitchApprovalState(settings: Record<string, string | null | undefined>, hashes: ContentHashes): "APPROVED" | "CHANGED" | "NOT_APPROVED" {
+  const exact = approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords);
+  // She must have approved the pitch herself at least once: a template on record never stands in for no approval.
+  if (exact !== "CHANGED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;
+  if (!Array.isArray(hashes.clubWordsWithPrice) || hashes.clubWordsWithPrice.length > 0) return exact;
+  return approvalState(settings, PITCH_TEMPLATE_APPROVAL_HASH_SETTING, hashes.pitchTemplate, hashes.pitchTemplateWords) === "APPROVED" ? "APPROVED" : exact;
+}
+
+/** True when a month's own words (not the template) name a price: a dollar figure, "price", "rate card", a discount. */
+export const clubWordsNamePrice = (words: string): boolean => namesAPrice(words);
 
 /**
  * WORDING SHE ORDERED HERSELF CARRIES HER APPROVAL (owner, 6 Nov 2026: "never promise more than 25 attendees … do not
@@ -860,7 +893,7 @@ export function brandSendGate(
   hashes: ContentHashes,
 ): { open: boolean; reasons: string[]; outside_email_allowed: boolean } {
   const reasons: string[] = [];
-  const pitch = approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords);
+  const pitch = pitchApprovalState(settings, hashes);
   const playbook = approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords);
   if (pitch === "NOT_APPROVED") reasons.push("the owner has not approved the brand pitch");
   if (pitch === "CHANGED") reasons.push("the brand pitch changed after it was approved; approve it again");
@@ -957,6 +990,8 @@ export interface BookingOption {
   bookBy: string;
   url: string;
   note?: string;
+  /** A venue's street address, when its page gives one (fills Lock when she picks it; shared/tlc/roomChoices.ts). */
+  address?: string;
 }
 
 export interface MaterialLine {

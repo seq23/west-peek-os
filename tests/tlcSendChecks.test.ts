@@ -98,11 +98,14 @@ describe("the rules themselves", () => {
     // The mailing-address footer is ours, never read as a date.
     expect(dripHoldReason(club, person, `In March 2027.\n\n${BRAND_MAILING_ADDRESS}`)).toBeNull();
   });
-  it("a club with no topic ready, a cancelled or finished club, and a free pilot are never pitched", () => {
+  it("a club with no topic ready, or a cancelled or finished club, is never pitched; a free pilot is pitched like any club (16 Dec 2026)", () => {
     expect(dripHoldReason({ ...club, status: "PLANNING", stage: "IDEA" }, person, "x")).toMatch(/stage IDEA/);
     expect(dripHoldReason({ ...club, stage: "CANCELLED" }, person, "x")).toMatch(/stage CANCELLED/);
     expect(dripHoldReason({ ...club, status: "DONE", stage: "DONE" }, person, "x")).toMatch(/stage DONE/);
-    expect(dripHoldReason({ ...club, pilot: 1 }, person, "x")).toMatch(/free pilot/);
+    expect(dripHoldReason({ ...club, pilot: 1 }, person, "x")).toBeNull();
+    // Every other check still holds for it: a shared inbox and a calendar day stop a pilot's pitch too.
+    expect(dripHoldReason({ ...club, pilot: 1 }, { ...person, contact_email: "info@brand.example" }, "x")).toMatch(/shared inbox/);
+    expect(dripHoldReason({ ...club, pilot: 1 }, person, "Join us on Thursday, March 18.")).toMatch(/month \+ year only/);
   });
   it("a shared inbox is never written to, unless she gave it or the brand's own reply sent us there", () => {
     for (const box of ["info", "hello", "partnerships", "sales"]) {
@@ -114,11 +117,11 @@ describe("the rules themselves", () => {
 });
 
 describe("a club opens for sponsors once its topic is ready, not at Lock", () => {
-  it("the stored stage: SPONSOR_SEARCH at topic-ready, a pilot and a locked club keep theirs", async () => {
+  it("the stored stage: SPONSOR_SEARCH at topic-ready, a pilot too (16 Dec 2026); a locked club keeps its own", async () => {
     await run("UPDATE tlc_event SET pilot = 1 WHERE id = 'tlc_2027-02'");
     await run(`UPDATE tlc_event SET stage = ${OPEN_FOR_SPONSORS_SQL}`);
     expect((await event("2027-03")).stage).toBe("SPONSOR_SEARCH");
-    expect((await event("2027-02")).stage).toBeNull();
+    expect((await event("2027-02")).stage).toBe("SPONSOR_SEARCH");
     await run("UPDATE tlc_event SET stage = 'LOCKED' WHERE id = 'tlc_2027-03'");
     await run(`UPDATE tlc_event SET stage = ${OPEN_FOR_SPONSORS_SQL}`);
     expect((await event("2027-03")).stage).toBe("LOCKED");

@@ -4,7 +4,7 @@ import { backupOf, emailOwner, type TlcEventRow } from "./learningClub";
 import { committedCashUsd } from "./tlcVolume";
 import { COMMITTED_STAGES, dayWords, goNoGoOf } from "../../shared/tlc/goNoGo";
 import { brandDisplayName, goalOf, monthWords } from "../../shared/tlc/learningClub";
-import { isPilot, PILOT_GUESTS, PILOT_WORDS } from "../../shared/tlc/pilot";
+import { isPilot, PILOT_GUESTS, PILOT_TAKES_SPONSORS, PILOT_WORDS } from "../../shared/tlc/pilot";
 import { needsNameCount } from "./tlcNamedPerson";
 import { isoWeekOf } from "./jobs";
 import { wallClockIn } from "../../shared/time/zonedClock";
@@ -136,11 +136,11 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
     const cash = await committedCashUsd(env, ev.id);
     const inKind = deals.filter((d) => (COMMITTED_STAGES as readonly string[]).includes(d.stage)).reduce((s, d) => s + (d.in_kind_value_usd ?? 0), 0);
     const people = await needsNameCount(env, ev.id);
-    needName += isPilot(ev) ? 0 : people.listed;
+    needName += isPilot(ev) && !PILOT_TAKES_SPONSORS ? 0 : people.listed;
     heldForName += people.held;
     if (isPilot(ev)) {
       // A free pilot has no sponsor target, so no goal, pace, switch or go/no-go line is said about it.
-      clubSections.push({ label, bullets: [`${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker is looking for a free room. Nothing is booked.", ...stageLines] });
+      clubSections.push({ label, bullets: [PILOT_TAKES_SPONSORS ? `${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. Wynn pitches brands for it like any club.` : `${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker looks for a free room once a sponsor has agreed in writing; until then it has no room. Nothing is booked.", ...stageLines] });
       continue;
     }
     const goal = goalOf(ev).goalUsd;

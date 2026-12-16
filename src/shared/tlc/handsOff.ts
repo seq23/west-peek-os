@@ -28,6 +28,14 @@ export function mentionsMoneyOrCommitment(text: string | null | undefined): bool
   return MONEY_OR_COMMITMENT.test(text ?? "");
 }
 
+/** Words that name a price or an offer of one (narrower than MONEY_OR_COMMITMENT: "budget" or "sign up" in a topic is not a price). */
+const PRICE = /\$\s?\d|\b\d[\d,.]*\s?(?:k|usd|dollars?)\b|\b(?:price[sd]?|pricing|rate card|discount(?:s|ed)?|invoices?)\b/i;
+
+/** True when the words name a price (see PRICE). */
+export function namesAPrice(text: string | null | undefined): boolean {
+  return PRICE.test(text ?? "");
+}
+
 /** The facts of a drafted brand answer that decide whether it may go without her. */
 export interface HandsOffReplyFacts {
   kind?: string | null;
@@ -39,6 +47,11 @@ export interface HandsOffReplyFacts {
   offered_slots_json?: string | null;
   attachments_json?: string | null;
   round?: string | null;
+  /**
+   * 1 when the reply's samples record is READY and carries no price she put in (`tlc_samples.approved_prices_json`
+   * empty): read by the caller from the database. Anything else (missing, 0) keeps the samples with her.
+   */
+  samples_free?: number | null;
 }
 
 const filled = (json: string | null | undefined): boolean => {
@@ -52,10 +65,34 @@ const filled = (json: string | null | undefined): boolean => {
 };
 
 /**
- * Why a drafted answer waits for her, or null when hands-off mode may send it. An allowlist: only a plain answer
- * (kind ANSWER, which the reply pipeline writes, REPLY or none) to a question, with no price, no file, no samples and no time, qualifies.
+ * Why a drafted answer waits for her, or null when hands-off mode may send it. An allowlist of three:
+ *   - a plain answer (kind ANSWER, which the reply pipeline writes, REPLY or none) to a question, with no price, no
+ *     file, no samples and no time;
+ *   - THE FREE SAMPLES (owner, 16 Dec 2026: it "should not bother me" until an ask for money or a yes): a brand's yes to
+ *     the three sample pages (kind SAMPLES, intent YES), when the samples are READY and carry no price, no time is in
+ *     it and the cover note names no money. The 3-page PDF is the one file hands-off mode ever sends;
+ *   - TIMES OFFERED FOR A CALL (same day): a brand asking for a call gets the times offered (kind CALL, intent CALL,
+ *     offered slots, nothing agreed, no file, no money words). Nothing is put on a calendar by offering; an agreed time,
+ *     and the calendar invitation it makes, still waits for her.
+ * Everything else waits: a proposal, a confirmation, an invitation, a priced one-pager, an agreement, an invoice.
  */
 export function replyWaitsForHer(r: HandsOffReplyFacts): string | null {
+  if (r.round === "PARTNERS") return "a priced answer waits for both partners";
+  if (r.agreed_slot) return "anything that books a time waits for you";
+  if (r.kind === "SAMPLES") {
+    if (r.intent !== "YES" || !r.samples_id) return "the sample pages wait for you";
+    if (r.samples_free !== 1) return "sample pages that are not ready, or that name a price, wait for you";
+    if (filled(r.offered_slots_json)) return "anything that books a time waits for you";
+    if (mentionsMoneyOrCommitment(r.draft_body) || mentionsMoneyOrCommitment(r.draft_subject)) return "an answer about money or terms waits for you";
+    return null;
+  }
+  if (r.kind === "CALL") {
+    if (r.intent !== "CALL" || !filled(r.offered_slots_json)) return "a call waits for you";
+    if (r.samples_id) return "the sample pages wait for you";
+    if (filled(r.attachments_json)) return "an answer with a file waits for you";
+    if (mentionsMoneyOrCommitment(r.draft_body) || mentionsMoneyOrCommitment(r.draft_subject)) return "an answer about money or terms waits for you";
+    return null;
+  }
   if (r.kind && r.kind !== "ANSWER" && r.kind !== "REPLY") return "a proposal, confirmation or invitation waits for you";
   if (r.intent !== "QUESTION") return "a yes or a request for a call waits for you";
   if (r.round === "PARTNERS") return "a priced answer waits for both partners";

@@ -269,7 +269,8 @@ export async function verifyAuthorizationReceipt(
   /*
    * HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts). The one policy decider accepted:
    * only for an `email.send` request, and only while `handsOffCovers` holds for that request when it would send (the
-   * mode on, the switch on, no spam pause, a drip email or a plain answer with no price, file or time).
+   * mode on, the switch on, no spam pause, a drip email, or an answer `replyWaitsForHer` lets through: a plain answer,
+   * the free samples with their own PDF, or times offered for a call; never a price or a booked time).
    */
   if (card.decided_by === TLC_HANDS_OFF_POLICY) {
     if (actionKey !== "effect.email.send" || card.object_type !== "external_effect_request") return { ok: false, reason: "receipt_policy_not_applicable" };

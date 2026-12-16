@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { roomChoices } from "../../shared/tlc/roomChoices";
 import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
@@ -784,6 +785,8 @@ export async function handleTlcV2Overview(ctx: RouteContext): Promise<Response> 
       active_named_sponsors: activeCount,
       max_active_prospects: MAX_ACTIVE_PROSPECTS,
       readiness: pills,
+      // Parker's rooms, to pick on the card: picking one fills Lock's venue name and address (16 Dec 2026).
+      room_choices: roomChoices((ev as { booking_pack_json?: string | null }).booking_pack_json),
     };
   });
 

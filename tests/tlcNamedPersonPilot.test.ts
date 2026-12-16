@@ -280,13 +280,21 @@ describe("3 · February is a free pilot", () => {
     expect(await event("2027-02")).toMatchObject({ pilot: 0, status: "CANCELLED" });
   });
 
-  it("on and after 15 and 18 Dec it keeps its topic and goes ahead; Parker gets one free-room card; nothing else is opened", async () => {
+  it("on and after 15 and 18 Dec it keeps its topic and goes ahead; Parker gets no room card until a sponsor agrees, then one; nothing else is opened", async () => {
     await migrate0331();
     // Even with another backup still unused, the pilot mark alone keeps the topic.
     await run("UPDATE tlc_event SET backup_json = json_set(json_remove(backup_json, '$.applied_at'), '$.topic', 'Another Topic') WHERE id = 'tlc_2027-02'");
-    for (const day of ["2026-12-15", "2026-12-18", "2027-01-05", "2027-01-30"]) await runTlcDaily(env, new Date(`${day}T13:30:00Z`));
+    const febCards = async () => (await t.db.prepare("SELECT title, description FROM work_card WHERE kind = 'TLC_BOOKING_PACK' AND title LIKE '%February%'").all<{ title: string; description: string }>()).results;
+    for (const day of ["2026-12-15", "2026-12-18"]) await runTlcDaily(env, new Date(`${day}T13:30:00Z`));
+    // ROOMS WAIT FOR A SPONSOR (owner, 16 Dec 2026: "Pilot waits too"): no sponsor in writing, no room search.
+    expect(await febCards()).toEqual([]);
+    await deal("febsponsor", { event_id: "tlc_2027-02", stage: "PITCHED" });
+    await runTlcDaily(env, new Date("2027-01-05T13:30:00Z"));
+    expect(await febCards()).toEqual([]);
+    await run("UPDATE tlc_deal SET stage = 'AGREED' WHERE id = 'febsponsor'");
+    await runTlcDaily(env, new Date("2027-01-30T13:30:00Z"));
     expect(await event("2027-02")).toMatchObject({ topic: "Find Your Voice: AI for creators", status: "TOPIC_READY", dropped_at: null, swap_flagged_at: null });
-    const cards = (await t.db.prepare("SELECT title, description FROM work_card WHERE kind = 'TLC_BOOKING_PACK' AND title LIKE '%February%'").all<{ title: string; description: string }>()).results;
+    const cards = await febCards();
     expect(cards).toHaveLength(1);
     expect(cards[0]!.description).toMatch(/books nothing/);
     expect(sends.filter((s) => /February/.test(s.subject))).toEqual([]);
@@ -300,10 +308,10 @@ describe("3 · February is a free pilot", () => {
     expect(await applyGoNoGo(env, await event("2027-03"), new Date("2027-01-28T13:30:00Z"))).toBe(true);
   });
 
-  it("Wynn does not pitch brands for it, and everything about it says our first one, free, with no partner price", async () => {
+  it("Wynn pitches brands for it like any club (16 Dec 2026), and everything about it says our first one, free, with no partner price", async () => {
     await migrate0331();
     await prospect("febbrand", { ...MAYA, event_id: "tlc_2027-02" });
-    expect((await promoteProspects(env, NOW, "west-peek", fetch, yes)).promoted).toEqual([]);
+    expect((await promoteProspects(env, NOW, "west-peek", fetch, yes)).promoted).toEqual([expect.stringMatching(/^febbrand/)]);
     const view = (pilot: boolean) => ({ topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
     expect(renderBrandPitch(view(true))).toContain(PILOT_WORDS);
     expect(renderBrandPitch(view(true))).not.toMatch(/\$\d/);
@@ -311,17 +319,35 @@ describe("3 · February is a free pilot", () => {
     expect(renderBrandPitch(view(false))).toMatch(/\$\d/);
     expect(renderBrandPitch(view(false))).not.toContain(PILOT_WORDS);
     await openGate();
-    await deal("febdeal", { ...MAYA, event_id: "tlc_2027-02" });
     await drip();
-    // Since 15 Dec 2026 (TLC fix 3) the pilot rule runs where the draft is written: the email is held, never filed for approval.
-    const feb = (await one<{ body: string; state: string; held_reason: string }>("SELECT body, state, held_reason FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!;
+    // Since 16 Dec 2026 the pilot's pitch is drafted like any club's (for the brand promoted above), and still says
+    // plainly it is our first one, free.
+    const feb = (await one<{ body: string; state: string; held_reason: string | null }>("SELECT m.body, m.state, m.held_reason FROM tlc_drip_message m JOIN tlc_prospect p ON p.deal_id = m.deal_id WHERE p.id = 'febbrand'"))!;
     expect(feb.body).toContain(PILOT_WORDS);
-    expect(feb).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/free pilot/) });
+    expect(feb.body).not.toMatch(/\$\d/);
+    expect(feb.state).not.toBe("HELD");
+    expect(feb.held_reason ?? "").not.toMatch(/free pilot/);
     expect(withPilotLine("Hi,\n\nx", { month: "2027-03", pilot: 0 })).toBe("Hi,\n\nx");
+  });
+
+  it("a free-room card opened before a sponsor agreed runs no search and emails nothing until one does", async () => {
+    await migrate0331();
+    await deal("febsponsor", { event_id: "tlc_2027-02", stage: "AGREED" });
+    await runTlcDaily(env, NOW);
+    const card = (await one("SELECT * FROM work_card WHERE title LIKE '%free room%'"))!;
+    await run("UPDATE tlc_deal SET stage = 'DECLINED' WHERE id = 'febsponsor'");
+    let searched = 0;
+    sends.length = 0;
+    const r = await runTlcCard(env, card as never, { now: NOW, search: async () => { searched += 1; return { ok: true, text: JSON.stringify({ rooms: [] }), detail: "" }; }, urlCheck: async () => true, interpret: (async () => ({ ok: true, understood: "", steer: "", cannot: [] })) as never });
+    expect(r).toMatchObject({ finished: false, blocked: false });
+    expect(searched).toBe(0);
+    expect(sends).toEqual([]);
+    expect((await event("2027-02")).booking_pack_at).toBeNull();
   });
 
   it("Parker's free-room card lists what is free and what is not, and books nothing; a search that failed is not an answer", async () => {
     await migrate0331();
+    await deal("febsponsor", { event_id: "tlc_2027-02", stage: "AGREED" });
     await runTlcDaily(env, NOW);
     const card = (await one("SELECT * FROM work_card WHERE title LIKE '%free room%'"))!;
     const go = (ok: boolean) => runTlcCard(env, card as never, { now: NOW, search: async () => ({ ok, text: JSON.stringify({ rooms: [{ name: "Library Room B", url: "https://library.example/b", how_to_ask: "the form on the page", free: "the room and wifi", not_free: "a security guard after hours" }, { name: "Dead Page Hall", url: "https://dead.example", free: "all" }] }), detail: "seat down" }), urlCheck: async (u) => !u.includes("dead"), interpret: (async () => ({ ok: true, understood: "", steer: "", cannot: [] })) as never });

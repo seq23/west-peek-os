@@ -89,6 +89,11 @@ export function check(src) {
   if (!/settings\[BRAND_SEND_SETTING\] !== "on"/.test(shared)) f.push("brandSendGate does not require the exact string 'on'");
   // 22 Oct 2026: an approval is of exact content: the gate compares stored hashes to the current ones.
   if (!/approvalState\(settings, PITCH_APPROVAL_HASH_SETTING, hashes\.pitch, hashes\.pitchWords\)/.test(shared) || !/approvalState\(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes\.playbook, hashes\.playbookWords\)/.test(shared)) f.push("brandSendGate does not require both owner approvals of the current content");
+  // 16 Dec 2026: the pitch approved once as a template, only with hands-off mode exactly 'on', only for a pitch she
+  // approved herself before, and never when a month's own words name a price (shared pitchApprovalState).
+  if (!/const pitch = pitchApprovalState\(settings, hashes\);/.test(shared)) f.push("brandSendGate does not read the pitch approval through pitchApprovalState");
+  if (!/if \(exact !== "CHANGED" \|\| settings\[HANDS_OFF_SETTING\] !== "on" \|\| !hashes\.pitchTemplate\) return exact;/.test(shared)) f.push("the pitch template stands in for her approval without hands-off mode, or without her own earlier approval");
+  if (!/if \(!Array\.isArray\(hashes\.clubWordsWithPrice\) \|\| hashes\.clubWordsWithPrice\.length > 0\) return exact;/.test(shared)) f.push("the pitch template stands in for her approval when a month's own words name a price");
   // 6 Nov 2026: the exact content is the exact page, or the exact words she approved (a restyle keeps every word),
   // or those words with only the phrases she ordered herself changed (OWNER_ORDERED_WORDING, 6 Nov 2026).
   if (!/if \(stored === current\) return "APPROVED";/.test(shared) || !/words === currentWords(?: \|\| withOwnerOrderedWording\(words\) === currentWords)? \? "APPROVED" : "CHANGED"/.test(shared)) f.push("an approval is not tied to the exact content it approved");
@@ -188,7 +193,14 @@ export function check(src) {
   // 8 · Hands off until money or booking (owner, 15 Dec 2026): off unless a partner turns it on; only a plain answer
   // with no price, file or time qualifies; the authorizer re-checks each send against the database.
   if (!/if \(r\.kind && r\.kind !== "ANSWER" && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
-  if (!/return \(await settingValue\(env, HANDS_OFF_SETTING\)\) === "on";/.test(handsOffService) || !/if \(!\(await handsOffOn\(env\)\)\) return \{ ok: false/.test(handsOffService) || !/payload\.attachments\.length > 0\) return \{ ok: false/.test(handsOffService)) f.push("hands-off coverage no longer requires the partners' switch and no file on the request");
+  // 16 Dec 2026: the free samples and times offered for a call may go too; a booked time, a priced or unready samples
+  // record, a file on a call and money words in any of the three still wait. Each allowed kind keeps its money check.
+  if (!/if \(r\.round === "PARTNERS"\) return[^\n]*\n\s*if \(r\.agreed_slot\) return[^\n]*\n\s*if \(r\.kind === "SAMPLES"\)/.test(handsOff)
+    || !/if \(r\.intent !== "YES" \|\| !r\.samples_id\) return/.test(handsOff) || !/if \(r\.samples_free !== 1\) return/.test(handsOff)
+    || !/if \(r\.intent !== "CALL" \|\| !filled\(r\.offered_slots_json\)\) return/.test(handsOff)
+    || (handsOff.match(/if \(filled\(r\.attachments_json\)\) return/g) ?? []).length < 2
+    || (handsOff.match(/mentionsMoneyOrCommitment\(r\.draft_body\) \|\| mentionsMoneyOrCommitment\(r\.draft_subject\)\) return/g) ?? []).length < 3) f.push("hands-off mode lets a booked time, priced or unready samples, a file on a call, or money words through");
+  if (!/return \(await settingValue\(env, HANDS_OFF_SETTING\)\) === "on";/.test(handsOffService) || !/if \(!\(await handsOffOn\(env\)\)\) return \{ ok: false/.test(handsOffService) || !/if \(files\.length > 0 && !samplesPdfOnly\) return \{ ok: false/.test(handsOffService) || !/const samplesPdfOnly = reply\.kind === "SAMPLES" && files\.length === 1 && typeof reply\.samples_pdf_name === "string" && reply\.samples_pdf_name\.length > 0\s*&& files\[0\]!\.filename === reply\.samples_pdf_name && files\[0\]!\.contentType === "application\/pdf";/.test(handsOffService) || !/if \(reply\.kind === "SAMPLES" && !samplesPdfOnly\) return \{ ok: false/.test(handsOffService)) f.push("hands-off coverage no longer requires the partners' switch and no file on the request (but the free samples' own PDF)");
   if (!/if \(card\.decided_by === TLC_HANDS_OFF_POLICY\) \{[\s\S]{0,500}?handsOffCovers\(env, card\.object_id\)/.test(authorize)) f.push("the authorizer takes a hands-off decision without re-checking that the policy covers that email");
   if (!/queueDeal\(env, \{ eventId: ev\.id/.test(volumeService)) f.push("Wynn's list does not go into the drip through queueDeal");
   if (!/export async function addressCleared\([\s\S]{0,700}?neverBounceCheck\(/.test(volumeService)) f.push("the address check does not ask NeverBounce");
@@ -269,9 +281,20 @@ function selfTest() {
     ["hands-off sends proposals", { handsOff: good.handsOff.replace('if (r.kind && r.kind !== "ANSWER" && r.kind !== "REPLY") return', "if (false) return") }],
     ["hands-off sends a yes", { handsOff: good.handsOff.replace('if (r.intent !== "QUESTION") return', "if (false) return") }],
     ["hands-off books", { handsOff: good.handsOff.replace("if (r.agreed_slot || filled(r.offered_slots_json)) return", "if (false) return") }],
-    ["hands-off sends prices", { handsOff: good.handsOff.replace("mentionsMoneyOrCommitment(r.draft_body)", "false") }],
+    ["hands-off sends prices", { handsOff: good.handsOff.replaceAll("mentionsMoneyOrCommitment(r.draft_body)", "false") }],
+    ["hands-off sends prices on a call", { handsOff: good.handsOff.replace('if (filled(r.attachments_json)) return "an answer with a file waits for you";\n    if (mentionsMoneyOrCommitment(r.draft_body) || mentionsMoneyOrCommitment(r.draft_subject)) return', 'if (filled(r.attachments_json)) return "an answer with a file waits for you";\n    if (false) return') }],
+    ["hands-off books from a samples or call answer", { handsOff: good.handsOff.replace('  if (r.agreed_slot) return "anything that books a time waits for you";\n', "") }],
+    ["hands-off sends priced samples", { handsOff: good.handsOff.replace("if (r.samples_free !== 1) return", "if (false) return") }],
+    ["hands-off sends samples nobody asked for", { handsOff: good.handsOff.replace('if (r.intent !== "YES" || !r.samples_id) return', "if (false) return") }],
+    ["hands-off calls without times offered", { handsOff: good.handsOff.replace('if (r.intent !== "CALL" || !filled(r.offered_slots_json)) return', "if (false) return") }],
+    ["template approval without hands-off", { shared: good.shared.replace('if (exact !== "CHANGED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;', 'if (exact === "APPROVED" || !hashes.pitchTemplate) return exact;') }],
+    ["template approval without her own", { shared: good.shared.replace('if (exact !== "CHANGED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;', 'if (exact === "APPROVED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;') }],
+    ["template approval over a priced month", { shared: good.shared.replace("if (!Array.isArray(hashes.clubWordsWithPrice) || hashes.clubWordsWithPrice.length > 0) return exact;", "") }],
+    ["gate ignores the template rule", { shared: good.shared.replace("const pitch = pitchApprovalState(settings, hashes);", "const pitch = pitchApprovalStateLoose(settings, hashes);") }],
     ["hands-off on by default", { handsOffService: good.handsOffService.replace('return (await settingValue(env, HANDS_OFF_SETTING)) === "on";', "return true;") }],
-    ["hands-off sends files", { handsOffService: good.handsOffService.replace("payload.attachments.length > 0) return { ok: false", "payload.attachments.length > 99) return { ok: false") }],
+    ["hands-off sends files", { handsOffService: good.handsOffService.replace("if (files.length > 0 && !samplesPdfOnly) return { ok: false", "if (files.length > 99 && !samplesPdfOnly) return { ok: false") }],
+    ["hands-off sends any file on a samples answer", { handsOffService: good.handsOffService.replace("files[0]!.filename === reply.samples_pdf_name", "true") }],
+    ["hands-off sends a samples answer without its PDF", { handsOffService: good.handsOffService.replace('if (reply.kind === "SAMPLES" && !samplesPdfOnly) return { ok: false', 'if (false) return { ok: false') }],
     ["authorizer trusts hands-off blindly", { authorize: good.authorize.replace("handsOffCovers(env, card.object_id)", "({ ok: true, reason: \"x\" })") }],
     ["file missing", { service: null }],
   ];
