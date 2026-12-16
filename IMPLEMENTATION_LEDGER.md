@@ -7689,3 +7689,17 @@ the planned date after the real one was confirmed; and the date check blocked pl
   decision for the partners.
 - Tests: `tests/tlcSaferReplies.test.ts`, plus cases in `tlcDrip4Touch` and `tlcStateMachine`. Nothing here sends real
   email; nothing here was deployed.
+
+## 16 Dec 2026 — Shared methods copied in from seq-bin's library
+
+Why: the owner asked for one shared library of working methods, kept in seq-bin ("i likle the idea of a shared methods
+repo but cgant we use the bin repo?"), so a better method reaches every system once, and a skill that belongs to one
+system never reaches the other.
+
+- `scripts/skills/methods-sync.mjs --update` copies only the methods `skills/methods.json` lists from seq23/seq-bin
+  `methods/` into `.claude/skills/`, after the library's own plain-text check passes, and puts
+  `skills/addons/_all.md` (West Peek business only; facts from the West Peek brain; keys only in the vault) under each.
+- One method is copied so far (`shared-methods`); the other 33 listed are waiting until they are imported into the
+  library from the Mac. Nothing on the Mac was moved.
+- `tests/methodsSync.test.ts` runs `--check` (a hand edit, a stale add-on, an unlisted copy or nothing copied fails)
+  and `--self-test`. No Worker code changed.
