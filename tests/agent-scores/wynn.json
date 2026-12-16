@@ -1,0 +1,55 @@
+{
+  "agent": "wynn",
+  "about": "Wynn (TLC Sales & Partnerships) runs of the name_the_person_before_the_pitch method, scored against the buyer bar for a Learning Club partner. Each case is a run he would hand to ai-run --deliverable; expect says whether the shared gate (seq-bin pov-gates.mjs) must let it run. A refuse case scores only when the gate refuses it for its because reason. Run: node <seq-bin>/pov-gates.mjs score tests/agent-scores/wynn.json. No brand or person names in here: this repository is public.",
+  "offers": [
+    {
+      "name": "Learning Club partnership",
+      "price": "$5,000 per event (Partner level)",
+      "aliases": ["Learning Club", "TLC partner", "TLC sponsorship"],
+      "buyers": [{ "type": "brand partnerships manager" }]
+    }
+  ],
+  "cases": [
+    {
+      "name": "Sponsor research with a named decision-maker and the full buyer bar",
+      "panel": "sponsor partnerships manager card",
+      "expect": "run",
+      "prompt": "EXPERT POV: Senior event sponsorship seller for New York consumer and AI brands\nCUSTOMER POV: a brand partnerships manager with a quarterly events budget, reading pitches between meetings\nENTAILS: the brand's last year of New York events; the named person who signs, with the page and date; one fit sentence tied to the club topic\nBUYER BAR: $5,000 per event — a brand partnerships manager — a generic conference booth, a creator post — make first\nMUST FIND:\n- brand partnerships manager: who is in the room, why their product belongs in this topic, the price and what they get back\nWILL PAY: a hands-on room of 25 or more New York builders using their product, which a booth or a post does not give\nSAMPLE: make first\nResearch one Learning Club sponsor for the April club and record the person who decides."
+    },
+    {
+      "name": "Research addressed to the brand, not a person",
+      "panel": "sponsor partnerships manager card",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior event sponsorship seller for New York consumer and AI brands\nCUSTOMER POV: the brand\nENTAILS: the brand's events; the contact; the fit\nBUYER BAR: $5,000 per event — a brand partnerships manager — a generic conference booth — make first\nMUST FIND: brand partnerships manager: who is in the room and the price\nWILL PAY: a hands-on room of New York builders using their product\nSAMPLE: make first\nResearch one Learning Club sponsor.",
+      "because": "CUSTOMER POV"
+    },
+    {
+      "name": "A pitch run with no buyer bar",
+      "panel": "pricing (partner levels in src/shared/tlc/pitch.ts)",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior event sponsorship seller for New York consumer and AI brands\nCUSTOMER POV: a brand partnerships manager with a quarterly events budget, reading pitches between meetings\nENTAILS: the named person; the fit sentence; the partner level to lead with\nDraft the TLC sponsorship research note for the March club.",
+      "because": "BUYER BAR"
+    },
+    {
+      "name": "Buyer bar with no MUST FIND for the partnerships manager",
+      "panel": "sponsor partnerships manager card",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior event sponsorship seller for New York consumer and AI brands\nCUSTOMER POV: a brand partnerships manager with a quarterly events budget, reading pitches between meetings\nENTAILS: the brand's events; the named person with the page and date; the fit sentence\nBUYER BAR: $5,000 per event — a brand partnerships manager — a generic conference booth — make first\nWILL PAY: a hands-on room of 25 or more New York builders using their product\nSAMPLE: make first\nResearch one Learning Club sponsor for the February club.",
+      "because": "MUST FIND"
+    },
+    {
+      "name": "Buyer bar with no reason the brand would pay",
+      "panel": "sponsor partnerships manager card",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior event sponsorship seller for New York consumer and AI brands\nCUSTOMER POV: a brand partnerships manager with a quarterly events budget, reading pitches between meetings\nENTAILS: the brand's events; the named person with the page and date; the fit sentence\nBUYER BAR: $5,000 per event — a brand partnerships manager — a generic conference booth — make first\nMUST FIND: brand partnerships manager: who is in the room, the price and what they get back\nResearch one Learning Club sponsor for the February club.",
+      "because": "WILL PAY"
+    },
+    {
+      "name": "A one-part ENTAILS",
+      "panel": "sponsor partnerships manager card (the whole ask)",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior event sponsorship seller for New York consumer and AI brands\nCUSTOMER POV: a brand partnerships manager with a quarterly events budget, reading pitches between meetings\nENTAILS: a contact\nBUYER BAR: $5,000 per event — a brand partnerships manager — a generic conference booth — make first\nMUST FIND: brand partnerships manager: who is in the room, the price and what they get back\nWILL PAY: a hands-on room of 25 or more New York builders using their product\nSAMPLE: make first\nFind a Learning Club sponsor contact.",
+      "because": "ENTAILS lists 1"
+    }
+  ]
+}

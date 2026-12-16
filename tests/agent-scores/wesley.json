@@ -1,0 +1,52 @@
+{
+  "agent": "wesley",
+  "about": "Wesley (LP Relations) runs of the map_who_decides method, scored against the buyer bar for an LP commitment. Each case is a run he would hand to ai-run --deliverable; expect says whether the shared gate (seq-bin pov-gates.mjs) must let it run. A refuse case scores only when the gate refuses it for its because reason. Run: node <seq-bin>/pov-gates.mjs score tests/agent-scores/wesley.json. No LP names, people or amounts in here: this repository is public.",
+  "offers": [
+    {
+      "name": "West Peek first fund",
+      "price": "$30M first fund",
+      "aliases": ["first fund", "LP commitment", "decision map"],
+      "buyers": [
+        { "type": "family office investment lead" },
+        { "type": "fund-of-funds analyst" },
+        { "type": "platform due diligence team" }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "A decision map with every buyer type on the bar",
+      "panel": "LP reading the fund update card; qualify_against_this_fund",
+      "expect": "run",
+      "prompt": "EXPERT POV: Senior emerging-manager fundraiser for pre-seed venture funds\nCUSTOMER POV: a family office investment lead screening a first-time manager before the principal sees it\nENTAILS: who signs, screens and can say no, each with a source and date; the way in through the network; whose yes comes first and what they need to see; the blockers at the door\nBUYER BAR: $30M first fund — a family office investment lead — an established manager's fund, a direct deal — make first\nMUST FIND:\n- family office investment lead: a repeatable process with dated evidence\n- fund-of-funds analyst: the diligence answers in the form asked\n- platform due diligence team: the fund's terms and size against the platform's listing rules\nWILL PAY: community-sourced pre-seed access that an established manager's fund does not give at this cheque size\nSAMPLE: make first\nBuild the decision map for one LP prospect."
+    },
+    {
+      "name": "A map with a generic customer",
+      "panel": "map_who_decides",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior emerging-manager fundraiser for pre-seed venture funds\nCUSTOMER POV: investors\nENTAILS: who signs; who screens; the blockers\nBUYER BAR: $30M first fund — a family office investment lead — an established manager's fund — make first\nMUST FIND: family office investment lead, fund-of-funds analyst, platform due diligence team: a repeatable process\nWILL PAY: community-sourced pre-seed access\nSAMPLE: make first\nBuild the decision map for one LP prospect.",
+      "because": "CUSTOMER POV"
+    },
+    {
+      "name": "A map with no buyer bar",
+      "panel": "qualify_against_this_fund",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior emerging-manager fundraiser for pre-seed venture funds\nCUSTOMER POV: a fund-of-funds analyst writing the memo a committee reads on a first-time manager\nENTAILS: who signs; who screens; whose yes comes first\nMap who decides on the first fund at one fund of funds.",
+      "because": "BUYER BAR"
+    },
+    {
+      "name": "A map that forgets the platform's due diligence team",
+      "panel": "map_who_decides (a platform approves before any adviser places clients)",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior emerging-manager fundraiser for pre-seed venture funds\nCUSTOMER POV: a wealth platform's due diligence lead deciding which funds advisers may offer\nENTAILS: the platform's approval step; the adviser who places clients; the listing rules\nBUYER BAR: $30M first fund — a platform due diligence team — an established manager's fund — make first\nMUST FIND:\n- family office investment lead: a repeatable process with dated evidence\n- fund-of-funds analyst: the diligence answers in the form asked\nWILL PAY: community-sourced pre-seed access an established manager's fund does not give\nSAMPLE: make first\nBuild the decision map for one wealth platform.",
+      "because": "MUST FIND"
+    },
+    {
+      "name": "A map with no reason the LP would commit",
+      "panel": "first-fund",
+      "expect": "refuse",
+      "prompt": "EXPERT POV: Senior emerging-manager fundraiser for pre-seed venture funds\nCUSTOMER POV: a family office investment lead screening a first-time manager before the principal sees it\nENTAILS: who signs; who screens; the blockers\nBUYER BAR: $30M first fund — a family office investment lead — an established manager's fund — make first\nMUST FIND:\n- family office investment lead: a repeatable process\n- fund-of-funds analyst: diligence answers\n- platform due diligence team: listing rules\nBuild the decision map for one LP prospect.",
+      "because": "WILL PAY"
+    }
+  ]
+}
