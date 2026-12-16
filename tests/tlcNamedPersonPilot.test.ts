@@ -319,10 +319,10 @@ describe("3 · February is a free pilot", () => {
     expect(renderBrandPitch(view(false))).toMatch(/\$\d/);
     expect(renderBrandPitch(view(false))).not.toContain(PILOT_WORDS);
     await openGate();
-    await deal("febdeal", { ...MAYA, event_id: "tlc_2027-02" });
     await drip();
-    // Since 16 Dec 2026 the pilot's pitch is drafted like any club's, and still says plainly it is our first one, free.
-    const feb = (await one<{ body: string; state: string; held_reason: string | null }>("SELECT body, state, held_reason FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!;
+    // Since 16 Dec 2026 the pilot's pitch is drafted like any club's (for the brand promoted above), and still says
+    // plainly it is our first one, free.
+    const feb = (await one<{ body: string; state: string; held_reason: string | null }>("SELECT m.body, m.state, m.held_reason FROM tlc_drip_message m JOIN tlc_prospect p ON p.deal_id = m.deal_id WHERE p.id = 'febbrand'"))!;
     expect(feb.body).toContain(PILOT_WORDS);
     expect(feb.body).not.toMatch(/\$\d/);
     expect(feb.state).not.toBe("HELD");
