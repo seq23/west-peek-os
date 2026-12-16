@@ -1,0 +1,46 @@
+{
+  "library": "seq23/seq-bin",
+  "path": "methods",
+  "ref": "6d7ccfad55a6e7120a8d207223423260192cc821",
+  "use": [
+    "shared-methods",
+    "agent-brief",
+    "expert-pov",
+    "fix-and-report",
+    "new-job",
+    "private-data-routing",
+    "repo-conventions",
+    "rule-zero-shapes",
+    "search-loop",
+    "ship-ready",
+    "outreach-voice",
+    "pitch-deck",
+    "agents-sdk",
+    "cf-cli",
+    "cloudflare",
+    "cloudflare-app-bootstrap",
+    "cloudflare-artifacts",
+    "cloudflare-email-service",
+    "cloudflare-one",
+    "cloudflare-one-migrations",
+    "durable-objects",
+    "frameworks-on-cloudflare",
+    "gateway-workers",
+    "nextjs-on-cloudflare",
+    "sandbox-migrate-to-next",
+    "sandbox-next",
+    "sandbox-sdk",
+    "sandbox-stable",
+    "turnstile-spin",
+    "web-perf",
+    "workers-best-practices",
+    "workers-development",
+    "workers-profiling",
+    "wrangler"
+  ],
+  "copied": {
+    "shared-methods": {
+      "SKILL.md": "853ce684e003b0ad6d59b31b64af1c708834e631546d714ed6f271b797f2420a"
+    }
+  }
+}
