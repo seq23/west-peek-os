@@ -1,0 +1,14 @@
+# The five lines at merge (16 Dec 2026). Every pull request in West Peek OS must carry the five lines that
+# seq-bin's pr-body-template asks for: Asked for, Expert POV, Customer POV, Entails, Review class.
+# The check itself lives once, in seq23/seq-bin (.github/workflows/five-lines.yml, pov-gates.mjs
+# pr-lines); this file only calls it. It reads the PR's own text and nothing else: no keys, no
+# writes. A bot's PR, a draft, or a PR opened before the cut-over passes with a note.
+name: Five lines
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  five-lines:
+    uses: seq23/seq-bin/.github/workflows/five-lines.yml@main
