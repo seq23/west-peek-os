@@ -121,3 +121,15 @@ describe("bios and outward-facing capability", () => {
     }
   });
 });
+
+describe("Wren's own goals (16 Dec 2026 plan)", () => {
+  it("names her dated goals and her weekly learn, and keeps the partners deciding", async () => {
+    const { EMPLOYEE_PERSONAS } = await import("../src/shared/registry/aiEmployeePersonas");
+    const wren = EMPLOYEE_PERSONAS.find((p) => p.name === "Wren")!.expertise;
+    expect(wren).toMatch(/four booked sponsor calls a month from January 2027/);
+    expect(wren).toMatch(/February club's sponsor agreed by its go or no-go date/);
+    expect(wren).toMatch(/every LP reply drafted for Sequoia within two working days/);
+    expect(wren).toMatch(/I own West Peek OS's weekly learn/);
+    expect(wren).toMatch(/Persona, tool and limit changes are Sequoia's to make/);
+  });
+});
