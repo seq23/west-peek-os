@@ -12,7 +12,7 @@ import { readWebPropertyChange, runWebPropertyChangeCard } from "../src/worker/s
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import type { FirstReadDecision } from "../src/worker/services/partnerUnderstood";
-import { decideReplyWords, sendPartsWhereTheyBelong, otherOpenJobs, otherJobsText } from "../src/worker/services/firstReadDecides";
+import { decideReplyWords, sendPartsWhereTheyBelong, otherOpenJobs, otherJobsText, namesItsOwnOwner } from "../src/worker/services/firstReadDecides";
 import { parseUnderstood } from "../src/worker/services/partnerUnderstood";
 import { readsSites } from "./helpers/siteReader";
 
@@ -289,6 +289,26 @@ describe("hand-off refusal (#546)", () => {
     const logged = await decisionsLogged(p.id);
     expect(logged.find((d) => d.what === "the hand-off"), "no keyword hand-off read").toBeUndefined();
     expect(logged.filter((d) => d.keyword !== null && d.used === "FIRST_READ"), "nothing the word lists read beside a first read").toEqual([]);
+  });
+
+  it("'Hey Porter!' read as handOffTo 'Porter' on Porter's own card (wc_540eb071, 15 Dec): no refusal email, no hand-off, his change is built", async () => {
+    const p = await atPreview("fr hey porter");
+    expect((await card(p.id)).owner_id).toBe("aie_porter");
+    const before = sent.length;
+    await replies(p, "Hey Porter!\n\nLet's put just the Top Voted button live. Keep Shuffled as the default.", { kind: "change", handOffTo: "Porter" });
+    await tickFor(p.id);
+    expect(notHandedOff(before), "greeting the card's own owner is never a hand-off").toHaveLength(0);
+    expect((await readWebPropertyChange(env, p.id))!.refresh_intent).toBe("CHANGES");
+    expect((await decisionsLogged(p.id)).find((d) => d.what === "the hand-off")).toBeUndefined();
+  });
+
+  it("namesItsOwnOwner: the card's own agent only, never a partner or a missing owner", () => {
+    expect(namesItsOwnOwner("Porter", "aie_porter")).toBe(true);
+    expect(namesItsOwnOwner(" @porter ", "aie_porter")).toBe(true);
+    expect(namesItsOwnOwner("Scooter", "aie_porter")).toBe(false);
+    expect(namesItsOwnOwner("Walker", "aie_porter")).toBe(false);
+    expect(namesItsOwnOwner("Porter", null)).toBe(false);
+    expect(namesItsOwnOwner("", "aie_porter")).toBe(false);
   });
 
   it("'Hand this to Bob.' with no first read: nothing is said or done at the door, before the wait or after it; the word lists never decide in the read's place", async () => {
