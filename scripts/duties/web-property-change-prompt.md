@@ -9,6 +9,10 @@ the JOB CONTEXT below. Read it before anything else.
 
 ## The rules that never move
 
+- **Docs first.** Before planning or writing code against a library, framework, API or host
+  (Astro, Cloudflare Pages and Workers, a form or payments service), read its current official docs
+  for the version the target repo pins: the vendor's docs page, its `llms.txt`, or `--help`. Never
+  work from memory of an API. Name each doc URL in the plan and cite it in the PR body.
 - **Read the target repo's `RUNBOOK.md` first.** It is the authority for that repo: what it is,
   its standing rules, how a change is made, which validators pin what. If the repo had none, the
   script GENERATED one from the repo's own package.json and wrangler config and committed it on
