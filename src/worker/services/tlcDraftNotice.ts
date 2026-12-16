@@ -202,7 +202,7 @@ export async function sendDraftNotice(env: Env, now: Date, firmScope = "west-pee
    * each club's progress. A week with a draft (a priced ask, which is hers) is emailed as always, and so is any week
    * when sending is off, so a stop is never silent.
    */
-  if (all.length === 0 && (await quietForHer(env))) { // MUTATION 6: a stop goes silent
+  if (all.length === 0 && !off && (await quietForHer(env))) {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_draft_notice (ref, items_json, firm_scope, batch_card_id, root_ref, created_at) VALUES (?1, '[]', ?2, ?3, ?1, ?4)").bind(ref, firmScope, card.id, now.toISOString()).run();
     return `this week: no draft waits for her; no email (hands-off mode), recorded as ${ref}`;
   }
