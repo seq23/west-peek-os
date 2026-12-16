@@ -615,11 +615,18 @@ export interface DailyResult {
 /** The stage a club takes when its topic is ready: SPONSOR_SEARCH, unless it is a free pilot or already further on. */
 export const OPEN_FOR_SPONSORS_SQL = "CASE WHEN COALESCE(pilot, 0) = 1 THEN stage WHEN stage IS NULL OR stage = 'IDEA' THEN 'SPONSOR_SEARCH' ELSE stage END";
 
+/**
+ * ROOMS WAIT FOR A SPONSOR (owner, 16 Dec 2026: "we dont need rooms until we have sponsors"; "Pilot waits too").
+ * True when a sponsor has committed in writing to this club (a deal at AGREED or beyond, the go/no-go rule's own test).
+ */
+export async function sponsorCommitted(env: Env, eventId: string): Promise<boolean> {
+  return Boolean(await env.WP_OS_DB.prepare(`SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND stage IN (${COMMITTED_STAGES.map((x) => `'${x}'`).join(",")}) LIMIT 1`).bind(eventId).first());
+}
+
 export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<boolean> {
   if (isPilot(ev) || ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
   if (!goNoGoReached(ev, now)) return false;
-  const committed = await env.WP_OS_DB.prepare(`SELECT 1 FROM tlc_deal WHERE event_id = ?1 AND stage IN (${COMMITTED_STAGES.map((x) => `'${x}'`).join(",")}) LIMIT 1`).bind(ev.id).first();
-  if (committed) return false;
+  if (await sponsorCommitted(env, ev.id)) return false;
   const at = now.toISOString();
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
   await env.WP_OS_DB.prepare(
@@ -645,9 +652,10 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
       if (await applyGoNoGo(env, ev, now, firmScope)) { out.dropped = [...(out.dropped ?? []), ev.month]; continue; }
       const hasTopic = Boolean(ev.topic) && ["TOPIC_READY", "GO", "ESCALATED"].includes(ev.status);
       // A FREE PILOT (13 Dec 2026) has no sponsor target, so none of the money and topic rules below are for it. It needs
-      // one thing: a free room. Parker looks for one, once, and books nothing.
+      // one thing: a free room. Parker looks for one, once, and books nothing. Since 16 Dec 2026 that search waits, like
+      // every club's rooms, until a sponsor has committed in writing (owner: "Pilot waits too").
       if (isPilot(ev)) {
-        if (hasTopic) {
+        if (hasTopic && (await sponsorCommitted(env, ev.id))) {
           const c = await openCard(env, {
             title: `Parker: free room for the pilot, ${monthWords(ev.month)}`,
             kind: "TLC_BOOKING_PACK",
@@ -2313,6 +2321,8 @@ function options(raw: unknown): BookingPack["hosts"] {
  * that found no free room says so.
  */
 async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>): Promise<TlcRunResult> {
+  // A card opened before 16 Dec 2026 does not search until a sponsor has committed (owner: "Pilot waits too").
+  if (!(await sponsorCommitted(env, ev.id))) return { finished: false, blocked: false, progressed: false, detail: "rooms wait until a sponsor has agreed in writing; no search ran" };
   const found = await search(env, actorFor(PARKER, card.firm_scope), [
     personaPrompt("Parker", "Event Marketing Coordinator"),
     "",

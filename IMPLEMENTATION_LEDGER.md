@@ -7721,3 +7721,17 @@ each buyer, and one scored test per method.
   Baseline 16 Dec 2026 with seq-bin `pov-gates.mjs score`: wynn 6/6, wesley 5/5.
 - Tests: `tests/povCards.test.ts`. No brand, person or LP names in any committed file. The researched brand list,
   one-pager and packet are in a private doc, not in this repository. Nothing was sent and nothing was deployed.
+
+## 16 Dec 2026 — TLC: the pilot's room search waits for a sponsor
+
+Why: the owner's rule (16 Dec 2026): "we dont need rooms until we have sponsors", and for the free pilot, "Pilot
+waits too". A regular club already met it (dropped at go/no-go, seven weeks out, with no written sponsor; the
+booking pack opens at six weeks). The free pilot did not: Parker's free-room card opened as soon as it had a topic.
+- `learningClub.ts`: `sponsorCommitted(env, eventId)` (a deal at AGREED, PAID or DELIVERED, the go/no-go rule's
+  own test, which now calls it). The pilot's free-room card opens only once that holds, and `runPilotRoom` runs no
+  search and emails nothing while it does not (a card opened before this change waits quietly, not blocked).
+- `tlcRoundup.ts`: the pilot line says Parker looks for a room once a sponsor has agreed in writing.
+- Known consequence: Wynn does not pitch brands for a pilot and its brand emails are held, so a pilot gets a sponsor
+  only by hand; until then it gets no room. Unchanged: go/no-go, the six-week booking pack, every send check.
+- Tests: `tests/tlcNamedPersonPilot.test.ts` (no card before a written sponsor; an early card runs no search).
+  Run by CI on the PR; not run locally (no `npm ci` here). Nothing deployed.

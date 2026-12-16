@@ -280,13 +280,21 @@ describe("3 · February is a free pilot", () => {
     expect(await event("2027-02")).toMatchObject({ pilot: 0, status: "CANCELLED" });
   });
 
-  it("on and after 15 and 18 Dec it keeps its topic and goes ahead; Parker gets one free-room card; nothing else is opened", async () => {
+  it("on and after 15 and 18 Dec it keeps its topic and goes ahead; Parker gets no room card until a sponsor agrees, then one; nothing else is opened", async () => {
     await migrate0331();
     // Even with another backup still unused, the pilot mark alone keeps the topic.
     await run("UPDATE tlc_event SET backup_json = json_set(json_remove(backup_json, '$.applied_at'), '$.topic', 'Another Topic') WHERE id = 'tlc_2027-02'");
-    for (const day of ["2026-12-15", "2026-12-18", "2027-01-05", "2027-01-30"]) await runTlcDaily(env, new Date(`${day}T13:30:00Z`));
+    const febCards = async () => (await t.db.prepare("SELECT title, description FROM work_card WHERE kind = 'TLC_BOOKING_PACK' AND title LIKE '%February%'").all<{ title: string; description: string }>()).results;
+    for (const day of ["2026-12-15", "2026-12-18"]) await runTlcDaily(env, new Date(`${day}T13:30:00Z`));
+    // ROOMS WAIT FOR A SPONSOR (owner, 16 Dec 2026: "Pilot waits too"): no sponsor in writing, no room search.
+    expect(await febCards()).toEqual([]);
+    await deal("febsponsor", { event_id: "tlc_2027-02", stage: "PITCHED" });
+    await runTlcDaily(env, new Date("2027-01-05T13:30:00Z"));
+    expect(await febCards()).toEqual([]);
+    await run("UPDATE tlc_deal SET stage = 'AGREED' WHERE id = 'febsponsor'");
+    await runTlcDaily(env, new Date("2027-01-30T13:30:00Z"));
     expect(await event("2027-02")).toMatchObject({ topic: "Find Your Voice: AI for creators", status: "TOPIC_READY", dropped_at: null, swap_flagged_at: null });
-    const cards = (await t.db.prepare("SELECT title, description FROM work_card WHERE kind = 'TLC_BOOKING_PACK' AND title LIKE '%February%'").all<{ title: string; description: string }>()).results;
+    const cards = await febCards();
     expect(cards).toHaveLength(1);
     expect(cards[0]!.description).toMatch(/books nothing/);
     expect(sends.filter((s) => /February/.test(s.subject))).toEqual([]);
@@ -320,8 +328,24 @@ describe("3 · February is a free pilot", () => {
     expect(withPilotLine("Hi,\n\nx", { month: "2027-03", pilot: 0 })).toBe("Hi,\n\nx");
   });
 
+  it("a free-room card opened before a sponsor agreed runs no search and emails nothing until one does", async () => {
+    await migrate0331();
+    await deal("febsponsor", { event_id: "tlc_2027-02", stage: "AGREED" });
+    await runTlcDaily(env, NOW);
+    const card = (await one("SELECT * FROM work_card WHERE title LIKE '%free room%'"))!;
+    await run("UPDATE tlc_deal SET stage = 'DECLINED' WHERE id = 'febsponsor'");
+    let searched = 0;
+    sends.length = 0;
+    const r = await runTlcCard(env, card as never, { now: NOW, search: async () => { searched += 1; return { ok: true, text: JSON.stringify({ rooms: [] }), detail: "" }; }, urlCheck: async () => true, interpret: (async () => ({ ok: true, understood: "", steer: "", cannot: [] })) as never });
+    expect(r).toMatchObject({ finished: false, blocked: false });
+    expect(searched).toBe(0);
+    expect(sends).toEqual([]);
+    expect((await event("2027-02")).booking_pack_at).toBeNull();
+  });
+
   it("Parker's free-room card lists what is free and what is not, and books nothing; a search that failed is not an answer", async () => {
     await migrate0331();
+    await deal("febsponsor", { event_id: "tlc_2027-02", stage: "AGREED" });
     await runTlcDaily(env, NOW);
     const card = (await one("SELECT * FROM work_card WHERE title LIKE '%free room%'"))!;
     const go = (ok: boolean) => runTlcCard(env, card as never, { now: NOW, search: async () => ({ ok, text: JSON.stringify({ rooms: [{ name: "Library Room B", url: "https://library.example/b", how_to_ask: "the form on the page", free: "the room and wifi", not_free: "a security guard after hours" }, { name: "Dead Page Hall", url: "https://dead.example", free: "all" }] }), detail: "seat down" }), urlCheck: async (u) => !u.includes("dead"), interpret: (async () => ({ ok: true, understood: "", steer: "", cannot: [] })) as never });

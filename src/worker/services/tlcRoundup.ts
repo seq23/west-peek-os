@@ -140,7 +140,7 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
     heldForName += people.held;
     if (isPilot(ev)) {
       // A free pilot has no sponsor target, so no goal, pace, switch or go/no-go line is said about it.
-      clubSections.push({ label, bullets: [`${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker is looking for a free room. Nothing is booked.", ...stageLines] });
+      clubSections.push({ label, bullets: [`${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker looks for a free room once a sponsor has agreed in writing. Nothing is booked.", ...stageLines] });
       continue;
     }
     const goal = goalOf(ev).goalUsd;
