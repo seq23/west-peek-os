@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { MINUTES_SAVED, type MinutesEstimate } from "../../shared/registry/minutesSaved";
+import { COMMITTED_RUN_STATUSES } from "../ai/spend";
 
 /**
  * THE RUN AND COST LOG (16 Dec 2026; the owner's operating map, build step 5): the last 24 hours of scheduled job runs
@@ -13,8 +14,11 @@ const DAY = 86_400_000;
 export const RUN_LOG_MAX_LINES = 6;
 const FIRM = "Firm jobs";
 const BAD = new Set(["FAILED", "DEAD_LETTER", "REFUSED"]);
+/** Refused or blocked AI runs bought nothing, so they are not spend (same rule as ai/spend.ts). */
+const COMMITTED_SQL = COMMITTED_RUN_STATUSES.map((st) => `'${st}'`).join(",");
 
-export interface RunRow { job_key: string; status: string; owner: string | null }
+/** `produced` is 1 when the run left at least one output record; only those earn a time-saved estimate. */
+export interface RunRow { job_key: string; status: string; owner: string | null; produced?: number | boolean | null }
 export interface SpendRow { owner: string; runs: number; spend_usd: number; seat_runs: number }
 export interface RunLogFacts { runs: RunRow[] | null; runsError?: string; spend: SpendRow[] | null; spendError?: string }
 
@@ -39,7 +43,8 @@ export function describeRunLog(f: RunLogFacts, estimates: Readonly<Record<string
     const row = get(r.owner || FIRM);
     row.runs++;
     if (BAD.has(r.status)) row.failed++;
-    if (r.status === "SUCCEEDED") clean.set(r.job_key, row.owner);
+    // A run earns its estimate only when it finished and left real output; a no-op poll saves nobody time.
+    if (r.status === "SUCCEEDED" && r.produced) clean.set(r.job_key, row.owner);
     seen.add(r.job_key);
   }
   for (const [key, owner] of clean) {
@@ -84,7 +89,8 @@ export async function readRunLog(env: Env, now: Date = new Date(), firmScope = "
   const db = env.WP_OS_DB;
   const [runs, spend] = await Promise.all([
     db.prepare(
-      `SELECT j.job_key, r.status, CASE WHEN j.target_kind = 'EMPLOYEE' THEN COALESCE(e.name, j.target_id) END AS owner
+      `SELECT j.job_key, r.status, CASE WHEN j.target_kind = 'EMPLOYEE' THEN COALESCE(e.name, j.target_id) END AS owner,
+              EXISTS (SELECT 1 FROM job_run_artifact a WHERE a.run_id = r.id) AS produced
          FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
          LEFT JOIN ai_employee e ON e.id = j.target_id
         WHERE j.firm_scope = ?1 AND r.started_at >= ?2`,
@@ -95,18 +101,19 @@ export async function readRunLog(env: Env, now: Date = new Date(), firmScope = "
                 COALESCE(SUM(CASE WHEN actual_usage_json IS NOT NULL
                                   THEN COALESCE(CAST(json_extract(actual_usage_json, '$.cost_usd') AS REAL), 0)
                                   ELSE COALESCE(CAST(json_extract(cost_estimate_json, '$.estimated_cost_usd') AS REAL), 0) END), 0) AS spend_usd
-           FROM ai_run WHERE firm_scope = ?1 AND created_at >= ?2 AND ai_employee_id IS NOT NULL
+           FROM ai_run WHERE firm_scope = ?1 AND created_at >= ?2 AND status IN (${COMMITTED_SQL})
           GROUP BY ai_employee_id`,
-      ).bind(firmScope, since).all<{ id: string; runs: number; spend_usd: number }>();
+      ).bind(firmScope, since).all<{ id: string | null; runs: number; spend_usd: number }>();
       const seats = await db.prepare(
         `SELECT ai_employee_id AS id, COUNT(*) AS seat_runs FROM subscription_seat_run
           WHERE firm_scope = ?1 AND created_at >= ?2 AND status IN ('CLAIMED', 'REPORTED') GROUP BY ai_employee_id`,
-      ).bind(firmScope, since).all<{ id: string; seat_runs: number }>().catch(() => ({ results: [] as { id: string; seat_runs: number }[] }));
+      ).bind(firmScope, since).all<{ id: string | null; seat_runs: number }>().catch(() => ({ results: [] as { id: string | null; seat_runs: number }[] }));
       const names = await db.prepare("SELECT id, name FROM ai_employee").all<{ id: string; name: string }>();
       const nameOf = new Map((names.results ?? []).map((n) => [n.id, n.name]));
       const out = new Map<string, SpendRow>();
-      const row = (id: string) => {
-        const owner = nameOf.get(id) ?? id;
+      // A run no employee owns (e.g. intelligence synthesis) still cost money: it counts under the firm's own jobs.
+      const row = (id: string | null) => {
+        const owner = id == null ? FIRM : nameOf.get(id) ?? id;
         return out.get(owner) ?? (out.set(owner, { owner, runs: 0, spend_usd: 0, seat_runs: 0 }), out.get(owner)!);
       };
       for (const a of ai.results ?? []) { const r = row(a.id); r.runs += Number(a.runs) || 0; r.spend_usd += Number(a.spend_usd) || 0; }

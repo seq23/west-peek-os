@@ -15,9 +15,9 @@ describe("the run and cost log, as lines", () => {
   it("puts the total first, counts minutes once a day for a job that ran clean, and names jobs with no estimate", () => {
     const lines = describeRunLog({
       runs: [
-        { job_key: "wren_daily_wake", status: "SUCCEEDED", owner: "Wren" },
-        { job_key: "meeting_brief", status: "SUCCEEDED", owner: null },
-        { job_key: "meeting_brief", status: "SUCCEEDED", owner: null },
+        { job_key: "wren_daily_wake", status: "SUCCEEDED", owner: "Wren", produced: 1 },
+        { job_key: "meeting_brief", status: "SUCCEEDED", owner: null, produced: 1 },
+        { job_key: "meeting_brief", status: "SUCCEEDED", owner: null, produced: 0 },
         { job_key: "tlc_daily", status: "FAILED", owner: "Wynn" },
         { job_key: "calendar_sync", status: "SUCCEEDED", owner: null },
         { job_key: "calendar_sync", status: "RUNNING", owner: null },
@@ -40,6 +40,12 @@ describe("the run and cost log, as lines", () => {
     expect(many.length).toBe(RUN_LOG_MAX_LINES);
     expect(many[0]).toContain("AI spend not read (x)");
     expect(many.at(-1)).toBe("And 3 more.");
+  });
+
+  it("gives no time saved to a run that succeeded but left no output", () => {
+    const lines = describeRunLog({ runs: [{ job_key: "meeting_brief", status: "SUCCEEDED", owner: null, produced: 0 }], spend: [] }, EST);
+    expect(lines[0]).toContain("about 0 min of partner time saved");
+    expect(lines[1]).toBe("Firm jobs: 1 job run, $0.00.");
   });
 
   it("writes hours once past an hour", () => {
@@ -85,10 +91,27 @@ describe("the run and cost log, against the firm's own tables", () => {
     const f = await readRunLog(env, now);
     expect(f.runsError).toBeUndefined();
     expect(f.spendError).toBeUndefined();
-    expect(f.runs).toContainEqual({ job_key: "wren_daily_wake", status: "SUCCEEDED", owner: "Wren" });
+    expect(f.runs).toContainEqual({ job_key: "wren_daily_wake", status: "SUCCEEDED", owner: "Wren", produced: 0 });
+    await env.WP_OS_DB.prepare("INSERT INTO job_run_artifact (id, run_id, kind) VALUES ('jra_rl_1', 'jr_rl_1', 'WORK_CARD')").run();
+    expect((await readRunLog(env, now)).runs).toContainEqual({ job_key: "wren_daily_wake", status: "SUCCEEDED", owner: "Wren", produced: 1 });
     const lines = await runLogLines(env, now);
     expect(lines?.[0]).toMatch(/^Last 24h: \d+ job runs?/);
     expect(lines?.join("\n")).toContain("Wren:");
+  });
+
+  it("counts spend no employee owns under the firm's jobs, and leaves blocked runs out of spend", async () => {
+    const now = new Date();
+    const at = new Date(now.getTime() - 1800_000).toISOString();
+    for (const [id, status, cost] of [["air_rl_ok", "COMPLETED", 0.25], ["air_rl_blocked", "BUDGET_BLOCKED", 9]] as const) {
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO ai_run (id, purpose, actor_type, actor_id, sensitivity, privacy_mode, cost_mode, provider_id, model, status, input_hash, trace_id, firm_scope, cost_estimate_json, created_at)
+         VALUES (?1, 'synthesize', 'SYSTEM', 'intelligence', 'PUBLIC', 'STANDARD', 'NORMAL', 'prov_free_search', 'free-search/grounded', ?2, 'h', ?1, 'west-peek', ?3, ?4)`,
+      ).bind(id, status, JSON.stringify({ estimated_cost_usd: cost }), at).run();
+    }
+    const f = await readRunLog(env, now);
+    const firm = f.spend?.find((r) => r.owner === "Firm jobs");
+    expect(firm?.runs).toBe(1);
+    expect(firm?.spend_usd).toBeCloseTo(0.25);
   });
 
   it("crosses the reply boundary into the email that is actually sent", async () => {
