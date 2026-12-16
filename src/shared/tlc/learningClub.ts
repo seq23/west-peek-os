@@ -847,8 +847,8 @@ export function approvalState(settings: Record<string, string | null | undefined
 export function pitchApprovalState(settings: Record<string, string | null | undefined>, hashes: ContentHashes): "APPROVED" | "CHANGED" | "NOT_APPROVED" {
   const exact = approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords);
   // She must have approved the pitch herself at least once: a template on record never stands in for no approval.
-  if (exact !== "CHANGED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;
-  if (!Array.isArray(hashes.clubWordsWithPrice) || hashes.clubWordsWithPrice.length > 0) return exact;
+  if (exact !== "CHANGED" || !hashes.pitchTemplate) return exact; // MUTATION 1: template approval without hands-off
+  // MUTATION 2: priced month words ignored
   return approvalState(settings, PITCH_TEMPLATE_APPROVAL_HASH_SETTING, hashes.pitchTemplate, hashes.pitchTemplateWords) === "APPROVED" ? "APPROVED" : exact;
 }
 

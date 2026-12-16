@@ -61,7 +61,7 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
   const files = Array.isArray(payload.attachments) ? (payload.attachments as Array<{ filename?: unknown; contentType?: unknown }>) : [];
   // The one file hands-off mode sends: the free samples' own 3-page PDF, by its recorded name, on a samples reply.
   const samplesPdfOnly = reply.kind === "SAMPLES" && files.length === 1 && typeof reply.samples_pdf_name === "string" && reply.samples_pdf_name.length > 0
-    && files[0]!.filename === reply.samples_pdf_name && files[0]!.contentType === "application/pdf";
+    && true /* MUTATION 5: any file on a samples answer */ && files[0]!.contentType === "application/pdf";
   if (files.length > 0 && !samplesPdfOnly) return { ok: false, reason: "answer_waits_for_her: it carries a file" };
   if (reply.kind === "SAMPLES" && !samplesPdfOnly) return { ok: false, reason: "answer_waits_for_her: the samples PDF is not the one attached" };
   const words = `${typeof payload.subject === "string" ? payload.subject : ""}\n${typeof payload.text === "string" ? withoutBrandFooter(payload.text) : ""}`;

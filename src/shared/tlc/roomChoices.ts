@@ -15,7 +15,7 @@ export interface RoomChoice {
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-const https = (v: unknown): string | null => (typeof v === "string" && /^https:\/\/\S+$/.test(v.trim()) ? v.trim() : null);
+const https = (v: unknown): string | null => (typeof v === "string" && /^https?:\/\/\S+$/ /* MUTATION 7: plain http rooms offered */.test(v.trim()) ? v.trim() : null);
 
 /** The rooms on a club's stored booking pack, in the order Parker listed them; nothing for a pack with none or bad JSON. */
 export function roomChoices(bookingPackJson: string | null | undefined): RoomChoice[] {

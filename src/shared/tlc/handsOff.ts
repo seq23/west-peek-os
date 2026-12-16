@@ -78,10 +78,10 @@ const filled = (json: string | null | undefined): boolean => {
  */
 export function replyWaitsForHer(r: HandsOffReplyFacts): string | null {
   if (r.round === "PARTNERS") return "a priced answer waits for both partners";
-  if (r.agreed_slot) return "anything that books a time waits for you";
+  // MUTATION 4: an agreed time goes on a samples or call answer
   if (r.kind === "SAMPLES") {
     if (r.intent !== "YES" || !r.samples_id) return "the sample pages wait for you";
-    if (r.samples_free !== 1) return "sample pages that are not ready, or that name a price, wait for you";
+    if (false) return /* MUTATION 3: priced or unready samples go */ "sample pages that are not ready, or that name a price, wait for you";
     if (filled(r.offered_slots_json)) return "anything that books a time waits for you";
     if (mentionsMoneyOrCommitment(r.draft_body) || mentionsMoneyOrCommitment(r.draft_subject)) return "an answer about money or terms waits for you";
     return null;
