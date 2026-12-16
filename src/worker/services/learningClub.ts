@@ -12,7 +12,7 @@ import { blockCard } from "./blocks";
 import { cannotDetail, steerFor, type Interpreter } from "./instruction";
 import { steeredPrompt } from "../../shared/work/instruction";
 import { applyNames, buildNamesPrompt, holdForName, holdUnnamed, NAMES_ASK, namesWanted } from "./tlcNamedPerson";
-import { isPilot, PILOT_GUESTS, PILOT_WORDS, withPilotLine } from "../../shared/tlc/pilot";
+import { isPilot, pilotHeldBack, PILOT_GUESTS, PILOT_TAKES_SPONSORS, PILOT_WORDS, withPilotLine } from "../../shared/tlc/pilot";
 import { pageTextOf, urlIsLive } from "../effects/urlLiveness";
 import { createWorkCardInternal } from "./workCards";
 import { sweepIdentity, type SweepCard } from "./workSweep";
@@ -42,6 +42,10 @@ import {
   BOOKING_PACK_SHAPE,
   BRAND_SEND_SETTING,
   PITCH_APPROVAL_HASH_SETTING,
+  PITCH_TEMPLATE_APPROVAL_HASH_SETTING,
+  APPROVED_WORDS_SETTING,
+  pitchApprovalState,
+  clubWordsNamePrice,
   type ContentHashes,
   PLAYBOOK_APPROVAL_HASH_SETTING,
   TLC_DECIDER_IDS,
@@ -101,6 +105,7 @@ import {
   daysUntil,
   decisionEmail,
   defaultEventDate,
+  TLC_FIRST_MONTH,
   dripEmail,
   approvedDayZeroEmail,
   eventEconomics,
@@ -310,6 +315,9 @@ export async function applyBackupSwitch(env: Env, ev: TlcEventRow, now: Date, fi
   await env.WP_OS_DB.prepare("UPDATE tlc_idea SET status = 'ALTERNATIVE', status_month = NULL, updated_at = ?2 WHERE topic_key = ?1 AND status = 'PICKED'").bind(topicKey(was), now.toISOString()).run();
   await upsertIdea(env, { topic: backup.topic, origin: "BRANDS_SPENDING", suggestedBy: "Backup topic", suggestedAt: now.toISOString(), status: "PICKED", month: ev.month, firmScope });
   const deadline = (ev.switch_deadline ?? "").slice(0, 10);
+  // Her own rule made the switch, and the new pitch needs no approval while its template is approved (hands-off mode):
+  // nothing is asked of her, so with hands-off mode on she is not emailed; the roundup shows the club's new topic.
+  if (await quietForHer(env)) return "SWITCHED";
   await emailOwner(env, {
     employee: "Wynn",
     email: {
@@ -503,9 +511,9 @@ export async function openTrendStoryCard(env: Env, now: Date, firmScope = "west-
   return { ...out, detail: out.opened ? `opened "${out.title}"` : `"${out.title}" is already open` };
 }
 
-/** The clubs Wynn pitches brands for: the open ones, less a free pilot, which has no sponsor target (13 Dec 2026). */
+/** The clubs Wynn pitches brands for: the open ones (a free pilot too since 16 Dec 2026, shared/tlc/pilot.ts PILOT_TAKES_SPONSORS). */
 export async function sellableEvents(env: Env, now: Date, firmScope: string): Promise<TlcEventRow[]> {
-  return (await openClubs(env, now, firmScope)).filter((e) => !isPilot(e)).slice(0, 3);
+  return (await openClubs(env, now, firmScope)).filter((e) => !pilotHeldBack(e)).slice(0, 3);
 }
 
 /** Open clubs, nearest three: a topic past its veto window (or further along) and still in the future. */
@@ -612,8 +620,10 @@ export interface DailyResult {
  * DROPPED: CANCELLED with dropped_at and the reason (never deleted), its waiting brand drafts are held so nothing more
  * goes for it, and its topic goes back on the ideas list. Wynn says so in the Monday roundup. Returns true when dropped.
  */
-/** The stage a club takes when its topic is ready: SPONSOR_SEARCH, unless it is a free pilot or already further on. */
-export const OPEN_FOR_SPONSORS_SQL = "CASE WHEN COALESCE(pilot, 0) = 1 THEN stage WHEN stage IS NULL OR stage = 'IDEA' THEN 'SPONSOR_SEARCH' ELSE stage END";
+/** The stage a club takes when its topic is ready: SPONSOR_SEARCH, unless it is already further on (or a pilot Wynn does not pitch). */
+export const OPEN_FOR_SPONSORS_SQL = PILOT_TAKES_SPONSORS
+  ? "CASE WHEN stage IS NULL OR stage = 'IDEA' THEN 'SPONSOR_SEARCH' ELSE stage END"
+  : "CASE WHEN COALESCE(pilot, 0) = 1 THEN stage WHEN stage IS NULL OR stage = 'IDEA' THEN 'SPONSOR_SEARCH' ELSE stage END";
 
 /**
  * ROOMS WAIT FOR A SPONSOR (owner, 16 Dec 2026: "we dont need rooms until we have sponsors"; "Pilot waits too").
@@ -639,6 +649,12 @@ export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScop
   }
   await appendEvent(env, { eventType: "tlc.club_dropped", actorType: "system", actorId: "tlc_daily", objectType: "tlc_event", objectId: ev.id, firmScope, payload: { month: ev.month, topic: ev.topic, go_no_go_date: goNoGoOf(ev), reason: DROPPED_NO_SPONSOR } });
   return true;
+}
+
+/** Hands-off mode is on: emails that ask nothing of her are not sent (16 Dec 2026). Read fresh each time. */
+export async function quietForHer(env: Env): Promise<boolean> {
+  const { handsOffOn } = await import("./tlcHandsOff");
+  return handsOffOn(env);
 }
 
 export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"): Promise<DailyResult> {
@@ -669,7 +685,9 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
         continue;
       }
       // SIX WEEKS OUT: the booking pack, options only.
-      if (hasTopic && !ev.booking_pack_at && days <= TLC_BOOKING_PACK_DAYS) {
+      // Rooms wait for a sponsor (owner, 16 Dec 2026: "we dont need rooms until we have sponsors"): go/no-go already drops
+      // a club with none at seven weeks, and this says it where the pack is opened, so no path reaches it without one.
+      if (hasTopic && !ev.booking_pack_at && days <= TLC_BOOKING_PACK_DAYS && (await sponsorCommitted(env, ev.id))) {
         const c = await openCard(env, {
           title: `Parker: TLC booking pack ${monthWords(ev.month)}`,
           kind: "TLC_BOOKING_PACK",
@@ -703,7 +721,9 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
           await env.WP_OS_DB.prepare("UPDATE tlc_event SET go_checks_json = ?2, updated_at = ?3 WHERE id = ?1")
             .bind(ev.id, JSON.stringify([...paceDone, { checkpoint: pace.checkpoint, verdict: pace.behind ? "BEHIND_PACE" : "ON_PACE", at: now.toISOString() }]), now.toISOString()).run();
           ev.go_checks_json = JSON.stringify([...paceDone, { checkpoint: pace.checkpoint }]);
-          if (pace.behind) {
+          // QUIET UNDER HANDS-OFF (16 Dec 2026): "behind pace" asks nothing of her, so with hands-off mode on it is not
+          // emailed; the Monday roundup shows each club's agreed cash against its goal.
+          if (pace.behind && !(await quietForHer(env))) {
             const committed = econNow.sponsorNetUsd + (ev.committed_costs_usd ?? 0);
             await emailOwner(env, {
               employee: "Wynn",
@@ -731,7 +751,9 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
           await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = ?2, go_checks_json = ?3, updated_at = ?4 WHERE id = ?1")
             .bind(ev.id, check.verdict === "GO" ? "GO" : "ESCALATED", JSON.stringify([...done, { checkpoint: check.checkpoint, verdict: check.verdict, at: now.toISOString(), reasons: check.reasons }]), now.toISOString())
             .run();
-          await emailOwner(env, {
+          // A go-ahead asks nothing of her: with hands-off mode on only a club short of it (after a sponsor said yes,
+          // so hers to decide: add a sponsor, cut cost or move the date) is emailed.
+          if (check.verdict !== "GO" || !(await quietForHer(env))) await emailOwner(env, {
             employee: "Wynn",
             email: {
               what: `${check.verdict === "GO" ? "" : ACTION_REQUIRED}TLC ${monthWords(ev.month)}: ${check.verdict === "GO" ? "go-ahead" : "short of the go-ahead"}, ${check.checkpoint} days out`,
@@ -1029,6 +1051,7 @@ export async function claimDripPass(env: Env, jobId: string, runId: string, nowM
 export async function runDrip(env: Env, now: Date, firmScope = "west-peek", replyDeps: import("./tlcBrandReply").BrandReplyDeps = {}, angleWriter?: import("./tlcOwnerInstruction").AngleWriter, opts: { composeBudgetMs?: number } = {}): Promise<DripResult> {
   const startedAt = Date.now();
   const composeBudgetMs = opts.composeBudgetMs ?? DRIP_COMPOSE_BUDGET_MS;
+  await carryPitchTemplateApproval(env, now).catch(() => false);
   const settings = await tlcSettings(env);
   const gate = brandSendGate(settings, await tlcOutside(env), await contentHashes(env));
   const result: DripResult = { ...emptyDrip(), gate };
@@ -2312,7 +2335,7 @@ const k0 = <T>(a: readonly T[]): T => a[0]!;
 // ── Parker: the booking pack ────────────────────────────────────────────────────────────────────
 
 function options(raw: unknown): BookingPack["hosts"] {
-  return ((raw as Array<Record<string, unknown>>) ?? []).map((o) => ({ name: str(o.name), priceUsd: num(o.price_usd), bookBy: str(o.book_by), url: str(o.url), note: str(o.note) || undefined })).filter((o) => o.name && isUrl(o.url) && Number.isFinite(o.priceUsd));
+  return ((raw as Array<Record<string, unknown>>) ?? []).map((o) => ({ name: str(o.name), priceUsd: num(o.price_usd), bookBy: str(o.book_by), url: str(o.url), note: str(o.note) || undefined, ...(str(o.address) ? { address: str(o.address) } : {}) })).filter((o) => o.name && isUrl(o.url) && Number.isFinite(o.priceUsd));
 }
 
 /**
@@ -2328,15 +2351,15 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
     "",
     `Find rooms in ${TLC_CITY} that can be used FREE (a library or community room, a coworking space or brand showroom that hosts community events, a donated office) for about ${PILOT_GUESTS} people on ${ev.event_date}, 6 to 9:30 pm: "${ev.topic}". Guests bring their own laptops and phones, so it needs wifi, power and a screen.`,
     "You never book, reserve, apply or pay for anything. Leave out any room whose page shows a rental fee for this use.",
-    "For each: its name, the live page that says so, how a person asks for it, exactly what is free, and exactly what is not (cleaning, security, insurance, a deposit, food rules, closing time). Write \"not stated\" when the page does not say.",
+    "For each: its name, its street address, the live page that says so, how a person asks for it, exactly what is free, and exactly what is not (cleaning, security, insurance, a deposit, food rules, closing time). Write \"not stated\" when the page does not say; leave the address empty when it does not give one.",
     "",
-    'Return ONLY JSON: {"rooms":[{"name":"","url":"","how_to_ask":"","free":"","not_free":""}]}',
+    'Return ONLY JSON: {"rooms":[{"name":"","address":"","url":"","how_to_ask":"","free":"","not_free":""}]}',
   ].join("\n"));
   if (!found.ok) return searchFailed(env, card, "Parker", found, now);
   const raw = (jsonIn(found.text)?.rooms as Array<Record<string, unknown>> | undefined) ?? [];
   const rooms = [];
   for (const r of raw.slice(0, 8)) {
-    const room = { name: str(r.name), url: str(r.url), ask: str(r.how_to_ask), free: str(r.free), not: str(r.not_free) || "not stated" };
+    const room = { name: str(r.name), address: str(r.address) || null, url: str(r.url), ask: str(r.how_to_ask), free: str(r.free), not: str(r.not_free) || "not stated" };
     if (room.name && room.free && isUrl(room.url) && (await check(room.url))) rooms.push(room);
   }
   if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room for ${dayWords(ev.event_date)} with a live page. Name a place or a person to ask and Parker looks again.`);
@@ -2345,7 +2368,7 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
     email: {
       what: `Free rooms for the ${monthWords(ev.month)} pilot`,
       tldr: `${rooms.length} room${rooms.length === 1 ? "" : "s"} that could be free on ${dayWords(ev.event_date)} for about ${PILOT_GUESTS} people. This club is ${PILOT_WORDS}. I have booked nothing and asked nobody.`,
-      sections: rooms.map((r) => ({ label: r.name, bullets: [`Free: ${r.free}`, `Not free: ${r.not}`, ...(r.ask ? [`How to ask: ${r.ask}`] : []), r.url] })).concat([{ label: "Your call", bullets: ["Pick one and ask for it the way its page says. Parker books nothing."] }]),
+      sections: rooms.map((r) => ({ label: r.name, bullets: [...(r.address ? [r.address] : []), `Free: ${r.free}`, `Not free: ${r.not}`, ...(r.ask ? [`How to ask: ${r.ask}`] : []), r.url] })).concat([{ label: "Your call", bullets: ["Pick one and ask for it the way its page says. Parker books nothing. Once it is yours, pick it on the club's card and Lock fills in its name and address."] }]),
     },
     objectType: "tlc_event", objectId: ev.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope,
   });
@@ -2877,6 +2900,8 @@ export async function handleTlcApprove(ctx: RouteContext): Promise<Response> {
     // The words approved, kept so a later change can be listed line by line (services/tlcSendPause.ts).
     const { APPROVED_TEXT_SETTING } = await import("./tlcSendPause");
     await set(APPROVED_TEXT_SETTING[w], (await contentTexts(ctx.env))[w]);
+    // Approving the pitch approves its template too (shared `pitchApprovalState`): later months need no new approval.
+    if (w === "pitch") await approvePitchTemplate(ctx.env, ctx.identity!.id);
   }
   if (w === "call_link") {
     if (!parsed.data.call_link || !/^https:\/\//.test(parsed.data.call_link)) return json({ error: "invalid_input", detail: "a call link starts with https://" }, { status: 400 });
@@ -2889,7 +2914,7 @@ export async function handleTlcApprove(ctx: RouteContext): Promise<Response> {
   }
   if (w === "brand_send_on") {
     const s = await tlcSettings(ctx.env);
-    if (approvalState(s, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords) !== "APPROVED" || approvalState(s, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) !== "APPROVED") {
+    if (pitchApprovalState(s, hashes) !== "APPROVED" || approvalState(s, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) !== "APPROVED") {
       return json({ error: "not_approved", detail: "approve the current brand pitch and playbook first" }, { status: 409 });
     }
     await set(BRAND_SEND_SETTING, "on");
@@ -3054,17 +3079,71 @@ export async function contentHashes(env: Env): Promise<ContentHashes> {
     playbook: await sha256(TLC_PLAYBOOK.join("\n")),
     pitchWords: words.pitch,
     playbookWords: words.playbook,
+    pitchTemplate: await sha256(PITCH_TEMPLATE_VIEWS.map((v) => renderBrandPitch(v)).join("\n\n")),
+    pitchTemplateWords: words.pitchTemplate,
+    clubWordsWithPrice: evs.filter((e) => clubWordsNamePrice(clubOwnWords(clubViewOf(e)))).map((e) => e.month),
   };
 }
 
+/**
+ * THE PITCH AS A TEMPLATE (16 Dec 2026, shared `pitchApprovalState`): the same pages rendered for two fixed placeholder
+ * clubs, one regular and one free pilot, so every fixed sentence, the layout and the partner prices are in it and no
+ * month's topic is. Each placeholder field is filled so every optional section shows.
+ */
+const PLACEHOLDER_CLUB: TlcClubView = {
+  topic: "[topic]", angle: "[angle]", month: TLC_FIRST_MONTH, eventDate: defaultEventDate(TLC_FIRST_MONTH), slot: "EVENING",
+  whyNow: "[why now]", sources: [{ title: "[source]", url: "https://example.com/source" }],
+  categories: [
+    { category: "[category]", why: "[why]", example_brands: ["[brand]"] },
+    { category: "[category 2]", why: "[why 2]", example_brands: ["[brand 2]"], tier: "TITLE", featured: "[featured brand]", ai_partner: true },
+  ],
+  aiSegment: "[ai segment]", seats: { min: 25, max: 40 }, handsOn: "[hands on]", takeHome: "[take home]", recap: null,
+};
+export const PITCH_TEMPLATE_VIEWS: readonly TlcClubView[] = [PLACEHOLDER_CLUB, { ...PLACEHOLDER_CLUB, pilot: true }];
+
+/** A month's own words in its pitch (Parker's and the partners'), never the template's: what the price check reads. */
+export function clubOwnWords(v: TlcClubView): string {
+  return [v.topic, v.angle, v.whyNow, v.aiSegment, v.handsOn, v.takeHome, v.recap, ...v.sources.map((x) => x.title),
+    ...v.categories.flatMap((c) => [c.category, c.why, ...(c.example_brands ?? []), c.featured ?? null])].filter((x): x is string => typeof x === "string").join("\n");
+}
+
+/**
+ * HER EXACT APPROVAL CARRIES TO THE TEMPLATE, ONCE (16 Dec 2026). An exact approval she gave before the template was
+ * kept approves the very template code that built those pages, so when the current pitch is approved exactly and no
+ * template approval is on record, the template's hash and words are recorded beside it, set by the same person. Never
+ * overwrites a template approval, and does nothing while the exact pitch is not approved.
+ */
+export async function carryPitchTemplateApproval(env: Env, now: Date = new Date()): Promise<boolean> {
+  const settings = await tlcSettings(env);
+  if (settings[PITCH_TEMPLATE_APPROVAL_HASH_SETTING]) return false;
+  const hashes = await contentHashes(env);
+  if (approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords) !== "APPROVED" || !hashes.pitchTemplate) return false;
+  const by = (await settingMeta(env, PITCH_APPROVAL_HASH_SETTING))?.set_by ?? "tlc_drip";
+  const put = (key: string, value: string) => env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value, set_by, set_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO NOTHING").bind(key, value, by, now.toISOString()).run();
+  await put(PITCH_TEMPLATE_APPROVAL_HASH_SETTING, hashes.pitchTemplate);
+  await put(APPROVED_WORDS_SETTING[PITCH_TEMPLATE_APPROVAL_HASH_SETTING]!, hashes.pitchTemplateWords ?? "");
+  await appendEvent(env, { eventType: "tlc.setting", actorType: "system", actorId: "tlc_drip", objectType: "tlc_setting", objectId: PITCH_TEMPLATE_APPROVAL_HASH_SETTING, payload: { what: "template carried from her exact pitch approval", by, hash: hashes.pitchTemplate } });
+  return true;
+}
+
+/** Record the pitch template as approved with the exact pitch (her approval in the panel or by email). */
+export async function approvePitchTemplate(env: Env, by: string, now: Date = new Date()): Promise<void> {
+  const hashes = await contentHashes(env);
+  if (!hashes.pitchTemplate) return;
+  const put = (key: string, value: string) => env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value, set_by, set_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at").bind(key, value, by, now.toISOString()).run();
+  await put(PITCH_TEMPLATE_APPROVAL_HASH_SETTING, hashes.pitchTemplate);
+  await put(APPROVED_WORDS_SETTING[PITCH_TEMPLATE_APPROVAL_HASH_SETTING]!, hashes.pitchTemplateWords ?? "");
+}
+
 /** What an approval is of, as the plain lines a person reads: what the "what changed" list is made from. */
-export async function contentTexts(env: Env): Promise<{ pitch: string; playbook: string }> {
+export async function contentTexts(env: Env): Promise<{ pitch: string; playbook: string; pitchTemplate: string }> {
   const evs = await eventsFrom(env, "SELECT * FROM tlc_event WHERE topic IS NOT NULL AND status NOT IN ('DONE','CANCELLED') ORDER BY month");
   const plain = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<(?:\/?(?:li|p|h1|h2|div|section|footer|ol|ul)\b)[^>]*>/g, "\n").replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
   return {
     pitch: evs.map((e) => `${monthWords(e.month)}\n${plain(renderBrandPitch(clubViewOf(e)))}`).join("\n"),
     playbook: TLC_PLAYBOOK.join("\n"),
+    pitchTemplate: PITCH_TEMPLATE_VIEWS.map((v) => plain(renderBrandPitch(v))).join("\n"),
   };
 }
 
@@ -3074,7 +3153,7 @@ const settingMeta = async (env: Env, key: string): Promise<{ set_by: string | nu
 /** The switch screen's whole state, in plain words. */
 export async function approvalsView(env: Env, settings: Record<string, string | null>) {
   const hashes = await contentHashes(env);
-  const pitch = approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords);
+  const pitch = pitchApprovalState(settings, hashes);
   const playbook = approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords);
   const pm = await settingMeta(env, PITCH_APPROVAL_HASH_SETTING);
   const bm = await settingMeta(env, PLAYBOOK_APPROVAL_HASH_SETTING);

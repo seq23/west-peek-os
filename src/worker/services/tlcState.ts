@@ -4,10 +4,13 @@
  * Stages:
  *   IDEA -> SPONSOR_SEARCH -> LOCKED -> INVITING -> DONE | CANCELLED
  *
- * Pilot events (`pilot = 1`) transition `IDEA -> LOCKED` directly, skipping `SPONSOR_SEARCH`.
+ * Pilot events (`pilot = 1`) transition `IDEA -> LOCKED` directly, skipping `SPONSOR_SEARCH`, only while Wynn does not
+ * pitch them (shared/tlc/pilot.ts PILOT_TAKES_SPONSORS); since 16 Dec 2026 a pilot opens for sponsors like any club.
  * No guest/VIP invite may be drafted or sent until `LOCKED` with all 4 confirmed fields + `locked_at`.
  * No `SPONSOR_SEARCH` pitch may contain a calendar day or weekday string (month + year only).
  */
+
+import { pilotHeldBack } from "../../shared/tlc/pilot";
 
 export type TlcEventStage = "IDEA" | "SPONSOR_SEARCH" | "LOCKED" | "INVITING" | "DONE" | "CANCELLED";
 export type TlcOutboundKind = "sponsor_pitch" | "guest_invite";
@@ -185,7 +188,7 @@ export function assertStageAllowsOutbound(
         `Guest invites are blocked while event ${event.id} is in SPONSOR_SEARCH; lock the event first`,
       );
     }
-    if (event.pilot === 1) {
+    if (pilotHeldBack(event)) {
       throw new TlcStateError(
         "PILOT_NO_SPONSOR_PITCH",
         `Pilot event ${event.id} does not accept sponsor pitches`,
@@ -202,7 +205,7 @@ export function assertStageAllowsOutbound(
   }
 
   // LOCKED or INVITING
-  if (kind === "sponsor_pitch" && event.pilot === 1) {
+  if (kind === "sponsor_pitch" && pilotHeldBack(event)) {
     throw new TlcStateError(
       "PILOT_NO_SPONSOR_PITCH",
       `Pilot event ${event.id} does not accept sponsor pitches`,
@@ -314,7 +317,7 @@ export async function lockEvent(
 
 /**
  * Unlocks / reschedules a `LOCKED` or `INVITING` event.
- * Sets stage back to `IDEA` (if `pilot = 1`) or `SPONSOR_SEARCH`, clears `locked_at`,
+ * Sets stage back to `IDEA` (a pilot Wynn does not pitch, see PILOT_TAKES_SPONSORS) or `SPONSOR_SEARCH`, clears `locked_at`,
  * and atomically voids/rejects all unexecuted approval_card / external_effect_request / tlc_drip_message rows for that event.
  */
 export async function unlockEvent(
@@ -333,7 +336,7 @@ export async function unlockEvent(
   }
   const cleanReason = (reason ?? "").trim() || "Event unlocked for rescheduling";
   const note = `EVENT_UNLOCKED: ${cleanReason}`.slice(0, 300);
-  const targetStage: TlcEventStage = existing.pilot === 1 ? "IDEA" : "SPONSOR_SEARCH";
+  const targetStage: TlcEventStage = pilotHeldBack(existing) ? "IDEA" : "SPONSOR_SEARCH";
   const legacyStatus = isNonEmpty(existing.topic) ? "TOPIC_READY" : "PLANNING";
   const nowIso = now.toISOString();
 

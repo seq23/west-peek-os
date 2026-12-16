@@ -308,10 +308,10 @@ describe("3 · February is a free pilot", () => {
     expect(await applyGoNoGo(env, await event("2027-03"), new Date("2027-01-28T13:30:00Z"))).toBe(true);
   });
 
-  it("Wynn does not pitch brands for it, and everything about it says our first one, free, with no partner price", async () => {
+  it("Wynn pitches brands for it like any club (16 Dec 2026), and everything about it says our first one, free, with no partner price", async () => {
     await migrate0331();
     await prospect("febbrand", { ...MAYA, event_id: "tlc_2027-02" });
-    expect((await promoteProspects(env, NOW, "west-peek", fetch, yes)).promoted).toEqual([]);
+    expect((await promoteProspects(env, NOW, "west-peek", fetch, yes)).promoted).toEqual([expect.stringMatching(/^febbrand/)]);
     const view = (pilot: boolean) => ({ topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
     expect(renderBrandPitch(view(true))).toContain(PILOT_WORDS);
     expect(renderBrandPitch(view(true))).not.toMatch(/\$\d/);
@@ -321,10 +321,12 @@ describe("3 · February is a free pilot", () => {
     await openGate();
     await deal("febdeal", { ...MAYA, event_id: "tlc_2027-02" });
     await drip();
-    // Since 15 Dec 2026 (TLC fix 3) the pilot rule runs where the draft is written: the email is held, never filed for approval.
-    const feb = (await one<{ body: string; state: string; held_reason: string }>("SELECT body, state, held_reason FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!;
+    // Since 16 Dec 2026 the pilot's pitch is drafted like any club's, and still says plainly it is our first one, free.
+    const feb = (await one<{ body: string; state: string; held_reason: string | null }>("SELECT body, state, held_reason FROM tlc_drip_message WHERE deal_id = 'febdeal'"))!;
     expect(feb.body).toContain(PILOT_WORDS);
-    expect(feb).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/free pilot/) });
+    expect(feb.body).not.toMatch(/\$\d/);
+    expect(feb.state).not.toBe("HELD");
+    expect(feb.held_reason ?? "").not.toMatch(/free pilot/);
     expect(withPilotLine("Hi,\n\nx", { month: "2027-03", pilot: 0 })).toBe("Hi,\n\nx");
   });
 

@@ -3,12 +3,24 @@ import { TLC_SIGNATURE, monthWords } from "./learningClub";
 /**
  * A FREE PILOT CLUB (owner, 13 Dec 2026: "run February as a small free event so there's something real to sell"). One
  * field on the club (tlc_event.pilot, migration 0331). It has no sponsor target: no topic switch, no go/no-go, no swap,
- * no pace or money check, and Wynn does not pitch brands for it. It costs $0: a free or donated room, no paid host, no
+ * no pace or money check. Wynn pitches brands for it since 16 Dec 2026 (PILOT_TAKES_SPONSORS below). It costs $0: a free or donated room, no paid host, no
  * tickets, about 25 guests. Anyone who reads about it is told plainly that it is our first one and free.
  */
 export const PILOT_WORDS = "our first one, free";
 export const PILOT_GUESTS = 25;
 export const isPilot = (ev: { pilot?: number | null } | null | undefined): boolean => ev?.pilot === 1;
+
+/**
+ * WYNN PITCHES THE PILOT LIKE ANY CLUB (16 Dec 2026: "it should find sponors"; rooms wait for a sponsor, the pilot's
+ * too: "Pilot waits too"). Until then a pilot was never pitched, so with its room waiting for a yes it could never get
+ * one. With this on, a pilot is pitched (still said plainly to be our first one and free, with no partner prices in its
+ * pitch), opens for sponsors when its topic is ready like any club, and is held to every send check. It keeps what makes
+ * it a pilot: no pace, go-ahead, switch or go/no-go drop, and its room is a free one. ONE LINE TO REVERSE: set false
+ * and every pilot rule below reads exactly as it did on 15 Dec 2026.
+ */
+export const PILOT_TAKES_SPONSORS = true;
+/** A pilot that Wynn must not pitch: only while PILOT_TAKES_SPONSORS is off. */
+export const pilotHeldBack = (ev: { pilot?: number | null } | null | undefined): boolean => isPilot(ev) && !PILOT_TAKES_SPONSORS;
 
 /** The sentence a brand reads in any email about a pilot club. */
 export const pilotSentence = (month: string): string => `One thing to know: the ${monthWords(month).split(" ")[0]} evening is ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests.`;

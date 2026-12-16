@@ -1208,10 +1208,21 @@ export function changedLines(before: string, after: string): { removed: string[]
  * waiting for the research she asked for (research_due) is not sent until the research ran.
  */
 export async function sendReplyApprovals(env: Env, now: Date, firmScope = "west-peek"): Promise<string> {
-  const waiting = (await env.WP_OS_DB.prepare(
-    `SELECT r.*, d.brand, d.contact_name, d.contact_email, d.people_json, e.month, e.topic FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id JOIN tlc_event e ON e.id = d.event_id
+  const drafted = (await env.WP_OS_DB.prepare(
+    `SELECT r.*, d.brand, d.contact_name, d.contact_email, d.people_json, e.month, e.topic,
+            COALESCE((SELECT CASE WHEN s.state = 'PLANNED' AND COALESCE(NULLIF(TRIM(s.approved_prices_json), ''), '[]') = '[]' THEN 1 ELSE 0 END FROM tlc_samples s WHERE s.id = r.samples_id), 0) AS samples_building
+       FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id JOIN tlc_event e ON e.id = d.event_id
       WHERE r.firm_scope = ?1 AND r.state = 'DRAFTED' AND r.research_due IS NULL ORDER BY r.received_at`,
-  ).bind(firmScope).all<WaitingRow>()).results ?? [];
+  ).bind(firmScope).all<WaitingRow & { samples_building: number }>()).results ?? [];
+  /*
+   * NOT HERS YET (16 Dec 2026): with hands-off mode on, free samples that are still being made go on their own once
+   * they are ready (`replyWaitsForHer`), so they are not put in front of her now. Samples that failed, or that name a
+   * price, and any samples reply that could not go on its own (a try was spent) still come to her.
+   */
+  const { handsOffOn } = await import("./tlcHandsOff");
+  const { replyWaitsForHer } = await import("../../shared/tlc/handsOff");
+  const quiet = await handsOffOn(env);
+  const waiting = drafted.filter((r) => !(quiet && r.samples_building === 1 && !(r.send_tries ?? 0) && replyWaitsForHer({ ...r, samples_free: 1 }) === null));
   const researching = (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_brand_reply WHERE firm_scope = ?1 AND state = 'DRAFTED' AND research_due IS NOT NULL").bind(firmScope).first<{ n: number }>())?.n ?? 0;
   if (waiting.length === 0) return researching ? `${researching} brand repl${researching === 1 ? "y" : "ies"} waiting for Wynn's research` : "no brand reply waiting for her";
   const out: string[] = [];
@@ -1863,14 +1874,15 @@ async function sendOnThreadHandsOff(
  * to send a one pager asking for money and /or when its time to book things"; shared/tlc/handsOff.ts).
  *
  * Each pass, before her approval email is made: with the partners' hands-off mode on and the brand-send gate open,
- * a drafted plain answer to a brand's question (no price, no file, no samples, no time; `replyWaitsForHer`) goes
+ * a drafted plain answer to a brand's question, the free samples a brand said yes to, or the times offered for a call
+ * a brand asked for (no price, nothing booked; `replyWaitsForHer`) goes
  * on its own, on the brand's thread, from her mailbox. One claim per answer (DRAFTED → SENDING), so it goes once.
  * One try: an answer that could not go is back to DRAFTED with why, and her approval email carries it on this same
  * pass. Everything else waits for her exactly as before.
  */
 export const HANDS_OFF_TRIES = 1;
 export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west-peek", deps: BrandReplyDeps = {}): Promise<string> {
-  const { handsOffOn } = await import("./tlcHandsOff");
+  const { handsOffOn, SAMPLES_FREE_SQL } = await import("./tlcHandsOff");
   if (!(await handsOffOn(env))) return "";
   const { brandGateFor } = await import("./learningClub");
   const gate = await brandGateFor(env);
@@ -1881,10 +1893,10 @@ export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west
   const { replyWaitsForHer } = await import("../../shared/tlc/handsOff");
   const { brandStopped } = await import("./tlcVolume");
   const rows = (await env.WP_OS_DB.prepare(
-    `SELECT r.*, d.brand, d.contact_email, d.stage FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id
+    `SELECT r.*, d.brand, d.contact_email, d.stage, ${SAMPLES_FREE_SQL} AS samples_free FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id
       WHERE r.firm_scope = ?1 AND r.state = 'DRAFTED' AND r.research_due IS NULL AND COALESCE(r.send_tries, 0) < ?2
         AND d.stage NOT IN ('DECLINED','STOPPED') ORDER BY r.received_at`,
-  ).bind(firmScope, HANDS_OFF_TRIES).all<ReplyRow & { brand: string; contact_email: string; stage: string }>()).results ?? [];
+  ).bind(firmScope, HANDS_OFF_TRIES).all<ReplyRow & { brand: string; contact_email: string; stage: string; samples_free: number }>()).results ?? [];
   const sent: string[] = [];
   const back: string[] = [];
   for (const r of rows) {
@@ -1904,7 +1916,7 @@ export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west
       back.push(brandDisplayName(r.brand));
     }
   }
-  return [sent.length ? `${sent.length} plain answer(s) sent on their own (${sent.join(", ")})` : "", back.length ? `${back.length} could not go on their own and wait for her (${back.join(", ")})` : ""].filter(Boolean).join("; ");
+  return [sent.length ? `${sent.length} answer(s) sent on their own (${sent.join(", ")})` : "", back.length ? `${back.length} could not go on their own and wait for her (${back.join(", ")})` : ""].filter(Boolean).join("; ");
 }
 
 /*
@@ -2122,7 +2134,7 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   const attachments = samples ? [samples] : stored.length ? stored : pitchAllowed && ev?.topic ? await renderPdfFor(env, clubViewOf(ev), ev.topic).catch(() => []) : [];
   await sendOnThread(env, owner, r, to, cc,
     { subject: r.draft_subject, text: withBrandFooter(r.draft_body), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
-    `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, approvalWords ?? (owner ? `Approved by email reply (${r.notice_ref}).` : "Sent on its own: hands-off mode (a plain answer with no price, file or time)."),
+    `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, approvalWords ?? (owner ? `Approved by email reply (${r.notice_ref}).` : "Sent on its own: hands-off mode (a plain answer, the free samples or times offered for a call; no price and nothing booked)."),
     (requestId, cardId) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?2, approval_card_id = ?3 WHERE id = ?1").bind(r.id, requestId, cardId).run());
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.id, now.toISOString()).run();
   if (r.samples_id) await env.WP_OS_DB.prepare("UPDATE tlc_samples SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.samples_id, now.toISOString()).run();

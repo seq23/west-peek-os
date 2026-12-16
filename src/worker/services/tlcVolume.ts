@@ -4,7 +4,7 @@ import { neverBounceCheck } from "../effects/neverBounceClient";
 import { goalOf, isBettingCategory, monthWords, sponsorMixProblems, TLC_DRIP_DAYS, TLC_NO_BETTING_THROUGH } from "../../shared/tlc/learningClub";
 import { defaultPersonReader, namedSql, personCleared, type NameDeps } from "./tlcNamedPerson";
 import { brandKey } from "../../shared/tlc/mustPitch";
-import { isPilot, PILOT_GUESTS, PILOT_WORDS } from "../../shared/tlc/pilot";
+import { pilotHeldBack, PILOT_GUESTS, PILOT_WORDS } from "../../shared/tlc/pilot";
 import { addressSendable, goalReached, orderProspects, progressLine, weekStartUtc, weeklyRoom, type AddressResult, type ProspectBand } from "../../shared/tlc/volume";
 
 /**
@@ -320,7 +320,7 @@ export async function clubProgress(env: Env, firmScope: string, now: Date): Prom
   const { needsNameCount } = await import("./tlcNamedPerson");
   const lines: string[] = [];
   for (const ev of await openEvents(env, now, firmScope)) {
-    if (isPilot(ev)) { lines.push(`${monthWords(ev.month)} (${ev.topic}): ${PILOT_WORDS}. About ${PILOT_GUESTS} guests, no sponsor needed, so Wynn is not pitching it.`); continue; }
+    if (pilotHeldBack(ev)) { lines.push(`${monthWords(ev.month)} (${ev.topic}): ${PILOT_WORDS}. About ${PILOT_GUESTS} guests, no sponsor needed, so Wynn is not pitching it.`); continue; }
     const counts = await env.WP_OS_DB.prepare(
       `SELECT SUM(CASE WHEN first_sent_at IS NOT NULL THEN 1 ELSE 0 END) AS pitched,
               SUM(CASE WHEN replied_at IS NOT NULL OR stop_reason = 'REPLIED' THEN 1 ELSE 0 END) AS replied,

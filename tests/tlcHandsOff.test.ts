@@ -99,6 +99,31 @@ describe("which answers may go on their own", () => {
     expect(replyWaitsForHer({ ...plain, draft_body: "Lead partner is $10,000." })).toMatch(/money/);
   });
 
+  it("the free samples and times offered for a call are the only other answers that go on their own (16 Dec 2026)", () => {
+    const samples = { kind: "SAMPLES", intent: "YES", samples_id: "tsm_1", samples_free: 1, draft_body: "Here are the three sample pages." };
+    expect(replyWaitsForHer(samples)).toBeNull();
+    expect(replyWaitsForHer({ ...samples, samples_free: 0 })).toMatch(/price/);
+    expect(replyWaitsForHer({ ...samples, samples_free: null })).not.toBeNull();
+    expect(replyWaitsForHer({ ...samples, samples_id: null })).not.toBeNull();
+    expect(replyWaitsForHer({ ...samples, intent: "QUESTION" })).not.toBeNull();
+    expect(replyWaitsForHer({ ...samples, round: "PARTNERS" })).toMatch(/both partners/);
+    expect(replyWaitsForHer({ ...samples, agreed_slot: "2027-01-05T16:00:00.000Z" })).toMatch(/books/);
+    expect(replyWaitsForHer({ ...samples, offered_slots_json: '["2027-01-05T16:00:00.000Z"]' })).toMatch(/books/);
+    expect(replyWaitsForHer({ ...samples, draft_body: "Lead partner is $10,000." })).toMatch(/money/);
+    expect(replyWaitsForHer({ ...samples, draft_subject: "Our pricing" })).toMatch(/money/);
+    const call = { kind: "CALL", intent: "CALL", offered_slots_json: '["2027-01-05T16:00:00.000Z"]', draft_body: "Do any of these times work?" };
+    expect(replyWaitsForHer(call)).toBeNull();
+    expect(replyWaitsForHer({ ...call, offered_slots_json: "[]" })).toMatch(/call/);
+    expect(replyWaitsForHer({ ...call, intent: "YES" })).toMatch(/call/);
+    expect(replyWaitsForHer({ ...call, agreed_slot: "2027-01-05T16:00:00.000Z" })).toMatch(/books/);
+    expect(replyWaitsForHer({ ...call, samples_id: "tsm_1" })).toMatch(/sample/);
+    expect(replyWaitsForHer({ ...call, attachments_json: '[{"name":"a.pdf"}]' })).toMatch(/file/);
+    expect(replyWaitsForHer({ ...call, draft_body: "Lead partner is $10,000." })).toMatch(/money/);
+    expect(replyWaitsForHer({ ...call, round: "PARTNERS" })).toMatch(/both partners/);
+    // Everything that asks for money or says yes still waits.
+    for (const kind of ["PROPOSAL", "CONFIRM", "PILOT_INVITE", "SAMPLE_EVENT"]) expect(replyWaitsForHer({ ...samples, kind }), kind).not.toBeNull();
+  });
+
   it("money and commitment words keep it with her", () => {
     for (const w of ["$5k", "$ 2,500", "10k", "5000 USD", "our pricing", "the invoice", "a deposit", "sign the agreement", "the contract", "what it costs", "a fee", "your budget"]) expect(mentionsMoneyOrCommitment(`About ${w}.`), w).toBe(true);
     for (const w of ["Thanks for writing back.", "The room is 60 people.", "Happy to share last month's speakers."]) expect(mentionsMoneyOrCommitment(w), w).toBe(false);
@@ -120,7 +145,7 @@ describe("plain answers go on their own only while the partners' switch is on", 
     const file = await draft("file", "Hi Pat,\n\nHere it is.", { attachments: '[{"name":"sheet.pdf","key":"x"}]' });
     const time = await draft("time", "Hi Pat,\n\nDoes Tuesday work?", { intent: "CALL", offered: '["2027-01-05T16:00:00.000Z"]' });
     const out = await sendHandsOffReplies(env, AT, "west-peek", { now: AT } as never);
-    expect(out).toMatch(/1 plain answer\(s\) sent on their own/);
+    expect(out).toMatch(/1 answer\(s\) sent on their own/);
     expect(toBrand()).toHaveLength(1);
     expect(toBrand()[0]!.to).toContain("pat@plain.example");
     const r = await replyState(plain);
@@ -180,6 +205,40 @@ describe("the authorizer re-checks every hands-off decision when the email would
     await draft("fine", "Hi Pat,\n\nThanks.");
     const fine = await filed("fine", { subject: "Re: x", text: "Thanks for writing back." }, (rq) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?1 WHERE id = 'tbr_fine'").bind(rq).run());
     expect(await verify("fine", fine)).toMatchObject({ ok: true });
+  });
+
+  it("free samples go with their own 3-page PDF only; another file, a priced or unready samples record, or a booked time is refused (16 Dec 2026)", async () => {
+    await set(HANDS_OFF_SETTING, "on");
+    const samplesReply = async (id: string, samples: { state: string; prices?: string; pdf?: string | null }, files: unknown[], text = "Here are the three sample pages.") => {
+      await draft(id, text, { kind: "SAMPLES", intent: "YES" });
+      await env.WP_OS_DB.prepare("INSERT INTO tlc_samples (id, deal_id, input_json, state, pdf_name, approved_prices_json) VALUES (?1, ?2, '{}', ?3, ?4, ?5)").bind(`tsm_${id}`, `tld_${id}`, samples.state, samples.pdf === undefined ? "The Learning Club - Samples.pdf" : samples.pdf, samples.prices ?? "[]").run();
+      return filed(id, { subject: "Re: x", text, attachments: files }, (rq) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?1, samples_id = ?2 WHERE id = ?3").bind(rq, `tsm_${id}`, `tbr_${id}`).run());
+    };
+    const pdf = { filename: "The Learning Club - Samples.pdf", contentType: "application/pdf" };
+    expect(await verify("sfree", await samplesReply("sfree", { state: "READY" }, [pdf]))).toMatchObject({ ok: true });
+    expect(await verify("sother", await samplesReply("sother", { state: "READY" }, [{ ...pdf, filename: "Partner levels.pdf" }]))).toMatchObject({ ok: false, reason: expect.stringContaining("file") });
+    expect(await verify("stwo", await samplesReply("stwo", { state: "READY" }, [pdf, pdf]))).toMatchObject({ ok: false, reason: expect.stringContaining("file") });
+    expect(await verify("snone", await samplesReply("snone", { state: "READY" }, []))).toMatchObject({ ok: false, reason: expect.stringContaining("samples PDF") });
+    expect(await verify("spriced", await samplesReply("spriced", { state: "READY", prices: '["$5,000"]' }, [pdf]))).toMatchObject({ ok: false, reason: expect.stringContaining("price") });
+    expect(await verify("splanned", await samplesReply("splanned", { state: "PLANNED" }, [pdf]))).toMatchObject({ ok: false, reason: expect.stringContaining("not ready") });
+    expect(await verify("smoney", await samplesReply("smoney", { state: "READY" }, [pdf], "Here they are. Lead partner is $10,000."))).toMatchObject({ ok: false, reason: expect.stringContaining("money") });
+    // Off, it is hers again.
+    await unset(HANDS_OFF_SETTING);
+    expect(await verify("sfree", "eer_sfree")).toMatchObject({ ok: false, reason: expect.stringContaining("hands_off_mode_off") });
+  });
+
+  it("times offered for a call go on their own; an agreed time, a file or money words do not (16 Dec 2026)", async () => {
+    await set(HANDS_OFF_SETTING, "on");
+    const callReply = async (id: string, extra: string | null, files: unknown[] = [], text = "Happy to talk. Do any of these times work?") => {
+      await draft(id, text, { kind: "CALL", intent: "CALL", offered: '["2027-01-05T16:00:00.000Z","2027-01-06T16:00:00.000Z"]' });
+      if (extra) await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET ${extra} WHERE id = ?1`).bind(`tbr_${id}`).run();
+      return filed(id, { subject: "Re: x", text, attachments: files }, (rq) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?1 WHERE id = ?2").bind(rq, `tbr_${id}`).run());
+    };
+    expect(await verify("coffer", await callReply("coffer", null))).toMatchObject({ ok: true });
+    expect(await verify("cagreed", await callReply("cagreed", "agreed_slot = '2027-01-05T16:00:00.000Z'"))).toMatchObject({ ok: false, reason: expect.stringContaining("books") });
+    expect(await verify("cfile", await callReply("cfile", null, [{ filename: "a.pdf", contentType: "application/pdf" }]))).toMatchObject({ ok: false, reason: expect.stringContaining("file") });
+    expect(await verify("cmoney", await callReply("cmoney", null, [], "Happy to talk pricing: Lead is $10,000."))).toMatchObject({ ok: false, reason: expect.stringContaining("money") });
+    expect(await verify("cnoslots", await callReply("cnoslots", "offered_slots_json = '[]'"))).toMatchObject({ ok: false, reason: expect.stringContaining("call") });
   });
 
   it("anything that is neither a drip email nor an answer is refused", async () => {

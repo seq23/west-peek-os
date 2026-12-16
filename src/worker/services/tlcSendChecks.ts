@@ -15,6 +15,7 @@
  *   · `replyClubBlock`: an answer on a live conversation is not a pitch, so it may name a day or time; it stops only
  *     when its club was cancelled, dropped or is over.
  */
+import { pilotHeldBack } from "../../shared/tlc/pilot";
 import type { Env } from "../env";
 import { assertStageAllowsOutbound, resolveEventStage, type TlcEventStateRow } from "./tlcState";
 import { isExemptContactSource, isRoleInbox, MAX_ACTIVE_PROSPECTS } from "./tlcOutreach";
@@ -36,7 +37,7 @@ export interface ClubForCheck {
 function stateOf(club: ClubForCheck): Pick<TlcEventStateRow, "id" | "stage" | "status" | "pilot" | "venue_name" | "venue_address" | "confirmed_date" | "rsvp_url" | "locked_at"> {
   // A CLUB OPENS FOR SPONSORS ONCE ITS TOPIC IS READY. Migration 0335 and `runTopics` store that stage; a row still at IDEA
   // (or with no stage) whose topic is ready reads as SPONSOR_SEARCH here, so one missed write never strands a club.
-  const ready = ["TOPIC_READY", "GO", "ESCALATED"].includes(club.status) && club.pilot !== 1;
+  const ready = ["TOPIC_READY", "GO", "ESCALATED"].includes(club.status) && !pilotHeldBack(club);
   const stage = (club.stage == null || club.stage === "IDEA") && ready ? "SPONSOR_SEARCH" : club.stage ?? null;
   return {
     id: club.id, status: club.status, stage, pilot: club.pilot ?? null,
@@ -52,7 +53,7 @@ interface DealForCheck {
 
 /** Why this brand email must not be drafted or sent for this club, or null when the Dec 14 rules allow it. */
 export function dripHoldReason(club: ClubForCheck, deal: DealForCheck, text: string): string | null {
-  if (club.pilot === 1) return "the club is a free pilot, so Wynn does not pitch brands for it";
+  if (pilotHeldBack(club)) return "the club is a free pilot, so Wynn does not pitch brands for it";
   if (isRoleInbox(deal.contact_email) && !isExemptContactSource(deal.contact_source_url)) {
     return `"${deal.contact_email.trim().toLowerCase()}" is a shared inbox, not a named person; Wynn writes only to a person's own address`;
   }

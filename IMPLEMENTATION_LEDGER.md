@@ -7731,7 +7731,41 @@ booking pack opens at six weeks). The free pilot did not: Parker's free-room car
   own test, which now calls it). The pilot's free-room card opens only once that holds, and `runPilotRoom` runs no
   search and emails nothing while it does not (a card opened before this change waits quietly, not blocked).
 - `tlcRoundup.ts`: the pilot line says Parker looks for a room once a sponsor has agreed in writing.
-- Known consequence: Wynn does not pitch brands for a pilot and its brand emails are held, so a pilot gets a sponsor
+- Known consequence (fixed below, same day): Wynn did not pitch brands for a pilot, so a pilot could get a sponsor
   only by hand; until then it gets no room. Unchanged: go/no-go, the six-week booking pack, every send check.
 - Tests: `tests/tlcNamedPersonPilot.test.ts` (no card before a written sponsor; an early card runs no search).
   Run by CI on the PR; not run locally (no `npm ci` here). Nothing deployed.
+
+## 16 Dec 2026 — TLC comes to her twice: a priced ask ready to send, and a brand's yes
+
+Why: the owner (16 Dec 2026): "it should not bother me and it should find sponors and come to me when its ready to
+send someone an ask for money and when someone responds yes". Read through three views (a sponsorship sales
+director, an operations lead, a lawyer), every stop that asked her for something before a money ask or a yes was
+removed or made automatic, behind hands-off mode (`tlc_setting.hands_off`, exactly 'on'; off by default). With
+hands-off mode off, every rule reads exactly as before. No switch was flipped.
+- The pitch is approved once, as a template (`shared/tlc/learningClub.ts` `pitchApprovalState`). Exact approval
+  covered every upcoming club's pages, so each new month paused all brand mail and emailed her. Her approval now also
+  records the template (the pages for two fixed placeholder clubs, regular and pilot: every fixed sentence, layout
+  and partner price; `PITCH_TEMPLATE_VIEWS`). With hands-off on, a pitch she once approved counts as approved while
+  that template is unchanged and no month's own words name a price (`namesAPrice`). Fails closed. Her existing exact
+  approval carries to the template once, by her name (`carryPitchTemplateApproval`). The send pause, the gate, the
+  switch screen and the brand_send_on route all read it.
+- Answers that go on their own (`shared/tlc/handsOff.ts` `replyWaitsForHer`, re-checked at send by
+  `tlcHandsOff.ts` `handsOffCovers`): the free three sample pages (READY, no price she put in; the one file allowed is
+  that record's own PDF by name), and times offered for a call a brand asked for. An agreed time and its calendar
+  invitation, a proposal, a priced one-pager, a yes, an agreement and an invoice still wait for her.
+- `sendReplyApprovals`: free samples still being built are not put in front of her under hands-off.
+- Quiet under hands-off: "behind pace", "go-ahead" and backup-switch emails, and the weekly email in a week with no
+  draft waiting while sending is on (recorded, not emailed). Kept: the short-of-go-ahead email (after a yes, hers to
+  decide), the spam pause, the send pause when the template changes, approval reminders, the Monday roundup.
+- The pilot is pitched like any club (`shared/tlc/pilot.ts` `PILOT_TAKES_SPONSORS`, one line to reverse;
+  `pilotHeldBack`). It keeps no pace, go-ahead, switch or go/no-go drop; its pitch says it is our first one, free,
+  with no partner prices.
+- Rooms after a yes: the six-week booking pack opens only with a committed sponsor. Lock: the club's card offers
+  Parker's rooms (`shared/tlc/roomChoices.ts`, overview `room_choices`); picking one fills the venue name and,
+  when found, the address. She still types the confirmed date and RSVP link.
+- Unchanged: named person, NeverBounce, opt-out line and unsubscribe, spam pause, daily cap, the brand-send switch
+  and the hands-off switch, the two-partner round for priced answers, every send check.
+- Tests: `tests/tlcTwoStops.test.ts`, `tests/tlcHandsOff.test.ts` (samples and call cases, authorizer), and updated
+  pilot expectations in `tests/tlcSendChecks.test.ts`, `tests/tlcNamedPersonPilot.test.ts`,
+  `tests/tlcStateMachine.test.ts`. Run by CI on the PR; not run locally. Nothing deployed.

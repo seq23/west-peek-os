@@ -1,4 +1,5 @@
 import { brandCommunityWords } from "../../shared/community/size";
+import { PILOT_TAKES_SPONSORS } from "../../shared/tlc/pilot";
 import { BrandThreadError } from "./tlcBrandThread";
 import { mailOf, type Mail } from "../effects/mail";
 import type { Env } from "../env";
@@ -167,7 +168,7 @@ async function shortClubs(env: Env, cardId: string, firmScope: string, now: Date
     m.why.push(...(p.dropped ?? []).slice(0, 2), ...(p.wayIn ?? []).map((w) => w.split(". Pages checked")[0]!).slice(0, 2));
     byMonth.set(p.month, m);
   }
-  const events = (await env.WP_OS_DB.prepare("SELECT id, month FROM tlc_event WHERE firm_scope = ?1 AND pilot = 0 AND status IN ('TOPIC_READY','GO','ESCALATED') ORDER BY month").bind(firmScope).all<{ id: string; month: string }>()).results ?? [];
+  const events = (await env.WP_OS_DB.prepare(`SELECT id, month FROM tlc_event WHERE firm_scope = ?1 AND ${PILOT_TAKES_SPONSORS ? "1 = 1" : "pilot = 0"} AND status IN ('TOPIC_READY','GO','ESCALATED') ORDER BY month`).bind(firmScope).all<{ id: string; month: string }>()).results ?? [];
   // A club that started new brands this week from Parker's list is not short, whatever Wynn's own search found.
   const { startedThisWeek } = await import("./tlcVolume");
   const fromList = new Set<string>();
@@ -193,8 +194,18 @@ export async function sendDraftNotice(env: Env, now: Date, firmScope = "west-pee
   const progress = await clubProgress(env, firmScope, now);
   const ref = mintRef();
   const { items, sections, copy } = listOf(all);
-  const { emailOwner, brandGateFor } = await import("./learningClub");
+  const { emailOwner, brandGateFor, quietForHer } = await import("./learningClub");
   const off = sendingOffLine(await brandGateFor(env));
+  /*
+   * NOTHING TO APPROVE, NO EMAIL, UNDER HANDS-OFF (16 Dec 2026: "it should not bother me"). With hands-off mode on and
+   * sending on, a week with no draft waiting for her is recorded as done without an email; the Monday roundup carries
+   * each club's progress. A week with a draft (a priced ask, which is hers) is emailed as always, and so is any week
+   * when sending is off, so a stop is never silent.
+   */
+  if (all.length === 0 && !off && (await quietForHer(env))) {
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_draft_notice (ref, items_json, firm_scope, batch_card_id, root_ref, created_at) VALUES (?1, '[]', ?2, ?3, ?1, ?4)").bind(ref, firmScope, card.id, now.toISOString()).run();
+    return `this week: no draft waits for her; no email (hands-off mode), recorded as ${ref}`;
+  }
   const sent = await emailOwner(env, {
     employee: "Wynn",
     email: {
