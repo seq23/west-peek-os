@@ -7798,3 +7798,15 @@ built, and check a week later whether they helped"). Boss OS's half is Simone's 
   Wren is her chief of staff. Not the retired weekly MP review (0198), which stays archived.
 - Tests: `tests/weeklyLearn.test.ts` (new), plus `seededJobs`, `execEmail`, `jobs`, `fundFirstClose` run locally.
   PROVEN locally; UNPROVEN on the remote cron until its first Monday run.
+
+## 16 Dec 2026 — Agent rules files: slim AGENTS.md, load it, and the sponsorship line
+
+The owner asked for repo rules files that keep only commands, traps and pointers, with nothing lost (#779), then
+for a hostile review of how they load.
+- #779: repo conventions and the test-trap reasons moved word for word to `docs/OPERATIONS.md`, the three doors to
+  `docs/PARTNER_SERVICE_RULES.md`. Governing law and validation honesty stayed whole in AGENTS.md.
+- CLAUDE.md said "Follow AGENTS.md." in words, so a Claude Code session loaded only CLAUDE.md and opened AGENTS.md
+  only if it chose to (Claude Code memory docs). It now imports it with `@AGENTS.md`. Codex already read AGENTS.md.
+- The §17 line said sponsorship was out of scope and unbuilt, which clashed with the community sponsor boundary and
+  The Learning Club's sponsor work. It now names sponsorship as the built exception; the rest of §17 is unchanged.
+- No code change. PROVEN by CI on the PR.

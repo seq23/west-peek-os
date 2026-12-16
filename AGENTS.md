@@ -5,9 +5,13 @@ It is subordinate to, and implements, the approved task at `../../TASK/APPROVED_
 P0–P12 built the governed substrate; the approved continuation task (2026-08-12) authorized
 **P13–P25**, which built the operating product on top of it. Both are implemented — see
 `IMPLEMENTATION_LEDGER.md` and `docs/WEST_PEEK_BLUEPRINT_COMPLIANCE_LEDGER.md`.
-Everything in §17 of that task (Productions, sponsorship, Market Intelligence Academy, external
-agent runtimes, self-modification, automatic capital/banking/legal action, mass workforce
-activation) remains OUT of scope and unbuilt.
+Everything else in §17 of that task (Productions, Market Intelligence Academy, external agent
+runtimes, self-modification, automatic capital/banking/legal action, mass workforce activation)
+remains OUT of scope and unbuilt. Sponsorship is the exception, built and in scope (owner, Dec 2026):
+community event sponsors under the sponsor boundary (`src/shared/community/sponsorPolicy.ts`:
+sponsors support experiences and never buy access to members), and The Learning Club, which finds
+and pitches sponsors itself and comes to the owner when a priced ask is ready to send and when a
+brand says yes. TLC brand sending and hands-off mode stay off until the owner switches them on.
 
 Parent authorities (IMMUTABLE — never modify, move, or rewrite):
 
