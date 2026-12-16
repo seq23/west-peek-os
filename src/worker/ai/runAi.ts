@@ -3249,7 +3249,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
     if (awake.length > 0) {
       // The seats as this call's row has them (her agy and Codex switch included), never a fixed sentence.
       const seatWords = modelRow(workClass, backupOn).seats.map((k) => (isSeat(k) ? SEAT_REGISTRY[k].displayName : k)).join(", then ") +
-        (backupOn ? " (her Codex only after West Peek's own lanes)" : "");
+        (backupOn ? " (her Codex after West Peek's own Claude plan, before its capped API)" : "");
       seatNote = contentClass.publicModelApproved
         ? (important
             ? ` This is important work, so it leads on the subscription seats (${seatWords}) and never on a free lane, `
@@ -3507,7 +3507,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
 
   /*
    * THE ORDER OF THE WHOLE CHAIN IS ONE RULE: `ladderFor` over MODEL_ORDER (shared/ai/seatOrder.ts).
-   * Routine work: the free lanes, then the row's seats (Codex only with her switch on, and last), then whatever the spend lever leaves
+   * Routine work: the free lanes, then the row's seats (Codex only with her switch on, right after Claude), then whatever the spend lever leaves
    * (nothing at Free only: the run stops with the last lane's named reason). Named and important work: her seats first.
    * A seat lane exists only for a seat that is awake and entitled to this run, so a shut laptop adds no wait. A
    * live-search call or one carrying a file starts at the seats: no free lane can serve it.

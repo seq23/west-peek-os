@@ -76,7 +76,7 @@ const PRIVATE_CALL = {
 /**
  * The same private call, also marked important. `confidential: true` declares REAL LP DATA (lpFence.mjs), so it takes the
  * plan's LP row (model plan draft 3, 4 Dec 2026): Claude Code, then free lanes on MASKED text only; Codex on her ChatGPT
- * plan only with her backup switch on, and then last (her rulings 10 Dec 2026). Marking it important changes nothing: no caller can name its way out of the LP row.
+ * plan only with her backup switch on, and then right after Claude Code (her rulings 10 Dec 2026; owner 16 Dec 2026). Marking it important changes nothing: no caller can name its way out of the LP row.
  */
 const LP_DATA_CALL = { ...PRIVATE_CALL, budgetContext: { ...PRIVATE_CALL.budgetContext, important: true } };
 
@@ -90,7 +90,7 @@ const PUBLIC_CALL = {
 
 /**
  * Public HIGH-STAKES work (kind 1, model plan draft 3): Claude Code first; Codex on the Worker only with her backup switch
- * on, after West Peek's paid lanes. Bulk public writing (`seatFirst` alone) has no Codex lane, so the two-seat cases use kind 1.
+ * on, right after Claude Code and before West Peek's paid lanes. Bulk public writing (`seatFirst` alone) has no Codex lane, so the two-seat cases use kind 1.
  */
 const SEAT_FIRST_PUBLIC_CALL = { ...PUBLIC_CALL, budgetContext: { ...PUBLIC_CALL.budgetContext, seatFirst: true, important: true } };
 
@@ -278,7 +278,7 @@ describe("the two seats are independent, which is the reason there are two", () 
     expect(seats.find((s) => s.seat === "codex")?.available).toBe(true);
   });
 
-  it("the sleeping seat is never assembled; switch off, the awake Codex is never offered work; switch on, it is offered a PUBLIC run and LP data once the paid lanes fail, never a free lane unmasked", async () => {
+  it("the sleeping seat is never assembled; switch off, the awake Codex is never offered work; switch on, it is offered a PUBLIC run and LP data ahead of the paid lanes, never a free lane unmasked", async () => {
     await heartbeat("codex", 5_000);
     await heartbeat("claude_code", 20 * 60 * 60 * 1000);
 
@@ -290,7 +290,7 @@ describe("the two seats are independent, which is the reason there are two", () 
     expect(offParked, "switch off: neither seat was parked a run").toEqual([]);
     expect(await freeLanesTried(offLp.run.id), "no free lane saw the LP data unmasked").toEqual([]);
 
-    // SWITCH ON, every paid lane failing: the awake Codex is offered the work, last.
+    // SWITCH ON: the awake Codex is offered the work right after the sleeping Claude Code, ahead of the paid lanes.
     await backupSwitch(true);
     /*
      * The seat will not answer inside the test's patience, so the run ends up on a network lane —
@@ -692,7 +692,7 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     expect((await laneAvailability(env(), "claude_code")).available).toBe(false);
   });
 
-  it("an exhausted Claude Code is never parked a row: switch off, West Peek's own lanes take a PUBLIC run and Codex is not offered it; switch on, Codex takes it once the paid lanes fail — and LP data takes the same backup, never a free lane", async () => {
+  it("an exhausted Claude Code is never parked a row: switch off, West Peek's own lanes take a PUBLIC run and Codex is not offered it; switch on, Codex takes it before any paid lane — and LP data takes the same backup, never a free lane", async () => {
     await heartbeat("claude_code", 5_000);
     await heartbeat("codex", 5_000);
     await markSeatExhausted(env(), { seat: "claude_code", deviceId: "mac-test", retryAfterSeconds: 3600 });
@@ -704,7 +704,8 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     expect(off.run.output_text).toContain("West Peek's lane answered");
     expect(((await t.db.prepare("SELECT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? []), "switch off: neither seat was parked a run").toEqual([]);
 
-    // SWITCH ON, every paid lane failing: the run is parked for Codex, last.
+    // SWITCH ON: the run is parked for Codex right after the spent Claude Code, before any paid lane (owner, 16 Dec
+    // 2026: Claude plan first, then Codex and Antigravity, API credit last).
     await backupSwitch(true);
     const stub = failingVendor();
     const running = runAi(env(), SEAT_FIRST_PUBLIC_CALL, { fetchImpl: stub.fetchImpl });
@@ -728,7 +729,7 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
     const { run } = await running;
     expect(run.status).toBe("COMPLETED");
     expect(run.output_text).toContain("answered by Codex");
-    expect(stub.seen.length, "West Peek's paid lanes were asked before her Codex").toBeGreaterThan(0);
+    expect(stub.seen, "no paid lane was asked before her Codex").toEqual([]);
     const parkedSeats = (await t.db.prepare("SELECT DISTINCT seat FROM subscription_seat_run").all<{ seat: string }>()).results ?? [];
     expect(parkedSeats.map((r) => r.seat)).toEqual(["codex"]);
 

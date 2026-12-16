@@ -63,20 +63,20 @@
     ] }
   },
   "backup": {
-    "$comment": "HER OWN BACKUP ACCOUNTS (her rulings 10 Dec 2026: agy and Codex taken out of West Peek OS's order, 'but i want agy and codex to be available in a switch to flip manually'). These lanes run on her plans, not West Peek's. Off: no kind uses them, the chiefs' sessions included. On (her switch on the AI controls page): they come only after West Peek's own Claude (the lanes in `after`), in this order. Read by seatOrder.ts#lanesFor and model-roles.mjs#macLanes.",
-    "lanes": ["agy_claude", "agy_gemini", "codex_seat"],
+    "$comment": "HER OWN BACKUP ACCOUNTS (her rulings 10 Dec 2026: agy and Codex taken out of West Peek OS's order, 'but i want agy and codex to be available in a switch to flip manually'). These lanes run on her plans, not West Peek's. Off: no kind uses them, the chiefs' sessions included. On (her switch on the AI controls page): they come right after West Peek's own Claude plan (the lanes in `after`), Codex first, then agy, and always ahead of the capped Claude API, which stays last (owner's order, 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last, never paid credit). Read by seatOrder.ts#lanesFor and model-roles.mjs#macLanes.",
+    "lanes": ["codex_seat", "agy_claude", "agy_gemini"],
     "seats": ["codex"],
-    "after": ["claude_seat", "claude_api"],
+    "after": ["claude_seat"],
     "default": "off"
   },
   "default_kind": "HIGH_STAKES",
   "chief_session": {
-    "$comment": "The chiefs' own session order (Wren, Walker), her ruling 14 Dec 2026: \"claude agy cdx gemini free cloudflare openrouter claude api (the westepeek agents use info@westepek account)\". West Peek's own Claude seat (info@ plan token) first; agy and Codex next, only while her backup switch is on (they are her plans, 10 Dec 2026); then the free lanes, which write a masked text draft in the Worker (partnerSession.ts#draftAfterSeatOutage); then the Claude API on the info@ key, last, only after the free lanes had their turn and under a per-run dollar cap (partner-session.mjs). Read by model-roles.mjs#chiefSeats and partnerSession.ts; nothing else holds this order.",
+    "$comment": "The chiefs' own session order (Wren, Walker), her ruling 14 Dec 2026, reordered by the owner 16 Dec 2026 (Claude plan first, then Codex and Antigravity, API credit last, never paid credit). West Peek's own Claude seat (its plan token) first; Codex, then agy, next, only while her backup switch is on (they are her plans, 10 Dec 2026); then the free lanes, which write a masked text draft in the Worker (partnerSession.ts#draftAfterSeatOutage); then the Claude API on the info@ key, last, only after the free lanes had their turn and under a per-run dollar cap (partner-session.mjs). Read by model-roles.mjs#chiefSeats and partnerSession.ts; nothing else holds this order.",
     "lanes": [
       { "lane": "claude_seat" },
+      { "lane": "codex_seat" },
       { "lane": "agy_claude", "model": "claude-opus-5-5-high" },
       { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
-      { "lane": "codex_seat" },
       { "lane": "gemini_free" },
       { "lane": "workers_ai_main" },
       { "lane": "openrouter_free" },

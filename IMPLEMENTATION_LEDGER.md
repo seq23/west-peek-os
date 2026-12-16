@@ -7690,6 +7690,17 @@ the planned date after the real one was confirmed; and the date check blocked pl
 - Tests: `tests/tlcSaferReplies.test.ts`, plus cases in `tlcDrip4Touch` and `tlcStateMachine`. Nothing here sends real
   email; nothing here was deployed.
 
+## 16 Dec 2026 — Model order: Claude plan, then Codex and agy, the Claude API last
+
+Owner's order: Claude plan first, then Codex and Antigravity, API credit last, never paid credit.
+- `src/shared/ai/modelOrder.json`: the backup block now lists Codex before agy and places them right after West
+  Peek's own Claude plan seat (`after: ["claude_seat"]`), so with her switch on they come ahead of the capped Claude
+  API instead of after it. The chiefs' session order is Claude seat, Codex, agy, the free lanes, the Claude API last.
+- `seatOrder.ts#ladderFor`: her Codex seat sits right after the seats and ahead of anything paid behind them.
+- Unchanged: the switch itself (default off), the LP fence and masking, the API cap, every kind's own lanes.
+- Tests updated to the new order (same strictness): backupLanes, backupLanesSwitch, codexDoesTheWork, chiefRunner,
+  freeModelsForProspects, ladderOrder, seatSearch, subscriptionSeats; e2e backup-lanes-switch text. Nothing deployed.
+
 ## 16 Dec 2026 — Shared methods copied in from seq-bin's library
 
 Why: the owner asked for one shared library of working methods, kept in seq-bin ("i likle the idea of a shared methods

@@ -233,7 +233,7 @@ describe("chief runner", () => {
         },
       });
       expect(calls).toEqual(["Claude", "Codex"]);
-      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("via agy skipped"), expect.stringContaining("via agy skipped"), expect.stringContaining("Codex")] });
+      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("Codex")] });
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }
@@ -284,7 +284,7 @@ describe("chief runner", () => {
       // Switch on, so Codex is a seat at all.
       const outcome = await run({ ...job, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
-        // Her order (14 Dec 2026) puts agy between the Claude seat and Codex; out here, so the walk reaches Codex.
+        // The owner's order (16 Dec 2026): Claude seat, then Codex, then agy; agy is out here, so the walk reaches the API's wait.
         agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
         runClaude: async () => ({ code: 1, out: "", err: "Usage limit reached. Resets in 5 hours." }),
         runCodex: async (opts) => {
@@ -297,9 +297,9 @@ describe("chief runner", () => {
         model_unavailable: true,
         routing: [
           expect.stringContaining("Claude Code was out of subscription usage"),
-          expect.stringContaining("skipped: agy is out in this test"),
-          expect.stringContaining("skipped: agy is out in this test"),
           expect.stringContaining("Codex was out of subscription usage"),
+          expect.stringContaining("skipped: agy is out in this test"),
+          expect.stringContaining("skipped: agy is out in this test"),
           expect.stringContaining("The Claude API waits until the free lanes have had their turn"),
         ],
       });

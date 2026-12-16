@@ -214,7 +214,7 @@ describe("Parker's collision, resolved: Free only, a search call, a seat that ca
   }, 60_000);
 });
 
-describe("MODERATE — the ladder for a search call: Claude Code, then the paid search model; her Codex only with her switch on, and last", () => {
+describe("MODERATE — the ladder for a search call: Claude Code, then her Codex only with her switch on, then the paid search model", () => {
   beforeEach(() => setLever("MODERATE"));
 
   it("a routine search call (READING) leads on Claude Code, its only Worker seat: Codex is never handed it, even awake; Claude out of usage goes to the paid search model (model plan draft 3)", async () => {
@@ -245,7 +245,7 @@ describe("MODERATE — the ladder for a search call: Claude Code, then the paid 
     expect(c2.handled.map((r) => r.seat), "Codex is not in the READING row").toEqual(["claude_code"]);
   }, 90_000);
 
-  it("an important search call with Claude Code out of usage: switch off, the paid search model, never Codex; on, Codex only when the paid search model fails, in the same run", async () => {
+  it("an important search call with Claude Code out of usage: switch off, the paid search model, never Codex; on, Codex before the paid search model, in the same run", async () => {
     const base = SEARCH_CALL();
     const IMPORTANT = { ...base, budgetContext: { ...base.budgetContext, important: true } };
     await awake("claude_code", true);
@@ -258,20 +258,21 @@ describe("MODERATE — the ladder for a search call: Claude Code, then the paid 
     expect(off.output_text, "switch off: West Peek's paid search, never her Codex").toContain("PAID SEARCH ANSWER");
     expect(c.handled.map((r) => r.seat)).toEqual(["claude_code"]);
 
-    // On, with the paid search model failing: Codex takes it, last, in the same run.
+    // On: Codex takes it right after Claude Code, in the same run, and the paid search model is never asked
+    // (owner, 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last).
     await t.db.prepare("DELETE FROM subscription_seat_device").run();
     await t.db.prepare("DELETE FROM subscription_seat_run").run();
     await backupSwitch(true);
     await awake("claude_code", true);
     await awake("codex", true);
     c = claimer(["claude_code", "codex"], { outOfUsage: ["claude_code"] });
-    v = vendors({ fail: true });
+    v = vendors();
     const { run } = await runAi(env(), IMPORTANT, { fetchImpl: v.fetchImpl });
     await c.stop();
     expect(run.status, run.failure_reason ?? "").toBe("COMPLETED");
     expect(run.output_text).toContain("SEAT SEARCH ANSWER (codex)");
     expect(c.handled.map((r) => r.seat)).toEqual(["claude_code", "codex"]);
-    expect(v.models.length, "the paid search model was asked before her Codex").toBeGreaterThan(0);
+    expect(v.models, "her Codex was asked before the paid search model").toEqual([]);
   }, 90_000);
 
   it("falls through to the paid search model when the seat answers without searching — never to memory", async () => {

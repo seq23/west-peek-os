@@ -562,7 +562,7 @@ function BackupLanesSwitch() {
       </label>
       <p id="backup-lanes-what" className="small" data-testid="backup-lanes-state">
         {data.on
-          ? "On: agy, then Codex, on your own plans, take work only after West Peek's own Claude cannot."
+          ? "On: Codex, then agy, on your own plans, take work after West Peek's own Claude plan cannot, before its capped API credit."
           : "Off: only West Peek's Claude (its seat, then its Claude API key) does the work. agy and Codex are not used."}
         {data.changed_at ? ` Last changed ${readableDate(data.changed_at)}.` : ""}
       </p>

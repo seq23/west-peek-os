@@ -99,8 +99,8 @@ export function jobClassFor(kind, phase, roles = loadRoles()) {
 
 /**
  * HER BACKUP ACCOUNTS (agy, Codex) ARE OFF UNLESS HER SWITCH IS ON (10 Dec 2026): the same rule as the Worker's
- * seatOrder.ts#lanesFor, read from the one list's `backup` block. Off: dropped from every kind. On: placed after West
- * Peek's own Claude lanes, in the block's order. Pure.
+ * seatOrder.ts#lanesFor, read from the one list's `backup` block. Off: dropped from every kind. On: placed right after
+ * West Peek's own Claude plan seat, in the block's order (Codex, then agy), ahead of the capped Claude API. Pure.
  */
 export function lanesWithBackup(table, workClass, backupOn = false) {
   const steps = table.kinds?.[workClass]?.lanes ?? [];
@@ -115,7 +115,7 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
 
 /**
  * The chiefs' session seats on the Mac, in the plan's order (chief_session.lanes, her ruling 14 Dec 2026):
- * "claude_code", then "agy:<model>" and "codex" only when her backup switch is on, then "claude_api" last. The free
+ * "claude_code", then "codex" and "agy:<model>" only when her backup switch is on, then "claude_api" last. The free
  * lanes are not here: they draft in the Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
  */
 export function chiefSeats(table, backupOn = false) {
