@@ -182,11 +182,16 @@ export function update(root, { ref } = {}) {
     if (gate.status !== 0) return { stop: `NAMED STOP [LIBRARY_CHECK_FAILED] the library's own check did not pass; nothing copied\n${gate.stdout}` };
     const { out } = paths(root);
     const copied = {}, waiting = [], removed = [];
+    // Every refusal is decided before any file changes, so a stop leaves the copies and methods.json as they were.
+    const present = config.use.filter((name) => fs.existsSync(path.join(lib.dir, LIB_PATH, name, "SKILL.md")));
+    for (const name of present) {
+      const dest = path.join(out, name);
+      if (fs.existsSync(dest) && !isGenerated(dest)) return { stop: `NAMED STOP [OWN_SKILL_IN_THE_WAY] .claude/skills/${name} is this repo's own skill; rename one of them. Nothing was changed.` };
+    }
     for (const name of config.use) {
       const src = path.join(lib.dir, LIB_PATH, name);
-      if (!fs.existsSync(path.join(src, "SKILL.md"))) { waiting.push(name); continue; }
+      if (!present.includes(name)) { waiting.push(name); continue; }
       const dest = path.join(out, name);
-      if (fs.existsSync(dest) && !isGenerated(dest)) return { stop: `NAMED STOP [OWN_SKILL_IN_THE_WAY] .claude/skills/${name} is this repo's own skill; rename one of them` };
       fs.rmSync(dest, { recursive: true, force: true });
       copied[name] = {};
       for (const f of listFiles(src)) {
@@ -273,6 +278,16 @@ function selfTest() {
   mk(path.join(lib, LIB_PATH, "own", "SKILL.md"), "---\nname: own\ndescription: Same name.\n---\n\nTheirs.\n");
   ok(update(repo).stop?.includes("OWN_SKILL_IN_THE_WAY") && fs.readFileSync(path.join(repo, ".claude", "skills", "own", "SKILL.md"), "utf8").includes("Mine."),
     "a library method never overwrites this repo's own skill of the same name");
+  cfg(["tidy"]);
+  update(repo);
+  const before = fs.readFileSync(path.join(repo, ".claude", "skills", "tidy", "SKILL.md"), "utf8");
+  mk(path.join(lib, LIB_PATH, "tidy", "SKILL.md"), "---\nname: tidy\ndescription: Use when tidying.\n---\n\n# Tidy\n\nDo it better.\n");
+  const kept = JSON.parse(fs.readFileSync(path.join(repo, "skills", "methods.json"), "utf8"));
+  fs.writeFileSync(path.join(repo, "skills", "methods.json"), JSON.stringify({ ...kept, use: ["tidy", "own"] }));
+  const stopped = update(repo);
+  fs.writeFileSync(path.join(repo, "skills", "methods.json"), JSON.stringify(kept));
+  ok(stopped.stop?.includes("OWN_SKILL_IN_THE_WAY") && fs.readFileSync(path.join(repo, ".claude", "skills", "tidy", "SKILL.md"), "utf8") === before && codes().length === 0,
+    "a refused update changes nothing: an earlier method is not half-updated, and --check still passes");
   mk(path.join(repo, "skills", "methods.json"), JSON.stringify({ library: "someone/else", path: LIB_PATH, use: ["tidy"] }));
   ok(check(repo).stop?.includes("WRONG_LIBRARY"), "methods come only from seq-bin's methods/");
 
