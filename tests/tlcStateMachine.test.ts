@@ -236,7 +236,8 @@ describe("TLC 5-stage state machine", () => {
     expect(queued.body).toContain(PILOT_WORDS);
 
     const unlocked = await unlockEvent(env.WP_OS_DB, "tlc_2027-08", "Venue double-booked");
-    expect(unlocked.event.stage).toBe("IDEA");
+    // Since 16 Dec 2026 a pilot is pitched like any club, so an unlocked pilot goes back to finding sponsors.
+    expect(unlocked.event.stage).toBe("SPONSOR_SEARCH");
     expect(unlocked.event.locked_at).toBeNull();
     expect(unlocked.voidedCards).toBe(1);
     expect(unlocked.voidedMessages).toBe(1);

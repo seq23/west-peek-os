@@ -26,11 +26,17 @@ export async function handsOffOn(env: Env): Promise<boolean> {
 export interface HandsOffCoverage { ok: boolean; reason: string }
 
 /**
+ * 1 when the reply's samples are READY and carry no price she put in, else 0 (for `replyWaitsForHer`'s samples_free).
+ * Reads `r.samples_id` from a `tlc_brand_reply` aliased r.
+ */
+export const SAMPLES_FREE_SQL = `COALESCE((SELECT CASE WHEN s.state = 'READY' AND COALESCE(NULLIF(TRIM(s.approved_prices_json), ''), '[]') = '[]' THEN 1 ELSE 0 END FROM tlc_samples s WHERE s.id = r.samples_id), 0)`;
+
+/**
  * May this request go on the hands-off policy's decision? Only when, read now:
  *   - hands-off mode is on, the brand-send switch is on and no spam pause stands;
  *   - it is an `email.send` on the TLC brand-sales lane;
  *   - it is a drip email (any step), or a drafted answer that `replyWaitsForHer` lets through and whose request
- *     carries no file and no words about money or terms.
+ *     carries no words about money or terms and no file, except, on a free samples reply, that samples' own PDF.
  */
 export async function handsOffCovers(env: Env, requestId: string): Promise<HandsOffCoverage> {
   if (!(await handsOffOn(env))) return { ok: false, reason: "hands_off_mode_off" };
@@ -43,14 +49,21 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
   const drip = await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first();
   if (drip) return { ok: true, reason: "drip_email" };
   const reply = await env.WP_OS_DB.prepare(
-    "SELECT kind, intent, draft_body, draft_subject, samples_id, agreed_slot, offered_slots_json, attachments_json, round FROM tlc_brand_reply WHERE effect_request_id = ?1",
-  ).bind(requestId).first<Parameters<typeof replyWaitsForHer>[0]>();
+    `SELECT r.kind, r.intent, r.draft_body, r.draft_subject, r.samples_id, r.agreed_slot, r.offered_slots_json, r.attachments_json, r.round,
+            ${SAMPLES_FREE_SQL} AS samples_free, (SELECT s.pdf_name FROM tlc_samples s WHERE s.id = r.samples_id) AS samples_pdf_name
+       FROM tlc_brand_reply r WHERE r.effect_request_id = ?1`,
+  ).bind(requestId).first<Parameters<typeof replyWaitsForHer>[0] & { samples_pdf_name: string | null }>();
   if (!reply) return { ok: false, reason: "not_a_drip_email_or_answer" };
   const waits = replyWaitsForHer(reply);
   if (waits) return { ok: false, reason: `answer_waits_for_her: ${waits}` };
   let payload: { subject?: unknown; text?: unknown; attachments?: unknown };
   try { payload = JSON.parse(req.payload_json) as typeof payload; } catch { return { ok: false, reason: "payload_unreadable" }; }
-  if (Array.isArray(payload.attachments) && payload.attachments.length > 0) return { ok: false, reason: "answer_waits_for_her: it carries a file" };
+  const files = Array.isArray(payload.attachments) ? (payload.attachments as Array<{ filename?: unknown; contentType?: unknown }>) : [];
+  // The one file hands-off mode sends: the free samples' own 3-page PDF, by its recorded name, on a samples reply.
+  const samplesPdfOnly = reply.kind === "SAMPLES" && files.length === 1 && typeof reply.samples_pdf_name === "string" && reply.samples_pdf_name.length > 0
+    && files[0]!.filename === reply.samples_pdf_name && files[0]!.contentType === "application/pdf";
+  if (files.length > 0 && !samplesPdfOnly) return { ok: false, reason: "answer_waits_for_her: it carries a file" };
+  if (reply.kind === "SAMPLES" && !samplesPdfOnly) return { ok: false, reason: "answer_waits_for_her: the samples PDF is not the one attached" };
   const words = `${typeof payload.subject === "string" ? payload.subject : ""}\n${typeof payload.text === "string" ? withoutBrandFooter(payload.text) : ""}`;
   if (mentionsMoneyOrCommitment(words)) return { ok: false, reason: "answer_waits_for_her: it is about money or terms" };
   return { ok: true, reason: "plain_answer" };

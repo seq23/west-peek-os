@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, useApi } from "../lib/api";
 import { HowThisWorksFold, RoomsLinks, dayWords, monthWords } from "./RoomsLinks";
+import type { RoomChoice } from "@shared/tlc/roomChoices";
 import { IDEA_FILTERS, backupMonthFor, dedupeIdeas, isSetAside, matchesFilter, matchesSearch, orderIdeas, previewIdeas, type IdeaEntry, type IdeaFilter } from "@shared/tlc/ideasView";
 
 /**
@@ -95,6 +96,8 @@ interface TlcV2Event {
   active_named_sponsors: number;
   max_active_prospects: number;
   readiness: TlcV2Readiness;
+  /** Parker's rooms for this club; picking one fills the venue name and address (16 Dec 2026). */
+  room_choices?: RoomChoice[];
 }
 
 interface TlcV2Sponsor {
@@ -828,6 +831,32 @@ function EventStageCard({ event, onChanged }: { event: TlcV2Event; onChanged: ()
 
       {!isTerminal && (
         <div style={{ marginTop: "12px" }}>
+          {!isLocked && (event.room_choices?.length ?? 0) > 0 && (
+            <div className="form-row">
+              <label>
+                Parker&apos;s rooms
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const room = event.room_choices?.find((r) => r.name === e.target.value);
+                    if (!room) return;
+                    setVenueName(room.name);
+                    setVenueAddress(room.address ?? "");
+                    setMsg({ kind: "ok", text: `${room.name} filled in. ${room.address ? "Check the address, then" : "Add its address, then"} type the confirmed date and RSVP link and Lock. ${room.note}` });
+                  }}
+                  data-testid={`tlc-room-pick-${event.id}`}
+                >
+                  <option value="">Pick a room Parker found…</option>
+                  {event.room_choices!.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name}
+                      {r.address ? ` · ${r.address}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
           <div className="form-row">
             <label>
               Venue name
