@@ -664,6 +664,18 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
   }
 
   /*
+   * Wren's weekly learn (0339, 16 Dec 2026): a deterministic read of the last seven days, at most six lines, as
+   * the run's summary. No model, no card, no email: Monday's session email to Sequoia carries the lines.
+   */
+  if (job.job_key === "wren_weekly_learn") {
+    const { readWeeklyLearn, describeWeeklyLearn } = await import("./weeklyLearn");
+    const lines = describeWeeklyLearn(await readWeeklyLearn(env, now, job.firm_scope));
+    const unread = lines.filter((l) => /: not read \(/.test(l)).length;
+    if (unread === 3) return { status: "FAILED", summary: lines.join("\n"), artifacts };
+    return { status: "SUCCEEDED", summary: lines.join("\n"), artifacts };
+  }
+
+  /*
    * Preston's weekly first-close readiness (0287, 31 Oct 2026). Same shape as Walker's duties: the
    * job reads the fund records and opens the week's card; the employee sweep does the writing.
    */

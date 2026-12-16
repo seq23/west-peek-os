@@ -82,6 +82,8 @@ export interface ExecEmailInput {
    * (owner ruling 7 Dec 2026: visibility only, NO hard daily dollar budget cap).
    */
   chiefSpendSummary?: string | null;
+  /** Wren's weekly learn (0339): Monday's lines, at most six, as their own section. */
+  weeklyLearnLines?: string[] | null;
 }
 
 export interface ChiefDailySpendEntry {
@@ -423,9 +425,12 @@ export function laidOutProblems(e: RenderedExecEmail): string[] {
 export function renderExecEmail(input: ExecEmailInput): RenderedExecEmail {
   if (input.laidOut) return input.laidOut;
   const spendLine = (input.chiefSpendSummary ?? "").trim();
-  const rawSections = spendLine
-    ? [...input.sections, { label: "Chief activity (24h)", bullets: [spendLine] }]
-    : input.sections;
+  const learnLines = (input.weeklyLearnLines ?? []).map((l) => l.trim()).filter(Boolean).slice(0, SECTION_MAX_LINES);
+  const rawSections = [
+    ...input.sections,
+    ...(spendLine ? [{ label: "Chief activity (24h)", bullets: [spendLine] }] : []),
+    ...(learnLines.length ? [{ label: "Weekly learn", bullets: learnLines }] : []),
+  ];
   const sections = normaliseSections(rawSections);
   const said = boldNumbers(oneLine(input.tldr).replace(/^\**\s*TL;DR:?\**\s*/i, ""));
   const tldr = input.ask ? `${actionAskLine(input.ask)} ${said}` : said;
