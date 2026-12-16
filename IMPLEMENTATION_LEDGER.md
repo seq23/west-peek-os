@@ -7703,3 +7703,21 @@ system never reaches the other.
   library from the Mac. Nothing on the Mac was moved.
 - `tests/methodsSync.test.ts` runs `--check` (a hand edit, a stale add-on, an unlisted copy or nothing copied fails)
   and `--self-test`. No Worker code changed.
+
+## 16 Dec 2026 — Sponsor and LP sales methods, two buyer cards, scored baselines
+
+Why: Wynn's first brand emails went to shared inboxes (press@, hello@, team@), and no method told Wesley how to
+find who actually decides inside an LP. The approved system plan of 15 Dec asked for both methods, a POV card for
+each buyer, and one scored test per method.
+- `library.ts`: `name_the_person_before_the_pitch` (brand_sponsorship_revenue: our own records and Network OS first,
+  one named person read off a live page, a shared inbox is not a contact, a guessed address is not a found one,
+  Sequoia approves email 1) and `map_who_decides` (lp_fundraising: who signs, screens and can say no, by LP shape
+  including a wealth platform or brokerage; each seat sourced and dated; LP_PRIVATE; a partner makes every contact).
+  Plain text so both can move into the shared seq-bin methods folder unchanged.
+- `povCards.ts`: two cards in the seq-bin card format (a brand's partnerships manager deciding whether to pay for a
+  Learning Club room; an LP reading the fund update), with `povCardProblems`, the same five-part check as
+  `pov --check`. The sponsor card follows the approved pitch: leads only from guests who opted in, never the list.
+- `tests/agent-scores/wynn.json` and `wesley.json`: one scored test set per method in seq-bin's agent-test format.
+  Baseline 16 Dec 2026 with seq-bin `pov-gates.mjs score`: wynn 6/6, wesley 5/5.
+- Tests: `tests/povCards.test.ts`. No brand, person or LP names in any committed file. The researched brand list,
+  one-pager and packet are in a private doc, not in this repository. Nothing was sent and nothing was deployed.

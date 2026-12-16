@@ -274,6 +274,21 @@ export const SKILL_LIBRARY: readonly DepartmentSkills[] = [
         ],
       },
       {
+        key: "map_who_decides",
+        title: "Map who decides inside an LP before asking for anything",
+        when: "Adding or advancing an LP prospect, before a partner meets one, and before any material is shared.",
+        guidance: [
+          "Every LP gets a map, not a name: who signs, who screens and recommends, who can say no, and who we actually know there. One contact on the record is a starting point, not a map.",
+          "Know the shape before you fill in names. A family office: the principal signs, a CIO or investment lead screens, and someone runs the principal's calendar. A fund of funds: a committee decides, one partner sponsors you in it, and an analyst writes the memo. An institution: a board or investment committee, a consultant who keeps the approved list, and a staff member who owns emerging managers. A wealth platform or brokerage: a due diligence team approves the fund for the platform first, and only then can an adviser place clients in it.",
+          "Fill each seat from something you can point to: a public page, a filing, or a conversation a partner logged. Every seat carries its source and the date. A seat you cannot fill says unknown; never guess one.",
+          "Look for the way in through the network first. Someone in Network OS who knows the screener is worth more than a cold line to the person who signs.",
+          "Say whose yes comes first and what that person needs to see. The analyst needs the diligence answers; the principal needs to trust the people. Sending the principal a deck the analyst has not seen skips a seat, and it usually costs one.",
+          "Mark the blockers at the door: a consultant's approved list, a track-record minimum, a mandate that rules out first funds, or a platform that only lists funds above a size. Each of those is a no today, whatever the principal says.",
+          "The map is private. LP names, people and amounts live in the database under LP_PRIVATE, never in a file, a commit, or a message outside the firm.",
+          "You map and you draft. A partner makes every contact.",
+        ],
+      },
+      {
         key: "claims_carry_evidence",
         title: "What the firm may say about itself",
         when: "Drafting anything an LP reads — a deck, an update, a diligence answer, a claim about the platform.",
@@ -911,6 +926,23 @@ export const SKILL_LIBRARY: readonly DepartmentSkills[] = [
   {
     machineKey: "brand_sponsorship_revenue",
     skills: [
+      {
+        key: "name_the_person_before_the_pitch",
+        title: "Research the brand and find the person who decides, before the first pitch",
+        when: "Before a brand goes on a club's prospects, and before email 1 is drafted for it.",
+        guidance: [
+          "Start in our own records, not the web. Look for the brand in the club's prospects, the way-in rows and the TLC deal rows first. If someone here has already talked to them, that thread is the way in, and a cold email would cross it.",
+          "Then look in the network. Someone in Network OS who works there, or used to, beats any page you can find. Say who it is and how warm, and leave the ask to a partner.",
+          "Read what the brand already pays for in New York: events it hosted or backed this year, who those events were for, and which of our club topics it touches. Fit is one sentence a stranger would agree with, tied to this club's topic, not to AI in general.",
+          "Name one person whose job is partnerships, events, community or brand marketing, read off a live page: their profile, the company's team or press page, a talk or panel listing. Record the page, the date you read it and their title exactly as the page writes it.",
+          "Pick the person who signs a room this size, not the most senior name. At a large company that is usually the events, partnerships or community lead; a VP of brand rarely signs a $5,000 room. At a startup of about 50 people or fewer it is usually the head of marketing or a founder.",
+          "A shared inbox is not a contact. press@, hello@, team@, info@ and contact@ count as no contact found, however quickly they reply.",
+          "A guessed address is not a found one. A guess goes to the address check and is used only once it passes, and the person still has to be on the page you recorded.",
+          "No page, no name. If you cannot find the person, the way-in row stays open and lists the pages you checked, so nobody checks them twice.",
+          "Write down what you could not check. 'Title read 16 Dec 2026, address not verified' is worth more than a confident row that turns out wrong.",
+          "This is research, not outreach. You find and record. Sequoia approves email 1 before anything goes to a brand.",
+        ],
+      },
       {
         key: "fit_before_money",
         title: "Finding the sponsor the room already needed",
