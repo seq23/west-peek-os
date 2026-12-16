@@ -84,6 +84,8 @@ export interface ExecEmailInput {
   chiefSpendSummary?: string | null;
   /** Wren's weekly learn (0339): Monday's lines, at most six, as their own section. */
   weeklyLearnLines?: string[] | null;
+  /** The run and cost log (operating map step 5): the last 24h of runs, AI spend and time saved, its own section. */
+  runLogLines?: string[] | null;
 }
 
 export interface ChiefDailySpendEntry {
@@ -426,9 +428,10 @@ export function renderExecEmail(input: ExecEmailInput): RenderedExecEmail {
   if (input.laidOut) return input.laidOut;
   const spendLine = (input.chiefSpendSummary ?? "").trim();
   const learnLines = (input.weeklyLearnLines ?? []).map((l) => l.trim()).filter(Boolean).slice(0, SECTION_MAX_LINES);
+  const runLog = (input.runLogLines ?? []).map((l) => l.trim()).filter(Boolean).slice(0, SECTION_MAX_LINES);
   const rawSections = [
     ...input.sections,
-    ...(spendLine ? [{ label: "Chief activity (24h)", bullets: [spendLine] }] : []),
+    ...(runLog.length ? [{ label: "Runs, cost and time saved (24h)", bullets: runLog }] : spendLine ? [{ label: "Chief activity (24h)", bullets: [spendLine] }] : []),
     ...(learnLines.length ? [{ label: "Weekly learn", bullets: learnLines }] : []),
   ];
   const sections = normaliseSections(rawSections);
