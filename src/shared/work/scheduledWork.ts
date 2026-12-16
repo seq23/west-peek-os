@@ -76,6 +76,14 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
     why: "So assigning work to an employee means it gets done, and \"in progress\" means somebody is actually on it.",
     deliveredBy: ["the firm"],
   },
+  wren_weekly_learn: {
+    what:
+      "Every Monday Wren reads the last seven days from the firm's own records: the jobs that ran clean, the ones " +
+      "that failed and why, the feedback you gave on deliverables, and the skills adopted a week ago, asked whether " +
+      "they helped. At most six lines, in her Monday email to Sequoia. It reads only and decides nothing.",
+    why: "So each week starts from what actually worked, and an idea that was kept gets checked a week later instead of forgotten.",
+    deliveredBy: ["Wren"],
+  },
   fund_first_close_readiness: {
     what:
       "Every Tuesday Preston reads the fund records — the first close date, the LP records, signed and soft " +

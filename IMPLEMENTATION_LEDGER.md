@@ -7780,3 +7780,21 @@ hands-off mode off, every rule reads exactly as before. No switch was flipped.
 - Tests: `tests/tlcTwoStops.test.ts`, `tests/tlcHandsOff.test.ts` (samples and call cases, authorizer), and updated
   pilot expectations in `tests/tlcSendChecks.test.ts`, `tests/tlcNamedPersonPilot.test.ts`,
   `tests/tlcStateMachine.test.ts`. Run by CI on the PR; not run locally. Nothing deployed.
+
+## 16 Dec 2026 — Wren's weekly learn: a Monday look at what worked
+
+The owner's operating map, build step 3 ("Simone and Wren each run a Monday look at what worked, move kept ideas to
+built, and check a week later whether they helped"). Boss OS's half is Simone's job there; this is Wren's half here.
+
+- Job `wren_weekly_learn` (migration `0339`), WEEKLY, Monday 14:00 UTC (before her 16:00 daily wake), on `aie_wren`,
+  budget 0, INTERNAL, ACTIVE. Seeded with `INSERT … SELECT … WHERE NOT EXISTS`.
+- `services/weeklyLearn.ts`: plain SQL over the last seven days. Jobs whose runs all succeeded, jobs with a failed,
+  dead-lettered or refused run (with the first error), partner feedback verdicts on deliverables, and firm skills
+  adopted 7 to 14 days ago ("did they help?"). At most six lines; a part that cannot be read says so. No `runAi`,
+  no card, no email, no authorize-gated effect, no new action key: AI prepares, partners decide.
+- `jobs.ts` branch returns the lines as the run's summary (FAILED only when nothing could be read).
+- Delivery: Wren's daily session email to Sequoia carries Monday's lines as a "Weekly learn" section
+  (`sessionEmail` fourth argument, `renderExecEmail`), only when the job succeeded in the last day. Sequoia only:
+  Wren is her chief of staff. Not the retired weekly MP review (0198), which stays archived.
+- Tests: `tests/weeklyLearn.test.ts` (new), plus `seededJobs`, `execEmail`, `jobs`, `fundFirstClose` run locally.
+  PROVEN locally; UNPROVEN on the remote cron until its first Monday run.

@@ -780,8 +780,12 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     const spend = / daily session$/.test(card.title)
       ? await chiefDailySpendSummary(env, card.firm_scope).then((s) => s.line).catch(() => null)
       : null;
+    // Wren's weekly learn (0339): her daily session's email carries Monday's lines, when the job ran in the last day.
+    const learn = card.owner_id === "aie_wren" && / daily session$/.test(card.title)
+      ? await import("./weeklyLearn").then((m) => m.latestWeeklyLearnLines(env, new Date(), card.firm_scope)).catch(() => null)
+      : null;
     await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` },
-      sessionEmail(card.title, report.reply, spend));
+      sessionEmail(card.title, report.reply, spend, learn));
   }
   return finish(env, card.id, report.reply, report.asks, row.source);
 }
@@ -791,14 +795,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
  * "every Monday send me X" arrived as "Wren: done — Wren daily session"). The first paragraph is the TL;DR; the lines
  * after it are the points.
  */
-export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null) {
+export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null, weeklyLearnLines?: string[] | null) {
   const [first = "", ...rest] = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
   const points = rest.flatMap((part) => part.split("\n")).map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
   const what = / daily session$/.test(title) ? "today's note" : title;
   // The email lane needs two labelled sections: the job in its own words, then what the session found.
   return { what, tldr: first.replace(/\s+/g, " ").slice(0, 600), tldrBullets: [] as string[],
     sections: [{ label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
-    details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}) };
+    details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}), ...(weeklyLearnLines?.length ? { weeklyLearnLines } : {}) };
 }
 
 async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string): Promise<SessionOutcome> {
