@@ -394,6 +394,26 @@ export function checkStateOf(checks) {
   return "PENDING";
 }
 
+/**
+ * A CONFLICTING PR RUNS NO CHECKS (16 Dec 2026, wc_540eb071, topbarz-voting #43). GitHub starts no pull_request
+ * workflow on a PR that conflicts with main, so "no checks yet" never ends: three BUILDs each watched 25 minutes of
+ * PENDING and the card blocked as tried-and-could-not-finish. No checks plus CONFLICTING is its own state, at once.
+ */
+export function stateWithMergeable(checks, mergeable) {
+  const state = checkStateOf(checks);
+  return state === "PENDING" && (!Array.isArray(checks) || checks.length === 0) && String(mergeable ?? "").toUpperCase() === "CONFLICTING" ? "CONFLICT" : state;
+}
+
+/**
+ * A SPENT BRANCH (16 Dec 2026, wc_540eb071): the job's branch whose PR already merged, with nothing pushed since.
+ * Squash-merged, its commits are not main's, so building on it again re-carries the landed change and the new PR
+ * conflicts with main. Returns the merged PR when origin's head of the branch is that PR's head, else null. Pure.
+ */
+export function spentBranchPr(mergedPrs, remoteHead) {
+  if (!remoteHead || !Array.isArray(mergedPrs)) return null;
+  return mergedPrs.find((p) => p && p.headRefOid && String(p.headRefOid) === String(remoteHead)) ?? null;
+}
+
 /** "the logo — the header" → { item, where }; anything else is returned as it came. */
 export function splitMaterial(m) {
   if (typeof m !== "string") return m;
@@ -1289,6 +1309,7 @@ export async function ensureWorktree(repoPath, names, phase, progress) {
       progress(`removed ${names.worktree}: a clean checkout of ${theirs.stdout.trim()}, not this job's repo`);
     }
   }
+  if (phase === "BUILD" && !names.stagedFrom) await restartSpentBranch(repoPath, names, progress);
   if (!existsSync(names.worktree)) {
     mkdirSync(path.dirname(names.worktree), { recursive: true });
     const remote = await git(repoPath, "ls-remote", "--heads", "origin", names.branch);
@@ -1318,6 +1339,33 @@ export async function ensureWorktree(repoPath, names, phase, progress) {
       /* the model can npm ci if it needs to */
     }
   }
+}
+
+/**
+ * A new BUILD on a branch whose PR already merged starts again from main (see `spentBranchPr`): the merged branch
+ * is deleted on origin (main holds its change; the PR keeps its own copy) and the worktree, if clean, moves to
+ * origin/main. An unreadable state changes nothing; a worktree holding unpushed work is left as it is.
+ */
+async function restartSpentBranch(repoPath, names, progress) {
+  let spent = null;
+  try {
+    const remote = (await git(repoPath, "ls-remote", "--heads", "origin", names.branch)).stdout.trim().split(/\s+/)[0];
+    if (!remote) return;
+    const { stdout } = await sh("gh", ["pr", "list", "--head", names.branch, "--state", "merged", "--json", "number,headRefOid", "--limit", "20"], { cwd: repoPath });
+    spent = spentBranchPr(JSON.parse(stdout), remote);
+  } catch {
+    return;
+  }
+  if (!spent) return;
+  if (existsSync(names.worktree)) {
+    const dirty = (await git(names.worktree, "status", "--porcelain")).stdout.trim();
+    const ahead = (await git(names.worktree, "log", "--oneline", `origin/${names.branch}..HEAD`).catch(() => ({ stdout: "" }))).stdout.trim();
+    if (dirty || ahead) return;
+  }
+  await git(repoPath, "push", "-q", "origin", "--delete", names.branch).catch(() => {});
+  await git(repoPath, "fetch", "origin", "--prune", "-q").catch(() => {});
+  if (existsSync(names.worktree)) await git(names.worktree, "checkout", "-q", "-B", names.branch, "origin/main");
+  progress(`${names.branch}: its PR #${spent.number} already merged, so this build starts again from main`);
 }
 
 /** The branch head in the worktree, or null when git cannot say (a failed read never fakes "changed"). */
@@ -1602,6 +1650,10 @@ async function watchChecks(worktree, number, signal, progress) {
       } catch {
         last = { state: "PENDING", url: null };
       }
+    }
+    if (last.state === "PENDING" && last.url === null) {
+      const mergeable = await sh("gh", ["pr", "view", String(number), "--json", "mergeable"], { cwd: worktree }).then((r) => JSON.parse(r.stdout).mergeable, () => null);
+      if (stateWithMergeable([], mergeable) === "CONFLICT") last = { state: "CONFLICT", url: null };
     }
     progress(`checks on #${number}: ${last.state}`);
     if (last.state !== "PENDING") return last;
@@ -2127,7 +2179,7 @@ async function runPhase(job, ctx) {
       // 15 Nov 2026: what the built pages still SHOW as not done, read from their text (never a class name).
       visible_placeholders: visiblePlaceholders(pageTextsOf(names.worktree)).slice(0, 50),
       ...carried,
-      reason: checks.state === "GREEN" ? undefined : `checks are ${checks.state} on ${pr.url}`,
+      reason: checks.state === "GREEN" ? undefined : checks.state === "CONFLICT" ? `${pr.url} conflicts with main, so GitHub runs no checks on it: merge origin/main into the branch, keep main's landed changes, and push` : `checks are ${checks.state} on ${pr.url}`,
       notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim(),
     };
   }
@@ -3093,6 +3145,12 @@ function selfTest() {
     ["one failure makes RED", () => checkStateOf([{ state: "SUCCESS" }, { state: "FAILURE" }]) === "RED"],
     ["a pending check is PENDING", () => checkStateOf([{ state: "SUCCESS" }, { state: "PENDING" }]) === "PENDING"],
     ["no checks is PENDING, not green", () => checkStateOf([]) === "PENDING"],
+    ["16 Dec 2026: no checks on a CONFLICTING PR is CONFLICT at once, never 25 minutes of PENDING", () =>
+      stateWithMergeable([], "CONFLICTING") === "CONFLICT" && stateWithMergeable([], "MERGEABLE") === "PENDING" && stateWithMergeable([], "UNKNOWN") === "PENDING" &&
+      stateWithMergeable([{ state: "PENDING" }], "CONFLICTING") === "PENDING" && stateWithMergeable([{ state: "SUCCESS" }], "CONFLICTING") === "GREEN"],
+    ["16 Dec 2026: a branch whose merged PR has origin's head is spent; one pushed to since is not", () =>
+      spentBranchPr([{ number: 41, headRefOid: "abc" }], "abc")?.number === 41 && spentBranchPr([{ number: 41, headRefOid: "abc" }], "def") === null &&
+      spentBranchPr([], "abc") === null && spentBranchPr(null, "abc") === null && spentBranchPr([{ number: 41, headRefOid: "abc" }], "") === null],
     ["a staged rebuild builds on <branch>-next and stays there; the partner's branch and a PLAN never are", () =>
       stagedBranchFor({ phase: "BUILD", rebuild: { intent: "CHANGES", stage: true } }, "work/wpc-a") === "work/wpc-a-next" &&
       stagedBranchFor({ phase: "BUILD", rebuild: { intent: "CHANGES" }, pr: { branch: "work/wpc-a-next" } }, "work/wpc-a") === "work/wpc-a-next" &&

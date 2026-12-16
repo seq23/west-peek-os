@@ -5,6 +5,17 @@ import { propertiesIn, type WebProperty } from "../../shared/intake/webPropertyC
 import { sentencesOf, vetoOf } from "../../shared/text/wholeSentence";
 
 /**
+ * "HEY PORTER!" IS NOT A HAND-OFF (16 Dec 2026, wc_540eb071). Scooter opened two replies to Porter's own card with
+ * "Hey Porter!"; the first read returned handOffTo "Porter", and Scooter got "not handed off" emails twice. Handing
+ * a card to the employee who already owns it changes nothing, so it is no hand-off at all: structure (the card's
+ * owner), never a word list. Any other name still goes through the ownership path as before.
+ */
+export function namesItsOwnOwner(handOffTo: string, ownerId: string | null | undefined): boolean {
+  const named = handOffTo.trim().toLowerCase().replace(/^@/, "");
+  return Boolean(ownerId) && /^aie_/.test(ownerId!) && named.length > 0 && (ownerId === named || ownerId === `aie_${named}` || ownerId === `aie_${named.split(/\s+/)[0]}`);
+}
+
+/**
  * THE FIRST READ DECIDES (owner ruling, 19 Nov 2026). Claude's first read of a partner email (partnerUnderstood.ts,
  * its `DECISION:` line) is the authority for what moves a Porter job: land, rebuild, which site, a hand-off refusal,
  * plan approval. The keyword rules are the last-resort fallback, used only when no first read exists once the
@@ -130,10 +141,10 @@ export async function decideReplyWords(
     .first<{ from_card_id: string; said_by: string; body: string; thread_token: string | null }>();
   if (!steer) return;
   const card = await env.WP_OS_DB.prepare(
-    "SELECT id, firm_scope, state, requested_by_email, secondary_partner_email, held_reason, block_answered_at, block_answered_by FROM work_card WHERE id = ?1",
+    "SELECT id, firm_scope, state, owner_id, requested_by_email, secondary_partner_email, held_reason, block_answered_at, block_answered_by FROM work_card WHERE id = ?1",
   )
     .bind(steer.from_card_id)
-    .first<{ id: string; firm_scope: string; state: string; requested_by_email: string | null; secondary_partner_email: string | null; held_reason: string | null; block_answered_at: string | null; block_answered_by: string | null }>();
+    .first<{ id: string; firm_scope: string; state: string; owner_id: string | null; requested_by_email: string | null; secondary_partner_email: string | null; held_reason: string | null; block_answered_at: string | null; block_answered_by: string | null }>();
   const { partnerByEmail, partnerFor } = await import("../../shared/registry/partners");
   const partner = partnerByEmail(steer.said_by);
   const { isTakenOver } = await import("../../shared/work/takeover");
@@ -179,7 +190,7 @@ export async function decideReplyWords(
     !i ? "no hand-off" : i.kind === "TAKE_BACK" ? "take back" : i.kind === "HAND_OFF" ? `hand to ${i.to?.firstName ?? i.named}` : `unsure: ${i.to.firstName}?`;
   let readIntent: ReturnType<typeof ownershipIntentIn> = null;
   if (d?.takeBack) readIntent = { kind: "TAKE_BACK" };
-  else if (d?.handOffTo) {
+  else if (d?.handOffTo && !namesItsOwnOwner(d.handOffTo, card.owner_id)) {
     const to = partnerFor(d.handOffTo);
     readIntent = { kind: "HAND_OFF", to, named: to ? to.firstName : d.handOffTo };
     // ANCHORED TO HIS WORDS (replay of #556 on main, 20 Nov): a hand-off only acts at once when the sentence naming that
