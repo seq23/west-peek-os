@@ -4,7 +4,8 @@ These are the West Peek OS specifics for this method and its section files.
 
 ### From SKILL.md
 
-- An agent she talks to here (the fund-side chief of staff, the partner's chief of staff, any new one) passes "does it feel like talking to Claude" before it lands, reached the way she reaches it (os@ email or the fund's OS page).
+- Her own brain, which holds the 19 Nov 2026 quality-bar ruling, is kept in Boss OS and read on the Mac under `~/Brains/`; this repo has no copy.
+- An agent she talks to here (Wren, her chief of staff; Walker, Scooter's; any new one) passes "does it feel like talking to Claude" before it lands, reached the way she reaches it (os@ email or the fund's OS page).
 
 ### From design-references/tokens-and-wording.md
 
