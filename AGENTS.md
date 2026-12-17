@@ -71,8 +71,10 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   or scooter's approval (new rule. boss os i dont care as much, but for west peek os scooter wants me or him to look at
   anything going out)". Brand emails keep their structure (she approves every draft first; priced ones then go to
   both). Today's code: `src/shared/work/partnerOwnership.ts` (`EITHER-PARTNER-APPROVES`) lets either partner approve
-  a card. TLC hands-off mode (`src/shared/tlc/handsOff.ts`, off until she switches it on) would let sponsor emails and
-  replies go on a policy's decision without either partner. That clashes with this rule and is not settled.
+  a card. **TLC (her ruling, 16 Dec 2026):** TLC sponsor emails and replies wait for Sequoia's yes, and money asks and
+  sponsor yeses go to both partners ("the TLC sponsor emails should come to ME and money asks / yeses come to both of us
+  me and scooter"; "TLC is less than 99.99% handsoff now and that is okay"). TLC hands-off mode
+  (`src/shared/tlc/handsOff.ts`, off) must not send a sponsor email without her yes; its code is not changed here.
 - **Once an LP signs on, that LP and their records belong to West Peek.** LP search runs in Boss OS, and Boss OS jobs,
   code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
 - **Goal, not built: Wren is to take over the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover
