@@ -15,7 +15,7 @@ The gate goes by what the brief declares. It never guesses from the prose:
 - `REVIEW CLASS: launch`: a first public launch is always new.
 
 ## Briefing the panel agent
-- **Who:** use `subagent_type: "claude"` or `"general-purpose"`. A `reviewer` also runs, but only when its brief starts with `PANEL REVIEW:` and names no PR (PR reviewers are still refused). It is never the agent that designed the thing, and never you, the coordinator.
+- **Who:** use `subagent_type: "claude"` or `"general-purpose"`. A `reviewer` also runs, but only when its brief starts with `PANEL REVIEW:` and names no PR (PR reviewers are refused until 1 Jan 2027 and run again from 2 Jan 2027). It is never the agent that designed the thing, and never you, the coordinator.
 - **The brief starts with** `PANEL REVIEW: <the thing, in one line>`, then gives:
   - the design, or the plan, to judge;
   - the business's brain (`~/Brains/<slug>.md`, Settled decisions first);

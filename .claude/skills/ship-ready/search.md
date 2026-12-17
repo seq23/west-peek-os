@@ -1,13 +1,10 @@
----
-name: search-readiness
-description: the owner's SEO / AEO / GEO checklist for every grid site and client site. Use for any search, AI-answer, schema, sitemap, indexing, backlink, authority, social-graph, refresh or new-site/new-repo launch work, and for audits like "why isn't X ranking".
----
+> Section of the `ship-ready` skill (was the `search-readiness` skill). When: the owner's SEO / AEO / GEO checklist for every grid site and client site. Use for any search, AI-answer, schema, sitemap, indexing, backlink, authority, social-graph, refresh or new-site/new-repo launch work, and for audits like "why isn't X ranking".
 
 # Search readiness (her checklist)
 
 **Redesigns keep the search shape** (her call 6 Nov 2026, all sites): a rebrand may change the look, never the headings, answer-first copy, FAQ, schema, service/city words or internal links; after any redesign lands, run this audit for the site and compare item by item with the pre-redesign result; any pass→fail is fixed that day.
 
-Rules: follow `~/.claude/CLAUDE.md` and the site's brain — for the grid, the umbrella brain's Voice + Settled decisions (scope / grid repos, growth loop and waves, backlink network, refresh, protected pages); this skill is only the how-to.
+Rules: follow the repo's `AGENTS.md` and the OS's own rules file and the site's brain — for the grid, the umbrella brain's Voice + Settled decisions (scope / grid repos, growth loop and waves, backlink network, refresh, protected pages); this skill is only the how-to.
 - Work from her checklist in code, not generic SEO advice. Source of truth: `checklist.json` (read the file for the count: host/crawl, every page, entity/structured data, answer engines, discovery/measurement, demand program, links/authority, guards, launch order, free posture, lead-gen + hyperlocal) and `sites.json` (grid sites + coverage manifests).
 - Page: generated (`npm run sites:page`), never hand-edited. A new lesson goes into checklist.json, then regenerate.
 - **Page shape** (what every content page looks like for search and AI answers): below in this file.
@@ -26,13 +23,9 @@ Rules: follow `~/.claude/CLAUDE.md` and the site's brain — for the grid, the u
 
 
 ---
-# Page shape (merged in from page-shape, 19 Nov 2026)
----
-name: page-shape
-description: The one canonical page shape that search engines and AI answer tools (ChatGPT, Perplexity, Gemini, Google AI Overviews) quote and cite — answer first, definition, question headings, lists/tables, sourced facts, FAQ, schema, author and dates. Use when writing, generating, templating, rewriting or auditing ANY content page, guide, question page, programmatic page or landing page, in any repo, and when a site gets traffic but no citations or leads.
----
+> Section of the `ship-ready` skill (was the `page-shape` skill, merged in 19 Nov 2026). When: The one canonical page shape that search engines and AI answer tools (ChatGPT, Perplexity, Gemini, Google AI Overviews) quote and cite — answer first, definition, question headings, lists/tables, sourced facts, FAQ, schema, author and dates. Use when writing, generating, templating, rewriting or auditing ANY content page, guide, question page, programmatic page or landing page, in any repo, and when a site gets traffic but no citations or leads.
 # Page shape (the one canonical shape)
-Rules: follow `~/.claude/CLAUDE.md` (Only important checks stay) and the site's brain; site-wide checks are in this file. This skill is only the shape.
+Rules: follow the repo's `AGENTS.md` and the OS's own rules file (only important checks stay) and the site's brain; site-wide checks are in this file. This skill is only the shape.
 - **Source of truth stays her checklist** (`checklist.json`); each line below cites its item id. A new lesson goes into checklist.json first, then here.
 - **Build the shape in the generator/template**, never by hand per page, and never as a new blocking per-repo validator: the Monday audit and the search-loop gate check it centrally. Lengths are targets: over never fails, under fails only below 75%.
 

@@ -1,7 +1,4 @@
----
-name: make-it-calm
-description: the owner's design standard for every screen, page, dashboard, admin console, operator tool, mock-up and owner email, in every project (built on the approved Today v4 page, 31 Oct 2026). Load whenever she says "make it calm", and before designing, mocking up, restyling or reviewing any UI anyone will operate — especially a non-technical person on a phone.
----
+> Section of the `ship-ready` skill (was the `make-it-calm` skill). When: the owner's design standard for every screen, page, dashboard, admin console, operator tool, mock-up and owner email, in every project (built on the approved Today v4 page, 31 Oct 2026). Load whenever she says "make it calm", and before designing, mocking up, restyling or reviewing any UI anyone will operate — especially a non-technical person on a phone.
 
 Before designing, pick the hero method, layout move and effects from the `design-arsenal` skill (shared bag of named tricks); the brand comes from the business design skill.
 
@@ -12,7 +9,7 @@ Her standard, drawn from the approved Today v4 page and the party-rental /admin 
 every rule below one at a time. Apply them BEFORE showing her anything, so she never asks again.
 Token values and the button word list: `design-references/tokens-and-wording.md`.
 Screens a non-technical operator runs (cards, steps, money): also read `operator-console.md`.
-Rules: follow `~/.claude/CLAUDE.md` (Working with her → Deciding · Answering: mock-ups, discussion mode) and the business brain's Voice + Settled decisions (coaching copy: the `personal` brain); this skill is only the how-to.
+Rules: follow the repo's `AGENTS.md` and the OS's own rules file (deciding; answering: mock-ups, discussion mode) and the business brain's Voice + Settled decisions (coaching copy: the `personal` brain); this skill is only the how-to.
 
 ## Process (required)
 1. **Discussion first, mock-up second, build after her yes.**
