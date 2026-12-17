@@ -3,7 +3,7 @@ import type { Env } from "../env";
 import { operatingStopped } from "../services/chiefControls";
 import { appendEvent } from "../events";
 import { EFFECT_TYPE_ACTION_KEYS } from "../../shared/registry/actionTypes";
-import { authorize, type Actor } from "../services/authorize";
+import { authorize, HOME_FIRM_SCOPE, type Actor } from "../services/authorize";
 import { consumeApprovalCard } from "../services/approvals";
 import { fromAddressFor } from "../services/sendAs";
 import { trySendAsPartner } from "../services/googleConnect";
@@ -18,7 +18,8 @@ import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { brandEmailHtml, withBrandFooter } from "../../shared/tlc/brandFooter";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
-import { GMAIL_COMPOSE_SCOPE, sendViaGmail } from "./googleClient";
+import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailMessage } from "./googleClient";
+import { chiefCalendarEventRequest } from "./chiefGoogleWorkspace";
 import { serviceAccountToken } from "./googleWorkspaceClient";
 import { DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP } from "../../shared/tlc/dripPolicy";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
@@ -549,4 +550,22 @@ function managingPartnerEmails(env: Env): string[] {
   const domain = env.WP_OS_PARTNER_EMAIL_DOMAIN;
   if (!domain) return [...PARTNER_EMAILS];
   return PARTNERS.map((p) => `${p.firstName.toLowerCase()}@${domain}`);
+}
+
+/** Owner-mail replies and Calendar responses use the same authority choke point as other effects. */
+export async function executeChiefReply(env: Env, chief: string, id: string, token: string, message: GmailMessage) {
+  const actor: Actor = { type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] };
+  const decision = await authorize(env, actor, "effect.email.send", { objectType: "chief_reply", objectId: id, firmScope: HOME_FIRM_SCOPE });
+  if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
+  const result = await sendViaGmail(token, { ...message, preserveThreadSubject: true });
+  return result.id && result.threadId === message.threadId ? result : undefined;
+}
+
+export async function executeChiefRsvp(env: Env, chief: string, approvalId: string, token: string, eventId: string,
+    attendee: { email: string; responseStatus: string; comment?: string }, etag: string) {
+  const actor: Actor = { type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] };
+  const decision = await authorize(env, actor, "effect.message.send", { objectType: "chief_calendar_rsvp", objectId: approvalId, firmScope: HOME_FIRM_SCOPE });
+  if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
+  return chiefCalendarEventRequest(token, eventId, { method: "PATCH", headers: { "if-match": etag },
+    body: JSON.stringify({ attendeesOmitted: true, attendees: [attendee] }) });
 }

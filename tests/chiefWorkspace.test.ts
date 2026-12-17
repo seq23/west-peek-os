@@ -12,6 +12,7 @@ const personal = "chief-fixture@example.test";
 const other = "another-fixture@example.test";
 const os = "https://fixture.example";
 const accountUrl = (chief: string) => `/api/workforce/employees/${chief}/google-accounts`;
+const settingsUrl = (chief: string) => `/api/workforce/employees/${chief}/chief-settings`;
 const callback = "/api/chief-google/callback";
 const tokenEndpoint = "https://oauth2.googleapis.com/token";
 const access = "fixture.access.credential";
@@ -151,8 +152,15 @@ it("lets Scooter connect Walker with no typed yes and keeps each chief's Google 
   await connect(personal, "aie_walker", scooter.email);
   const walker = await claimedChief("aie_walker", scooter.email);
   const wren = await claimedChief("aie_wren", owner.email);
-  expect(await (await tool(walker, "list_accounts")).json()).toEqual({ ok: true, accounts: [personal] });
-  expect(await (await tool(wren, "list_accounts")).json()).toEqual({ ok: true, accounts: [] });
+  expect(await (await tool(walker, "list_accounts")).json()).toEqual({
+    ok: true,
+    accounts: [personal],
+    coverage: { [personal]: ["read", "draft", "calendar", "sort", "filters", "drive"] },
+    switches: { auto_send: false, watch: false, reminders_off: true },
+  });
+  expect(await (await tool(wren, "list_accounts")).json()).toEqual({
+    ok: true, accounts: [], coverage: {}, switches: { auto_send: false, watch: false, reminders_off: false },
+  });
   expect(await (await tool(wren, "gmail", { account: personal, path: "messages" })).json()).toMatchObject({ code: "GOOGLE_ACCOUNT_OFF" });
 });
 
@@ -238,7 +246,9 @@ it("enforces the chief hierarchy and stale leases while omitting protected run t
   const wynn = await (await tool(wren, "read_team", { employee: "aie_wynn" })).json() as { evidence: string };
   expect(JSON.parse(wynn.evidence).employee.id).toBe("aie_wynn");
   const walkerDetail = await (await tool(wren, "read_team", { employee: "aie_walker" })).json() as { evidence: string };
-  expect(JSON.parse(walkerDetail.evidence)).toMatchObject({ recentRuns: [{ id: "air_walker_fixture", output: null }] });
+  const walkerRuns = JSON.parse(walkerDetail.evidence).recentRuns as { id: string; output: unknown }[];
+  expect(walkerRuns).toContainEqual(expect.objectContaining({ id: "air_walker_fixture", output: null }));
+  expect(walkerRuns.every((run) => run.output === null)).toBe(true);
   const porterDetail = await (await tool(wren, "read_team", { employee: "aie_porter" })).json() as { evidence: string };
   expect(JSON.parse(porterDetail.evidence).recentRuns).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: "air_chief_private_fixture", output: null }),
@@ -365,10 +375,45 @@ it("leaves a failed revocation off and offers retry until Google accepts it", as
   expect((await request(accountUrl("aie_wren"), owner.email, confirm)).status).toBe(400);
   revokeStatus = 503;
   expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(502);
-  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{ address: personal, enabled: false, disconnecting: true, by_firm: false }] });
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [{
+    address: personal, enabled: false, disconnecting: true, by_firm: false,
+    covers: ["read", "draft", "calendar", "sort", "filters", "drive"],
+  }] });
   expect((await request(accountUrl("aie_wren"), owner.email, { operation: "switch", address: personal, enabled: true })).status).toBe(409);
   revokeStatus = 200;
   expect((await request(accountUrl("aie_wren"), owner.email, { ...confirm, confirm: true })).status).toBe(200);
   expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toEqual({ accounts: [] });
   expect(rows.size).toBe(0);
+});
+
+it("lets only the matching partner read or change inbox settings and stop reminders without changing Google access", async () => {
+  const wren = settingsUrl("aie_wren");
+  const walker = settingsUrl("aie_walker");
+  const defaults = { auto_send: false, watch: false, reminders_off: false };
+  const change = { key: "reminders_off", enabled: true };
+  const own = await request(wren, owner.email);
+  expect(own.headers.get("cache-control")).toBe("no-store");
+  expect(await own.json()).toEqual({ switches: defaults });
+  expect(await (await request(walker, scooter.email)).json()).toEqual({ switches: { ...defaults, reminders_off: true } });
+  expect((await request(walker, owner.email)).status).toBe(404);
+  expect((await request(wren, scooter.email, change)).status).toBe(404);
+  expect((await request(wren, owner.email, { key: "watch_last", enabled: true })).status).toBe(400);
+  const crossOrigin = await handleRequest(new Request(os + wren, {
+    method: "POST",
+    headers: { "x-wpos-dev-user": owner.email, "content-type": "application/json", origin: "https://elsewhere.example" },
+    body: JSON.stringify(change),
+  }), env);
+  expect(crossOrigin.status).toBe(403);
+  await connect(personal);
+  expect(await (await request(wren, owner.email, change)).json()).toEqual({ switches: { ...defaults, reminders_off: true } });
+  expect(await (await request(accountUrl("aie_wren"), owner.email)).json()).toMatchObject({ accounts: [{ address: personal, enabled: true }] });
+  expect(await (await request(wren, owner.email, { key: "auto_send", enabled: true })).json()).toEqual({
+    switches: { ...defaults, auto_send: true, reminders_off: true },
+  });
+  expect(await (await request(walker, scooter.email, { key: "watch", enabled: true })).json()).toEqual({
+    switches: { ...defaults, watch: true, reminders_off: true },
+  });
+  expect(await (await request(wren, owner.email)).json()).toEqual({
+    switches: { ...defaults, auto_send: true, reminders_off: true },
+  });
 });

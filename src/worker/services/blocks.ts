@@ -624,6 +624,11 @@ async function remindRequester(env: Env, row: StoredBlock, nags: number, now: Da
    * the developer adds) gets its in-app ring only; a wait he clears himself (a DNS record, the Drive files) is still re-asked.
    */
   if (waitAsksHimNothing(row.block_context)) return null;
+  if (row.owner_id === "aie_wren" || row.owner_id === "aie_walker") {
+    const { remindersOff } = await import("./chiefReplies");
+    if (await remindersOff(env, row.owner_id)) return { sent: false, settled: true, reason: "The chief's reminders are off." };
+  }
+
   try {
     const card = await env.WP_OS_DB.prepare("SELECT id, title, kind, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id FROM work_card WHERE id = ?1")
       .bind(row.id)
