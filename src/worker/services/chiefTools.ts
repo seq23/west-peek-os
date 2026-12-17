@@ -504,8 +504,8 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (input.tool === "tell_partner") {
       // Telling a partner is how a hand-off is acted on: the partner decides.
       const source = await turnSource(ctx.env, input);
-      if (source === "SCHEDULE") return refused("SCHEDULED_REPORT_USES_NOTE_ROUTE", 403);
       if (source !== "HANDOFF" && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off) return refused("REMINDERS_OFF", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);

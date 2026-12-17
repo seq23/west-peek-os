@@ -246,7 +246,9 @@ it("enforces the chief hierarchy and stale leases while omitting protected run t
   const wynn = await (await tool(wren, "read_team", { employee: "aie_wynn" })).json() as { evidence: string };
   expect(JSON.parse(wynn.evidence).employee.id).toBe("aie_wynn");
   const walkerDetail = await (await tool(wren, "read_team", { employee: "aie_walker" })).json() as { evidence: string };
-  expect(JSON.parse(walkerDetail.evidence)).toMatchObject({ recentRuns: [{ id: "air_walker_fixture", output: null }] });
+  const walkerRuns = JSON.parse(walkerDetail.evidence).recentRuns as { id: string; output: unknown }[];
+  expect(walkerRuns).toContainEqual(expect.objectContaining({ id: "air_walker_fixture", output: null }));
+  expect(walkerRuns.every((run) => run.output === null)).toBe(true);
   const porterDetail = await (await tool(wren, "read_team", { employee: "aie_porter" })).json() as { evidence: string };
   expect(JSON.parse(porterDetail.evidence).recentRuns).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: "air_chief_private_fixture", output: null }),
