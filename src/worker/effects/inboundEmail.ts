@@ -326,7 +326,7 @@ export interface InboundOptions {
 
 /** What a non-card handler in the door did with a message. */
 export interface DoorHandled {
-  by: "operating_control" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable";
+  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable";
   ref: string | null;
   detail: string;
 }
@@ -1178,6 +1178,17 @@ async function handleInboundEmailOnce(
   if (control.applied && !control.alsoAsks) {
     options.onHandled?.({ by: "operating_control", ref: null, detail: `Owner control applied: ${control.operation}.` });
     return;
+  }
+  if (kept.mail && authority.isAssignment && authority.partnerAddress && !options.replayedFromHold && !options.routeAs && !message.headers.has("resent-from")) {
+    const { readChiefReminderReply } = await import("../services/chiefReminderRequests");
+    const stopped = await readChiefReminderReply(env, {
+      partnerAddress: authority.partnerAddress, fromHeader: message.headers.get("from"), subject, inReplyTo, references,
+      messageId: message.headers.get("message-id"), words: kept.mail.text,
+    }, options.readers);
+    if (stopped && !stopped.also) {
+      options.onHandled?.({ by: "chief_reminders", ref: null, detail: stopped.confirmed ? stopped.detail : `${stopped.detail} The confirmation email did not go.` });
+      return;
+    }
   }
   if (await operatingStopped(env)) {
     // HELD, NEVER ONLY A NOTICE (review of #618, F2): the stored copy is worked through this door after she resumes.

@@ -379,6 +379,32 @@ export async function authorize(
     return { decision: "DENY", reason: "cross_firm_scope" };
   }
 
+  // These two narrowly scoped effects use the chief's single-use owner tap. The only standing
+  // grant is the mailbox owner's live auto-send setting for replies which passed the send holds.
+  if (objectRef.objectType === "chief_reply" && actionKey === "effect.email.send" && objectRef.objectId && actor.aiEmployeeId) {
+    const row = await env.WP_OS_DB.prepare(`SELECT r.why_tap, r.watch, a.status AS approval_status,
+        a.expires_at, a.effect_kind, s.value AS auto_send, w.value AS watch_on
+      FROM chief_reply r LEFT JOIN chief_action_approval a ON a.id = r.approval_id AND a.chief_id = r.chief_id
+      LEFT JOIN chief_setting s ON s.chief_id = r.chief_id AND s.key = 'auto_send'
+      LEFT JOIN chief_setting w ON w.chief_id = r.chief_id AND w.key = 'watch'
+      WHERE r.id = ?1 AND r.chief_id = ?2 AND r.state = 'SENDING'`)
+      .bind(objectRef.objectId, actor.aiEmployeeId).first<{ why_tap: string | null; watch: number; approval_status: string | null;
+        expires_at: string | null; effect_kind: string | null; auto_send: string | null; watch_on: string | null }>();
+    if (row?.effect_kind === "chief_reply" && row.approval_status === "APPROVED" && row.expires_at &&
+        row.expires_at > new Date().toISOString()) return { decision: "ALLOW", reason: "mailbox_effect_approved" };
+    if (row && !row.why_tap && row.auto_send === "1" && (!row.watch || row.watch_on === "1")) {
+      return { decision: "ALLOW", reason: "mailbox_owner_auto_send" };
+    }
+    return { decision: "REQUIRE_APPROVAL", reason: "mailbox_reply_needs_owner_consent" };
+  }
+  if (objectRef.objectType === "chief_calendar_rsvp" && actionKey === "effect.message.send" && objectRef.objectId && actor.aiEmployeeId) {
+    const approved = await env.WP_OS_DB.prepare(`SELECT 1 FROM chief_action_approval
+      WHERE id = ?1 AND chief_id = ?2 AND kind = 'send' AND effect_kind = 'chief_calendar_rsvp'
+        AND status = 'APPROVED' AND expires_at > ?3`).bind(objectRef.objectId, actor.aiEmployeeId, new Date().toISOString()).first();
+    return approved ? { decision: "ALLOW", reason: "calendar_response_approved" }
+      : { decision: "REQUIRE_APPROVAL", reason: "calendar_response_needs_owner_consent" };
+  }
+
   const requiredRoles = await requiredApproverRolesFor(env, actionKey);
 
   // Receipts authorize both reserved actions and external effects.

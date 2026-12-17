@@ -9,6 +9,19 @@ import { DRIVE_ID, type Upload } from "./chiefDriveUpload";
 const googleFetch: typeof fetch = (url, init = {}) =>
   fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(15_000) });
 
+/** Owner-inbox operations with a fixed Workspace origin and the same no-redirect transport. */
+export function chiefMailboxRequest(token: string, path: string, init: RequestInit = {}) {
+  return googleFetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, {
+    ...init, headers: { authorization: `Bearer ${token}` },
+  });
+}
+
+export function chiefCalendarEventRequest(token: string, eventId: string, init: RequestInit = {}) {
+  return googleFetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`, {
+    ...init, headers: { ...init.headers, authorization: `Bearer ${token}`, ...(init.body ? { "content-type": "application/json" } : {}) },
+  });
+}
+
 export type ChiefGoogleService = "gmail" | "calendar" | "drive" | "docs" | "sheets";
 type Scalar = string | number | boolean;
 type WorkspaceResource = { path: string; query?: Record<string, Scalar | Scalar[]> };

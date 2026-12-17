@@ -11,7 +11,7 @@
  *                  and a word list as the fallback; an unreadable LP list counts as yes), and that tap is the
  *                  owner's: LP and brokerage mail needs her yes (her ruling, 17 Dec 2026);
  *                - a first email to someone the mailbox has never written to: the draft is shown first;
- *                - a turn the partner did not ask for (only an email or page message from them can send at all).
+ *                - a turn outside a partner request or the watch they enabled.
  *   rsvp       accept, decline or say maybe to an invite on the partner's own calendar, on their ask.
  *   sent list  every reply that went, in a short end-of-day note to its partner (job `chief_sent_today`).
  *
@@ -27,7 +27,8 @@ import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
-import { sendViaGmail } from "../effects/googleClient";
+import { chiefCalendarEventRequest, chiefMailboxRequest } from "../effects/chiefGoogleWorkspace";
+import { executeChiefReply, executeChiefRsvp } from "../effects/executor";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -38,8 +39,6 @@ import { notifyQuietly } from "./notifications";
 import { hasAskedToStop } from "./outsideStop";
 
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
-const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
-const CALENDAR = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const email = z.string().trim().email().max(254).transform((address) => address.toLowerCase());
 export const REPLY_BODY_MAX = 8000;
 const MAX_RECIPIENTS = 20;
@@ -72,20 +71,13 @@ const LP_OR_BROKERAGE = /\b(?:LPs?|limited partners?|capital (?:call|commitment)
 const addressesIn = (header: string): string[] =>
   [...header.matchAll(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)].map((m) => m[0].toLowerCase());
 
-async function google<T>(token: string, url: string, init: RequestInit = {}): Promise<{ ok: boolean; status: number; body: T | null }> {
-  const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(15_000),
-    headers: { authorization: `Bearer ${token}`, ...(init.body ? { "content-type": "application/json" } : {}) } });
-  const body = (await res.json().catch(() => null)) as T | null;
-  return { ok: res.ok, status: res.status, body };
-}
-
 export const CHIEF_SWITCHES = ["auto_send", "watch", "reminders_off"] as const;
 export type ChiefSwitch = (typeof CHIEF_SWITCHES)[number];
 
 /** A chief's switch, as the partner set it on the chief's page. Off unless they turned it on. */
 export async function chiefSwitchOn(env: Env, chief: string, key: ChiefSwitch): Promise<boolean> {
   const value = await env.WP_OS_DB.prepare("SELECT value FROM chief_setting WHERE chief_id = ?1 AND key = ?2")
-    .bind(chief, key).first<string>("value").catch(() => null);
+    .bind(chief, key).first<string>("value");
   return value === "1";
 }
 export const autoSendOn = (env: Env, chief: string) => chiefSwitchOn(env, chief, "auto_send");
@@ -134,18 +126,17 @@ export function replyRecipients(header: (name: string) => string, own: string, r
 
 /** "Re: " once. Pure. */
 export function replySubject(subject: string): string {
-  const s = subject.replace(/[\r\n]+/g, " ").trim() || "(no subject)";
-  return /^re:/i.test(s) ? s.slice(0, 200) : `Re: ${s}`.slice(0, 200);
+  const s = subject.replace(/[\r\n]+/g, " ").trim();
+  return /^re:/i.test(s) ? s : `Re: ${s || "(no subject)"}`;
 }
 
 /** Why this reply needs a tap, or none. Pure: the caller supplies what it read. */
 export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBrokerage: boolean; lpNamed: boolean; lpListReadable: boolean; words: string; newPeople: readonly string[] }) {
   const why: string[] = [];
-  const lpOrBrokerage = input.aboutLpOrBrokerage || input.lpNamed || !input.lpListReadable || LP_OR_BROKERAGE.test(input.words);
+  const lpOrBrokerage = input.aboutLpOrBrokerage || input.lpNamed || !input.lpListReadable || (LP_OR_BROKERAGE.test(input.words) || /@spry\.vc\b/i.test(input.words));
   if (lpOrBrokerage) why.push("it is about an LP or a brokerage, so it waits for Sequoia's yes");
   if (input.newPeople.length) why.push(`first email to ${input.newPeople.join(", ")}, so the draft is shown first`);
-  if (input.watch) why.push("the daytime watch wrote it, and nobody asked for it");
-  else if (!input.autoSend) why.push("auto-send is off");
+  if (!input.autoSend) why.push("auto-send is off");
   return { lpOrBrokerage, why };
 }
 
@@ -156,11 +147,12 @@ export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBro
 export async function chiefReply(env: Env, chief: string, card: string, args: ReplyArgs, opts: { watch?: boolean } = {}) {
   const box = await ownMailbox(env, chief, args.account);
   if ("refusal" in box) return { ok: false, code: box.refusal } as const;
-  const { seat, own, token } = box;
+  const { own, token } = box;
   const wanted = ["From", "To", "Cc", "Reply-To", "Subject", "Message-ID", "References"].map((h) => `metadataHeaders=${h}`).join("&");
-  const got = await google<Answered & { payload?: { headers?: Header[] } }>(token, `${GMAIL}/messages/${args.message_id}?format=metadata&${wanted}`);
-  if (!got.ok || !got.body?.threadId) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" } as const;
-  const headers = got.body.payload?.headers ?? [];
+  const response = await chiefMailboxRequest(token, `messages/${args.message_id}?format=metadata&${wanted}`);
+  const got = await response.json().catch(() => null) as (Answered & { snippet?: string; payload?: { headers?: Header[] } }) | null;
+  if (!response.ok || !got?.threadId) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" } as const;
+  const headers = got.payload?.headers ?? [];
   const header = (name: string) => headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
   const messageId = header("message-id").trim();
   if (!/^<[^<>\s]+>$/.test(messageId)) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" } as const;
@@ -173,21 +165,23 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   // Who has this mailbox never written to? Checked in its own Sent mail; a check that fails counts as never.
   const newPeople: string[] = [];
   for (const address of [...to, ...cc]) {
-    const sent = await google<{ messages?: unknown[] }>(token, `${GMAIL}/messages?maxResults=1&q=${encodeURIComponent(`in:sent to:${address}`)}`);
-    if (!sent.ok || !(sent.body?.messages?.length)) newPeople.push(address);
+    const sent = await chiefMailboxRequest(token, `messages?maxResults=1&q=${encodeURIComponent(`in:sent to:${address}`)}`);
+    const body = await sent.json().catch(() => null) as { messages?: unknown[] } | null;
+    if (!sent.ok || !body?.messages?.length) newPeople.push(address);
   }
   const lps = await committedLps(env, HOME_FIRM_SCOPE);
-  const words = [subject, args.body, ...to, ...cc].join("\n");
+  const words = [subject, got.snippet ?? "", args.body, ...to, ...cc].join("\n");
   const lpNamed = lps.readable ? committedLpNamedIn([words], lps.names) !== null : false;
-  // A reply the daytime watch wrote was asked for by nobody: it always waits for a tap, whatever auto-send says.
-  const autoSend = !opts.watch && await autoSendOn(env, chief);
+  // On-demand replies and the watch use the same owner-controlled sending policy.
+  const autoSend = await autoSendOn(env, chief);
   const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, newPeople });
 
   const id = `crp_${crypto.randomUUID()}`;
-  await env.WP_OS_DB.prepare(`INSERT INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
-      to_json, cc_json, subject, body, why_tap) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`)
-    .bind(id, chief, card, own, args.message_id, got.body.threadId, messageId, JSON.stringify(references), JSON.stringify(to), JSON.stringify(cc),
-      subject, args.body, tap.why.length ? tap.why.join("; ") : null).run();
+  const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
+      to_json, cc_json, subject, body, why_tap, watch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`)
+    .bind(id, chief, card, own, args.message_id, got.threadId, messageId, JSON.stringify(references), JSON.stringify(to), JSON.stringify(cc),
+      subject, args.body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0).run();
+  if (!added.meta.changes) return { ok: false, code: "REPLY_ALREADY_PREPARED" } as const;
 
   if (!tap.why.length) {
     const sent = await sendReply(env, id);
@@ -198,13 +192,13 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   const asked = await requestChiefApproval(env, {
     chief, cardId: null, kind: "send", approver,
     action: { reply: id, from: own, to, cc, subject, body: args.body },
+    effect: { kind: "chief_reply", id, preview: { from: own, to: to.join(", "), cc: cc.join(", ") || null, subject, body: args.body } },
     what: `Reply from ${own} to ${to.join(", ")}${cc.length ? ` (cc ${cc.join(", ")})` : ""}: ${subject}`,
   });
   if (!asked.ok) {
     await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'FAILED', failure = 'APPROVAL_COULD_NOT_ASK' WHERE id = ?1").bind(id).run();
     return { ok: false, code: "APPROVAL_COULD_NOT_ASK" } as const;
   }
-  await env.WP_OS_DB.prepare("UPDATE chief_reply SET approval_id = ?2 WHERE id = ?1").bind(id, asked.approval).run();
   const who = PARTNERS.find((p) => p.email.toLowerCase() === approver)?.firstName ?? "the partner";
   return { ok: true, id, sent: false, waiting_for_tap: who, why: tap.why, to, cc, subject } as const;
 }
@@ -231,11 +225,13 @@ export async function sendReply(env: Env, id: string) {
   const box = await ownMailbox(env, claimed.chief_id, claimed.mailbox);
   if ("refusal" in box) return fail(box.refusal ?? "GOOGLE_ACCOUNT_OFF");
   try {
-    const out = await sendViaGmail(box.token, {
+    const out = await executeChiefReply(env, claimed.chief_id, id, box.token, {
       from: claimed.mailbox, fromName: box.seat.principal.fullName, to: to.join(", "), ...(cc.length ? { cc } : {}),
       subject: claimed.subject, text: claimed.body, inReplyTo: claimed.in_reply_to,
       references: (JSON.parse(claimed.references_json) as string[]).filter((r) => r !== claimed.in_reply_to), threadId: claimed.thread_id,
     });
+    if (out === null) return fail("DELIVERY_REFUSED");
+    if (!out) return fail("DELIVERY_UNCONFIRMED");
     await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'SENT', gmail_id = ?2, sent_at = ?3 WHERE id = ?1")
       .bind(id, out.id, new Date().toISOString()).run();
     await appendEvent(env, { eventType: "chief.reply_sent", actorType: "ai_employee", actorId: claimed.chief_id, objectType: "chief_reply",
@@ -263,30 +259,56 @@ export async function decideReply(env: Env, approvalId: string, approved: boolea
   return sent;
 }
 
-/** Accept, decline or say maybe to an invite on the partner's own calendar. Only their own entry changes. */
-export async function chiefRsvp(env: Env, chief: string, args: RsvpArgs) {
-  const seat = chiefSessionFor(chief);
-  const own = seat?.principal.email.toLowerCase();
-  if (!seat || args.account !== own) return { ok: false, code: "ONLY_YOUR_PARTNERS_OWN_CALENDAR" } as const;
+type CalendarEvent = { etag?: string; summary?: string; start?: { dateTime?: string; date?: string }; status?: string;
+  attendees?: { email?: string; self?: boolean }[]; organizer?: { email?: string; self?: boolean } };
+
+async function inviteForChief(env: Env, chief: string, args: RsvpArgs) {
+  const own = chiefSessionFor(chief)?.principal.email.toLowerCase();
+  if (!own || args.account !== own) return { code: "ONLY_YOUR_PARTNERS_OWN_CALENDAR" } as const;
   const gate = await chiefAccountGate(env, chief, own, "calendar");
-  if (!gate) return { ok: false, code: "GOOGLE_ACCOUNT_OFF" } as const;
+  if (!gate) return { code: "GOOGLE_ACCOUNT_OFF" } as const;
   const tokens = await chiefGoogleAccess(env, gate.principalId, own, gate.ref, "calendar").catch(() => null);
-  if (!tokens) return { ok: false, code: "GOOGLE_SIGN_IN_UNAVAILABLE" } as const;
-  type Attendee = { email?: string; self?: boolean; responseStatus?: string; comment?: string };
-  const url = `${CALENDAR}/${encodeURIComponent(args.event_id)}`;
-  const event = await google<{ summary?: string; attendees?: Attendee[]; organizer?: { email?: string; self?: boolean } }>(tokens.access, url);
-  if (!event.ok || !event.body) return { ok: false, code: "INVITE_NOT_FOUND" } as const;
-  if (event.body.organizer?.self) return { ok: false, code: "THIS_IS_YOUR_OWN_EVENT" } as const;
-  const attendees = event.body.attendees ?? [];
-  const mine = attendees.findIndex((a) => a.self || a.email?.toLowerCase() === own);
-  if (mine < 0) return { ok: false, code: "NOT_INVITED" } as const;
-  const changed = attendees.map((a, i) => i !== mine ? a : { ...a, responseStatus: args.response, ...(args.note ? { comment: args.note } : {}) });
-  // Default notifications (externalOnly): an outside organizer still gets the answer; nobody else is emailed.
-  const patched = await google<{ id?: string }>(tokens.access, url, { method: "PATCH", body: JSON.stringify({ attendees: changed }) });
-  await appendEvent(env, { eventType: "chief.invite_answered", actorType: "ai_employee", actorId: chief, objectType: "calendar_event",
-    objectId: args.event_id.slice(0, 120), firmScope: HOME_FIRM_SCOPE, payload: { response: args.response, ok: patched.ok, status: patched.status } });
-  if (!patched.ok) return { ok: false, code: "GOOGLE_COULD_NOT_CHANGE" } as const;
-  return { ok: true, event: event.body.summary ?? "(no title)", response: args.response, organizer: event.body.organizer?.email ?? null } as const;
+  if (!tokens) return { code: "GOOGLE_SIGN_IN_UNAVAILABLE" } as const;
+  const response = await chiefCalendarEventRequest(tokens.access, args.event_id);
+  const event = await response.json().catch(() => null) as CalendarEvent | null;
+  if (!response.ok || !event?.etag || event.status === "cancelled") return { code: "INVITE_NOT_FOUND" } as const;
+  if (!event.organizer?.email || event.organizer.self || event.organizer.email.toLowerCase() === own) return { code: "THIS_IS_YOUR_OWN_EVENT" } as const;
+  const attendee = event.attendees?.find((a) => a.email?.toLowerCase() === own);
+  if (!attendee?.email) return { code: "NOT_INVITED" } as const;
+  return { own, gate, token: tokens.access, event, etag: event.etag, attendee: attendee.email } as const;
+}
+
+export async function chiefRsvp(env: Env, chief: string, args: RsvpArgs) {
+  const invite = await inviteForChief(env, chief, args);
+  if (invite.code) return { ok: false, code: invite.code } as const;
+  const action = { args, etag: invite.etag, event: invite.event.summary ?? "(no title)",
+    organizer: invite.event.organizer?.email, start: invite.event.start?.dateTime ?? invite.event.start?.date };
+  const approval = await requestChiefApproval(env, { chief, cardId: null, kind: "send", approver: invite.own,
+    action, effect: { kind: "chief_calendar_rsvp" }, what: `Calendar response: ${args.response} · ${action.event} · ${action.start ?? ""} · ${action.organizer}` });
+  return approval.ok ? { ok: true, waiting_for_tap: true, event: action.event, response: args.response } as const : approval;
+}
+
+export async function decideRsvp(env: Env, approvalId: string, chief: string, actionJson: string) {
+  try {
+    const action = z.object({ args: rsvpArgs, etag: z.string().min(1) }).parse(JSON.parse(actionJson));
+    const invite = await inviteForChief(env, chief, action.args);
+    if (invite.code) return { ok: false, code: invite.code } as const;
+    if (invite.etag !== action.etag || (await chiefAccountGate(env, chief, invite.own, "calendar"))?.ref !== invite.gate.ref) {
+      return { ok: false, code: "INVITE_OR_ACCESS_CHANGED" } as const;
+    }
+    const changed = await executeChiefRsvp(env, chief, approvalId, invite.token, action.args.event_id, {
+      email: invite.attendee, responseStatus: action.args.response, ...(action.args.note ? { comment: action.args.note } : {}),
+    }, invite.etag);
+    await changed?.body?.cancel();
+    if (!changed?.ok) return { ok: false, code: "GOOGLE_COULD_NOT_CHANGE" } as const;
+    await env.WP_OS_DB.prepare("UPDATE chief_action_approval SET status = 'USED', used_at = ?2 WHERE id = ?1 AND status = 'APPROVED'")
+      .bind(approvalId, new Date().toISOString()).run();
+    await appendEvent(env, { eventType: "chief.invite_answered", actorType: "ai_employee", actorId: chief, objectType: "chief_action_approval",
+      objectId: approvalId, firmScope: HOME_FIRM_SCOPE, payload: { response: action.args.response } });
+    return { ok: true } as const;
+  } catch {
+    return { ok: false, code: "CALENDAR_RESPONSE_UNCONFIRMED" } as const;
+  }
 }
 
 /**
@@ -300,9 +322,10 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
     const seat = chiefSessionFor(chief);
     if (!seat) continue;
     const { results } = await env.WP_OS_DB.prepare(`SELECT state, to_json, subject, failure, approval_id FROM chief_reply
-        WHERE chief_id = ?1 AND ((state = 'SENT' AND sent_at >= ?2) OR (state = 'FAILED' AND created_at >= ?2)) ORDER BY created_at LIMIT 60`)
+        WHERE chief_id = ?1 AND ((state = 'SENT' AND sent_at >= ?2) OR (state = 'FAILED' AND created_at >= ?2)) ORDER BY created_at`)
       .bind(chief, since).all<{ state: string; to_json: string; subject: string; failure: string | null; approval_id: string | null }>();
-    if (!results.length) { lines.push(`${seat.employee.name}: nothing sent`); continue; }
+    const switches = await chiefSwitches(env, chief);
+    if (!results.length && (!switches.watch || switches.reminders_off)) { lines.push(`${seat.employee.name}: nothing sent`); continue; }
     const sent = results.filter((r) => r.state === "SENT");
     const failed = results.filter((r) => r.state === "FAILED");
     const line = (r: (typeof results)[number]) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject}${r.approval_id ? " (you tapped)" : " (auto-sent)"}`;
@@ -312,7 +335,8 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
         employee: seat.employee.name, what: "replies sent from your mailbox today",
         tldr: `${seat.employee.name} sent ${sent.length} ${sent.length === 1 ? "reply" : "replies"} from your mailbox today${failed.length ? `, and ${failed.length} did not go` : ""}.`,
         sections: [
-          ...(sent.length ? [{ label: "Sent", bullets: sent.map(line) }] : []),
+          { label: "Sent", bullets: sent.length ? sent.map(line) : ["No replies sent."] },
+          { label: "Gmail", bullets: ["You can open each reply in your Sent mail."] },
           ...(failed.length ? [{ label: "Did not go", bullets: failed.map((r) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject} (${r.failure ?? "unknown"})`) }] : []),
         ],
       },
@@ -336,15 +360,15 @@ export function chicagoClock(now: Date): { hour: number; minute: number } {
 /** The watch turn's request: what to do this half hour. Pure. */
 export function watchRequest(name: string, partner: string, now: Date, reminders: boolean): string {
   const { hour, minute } = chicagoClock(now);
-  const note = hour === 12 && minute < 30 ? "midday" : hour === 19 && minute >= 30 ? "end-of-day" : null;
+  const note = reminders && hour === 12 && minute < 30 ? "midday" : null;
   return [
     `Your daytime inbox watch, which ${partner} switched on for you. Read ${partner}'s own inbox for mail that arrived since your last watch.`,
     "Sort it: label and archive what plainly needs nothing, using the labels and filters already there. Never delete anything.",
-    "For each message that needs an answer from " + partner + ", write the reply with send_reply. Every reply from the watch waits for their tap; none goes on its own.",
+    "For each message that needs an answer from " + partner + ", write the reply with send_reply. The Worker applies the auto-send setting and all required approval holds.",
     "Nothing about an LP or a brokerage is answered here; leave it unread and list it in the note.",
     reminders ? `You may remind ${partner} of threads still waiting on them.` : `Send no reminders or nudges about open threads.`,
     note ? `This is the ${note} run: set email_partner and write ${partner} a short ${note} note: what you sorted, what waits for their tap, and anything that needs them.`
-      : "Write no email this run unless something cannot wait for the next note.",
+      : "Write no email this run.",
   ].join("\n");
 }
 
@@ -361,13 +385,15 @@ export async function sweepChiefWatches(env: Env, now: Date) {
     if (!seat) continue;
     const switches = await chiefSwitches(env, chief);
     if (!switches.watch) continue;
-    const last = await env.WP_OS_DB.prepare("SELECT value FROM chief_setting WHERE chief_id = ?1 AND key = 'watch_last'").bind(chief).first<string>("value");
-    if (last && now.getTime() - Date.parse(last) < WATCH_EVERY_MS - 60_000) continue;
+    const cutoff = new Date(Math.floor(now.getTime() / WATCH_EVERY_MS) * WATCH_EVERY_MS).toISOString();
     const open = await env.WP_OS_DB.prepare(`SELECT id FROM work_card WHERE owner_id = ?1 AND title = ?2 AND state NOT IN ('DONE', 'CANCELLED') LIMIT 1`)
       .bind(chief, `${seat.employee.name} ${WATCH_TITLE}`).first<string>("id");
-    await env.WP_OS_DB.prepare(`INSERT INTO chief_setting (chief_id, key, value, updated_by, updated_at) VALUES (?1, 'watch_last', ?2, 'system', ?2)
-        ON CONFLICT (chief_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(chief, now.toISOString()).run();
     if (open) { out.push({ chief, did: "last watch still open" }); continue; }
+    const claim = await env.WP_OS_DB.prepare(`INSERT INTO chief_setting (chief_id, key, value, updated_by, updated_at)
+        SELECT ?1, 'watch_last', ?2, 'system', ?2 WHERE EXISTS (SELECT 1 FROM chief_setting WHERE chief_id = ?1 AND key = 'watch' AND value = '1')
+        ON CONFLICT (chief_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+        WHERE chief_setting.value < ?3`).bind(chief, now.toISOString(), cutoff).run();
+    if (!claim.meta.changes) continue;
     const { openChiefTurn } = await import("./partnerSession");
     const { sweepIdentity } = await import("./workSweep");
     const reminders = !switches.reminders_off;
@@ -379,12 +405,12 @@ export async function sweepChiefWatches(env: Env, now: Date) {
 }
 
 /** Is this card a watch turn, with the watch still switched on? */
-export async function isWatchTurn(env: Env, chief: string, card: string | null): Promise<boolean> {
+export async function isWatchTurn(env: Env, chief: string, card: string | null, includeDisabled = false): Promise<boolean> {
   const seat = chiefSessionFor(chief);
   if (!seat || !card) return false;
   const row = await env.WP_OS_DB.prepare("SELECT 1 FROM work_card WHERE id = ?1 AND owner_id = ?2 AND title = ?3")
     .bind(card, chief, `${seat.employee.name} ${WATCH_TITLE}`).first();
-  return Boolean(row) && await chiefSwitchOn(env, chief, "watch");
+  return Boolean(row) && (includeDisabled || await chiefSwitchOn(env, chief, "watch"));
 }
 
 /** Are this chief's reminders, chases and daily notes stopped? */

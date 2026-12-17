@@ -79,7 +79,7 @@ export const JOB_FACTS: Readonly<Record<string, JobFacts>> = {
   chief_sent_today: {
     what:
       "Every evening at 8:15 your time, each partner gets one short list of the replies their chief of staff sent from " +
-      "their own mailbox that day, tapped or auto-sent, and any that did not go. Nothing sent means no email.",
+      "their own mailbox that day, tapped or auto-sent, and any that could not be confirmed. Partners with the watch and reminders on also get a note when nothing went out.",
     why: "So every email that went out in your name is in front of you the same day.",
     deliveredBy: ["Wren", "Walker"],
   },

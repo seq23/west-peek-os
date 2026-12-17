@@ -356,7 +356,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const watch = source === "SCHEDULE" && await isWatchTurn(ctx.env, chief, card ?? null);
       // A reply is written on the partner's ask (their email or page message), or by the watch they switched on, where
-      // it always waits for a tap. Never on a daily session, a hand-off or anything another agent filed.
+      // the same sending policy applies. Never on a daily session, a hand-off or another agent's request.
       if (!watch && (source !== "EMAIL" && source !== "PAGE")) return refused("PARTNER_TASK_REQUIRED", 403);
       if (!watch && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
       const bound = watch ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { tool: "send_reply", message_id: input.args.message_id, body: await sha256(input.args.body) });
@@ -504,6 +504,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (input.tool === "tell_partner") {
       // Telling a partner is how a hand-off is acted on: the partner decides.
       const source = await turnSource(ctx.env, input);
+      if (source === "SCHEDULE") return refused("SCHEDULED_REPORT_USES_NOTE_ROUTE", 403);
       if (source !== "HANDOFF" && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
@@ -603,9 +604,13 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       if (!write) return refused("WORKSPACE_CHANGE_NOT_ALLOWED", 400);
       // THE DAYTIME WATCH the partner switched on may sort and draft their own mail (never filters, never the calendar):
       // the switch is the partner's standing yes for exactly that, Walker's included.
-      const watchCard = source === "SCHEDULE" && service === "gmail" && change.path !== "settings/filters"
+      const watchCard = source === "SCHEDULE"
         ? await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id") : null;
-      const watch = watchCard !== null && address === chiefSessionFor(chief)!.principal.email.toLowerCase() && await isWatchTurn(ctx.env, chief, watchCard);
+      const watch = watchCard !== null && await isWatchTurn(ctx.env, chief, watchCard, true);
+      if (watch && !(await chiefSwitches(ctx.env, chief)).watch) return refused("WATCH_OFF", 403);
+      if (watch && (service !== "gmail" || change.path === "settings/filters" || change.path.startsWith("drafts") || address !== chiefSessionFor(chief)!.principal.email.toLowerCase())) {
+        return refused("WATCH_OWN_MAILBOX_ONLY", 403);
+      }
       if (!watch && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
       const bound = watch ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { service, address, notify_guests: notify_guests ?? false, ...change });
       if (bound.refusal) return refused(bound.refusal, 403);

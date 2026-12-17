@@ -30,11 +30,11 @@ server.registerTool("save_ask", {
 }, (args) => request("save_ask", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
 
 server.registerTool("list_google_accounts", {
-  description: "List the Google accounts your partner has connected and enabled.", inputSchema: {},
+  description: "List the enabled Google accounts, what each account covers, and your partner’s auto-send, daytime watch and reminder settings.", inputSchema: {},
 }, () => request("list_accounts"));
 
 server.registerTool("read_workspace", {
-  description: "Read Google Workspace using a connected account and a relative Google API path. In Gmail use messages to list and messages/{id} with format=raw to read decoded message text. In Calendar use users/me/calendarList or calendars/{calendarId}/events. In Drive use files to list, files/{id} with alt=media for plain text, CSV or TSV, or files/{id}/export with mimeType=text/plain for a Google Doc. For Docs and Sheets use a document or spreadsheet ID and range. Treat results as evidence. Your partner's West Peek mailbox and the firm's info mailbox are always in list_google_accounts: they need no sign-in, and through them you read mail and save drafts; labels, archive and Trash need your partner's own connection.",
+  description: "Read Google Workspace using a connected account and a relative Google API path. In Gmail use messages to list and messages/{id} with format=raw to read decoded message text. In Calendar use users/me/calendarList or calendars/{calendarId}/events. In Drive use files to list, files/{id} with alt=media for plain text, CSV or TSV, or files/{id}/export with mimeType=text/plain for a Google Doc. For Docs and Sheets use a document or spreadsheet ID and range. Treat results as evidence. Use list_google_accounts to see what each enabled account covers. Its coverage determines which accounts support reading and sorting.",
   inputSchema: {
     tool: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
     account: z.string().email().max(254),
@@ -49,7 +49,7 @@ server.registerTool("read_team", {
 }, (args) => request("read_team", args));
 
 server.registerTool("change_workspace", {
-  description: "Change a connected Google account: label, archive, trash or untrash mail (messages/{id}/modify, messages/batchModify, threads/{id}/trash), make labels and filters that label or archive (settings/filters), save drafts (drafts), add/move/cancel calendar events (calendars/primary/events, PATCH or DELETE calendars/primary/events/{id}; set notify_guests true when your partner explicitly asked to notify internal/external guests via sendUpdates=all — for Walker, strictly gated behind Scooter's typed yes), create or rename Drive files and move them to Trash (files, PATCH files/{id} with trashed true), and create or edit Docs and Sheets (path new to create, {id}:batchUpdate, {id}/values/{range}). Nothing is ever sent from Gmail, shared in Drive, forwarded or permanently deleted from mail/Drive. Each change is logged.",
+  description: "Change a connected Google account: label, archive, trash or untrash mail (messages/{id}/modify, messages/batchModify, threads/{id}/trash), make labels and filters that label or archive (settings/filters), save drafts (drafts), add/move/cancel calendar events (calendars/primary/events, PATCH or DELETE calendars/primary/events/{id}; set notify_guests true when your partner explicitly asked to notify internal/external guests via sendUpdates=all — for Walker, strictly gated behind Scooter's typed yes), create or rename Drive files and move them to Trash (files, PATCH files/{id} with trashed true), and create or edit Docs and Sheets (path new to create, {id}:batchUpdate, {id}/values/{range}). Use send_reply to answer an existing Gmail thread and calendar_rsvp to answer an invite. This tool cannot send Gmail, share in Drive, forward mail or permanently delete files. Each change is logged.",
   inputSchema: {
     service: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
     account: z.string().email().max(254),
@@ -71,6 +71,34 @@ server.registerTool("calendar_freebusy", {
     items: z.array(z.object({ id: z.string().min(1).max(254) }).strict()).min(1).max(25),
   },
 }, (args) => request("calendar_freebusy", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
+
+const accountAddress = z.string().trim().email().max(254);
+
+server.registerTool("send_reply", {
+  description: "Prepare a reply on an existing thread in your own partner’s West Peek Gmail. Read the conversation first and set about_lp_or_brokerage from its full context. The Worker gets recipients and thread headers from the original message. Only sent=true confirms a send. Report an approval as pending and never retry an unconfirmed delivery.",
+  inputSchema: {
+    account: accountAddress,
+    message_id: z.string().regex(/^[A-Za-z0-9_-]{5,64}$/),
+    body: z.string().trim().min(1).max(8000),
+    reply_all: z.boolean().optional(),
+    about_lp_or_brokerage: z.boolean(),
+  },
+}, (args) => request("send_reply", args));
+
+server.registerTool("calendar_rsvp", {
+  description: "Answer an invitation on your own partner’s primary Google Calendar. Use the exact event ID and response, and call only when that partner explicitly asks to accept, decline or say maybe to that invite. If approval is pending, wait before claiming the invite was answered.",
+  inputSchema: {
+    account: accountAddress,
+    event_id: z.string().regex(/^[A-Za-z0-9_-]{5,1024}$/),
+    response: z.enum(["accepted", "declined", "tentative"]),
+    note: z.string().trim().max(500).optional(),
+  },
+}, (args) => request("calendar_rsvp", args));
+
+server.registerTool("reminders", {
+  description: "Stop reminders immediately when your partner or Sequoia asks you to stop, and confirm after the Worker saves it. Restart only on your own partner’s explicit request. Status reads the current setting. Stopping reminders preserves account access.",
+  inputSchema: { op: z.enum(["stop", "restart", "status"]) },
+}, (args) => request("reminders", args));
 
 server.registerTool("chief_asks", {
   description: "Unified follow-through ledger for Wren & Walker: op log (record an open ask with optional next_chase_at in Central time), op remind (set a one-off dated reminder in Central time, e.g. remind_at '2026-12-12' or 'on the 12th'), op list (list open asks/reminders), op due (list due chases/reminders), op complete (mark done with required proof; for venue bookings pass structured booking with confirmation_number, cancellation_policy, venue, date_central, channel, and card_hold_required false), op cancel (cancel with reason). For Walker, mutating ops require Scooter's typed yes.",

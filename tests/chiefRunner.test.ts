@@ -50,7 +50,8 @@ describe("chief runner", () => {
           await client.connect(new StdioClientTransport({ command: process.execPath,
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
-            const tools = ["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "chief_asks", "schedule_work", "hand_to_chief", "hand_to_worker", "worker_result", "upload_file", "correspondence", "daily_mail", "tell_partner",
+            const tools = ["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "send_reply", "calendar_rsvp", "reminders",
+              "chief_asks", "schedule_work", "hand_to_chief", "hand_to_worker", "worker_result", "upload_file", "correspondence", "daily_mail", "tell_partner",
               "open_pull_request", "change_agent_limits", "approve_pull_request", "browser_open", "browser_read"];
             // Read-only sites on a turn that may not change things get no click or type tool; a turn that may change
             // things (a public page's ordinary moves) or a site that allows actions brings browser_act.
@@ -70,6 +71,22 @@ describe("chief runner", () => {
             expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
             expect(await client.callTool({ name: "read_team", arguments: { employee: "aie_fixture" } }))
               .toMatchObject({ content: [{ text: JSON.stringify({ ok: true, evidence: "fixture team" }) }] });
+            const mailboxActions = {
+              send_reply: {
+                account: "connected@example.test", message_id: "fixture-message",
+                body: "Thanks for checking.", about_lp_or_brokerage: false,
+              },
+              calendar_rsvp: {
+                account: "connected@example.test", event_id: "fixture-event", response: "declined",
+              },
+              reminders: { op: "stop" },
+            };
+            const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]!);
+            for (const [name, parameters] of Object.entries(mailboxActions)) {
+              expect(permissions.allow).toContain(`mcp__chief__${name}`);
+              expect(await client.callTool({ name, arguments: parameters })).toMatchObject({ isError: false });
+              expect(workspace).toHaveBeenCalledWith(name, parameters, expect.any(AbortSignal));
+            }
           } finally {
             await client.close();
           }
@@ -78,8 +95,8 @@ describe("chief runner", () => {
         },
       });
       expect(result.status).toBe("ok");
-      // Two tool calls, plus each MCP server asking for the chief's sites once at its start.
-      expect(workspace).toHaveBeenCalledTimes(5);
+      // Five tool calls, plus each MCP server asking for the chief's sites once at its start.
+      expect(workspace).toHaveBeenCalledTimes(8);
       expect(workspace).toHaveBeenCalledWith("browser_sites", {}, expect.anything());
       expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));
       expect(workspace).toHaveBeenCalledWith("read_team", { employee: "aie_fixture" }, expect.any(AbortSignal));

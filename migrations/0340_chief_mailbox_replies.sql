@@ -4,8 +4,7 @@
 -- chief_setting      a chief's switches, set only by that chief's own partner on the chief's page. Absent means off.
 --                    auto_send        '1': a reply the partner asked for goes without a tap (limits in chiefReplies.ts)
 --                    watch            '1': the daytime inbox watch (every 30 minutes, 8 AM to 8 PM Chicago) sorts and
---                                     drafts; anything it writes still waits for a tap (added 17 Dec 2026, "Add the
---                                     watch switch")
+--                                     drafts; replies follow the auto-send switch and recipient holds.
 --                    reminders_off    '1': the chief sends its partner no reminders, chases or daily notes. Set by the
 --                                     partner on the page, or by the chief the moment its partner or the owner says
 --                                     stop (no code change, no approval). Walker's starts on: Scooter's email of 15 Dec
@@ -40,6 +39,7 @@ CREATE TABLE IF NOT EXISTS chief_reply (
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
   why_tap TEXT,
+  watch INTEGER NOT NULL DEFAULT 0 CHECK (watch IN (0, 1)),
   state TEXT NOT NULL DEFAULT 'WAITING' CHECK (state IN ('WAITING', 'SENDING', 'SENT', 'DECLINED', 'FAILED')),
   approval_id TEXT,
   gmail_id TEXT,
@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS chief_reply (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   sent_at TEXT
 );
+CREATE UNIQUE INDEX idx_chief_watch_reply ON chief_reply (chief_id, answers_message) WHERE watch = 1;
+CREATE UNIQUE INDEX idx_chief_reply_action ON chief_reply (chief_id, work_card_id, answers_message, body, to_json, cc_json);
 CREATE INDEX IF NOT EXISTS idx_chief_reply_sent ON chief_reply (chief_id, state, sent_at);
 
 INSERT OR IGNORE INTO chief_setting (chief_id, key, value, updated_by)
@@ -62,5 +64,8 @@ SELECT 'sjb_chief_sent_today', 'chief_sent_today', 'Replies sent from your mailb
 WHERE NOT EXISTS (SELECT 1 FROM scheduled_job WHERE job_key = 'chief_sent_today');
 
 ALTER TABLE chief_action_approval ADD COLUMN approver_email TEXT;
+ALTER TABLE chief_action_approval ADD COLUMN effect_kind TEXT CHECK (effect_kind IN ('chief_reply', 'chief_calendar_rsvp'));
+
+UPDATE scheduled_job SET status = 'PAUSED' WHERE job_key = 'walker_daily_wake';
 
 INSERT OR IGNORE INTO schema_version (migration) VALUES ('0340_chief_mailbox_replies');

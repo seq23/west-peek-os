@@ -273,9 +273,9 @@ function ChiefMessages({ id, name, active }: { id: string; name: string; active:
         setBusy(true);
         const response = await api<{ detail?: string }>(path, { method: "POST", body: { message: words } });
         setBusy(false);
-        if (response.status === 202) {
+        if (response.status === 202 || response.status === 200) {
           setWords("");
-          setStatusMessage(`Message queued for ${name}.`);
+          setStatusMessage(response.data?.detail ?? `Message queued for ${name}.`);
           reload();
         } else {
           setStatusMessage(response.data?.detail ?? "Could not queue the message. Try again.");
