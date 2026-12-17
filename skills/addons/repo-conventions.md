@@ -12,4 +12,4 @@ These are the West Peek OS specifics for this method: its brains, pin test, migr
 - The vault is the encrypted vault at `~/.west-peek-os/vault/` on the Mac (`scripts/vault/`, `npm run vault:*`; values never printed).
 - The model order file is `src/shared/ai/modelOrder.json`; its `$comment` says what reads it. Kind 2 here starts on West Peek's Claude plan seat; Codex and agy run only while her backup switch is on.
 - Privacy: only real LP data is limited: it takes the `LP` row in `src/shared/ai/modelOrder.json`, decided by `src/shared/ai/lpFence.mjs`, whose free lanes see masked text only (`private-data-routing`).
-- **Cap ledger**: not called from here yet. The `claude_api` lane is a named hook (`runAi.ts`, `API_HOOK`), so it adds nothing the spend lever did not already allow.
+- **Cap ledger**: not called from here yet. The `claude_api` lane is a named hook (`src/worker/ai/runAi.ts`, `API_HOOK`), so it adds nothing the spend lever did not already allow.
