@@ -93,10 +93,13 @@ it("runs Wren every morning and leaves Walker PAUSED (0330; her words 13 Dec 202
   expect(ran.filter((r) => r.job_key.endsWith("_daily_wake"))).toEqual([]);
 });
 
-it("files one scheduled session for each chief and their own partner on the default database", async () => {
+it("files one scheduled session for each chief after their partner enables it", async () => {
   const now = new Date("2026-11-27T16:00:00.000Z");
-  // The owner turns a wake on (it ships PAUSED); from then it files the session.
   await t.db.prepare("UPDATE scheduled_job SET status = 'ACTIVE' WHERE job_key LIKE '%_daily_wake'").run();
+  const muted = await runJob(env, MP_ACTOR, "walker_daily_wake", { trigger: "SCHEDULED", now: new Date("2026-11-26T16:00:00.000Z") });
+  expect(muted.run.summary).toContain("stopped its reminders");
+  expect(await t.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first("n")).toBe(0);
+  await t.db.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
   for (const partner of PARTNERS) {
     const chief = chiefOfStaffFor(partner.fullName);
     const key = `${chief.toLowerCase()}_daily_wake`;
