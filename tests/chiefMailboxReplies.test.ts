@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { chiefReply, chiefRsvp, setChiefSwitch, sweepChiefWatches } from "../src/worker/services/chiefReplies";
 import type { Env } from "../src/worker/env";
+import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequests";
+import { startThread } from "../src/worker/services/emailThread";
+import { threadReference } from "../src/shared/email/thread";
 import { handleRequest } from "../src/worker/index";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
@@ -48,7 +51,7 @@ beforeEach(async () => {
     }
     if (url.pathname.endsWith("/messages")) return Response.json({ messages: known ? [{ id: "previous" }] : [] });
     if (url.pathname.includes("/messages/")) return Response.json({ threadId: "fixture-thread", payload: { headers: [
-      { name: "From", value: "Fixture <contact@example.test>" },
+      { name: "From", value: '"do-not-send@example.test" <contact@example.test>' },
       { name: "Subject", value: "Will Thursday work?" },
       { name: "Message-ID", value: "<previous@example.test>" },
     ] } });
@@ -81,6 +84,7 @@ it("requires the mailbox owner's tap by default and sends the approved message o
   expect(sends).toHaveLength(1);
   expect(sends[0]!.threadId).toBe("fixture-thread");
   const raw = Buffer.from(sends[0]!.raw, "base64url").toString();
+  expect(raw).toContain("To: contact@example.test\r\n");
   expect(raw).toContain("In-Reply-To: <previous@example.test>");
   expect(raw).toContain("References: <previous@example.test>");
   expect(raw).toContain(reply.body);
@@ -123,4 +127,20 @@ it("a partner can stop reminders immediately by messaging their chief's page", a
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ detail: "Wren turned off reminders." });
   expect(await db.db.prepare("SELECT value FROM chief_setting WHERE chief_id = 'aie_wren' AND key = 'reminders_off'").first("value")).toBe("1");
+});
+
+it("only a permitted partner can stop reminders by answering a chief's email", async () => {
+  const thread = await startThread(env, {
+    objectType: "chief_sent_today", objectId: "fixture-note", to: owner.email, employee: "Wren", subject: "Fixture note", firmScope: "west-peek",
+  });
+  const words = {
+    subject: "Re: Fixture note", fromHeader: owner.email, inReplyTo: threadReference(thread.token), references: null,
+    messageId: "<stop@example.test>", words: "Please turn these off for me.",
+  };
+  expect(await readChiefReminderReply(env, { ...words, partnerAddress: scooter.email }, [])).toBeNull();
+  expect(await readChiefReminderReply(env, { ...words, partnerAddress: owner.email }, [])).toMatchObject({
+    detail: "Wren turned off reminders.", confirmed: true,
+  });
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.to).toEqual([owner.email]);
 });

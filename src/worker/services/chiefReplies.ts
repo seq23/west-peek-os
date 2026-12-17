@@ -23,6 +23,7 @@
  *              stop, by email or on its page; only its own partner can turn reminders back on. Walker's starts off.
  */
 import { z } from "zod";
+import { addressParser } from "postal-mime";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
@@ -68,8 +69,11 @@ export type RsvpArgs = z.infer<typeof rsvpArgs>;
  */
 const LP_OR_BROKERAGE = /\b(?:LPs?|limited partners?|capital (?:call|commitment)s?|subscription (?:agreement|docs?|documents?)|side letters?|fund i\b|commitment amount|brokerage|broker(?:s|ed)?|listing agreement|commission|escrow|letter of intent|LOI)\b/i;
 
-const addressesIn = (header: string): string[] =>
-  [...header.matchAll(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)].map((m) => m[0].toLowerCase());
+const addressesIn = (header: string): string[] => addressParser(header, { flatten: true }).flatMap((entry) => {
+  const parsed = email.safeParse("address" in entry ? entry.address : undefined);
+  return parsed.success ? [parsed.data] : [];
+});
+
 
 export const CHIEF_SWITCHES = ["auto_send", "watch", "reminders_off"] as const;
 export type ChiefSwitch = (typeof CHIEF_SWITCHES)[number];
@@ -117,11 +121,12 @@ export function replyRecipients(header: (name: string) => string, own: string, r
   const from = addressesIn(header("from"));
   const fromSelf = from.includes(own);
   // Answering one of the partner's own messages goes back to the people it was sent to.
-  const base = fromSelf ? addressesIn(header("to")) : (addressesIn(header("reply-to")).length ? addressesIn(header("reply-to")) : from);
+  const replyTo = header("reply-to");
+  const base = fromSelf ? addressesIn(header("to")) : replyTo ? addressesIn(replyTo) : from;
   const to = [...new Set(base)].filter((a) => a !== own);
   const others = replyAll ? [...addressesIn(header("to")), ...addressesIn(header("cc"))] : (fromSelf ? addressesIn(header("cc")) : []);
   const cc = [...new Set(others)].filter((a) => a !== own && !to.includes(a));
-  return { to: to.slice(0, MAX_RECIPIENTS), cc: cc.slice(0, Math.max(0, MAX_RECIPIENTS - to.length)) };
+  return { to, cc };
 }
 
 /** "Re: " once. Pure. */
@@ -158,6 +163,7 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   if (!/^<[^<>\s]+>$/.test(messageId)) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" } as const;
   const { to, cc } = replyRecipients(header, own, args.reply_all === true);
   if (!to.length) return { ok: false, code: "NOBODY_TO_ANSWER" } as const;
+  if (to.length + cc.length > MAX_RECIPIENTS) return { ok: false, code: "TOO_MANY_RECIPIENTS" } as const;
   for (const address of [...to, ...cc]) if (await hasAskedToStop(env, address)) return { ok: false, code: "RECIPIENT_ASKED_TO_STOP", address } as const;
   const subject = replySubject(header("subject"));
   const references = [...new Set([...header("references").split(/\s+/).filter((r) => /^<[^<>\s]+>$/.test(r)), messageId])].slice(-20);
@@ -226,7 +232,7 @@ export async function sendReply(env: Env, id: string) {
   if ("refusal" in box) return fail(box.refusal ?? "GOOGLE_ACCOUNT_OFF");
   try {
     const out = await executeChiefReply(env, claimed.chief_id, id, box.token, {
-      from: claimed.mailbox, fromName: box.seat.principal.fullName, to: to.join(", "), ...(cc.length ? { cc } : {}),
+      from: claimed.mailbox, to: to.join(", "), ...(cc.length ? { cc } : {}),
       subject: claimed.subject, text: claimed.body, inReplyTo: claimed.in_reply_to,
       references: (JSON.parse(claimed.references_json) as string[]).filter((r) => r !== claimed.in_reply_to), threadId: claimed.thread_id,
     });
