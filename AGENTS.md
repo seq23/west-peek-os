@@ -63,6 +63,22 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   (`vault:sync:github`). A cloud session has no vault. Never in this repo, logs, artifacts, or receipts.
   `.env.example` / `docs/ENVIRONMENT_CONTRACT.md` are names-only.
 
+## What goes out, signed LPs, the firm inbox (owner, 17 Dec 2026)
+
+- **The West Peek fund deck needs BOTH Managing Partners to approve** (Sequoia and Scooter).
+- **Anything going out for West Peek needs Sequoia's or Scooter's approval** before it goes; one yes from either is
+  enough. Her words: "westpeek fund deck (both have to approve) ; anything going out for west peek —needs either mine
+  or scooter's approval (new rule. boss os i dont care as much, but for west peek os scooter wants me or him to look at
+  anything going out)". Brand emails keep their structure (she approves every draft first; priced ones then go to
+  both). Today's code: `src/shared/work/partnerOwnership.ts` (`EITHER-PARTNER-APPROVES`) lets either partner approve
+  a card. TLC hands-off mode (`src/shared/tlc/handsOff.ts`, off until she switches it on) would let sponsor emails and
+  replies go on a policy's decision without either partner. That clashes with this rule and is not settled.
+- **Once an LP signs on, that LP and their records belong to West Peek.** LP search runs in Boss OS, and Boss OS jobs,
+  code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
+- **Goal, not built: Wren is to take over the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover
+  there)"). Until then Boss OS's Simone leaves that inbox's mail alone unless Sequoia gives her a direct,
+  time-limited OK.
+
 ## Layout
 
 - `src/worker/` API (entry `index.ts`) · `src/client/` React/Vite UI · `src/shared/` shared types and
