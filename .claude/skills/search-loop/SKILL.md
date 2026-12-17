@@ -2,8 +2,8 @@
 name: search-loop
 description: The shared search growth engine (seq23/search-loop) that finds easy searches and publishes question pages on every selling site. Use when a site adopts, changes, throttles or debugs the engine — search-loop.config.json, the Search Loop caller workflow, question pages (/questions/), free model lanes, NO_FREE_MODEL / RUN_HUNG / SECRET_MISSING stops, SEARCH_LOOP_MODE, the search-loop-week report.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/search-loop at 347a9a511668). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Search loop (how-to)
-Rules: follow `~/.claude/CLAUDE.md` and the site's brain. The spec (pace, waves, which sites need approval, health/dental gate, where client sites report) is the umbrella brain → Settled decisions → "Search growth loop on every selling site". Which category a repo is in: the owner's own brain → "Repo categories" (named in the OS's add-on). This skill is only the how-to.
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/search-loop at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Search loop (how-to)
+Rules: follow the repo's `AGENTS.md` and the OS's own rules file and the site's brain. The spec (pace, waves, which sites need approval, health/dental gate, where client sites report) is the umbrella brain → Settled decisions → "Search growth loop on every selling site". Which category a repo is in: the owner's own brain → "Repo categories" (named in the OS's add-on). This skill is only the how-to.
 Related skills: `ship-ready` (search.md) (the checklist the engine's gate enforces; Monday audit). The gate blocks only safety, structure and floors missed by >25%; over-limit and style misses are `gate_notes` on the page (README "Problems vs notes"), `growth-director` (channels and reporting).
 
 - **The whole map** (every site, what makes its pages, caps, who approves, the rules, what to read when it breaks): the OS's own pages map, named in its add-on.
@@ -98,9 +98,12 @@ Related skills: `ship-ready` (search.md) (the checklist the engine's gate enforc
 
 - This is West Peek OS. Its agents work only on West Peek business. Her personal life and her other businesses run
   in Boss OS, and nothing from Boss OS is copied in here.
-- Facts come from `~/Brains/west-peek-ventures.md`, and `~/Brains/team.md` for who's who. A new business fact is
-  saved in the brain through Boss OS, never in this repo, in memory or in a shared method.
-- Keys live only in the vault. Never write one into a file, a skill or a log.
+- Facts come from the company brains, held in Boss OS and pulled read-only to the Mac: `~/Brains/west-peek-ventures.md`
+  (the fund), `~/Brains/west-peek.md` (the community, Rooms and The Learning Club) and `~/Brains/team.md` (who's who).
+  They exist only on the Mac; this repo keeps no copy, so a cloud session says it could not read them. A new business
+  fact is saved in the brain through Boss OS, never in this repo, in memory or in a shared method.
+- Keys live only in the vault on the Mac (`~/.west-peek-os/vault/`), pushed from there to the Worker's and GitHub's
+  secrets (`npm run vault:sync:cloudflare`, `vault:sync:github`). Never write one into a file, a skill or a log.
 - This repo is public. What goes into a commit is visible to anyone.
 
 ## West Peek OS add-on: search-loop
@@ -108,4 +111,5 @@ Related skills: `ship-ready` (search.md) (the checklist the engine's gate enforc
 These are the West Peek OS specifics for this method.
 
 - The OS's own rules file here is `AGENTS.md`, the repo-local written authority for any agent working in this repo.
-- The OS's vault is the encrypted vault at `~/.west-peek-os/vault/` (`scripts/vault/`, `npm run vault:*`; values never printed).
+- West Peek OS has not adopted the search loop: no `search-loop.yml` workflow, no pages map and no AI-misses endpoint or token here. A West Peek site that adopts it does so in its own repo.
+- Secrets for a workflow in this repo come from the vault on the Mac (`npm run vault:sync:github`; values never printed).

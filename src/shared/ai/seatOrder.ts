@@ -7,7 +7,9 @@
  *
  *   HIGH_STAKES   (1) partners, outsiders, money, anything hard to undo: Claude → Claude via agy → Gemini 4 Neon XHigh
  *                 via agy → Codex → capped Claude API; another company's result is checked by Claude before it goes out.
- *   HARD_INTERNAL (2) builds, fixes, plans, reviews: Codex → Gemini 4 Neon High → Claude Sonnet via agy → Claude Opus → API.
+ *   HARD_INTERNAL (2) builds, fixes, plans, reviews: Claude seat (Sonnet) → Codex → Claude Sonnet via agy → Gemini 4 Neon
+ *                 High via agy → API. Codex is never the default (owner, 17 Dec 2026); with her backup switch off (the
+ *                 default, below) Codex and agy do not run at all.
  *   READING       (3) first reads, sorting, briefs: free Gemini → Workers AI → OpenRouter free → Gemini 4 Hydrogen →
  *                 Claude Haiku → API.
  *   BULK_WRITING  (4) public writing in bulk: free Gemini → OpenRouter free → Gemini 4 Carbon → Claude Sonnet → API.

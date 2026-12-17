@@ -2,10 +2,10 @@
 name: rule-zero-shapes
 description: Code shapes that make a script, scheduled job, validator, report line or LLM batch run unable to pass while doing nothing — named stops and exit codes, --self-test validators, completion sentinels, week-stamped records, "not read" cells and minimum row counts. Use when writing or fixing any job, validator, check, comparison or report in any repo.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/rule-zero-shapes at 347a9a511668). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/rule-zero-shapes at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Rule 0 shapes
 
-Rules: follow `~/.claude/CLAUDE.md` (Proving: Rule 0 · Deciding: a stop the next run retries is a note); this skill is only the how-to.
+Rules: follow the repo's `AGENTS.md` and the OS's own rules file (proving: Rule 0; a stop the next run retries is a note); this skill is only the how-to.
 Spread on origin/main: each OS's add-on gives its repos' counts of `NAMED STOP|Rule 0` hits.
 
 ## 1. Named stops and exit codes
@@ -96,9 +96,12 @@ diff -u "$A" "$B"
 
 - This is West Peek OS. Its agents work only on West Peek business. Her personal life and her other businesses run
   in Boss OS, and nothing from Boss OS is copied in here.
-- Facts come from `~/Brains/west-peek-ventures.md`, and `~/Brains/team.md` for who's who. A new business fact is
-  saved in the brain through Boss OS, never in this repo, in memory or in a shared method.
-- Keys live only in the vault. Never write one into a file, a skill or a log.
+- Facts come from the company brains, held in Boss OS and pulled read-only to the Mac: `~/Brains/west-peek-ventures.md`
+  (the fund), `~/Brains/west-peek.md` (the community, Rooms and The Learning Club) and `~/Brains/team.md` (who's who).
+  They exist only on the Mac; this repo keeps no copy, so a cloud session says it could not read them. A new business
+  fact is saved in the brain through Boss OS, never in this repo, in memory or in a shared method.
+- Keys live only in the vault on the Mac (`~/.west-peek-os/vault/`), pushed from there to the Worker's and GitHub's
+  secrets (`npm run vault:sync:cloudflare`, `vault:sync:github`). Never write one into a file, a skill or a log.
 - This repo is public. What goes into a commit is visible to anyone.
 
 ## West Peek OS add-on: rule-zero-shapes

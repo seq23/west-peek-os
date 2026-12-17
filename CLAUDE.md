@@ -1,9 +1,15 @@
 # West Peek OS
 
-## Company brain: read ~/Brains/west-peek-ventures.md (and team.md for who's who) before any work; new business facts go to the brain via Boss OS, never into this repo or memory
-
 @AGENTS.md
 
-## Docs first
+AGENTS.md is the one rules file here: Codex and Antigravity read it directly, and Claude reads it through the line
+above. Put a rule there, not here. Only what Claude Code alone reads belongs below.
 
-Before using a library, framework, API or cloud service, read its current official docs for the version in this repo's lockfile or pins: the vendor's docs site, its `llms.txt` or `--help`. Never write against memory of an API. Cite the doc URL in the PR body.
+## Claude Code only
+
+- `.claude/skills/` are copies of seq-bin's shared methods, made by `scripts/skills/methods-sync.mjs`. Never edit
+  them by hand: a West Peek OS fact goes in `skills/addons/`, and the copies are refreshed with `--update` on the
+  Mac, where the library's check can run. `tests/methodsSync.test.ts` fails on a hand edit or an add-on not yet
+  copied in.
+- `.claude/settings.json` denies a bare `wrangler deploy` and any `git push --force` / `-f`. Deploy through a green
+  `main` or `npm run deploy:production` (`docs/DEPLOYING.md`).

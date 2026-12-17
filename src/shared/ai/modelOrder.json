@@ -14,7 +14,7 @@
     "claude_api": { "company": "anthropic", "where": "both", "hook": "boss_os_cap_ledger" }
   },
   "kinds": {
-    "$comment": "1 HIGH_STAKES: money, customers, partners and outsiders, anything hard to undo (Wynn's TLC drafts, Wesley's LP updates, Pierce/Poppy memos); a result from another company's lane is checked by Claude before it goes out (second_opinion). 2 HARD_INTERNAL: code builds and fixes, plans, reviews (Porter's site builds). 3 READING: first reads, sorting, briefs, research. 4 BULK_WRITING: public writing in bulk (Parker, Walker, Rooms/TLC content). LP: real LP data only (lpFence); its free lanes see masked text only, and are skipped when masking fails or the committed-LP list cannot be read.",
+    "$comment": "1 HIGH_STAKES: money, customers, partners and outsiders, anything hard to undo (Wynn's TLC drafts, Wesley's LP updates, Pierce/Poppy memos); a result from another company's lane is checked by Claude before it goes out (second_opinion). 2 HARD_INTERNAL: code builds and fixes, plans, reviews (Porter's site builds); West Peek's Claude plan seat leads, and Codex is never the default (owner, 17 Dec 2026: \"i dont want codex to be the hard rule default. i will delegate to codex at my leisure\"); Codex and agy run only while her backup switch is on. 3 READING: first reads, sorting, briefs, research. 4 BULK_WRITING: public writing in bulk (Parker, Walker, Rooms/TLC content). LP: real LP data only (lpFence); its free lanes see masked text only, and are skipped when masking fails or the committed-LP list cannot be read.",
     "HIGH_STAKES": { "kind": 1, "second_opinion": true, "lanes": [
       { "lane": "claude_seat", "model": "sonnet" },
       { "lane": "agy_claude", "model": "claude-opus-5-5-high" },
@@ -23,10 +23,10 @@
       { "lane": "claude_api", "model": "opus" }
     ] },
     "HARD_INTERNAL": { "kind": 2, "lanes": [
-      { "lane": "codex_seat" },
-      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
-      { "lane": "agy_claude", "model": "claude-sonnet-5-5-high" },
       { "lane": "claude_seat", "model": "sonnet" },
+      { "lane": "codex_seat" },
+      { "lane": "agy_claude", "model": "claude-sonnet-5-5-high" },
+      { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
       { "lane": "claude_api", "model": "sonnet" }
     ] },
     "READING": { "kind": 3, "lanes": [

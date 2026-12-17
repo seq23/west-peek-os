@@ -9,7 +9,8 @@
  *      carries a commitment, deal-term or fund-figure marker, or a file cannot be read (doubt counts as LP data).
  *      → the LP row: Claude → Codex → Gemini 4 Neon via agy. Its masked free lanes run in the Worker only.
  *   2. Otherwise the KIND, from `scripts/claimer/model-roles.json`: kind × phase → HIGH_STAKES, HARD_INTERNAL, READING or
- *      BULK_WRITING (unnamed → HIGH_STAKES). Porter's site builds are HARD_INTERNAL: Codex leads.
+ *      BULK_WRITING (unnamed → HIGH_STAKES). Porter's site builds are HARD_INTERNAL: the Claude plan seat leads; Codex
+ *      runs only while her backup switch is on (owner, 17 Dec 2026: Codex is not the default).
  *
  * On the Mac a lane is Claude Code (`claude -p`), Codex (`codex exec`, her ChatGPT plan) or agy (`agy -p`, her Google
  * AI Pro plan). Free lanes run in the Worker and the capped Claude API lane is a named hook (Boss OS's cap ledger),
