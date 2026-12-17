@@ -782,8 +782,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   const scheduledChief = row.source === "SCHEDULE" ? chiefSessionFor(card.owner_id) : null;
   const reportAllowed = async () => {
     if (!scheduledChief || !card.owner_id) return true;
-    const { remindersOff, isWatchTurn, WATCH_TITLE } = await import("./chiefReplies");
-    if (await remindersOff(env, card.owner_id)) return false;
+    const { isWatchTurn, WATCH_TITLE } = await import("./chiefReplies");
     if (card.title !== `${scheduledChief.employee.name} ${WATCH_TITLE}`) return true;
     return row.request_text.includes("This is the midday run") && await isWatchTurn(env, card.owner_id, card.id);
   };

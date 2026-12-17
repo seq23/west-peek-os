@@ -45,6 +45,7 @@ beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db);
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren', 'aie_wyatt')").run();
+  await env.WP_OS_DB.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id IN ('aie_walker', 'aie_wren') AND key = 'reminders_off'").run();
 });
 afterAll(async () => disposeTestDb(t));
 

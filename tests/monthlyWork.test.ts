@@ -39,6 +39,7 @@ beforeAll(async () => {
   env = makeTestEnv(t.db);
   // Walker on duty, so the monthly job's refusals below are about the schedule and nothing else.
   await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_walker'").run();
+  await t.db.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
 });
 afterAll(async () => {
   await disposeTestDb(t);

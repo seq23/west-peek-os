@@ -35,7 +35,7 @@ import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { chiefAccountGate, chiefGoogleAccess } from "./chiefAccounts";
 import { requestChiefApproval } from "./chiefApprovals";
-import { sendPartnerEmail } from "./execEmail";
+import { sendOrPreview } from "./previewApproval";
 import { notifyQuietly } from "./notifications";
 import { hasAskedToStop } from "./outsideStop";
 
@@ -331,12 +331,14 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
         WHERE chief_id = ?1 AND ((state = 'SENT' AND sent_at >= ?2) OR (state = 'FAILED' AND created_at >= ?2)) ORDER BY created_at`)
       .bind(chief, since).all<{ state: string; to_json: string; subject: string; failure: string | null; approval_id: string | null }>();
     const switches = await chiefSwitches(env, chief);
-    if (!results.length && (!switches.watch || switches.reminders_off)) { lines.push(`${seat.employee.name}: nothing sent`); continue; }
+    if (!results.length && !switches.watch) { lines.push(`${seat.employee.name}: nothing sent`); continue; }
     const sent = results.filter((r) => r.state === "SENT");
     const failed = results.filter((r) => r.state === "FAILED");
     const line = (r: (typeof results)[number]) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject}${r.approval_id ? " (you tapped)" : " (auto-sent)"}`;
-    const out = await sendPartnerEmail(env, {
-      to: seat.principal.email, objectType: "chief_sent_today", objectId: `${chief}:${now.toISOString().slice(0, 10)}`, firmScope: HOME_FIRM_SCOPE, actorId: chief,
+    const out = await sendOrPreview(env, {
+      to: seat.principal.email, cardAsked: null, objectType: "chief_sent_today", objectId: `${chief}:${now.toISOString().slice(0, 10)}`, firmScope: HOME_FIRM_SCOPE, actorId: chief,
+      finished: true,
+      events: { sent: "chief.sent_today_note_sent", notSent: "chief.sent_today_note_not_sent" },
       email: {
         employee: seat.employee.name, what: "replies sent from your mailbox today",
         tldr: `${seat.employee.name} sent ${sent.length} ${sent.length === 1 ? "reply" : "replies"} from your mailbox today${failed.length ? `, and ${failed.length} did not go` : ""}.`,
@@ -346,7 +348,7 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
           ...(failed.length ? [{ label: "Did not go", bullets: failed.map((r) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject} (${r.failure ?? "unknown"})`) }] : []),
         ],
       },
-    }).catch(() => ({ sent: false }));
+    }).catch(() => ({ sent: false, previewed: false }));
     lines.push(`${seat.employee.name}: ${sent.length} sent, ${failed.length} did not go, note ${out.sent ? "emailed" : "not emailed"}`);
   }
   return lines;
@@ -419,5 +421,5 @@ export async function isWatchTurn(env: Env, chief: string, card: string | null, 
   return Boolean(row) && (includeDisabled || await chiefSwitchOn(env, chief, "watch"));
 }
 
-/** Are this chief's reminders, chases and daily notes stopped? */
+/** Are this chief's partner follow-up reminders and chases stopped? */
 export const remindersOff = (env: Env, chief: string) => chiefSwitchOn(env, chief, "reminders_off");
