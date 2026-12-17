@@ -306,6 +306,22 @@ const SOURCES_PER_TICK = 1;
 async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runId: string, now: Date, trigger: "MANUAL" | "SCHEDULED" = "SCHEDULED"): Promise<RunOutcome> {
   const artifacts: RunOutcome["artifacts"] = [];
 
+  /*
+   * "scooter or I can tell them to stop reminders and they just stop" (the owner, 17 Dec 2026; Scooter on 15 Dec: "Feel
+   * free to have access to it all but no reminders"). A chief whose reminders were stopped runs none of its scheduled
+   * work that would write to its partner unasked: the daily session, its own recurring notes, Walker's monthly and
+   * weekly Productions emails. Access stays, a partner's own ask still runs, and a person can still run a job by hand.
+   */
+  if (trigger === "SCHEDULED" && job.target_kind === "EMPLOYEE" && job.target_id) {
+    const chief = ["aie_wren", "Wren"].includes(job.target_id) ? "aie_wren" : ["aie_walker", "Walker"].includes(job.target_id) ? "aie_walker" : null;
+    if (chief) {
+      const { remindersOff } = await import("./chiefReplies");
+      if (await remindersOff(env, chief)) {
+        return { status: "SUCCEEDED", summary: "Skipped: this chief's partner stopped its reminders and unasked notes. Its access is unchanged.", artifacts };
+      }
+    }
+  }
+
   // job_key is checked BEFORE kind. `kind` is a CHECK constraint that cannot be widened in D1:
   // SQLite cannot alter a CHECK in place, job_run holds foreign keys into scheduled_job, and
   // `PRAGMA foreign_keys=OFF` is a no-op inside the transaction D1 wraps a migration in — tried and
@@ -667,6 +683,15 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
    * Wren's weekly learn (0339, 16 Dec 2026): a deterministic read of the last seven days, at most six lines, as
    * the run's summary. No model, no card, no email: Monday's session email to Sequoia carries the lines.
    */
+  /*
+   * The end-of-day note of replies the chiefs sent from their partners' mailboxes (0340, 17 Dec 2026). No model, no
+   * card; an email only to a partner whose chief sent or failed to send something that day.
+   */
+  if (job.job_key === "chief_sent_today") {
+    const { sendTodaysSentNotes } = await import("./chiefReplies");
+    return { status: "SUCCEEDED", summary: (await sendTodaysSentNotes(env, now)).join("\n"), artifacts };
+  }
+
   if (job.job_key === "wren_weekly_learn") {
     const { readWeeklyLearn, describeWeeklyLearn } = await import("./weeklyLearn");
     const lines = describeWeeklyLearn(await readWeeklyLearn(env, now, job.firm_scope));
@@ -1465,6 +1490,14 @@ export async function sweepWaitsOnTick(env: Env, now: Date, results: Array<{ job
     if (mail.length) results.push({ job_key: "_info_inbox", status: "SWEPT", summary: mail.map((m) => `${m.id}: ${m.did}`).join("; ").slice(0, 500) });
   } catch (err) {
     results.push({ job_key: "_info_inbox", status: "ERROR", summary: `the info mailbox was not read this time, which is not "no mail": ${err instanceof Error ? err.message : String(err)}` });
+  }
+  try {
+    // The chiefs' daytime inbox watch (17 Dec 2026, "Add the watch switch"): off unless the partner switched it on.
+    const { sweepChiefWatches } = await import("./chiefReplies");
+    const watched = await sweepChiefWatches(env, now);
+    if (watched.length) results.push({ job_key: "_chief_watch", status: "SWEPT", summary: watched.map((w) => `${w.chief}: ${w.did}`).join("; ").slice(0, 500) });
+  } catch (err) {
+    results.push({ job_key: "_chief_watch", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
   }
 }
 

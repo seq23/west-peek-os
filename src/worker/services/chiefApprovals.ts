@@ -67,9 +67,11 @@ const signed = (row: { id: string; chief_id: string; action_hash: string; expire
   new TextEncoder().encode(`${row.id}|${row.chief_id}|${row.action_hash}|${row.expires_at}|${token}`);
 
 interface Row { id: string; chief_id: string; work_card_id: string | null; kind: ApprovalKind; action_hash: string; action_json: string; what: string;
-  token_hash: string; expires_at: string; status: string; yes_message_id: string | null }
+  token_hash: string; expires_at: string; status: string; yes_message_id: string | null; approver_email?: string | null }
 
-export interface ApprovalRequest { chief: string; cardId: string | null; kind: ApprovalKind; action: unknown; what: string; messageId?: string | null }
+export interface ApprovalRequest { chief: string; cardId: string | null; kind: ApprovalKind; action: unknown; what: string; messageId?: string | null;
+  /** Who taps: a partner's address (a reply from Scooter's mailbox asks Scooter). Absent: the owner, as before. */
+  approver?: string }
 
 /** Ask the owner. Returns the approval id once the email is sent; an unsent email leaves nothing to tap. */
 export async function requestChiefApproval(env: Env, input: ApprovalRequest, now = new Date()) {
@@ -87,14 +89,15 @@ export async function requestChiefApproval(env: Env, input: ApprovalRequest, now
   const row = { id, chief_id: input.chief, action_hash: hash, expires_at: expires };
   const signature = b64url(await crypto.subtle.sign("HMAC", key, signed(row, token)));
   const actionJson = canonical(input.action).slice(0, 12_000);
-  await env.WP_OS_DB.prepare(`INSERT INTO chief_action_approval (id, chief_id, work_card_id, kind, action_hash, action_json, what, yes_message_id, token_hash, expires_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`).bind(id, input.chief, input.cardId, input.kind, hash, actionJson, input.what.slice(0, 300),
-    input.messageId ?? null, await hashApprovalToken(token), expires).run();
+  const approver = PARTNERS.find((partner) => partner.email.toLowerCase() === input.approver?.toLowerCase()) ?? OWNER;
+  await env.WP_OS_DB.prepare(`INSERT INTO chief_action_approval (id, chief_id, work_card_id, kind, action_hash, action_json, what, yes_message_id, token_hash, expires_at, approver_email)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`).bind(id, input.chief, input.cardId, input.kind, hash, actionJson, input.what.slice(0, 300),
+    input.messageId ?? null, await hashApprovalToken(token), expires, approver === OWNER ? null : approver.email.toLowerCase()).run();
   const link = `${OS_BASE}/api/chief-approve/${id}.${token}.${signature}`;
   const name = chief.employee.name;
   const pay = input.kind === "pay";
   const out = await sendPartnerEmail(env, {
-    to: OWNER.email, objectType: "chief_action_approval", objectId: id, firmScope: "west-peek", actorId: input.chief,
+    to: approver.email, objectType: "chief_action_approval", objectId: id, firmScope: "west-peek", actorId: input.chief,
     events: { sent: "chief.approval_emailed", notSent: "chief.approval_not_emailed" },
     email: {
       employee: name, what: `${name} asks to ${KIND_WORDS[input.kind]}`,
@@ -177,9 +180,20 @@ export async function handleDecideChiefApproval(ctx: RouteContext): Promise<Resp
   const out = await ctx.env.WP_OS_DB.prepare(`UPDATE chief_action_approval SET status = ?2, decided_at = ?3, refused_reason = ?4
       WHERE id = ?1 AND status = 'PENDING' AND expires_at > ?3`).bind(row.id, status, now, pay && choice === "APPROVE" ? "NEVER_MONEY" : null).run();
   if (!out.meta.changes) return htmlPage("Nothing to do", "<h1>Nothing to do</h1><p>This link has already been used.</p>", 409);
+  const tapper = PARTNERS.find((partner) => partner.email.toLowerCase() === row.approver_email) ?? OWNER;
   await appendEvent(ctx.env, { eventType: pay && choice === "APPROVE" ? "chief.approval_pay_refused" : `chief.approval_${status.toLowerCase()}`,
-    actorType: "firm_user", actorId: OWNER.firmUserId, objectType: "chief_action_approval", objectId: row.id, payload: { kind: row.kind, chief: row.chief_id } });
+    actorType: "firm_user", actorId: tapper.firmUserId, objectType: "chief_action_approval", objectId: row.id, payload: { kind: row.kind, chief: row.chief_id } });
   const name = chiefSessionFor(row.chief_id)?.employee.name ?? "Your chief of staff";
+  // A REPLY FROM THE PARTNER'S OWN MAILBOX (chiefReplies.ts) goes the moment it is approved: the tap is the send.
+  if (row.kind === "send" && row.action_json.startsWith('{"body":') && row.action_json.includes('"reply":"crp_')) {
+    const { decideReply } = await import("./chiefReplies");
+    const sent = await decideReply(ctx.env, row.id, status === "APPROVED");
+    if (sent) {
+      return status !== "APPROVED" ? htmlPage("Declined", `<h1>Declined</h1><p>${escapeHtml(name)} will not send it.</p>`)
+        : sent.sent ? htmlPage("Sent", `<h1>Sent</h1><p>${escapeHtml(name)} sent the reply on its thread. It is in your Sent mail and on tonight's list.</p>`)
+          : htmlPage("Not sent", `<h1>Not sent</h1><p>The reply did not go (${escapeHtml(String((sent as { code?: string }).code ?? "unknown"))}). Nothing was sent twice; you have been told on West Peek OS.</p>`, 502);
+    }
+  }
   if (status === "APPROVED" && row.work_card_id) {
     // The chief carries on: the session reruns with the approved action listed (never the page's text) so it can
     // repeat that exact action once.
