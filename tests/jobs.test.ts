@@ -97,7 +97,7 @@ it("files one scheduled session for each chief after their partner enables it", 
   const now = new Date("2026-11-27T16:00:00.000Z");
   await t.db.prepare("UPDATE scheduled_job SET status = 'ACTIVE' WHERE job_key LIKE '%_daily_wake'").run();
   const muted = await runJob(env, MP_ACTOR, "walker_daily_wake", { trigger: "SCHEDULED", now: new Date("2026-11-26T16:00:00.000Z") });
-  expect(muted.run.summary).toContain("stopped its reminders");
+  expect(muted.run.outcome_summary).toContain("stopped its reminders");
   expect(await t.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first("n")).toBe(0);
   await t.db.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
   for (const partner of PARTNERS) {
