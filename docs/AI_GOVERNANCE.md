@@ -194,11 +194,16 @@ lever's view of the same lanes: what each costs, and which positions admit it.
 
   | Kind | What it is | Order |
   |---|---|---|
-  | 1 `HIGH_STAKES` | money, customers, partners and outsiders, anything hard to undo | Claude seat (Opus) → agy Claude Opus → agy Gemini 4 Neon xhigh → Codex → Claude API. A result from another company's lane is checked by Claude before it goes out. |
-  | 2 `HARD_INTERNAL` | code builds and fixes, plans, reviews | Codex → agy Gemini 4 Neon high → agy Claude Sonnet → Claude seat (Opus) → Claude API |
+  | 1 `HIGH_STAKES` | money, customers, partners and outsiders, anything hard to undo | Claude seat (Sonnet) → agy Claude Opus → agy Gemini 4 Neon xhigh → Codex → Claude API. A result from another company's lane is checked by Claude before it goes out. |
+  | 2 `HARD_INTERNAL` | code builds and fixes, plans, reviews | Claude seat (Sonnet) → Codex → agy Claude Sonnet → agy Gemini 4 Neon high → Claude API. Codex is never the default (owner, 17 Dec 2026: "i dont want codex to be the hard rule default. i will delegate to codex at my leisure"). |
   | 3 `READING` | first reads, sorting, briefs, research | Gemini free → Workers AI (cf2, then main) → OpenRouter free → agy Gemini 4 Hydrogen → Claude seat (Haiku) → Claude API |
   | 4 `BULK_WRITING` | public writing in bulk | Gemini free → OpenRouter free → agy Gemini 4 Carbon → Claude seat (Sonnet) → Claude API |
-  | `LP` | **real LP data only** | Claude seat (Opus) → Codex → agy Gemini 4 Neon high → free lanes on **masked text only** → Claude API |
+  | `LP` | **real LP data only** | Claude seat (Sonnet) → Codex → agy Gemini 4 Neon high → free lanes on **masked text only** → Claude API |
+
+  The table is the plan as written. What runs today is shorter: Codex and agy (both groups) are her own backup
+  accounts, and no kind uses them unless her backup switch on the AI controls page is on (off by default; `backup` in
+  `modelOrder.json`, `lanesFor` in `seatOrder.ts`, `lanesWithBackup` in `model-roles.mjs`). When it is on they come
+  right after the Claude plan seat, Codex first, then agy, always ahead of the capped Claude API.
 
   **Real LP data is the only content limit, and one function decides it**: `src/shared/ai/lpFence.mjs` (`lpFence`),
   shared by the Worker (`classifyContent` → runAi) and the Mac (`routeFor`). Doubt counts as LP data. It is LP data when
