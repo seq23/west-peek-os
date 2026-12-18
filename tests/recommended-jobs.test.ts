@@ -145,4 +145,12 @@ describe("recommended recurring work is governed", () => {
       expect(j.cadence.length).toBeGreaterThan(4);
     }
   });
+
+  it("never proposes a scheduled partner brief: the brief is on demand only (her ruling 18 Dec 2026)", () => {
+    // The brief is built by the Daily Brief button or by asking the chief of staff; nothing here may schedule it.
+    for (const j of ALL) {
+      expect(j.job_key).not.toMatch(/brief/i);
+      expect(`${j.name} ${j.purpose}`).not.toMatch(/(daily|morning) (intelligence )?brief/i);
+    }
+  });
 });

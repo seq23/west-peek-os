@@ -183,6 +183,11 @@ server.registerTool("daily_mail", {
   inputSchema: {},
 }, () => request("daily_mail", {}));
 
+server.registerTool("daily_brief", {
+  description: "Get your own partner's daily brief when they ask for it in an email or page message (\"send me today's brief\", a market summary). It builds the same brief as the Daily Brief page's button, only for your partner. Answer from status only: written (today's brief is on the Daily Brief page), started (building now, they are told when it arrives, minutes), already_running (do not ask again) or failed (say it could not be started, with the reason). Never say a brief was sent or written unless status is written. rebuild: true only when they ask for a fresh one. Never call it on a scheduled wake.",
+  inputSchema: { rebuild: z.boolean().optional() },
+}, (args) => request("daily_brief", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
+
 server.registerTool("tell_partner", {
   description: "Email the firm's partners (Sequoia and Scooter) from your seat: to (their addresses), what (the subject's topic), summary (one or two sentences), points (up to six lines) and optional details. Nobody outside the firm can be reached here; a draft for anyone else goes in your report for your partner to send.",
   inputSchema: {
