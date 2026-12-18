@@ -1,0 +1,6 @@
+# What the public GitHub runner installs, held in ONE file (hostile review 18 Dec 2026, finding 1).
+# seq-bin is a PUBLIC repo whose main would otherwise run with the runner's secrets: anyone able to push to it could
+# read them. The runner checks out exactly this commit; moving it is a reviewed PR here, never a push there.
+# claude-code is the CLI the sessions run on; an exact version, never "latest".
+seq-bin=1f58ef2c48bbd430f3a4666195318843bd9ee615
+claude-code=2.1.352

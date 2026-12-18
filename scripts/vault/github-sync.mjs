@@ -7,39 +7,46 @@
  * - Values go ONLY to `gh secret set` on stdin, never argv, never logged, never echoed.
  * - The environment `local-jobs` is limited to main by its deployment rule, so a PR branch never sees it.
  * - Fail closed: an empty vault, a map over the size cap aborts before anything is sent; a failed gh call is a named stop.
- * - Big keys the claimer never uses (store service accounts, backup keys, cloud API keys) are left out
- *   so the one secret stays under GitHub's 48 KB limit with a margin.
+ * - Only the names in scripts/claimer/runner-allowlist.json are sent (the github-lane jobs' own reads); every
+ *   other vault name stays on the Mac.
  */
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 export const SECRET_NAME = "WP_RUNNER_ENV";
 export const ENVIRONMENT = "local-jobs";
 export const REPO = "seq23/west-peek-os";
 /** GitHub's limit is 48 KB a secret; stay well inside it. */
 export const MAX_BYTES = 40 * 1024;
-/** Names never copied to the runner: large, and no job on the runner uses them. */
-export const EXCLUDED = [
-  /^GOOGLE_PLAY_.*_SA_JSON$/,
-  /^WKYS_DB_BACKUP_AGE_/,
-  /^GOOGLE_APPROVALPREP_SERVICE_ACCOUNT_JSON$/,
-  /^ORACLE_OCI_API_KEY$/,
-];
+/**
+ * ALLOWLIST, NOT DENYLIST (hostile review 18 Dec 2026, finding 1). The old four-pattern denylist copied
+ * ~368 vault names into one secret on a public repo. Only the names in scripts/claimer/runner-allowlist.json
+ * go now, each with its reason. A REQUIRED name that is missing or empty is a named stop and nothing is sent.
+ */
+const ALLOWLIST_FILE = new URL("../claimer/runner-allowlist.json", import.meta.url);
+export function loadAllowlist(file = ALLOWLIST_FILE) {
+  const list = JSON.parse(readFileSync(file, "utf8"));
+  return { required: list.required.map((e) => e.name), optional: list.optional.map((e) => e.name) };
+}
 
 /** Pure: which names go, which are left out, and the JSON to send — or `{ error }`. */
-export function planGithubSync(secrets) {
+export function planGithubSync(secrets, allow = loadAllowlist()) {
   const names = Object.keys(secrets ?? {}).sort();
   if (names.length === 0) return { error: "the vault is empty; nothing to sync." };
+  const has = (n) => typeof secrets[n] === "string" && secrets[n].length > 0;
+  const missing = allow.required.filter((n) => !has(n));
+  if (missing.length) return { error: `RUNNER_NAMES_MISSING: the runner needs ${missing.join(", ")} and the vault has no value for it; nothing was sent.` };
+  const allowed = new Set([...allow.required, ...allow.optional]);
   const kept = {};
   const left = [];
   for (const n of names) {
-    if (EXCLUDED.some((re) => re.test(n))) left.push(n);
-    else if (typeof secrets[n] === "string" && secrets[n].length > 0) kept[n] = secrets[n];
+    if (allowed.has(n) && has(n)) kept[n] = secrets[n];
     else left.push(n);
   }
   const json = JSON.stringify(kept);
   const bytes = Buffer.byteLength(json, "utf8");
-  if (bytes > MAX_BYTES) return { error: `WP_RUNNER_ENV would be ${bytes} bytes, over the ${MAX_BYTES}-byte cap; add the largest unused names to EXCLUDED.` };
-  return { names: Object.keys(kept), left, json, bytes };
+  if (bytes > MAX_BYTES) return { error: `WP_RUNNER_ENV would be ${bytes} bytes, over the ${MAX_BYTES}-byte cap.` };
+  return { names: Object.keys(kept), left: left.length, json, bytes };
 }
 
 /**
@@ -64,11 +71,16 @@ export function sendGithubSync(plan, token, run = spawnSync) {
 export function selfTest() {
   const checks = [
     ["an empty vault refuses", () => Boolean(planGithubSync({}).error)],
-    ["big unused keys are left out, the rest kept", () => {
-      const p = planGithubSync({ A: "1", GOOGLE_PLAY_WKYS_SA_JSON: "x", WKYS_DB_BACKUP_AGE_KEY: "y", ORACLE_OCI_API_KEY: "z", EMPTY: "" });
-      return p.names.join() === "A" && p.left.join() === "EMPTY,GOOGLE_PLAY_WKYS_SA_JSON,ORACLE_OCI_API_KEY,WKYS_DB_BACKUP_AGE_KEY" && JSON.parse(p.json).A === "1";
+    ["only allowlisted names are kept, the rest left out", () => {
+      const allow = { required: ["A"], optional: ["B"] };
+      const p = planGithubSync({ A: "1", B: "2", C: "3", EMPTY: "" }, allow);
+      return p.names.join() === "A,B" && p.left === 2 && !p.json.includes('"C"');
     }],
-    ["over the size cap refuses before sending", () => Boolean(planGithubSync({ BIG: "x".repeat(MAX_BYTES + 1) }).error)],
+    ["a missing required name is a named stop and nothing is planned", () => {
+      const p = planGithubSync({ B: "2", C: "3" }, { required: ["A"], optional: ["B"] });
+      return String(p.error).startsWith("RUNNER_NAMES_MISSING") && !p.json;
+    }],
+    ["over the size cap refuses before sending", () => Boolean(planGithubSync({ A: "x".repeat(MAX_BYTES + 1) }, { required: ["A"], optional: [] }).error)],
     ["the value goes on stdin, never argv, and the token in env", () => {
       let seen;
       const r = sendGithubSync({ json: '{"A":"secret-v"}' }, "tok", (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; });

@@ -1,0 +1,19 @@
+{
+  "_what": "THE ONLY VAULT NAMES THE GITHUB RUNNER GETS (hostile review 18 Dec 2026, finding 1). The runner serves the github-lane kinds in src/shared/work/localJobs.ts: PARTNER_SESSION, and the PLAN phase of WEB_PROPERTY_CHANGE (BUILD and LAND stay on the Mac). Read by scripts/vault/github-sync.mjs (what is sent) and scripts/claimer/runner-env.mjs (what is loaded). A name a github-lane job starts to read is added here with its reason, in the same PR; tests/runnerAllowlist.test.ts greps the github-lane scripts for any env name they read.",
+  "required": [
+    { "name": "WP_OS_MAC_ACCESS_CLIENT_ID", "why": "claimer wire to the Worker (local-job-claimer.mjs accessHeaders)" },
+    { "name": "WP_OS_MAC_ACCESS_CLIENT_SECRET", "why": "claimer wire to the Worker (local-job-claimer.mjs accessHeaders)" },
+    { "name": "WP_CLAUDE_CODE_OAUTH_TOKEN", "why": "West Peek's Claude seat for every session (vault-env.mjs SEAT_TOKEN_VAR)" },
+    { "name": "GITHUB_SEQ23_PAT", "why": "gh auth and git clone/push for the PLAN phase (runner-env.mjs, workflow gh auth setup-git)" },
+    { "name": "GSC_SERVICE_ACCOUNT_JSON", "why": "the PLAN phase pulls a partner's Drive folder with it (local-job-claimer.mjs doctor)" }
+  ],
+  "optional": [
+    { "name": "WP_ANTHROPIC_API_KEY", "why": "West Peek's Claude API lane, used only while it has credit (vault-env.mjs API_KEY_VAR)" },
+    { "name": "WP_OS_CHIEF_WORKSPACE_ENABLED", "why": "turns the chief workspace tools on (local-job-claimer.mjs)" },
+    { "name": "WP_OS_CHIEF_APPROVAL_PRIVATE_KEY", "why": "signs a chief approval (partner-session.mjs approve)" },
+    { "name": "WP_CHIEF_APPROVAL_PUBLIC_KEY", "why": "checks a chief approval signature (chief-signoff.mjs)" },
+    { "name": "WP_OS_CHIEF_GITHUB_FORK", "why": "chief's fork repo name (partner-session.mjs)" },
+    { "name": "WP_OS_CHIEF_GITHUB_FORK_TOKEN", "why": "chief's fork push token (partner-session.mjs)" },
+    { "name": "WP_OS_CHIEF_GITHUB_PULLS_TOKEN", "why": "chief's pull-request token (partner-session.mjs)" }
+  ]
+}
