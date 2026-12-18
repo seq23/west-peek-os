@@ -7,7 +7,6 @@ import { loadAllowlist, planGithubSync } from "../scripts/vault/github-sync.mjs"
 import { runnerEnv } from "../scripts/claimer/runner-env.mjs";
 // @ts-expect-error — a plain .mjs script with no type declarations.
 import { jobLogText, stopCodeOf } from "../scripts/claimer/local-job-claimer.mjs";
-// @ts-expect-error — a plain .mjs script with no type declarations.
 import { chiefToolCall } from "../scripts/duties/partner-session.mjs";
 
 /**
@@ -47,7 +46,7 @@ describe("the sync sends an allowlist, never a denylist", () => {
       ...readdirSync(path.join(ROOT, "scripts/chiefs")).filter((f) => f.endsWith(".mjs")).map((f) => `scripts/chiefs/${f}`)];
     const notVault = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "GITHUB_EVENT_PATH", "PATH", "WP_OS_JOBS_DEVICE_ID"]);
     const read_ = new Set<string>();
-    for (const f of files) for (const m of read(f).matchAll(/\benv\??\.([A-Z][A-Z0-9_]+)/g)) if (/TOKEN|SECRET|KEY|JSON|PAT|PASSWORD|_ID$/.test(m[1])) read_.add(m[1]);
+    for (const f of files) for (const m of read(f).matchAll(/\benv\??\.([A-Z][A-Z0-9_]+)/g)) if (/TOKEN|SECRET|KEY|JSON|PAT|PASSWORD|_ID$/.test(m[1] ?? "")) read_.add(m[1] ?? "");
     const unlisted = [...read_].filter((n) => !notVault.has(n) && !everyName.includes(n));
     expect(unlisted).toEqual([]);
   });
@@ -102,10 +101,10 @@ describe("the public runner log carries the job id and the stop code only", () =
 });
 
 describe("a browser step on the github runner is a named stop", () => {
-  const job = { employee: { name: "Wren" }, model: "x" };
+  const job = { card: { id: "c1" }, employee: { name: "Wren" }, model: "x" };
   const workspace = async () => ({ ok: true });
   it("browser_open, browser_read and browser_act stop with BROWSER_MAC_ONLY on the github lane", async () => {
-    const call = chiefToolCall(workspace, job, { WP_OS_JOBS_LANE: "github" }, undefined);
+    const call = chiefToolCall(workspace, job, { WP_OS_JOBS_LANE: "github" }, new AbortController().signal);
     for (const tool of ["browser_open", "browser_read", "browser_act"]) {
       const out = await call(tool, { url: "https://example.com" });
       expect(out).toMatchObject({ ok: false, code: "BROWSER_MAC_ONLY" });
@@ -113,7 +112,7 @@ describe("a browser step on the github runner is a named stop", () => {
   });
   it("on the Mac the step is not stopped by that rule", async () => {
     const opened: unknown[] = [];
-    const call = chiefToolCall(workspace, job, { WP_OS_JOBS_LANE: "mac" }, undefined, undefined, undefined, undefined,
+    const call = chiefToolCall(workspace, job, { WP_OS_JOBS_LANE: "mac" }, new AbortController().signal, undefined, undefined, undefined,
       { engine: { launchPersistentContext: async (...a: unknown[]) => { opened.push(a); throw new Error("stub"); } } });
     const out = await call("browser_open", { url: "https://example.com" }).catch((e: unknown) => ({ thrown: String(e) }));
     expect(JSON.stringify(out)).not.toContain("BROWSER_MAC_ONLY");
