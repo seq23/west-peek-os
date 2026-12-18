@@ -122,3 +122,36 @@ you cannot see is indistinguishable from one that does not exist (404, absent fr
 - Missing/invalid/consumed receipt → execution refused (409).
 - Silence is never approval (D7): volume is observed at
   `GET /api/diagnostics/approval-volume` and never acted on automatically.
+
+## Agent action log (Goal 1.5)
+
+Every tool call by Wren or Walker is checked against that agent's own rules, then written to `agent_action_log`
+(migration 0341) with its cost. Simone and Noelle are Boss OS's and are not here.
+
+**Where the calls run (the map).** Wren and Walker are Claude Code or Codex CLI sessions on the Mac. Each MCP tool call goes
+through the Unix-socket broker `scripts/chiefs/workspace-broker.mjs`, then `chiefToolCall` in `scripts/duties/partner-session.mjs`.
+Almost every tool then POSTs to `/api/subscription-seats/chief-tool` (`handleChiefTool`, `src/worker/services/chiefTools.ts`),
+the one place that checks the claimer, the lease and the tool. That is where the check and the log live. Four tools run only on the
+Mac (`browser_open`, `browser_read`, `browser_act`, `worker_result`); they ask the Worker first through the `local_action` tool
+and report how they ended. `hand_to_worker` is already a Worker tool, so it is not wrapped again.
+
+**The check.** `checkChiefToolCall` is the one shared function. Rule order: unknown tool (400), the other partner's turn,
+Wren-only tools (`approve`, `change_agent_limits`), tools that need a partner yes on a schedule turn. A refusal carries a named
+reason (`UNKNOWN_TOOL`, `OTHER_PARTNERS_TURN`, `TEAM_MANAGER_REQUIRED`, `PARTNER_YES_REQUIRED`, `CHIEF_LEASE_ENDED`) and is logged.
+Rules that depend on the arguments (a path, a size, an account) stay in the tool and run after the check.
+`src/shared/chiefs/toolKinds.ts` lists every tool as read, internal or outward; a test fails when a tool is added without a kind.
+
+**Fails closed.** The DECIDED row is written before the tool runs. When it cannot be written the call is refused with
+`ACTION_LOG_UNAVAILABLE` (503), for read tools too. When the tool ran and the FINISHED row cannot be written, the reply carries
+`x-action-log: outcome-unwritten` and the day view counts the call as unfinished. The Mac tools refuse when the check
+is unreachable or lacks a call id.
+
+**No free text.** The table holds ids, a tool name, a kind, a reason code, an outcome code, a cost and a day. CHECK constraints
+(GLOB) reject anything else, and triggers reject every UPDATE and DELETE. A target id is stored only when the database knows it.
+
+**Cost.** Each FINISHED row sums the model-run cost (`ai_run`) for that agent since its DECIDED row (`AI_RUN_WINDOW`);
+a failed read stores NULL with basis `UNKNOWN`, never 0. Parallel work by the same agent can be misattributed between rows, so
+the day view takes its per-agent total straight from `ai_run` over the Central-day bounds. Subscription-seat cost is $0 and is not shown.
+
+**Read route.** `GET /api/agent-actions?day=YYYY-MM-DD` (managing partner only): per agent, calls, allowed, refused (by tool),
+failed, unfinished, cost, and the latest 100 rows. An unreadable log is 502, never an empty day.

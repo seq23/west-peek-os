@@ -15,6 +15,7 @@ const os = "https://fixture.example";
 const device = "mac-fixture";
 let db: TestDb;
 let env: Env;
+let deleteTrigger = "";
 
 function request(path: string, user: string, data?: unknown) {
   return handleRequest(new Request(os + path, {
@@ -47,13 +48,15 @@ const log = async (where = "1 = 1", ...binds: unknown[]) =>
 beforeAll(async () => {
   db = await createTestDb();
   await db.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
+  // The migration's own trigger text, so the clean-up below puts back exactly what production has.
+  deleteTrigger = (await db.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'agent_action_log_reject_delete'").first<{ sql: string }>())!.sql;
 });
 beforeEach(async () => {
   env = makeTestEnv(db.db, {});
   await db.db.batch([
     db.db.prepare("DROP TRIGGER IF EXISTS agent_action_log_reject_delete"),
     db.db.prepare("DELETE FROM agent_action_log"),
-    db.db.prepare("CREATE TRIGGER agent_action_log_reject_delete BEFORE DELETE ON agent_action_log BEGIN SELECT RAISE(ABORT, 'agent_action_log is append-only: DELETE rejected'); END"),
+    db.db.prepare(deleteTrigger),
     db.db.prepare("DELETE FROM ai_run WHERE id LIKE 'air_aal_%'"),
     db.db.prepare("UPDATE owner_operating_control SET stopped = 0 WHERE id = 1"),
   ]);
