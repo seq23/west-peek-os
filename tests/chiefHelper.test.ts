@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { HELPER_DENY, HELPER_RULES, helperClaudeArgs, helperCodexArgs, helperGuardMissing, helperSettings } from "../scripts/chiefs/helper.mjs";
+import { HELPER_DENY, HELPER_ENV_ALLOW, HELPER_RULES, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing, helperSettings } from "../scripts/chiefs/helper.mjs";
+import { chiefChildEnvironment, chiefSpawnBase } from "../scripts/duties/partner-session.mjs";
+import { claudeApiEnv, claudeSeatEnv } from "../scripts/lib/vault-env.mjs";
 import { workerPrompt } from "../scripts/chiefs/worker.mjs";
 
 /** Her ruling 14 Dec 2026: nothing the developer's Claude can do that the chiefs cannot; their helper gets the same tools. */
@@ -22,6 +25,42 @@ describe("the chiefs' full-powered helper", () => {
     for (const d of ["Bash(security find-generic-password:*)", "Bash(gh pr merge:*)", "Bash(git push origin main:*)", "Bash(stripe:*)"]) expect(HELPER_DENY).toContain(d);
     expect(HELPER_RULES.join(" ")).toMatch(/never pay/i);
     expect(HELPER_RULES.join(" ")).toMatch(/password/);
+  });
+  // Hostile review 18 Dec 2026, finding 16: the owner keeps every command (full agents), so the wall is what the shell holds.
+  it("the helper's environment holds no vault name outside its allowlist, on the real seat and API paths", () => {
+    const polluted: Record<string, string> = {
+      HOME: "/h", PATH: "/bin", LANG: "en_US.UTF-8", WP_OS_VAULT_INJECTED: "CLOUDFLARE_API_TOKEN,STRIPE_SECRET_KEY",
+      CLOUDFLARE_API_TOKEN: "x", STRIPE_SECRET_KEY: "x", GITHUB_TOKEN: "x", WP_ANTHROPIC_API_KEY: "api-x", OPENROUTER_API_KEY: "x",
+      WP_CLAUDE_CODE_OAUTH_TOKEN: "seat-x", ANTHROPIC_API_KEY: "personal-x", SSH_AUTH_SOCK: "/s",
+    };
+    for (const built of [claudeSeatEnv(chiefChildEnvironment(polluted), undefined, undefined, polluted), claudeApiEnv(chiefChildEnvironment(polluted), undefined, undefined, polluted)]) {
+      const env = helperChildEnvironment(built!);
+      expect(Object.keys(env).filter((n) => !HELPER_ENV_ALLOW.includes(n))).toEqual([]);
+      for (const name of ["WP_OS_VAULT_INJECTED", "CLOUDFLARE_API_TOKEN", "STRIPE_SECRET_KEY", "GITHUB_TOKEN", "OPENROUTER_API_KEY", "WP_ANTHROPIC_API_KEY", "SSH_AUTH_SOCK"]) expect(env, name).not.toHaveProperty(name);
+    }
+    // What spawnClaude starts the helper's child from: the base is cut to the allowlist, then the shared builders add the one token.
+    for (const built of [claudeSeatEnv(chiefSpawnBase(true, polluted), undefined, undefined, polluted), claudeApiEnv(chiefSpawnBase(true, polluted), undefined, undefined, polluted)]) {
+      expect(Object.keys(built!).filter((n) => !HELPER_ENV_ALLOW.includes(n))).toEqual([]);
+    }
+    expect(chiefSpawnBase(true, { ...polluted, WP_WIDENED: "x" })).not.toHaveProperty("WP_WIDENED");
+    // Even a caller that hands over a whole environment gets it cut to the allowlist.
+    expect(Object.keys(helperChildEnvironment(polluted)).sort()).toEqual(["ANTHROPIC_API_KEY", "HOME", "LANG", "PATH"]);
+    expect(helperChildEnvironment(undefined)).toEqual({});
+  });
+  it("spawnClaude builds the child's environment from chiefSpawnBase(helper, ...), on the seat and the API lane", () => {
+    const src = readFileSync("scripts/duties/partner-session.mjs", "utf8");
+    const spawnCalls = src.match(/spawn\("claude", args, \{[^\n]*\}/g) ?? [];
+    expect(spawnCalls.length).toBe(1);
+    expect(spawnCalls[0]!.match(/chiefSpawnBase\(helper, process\.env\)/g)?.length).toBe(2);
+  });
+  it("keeps every command but denies the vault, ~/.ssh and env or secret-file reads", () => {
+    const args = helperClaudeArgs({ model: "opus", home: "/h" });
+    expect(String(args[args.indexOf("--tools") + 1]).split(",")).toEqual(expect.arrayContaining(["Bash", "WebFetch", "WebSearch"]));
+    expect(args).toContain("dontAsk");
+    expect(HELPER_DENY).not.toContain("Bash");
+    for (const d of ["Bash(*vault:run*)", "Bash(*vault:set*)", "Bash(*vault.mjs*)", "Bash(*.ssh*)", "Bash(printenv*)", "Bash(env)", "Read(~/.ssh/**)", "Read(**/.env)", "Read(~/.west-peek-os/**)"]) expect(HELPER_DENY).toContain(d);
+    expect(HELPER_RULES.join(" ")).not.toMatch(/npm run -s vault:run/);
+    expect(HELPER_RULES.join(" ")).toMatch(/no secrets/i);
   });
   it("Codex backup has the shell and the web", () => {
     const a = helperCodexArgs("/out.json");

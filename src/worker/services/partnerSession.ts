@@ -316,8 +316,12 @@ export async function handleChiefMessages(ctx: RouteContext): Promise<Response> 
   } catch { /* An unreadable body takes the same validation path as an empty message. */ }
   if (!words) return json({ error: "invalid_input", detail: "Write a message first." }, { status: 400 });
   try {
+    const partner = partnerByEmail(identity.email);
+    const stopped = partner && await import("./chiefReminderRequests").then((m) =>
+      m.stopChiefRemindersFromWords(env, { chiefId: employeeId, actor: partner, words }));
+    if (stopped && !stopped.also) return json({ detail: stopped.detail }, { status: 200 });
     const id = await openChiefTurn(env, identity, employeeId, "PAGE", words, firmScope);
-    return json({ id }, { status: 202 });
+    return json({ id, ...(stopped ? { detail: stopped.detail } : {}) }, { status: 202 });
   } catch (error) {
     if (error instanceof WorkCardError) return json({ error: error.code, detail: error.message }, { status: error.status });
     throw error;
@@ -380,7 +384,6 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     earlier_asks: earlier.asks ?? [],
     fallback_draft: earlier.fallback_draft,
     // The chiefs' Claude API lane runs only after the free lanes had their turn (her order, 14 Dec 2026).
-    free_lanes_tried: earlier.free_tried === true,
     limits: [...EMAILED_TASK_LIMITS],
     attachments: (files ?? []).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` })),
     drive_files: driveFiles,
@@ -647,7 +650,7 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
   // The free lanes of the chiefs' order (chief_session.lanes, her ruling 14 Dec 2026), each through the LP mask.
   for (const lane of chiefDraftLanes()) {
     const label = lane === "workers_ai" ? "Workers AI" : lane === "google_free" ? "Gemini" : "OpenRouter";
-    const result = await maskedFreeRead(env, { prompt, firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "Chief session draft after seat outage" }, lane, "chief-draft");
+    const result = await maskedFreeRead(env, { prompt, firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "Chief session draft after seat outage" }, lane);
     if (result.ok && result.text.trim()) {
       routing.push(`${label} prepared a text draft for the next subscription seat to verify.`);
       return result.text.slice(0, 6000);
@@ -775,7 +778,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   }
   // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
   // only to the chief's own partner, once per run, through the same partner-only reply path.
-  if (row.source !== "EMAIL" && report.email_partner && report.reply) {
+  const scheduledChief = row.source === "SCHEDULE" ? chiefSessionFor(card.owner_id) : null;
+  const reportAllowed = async () => {
+    if (!scheduledChief || !card.owner_id) return true;
+    const { isWatchTurn, WATCH_TITLE } = await import("./chiefReplies");
+    if (card.title !== `${scheduledChief.employee.name} ${WATCH_TITLE}`) return true;
+    return row.request_text.includes("This is the midday run") && await isWatchTurn(env, card.owner_id, card.id);
+  };
+  if (row.source !== "EMAIL" && report.email_partner && report.reply && await reportAllowed()) {
     const who = await whoWorks(env, card.owner_id);
     const spend = / daily session$/.test(card.title)
       ? await chiefDailySpendSummary(env, card.firm_scope).then((s) => s.line).catch(() => null)
@@ -789,7 +799,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     const runLog = card.owner_id === "aie_wren" && / daily session$/.test(card.title)
       ? await import("./runLog").then((m) => m.runLogLines(env, new Date(), card.firm_scope)).catch(() => null)
       : null;
-    await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` },
+    if (await reportAllowed()) await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` },
       sessionEmail(card.title, report.reply, spend, learn, runLog));
   }
   return finish(env, card.id, report.reply, report.asks, row.source);

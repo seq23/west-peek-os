@@ -8,6 +8,9 @@ import { json, type RouteContext } from "../router";
  * available in a switch to flip manually if i want in the settings in the UX"). agy and Codex run on HER plans, not
  * West Peek's. The switch is one column on the owner's control row (migration 0327). Off is the default, and a read
  * that fails is OFF: her accounts are never used on a guess. Only she flips it, and every flip is an event.
+ * HER RULING OF 18 DEC 2026 ("i dont care if westpeek OS uses my antigravity and codex if its claude is out"): a switch
+ * she has never flipped (no change date) reads as ON; once she flips it either way, her flip wins. No stored value is
+ * rewritten for this: the column default stays 0, and the date is what says she has chosen.
  */
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 
@@ -18,7 +21,9 @@ export async function readBackupLanes(env: Env): Promise<BackupLanesState> {
   try {
     const row = await env.WP_OS_DB.prepare("SELECT backup_lanes, backup_lanes_changed_at FROM owner_operating_control WHERE id = 1")
       .first<{ backup_lanes: number; backup_lanes_changed_at: string | null }>();
-    return { on: row?.backup_lanes === 1, changed_at: row?.backup_lanes_changed_at ?? null };
+    if (!row) return { on: false, changed_at: null };
+    const changedAt = row.backup_lanes_changed_at ?? null;
+    return { on: changedAt === null ? true : row.backup_lanes === 1, changed_at: changedAt };
   } catch {
     return { on: false, changed_at: null };
   }

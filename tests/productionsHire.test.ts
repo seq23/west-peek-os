@@ -106,6 +106,8 @@ const judge = async (_e: unknown, _a: unknown, prompt: string) => {
 
 beforeAll(async () => {
   t = await createTestDb();
+  // These cases exercise the scheduled delivery after Scooter chooses to resume.
+  await t.db.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
   env = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled" } as Partial<Env>);
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_walker'").run();
 });

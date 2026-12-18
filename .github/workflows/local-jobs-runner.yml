@@ -5,7 +5,8 @@
 # takes a github kind only after it has waited 30 minutes. Lane rule: docs/LOCAL_JOBS_LANES.md.
 #
 # Secrets: ONE environment secret, WP_RUNNER_ENV, written from the vault by `npm run vault:sync:github`
-# (values on stdin only). The environment `local-jobs` is limited to main, so a PR never sees it.
+# (values on stdin only; ONLY the names in scripts/claimer/runner-allowlist.json). seq-bin and the claude CLI are
+# pinned in scripts/claimer/runner.pin. The environment `local-jobs` is limited to main, so a PR never sees it.
 # Model runs use West Peek's plan token (WP_CLAUDE_CODE_OAUTH_TOKEN → CLAUDE_CODE_OAUTH_TOKEN), the
 # same login the Mac uses; standard runners on a public repo cost nothing.
 name: Local jobs runner
@@ -37,12 +38,20 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Tools (her ~/bin, claude CLI)
+      - name: Tools (her ~/bin, claude CLI), both pinned in scripts/claimer/runner.pin
         env:
           WP_RUNNER_ENV: ${{ secrets.WP_RUNNER_ENV }}
         run: |
-          git clone --depth 1 https://github.com/seq23/seq-bin.git "$HOME/bin"
-          npm i -g @anthropic-ai/claude-code
+          set -euo pipefail
+          pin() { sed -n "s/^$1=//p" scripts/claimer/runner.pin | head -n 1 | tr -d '[:space:]'; }
+          SEQ_BIN_SHA="$(pin seq-bin)"; CLAUDE_CODE_VERSION="$(pin claude-code)"
+          [[ "$SEQ_BIN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "RUNNER_PIN_INVALID: seq-bin is not a 40-char commit in scripts/claimer/runner.pin"; exit 2; }
+          [[ "$CLAUDE_CODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "RUNNER_PIN_INVALID: claude-code is not an exact version in scripts/claimer/runner.pin"; exit 2; }
+          git init -q "$HOME/bin"
+          git -C "$HOME/bin" fetch -q --depth 1 https://github.com/seq23/seq-bin.git "$SEQ_BIN_SHA"
+          git -C "$HOME/bin" checkout -q FETCH_HEAD
+          [ "$(git -C "$HOME/bin" rev-parse HEAD)" = "$SEQ_BIN_SHA" ] || { echo "RUNNER_PIN_MISMATCH: seq-bin is not at the pinned commit"; exit 2; }
+          npm i -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
           mkdir -p "$HOME/GitHub/wpos-jobs"
           git config --global user.name "West Peek OS runner"
           git config --global user.email "west-peek-os-runner@users.noreply.github.com"

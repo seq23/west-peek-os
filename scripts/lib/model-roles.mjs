@@ -9,7 +9,8 @@
  *      carries a commitment, deal-term or fund-figure marker, or a file cannot be read (doubt counts as LP data).
  *      → the LP row: Claude → Codex → Gemini 4 Neon via agy. Its masked free lanes run in the Worker only.
  *   2. Otherwise the KIND, from `scripts/claimer/model-roles.json`: kind × phase → HIGH_STAKES, HARD_INTERNAL, READING or
- *      BULK_WRITING (unnamed → HIGH_STAKES). Porter's site builds are HARD_INTERNAL: Codex leads.
+ *      BULK_WRITING (unnamed → HIGH_STAKES). Porter's site builds are HARD_INTERNAL: the Claude plan seat leads; Codex
+ *      runs only while her backup switch is on (owner, 17 Dec 2026: Codex is not the default).
  *
  * On the Mac a lane is Claude Code (`claude -p`), Codex (`codex exec`, her ChatGPT plan) or agy (`agy -p`, her Google
  * AI Pro plan). Free lanes run in the Worker and the capped Claude API lane is a named hook (Boss OS's cap ledger),
@@ -115,8 +116,9 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
 
 /**
  * The chiefs' session seats on the Mac, in the plan's order (chief_session.lanes, her ruling 14 Dec 2026):
- * "claude_code", then "codex" and "agy:<model>" only when her backup switch is on, then "claude_api" last. The free
- * lanes are not here: they draft in the Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
+ * "claude_code", then "claude_api" (West Peek's key, only while it has credit: out of credit moves on), then "codex"
+ * and "agy:<model>" unless her backup switch is off. The free lane (Workers AI only) is not here: it drafts in the
+ * Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
  */
 export function chiefSeats(table, backupOn = false) {
   const backup = table.backup?.lanes ?? [];

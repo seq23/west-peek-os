@@ -130,7 +130,7 @@ describe("the database and the code agree about finished", () => {
   it("a requested rebuild starts the day's budget over, so the cron can still self-heal", () => {
     expect(service).toMatch(/CASE WHEN \?6 = 'requested' THEN 1 ELSE intelligence_report\.attempts \+ 1 END/);
     expect(service, "the button does not identify itself as a request, with the presser's name").toMatch(
-      /startReport\(ctx\.env, firmScope, target, now, "requested", actor\.firmUserId \?\? null\)/,
+      /startReport\(env, firmScope, target, now, "requested", actor\.firmUserId \?\? null\)/,
     );
     // And the request is a FACT ON THE ROW — the card reads it back, nothing infers it.
     expect(service).toMatch(/requested_at = CASE WHEN \?6 = 'requested' THEN \?8 ELSE intelligence_report\.requested_at END/);

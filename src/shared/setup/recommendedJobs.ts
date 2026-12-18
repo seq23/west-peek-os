@@ -69,21 +69,6 @@ export interface JobProposal {
  */
 const PROPOSALS: readonly JobProposal[] = [
   {
-    job_key: "daily_intelligence_briefing",
-    name: "Daily intelligence briefing",
-    kind: "INTELLIGENCE",
-    schedule_kind: "DAILY_AT",
-    daily_at_utc: "11:00",
-    target_kind: "SYSTEM",
-    data_class: "INTERNAL",
-    purpose:
-      "One briefing each morning covering what moved overnight, so the day starts from a summary " +
-      "rather than from twelve open tabs.",
-    cadence: "Every day at 11:00 UTC",
-    priority: "DEAL_SOURCING",
-    requiresEmployees: [],
-  },
-  {
     job_key: "wednesday_mp_meeting_prep",
     name: "Wednesday MP meeting preparation",
     kind: "EMPLOYEE_TASK",

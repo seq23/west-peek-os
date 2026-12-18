@@ -630,11 +630,12 @@ describe("her route order, as the one table (shared/ai/modelOrder.json through s
   it("model plan draft 3: each kind's Worker order, the LP row has no unmasked free lane, and LP data is decided first", async () => {
     const { MODEL_ORDER, orderSeats, orderFreeLanes, ladderFor, workClassOf, seatLed, workerSkips, kindLanes, planLanes, SEAT_NOT_IN_KIND } = await import("../src/shared/ai/seatOrder");
     // The plan's lanes, first → last, as the chain list holds them (her backup lanes included; off by default below).
-    expect(planLanes("HIGH_STAKES").map((l) => l.lane)).toEqual(["claude_seat", "agy_claude", "agy_gemini", "codex_seat", "claude_api"]);
-    expect(planLanes("HARD_INTERNAL").map((l) => l.lane)).toEqual(["codex_seat", "agy_gemini", "agy_claude", "claude_seat", "claude_api"]);
+    expect(planLanes("HIGH_STAKES").map((l) => l.lane)).toEqual(["claude_seat", "claude_api", "agy_claude", "agy_gemini", "codex_seat"]);
+    expect(planLanes("HARD_INTERNAL").map((l) => l.lane)).toEqual(["claude_seat", "claude_api", "codex_seat", "agy_claude", "agy_gemini"]);
     expect(planLanes("READING").map((l) => l.lane)).toEqual(["gemini_free", "workers_ai_cf2", "workers_ai_main", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
+    // Her ruling 18 Dec 2026: West Peek's Claude seat, then its API credit, then her accounts, for every seat-led kind.
     expect(planLanes("BULK_WRITING").map((l) => l.lane)).toEqual(["gemini_free", "openrouter_free", "agy_gemini", "claude_seat", "claude_api"]);
-    expect(planLanes("LP").map((l) => l.lane)).toEqual(["claude_seat", "codex_seat", "agy_gemini", "gemini_free", "workers_ai_main", "openrouter_free", "claude_api"]);
+    expect(planLanes("LP").map((l) => l.lane)).toEqual(["claude_seat", "claude_api", "codex_seat", "agy_gemini", "gemini_free", "workers_ai_main", "openrouter_free"]);
     // Her backup accounts (agy, Codex) are off by default (10 Dec 2026): no kind runs on them.
     for (const k of ["HIGH_STAKES", "HARD_INTERNAL", "READING", "BULK_WRITING", "FIRST_READ", "LP"] as const) {
       expect(kindLanes(k).map((l) => l.lane).filter((l) => /^agy_|^codex_/.test(l)), k).toEqual([]);

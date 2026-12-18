@@ -52,6 +52,24 @@ for (const partner of PARTNERS) {
     await page.getByTestId(`employee-open-${employeeId}`).click();
     const toggle = accounts.getByRole("switch", { name: `Access to ${fixtureAddress}` });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(accounts.getByText("Sort mail", { exact: false })).toBeVisible();
+    const autoSend = accounts.getByRole("switch", { name: "Auto-send replies" });
+    const watch = accounts.getByRole("switch", { name: "Daytime inbox watch" });
+    for (const preference of [autoSend, watch]) {
+      await expect(preference).toHaveAttribute("aria-checked", "false");
+      await preference.click();
+      await expect(preference).toHaveAttribute("aria-checked", "true");
+      await preference.click();
+      await expect(preference).toHaveAttribute("aria-checked", "false");
+    }
+    const reminders = accounts.getByRole("switch", { name: "Reminders" });
+    await expect(reminders).toHaveAttribute("aria-checked", chief === "Walker" ? "false" : "true");
+    if (chief === "Wren") {
+      await reminders.click();
+      await expect(accounts.getByRole("status")).toHaveText("Reminders stopped.");
+      await expect(reminders).toHaveAttribute("aria-checked", "false");
+      await expect(toggle).toHaveAttribute("aria-checked", "true");
+    }
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await accounts.screenshot({ path: testInfo.outputPath(`${chief.toLowerCase()}-accounts.png`) });

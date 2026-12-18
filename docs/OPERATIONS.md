@@ -186,9 +186,11 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 
 ## Model routing
 
-- Chief sessions start on Claude Code. When it cannot serve a text turn, Codex on the ChatGPT
-  subscription takes over, including fund turns. After both seats are unavailable, Workers AI and
-  Gemini are considered in that order for a draft, subject to the router's zero-cost check. The
+- Chief sessions start on Claude Code. When it cannot serve a text turn and her backup switch is on (it is off by
+  default), Codex on the ChatGPT subscription takes over, including fund turns (`chief_session` in
+  `src/shared/ai/modelOrder.json`). After the seats are unavailable, the free lanes
+  (Gemini, then Workers AI, then OpenRouter free; `chiefDraftLanes` in `services/partnerSession.ts`) are tried in
+  that order for a draft, subject to the router's zero-cost check; the capped Claude API comes last. The
   next subscription-seat turn verifies the draft before it can count as work. The session stays
   open through an outage and records the model choices and reasons in the scheduled note.
 - The shared mail masker stands in known committed-LP names and marked deal figures on the draft
@@ -200,39 +202,24 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 
 ## Repo conventions
 
-Moved word for word from AGENTS.md on 16 Dec 2026 (the owner's ask that day: the rules file keeps commands, traps and pointers; the detail lives in docs).
+The rules themselves are in `AGENTS.md` § Layout, the one copy. This section holds only the detail behind them.
 
-- `src/worker/` — Cloudflare Worker API (entry `index.ts`). All server behavior.
-- `src/client/` — React/Vite UI (built to `dist/client`).
-- `src/shared/` — types, enums, registry reference data shared by worker/client/tests.
-- `migrations/` — D1 migrations `0001_…` … `0023_…`. Additive-first; applied migrations are never
-  rewritten. **firm_scope lives on the aggregate ROOT** (`intelligence_run`, `work_packet`,
-  `scheduled_job`, `notification`, `research_project`, `capability`, `connector`, `admin_source`,
-  `lp_engagement`, …); child rows inherit it through their foreign key rather than duplicating it,
-  so a scope can never disagree with itself. New action-type keys go in the TS registry, are emitted into the `0003` generated seed
-  block by `scripts/seed/generate-machine-seed.mjs`, AND are repeated as compensating
-  `INSERT OR IGNORE` in the new phase migration (the P4 convention).
-- `tests/` — vitest unit/integration (miniflare local D1; no credentials needed).
-- `e2e/` — Playwright browser tests against local `wrangler dev`.
-- `scripts/` — vault, backup/restore, validation, e2e preparation, packaging helpers.
-- `docs/` — ENVIRONMENT_CONTRACT, RECOVERY, adapter contracts, phase notes, and the design system.
-- `src/client/styles.css` — the design system. Its `:root` block is the ONLY place a colour, type
-  size, space, radius, duration, or easing is declared. Components consume `var(--wp-*)` tokens and
-  never declare colour (a style rule, not a CI gate since the 1 Nov 2026 test cleanup). Read
-  `docs/WEST_PEEK_DESIGN_SYSTEM.md` before changing any UI, and
-  `docs/WEST_PEEK_DESIGN_REFERENCE_AUDIT.md` for why each rule exists.
+- `migrations/` runs from `0001_…` to the newest file there (`0339_…` on 17 Dec 2026; numbers have gaps).
+  **firm_scope lives on the aggregate ROOT** (`intelligence_run`, `work_packet`, `scheduled_job`, `notification`,
+  `research_project`, `capability`, `connector`, `admin_source`, `lp_engagement`, …): child rows inherit it through
+  their foreign key rather than duplicating it, so a scope can never disagree with itself. Repeating new action-type
+  keys as compensating `INSERT OR IGNORE` in the new migration is the P4 convention.
+- `src/client/styles.css`: that components never declare colour is a style rule, not a CI gate, since the 1 Nov 2026
+  test cleanup. `docs/WEST_PEEK_DESIGN_REFERENCE_AUDIT.md` says why each design rule exists.
 
 ## Test traps
 
-Moved word for word from AGENTS.md on 16 Dec 2026 (the owner's ask that day: the rules file keeps commands, traps and pointers; the detail lives in docs).
+The rules are the one-liners in `AGENTS.md` (§ Commands and § Test traps), the one copy; this is why each holds
+(the owner's ask, 16 Dec 2026: the rules file keeps commands, traps and pointers; the detail lives in docs).
 
-- `npm run validate:authority` / `validate:ai-boundary` / `validate:network-boundary` — static boundary
-  scans plus their own self-tests and seed-freshness checks. If a scan legitimately needs narrowing,
-  narrow it precisely AND add a self-test fixture proving it still catches what it exists to catch
-  (see the two P16 refinements in `IMPLEMENTATION_LEDGER.md`).
-- Scheduling: ONE Cloudflare Cron Trigger calls the Worker's `scheduled()` handler (ADR-017). A
-  trigger cannot fire in local `wrangler dev`, so the same path is reachable at `POST /api/jobs/tick`
-  and is called directly in tests. Remote firing is UNPROVEN until deployment.
+- Narrowing a boundary scan: the two P16 refinements in `IMPLEMENTATION_LEDGER.md` show how.
+- Scheduling: a Cron Trigger cannot fire in local `wrangler dev`, so `POST /api/jobs/tick` reaches the same path
+  and tests call it directly.
 
 `vitest.config.ts` caps `maxWorkers` at 4: each suite stands up its own miniflare instance and binds
 a port, and past ~8 in flight the machine runs out of ephemeral ports (EADDRNOTAVAIL — a resource

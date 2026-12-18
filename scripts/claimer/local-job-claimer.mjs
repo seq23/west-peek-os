@@ -318,6 +318,20 @@ export function dutyFor(job, roles = loadRoles()) {
 
 // ── The wire ─────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * WHAT A LOG LINE MAY SAY ON THE PUBLIC GITHUB RUNNER (hostile review 18 Dec 2026, finding 2). The repo is public, so
+ * its Actions logs are too. A progress note, a purpose or an error body can carry a partner's mail, a file's text or a
+ * name: on the runner a line carries the job id and the stop CODE (the leading CAPITAL_WORD of the error) only. The
+ * Mac's own log keeps the full text. Pure, so it is self-tested.
+ */
+export function stopCodeOf(text) {
+  const m = /^\s*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/.exec(String(text ?? ""));
+  return m ? m[1] : "FAILED";
+}
+export function jobLogText(lane, text) {
+  return lane === "github" ? stopCodeOf(text) : String(text ?? "");
+}
+
 const BASE_URL = process.env.WP_OS_BASE_URL ?? "https://os.joinwestpeek.com";
 const DEVICE_ID = process.env.WP_OS_JOBS_DEVICE_ID ?? `mac-${hostname()}-jobs`;
 /**
@@ -389,11 +403,11 @@ async function runJob(run) {
     try {
       const r = await call("/api/subscription-seats/progress", { device_id: DEVICE_ID, run_id: run.id, note: lastNote });
       if (r.status === 409) {
-        console.error(`run ${run.id} is no longer ours (${r.body?.detail ?? r.status}); stopping the job`);
+        console.error(`run ${run.id} is no longer ours (${jobLogText(LANE, r.body?.detail ?? r.status)}); stopping the job`);
         controller.abort(new Error("the run was returned to the pool or closed while this machine held it"));
       }
     } catch (err) {
-      console.error(`progress ping failed: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`progress ping failed: ${jobLogText(LANE, err instanceof Error ? err.message : String(err))}`);
     }
   }, PROGRESS_INTERVAL_S * 1000);
 
@@ -412,7 +426,7 @@ async function runJob(run) {
       signal: controller.signal,
       progress: (note) => {
         lastNote = String(note ?? "").slice(0, 400);
-        console.log(`[${run.id}] ${lastNote}`);
+        if (LANE !== "github") console.log(`[${run.id}] ${lastNote}`);
       },
       env: process.env,
       // What a landing needs to ask, right before the merge, whether the partners' yes still stands (merge-gate.mjs).
@@ -539,14 +553,16 @@ async function cycle() {
     await call("/api/subscription-seats/report", { device_id: DEVICE_ID, run_id: run.id, error: `this claimer runs ${RUN_KIND} only and was handed ${run.run_kind}` });
     return { worked: true };
   }
-  console.log(`claimed ${run.id}: ${run.purpose}`);
+  console.log(LANE === "github" ? `claimed ${run.id}` : `claimed ${run.id}: ${run.purpose}`);
   const result = await runJob(run);
   const reported = await call("/api/subscription-seats/report", {
     device_id: DEVICE_ID,
     run_id: run.id,
     ...(result.ok ? { output_text: result.output } : { error: result.error }),
   });
-  console.log(`reported ${run.id}: ${result.ok ? "ok" : `FAILED — ${result.error}`} (${reported.status} ${reported.body?.detail ?? ""})`);
+  console.log(LANE === "github"
+    ? `reported ${run.id}: ${result.ok ? "ok" : `FAILED ${stopCodeOf(result.error)}`} (${reported.status})`
+    : `reported ${run.id}: ${result.ok ? "ok" : `FAILED — ${result.error}`} (${reported.status} ${reported.body?.detail ?? ""})`);
   return { worked: true };
 }
 
@@ -590,7 +606,7 @@ async function main() {
     try {
       ({ worked } = await cycle());
     } catch (err) {
-      console.error(`cycle failed: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`cycle failed: ${jobLogText(LANE, err instanceof Error ? err.message : String(err))}`);
     }
     if (ONCE) return;
     // IDLE: nothing is running, so this is the one safe moment to pick up new code.
@@ -773,7 +789,7 @@ function selfTest() {
 const isMain = import.meta.url === pathToFileURL(process.argv[1] ?? "").href;
 if (isMain) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(jobLogText(LANE, err instanceof Error ? err.message : String(err)));
     process.exit(1);
   });
 }

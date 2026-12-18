@@ -40,7 +40,11 @@ a stopped runner never strands a card. A claimer that sends no lane claims every
 - Workflow: `.github/workflows/local-jobs-runner.yml`, every five minutes, one claim cycle a run.
 - Secrets: `npm run vault:sync:github` on the Mac writes the one secret `WP_RUNNER_ENV` to the
   `local-jobs` environment (values on stdin only; `--dry-run` shows names and size). Run it after
-  any vault change the jobs need.
+  any vault change the jobs need. It sends ONLY the names in `scripts/claimer/runner-allowlist.json` (each with
+  its reason); a required name the vault lacks is the named stop `RUNNER_NAMES_MISSING` and nothing is sent. A kind
+  that starts reading a new vault name adds it there in the same PR (`tests/runnerAllowlist.test.ts` greps for it).
+- Pins: `scripts/claimer/runner.pin` holds the seq-bin commit and the claude CLI version the runner installs.
+  The repo is public, so the runner's log carries a job id and a stop code only, never a note or error body.
 - Start-up: `scripts/claimer/runner-env.mjs` loads that secret as the vault would and runs the claimer once.
 
 ## Adding a kind

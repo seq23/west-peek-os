@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PARTNERS } from "../../shared/registry/partners";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { buildAuthUrl, isGoogleConfigured } from "../effects/googleClient";
+import { SCOPE, serviceAccountToken } from "../effects/googleWorkspaceClient";
 import { boundedText, exchangeChiefConsent, refreshChiefConsent, revokeChiefConsent, verifyChiefAccount, type ChiefGoogleService } from "../effects/chiefGoogleWorkspace";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
@@ -55,11 +56,23 @@ async function readAccount(env: Env, principalId: string, address: string) {
 export async function chiefAccountList(env: Env, principalId: string) {
   const { results } = await env.WP_OS_DB.prepare("SELECT address, enabled, disconnecting FROM chief_google_account WHERE principal_id = ?1 ORDER BY address")
     .bind(principalId).all<Omit<Account, "token_ref">>();
-  const own = results.map((row) => ({ address: row.address, enabled: row.enabled === 1, disconnecting: row.disconnecting === 1, by_firm: false }));
   const partner = PARTNERS.find((p) => p.firmUserId === principalId)?.email.toLowerCase();
+  const own = results.map((row) => ({ address: row.address, enabled: row.enabled === 1, disconnecting: row.disconnecting === 1, by_firm: false,
+    covers: (row.address === partner ? [...SIGNED_IN, "send_replies"] : SIGNED_IN) as readonly Cover[] }));
   const firm = firmMailReady(env) ? [infoMailbox(env), partner].filter((a): a is string => Boolean(a) && !own.some((o) => o.address === a)) : [];
-  return [...firm.map((address) => ({ address, enabled: true, disconnecting: false, by_firm: true })), ...own];
+  return [...firm.map((address) => ({ address, enabled: true, disconnecting: false, by_firm: true,
+    covers: (address === partner ? BY_FIRM_OWN : BY_FIRM_INFO) as readonly Cover[] })), ...own];
 }
+
+/**
+ * WHAT EACH ACCOUNT LETS THE CHIEF DO, said plainly on the chief's page (17 Dec 2026: the old "read through West Peek
+ * itself" line hid that sorting needs the partner's own sign-in). The firm's key reads, drafts and sends; it does not
+ * label, archive or make filters unless Google Admin also grants gmail.modify. A partner's sign-in does all of it.
+ */
+export type Cover = "read" | "draft" | "send_replies" | "calendar" | "sort" | "filters" | "drive";
+const BY_FIRM_OWN = ["read", "draft", "send_replies", "calendar"] as const;
+const BY_FIRM_INFO = ["read", "draft"] as const;
+const SIGNED_IN = ["read", "draft", "calendar", "sort", "filters", "drive"] as const;
 
 function excluded(address: string): boolean {
   return address.split("@")[1] === "spry.vc";
@@ -77,6 +90,13 @@ export async function chiefAccountGate(env: Env, chiefId: string, address: strin
   const own = await readAccount(env, chief.principal.firmUserId, address);
   const info = infoMailbox(env);
   if (service === "gmail" && firmMailReady(env) && (address === info || address === chief.principal.email.toLowerCase())) {
+    if (own && (!own.enabled || own.disconnecting)) return null;
+    return { principalId: chief.principal.firmUserId, ref: own?.token_ref ?? FIRM_REF };
+  }
+  // THE PARTNER'S OWN CALENDAR, with nobody signed in (17 Dec 2026, "Build both"): the firm's key already holds the
+  // calendar scopes for the whole domain, so a chief can schedule and answer invites on demand. Their own sign-in, where
+  // there is one, still goes first; switched off, it is off.
+  if (service === "calendar" && firmMailReady(env) && address === chief.principal.email.toLowerCase()) {
     if (own && (!own.enabled || own.disconnecting)) return null;
     return { principalId: chief.principal.firmUserId, ref: own?.token_ref ?? FIRM_REF };
   }
@@ -99,11 +119,26 @@ export async function chiefGoogleAccess(env: Env, principalId: string, address: 
     const tokens = await refreshChiefConsent(oauthEnv(env), grant.refresh).catch(() => null);
     if (tokens?.access_token) return { access: tokens.access_token, refresh: grant.refresh };
   }
-  // No sign-in, or one that ended: the firm's own access reads and drafts. The gate has already said this chief may.
-  if (service !== "gmail" || !isFirmMailbox(env, address)) return null;
+  // No sign-in, or one that ended: the firm's own access reads and drafts mail, and works the partner's own calendar.
+  // The gate has already said this chief may.
+  if (!isFirmMailbox(env, address)) return null;
+  if (service === "calendar") {
+    const access = await serviceAccountToken(env, [SCOPE.calendarRead, SCOPE.calendarEvents], address.toLowerCase()).catch(() => null);
+    return access ? { access, refresh: access } : null;
+  }
+  if (service !== "gmail") return null;
   const access = await firmMailToken(env, address);
   return access ? { access, refresh: access } : null;
 }
+
+/** Labels, archive and filters with nobody signed in: only if Google Admin granted gmail.modify to the firm's key. */
+export async function firmSortToken(env: Env, address: string): Promise<string | null> {
+  if (!isFirmMailbox(env, address) || !firmMailReady(env)) return null;
+  const scopes = ["gmail.modify", "gmail.settings.basic"].map((s) => "https://www.googleapis.com/auth/" + s);
+  return serviceAccountToken(env, scopes, address.toLowerCase()).catch(() => null);
+}
+
+export const FIRM_ACCOUNT_REF = FIRM_REF;
 
 const fail = (status: number, detail: string) => json({ detail }, { status, headers: privateHeaders });
 // `consent` is accepted and ignored: a page opened before 14 Dec 2026 still sends it. The typed yes is gone (her words

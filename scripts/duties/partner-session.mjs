@@ -25,7 +25,7 @@ import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
-import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
+import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
@@ -233,8 +233,9 @@ export function scooterWatchNote(dir, now = Date.now()) {
   return lines.join("\n");
 }
 
-export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "chief_asks", "schedule_work",
-  "hand_to_chief", "daily_mail", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
+export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy",
+  "send_reply", "calendar_rsvp", "reminders", "chief_asks", "schedule_work",
+  "hand_to_chief", "daily_mail", "daily_brief", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
   "hand_to_worker", "worker_result", "upload_file"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
@@ -264,7 +265,12 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
       if (saved?.ok) seat.saved = (seat.saved ?? 0) + 1;
       return saved ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
     }
-    // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first.
+    // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first. The GitHub
+    // runner has no Chrome and no signed-in profile (hostile review 18 Dec 2026, finding 17): a browser step there is a
+    // named stop the chief reports, never a launch error that reads as an empty page.
+    if (/^browser_(open|read|act)$/.test(tool) && env?.WP_OS_JOBS_LANE === "github") {
+      return { ok: false, code: "BROWSER_MAC_ONLY", detail: "This step needs a signed-in browser, which only the Mac has. Tell the partner it waits for the Mac; do not retry here." };
+    }
     if (tool === "browser_open") return browse().open({ url: String(args?.url ?? ""), public_venue: args?.public_venue === true });
     if (tool === "browser_read") return browse().read();
     if (tool === "browser_act") return browse().act(args ?? {});
@@ -372,6 +378,14 @@ export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKEN
 export const CHIEF_API_MAX_USD = 3;
 export const chiefApiEnv = (env) => claudeApiEnv(chiefChildEnvironment(env), undefined, undefined, env);
 
+/** Anthropic's own out-of-credit / billing error text from the API child (a machine message, not a person's words). */
+export function apiOutOfCredit(text) {
+  return /credit balance is too low|insufficient[_ ]credit|billing|payment[_ ]required|\b402\b/i.test(String(text));
+}
+
+/** The base environment a `claude` child starts from: the chiefs' seven names, and for the helper (a shell on the Mac) cut again to its allowlist. */
+export const chiefSpawnBase = (helper, source) => (helper ? helperChildEnvironment(chiefChildEnvironment(source)) : chiefChildEnvironment(source));
+
 function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, api = false }) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ code: -1, out: "", err: "", stopped: "The session was stopped before it started." });
@@ -382,8 +396,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
     if (api && !chiefApiEnv(process.env)) return resolve({ code: 1, out: "", err: "WP_ANTHROPIC_API_KEY is not in this run's environment" });
     // No West Peek plan token: the named stop WP_SEAT_TOKEN_MISSING, never a session on the Mac login.
     if (!api && !seatTokenPresent(process.env)) return resolve({ code: -1, out: "", err: SEAT_TOKEN_MISSING_WHY, stopped: SEAT_TOKEN_MISSING_WHY });
-    const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"],
-      env: api ? claudeApiEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) : claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env) });
+    const child = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: api ? claudeApiEnv(chiefSpawnBase(helper, process.env), undefined, undefined, process.env) : claudeSeatEnv(chiefSpawnBase(helper, process.env), undefined, undefined, process.env) });
     let out = "";
     let err = "";
     let stopped;
@@ -548,8 +561,9 @@ export async function run(job, ctx, dependencies = {}) {
       ? { label: `${key.slice(4)} via agy`, invoke: (o) => runAgy({ ...o, model: key.slice(4) }), spent: () => null, result: "agy-result-SESSION.json" } : null);
     const routing = [];
     const limits = [];
-    // THE PLAN'S ORDER (chief_session.lanes, her ruling 14 Dec 2026). Her backup switch is off by default (10 Dec 2026):
-    // agy and Codex are a chief's seats only when the Worker stamped it on at the claim.
+    // THE PLAN'S ORDER (chief_session.lanes, her ruling 14 Dec 2026). The owner's 18 Dec 2026 order: West Peek's seat,
+    // its API key while it has credit, then her Codex and agy (a chief's seats unless her switch is off: the Worker stamps
+    // it at the claim; a never-flipped switch reads on), then the Worker's Workers AI draft.
     for (const key of chiefSeats(table, job.backup_lanes_on === true)) {
       const seat = seatFor(key);
       if (!seat || signal.aborted) break;
@@ -564,11 +578,6 @@ export async function run(job, ctx, dependencies = {}) {
           routing.push(noTextMaterials ? `${seat.label} skipped because this turn needs access to its materials.` : `${seat.label} skipped: ${usable.why}.`);
           continue;
         }
-      }
-      // The API is last: only after the free lanes had their turn in the Worker (job.free_lanes_tried).
-      if (key === "claude_api" && job.free_lanes_tried !== true) {
-        routing.push("The Claude API waits until the free lanes have had their turn.");
-        continue;
       }
       const resultPath = path.join(workDir, seat.result);
       // The watch's logs live on the Mac. On the GitHub runner they are not here, which is not "NOT RUNNING".
@@ -591,11 +600,13 @@ export async function run(job, ctx, dependencies = {}) {
       }
       if (limit || turn.code !== 0) {
         if (limit) limits.push(limit);
-        routing.push(`${seat.label} ${limit ? "was out of subscription usage" : "exited before producing a result"}.`);
+        // West Peek's API key with no credit (or a billing error) is not a stop: the next lane in the order takes the turn.
+        const noCredit = key === "claude_api" && apiOutOfCredit(`${turn.err ?? ""} ${turn.out ?? ""}`);
+        routing.push(`${seat.label} ${noCredit ? "has no credit left, so the next lane took over" : limit ? "was out of subscription usage" : "exited before producing a result"}.`);
         continue;
       }
       const result = readSessionResult(readChiefResult(resultPath));
-      const reason = key === "claude_code" ? "the primary interactive seat" : key === "claude_api" ? "the capped last lane, after every seat and free lane" : "the fallback for the unavailable primary seat";
+      const reason = key === "claude_code" ? "the primary interactive seat" : key === "claude_api" ? "West Peek's Claude API key, while it has credit" : "the fallback for the unavailable primary seat";
       return { ...result, routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
     }
     if (signal.aborted) return { phase: PHASE, status: "failed", reason: "The session was stopped.", routing };

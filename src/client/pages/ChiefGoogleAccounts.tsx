@@ -1,22 +1,42 @@
 // Copied from: seq23/boss-os src/client/boss/pages/EmployeePage.tsx @ bcd6d75929056b65f89d42b55be8a44162b2cf3b
 import { useEffect, useState } from "react";
+import type { Cover } from "../../worker/services/chiefAccounts";
+import type { ChiefSwitch } from "../../worker/services/chiefReplies";
 import { api, useApi } from "../lib/api";
 
 interface Account {
   address: string;
   enabled: boolean;
   disconnecting: boolean;
-  /** A mailbox the firm reads itself: nobody connects it, and there is nothing to disconnect. */
   by_firm: boolean;
+  covers: readonly Cover[];
 }
+
+const coverage: Record<Cover, string> = {
+  read: "Read mail",
+  draft: "Draft mail",
+  send_replies: "Send replies from your address",
+  calendar: "Manage calendar",
+  sort: "Sort mail",
+  filters: "Manage Gmail filters",
+  drive: "Work in Drive, Docs and Sheets",
+};
+
+type Switches = Record<ChiefSwitch, boolean>;
+const inboxSwitches = [
+  { key: "auto_send", label: "Auto-send replies", description: "Send eligible replies on existing threads. First-time contacts, LPs and brokerage mail still require approval." },
+  { key: "watch", label: "Daytime inbox watch", description: "Check for new mail every 30 minutes, 8 AM to 8 PM Central, to sort it and draft replies." },
+] as const;
 
 export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) {
   const path = `/api/workforce/employees/${id}/google-accounts`;
   const { data, loading, status, reload } = useApi<{ accounts: Account[] }>(path);
+  const settingsPath = `/api/workforce/employees/${id}/chief-settings`;
+  const settings = useApi<{ switches: Switches }>(settingsPath);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [disconnect, setDisconnect] = useState<string | null>(null);
-  const disabled = busy;
+  const switches = settings.data?.switches;
 
   useEffect(() => {
     const location = new URL(window.location.href);
@@ -29,7 +49,7 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
   }, [id]);
 
   async function change(action: Record<string, unknown>) {
-    if (disabled) return;
+    if (busy) return;
     setBusy(true);
     setNotice("");
     const response = await api<{ url?: string; detail?: string }>(path, {
@@ -45,42 +65,83 @@ export function ChiefGoogleAccounts({ id, name }: { id: string; name: string }) 
     reload();
   }
 
+  async function changeSetting(key: ChiefSwitch, enabled: boolean) {
+    if (busy || settings.loading) return;
+    setBusy(true);
+    setNotice("");
+    const response = await api<{ switches?: Switches; detail?: string }>(settingsPath, {
+      method: "POST", body: { key, enabled },
+    });
+    setBusy(false);
+    settings.reload();
+    const saved = response.status === 200 && response.data?.switches?.[key] === enabled;
+    setNotice(saved
+      ? key === "reminders_off" ? enabled ? "Reminders stopped." : "Reminders resumed." : "Inbox settings updated."
+      : response.data?.detail ?? "Could not update inbox settings.");
+  }
+
   return (
     <section aria-labelledby={`google-accounts-${id}`}>
       <h4 id={`google-accounts-${id}`}>{name}’s Google accounts</h4>
-      <p>{name} always reads your West Peek mailbox and the firm’s info mailbox, with nothing to connect. Connecting a Google account adds more: it lets {name} read and change its Gmail, Calendar, Drive, Docs and Sheets: sort,
-        label, archive or trash mail, add filters, save plain-text drafts, move events, and make or edit your own files.
-        {name} never sends mail from it, never shares or deletes a file for good, and never invites anyone outside the firm.
-        It changes only files and events no one outside the firm can see, so it also reads who your calendar is shared with.
-        Personal Gmail is included.</p>
       {loading && !data && <p>Loading accounts…</p>}
       {status !== null && status !== 200 && <p>Could not load Google accounts. <button type="button" onClick={reload}>Try again</button></p>}
       {notice && <p role="status">{notice}</p>}
+      {data?.accounts.length === 0 && <p>No Google accounts are available.</p>}
       {data?.accounts.filter((account) => account.by_firm).map((account) => (
-        <p key={account.address} style={{ overflowWrap: "anywhere" }}>{account.address} · On · read through West Peek itself, no sign-in needed</p>
-      ))}
-      {data?.accounts.filter((account) => !account.by_firm).map((account) => (
-        <div className="form-row" key={account.address}>
-          <p style={{ overflowWrap: "anywhere" }}>{account.address} · {account.disconnecting ? "Revocation pending" : account.enabled ? "On" : "Off"}</p>
-          <button type="button" role="switch" aria-checked={account.enabled} aria-label={`Access to ${account.address}`}
-            disabled={disabled || account.disconnecting}
-            onClick={() => void change({ operation: "switch", address: account.address, enabled: !account.enabled })}>
-            {account.enabled ? "Turn off" : "Turn on"}
-          </button>
-          {disconnect === account.address ? (
-            <>
-              <button type="button" className="btn-danger" disabled={disabled}
-                onClick={() => void change({ operation: "disconnect", address: account.address, confirm: true })}>Confirm disconnect</button>
-              <button type="button" disabled={busy} onClick={() => setDisconnect(null)}>Cancel</button>
-            </>
-          ) : (
-            <button type="button" disabled={disabled} onClick={() => setDisconnect(account.address)}>
-              {account.disconnecting ? "Retry disconnect" : "Disconnect"}
-            </button>
+        <div key={account.address}>
+          <p style={{ overflowWrap: "anywhere" }}><strong>{account.address}</strong> · West Peek Workspace access</p>
+          <p>{account.covers.map((cover) => coverage[cover]).join(" · ")}</p>
+          {account.covers.includes("send_replies") && !account.covers.includes("sort") && (
+            <p>Connect your West Peek Google account to enable mail sorting and filters.</p>
           )}
         </div>
       ))}
-      <button type="button" disabled={disabled} onClick={() => void change({ operation: "connect" })}>Connect a Google account</button>
+      {data?.accounts.filter((account) => !account.by_firm).map((account) => (
+        <div key={account.address}>
+          <p style={{ overflowWrap: "anywhere" }}><strong>{account.address}</strong> · {account.disconnecting ? "Revocation pending" : account.enabled ? "Google connection on" : "Google connection off"}</p>
+          {account.enabled && !account.disconnecting && <p>{account.covers.map((cover) => coverage[cover]).join(" · ")}</p>}
+          <div className="form-row">
+            <button type="button" role="switch" aria-checked={account.enabled} aria-label={`Access to ${account.address}`}
+              disabled={busy || account.disconnecting}
+              onClick={() => void change({ operation: "switch", address: account.address, enabled: !account.enabled })}>
+              {account.enabled ? "Turn off" : "Turn on"}
+            </button>
+            {disconnect === account.address ? (
+              <>
+                <button type="button" className="btn-danger" disabled={busy}
+                  onClick={() => void change({ operation: "disconnect", address: account.address, confirm: true })}>Confirm disconnect</button>
+                <button type="button" disabled={busy} onClick={() => setDisconnect(null)}>Cancel</button>
+              </>
+            ) : (
+              <button type="button" disabled={busy} onClick={() => setDisconnect(account.address)}>
+                {account.disconnecting ? "Retry disconnect" : "Disconnect"}
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+      <button type="button" disabled={busy} onClick={() => void change({ operation: "connect" })}>Connect a Google account</button>
+      <h4>Inbox settings</h4>
+      {settings.loading && !switches && <p>Loading inbox settings…</p>}
+      {settings.status !== null && settings.status !== 200 && <p>Could not load inbox settings. <button type="button" onClick={settings.reload}>Try again</button></p>}
+      {switches && (
+        <>
+          {inboxSwitches.map(({ key, label, description }) => (
+            <div key={key}>
+              <p id={`${id}-${key}`}>{description}</p>
+              <button type="button" role="switch" aria-checked={switches[key]} aria-label={label} aria-describedby={`${id}-${key}`}
+                disabled={busy || settings.loading} onClick={() => void changeSetting(key, !switches[key])}>
+                {label} · {switches[key] ? "On" : "Off"}
+              </button>
+            </div>
+          ))}
+          <p id={`${id}-reminders`}>Stop reminders and follow-ups while keeping access for requests you make.</p>
+          <button type="button" role="switch" aria-checked={!switches.reminders_off} aria-label="Reminders" aria-describedby={`${id}-reminders`}
+            disabled={busy || settings.loading} onClick={() => void changeSetting("reminders_off", !switches.reminders_off)}>
+            {switches.reminders_off ? "Resume reminders" : "Stop reminders"}
+          </button>
+        </>
+      )}
     </section>
   );
 }

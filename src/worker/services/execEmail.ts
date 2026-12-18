@@ -340,7 +340,11 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
   if (!aiOutboundSwitches(env).toPartners) {
     return { sent: false, to, reason: "employees cannot email the partners: WP_OS_AI_EMAIL_PARTNERS is off", subject: rendered.subject };
   }
-  const violations = input.email.laidOut ? laidOutProblems(rendered) : lintExecEmail(rendered.subject, rendered.text, input.email.employee);
+  const checked = input.objectType === "chief_action_approval" && input.externalEmailApproval
+    ? { ...rendered, text: rendered.text.replace(formatExternalEmailApproval(input.externalEmailApproval).block, "[Verified verbatim reply]")
+      .replace(/https:\/\/os\.joinwestpeek\.com\/api\/chief-approve\/cap_[a-f0-9-]{36}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[Approval link]") }
+    : rendered;
+  const violations = input.email.laidOut ? laidOutProblems(checked) : lintExecEmail(rendered.subject, rendered.text, input.email.employee);
   if (violations.length > 0) {
     const reason = `not sent — the email does not meet the format: ${violations.join("; ")}`;
     await record(env, actor, events.notSent, { to, subject: rendered.subject, detail: reason, provider_message_id: null, violations });

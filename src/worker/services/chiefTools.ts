@@ -28,11 +28,13 @@ import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
-import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "./chiefAccounts";
+import { FIRM_ACCOUNT_REF, chiefAccountGate, chiefAccountList, chiefGoogleAccess, firmSortToken } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
 import { approvalArgs, requestChiefApproval, useChiefApproval } from "./chiefApprovals";
+import { chiefDailyBrief } from "./chiefBrief";
 import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
+import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs, setChiefSwitch } from "./chiefReplies";
 
 const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
@@ -75,6 +77,10 @@ const freeBusySchema = leaseSchema.extend({
     items: z.array(z.object({ id: z.string().min(1).max(254) }).strict()).min(1).max(25),
   }).strict(),
 }).strict();
+const dailyBriefSchema = leaseSchema.extend({
+  tool: z.literal("daily_brief"),
+  args: z.object({ rebuild: z.boolean().optional() }).strict(),
+}).strict();
 const chiefAsksSchema = leaseSchema.extend({
   tool: z.literal("chief_asks"),
   args: chiefAsksArgs,
@@ -107,7 +113,12 @@ const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.
 const correspondenceSchema = leaseSchema.extend({ tool: z.literal("correspondence"), args: correspondenceArgs }).strict();
 // The laptop always sends `args` (workspace-mcp.mjs), empty for this tool: refusing it kept every daily read from happening.
 const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail"), args: z.object({}).strict().optional() }).strict();
-const requestSchema = z.union([correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+// On-demand mail and calendar (17 Dec 2026, chiefReplies.ts): a reply on an existing thread, an answer to an invite,
+// and stopping (or, for the chief's own partner, restarting) reminders.
+const sendReplySchema = leaseSchema.extend({ tool: z.literal("send_reply"), args: replyArgs }).strict();
+const rsvpSchema = leaseSchema.extend({ tool: z.literal("calendar_rsvp"), args: rsvpArgs }).strict();
+const remindersSchema = leaseSchema.extend({ tool: z.literal("reminders"), args: z.object({ op: z.enum(["stop", "restart", "status"]) }).strict() }).strict();
+const requestSchema = z.union([sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -134,7 +145,7 @@ async function chiefOnLease(env: Env, input: Lease) {
  * the firm-only note to the partners (tell_partner). Every account, mail, calendar, Drive, browser, team and worker
  * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply.
  */
-export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner"];
+export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders"];
 async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
   const row = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
     .bind(input.run_id).first<{ requested_by_email: string | null }>();
@@ -324,7 +335,52 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (input.tool === "list_accounts") {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
-      return reply({ ok: true, accounts: accounts.filter((account) => account.enabled).map((account) => account.address) });
+      const on = accounts.filter((account) => account.enabled);
+      // What each account lets the chief do, and the partner's switches, so the chief says plainly what it cannot do.
+      return reply({ ok: true, accounts: on.map((account) => account.address),
+        coverage: Object.fromEntries(on.map((account) => [account.address, account.covers])), switches: await chiefSwitches(ctx.env, chief) });
+    }
+    if (input.tool === "reminders") {
+      // STOP IS ALWAYS ALLOWED, at once, from the chief's own partner or the owner (her words, 17 Dec 2026: "scooter or
+      // I can tell them to stop reminders and they just stop"). Restarting is the chief's own partner's word alone.
+      const source = await turnSource(ctx.env, input);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
+        .bind(input.run_id).first<string>("requested_by_email");
+      const own = chiefSessionFor(chief)!.principal.email.toLowerCase();
+      const asker = (card ?? "").trim().toLowerCase() || own;
+      const op = input.args.op;
+      if (op === "status") return reply({ ok: true, reminders_off: (await chiefSwitches(ctx.env, chief)).reminders_off });
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_TASK_REQUIRED", 403);
+      if (op === "restart" && asker !== own) return refused("ONLY_YOUR_OWN_PARTNER_RESTARTS_REMINDERS", 403);
+      const by = PARTNERS.find((partner) => partner.email.toLowerCase() === asker)?.firmUserId ?? asker;
+      await setChiefSwitch(ctx.env, chief, "reminders_off", op === "stop", by);
+      return reply({ ok: true, reminders_off: op === "stop" });
+    }
+    if (input.tool === "send_reply") {
+      const source = await turnSource(ctx.env, input);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      const watch = source === "SCHEDULE" && await isWatchTurn(ctx.env, chief, card ?? null);
+      // A reply is written on the partner's ask (their email or page message), or by the watch they switched on, where
+      // the same sending policy applies. Never on a daily session, a hand-off or another agent's request.
+      if (!watch && (source !== "EMAIL" && source !== "PAGE")) return refused("PARTNER_TASK_REQUIRED", 403);
+      if (!watch && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      const bound = watch ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { tool: "send_reply", message_id: input.args.message_id, body: await sha256(input.args.body) });
+      if (bound.refusal) return refused(bound.refusal, 403);
+      if (!card) { await releaseYes(ctx.env, input, bound); return refused("PARTNER_TASK_REQUIRED", 403); }
+      const result = await chiefReply(ctx.env, chief, card, input.args, { watch });
+      if (!result.ok) await releaseYes(ctx.env, input, bound);
+      return reply(result, result.ok ? 200 : 409);
+    }
+    if (input.tool === "calendar_rsvp") {
+      // Answering an invite speaks for the partner: only on their own ask, Walker's bound to Scooter's message.
+      const source = await turnSource(ctx.env, input);
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_TASK_REQUIRED", 403);
+      if (!chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      const bound = await bindYes(ctx.env, chief, input, { tool: "calendar_rsvp", ...input.args });
+      if (bound.refusal) return refused(bound.refusal, 403);
+      const result = await chiefRsvp(ctx.env, chief, input.args);
+      if (!result.ok) await releaseYes(ctx.env, input, bound);
+      return reply(result, result.ok ? 200 : 409);
     }
     if (input.tool === "save_ask") {
       // A record of the session's own progress on its own card (the lease names the run): it changes nothing outside
@@ -430,6 +486,14 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       }
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
     }
+    if (input.tool === "daily_brief") {
+      // On demand only: a partner's own email or page message asks for it. A scheduled wake or another chief's hand-off never does.
+      const source = await turnSource(ctx.env, input);
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_ASK_REQUIRED", 403);
+      const result = await chiefDailyBrief(ctx.env, chief, input.args);
+      if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
+      return reply(result, result.ok ? 200 : 502);
+    }
     if (input.tool === "daily_mail") {
       // Read-only: the chief's own partner's inboxes, through the same account gate as read_workspace.
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(input.run_id).first<string>("work_card_id");
@@ -454,6 +518,7 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       // Telling a partner is how a hand-off is acted on: the partner decides.
       const source = await turnSource(ctx.env, input);
       if (source !== "HANDOFF" && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off) return refused("REMINDERS_OFF", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);
@@ -550,13 +615,31 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
           : undefined,
       );
       if (!write) return refused("WORKSPACE_CHANGE_NOT_ALLOWED", 400);
-      if (!chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
-      const bound = await bindYes(ctx.env, chief, input, { service, address, notify_guests: notify_guests ?? false, ...change });
+      // THE DAYTIME WATCH the partner switched on may sort and draft their own mail (never filters, never the calendar):
+      // the switch is the partner's standing yes for exactly that, Walker's included.
+      const watchCard = source === "SCHEDULE"
+        ? await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id") : null;
+      const watch = watchCard !== null && await isWatchTurn(ctx.env, chief, watchCard, true);
+      if (watch && !(await chiefSwitches(ctx.env, chief)).watch) return refused("WATCH_OFF", 403);
+      if (watch && (service !== "gmail" || change.path === "settings/filters" || change.path.startsWith("drafts") || address !== chiefSessionFor(chief)!.principal.email.toLowerCase())) {
+        return refused("WATCH_OWN_MAILBOX_ONLY", 403);
+      }
+      if (!watch && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      const bound = watch ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { service, address, notify_guests: notify_guests ?? false, ...change });
       if (bound.refusal) return refused(bound.refusal, 403);
       const account = await chiefAccountGate(ctx.env, chief, address, service);
-      if (!account) return refused("GOOGLE_ACCOUNT_OFF", 403);
-      const tokens = await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref, service);
-      if (!tokens) return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503);
+      if (!account) { await releaseYes(ctx.env, input, bound); return refused("GOOGLE_ACCOUNT_OFF", 403); }
+      // Sorting the partner's own mail with nobody signed in needs gmail.modify on the firm's key; without it the
+      // chief says plainly that the partner's sign-in on the chief's page is what turns sorting on.
+      // Drafts need only the firm's compose access, so they keep working with nobody signed in.
+      const sorting = service === "gmail" && account.ref === FIRM_ACCOUNT_REF && !/^drafts(?:\/|$)/.test(change.path);
+      const sortToken = sorting ? await firmSortToken(ctx.env, address) : null;
+      if (sorting && !sortToken) {
+        await releaseYes(ctx.env, input, bound);
+        return refused("CONNECT_GOOGLE_TO_SORT", 403);
+      }
+      const tokens = sortToken ? { access: sortToken, refresh: sortToken } : await chiefGoogleAccess(ctx.env, account.principalId, address, account.ref, service);
+      if (!tokens) { await releaseYes(ctx.env, input, bound); return refused("GOOGLE_SIGN_IN_UNAVAILABLE", 503); }
       if ((await chiefOnLease(ctx.env, input)) !== chief || (await chiefAccountGate(ctx.env, chief, address, service))?.ref !== account.ref) {
         return refused("CHIEF_ACCESS_ENDED", 409);
       }

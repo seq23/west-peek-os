@@ -5,14 +5,11 @@
  * The list is DATA: `modelOrder.json` beside this file, read here for the Worker and by scripts/lib/model-roles.mjs
  * for the Mac's job runner. Work is placed by KIND, never by which system it lives in:
  *
- *   HIGH_STAKES   (1) partners, outsiders, money, anything hard to undo: Claude → Claude via agy → Gemini 4 Neon XHigh
- *                 via agy → Codex → capped Claude API; another company's result is checked by Claude before it goes out.
- *   HARD_INTERNAL (2) builds, fixes, plans, reviews: Codex → Gemini 4 Neon High → Claude Sonnet via agy → Claude Opus → API.
- *   READING       (3) first reads, sorting, briefs: free Gemini → Workers AI → OpenRouter free → Gemini 4 Hydrogen →
- *                 Claude Haiku → API.
- *   BULK_WRITING  (4) public writing in bulk: free Gemini → OpenRouter free → Gemini 4 Carbon → Claude Sonnet → API.
- *   LP            real LP data only (THE ONE FENCE, `lpFence` in lpFence.mjs): Claude → Codex → Gemini 4 Neon →
- *                 free models on MASKED text only (runAi's masked pass) → capped Claude API.
+ *   The kind tables live in modelOrder.json and docs/AI_GOVERNANCE.md#the-order-generated-from-modelorderjson is
+ *   GENERATED from them (scripts/docs/render-model-order.mjs; a test fails when they differ). Shape, 18 Dec 2026:
+ *   Claude seat → West Peek's Claude API while it has credit → Codex and agy (her plans; on until she flips her
+ *   switch off) → free lanes for the public-text kinds (READING, BULK_WRITING) only. LP data and partner/chief text
+ *   never reach a free lane that is not Cloudflare Workers AI (chiefs) or at all (LP).
  *
  * The Worker reaches the seats (through the Mac's seat claimer) and the free lanes; agy lanes run on the Mac only and
  * are skipped here BY NAME (`workerSkips`). The capped Claude API lane is a named hook: until Boss OS's cap ledger
@@ -36,13 +33,12 @@ export function planLanes(kind: WorkClass): readonly LaneStep[] {
 }
 
 /*
- * HER OWN BACKUP ACCOUNTS ARE OFF UNLESS SHE FLIPS THEM ON (her rulings 10 Dec 2026: "replacing seq.tayolor claude with
+ * HER OWN BACKUP ACCOUNTS (a switch, ON until she flips it off) (her rulings 10 Dec 2026: "replacing seq.tayolor claude with
  * info@westpeek claude and any mention of agy and codex taken out", amended "but i want agy and codex to be available
  * in a switch to flip manually if i want in the settings in the UX"). agy (both groups) and Codex run on HER plans, not
- * West Peek's: no kind uses them, the chiefs included, unless her switch is on; then they come right after West Peek's
- * own Claude plan seat, Codex first, then agy, and always ahead of the capped Claude API, which stays last (owner,
- * 16 Dec 2026: Claude plan first, then Codex and Antigravity, API credit last). Every other lane keeps the plan's kind
- * and order.
+ * West Peek's: no kind uses them, the chiefs included, unless her switch is on (it is on until she flips it off, 18 Dec 2026);
+ * then they come right after West Peek's own Claude (seat, then its API key while it has credit), Codex first, then
+ * agy. Every other lane keeps the plan's kind and order.
  */
 const BACKUP = (ORDER_TABLE as unknown as { backup: { lanes: string[]; seats: string[]; after: string[] } }).backup;
 export const BACKUP_LANES: readonly string[] = Object.freeze([...BACKUP.lanes]);
@@ -50,7 +46,7 @@ export const BACKUP_LANES: readonly string[] = Object.freeze([...BACKUP.lanes]);
 export const BACKUP_SEATS: readonly string[] = Object.freeze([...BACKUP.seats]);
 const WEST_PEEK_CLAUDE = new Set(BACKUP.after);
 
-/** A kind's lanes with her backup switch off (default) or on. Pure. */
+/** A kind's lanes with her backup switch off or on (on until she flips it, 18 Dec 2026). Pure. */
 export function lanesFor(kind: WorkClass, backupOn: boolean): LaneStep[] {
   const steps = planLanes(kind);
   const own = steps.filter((s) => !BACKUP_LANES.includes(s.lane));

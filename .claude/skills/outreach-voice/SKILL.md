@@ -2,8 +2,8 @@
 name: outreach-voice
 description: Any outbound email for the owner's businesses — prospects, LPs, sellers, brands, offices, partners. Use when drafting, templating or reviewing outreach or follow-ups.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/outreach-voice at 347a9a511668). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Outreach voice
-Rules: follow `~/.claude/CLAUDE.md` (Credentials and confidential data: NeverBounce + Outreach defaults) and the business brain's Voice + Settled decisions (`~/Brains/<slug>.md`); this skill is only the how-to.
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/outreach-voice at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Outreach voice
+Rules: follow the repo's `AGENTS.md` and the OS's own rules file (credentials and confidential data, NeverBounce and outreach defaults) and the business brain's Voice + Settled decisions (`~/Brains/<slug>.md`); this skill is only the how-to.
 - Where each voice lives: the brain of the business the email is for, as the OS's add-on below maps it.
 - Draft order: read that brain's Voice and Settled decisions → draft → check every line against them → NeverBounce the address → show her the exact words before any first send.
 - Close on a soft, human line; signature per the brain's sign-off ruling.
@@ -20,9 +20,12 @@ The working rules (her rulings) live in ONE place: the OS's own rules file, name
 
 - This is West Peek OS. Its agents work only on West Peek business. Her personal life and her other businesses run
   in Boss OS, and nothing from Boss OS is copied in here.
-- Facts come from `~/Brains/west-peek-ventures.md`, and `~/Brains/team.md` for who's who. A new business fact is
-  saved in the brain through Boss OS, never in this repo, in memory or in a shared method.
-- Keys live only in the vault. Never write one into a file, a skill or a log.
+- Facts come from the company brains, held in Boss OS and pulled read-only to the Mac: `~/Brains/west-peek-ventures.md`
+  (the fund), `~/Brains/west-peek.md` (the community, Rooms and The Learning Club) and `~/Brains/team.md` (who's who).
+  They exist only on the Mac; this repo keeps no copy, so a cloud session says it could not read them. A new business
+  fact is saved in the brain through Boss OS, never in this repo, in memory or in a shared method.
+- Keys live only in the vault on the Mac (`~/.west-peek-os/vault/`), pushed from there to the Worker's and GitHub's
+  secrets (`npm run vault:sync:cloudflare`, `vault:sync:github`). Never write one into a file, a skill or a log.
 - This repo is public. What goes into a commit is visible to anyone.
 
 ## West Peek OS add-on: outreach-voice

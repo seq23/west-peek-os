@@ -50,7 +50,8 @@ describe("chief runner", () => {
           await client.connect(new StdioClientTransport({ command: process.execPath,
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
-            const tools = ["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "chief_asks", "schedule_work", "hand_to_chief", "hand_to_worker", "worker_result", "upload_file", "correspondence", "daily_mail", "tell_partner",
+            const tools = ["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "send_reply", "calendar_rsvp", "reminders",
+              "chief_asks", "schedule_work", "hand_to_chief", "hand_to_worker", "worker_result", "upload_file", "correspondence", "daily_mail", "daily_brief", "tell_partner",
               "open_pull_request", "change_agent_limits", "approve_pull_request", "browser_open", "browser_read"];
             // Read-only sites on a turn that may not change things get no click or type tool; a turn that may change
             // things (a public page's ordinary moves) or a site that allows actions brings browser_act.
@@ -70,6 +71,22 @@ describe("chief runner", () => {
             expect(result).toMatchObject({ content: [{ text: JSON.stringify({ ok: true, accounts: ["connected@example.test"] }) }] });
             expect(await client.callTool({ name: "read_team", arguments: { employee: "aie_fixture" } }))
               .toMatchObject({ content: [{ text: JSON.stringify({ ok: true, evidence: "fixture team" }) }] });
+            const mailboxActions = {
+              send_reply: {
+                account: "connected@example.test", message_id: "fixture-message",
+                body: "Thanks for checking.", about_lp_or_brokerage: false,
+              },
+              calendar_rsvp: {
+                account: "connected@example.test", event_id: "fixture-event", response: "declined",
+              },
+              reminders: { op: "stop" },
+            };
+            const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]!);
+            for (const [name, parameters] of Object.entries(mailboxActions)) {
+              expect(permissions.allow).toContain(`mcp__chief__${name}`);
+              expect(await client.callTool({ name, arguments: parameters })).toMatchObject({ isError: false });
+              expect(workspace).toHaveBeenCalledWith(name, parameters, expect.any(AbortSignal));
+            }
           } finally {
             await client.close();
           }
@@ -78,8 +95,8 @@ describe("chief runner", () => {
         },
       });
       expect(result.status).toBe("ok");
-      // Two tool calls, plus each MCP server asking for the chief's sites once at its start.
-      expect(workspace).toHaveBeenCalledTimes(5);
+      // Five tool calls, plus each MCP server asking for the chief's sites once at its start.
+      expect(workspace).toHaveBeenCalledTimes(8);
       expect(workspace).toHaveBeenCalledWith("browser_sites", {}, expect.anything());
       expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));
       expect(workspace).toHaveBeenCalledWith("read_team", { employee: "aie_fixture" }, expect.any(AbortSignal));
@@ -195,16 +212,17 @@ describe("chief runner", () => {
     }
   });
 
-  it("switch off (the default): a chief's turn is never handed to Codex when Claude is out; it waits", async () => {
+  it("switch off (she flipped it): a chief's turn is never handed to Codex when Claude and its API credit are out; it waits", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const calls: string[] = [];
     try {
-      const outcome = await run({ ...job, request: "Summarize the term sheet for Larkspur Lantern Holdings." }, { jobDir }, {
+      const outcome = await run({ ...job, request: "Summarize the term sheet for Larkspur Lantern Holdings.", backup_lanes_on: false }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
-        runClaude: async () => (calls.push("Claude"), { code: 1, out: "", err: "Usage limit reached" }),
+        runClaude: async ({ api }) => (calls.push(api ? "ClaudeAPI" : "Claude"), { code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached" }),
         runCodex: async ({ resultPath }) => (calls.push("Codex"), await writeFile(resultPath, result("Prepared a summary.")), exit),
       });
-      expect(calls, "Codex is not a chief's seat unless her switch is on").toEqual(["Claude"]);
+      // Her ruling 18 Dec 2026: West Peek's Claude seat, then its API credit; Codex only if she turned her backup on.
+      expect(calls, "Codex is not a chief's seat when she switched her backup off").toEqual(["Claude", "ClaudeAPI"]);
       expect(outcome).toMatchObject({ status: "failed", model_unavailable: true });
       expect(outcome.reply).toBeUndefined();
     } finally {
@@ -220,10 +238,10 @@ describe("chief runner", () => {
       const outcome = await run({ ...job, request, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
         agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
-        runClaude: async ({ prompt }) => {
+        runClaude: async ({ prompt, api }) => {
           expect(prompt).toContain(request);
-          calls.push("Claude");
-          return { code: 1, out: "", err: "Usage limit reached" };
+          calls.push(api ? "ClaudeAPI" : "Claude");
+          return { code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached" };
         },
         runCodex: async ({ prompt, resultPath }) => {
           expect(prompt).toContain(request);
@@ -232,8 +250,8 @@ describe("chief runner", () => {
           return exit;
         },
       });
-      expect(calls).toEqual(["Claude", "Codex"]);
-      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("Codex")] });
+      expect(calls).toEqual(["Claude", "ClaudeAPI", "Codex"]);
+      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("has no credit left, so the next lane took over"), expect.stringContaining("Codex")] });
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }
@@ -286,7 +304,7 @@ describe("chief runner", () => {
         codexUsable: () => ({ ok: true }),
         // The owner's order (16 Dec 2026): Claude seat, then Codex, then agy; agy is out here, so the walk reaches the API's wait.
         agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
-        runClaude: async () => ({ code: 1, out: "", err: "Usage limit reached. Resets in 5 hours." }),
+        runClaude: async ({ api }) => ({ code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached. Resets in 5 hours." }),
         runCodex: async (opts) => {
           const r = await spawnCodex(opts, fakeExec);
           return { code: r.code ?? -1, out: r.out ?? "", err: r.err ?? "" };
@@ -297,10 +315,10 @@ describe("chief runner", () => {
         model_unavailable: true,
         routing: [
           expect.stringContaining("Claude Code was out of subscription usage"),
+          expect.stringContaining("has no credit left, so the next lane took over"),
           expect.stringContaining("Codex was out of subscription usage"),
           expect.stringContaining("skipped: agy is out in this test"),
           expect.stringContaining("skipped: agy is out in this test"),
-          expect.stringContaining("The Claude API waits until the free lanes have had their turn"),
         ],
       });
     } finally {

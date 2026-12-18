@@ -2,7 +2,7 @@
 
 The traps that sink vibe-coded apps, each with how it shows up, the check a script runs across every repo, and the fix. **This file only grows**: a trap found anywhere (a saved link, a scanner, an outside report, our own bug) gets a row the same day, and `scripts/trap-scan.sh` gets its check. Repos are public, so rows describe traps in general terms, never our own unfixed holes. Fix recipes for server code are in `security.md`; legal traps get the counsel view (her downside first).
 
-Run: `bash ~/.claude/skills/ship-ready/scripts/trap-scan.sh` (every repo in ~/GitHub, origin/main, read only). Output is one line per hit; exit 1 when anything is found, 0 when clean, 3 when it read nothing.
+Run, on the Mac only: `bash ~/.claude/skills/ship-ready/scripts/trap-scan.sh` (every repo in ~/GitHub, origin/main, read only). The script is not part of this shared library (it holds only .md files), so a cloud session or a repo copy of this skill cannot run it; there, run each row's Check by hand. Output is one line per hit; exit 1 when anything is found, 0 when clean, 3 when it read nothing.
 
 | # | Trap | How it shows up | Check (scan) | Fix | Added |
 |---|---|---|---|---|---|

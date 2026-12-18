@@ -400,8 +400,13 @@ export async function runChiefDailyChaser(env: Env, opts: { now?: Date } = {}): 
   const statusByKey = new Map((results ?? []).map((r) => [r.job_key, r.status]));
   const pausedChiefs: ChiefSlug[] = [];
   const activeChiefs: ChiefSlug[] = [];
+  // A chief whose partner (or the owner) said stop sends no chases or reminders (17 Dec 2026, chief_setting reminders_off).
+  const { results: stopped } = await env.WP_OS_DB.prepare(
+    "SELECT chief_id FROM chief_setting WHERE key = 'reminders_off' AND value = '1'",
+  ).all<{ chief_id: string }>().catch(() => ({ results: [] as Array<{ chief_id: string }> }));
+  const off = new Set((stopped ?? []).map((r) => r.chief_id));
   for (const chief of ["wren", "walker"] as const) {
-    if (statusByKey.get(WAKE_KEY_BY_CHIEF[chief]) === "ACTIVE") activeChiefs.push(chief);
+    if (statusByKey.get(WAKE_KEY_BY_CHIEF[chief]) === "ACTIVE" && !off.has(`aie_${chief}`)) activeChiefs.push(chief);
     else pausedChiefs.push(chief);
   }
   if (activeChiefs.length === 0) {
