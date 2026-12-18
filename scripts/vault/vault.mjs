@@ -373,7 +373,7 @@ async function main() {
       const plan = planGithubSync(secrets);
       if (plan.error) fail(plan.error);
       const dry = process.argv.includes("--dry-run");
-      console.log(`${SECRET_NAME}: ${plan.names.length} names, ${plan.bytes} bytes; left out: ${plan.left.join(", ") || "none"}${dry ? " (dry run, nothing sent)" : ""}`);
+      console.log(`${SECRET_NAME}: ${plan.names.length} names, ${plan.bytes} bytes; left on the Mac: ${plan.left}${dry ? " (dry run, nothing sent)" : ""}`);
       if (dry) break;
       const sent = sendGithubSync(plan, null); // this Mac's gh login
       if (sent.error) fail(sent.error);

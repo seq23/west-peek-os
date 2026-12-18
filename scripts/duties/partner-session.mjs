@@ -265,7 +265,12 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
       if (saved?.ok) seat.saved = (seat.saved ?? 0) + 1;
       return saved ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
     }
-    // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first.
+    // The browser runs here on the Mac; every page and action asks the Worker for the chief's list first. The GitHub
+    // runner has no Chrome and no signed-in profile (hostile review 18 Dec 2026, finding 17): a browser step there is a
+    // named stop the chief reports, never a launch error that reads as an empty page.
+    if (/^browser_(open|read|act)$/.test(tool) && env?.WP_OS_JOBS_LANE === "github") {
+      return { ok: false, code: "BROWSER_MAC_ONLY", detail: "This step needs a signed-in browser, which only the Mac has. Tell the partner it waits for the Mac; do not retry here." };
+    }
     if (tool === "browser_open") return browse().open({ url: String(args?.url ?? ""), public_venue: args?.public_venue === true });
     if (tool === "browser_read") return browse().read();
     if (tool === "browser_act") return browse().act(args ?? {});
