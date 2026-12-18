@@ -7810,3 +7810,7 @@ for a hostile review of how they load.
 - The §17 line said sponsorship was out of scope and unbuilt, which clashed with the community sponsor boundary and
   The Learning Club's sponsor work. It now names sponsorship as the built exception; the rest of §17 is unchanged.
 - No code change. PROVEN by CI on the PR.
+
+### Website follow-up routing
+
+The chief's existing read now receives the open website jobs and can choose a job, separate work, or a clarification. The router checks the chosen job against the partner's open jobs and the sites the read identified. When the read names no site and makes no choice, the router asks for clarification. Regression cases cover a negated new-site request and an ambiguous request with one open job. Live partner-mail routing remains unverified for this change.
