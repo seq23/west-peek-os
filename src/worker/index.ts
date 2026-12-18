@@ -106,6 +106,7 @@ import { handleGetSendAs, handleSetSendAs } from "./services/sendAs";
 import { handleListActivity } from "./services/activity";
 import { handleCreateGovernanceUpdate, handleListGovernanceUpdates } from "./services/governance";
 import { handleApprovalVolume } from "./services/diagnostics";
+import { handleAgentActions } from "./services/agentActions";
 import { handleSystemHealth } from "./services/health";
 import {
   handleClearSilencedAttention,
@@ -860,6 +861,7 @@ const router = new Router()
   .post("/api/attention/silenced/clear", handleClearSilencedAttention)
   .post("/api/attention/:key/dismiss", handleDismissAttention)
   .get("/api/diagnostics/approval-volume", handleApprovalVolume)
+  .get("/api/agent-actions", handleAgentActions)
   // P3 — registry reference data (read-only).
   .get("/api/machines", handleListMachines)
   .get("/api/domains", handleListDomains)

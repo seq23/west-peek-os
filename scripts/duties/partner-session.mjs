@@ -257,6 +257,16 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
   const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
     worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },
     { judge: createEffectJudge([(prompt) => judgeOnClaude(prompt, job.model, signal), (prompt) => judgeOnCodex(prompt, signal)]), ...browserDeps });
+  const checkedLocal = async (action, run) => {
+    const gate = await workspace("local_action", { action, phase: "check" }, signal).catch(() => null);
+    if (gate?.ok !== true || typeof gate.call_id !== "string") return gate?.ok === false ? gate : { ok: false, code: "ACTION_LOG_UNAVAILABLE" };
+    const finish = (outcome, code) => workspace("local_action", { action, phase: "finish", call_id: gate.call_id, outcome, ...(code ? { code } : {}) }, signal).catch(() => null);
+    let result;
+    try { result = await run(); } catch (error) { await finish("FAILED", "TOOL_THREW"); throw error; }
+    // An unwritten finish leaves the Worker's DECIDED row standing, listed as unfinished.
+    await finish(result?.ok === false ? "REFUSED" : "OK", typeof result?.code === "string" && /^[A-Z0-9_]{1,60}$/.test(result.code) ? result.code : undefined);
+    return result;
+  };
   const call = async (tool, args) => {
     // Each ask is kept on the card as it finishes (the Worker's saveSessionAsk); the count tells run() a seat that
     // stopped part way left work behind, so the next run continues it instead of a fallback seat starting over.
@@ -271,11 +281,13 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (/^browser_(open|read|act)$/.test(tool) && env?.WP_OS_JOBS_LANE === "github") {
       return { ok: false, code: "BROWSER_MAC_ONLY", detail: "This step needs a signed-in browser, which only the Mac has. Tell the partner it waits for the Mac; do not retry here." };
     }
-    if (tool === "browser_open") return browse().open({ url: String(args?.url ?? ""), public_venue: args?.public_venue === true });
-    if (tool === "browser_read") return browse().read();
-    if (tool === "browser_act") return browse().act(args ?? {});
+    // Goal 1.5: these four run only here, so the Worker checks and logs them first (local_action) and is told how they
+    // ended. A check that is refused or cannot be reached is a refusal, never a quiet pass.
+    if (tool === "browser_open") return checkedLocal(tool, () => browse().open({ url: String(args?.url ?? ""), public_venue: args?.public_venue === true }));
+    if (tool === "browser_read") return checkedLocal(tool, () => browse().read());
+    if (tool === "browser_act") return checkedLocal(tool, () => browse().act(args ?? {}));
     if (tool === "hand_to_worker") return work().start(args);
-    if (tool === "worker_result") return work().result(args);
+    if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
     // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
     if (tool === "upload_file") return uploadFromWorkingFolder(workerDeps.root, args, (file) => workspace("upload_file", file, signal));
     if (tool === "approve") {

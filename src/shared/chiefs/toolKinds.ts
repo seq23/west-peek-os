@@ -1,0 +1,40 @@
+/**
+ * THE CHIEFS' TOOL REGISTRY (Goal 1.5, action log). Every tool Wren or Walker can call, named once, with what kind of
+ * thing it does and which rules apply before it runs. A tool that is not here is refused (UNKNOWN_TOOL) and logged as
+ * 'unknown': adding a tool to the door without adding it here fails closed, never open.
+ *
+ * Kinds: read = looks at something; internal = writes only the agent's own record (a note, a card, a binding);
+ * outward = changes something outside the agent (an email, a document, a calendar, a pull request, a limit).
+ * These are the rules that ALREADY existed in chiefTools.ts (docs/AUTHORITY_MODEL.md); this file only names them.
+ */
+export type ToolKind = "read" | "internal" | "outward";
+
+export const CHIEF_TOOL_KINDS = Object.freeze({
+  // reads
+  gmail: "read", calendar: "read", drive: "read", docs: "read", sheets: "read", read_team: "read", calendar_freebusy: "read",
+  daily_mail: "read", daily_brief: "read", list_accounts: "read", browser_sites: "read", correspondence: "read",
+  browser_open: "read", browser_read: "read", worker_result: "read",
+  // the agent's own record
+  save_ask: "internal", schedule_work: "internal", hand_to_chief: "internal", browser_used: "internal", browser_bind: "internal",
+  request_approval: "internal", use_approval: "internal", reminders: "internal", hand_to_worker: "internal", chief_asks: "internal",
+  // outward
+  write_workspace: "outward", upload_file: "outward", send_reply: "outward", calendar_rsvp: "outward", tell_partner: "outward",
+  github: "outward", approve: "outward", change_agent_limits: "outward", browser_act: "outward",
+} as const satisfies Record<string, ToolKind>);
+
+export type ChiefToolName = keyof typeof CHIEF_TOOL_KINDS;
+
+/** The four tools that run on the Mac and never reach the Worker's dispatcher; they report through `local_action`. */
+export const LOCAL_ACTIONS = ["browser_open", "browser_read", "browser_act", "worker_result"] as const;
+
+/** Only Wren (the team manager) may call these (TEAM_MANAGER_REQUIRED). */
+export const WREN_ONLY_TOOLS: readonly string[] = ["approve", "change_agent_limits"];
+
+/** Never without a turn the partner wrote themselves (PARTNER_YES_REQUIRED, hard stop 7 in docs/AUTHORITY_MODEL.md). */
+export const PARTNER_YES_TOOLS: readonly string[] = [
+  "browser_bind", "browser_act", "request_approval", "use_approval", "change_agent_limits", "approve", "github", "upload_file",
+];
+
+export function toolKindOf(tool: string): ToolKind | null {
+  return Object.prototype.hasOwnProperty.call(CHIEF_TOOL_KINDS, tool) ? CHIEF_TOOL_KINDS[tool as ChiefToolName] : null;
+}

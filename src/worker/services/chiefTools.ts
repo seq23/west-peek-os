@@ -19,6 +19,8 @@ import {
   writeChiefWorkspace,
 } from "../effects/chiefGoogleWorkspace";
 import { PARTNER_EMAILS, PARTNERS } from "../../shared/registry/partners";
+import { LOCAL_ACTIONS, PARTNER_YES_TOOLS, WREN_ONLY_TOOLS, toolKindOf, type ToolKind } from "../../shared/chiefs/toolKinds";
+import { recordDecision, recordFinish } from "./agentActions";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
@@ -118,7 +120,18 @@ const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail"), args
 const sendReplySchema = leaseSchema.extend({ tool: z.literal("send_reply"), args: replyArgs }).strict();
 const rsvpSchema = leaseSchema.extend({ tool: z.literal("calendar_rsvp"), args: rsvpArgs }).strict();
 const remindersSchema = leaseSchema.extend({ tool: z.literal("reminders"), args: z.object({ op: z.enum(["stop", "restart", "status"]) }).strict() }).strict();
-const requestSchema = z.union([sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+// A Mac-only tool (browser, worker result) asks for its check here and reports how it ended; the Worker logs both.
+const localActionSchema = leaseSchema.extend({
+  tool: z.literal("local_action"),
+  args: z.object({
+    action: z.enum(LOCAL_ACTIONS),
+    phase: z.enum(["check", "finish"]),
+    call_id: z.string().uuid().optional(),
+    outcome: z.enum(["OK", "REFUSED", "FAILED"]).optional(),
+    code: z.string().regex(/^[A-Z0-9_]{1,60}$/).optional(),
+  }).strict().refine((a) => a.phase === "check" || (a.call_id !== undefined && a.outcome !== undefined), "finish needs call_id and outcome"),
+}).strict();
+const requestSchema = z.union([localActionSchema, sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -327,11 +340,78 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
   }
   const parsed = requestSchema.safeParse(value);
   if (!parsed.success) return refused("TOOL_REQUEST_REQUIRED", 400);
-  const input = parsed.data;
+  return checkedAndLogged(ctx, parsed.data);
+}
+
+type ChiefToolInput = z.infer<typeof requestSchema>;
+type DispatchInput = Exclude<ChiefToolInput, { tool: "local_action" }>;
+
+/**
+ * THE ONE DOOR (Goal 1.5). Every tool call passes the shared check BEFORE it runs and is written to agent_action_log
+ * (DECIDED before, FINISHED after, with cost). If the log cannot be written the call does not run (fail closed).
+ */
+async function checkedAndLogged(ctx: RouteContext, input: ChiefToolInput): Promise<Response> {
+  const callId = crypto.randomUUID();
+  const local = input.tool === "local_action" ? input.args : null;
+  const tool = local ? local.action : input.tool;
+  let chief: string | null = null;
   try {
-    const chief = await chiefOnLease(ctx.env, input);
-    if (!chief) return refused("CHIEF_LEASE_ENDED", 409);
-    if (!OTHER_PARTNER_TOOLS.includes(input.tool) && await forOtherPartner(ctx.env, chief, input)) return refused("OTHER_PARTNERS_TURN", 403);
+    chief = await chiefOnLease(ctx.env, input);
+    if (local?.phase === "finish") {
+      // A Mac-only tool reports how it ended; only a call this very run was allowed, once, can be finished.
+      if (!chief) return refused("CHIEF_LEASE_ENDED", 409);
+      const done = await recordFinish(ctx.env, local.call_id ?? "", local.outcome ?? "FAILED", local.code ?? null, { chief, runId: input.run_id });
+      return done === "WRITTEN" ? reply({ ok: true }) : refused(done === "NO_DECISION" ? "ACTION_NOT_DECIDED" : "ACTION_LOG_UNAVAILABLE", done === "NO_DECISION" ? 403 : 503);
+    }
+    const verdict: Awaited<ReturnType<typeof checkChiefToolCall>> = chief ? await checkChiefToolCall(ctx.env, chief, input, tool)
+      : { decision: "DENY", reason: "CHIEF_LEASE_ENDED", status: 409, kind: toolKindOf(tool) ?? "unknown" };
+    const args = (input as { args?: { agent?: unknown } }).args;
+    const logged = await recordDecision(ctx.env, { callId, chief, runId: input.run_id, tool: verdict.kind === "unknown" ? "unknown" : tool, kind: verdict.kind,
+      target: typeof args?.agent === "string" ? args.agent : null, decision: verdict.decision, reason: verdict.reason });
+    if (!logged) return refused("ACTION_LOG_UNAVAILABLE", 503);
+    if (verdict.decision === "DENY") return refused(verdict.reason, verdict.status);
+    if (local) return reply({ ok: true, call_id: callId });
+    const response = await dispatchChiefTool(ctx, input as DispatchInput, chief!);
+    const outcome = await outcomeOf(response);
+    const finished = await recordFinish(ctx.env, callId, outcome.outcome, outcome.code);
+    if (finished === "WRITTEN") return response;
+    // The action already ran and its DECIDED row stands (an ALLOW with no FINISHED row is listed as unfinished).
+    console.error("agent_action_log: FINISHED row not written", finished);
+    const flagged = new Response(response.body, response);
+    flagged.headers.set("x-action-log", "outcome-unwritten");
+    return flagged;
+  } catch {
+    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED" : "GOOGLE_COULD_NOT_CHECK", 502);
+  }
+}
+
+/** How a finished call ended: a named refusal from the tool, a failure (5xx), or OK. The code is kept only if it is a plain code. */
+async function outcomeOf(response: Response): Promise<{ outcome: "OK" | "REFUSED" | "FAILED"; code: string | null }> {
+  let body: { ok?: unknown; code?: unknown } = {};
+  try { body = await response.clone().json() as typeof body; } catch { return { outcome: response.ok ? "OK" : "FAILED", code: null }; }
+  if (response.ok && body.ok !== false) return { outcome: "OK", code: null };
+  const code = typeof body.code === "string" && body.code.length <= 60 && /^[A-Z0-9_]+$/.test(body.code) ? body.code : "OTHER";
+  return { outcome: response.status >= 500 ? "FAILED" : "REFUSED", code };
+}
+
+/**
+ * THE CHECK BEFORE A CALL RUNS: the rules chiefTools already enforced, in one place, each with a named reason.
+ * Order: a tool we do not know; the other partner's turn; Wren-only tools; a tool that needs the partner's own turn.
+ * The rules that depend on the call's details (a watch turn's reply, a hand-off's note, a schedule listing) stay in the dispatcher.
+ */
+export async function checkChiefToolCall(env: Env, chief: string, input: Lease, tool: string):
+  Promise<{ decision: "ALLOW" | "DENY"; reason: string; status: number; kind: ToolKind | "unknown" }> {
+  const kind = toolKindOf(tool);
+  if (!kind) return { decision: "DENY", reason: "UNKNOWN_TOOL", status: 400, kind: "unknown" };
+  const deny = (reason: string, status: number) => ({ decision: "DENY" as const, reason, status, kind });
+  if (!OTHER_PARTNER_TOOLS.includes(tool) && await forOtherPartner(env, chief, input)) return deny("OTHER_PARTNERS_TURN", 403);
+  if (WREN_ONLY_TOOLS.includes(tool) && chief !== "aie_wren") return deny("TEAM_MANAGER_REQUIRED", 403);
+  if (PARTNER_YES_TOOLS.includes(tool) && !chiefMayChange(chief, await turnSource(env, input))) return deny("PARTNER_YES_REQUIRED", 403);
+  return { decision: "ALLOW", reason: "RULES_PASSED", status: 200, kind };
+}
+
+async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief: string): Promise<Response> {
+  try {
     if (input.tool === "list_accounts") {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
@@ -410,12 +490,10 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     }
     if (input.tool === "browser_bind") {
       // Each browser action Walker takes is bound to Scooter's one email for this turn (above).
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       const bound = await bindYes(ctx.env, chief, input, { browser: (input.args as { action: unknown }).action });
       return bound.refusal ? refused(bound.refusal, 403) : reply({ ok: true });
     }
     if (input.tool === "request_approval" || input.tool === "use_approval") {
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       const args = input.args as z.infer<typeof approvalArgs>;
       if (args.kind === "agent_limits") return refused("USE_CHANGE_AGENT_LIMITS", 400);
       // A browser action names a listed site that allows actions; nothing else can be put in front of the owner here.
@@ -431,8 +509,6 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     }
     if (input.tool === "change_agent_limits") {
       // "limits change by her one tap, not Wren's say-so": Wren asks; the owner's tap unlocks exactly this patch.
-      if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       const args = input.args as { agent: string; change: string; patch: string };
       const managed = await ctx.env.WP_OS_DB.prepare(`SELECT e.name FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
           WHERE e.id = ?1 AND p.manager_employee_id = 'aie_wren' AND e.firm_scope = ?2 AND e.status <> 'RETIRED' AND e.id NOT IN ('aie_wren', 'aie_walker')`)
@@ -448,8 +524,6 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       // or Walker's work, protected paths and a first PR, and signs the record chief-signoff verifies.
       // The agent must be one she manages here, and the Mac only signs a PR that carries that agent's own stamp: its
       // branch prefix and its trailer on every commit (review 3, finding 2: a typed agent name proved nothing).
-      if (chief !== "aie_wren") return refused("TEAM_MANAGER_REQUIRED", 403);
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       const agent = (input.args as { agent: string }).agent;
       const name = agent === "aie_wren" || agent === "aie_walker" ? null : await ctx.env.WP_OS_DB.prepare(
         `SELECT e.name FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
@@ -463,7 +537,6 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
     if (input.tool === "github") {
       // The dispatcher on the Mac does the work (scripts/chiefs/github.mjs); this only says the lease is live and the
       // turn may change things. Draft PRs only; the dispatcher never merges, and chief-signoff checks every PASS.
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       // A draft goes to a public fork: a title or patch naming a committed LP never leaves (review 3, beyond the list).
       // An unreadable LP list is a no, never a pass.
       const draft = input.args as { title?: string; patch?: string; limits_approval?: string } | undefined;
@@ -540,7 +613,6 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
       const { account: address, ...file } = input.args;
       const upload = driveUploadRequest(file);
       if ("refusal" in upload) return refused(upload.refusal, upload.refusal === "FILE_TOO_LARGE" ? 413 : 400);
-      if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       const digest = await sha256(file.content_base64);
       const bound = await bindYes(ctx.env, chief, input, { tool: "upload_file", address, parent: upload.parent, name: upload.name, sha256: digest });
       if (bound.refusal) return refused(bound.refusal, 403);
