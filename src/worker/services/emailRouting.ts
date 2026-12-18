@@ -55,11 +55,7 @@ interface OpenCard {
   target_repo: string | null;
   property_host: string | null;
   request_json: string | null;
-  description: string | null;
 }
-
-/** A new email that says, in so many words, that it is a new job. */
-const SAYS_NEW = /\bnew\s+(?:site|website|web\s*site|page|landing\s+page|build|project|app|domain)\b|\bbrand[- ]new\b|\bstart(?:ing)?\s+(?:a\s+)?new\b/i;
 
 const STOP = new Set(
   "about above after again also could does from have here into just like make more need needs only other over please some still than that their them then there these they this those very want what when where which will with would your yours site page porter thanks thank hey hello quick change changes update updates website".split(" "),
@@ -169,7 +165,7 @@ export async function siteCardDecision(
     const open =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT c.id, c.title, c.request_json, c.description, w.target_repo, w.property_host
+          `SELECT c.id, c.title, c.request_json, w.target_repo, w.property_host
              FROM work_card c JOIN web_property_change w ON w.work_card_id = c.id
             WHERE lower(c.requested_by_email) = ?1 AND c.kind = ?2
               AND c.state NOT IN ('DONE', 'CANCELLED') AND c.merged_into_card_id IS NULL
@@ -206,6 +202,7 @@ export async function siteCardDecision(
         where: "a new email to the firm's operating system (os@) from a partner who has open website jobs; it may be a follow-up on one of them",
         sites: {
           list: sitesListFor(list),
+          openJobs: open.map((card) => `${card.id}: ${candidateLabel(card)} [${card.property_host ?? "site unknown"}]`).join("\n"),
           hints: [
             `sent by ${partner}`,
             `the addresses and site names written anywhere in it, signature included, would suggest ${hostsOf(ask?.property_host).join(", ") || "no site"}`,
@@ -221,9 +218,12 @@ export async function siteCardDecision(
     console.log(`site_follow_up_read: ${read.source === "MODEL" && read.sites !== undefined ? "READ" : "NO_READER"} chose ${(read.sites ?? []).join(", ") || "none"} open ${open.length}`);
     // The chief gave it to someone other than Porter: not a follow-up on a website job, whatever sites it names.
     if (read.source === "MODEL" && read.door === "ROUTE" && read.seat && read.seat.toLowerCase() !== "porter") return { kind: "NOT_SITE_MAIL" };
-    if (read.source !== "MODEL" || read.sites === undefined) {
-      return { kind: "UNCLEAR", partner, candidates: open.slice(0, 4).map((c) => ({ cardId: c.id, label: candidateLabel(c), host: hostsOf(c.property_host)[0] ?? null })) };
-    }
+    const unclear: SiteDecision = {
+      kind: "UNCLEAR",
+      partner,
+      candidates: open.slice(0, 4).map((c) => ({ cardId: c.id, label: candidateLabel(c), host: hostsOf(c.property_host)[0] ?? null })),
+    };
+    if (read.source !== "MODEL" || read.sites === undefined) return unclear;
     /*
      * EVERY SITE THE EMAIL IS ABOUT MUST BE THE JOB'S (17 Nov 2026). Scooter's "Google Analytics for the three sites"
      * joined the Productions rebuild (one of the three) because ANY shared site was enough. A site the email is about
@@ -234,6 +234,16 @@ export async function siteCardDecision(
       return hostsOf(listed ? listed.host : h);
     };
     const written = new Set(read.sites.flatMap(hostsRead));
+    if (read.websiteJob === "ASK") return unclear;
+    if (read.websiteJob === "NEW") return { kind: "NEW", why: "the read says it is separate work" };
+    if (read.websiteJob) {
+      const chosen = open.find((card) => card.id === read.websiteJob);
+      if (!chosen) return unclear;
+      if ([...written].every((host) => hostsOf(chosen.property_host).includes(host))) {
+        return join(chosen, "the read says it continues this open job");
+      }
+      return unclear;
+    }
     if (written.size > 0) {
       const same = open.filter((c) => hostsOf(c.property_host).some((h) => written.has(h)));
       const whole = same.filter((c) => [...written].every((h) => hostsOf(c.property_host).includes(h)));
@@ -244,26 +254,7 @@ export async function siteCardDecision(
       }
       return { kind: "NEW", why: `the read says it is about ${[...written].join(", ")}, which no open job is for` };
     }
-    // ── NO SITE NAMED ──
-    if (SAYS_NEW.test(`${message.subject}\n${body}`)) return { kind: "NEW", why: "it says it is a new job" };
-    if (open.length === 1) return join(open[0]!, "his one open website job, and the email names no other site");
-    const mine = topicWords(words);
-    const scored = open
-      .map((c) => {
-        const aliasWords = (profile?.aliases ?? []).filter((a) => hostsOf(c.property_host).includes(a.host)).flatMap((a) => a.words);
-        const theirs = topicWords(`${c.title}\n${candidateLabel(c)}\n${aliasWords.join(" ")}\n${(c.description ?? "").slice(0, 600)}`);
-        let score = 0;
-        for (const w of mine) if (theirs.has(w)) score++;
-        return { c, score };
-      })
-      .sort((a, b) => b.score - a.score);
-    const [top, next] = [scored[0]!, scored[1]];
-    if (top.score >= 2 && top.score >= 2 * (next?.score ?? 0)) return join(top.c, `its words match this job (${top.score} shared)`);
-    return {
-      kind: "UNCLEAR",
-      partner,
-      candidates: open.slice(0, 4).map((c) => ({ cardId: c.id, label: candidateLabel(c), host: hostsOf(c.property_host)[0] ?? null })),
-    };
+    return unclear;
   } catch {
     return { kind: "NOT_SITE_MAIL" };
   }

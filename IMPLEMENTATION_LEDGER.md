@@ -7820,3 +7820,7 @@ for a hostile review of how they load.
 - **PROVEN with fixtures:** owner checks, Gmail threading and approval, first-contact and protected-message holds, Calendar attendee-only patch, and watch opt-in and overlap. **UNPROVEN with real accounts:** each partner's Google grant, live reply delivery and RSVP, and first watch reports.
 - Follow-up review routed the end-of-day sent list through `sendOrPreview`, so the normal employee preview tick is honored. Reminder-off fixtures are now explicit in the tests that exercise scheduled notes and follow-up mail; the seeded Walker opt-out remains covered separately.
 - Nightly repair: inbox settings read failures now return a temporary-unavailability response. The shared reader propagates database failures so reminder and watch callers cannot mistake them for saved switch states. Verified with a local D1 outage fixture.
+
+### Website follow-up routing
+
+The chief's existing read now receives the open website jobs and can choose a job, separate work, or a clarification. The router checks the chosen job against the partner's open jobs and the sites the read identified. When the read names no site and makes no choice, the router asks for clarification. Regression cases cover a negated new-site request and an ambiguous request with one open job. Live partner-mail routing remains unverified for this change.

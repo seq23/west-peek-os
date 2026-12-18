@@ -4,8 +4,9 @@ import type { Env } from "../src/worker/env";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { siteCardDecision } from "../src/worker/services/emailRouting";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
-import type { PartnerWordsInput, ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { parseReplyIntent, type PartnerWordsInput, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { readsSites } from "./helpers/siteReader";
+import { replyIntent } from "./helpers/aiShapes";
 
 /*
  * A FOLLOW-UP JOINS THE JOB ITS MEANING IS ABOUT (her words 9 Dec 2026: "any email i send it needs to read and be
@@ -102,5 +103,27 @@ describe("which open site job a new email joins comes from the read of the whole
     await openJob("Top Barz entry page", "Build the Top Barz entry page.", "voting.topbarz.xyz");
     const d = await siteCardDecision(env, mail("topbarz edits", "get in line button needs to be a square" + SIGNATURE), null, noReader);
     expect(d.kind).toBe("UNCLEAR");
+  });
+
+  it("joins the job the reader chose even when the message rules out a new site", async () => {
+    const job = await openJob("Entry page", "Build the contest entry page.", "voting.topbarz.xyz");
+    let openJobs: string | undefined;
+    const read: ReplyIntentReader = async (_env, input) => {
+      openJobs = input.sites?.openJobs;
+      return { ...parseReplyIntent(replyIntent({ sites: [], websiteJob: job }), input.text), aiRunId: null };
+    };
+    const decision = await siteCardDecision(env, mail("Porter, entry page", "This is not a new site. Keep working on the entry page." + SIGNATURE), null, read);
+    expect(decision).toMatchObject({ kind: "JOIN", cardId: job });
+    expect(openJobs).toContain(job);
+  });
+
+  it("asks which job when the reader cannot choose, even with one open job", async () => {
+    await openJob("Entry page", "Build the contest entry page.", "voting.topbarz.xyz");
+    const read: ReplyIntentReader = async (_env, input) => ({
+      ...parseReplyIntent(replyIntent({ sites: [], websiteJob: "ASK" }), input.text),
+      aiRunId: null,
+    });
+    const decision = await siteCardDecision(env, mail("Porter, page edits", "Could you revise the heading?" + SIGNATURE), null, read);
+    expect(decision.kind).toBe("UNCLEAR");
   });
 });

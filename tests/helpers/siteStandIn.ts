@@ -69,7 +69,10 @@ export function withSiteRead(actual: RunAi): RunAi {
       // An email that speaks to a chief by name is theirs, as the door's prompt asks of the model.
       const chief = /\n\s*(?:hey |hi )?(wren|walker)\b/i.exec(`\n${words}`)?.[1]?.toLowerCase();
       const who = chief ? { door: "ROUTE" as const, seat: chief === "wren" ? "Wren" : "Walker" } : { door: "BUILD" as const, buildIn: "EXISTING" as const };
-      return { run: { id: "run_site_stand_in", status: "COMPLETED", output_text: replyIntent({ intent: "CONTINUE", ...who, reason: "stand-in read", sites: plainSites(words, list, hints) }), failure_reason: null } } as never;
+      const sites = plainSites(words, list, hints);
+      const soleJobId = /\nOpen website jobs:\n([^\n]+)\n\n/.exec(prompt)?.[1]?.split(": ", 1)[0];
+      const websiteJob = sites.length === 0 ? soleJobId : undefined;
+      return { run: { id: "run_site_stand_in", status: "COMPLETED", output_text: replyIntent({ intent: "CONTINUE", ...who, reason: "stand-in read", sites, websiteJob }), failure_reason: null } } as never;
     }) as RunAi["runAi"],
   };
 }
