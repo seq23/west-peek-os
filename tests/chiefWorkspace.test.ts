@@ -417,3 +417,22 @@ it("lets only the matching partner read or change inbox settings and stop remind
     switches: { ...defaults, auto_send: true, reminders_off: true },
   });
 });
+
+it("reports inbox settings as unavailable when the database read fails", async () => {
+  const database = env.WP_OS_DB;
+  env = { ...env, WP_OS_DB: new Proxy(database, {
+    get(target, property) {
+      if (property === "prepare") {
+        return (sql: string) => target.prepare(sql.startsWith("SELECT key, value FROM chief_setting")
+          ? sql.replace("FROM chief_setting", "FROM unavailable_settings_fixture")
+          : sql);
+      }
+      return Reflect.get(target, property);
+    },
+  }) };
+
+  const response = await request(settingsUrl("aie_wren"), owner.email);
+  expect(response.status).toBe(503);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ detail: "Inbox settings are temporarily unavailable." });
+});
