@@ -818,7 +818,11 @@ function workerHarness(answer: (seat: "codex" | "claude", s: Seat) => unknown, c
     return { code: 0, out: "", err: "" };
   };
   const asked: unknown[] = [];
-  const workspace = vi.fn(async (name: string, args: unknown) => { asked.push({ name, args }); if (check instanceof Error) throw check; return check; });
+  // The Worker's action log door (Goal 1.5) for the Mac-only tools: allowed here, so the cases below keep testing the worker tool itself.
+  const workspace = vi.fn(async (name: string, args: unknown) => {
+    if (name === "local_action") return { ok: true, call_id: "11111111-1111-4111-8111-111111111111" };
+    asked.push({ name, args }); if (check instanceof Error) throw check; return check;
+  });
   const stop = new AbortController();
   const call = chiefToolCall(workspace, { card: { id: "wc_fixture" }, employee: { name: "Wren" }, model: "opus", backup_lanes_on: backupOn }, {}, stop.signal,
     undefined, undefined, undefined, undefined, {
@@ -912,7 +916,7 @@ it("11 'hand this heavy work to a worker': Codex or Claude only, the named files
   // One at a time, and the session's end stops a running worker (said as failed).
   let release: () => void = () => {};
   h = workerHarness(() => ({ status: "ok", answer: "late" }));
-  const slow = chiefToolCall(async () => ({ ok: true, private: false }), { card: { id: "wc_fixture" }, employee: { name: "Wren" } }, {}, h.stop.signal,
+  const slow = chiefToolCall(async (name: string) => name === "local_action" ? { ok: true, call_id: "11111111-1111-4111-8111-111111111111" } : { ok: true, private: false }, { card: { id: "wc_fixture" }, employee: { name: "Wren" } }, {}, h.stop.signal,
     undefined, undefined, undefined, undefined, { root: mkdtempSync(join(tmpdir(), "wp-worker-slow-")), attachments: () => [], codexUsable: () => ({ ok: true, why: "" }),
       // Claude leads (her Codex switch is off on this job), and Claude is the slow one.
       runClaude: ({ signal }: { signal: AbortSignal }) => new Promise((resolve) => { release = () => resolve({ code: 0, out: "", err: "" }); signal.addEventListener("abort", () => resolve({ code: -1, out: "", err: "" })); }),
