@@ -88,7 +88,7 @@ export const autoSendOn = (env: Env, chief: string) => chiefSwitchOn(env, chief,
 
 export async function chiefSwitches(env: Env, chief: string): Promise<Record<ChiefSwitch, boolean>> {
   const { results } = await env.WP_OS_DB.prepare("SELECT key, value FROM chief_setting WHERE chief_id = ?1").bind(chief)
-    .all<{ key: string; value: string }>().catch(() => ({ results: [] as Array<{ key: string; value: string }> }));
+    .all<{ key: string; value: string }>();
   const on = (key: ChiefSwitch) => results.some((r) => r.key === key && r.value === "1");
   return { auto_send: on("auto_send"), watch: on("watch"), reminders_off: on("reminders_off") };
 }

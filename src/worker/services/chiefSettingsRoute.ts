@@ -31,5 +31,9 @@ export async function handleChiefSettings({ env, identity, params, request }: Ro
     const { key, enabled } = parsed.data;
     await setChiefSwitch(env, chiefId, key, enabled, identity.id);
   }
-  return json({ switches: await chiefSwitches(env, chiefId) }, { headers: privateHeaders });
+  try {
+    return json({ switches: await chiefSwitches(env, chiefId) }, { headers: privateHeaders });
+  } catch {
+    return fail(503, "Inbox settings are temporarily unavailable.");
+  }
 }
