@@ -35,7 +35,6 @@ const store = new Map<string, Uint8Array>();
 const sent: Array<{ to: string; subject: string; text: string }> = [];
 const geminiCalls: string[] = [];
 /** What the stubbed Gemini answers, given the request body it was sent; the default echoes one fixed ask. */
-let geminiAnswer: ((body: string) => string) | null = null;
 /** Free Gemini spent (429) for the cases that need the READING chain to move past it. */
 let geminiDown = false;
 const SCOOTER = "scooter@westpeek.ventures";
@@ -121,7 +120,7 @@ beforeAll(async () => {
     if (u.includes("generativelanguage.googleapis.com")) {
       geminiCalls.push(String(init?.body ?? ""));
       if (geminiDown) return new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 });
-      const said = geminiAnswer ? geminiAnswer(String(init?.body ?? "")) : firstRead({ asks: ["Keep this pipeline studio-only."] });
+      const said = firstRead({ asks: ["Keep this pipeline studio-only."] });
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: said }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }), { status: 200 });
     }
     throw new Error(`unexpected fetch in test: ${u}`);
@@ -406,31 +405,32 @@ describe("the reader ladder, through the real router", () => {
     geminiDown = false;
   });
 
-  it("routes ordinary chief text unchanged, masks a committed LP's name (names only), and never sends a deal term to the free lane", async () => {
+  it("routes ordinary chief text unchanged on Workers AI, masks a committed LP's name (names only), and never sends a deal term to the free lane", async () => {
     await t.db.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_chief_masked', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test')").run();
-    const read = (prompt: string) => maskedFreeRead(routed({ WP_GEMINI_API_KEY: "fixture-key" }), { prompt, firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" }, "google_free", "chief-draft");
+    let answer = "Tickets grouped by section.";
+    const ai = { run: vi.fn(async () => ({ response: answer })) };
+    const read = (prompt: string) => maskedFreeRead(routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" }), { prompt, firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" }, "workers_ai");
     try {
       const everyday = "Group the $25 community event tickets by section.";
-      expect(await read(everyday)).toMatchObject({ ok: true, reader: "GEMINI" });
-      expect(geminiCalls.at(-1)).toContain(everyday);
-      const before = geminiCalls.length;
-      geminiAnswer = () => "Draft for [Investor A].";
+      expect(await read(everyday)).toMatchObject({ ok: true, reader: "WORKERS_AI" });
+      expect(JSON.stringify(ai.run.mock.calls.at(-1))).toContain(everyday);
+      const before = ai.run.mock.calls.length;
+      answer = "Draft for [Investor A].";
       expect(await read("Draft a thank-you to Larkspur Lantern Holdings for hosting the dinner.")).toMatchObject({ ok: true, text: "Draft for Larkspur Lantern Holdings." });
-      expect(geminiCalls.length).toBe(before + 1);
-      expect(geminiCalls.at(-1)).toContain("[Investor A]");
-      expect(geminiCalls.at(-1)).not.toMatch(/Larkspur/i);
+      expect(ai.run.mock.calls.length).toBe(before + 1);
+      expect(JSON.stringify(ai.run.mock.calls.at(-1))).toContain("[Investor A]");
+      expect(JSON.stringify(ai.run.mock.calls.at(-1))).not.toMatch(/Larkspur/i);
       // A deal term is not masked (names only), so the router refuses it before any request is formed.
       expect(await read("Summarize the term sheet for Larkspur Lantern Holdings. It calls for a management fee of 1.75%.")).toMatchObject({ ok: false });
-      expect(geminiCalls.length, "no free-lane call for deal terms").toBe(before + 1);
+      expect(ai.run.mock.calls.length, "no free-lane call for deal terms").toBe(before + 1);
     } finally {
-      geminiAnswer = null;
       await t.db.prepare("DELETE FROM lp_record WHERE id = 'lpr_chief_masked'").run();
     }
   });
 
   it("skips the free lane before dispatch if the LP records could not be read", async () => {
-    const before = geminiCalls.length;
-    const unreadable = routed({ WP_GEMINI_API_KEY: "fixture-key" });
+    const ai = { run: vi.fn(async () => ({ response: "x" })) };
+    const unreadable = routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" });
     unreadable.WP_OS_DB = new Proxy(unreadable.WP_OS_DB, {
       get(target, key) {
         if (key === "prepare") return (sql: string) => {
@@ -440,27 +440,37 @@ describe("the reader ladder, through the real router", () => {
         return Reflect.get(target, key);
       },
     });
-    const result = await maskedFreeRead(unreadable, { prompt: "Summarize the notes.", firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" }, "google_free", "chief-draft");
+    const result = await maskedFreeRead(unreadable, { prompt: "Summarize the notes.", firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" }, "workers_ai");
     expect(result).toMatchObject({ ok: false, out: true, detail: expect.stringContaining("unreadable") });
-    expect(geminiCalls).toHaveLength(before);
+    expect(ai.run).not.toHaveBeenCalled();
   });
 
-  it("requires a verified free-only provider for chief fallback drafts", async () => {
+  it("requires a verified free-only Workers AI binding for chief fallback drafts", async () => {
     const ai = { run: vi.fn(async () => ({ response: "This binding would bill." })) };
     const input = { prompt: "Draft the event schedule.", firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" };
-    const out = await maskedFreeRead(routed({ AI: ai as unknown as Env["AI"] }), input, "workers_ai", "chief-draft");
+    const out = await maskedFreeRead(routed({ AI: ai as unknown as Env["AI"] }), input, "workers_ai");
     expect(out.ok).toBe(false);
     expect(ai.run).not.toHaveBeenCalled();
-    const before = geminiCalls.length;
-    expect(await maskedFreeRead(routed({}), input, "google_free", "chief-draft")).toMatchObject({ ok: false, out: true });
-    expect(geminiCalls).toHaveLength(before);
-    const capped = await maskedFreeRead(routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" }), input, "workers_ai", "chief-draft");
+    const capped = await maskedFreeRead(routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" }), input, "workers_ai");
     expect(capped).toMatchObject({ ok: true, reader: "WORKERS_AI" });
     expect(ai.run).toHaveBeenCalledTimes(1);
     ai.run.mockRejectedValue(new Error("Workers Free quota exhausted"));
-    const quota = await maskedFreeRead(routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" }), input, "workers_ai", "chief-draft");
+    const quota = await maskedFreeRead(routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" }), input, "workers_ai");
     expect(quota.ok).toBe(false);
-    expect(geminiCalls).toHaveLength(before);
+  });
+
+  it("finding 3: with every lane but Gemini free and OpenRouter free down, a partner's text stops by name instead of going there", async () => {
+    const ai = { run: vi.fn(async () => { throw new Error("Workers AI is down"); }) };
+    const input = { prompt: "Group the community event tickets by section.", firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" };
+    const before = geminiCalls.length;
+    const live = routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true", WP_GEMINI_API_KEY: "fixture-key", OPENROUTER_API_KEY: "fixture-key" });
+    expect(await maskedFreeRead(live, input, "google_free")).toMatchObject({ ok: false, out: true, detail: expect.stringMatching(/Gemini free never receives/) });
+    expect(await maskedFreeRead(live, input, "openrouter_free")).toMatchObject({ ok: false, out: true, detail: expect.stringMatching(/OpenRouter free never receives/) });
+    expect(geminiCalls, "Gemini was never asked").toHaveLength(before);
+    // The chiefs' own order does not list them either, so the draft loop never even offers them partner text.
+    const { chiefDraftLanes } = await import("../src/worker/services/partnerSession");
+    expect(chiefDraftLanes()).toEqual(["workers_ai"]);
+    expect(await maskedFreeRead(live, input, "workers_ai")).toMatchObject({ ok: false });
   });
 });
 

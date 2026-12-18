@@ -198,18 +198,22 @@ export const chiefFirstRead: SeatRead = async (env, input) => {
 export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];
 
 /**
- * A FREE LANE'S READ, MASKED (owner ruling, 19 Nov 2026; names only, 10 Dec 2026). Before the call, committed LPs'
- * names are replaced by stand-ins (`maskPrivateInputs`: "[Investor A]"); the answer is
- * mapped back before it is parsed, so the brief carries his own words. FAILS CLOSED: if the commitment records cannot
- * be read, or the masked text still names a committed LP, Gemini is skipped (an `out` reader), never sent unmasked.
+ * THE ONE FREE LANE THAT MAY SEE A CHIEF'S OR PARTNER'S TEXT, MASKED (owner rulings: 19 Nov 2026 masking; 10 Dec 2026
+ * names only; 18 Dec 2026 finding 3: "Gemini free and OpenRouter free NEVER receive partner/chief text"). Only Cloudflare
+ * Workers AI on West Peek's own binding qualifies; Gemini free and OpenRouter free are refused by name here, before any
+ * masking, key or request, so no caller can send them partner text. Before the call, committed LPs' names are replaced
+ * by stand-ins (`maskPrivateInputs`: "[Investor A]"); the answer is mapped back before it is parsed. FAILS CLOSED: if the
+ * commitment records cannot be read, or the masked text still names a committed LP, nothing is sent (an `out` reader).
  * Figures and deal terms are not masked: the router's own check refuses them before any request is formed.
+ * (The older "mail" mode, which sent a partner's mail to Gemini, had no caller and is gone: #8, 18 Dec 2026.)
  */
-export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free" | "openrouter_free", use: "mail" | "chief-draft" = "mail"): Promise<ReadOut> {
+export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free" | "openrouter_free"): Promise<ReadOut> {
+  if (providerKey !== "workers_ai") {
+    return { ok: false, text: "", detail: `${providerKey === "google_free" ? "Gemini free" : "OpenRouter free"} never receives a partner's or chief's text`, out: true };
+  }
   // Text tied to a committed LP was declared private by its caller: no mask can be shown to cover it.
   if (input.confidential === true) return { ok: false, text: "", detail: "declared confidential (tied to a committed LP): never masked for a free lane", out: true };
-  const chiefDraft = use === "chief-draft";
-  const workers = providerKey === "workers_ai";
-  if (chiefDraft && (workers ? env.WP_OS_CHIEF_WORKERS_AI_FREE_ONLY !== "true" : !credentialConfigured(env, providerKey, { requireOwnCredential: true }))) {
+  if (env.WP_OS_CHIEF_WORKERS_AI_FREE_ONLY !== "true") {
     return { ok: false, text: "", detail: "the provider does not have a verified free-only configuration for chief drafts", out: true };
   }
   let masked: ReturnType<typeof maskPrivateInputs>;
@@ -223,7 +227,7 @@ export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], p
     return { ok: false, text: "", detail: "masking could not run", out: true };
   }
   const out = await readThrough(env, { ...input, prompt: masked.inputs[0]! }, {
-    sensitivity: "PUBLIC", budgetContext: { publicModelApproved: true, providerKey, requireProvider: chiefDraft, ownBinding: chiefDraft && workers },
+    sensitivity: "PUBLIC", budgetContext: { publicModelApproved: true, providerKey, requireProvider: true, ownBinding: true },
   });
   if (!out.ok) return out;
   // A shaped answer is put back value by value, so a restored name can never break the JSON around it.

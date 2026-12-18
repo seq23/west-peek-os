@@ -6,6 +6,7 @@ export function spawnCodex(
   opts: { prompt: string; cwd: string; signal?: AbortSignal; resultPath: string; socket?: string | null },
   exec?: (...args: any[]) => Promise<{ stdout?: string; stderr?: string }> & { child: { stdin: { on: (...args: any[]) => void; end: (...args: any[]) => void } } },
 ): Promise<{ code?: number; out?: string; err?: string; stopped?: string }>;
+export function apiOutOfCredit(text: string): boolean;
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;
 export function readChiefRunBudget(): (event: Record<string, unknown>) => string | null;
 /** The reason the chief tool server cannot start on this Mac, or "" when its packages are installed. */
@@ -20,7 +21,6 @@ export function run(
     /** Her agy and Codex switch as the Worker stamped it at the claim; anything but true is off. */
     backup_lanes_on?: boolean;
     /** True once the Worker's free lanes had their turn: only then may the capped Claude API lane run (her order, 14 Dec 2026). */
-    free_lanes_tried?: boolean;
   },
   ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown> },
   dependencies?: {
@@ -34,7 +34,7 @@ export function run(
   },
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
 
-type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string }) => Promise<{ code: number; out: string; err: string }>;
+type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean }) => Promise<{ code: number; out: string; err: string }>;
 export const CHIEF_MCP_TOOLS: readonly string[];
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
@@ -55,3 +55,5 @@ export function buildSessionPrompt(
 ): string;
 export function scooterWatchNote(dir: string, now?: number): string;
 export function watchFor(job: { employee?: { name?: string }; other_partner?: boolean } | null | undefined, read: () => string | null): string | null;
+
+export function chiefSpawnBase(helper: boolean, source: Record<string, string | undefined>): Record<string, string | undefined>;

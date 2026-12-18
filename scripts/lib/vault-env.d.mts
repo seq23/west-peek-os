@@ -11,5 +11,6 @@ export declare class SeatTokenMissing extends Error {
 }
 export declare function seatTokenPresent(source?: Record<string, string | undefined>): boolean;
 export declare function claudeSeatEnv(base: Record<string, string | undefined>, onStripped?: (names: string[]) => void, known?: Set<string>, tokenSource?: Record<string, string | undefined>): Record<string, string>;
+export declare function claudeApiEnv(base: Record<string, string | undefined>, onStripped?: (names: string[]) => void, known?: Set<string>, tokenSource?: Record<string, string | undefined>): Record<string, string> | null;
 export declare function seatAccountNote(env: Record<string, string | undefined>): string;
 export declare function strippedNote(names: readonly string[]): string;

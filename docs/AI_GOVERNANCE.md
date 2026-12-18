@@ -182,7 +182,7 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   (kinds 1–4 and its `wpos_lp` row; kind 5, her own sessions, has no West Peek OS caller). Lanes: `claude_seat` (her
   Claude Code seat), `agy_claude` / `agy_gemini` (Antigravity on her plan, Mac only, skipped by name while `agy usage`
   shows their group at 0%), `codex_seat` (the `codex` CLI on her ChatGPT plan, never an API key), `gemini_free`,
-  `workers_ai_cf2` (Boss OS only), `workers_ai_main`, `openrouter_free`, and `claude_api` (the capped last resort; a
+  `workers_ai_cf2` (Boss OS only), `workers_ai_main`, `openrouter_free`, and `claude_api` (West Peek's own key, right after its seat and only while it has credit; a
   named hook until Boss OS's cap ledger is called from here). **Audio transcription is its own allowed lane for audio,
   LP meetings included** (coordinator's decision under the plan, 4 Dec 2026): Workers AI Nova-3, with Whisper as its
   fallback (`providers/workersAiNova3.ts`, `providers/workersAiWhisper.ts`; voice notes, live transcription, linked
@@ -192,18 +192,27 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   (and a meeting tied to a committed LP is declared confidential, `meetingIsConfidential`). No code calls a model on a
   transcript outside `runAi`: the only `env.AI.run` calls are the providers' own.
 
-  | Kind | What it is | Order |
+  <!-- model-order:begin (generated from src/shared/ai/modelOrder.json by renderOrderDoc(); tests/modelOrderDocs.test.ts fails if this block differs) -->
+  | Kind | What it is | Order (her switch on, the default until she flips it off) |
   |---|---|---|
-  | 1 `HIGH_STAKES` | money, customers, partners and outsiders, anything hard to undo | Claude seat (Sonnet) → agy Claude Opus → agy Gemini 4 Neon xhigh → Codex → Claude API. A result from another company's lane is checked by Claude before it goes out. |
-  | 2 `HARD_INTERNAL` | code builds and fixes, plans, reviews | Claude seat (Sonnet) → Codex → agy Claude Sonnet → agy Gemini 4 Neon high → Claude API. Codex is never the default (owner, 17 Dec 2026: "i dont want codex to be the hard rule default. i will delegate to codex at my leisure"). |
-  | 3 `READING` | first reads, sorting, briefs, research | Gemini free → Workers AI (cf2, then main) → OpenRouter free → agy Gemini 4 Hydrogen → Claude seat (Haiku) → Claude API |
-  | 4 `BULK_WRITING` | public writing in bulk | Gemini free → OpenRouter free → agy Gemini 4 Carbon → Claude seat (Sonnet) → Claude API |
-  | `LP` | **real LP data only** | Claude seat (Sonnet) → Codex → agy Gemini 4 Neon high → free lanes on **masked text only** → Claude API |
+  | `HIGH_STAKES` | money, customers, partners and outsiders, anything hard to undo | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
+  | `HARD_INTERNAL` | code builds and fixes, plans, reviews | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
+  | `READING` | sorting, briefs, research on public text | Gemini free → Cloudflare Workers AI (second account) → Cloudflare Workers AI → OpenRouter free → West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → agy Gemini (her plan) |
+  | `BULK_WRITING` | public writing in bulk | Gemini free → OpenRouter free → West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → agy Gemini (her plan) |
+  | `FIRST_READ` | the first read of a partner's mail or ask | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
+  | `LP` | real LP data only | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Gemini (her plan) → Gemini free (names masked) → Cloudflare Workers AI (names masked) → OpenRouter free (names masked) |
+  | Chiefs' sessions (Wren, Walker) | their own turns | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) → Cloudflare Workers AI |
+  <!-- model-order:end -->
 
-  The table is the plan as written. What runs today is shorter: Codex and agy (both groups) are her own backup
-  accounts, and no kind uses them unless her backup switch on the AI controls page is on (off by default; `backup` in
-  `modelOrder.json`, `lanesFor` in `seatOrder.ts`, `lanesWithBackup` in `model-roles.mjs`). When it is on they come
-  right after the Claude plan seat, Codex first, then agy, always ahead of the capped Claude API.
+  How to read the table (all of it from `modelOrder.json`, nothing here is a second copy): West Peek's own Claude comes
+  first (its seat, then its Claude API key **only while that key has credit**: out of credit or a billing error moves
+  on, it is not a stop). Next come her own Codex and agy (owner, 18 Dec 2026: "i dont care if westpeek OS uses my
+  antigravity and codex if its claude is out"): her switch on the AI controls page is kept, and it reads ON until she
+  flips it herself (`backup_lanes_changed_at` empty); once she flips it, her flip wins, and a failed read is off. Her own
+  Claude login is never used. The free lanes only serve the public-text kinds (`READING`, `BULK_WRITING`) and, masked
+  by names, the `LP` row. **A chief's or a partner's text never goes to Gemini free or OpenRouter free**: after the
+  seats it may reach Cloudflare Workers AI only, on the masked draft path (`maskedFreeRead` refuses the other two by
+  name).
 
   **Real LP data is the only content limit, and one function decides it**: `src/shared/ai/lpFence.mjs` (`lpFence`),
   shared by the Worker (`classifyContent` → runAi) and the Mac (`routeFor`). Doubt counts as LP data. It is LP data when
