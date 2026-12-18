@@ -137,7 +137,7 @@ beforeEach(async () => {
   await backupSwitch(false);
 });
 /** Her agy and Codex switch on the AI controls page. Off: Codex is never in a row; on: it comes last. */
-const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1, backup_lanes_changed_at = datetime('now') WHERE id = 1").bind(on ? 1 : 0).run();
 
 describe("Parker's collision, resolved: Free only, a search call, a seat that can search", () => {
   beforeEach(() => setLever("FREE_ONLY"));

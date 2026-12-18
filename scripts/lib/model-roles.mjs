@@ -116,8 +116,9 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
 
 /**
  * The chiefs' session seats on the Mac, in the plan's order (chief_session.lanes, her ruling 14 Dec 2026):
- * "claude_code", then "codex" and "agy:<model>" only when her backup switch is on, then "claude_api" last. The free
- * lanes are not here: they draft in the Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
+ * "claude_code", then "claude_api" (West Peek's key, only while it has credit: out of credit moves on), then "codex"
+ * and "agy:<model>" unless her backup switch is off. The free lane (Workers AI only) is not here: it drafts in the
+ * Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
  */
 export function chiefSeats(table, backupOn = false) {
   const backup = table.backup?.lanes ?? [];

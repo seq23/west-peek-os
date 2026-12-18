@@ -19,7 +19,7 @@ import { PARTNERS } from "../src/shared/registry/partners";
 
 const routerCalls: string[] = [];
 const draftCalls: { providerKey: string; prompt: string; neverPaid: boolean }[] = [];
-let geminiDraft: string | null = null;
+let geminiDraft: string | null = null; // the text the Workers AI mock answers with (the name is kept from the old Gemini-first route)
 vi.mock("../src/worker/ai/runAi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/worker/ai/runAi")>();
   return {
@@ -29,7 +29,7 @@ vi.mock("../src/worker/ai/runAi", async (importOriginal) => {
       if (input.purpose === "Chief session draft after seat outage") {
         const providerKey = input.budgetContext?.providerKey ?? "";
         draftCalls.push({ providerKey, prompt: input.inputs.join("\n"), neverPaid: input.budgetContext?.neverPaid === true });
-        if (providerKey === "google_free" && geminiDraft) return { run: { id: "run_draft", status: "COMPLETED", output_text: geminiDraft } };
+        if (providerKey === "workers_ai" && geminiDraft) return { run: { id: "run_draft", status: "COMPLETED", output_text: geminiDraft } };
       }
       return { run: { id: `run_${routerCalls.length}`, status: "FAILED", output_text: null, failure_reason: "no model in this test" } };
     },
@@ -136,8 +136,8 @@ describe("step 3 · no stopwatch", () => {
       const [first] = await runs(id);
       expect((await macReports(first!.id, seatsOut)).accepted).toBe(true);
       expect(await runPartnerSessionCard(withFreeRoutes, await card(id))).toMatchObject({ finished: false, held: true });
-      // Her order (14 Dec 2026): Gemini free before Cloudflare; Gemini answered, so the walk stopped there.
-      expect(draftCalls.map((call) => call.providerKey)).toEqual(["google_free"]);
+      // Her ruling 18 Dec 2026: a chief's text never goes to Gemini free or OpenRouter free; Cloudflare Workers AI only, even with a Gemini key present.
+      expect(draftCalls.map((call) => call.providerKey)).toEqual(["workers_ai"]);
       expect(draftCalls.every((call) => call.neverPaid && call.prompt.includes("$25 community event tickets"))).toBe(true);
       expect((await card(id)).state).toBe("IN_PROGRESS");
       expect(await notices(id, "DONE")).toHaveLength(0);
@@ -145,7 +145,7 @@ describe("step 3 · no stopwatch", () => {
       const { messages } = await page.json() as { messages: { id: string }[] };
       expect(messages.find((message) => message.id === id)).toMatchObject({
         source: "SCHEDULE",
-        report: { reply: expect.stringContaining("Gemini prepared a text draft for the next subscription seat to verify.") },
+        report: { reply: expect.stringContaining("Workers AI prepared a text draft for the next subscription seat to verify.") },
       });
       await runPartnerSessionCard(env, await card(id));
       expect(JSON.parse((await runs(id))[1]!.job_json).fallback_draft).toBe(geminiDraft);

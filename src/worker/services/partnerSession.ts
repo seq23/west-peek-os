@@ -384,7 +384,6 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     earlier_asks: earlier.asks ?? [],
     fallback_draft: earlier.fallback_draft,
     // The chiefs' Claude API lane runs only after the free lanes had their turn (her order, 14 Dec 2026).
-    free_lanes_tried: earlier.free_tried === true,
     limits: [...EMAILED_TASK_LIMITS],
     attachments: (files ?? []).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` })),
     drive_files: driveFiles,
@@ -651,7 +650,7 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
   // The free lanes of the chiefs' order (chief_session.lanes, her ruling 14 Dec 2026), each through the LP mask.
   for (const lane of chiefDraftLanes()) {
     const label = lane === "workers_ai" ? "Workers AI" : lane === "google_free" ? "Gemini" : "OpenRouter";
-    const result = await maskedFreeRead(env, { prompt, firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "Chief session draft after seat outage" }, lane, "chief-draft");
+    const result = await maskedFreeRead(env, { prompt, firmScope: card.firm_scope, employeeId: card.owner_id, purpose: "Chief session draft after seat outage" }, lane);
     if (result.ok && result.text.trim()) {
       routing.push(`${label} prepared a text draft for the next subscription seat to verify.`);
       return result.text.slice(0, 6000);

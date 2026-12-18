@@ -33,22 +33,26 @@ beforeAll(async () => {
 afterAll(async () => { if (t) await disposeTestDb(t); });
 
 describe("her agy and Codex switch", () => {
-  it("is off until she flips it, only she can read or flip it, and each flip is an event", async () => {
-    expect(await backupLanesOn(env)).toBe(false);
+  it("is on until she flips it (her ruling 18 Dec 2026), only she can read or flip it, and each flip is an event", async () => {
+    expect(await backupLanesOn(env)).toBe(true);
     const read = await page(owner.email);
     expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({ on: false, changed_at: null });
+    expect(await read.json()).toEqual({ on: true, changed_at: null });
 
     // Scooter is a managing partner too, and still gets nothing: the switch is hers.
     expect((await page(scooter.email)).status).toBe(404);
     expect((await page(scooter.email, { on: true })).status).toBe(404);
-    expect(await backupLanesOn(env)).toBe(false);
+    expect((await page(scooter.email, { on: false })).status).toBe(404);
+    expect(await backupLanesOn(env)).toBe(true);
 
     // A body that is not a yes or no changes nothing.
     expect((await page(owner.email, { on: "yes" })).status).toBe(400);
     expect((await page(owner.email, { on: true }, "text/plain")).status).toBe(415);
-    expect(await backupLanesOn(env)).toBe(false);
+    expect(await backupLanesOn(env)).toBe(true);
 
+    // Her first flip is her choice: off holds, and the default no longer applies.
+    expect((await page(owner.email, { on: false })).status).toBe(200);
+    expect(await backupLanesOn(env)).toBe(false);
     const on = await page(owner.email, { on: true });
     expect(on.status).toBe(200);
     const state = await on.json() as { on: boolean; changed_at: string | null };
@@ -56,7 +60,7 @@ describe("her agy and Codex switch", () => {
     expect(state.changed_at).not.toBeNull();
     expect(await backupLanesOn(env)).toBe(true);
     const events = await t.db.prepare("SELECT event_type, actor_id FROM event_record WHERE event_type LIKE 'ai.backup_lanes.%' ORDER BY rowid").all<{ event_type: string; actor_id: string }>();
-    expect(events.results).toEqual([{ event_type: "ai.backup_lanes.on", actor_id: owner.firmUserId }]);
+    expect(events.results).toEqual([{ event_type: "ai.backup_lanes.off", actor_id: owner.firmUserId }, { event_type: "ai.backup_lanes.on", actor_id: owner.firmUserId }]);
 
     expect((await page(owner.email, { on: false })).status).toBe(200);
     expect(await backupLanesOn(env)).toBe(false);
@@ -76,7 +80,7 @@ describe("her agy and Codex switch", () => {
       }), env);
       return ((await res.json()) as { run: { job: { backup_lanes_on?: unknown } } }).run.job;
     };
-    // Off: a job that arrives claiming the switch is on (a forged or stale field) is told off.
+    // Off (she flipped it): a job that arrives claiming the switch is on (a forged or stale field) is told off.
     expect((await claim()).backup_lanes_on).toBe(false);
     await t.db.prepare("UPDATE owner_operating_control SET backup_lanes = 1 WHERE id = 1").run();
     expect((await claim()).backup_lanes_on).toBe(true);
@@ -93,7 +97,7 @@ describe("her agy and Codex switch", () => {
     expect(on.indexOf("claude")).toBeLessThan(Math.min(...backups(on).map((r) => on.indexOf(r as never))));
   });
 
-  it("on the Worker: her backup seat comes right after West Peek's own Claude plan seat, ahead of its paid Claude API", () => {
+  it("on the Worker's runAi ladder: her backup seat comes right after West Peek's own Claude plan seat, ahead of its paid lanes behind (the Worker-side Claude API credit lane is not built yet)", () => {
     for (const kind of ["HIGH_STAKES", "FIRST_READ", "LP", "READING"] as const) {
       const chain = ladderFor(kind, { free: ["free"], seats: ["claude_code"], behind: ["west_peek_claude_api"], behindIsFree: false, backup: ["codex"] });
       expect(chain.indexOf("codex"), kind).toBe(chain.indexOf("claude_code") + 1);

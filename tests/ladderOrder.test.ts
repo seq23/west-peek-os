@@ -195,7 +195,7 @@ beforeEach(async () => {
   await backupSwitch(false);
 });
 /** Her agy and Codex switch (migration 0327): off by default; a case that proves the "on" world flips it. */
-const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1 WHERE id = 1").bind(on ? 1 : 0).run();
+const backupSwitch = (on: boolean) => t.db.prepare("UPDATE owner_operating_control SET backup_lanes = ?1, backup_lanes_changed_at = datetime('now') WHERE id = 1").bind(on ? 1 : 0).run();
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 describe("MODERATE — the ladder as the owner drew it", () => {

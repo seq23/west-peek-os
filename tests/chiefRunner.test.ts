@@ -212,16 +212,17 @@ describe("chief runner", () => {
     }
   });
 
-  it("switch off (the default): a chief's turn is never handed to Codex when Claude is out; it waits", async () => {
+  it("switch off (she flipped it): a chief's turn is never handed to Codex when Claude and its API credit are out; it waits", async () => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const calls: string[] = [];
     try {
-      const outcome = await run({ ...job, request: "Summarize the term sheet for Larkspur Lantern Holdings." }, { jobDir }, {
+      const outcome = await run({ ...job, request: "Summarize the term sheet for Larkspur Lantern Holdings.", backup_lanes_on: false }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
-        runClaude: async () => (calls.push("Claude"), { code: 1, out: "", err: "Usage limit reached" }),
+        runClaude: async ({ api }) => (calls.push(api ? "ClaudeAPI" : "Claude"), { code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached" }),
         runCodex: async ({ resultPath }) => (calls.push("Codex"), await writeFile(resultPath, result("Prepared a summary.")), exit),
       });
-      expect(calls, "Codex is not a chief's seat unless her switch is on").toEqual(["Claude"]);
+      // Her ruling 18 Dec 2026: West Peek's Claude seat, then its API credit; Codex only if she turned her backup on.
+      expect(calls, "Codex is not a chief's seat when she switched her backup off").toEqual(["Claude", "ClaudeAPI"]);
       expect(outcome).toMatchObject({ status: "failed", model_unavailable: true });
       expect(outcome.reply).toBeUndefined();
     } finally {
@@ -237,10 +238,10 @@ describe("chief runner", () => {
       const outcome = await run({ ...job, request, backup_lanes_on: true }, { jobDir }, {
         codexUsable: () => ({ ok: true }),
         agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
-        runClaude: async ({ prompt }) => {
+        runClaude: async ({ prompt, api }) => {
           expect(prompt).toContain(request);
-          calls.push("Claude");
-          return { code: 1, out: "", err: "Usage limit reached" };
+          calls.push(api ? "ClaudeAPI" : "Claude");
+          return { code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached" };
         },
         runCodex: async ({ prompt, resultPath }) => {
           expect(prompt).toContain(request);
@@ -249,8 +250,8 @@ describe("chief runner", () => {
           return exit;
         },
       });
-      expect(calls).toEqual(["Claude", "Codex"]);
-      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("Codex")] });
+      expect(calls).toEqual(["Claude", "ClaudeAPI", "Codex"]);
+      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("has no credit left, so the next lane took over"), expect.stringContaining("Codex")] });
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }
@@ -303,7 +304,7 @@ describe("chief runner", () => {
         codexUsable: () => ({ ok: true }),
         // The owner's order (16 Dec 2026): Claude seat, then Codex, then agy; agy is out here, so the walk reaches the API's wait.
         agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
-        runClaude: async () => ({ code: 1, out: "", err: "Usage limit reached. Resets in 5 hours." }),
+        runClaude: async ({ api }) => ({ code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached. Resets in 5 hours." }),
         runCodex: async (opts) => {
           const r = await spawnCodex(opts, fakeExec);
           return { code: r.code ?? -1, out: r.out ?? "", err: r.err ?? "" };
@@ -314,10 +315,10 @@ describe("chief runner", () => {
         model_unavailable: true,
         routing: [
           expect.stringContaining("Claude Code was out of subscription usage"),
+          expect.stringContaining("has no credit left, so the next lane took over"),
           expect.stringContaining("Codex was out of subscription usage"),
           expect.stringContaining("skipped: agy is out in this test"),
           expect.stringContaining("skipped: agy is out in this test"),
-          expect.stringContaining("The Claude API waits until the free lanes have had their turn"),
         ],
       });
     } finally {

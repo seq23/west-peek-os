@@ -1,3 +1,4 @@
+import { chiefOrderText } from "../../shared/ai/orderText";
 import { useState } from "react";
 import { readableDate, shortDate } from "../lib/dates";
 import { api, useApi, type MeResponse } from "../lib/api";
@@ -558,12 +559,12 @@ function BackupLanesSwitch() {
           data-testid="backup-lanes-toggle"
           onChange={(e) => void flip(e.target.checked)}
         />{" "}
-        <strong>Use my agy and Codex when West Peek&apos;s Claude is used up</strong>
+        <strong>Use my agy and Codex when West Peek&apos;s Claude cannot take the work</strong>
       </label>
       <p id="backup-lanes-what" className="small" data-testid="backup-lanes-state">
         {data.on
-          ? "On: Codex, then agy, on your own plans, take work after West Peek's own Claude plan cannot, before its capped API credit."
-          : "Off: only West Peek's Claude (its seat, then its Claude API key) does the work. agy and Codex are not used."}
+          ? `On (it stays on until you turn it off). The chiefs' order: ${chiefOrderText(true)}.`
+          : `Off. The chiefs' order: ${chiefOrderText(false)}. Your agy and Codex are not used.`}
         {data.changed_at ? ` Last changed ${readableDate(data.changed_at)}.` : ""}
       </p>
       {problem && <p role="alert">{problem}</p>}

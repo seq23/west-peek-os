@@ -422,7 +422,7 @@ describe("F1: the partner-mail readers honour a committed-LP declaration", () =>
     try {
       const input = { prompt: "Plain words that name nobody: they stay in for 2M.", firmScope: "west-peek", employeeId: null, purpose: "test read", confidential: true };
       const seat = await confidentialSeatRead(env(), input);
-      const gemini = await maskedFreeRead(env(), input, "google_free");
+      const gemini = await maskedFreeRead(env(), input, "workers_ai");
       expect(seat.ok).toBe(false);
       expect(gemini.ok).toBe(false);
       // Refused at its own door, before any masking or any lane: not only by the router behind it.
