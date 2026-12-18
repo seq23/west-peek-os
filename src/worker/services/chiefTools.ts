@@ -32,6 +32,7 @@ import { FIRM_ACCOUNT_REF, chiefAccountGate, chiefAccountList, chiefGoogleAccess
 import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
 import { approvalArgs, requestChiefApproval, useChiefApproval } from "./chiefApprovals";
+import { chiefDailyBrief } from "./chiefBrief";
 import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
 import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs, setChiefSwitch } from "./chiefReplies";
 
@@ -76,6 +77,10 @@ const freeBusySchema = leaseSchema.extend({
     items: z.array(z.object({ id: z.string().min(1).max(254) }).strict()).min(1).max(25),
   }).strict(),
 }).strict();
+const dailyBriefSchema = leaseSchema.extend({
+  tool: z.literal("daily_brief"),
+  args: z.object({ rebuild: z.boolean().optional() }).strict(),
+}).strict();
 const chiefAsksSchema = leaseSchema.extend({
   tool: z.literal("chief_asks"),
   args: chiefAsksArgs,
@@ -113,7 +118,7 @@ const dailyMailSchema = leaseSchema.extend({ tool: z.literal("daily_mail"), args
 const sendReplySchema = leaseSchema.extend({ tool: z.literal("send_reply"), args: replyArgs }).strict();
 const rsvpSchema = leaseSchema.extend({ tool: z.literal("calendar_rsvp"), args: rsvpArgs }).strict();
 const remindersSchema = leaseSchema.extend({ tool: z.literal("reminders"), args: z.object({ op: z.enum(["stop", "restart", "status"]) }).strict() }).strict();
-const requestSchema = z.union([sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -480,6 +485,14 @@ export async function handleChiefTool(ctx: RouteContext): Promise<Response> {
         return reply({ ok: true, chief: "wren", registry_ok: true });
       }
       return reply({ ok: true, chief: chief.replace(/^aie_/, "") });
+    }
+    if (input.tool === "daily_brief") {
+      // On demand only: a partner's own email or page message asks for it. A scheduled wake or another chief's hand-off never does.
+      const source = await turnSource(ctx.env, input);
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_ASK_REQUIRED", 403);
+      const result = await chiefDailyBrief(ctx.env, chief, input.args);
+      if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
+      return reply(result, result.ok ? 200 : 502);
     }
     if (input.tool === "daily_mail") {
       // Read-only: the chief's own partner's inboxes, through the same account gate as read_workspace.

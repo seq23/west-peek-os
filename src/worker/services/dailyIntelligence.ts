@@ -1343,25 +1343,35 @@ export async function handleGenerateDailyReport(ctx: RouteContext): Promise<Resp
   }
 
   try {
-    const now = new Date();
-    const firmScope = actor.firmScopes[0] ?? "west-peek";
-    const before = await briefStateFor(ctx.env, firmScope, target, now);
-    if (!before.state.button.enabled) {
-      // Moving under a live lease, or freshly requested. Nothing is started twice.
-      return json({ already: true, ...before.state, date: before.date, report_id: (before.row as { id?: string } | null)?.id ?? null }, { status: 200 });
-    }
-    await startReport(ctx.env, firmScope, target, now, "requested", actor.firmUserId ?? null);
-    await appendEvent(ctx.env, {
-      eventType: "daily_intelligence.requested",
-      actorType: "firm_user", actorId: actor.firmUserId ?? "unknown",
-      objectType: "intelligence_report", objectId: target, firmScope,
-      payload: { for: target, report_date: before.date },
-    });
-    const after = await briefStateFor(ctx.env, firmScope, target, now);
-    return json({ already: false, ...after.state, date: after.date, report_id: (after.row as { id?: string } | null)?.id ?? null }, { status: 202 });
+    const { status, body: out } = await requestBrief(ctx.env, actor, target, new Date());
+    return json(out, { status });
   } catch (err) {
     return errorResponse(err);
   }
+}
+
+/**
+ * The ONE path that asks for a brief: the button's route above and the chief's `daily_brief` tool both
+ * call it, so a partner's ask in an email gets exactly what a press gets. `already: true` means a run
+ * is moving or queued and nothing was started; `already: false` means the row was opened just now.
+ * Throws on a store failure: the caller must say "could not start", never "started".
+ */
+export async function requestBrief(env: Env, actor: Actor, target: string, now: Date) {
+  const firmScope = actor.firmScopes[0] ?? "west-peek";
+  const before = await briefStateFor(env, firmScope, target, now);
+  if (!before.state.button.enabled) {
+    // Moving under a live lease, or freshly requested. Nothing is started twice.
+    return { status: 200, body: { already: true, ...before.state, date: before.date, report_id: (before.row as { id?: string } | null)?.id ?? null } };
+  }
+  await startReport(env, firmScope, target, now, "requested", actor.firmUserId ?? null);
+  await appendEvent(env, {
+    eventType: "daily_intelligence.requested",
+    actorType: "firm_user", actorId: actor.firmUserId ?? "unknown",
+    objectType: "intelligence_report", objectId: target, firmScope,
+    payload: { for: target, report_date: before.date },
+  });
+  const after = await briefStateFor(env, firmScope, target, now);
+  return { status: 202, body: { already: false, ...after.state, date: after.date, report_id: (after.row as { id?: string } | null)?.id ?? null } };
 }
 
 /**
