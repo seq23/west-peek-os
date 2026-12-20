@@ -13,7 +13,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
-import { createWorkCardInternal, WorkCardError } from "./workCards";
+import { createWorkCardInternal, fileWorkCard, WorkCardError } from "./workCards";
 import { actorFromIdentity, type Actor } from "./authorize";
 import { createOpportunity, getOpportunity, type CreateOpportunityInput, type OpportunityRow } from "./investment";
 
@@ -1049,7 +1049,7 @@ export async function openAssignmentCard(
    * carries is the text the partner typed — decoded, and with any quoted reply stripped.
    */
   const written = await readableMessage(input.raw, 100_000, input.mail);
-  const card = await createWorkCardInternal(env, systemIdentity(), {
+  const { card, joined } = await fileWorkCard(env, systemIdentity(), {
     title: `From ${input.partnerAddress}: ${strippedSubject(input.subject) || "(no subject)"}`,
     description: [
       `${input.partnerAddress} emailed ${INTAKE_MAILBOX} and the message authenticated — SPF, DKIM and DMARC all passed and the signature is aligned with their domain.`,
@@ -1198,6 +1198,21 @@ export async function openAssignmentCard(
     return card.id;
   }
 
+  await recordAssignmentReading(env, card.id, read);
+  if (read.nothing) {
+    // The email still has a record. Close only the card this delivery opened; a shared
+    // subject can match a live assignment with work of its own.
+    if (!joined) {
+      await env.WP_OS_DB.prepare(
+        `UPDATE work_card SET state = 'DONE', next_action = NULL,
+           description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1 AND state = 'OPEN' AND held_at IS NULL AND lease_until IS NULL`,
+      ).bind(card.id, chiefsReading(input.chiefOfStaff, read)).run();
+    }
+    return card.id;
+  }
+
   /*
    * THE CHIEF DECIDES, THEN THE WORDS ARE PARSED (her words 13 Dec 2026: "i thought walker and wren checked every email to
    * os@ first?!"). A name at the top of the email and the "X, tell Y: …" pattern used to hand the work on before anyone
@@ -1260,8 +1275,8 @@ export async function openAssignmentCard(
     return card.id;
   }
 
-  // Work the chief gave to someone else, a thank-you or a plain question is never a website job because a site is named in it.
-  if ((seat && seat !== "porter") || read.nothing || (read.door === "ANSWER" && read.kind === "QUESTION" && !read.changes)) web = null;
+  // A site mention does not turn a routed task or a plain question into a website job.
+  if ((seat && seat !== "porter") || (read.door === "ANSWER" && read.kind === "QUESTION" && !read.changes)) web = null;
 
   /*
    * ONE BUILD DOOR (13 Nov 2026). No property named: the plain-words read decides. A build of any
@@ -1393,6 +1408,18 @@ async function gaveTo(env: Env, cardId: string, toName: string, chief: string, r
   }).catch(() => undefined);
 }
 
+async function recordAssignmentReading(env: Env, cardId: string, read: ReplyIntent): Promise<void> {
+  await appendEvent(env, {
+    eventType: "inbound_email.read",
+    actorType: "system",
+    actorId: "inbound_email",
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: FIRM_SCOPE,
+    payload: { intent: read.kind, door: read.door ?? null, seat: read.seat ?? null, nothing: read.nothing ?? false, source: read.source, chief: read.chief ?? null, reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
+  });
+}
+
 /** The one reader, at the front door: the subject and what the partner wrote. */
 async function readPlainWords(env: Env, cardId: string, input: { subject: string; partnerAddress: string; readWords?: ReplyIntentReader }, written: string, sites?: SiteChoice): Promise<ReplyIntent> {
   const words = `${strippedSubject(input.subject)}\n\n${written}`.trim();
@@ -1406,10 +1433,9 @@ async function readPlainWords(env: Env, cardId: string, input: { subject: string
  * by the reader every partner's words get (replyIntent.ts), and its reading decides the desk:
  *
  *   ROUTE to a named employee  → handed straight to that employee, one card, the chief's card DONE.
- *   ANSWER, nothing, or unsure → the chief of staff keeps it with the reading on it, as before.
+ *   ANSWER or unsure → the chief of staff works it in a session.
  *
- * The reading is logged once (`inbound_email.read`). A reader that cannot run changes nothing: the
- * chief of staff gets the card exactly as before. One email, one card; the reader asks nothing.
+ * The door has already recorded the read and filed any FYI.
  */
 async function routeByPlainWords(
   env: Env,
@@ -1421,15 +1447,6 @@ async function routeByPlainWords(
   const chiefFirst = input.chiefOfStaff.trim().split(/\s+/)[0]!.toLowerCase();
   const seat = read.door === "ROUTE" && read.seat ? AI_EMPLOYEE_ROSTER.find((e) => e.name.toLowerCase() === read.seat!.toLowerCase()) ?? null : null;
   const reading = chiefsReading(input.chiefOfStaff, read);
-  await appendEvent(env, {
-    eventType: "inbound_email.read",
-    actorType: "system",
-    actorId: "inbound_email",
-    objectType: "work_card",
-    objectId: card.id,
-    firmScope: FIRM_SCOPE,
-    payload: { intent: read.kind, door: read.door ?? null, seat: read.seat ?? null, nothing: read.nothing ?? false, source: read.source, chief: read.chief ?? null, reason: read.reason.slice(0, 300), ai_run_id: read.aiRunId },
-  });
   if (seat && !chiefSessionFor(seatId(seat.name)) && seat.name.toLowerCase() !== chiefFirst && seat.name !== "Porter") {
     const chief = await env.WP_OS_DB.prepare("SELECT id, name FROM ai_employee WHERE id = ?1").bind(seatId(input.chiefOfStaff)).first<{ id: string; name: string }>();
     const { assignCard } = await import("./employeeWork");
@@ -1473,17 +1490,9 @@ async function routeByPlainWords(
     }
   }
   await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1").bind(card.id, reading).run();
-  /*
-   * NO DEAD END ON THE CHIEF'S DESK (14 Nov 2026, "emailing the OS feels like typing to Claude"). What no door claimed
-   * (a question, several asks at once, unclear words, a reader that could not run) used to wait for the chief's general
-   * step loop. It is worked as ONE session on the Mac instead, on this same card, with his words as the brief: every
-   * clear ask done, the unclear words asked about with options (services/partnerSession.ts). Only "nothing to do" stays
-   * as it was: a thank-you is not a session.
-   */
-  if (!(read.source === "MODEL" && read.nothing)) {
-    const { openPartnerSession } = await import("./partnerSession");
-    await openPartnerSession(env, { cardId: card.id, request: `${strippedSubject(input.subject)}\n\n${written}`.trim(), requestedBy: input.partnerAddress, firmScope: FIRM_SCOPE });
-  }
+  // The chief works the remaining asks in one session on this card, using the partner's own words.
+  const { openPartnerSession } = await import("./partnerSession");
+  await openPartnerSession(env, { cardId: card.id, request: `${strippedSubject(input.subject)}\n\n${written}`.trim(), requestedBy: input.partnerAddress, firmScope: FIRM_SCOPE });
 }
 
 /** Convenience for the manual door, so its handler reads the same as the other three. */

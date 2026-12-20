@@ -8,6 +8,7 @@ import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services
 import { openChiefTurn, questionEmail, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { recordPartnerConstraints } from "../src/worker/services/partnerConstraints";
+import { sweepOnce } from "../src/worker/services/workSweep";
 import { handleRequest } from "../src/worker/index";
 import { PARTNERS } from "../src/shared/registry/partners";
 
@@ -70,6 +71,50 @@ async function notices(cardId: string, kind: string) {
 }
 
 describe("step 2 · the email becomes a working session", () => {
+  it("files a chief-read FYI without a session, even when the email names a website", async () => {
+    const id = await openAssignmentCard(env, {
+      subject: "The event export is ready",
+      partnerAddress: SCOOTER,
+      chiefOfStaff: "Walker",
+      raw: "The export is ready at https://voting.topbarz.xyz/team. Thanks for letting me know!",
+      limits: EMAILED_TASK_LIMITS,
+      emlKey: "inbound-email/2026-12-20/fixture.eml",
+      readWords: async (_env, input) => ({
+        ...parseReplyIntent(replyIntent({
+          intent: "NOTHING", door: "ANSWER", sites: ["voting.topbarz.xyz"], reason: "A status update, no work requested.",
+        }), input.text),
+        aiRunId: null,
+      }),
+    });
+
+    const result = await sweepOnce(env, new Date(), {}, { housekeeping: false });
+    expect(result.card?.id).not.toBe(id);
+    expect(await card(id)).toMatchObject({ state: "DONE", kind: null, work_attempts: 0 });
+    expect(await runs(id)).toHaveLength(0);
+    expect(await notices(id, "DONE")).toHaveLength(0);
+    const session = await env.WP_OS_DB.prepare("SELECT 1 FROM partner_session WHERE work_card_id = ?1").bind(id).first();
+    expect(session).toBeNull();
+    const filed = await env.WP_OS_DB.prepare("SELECT description, next_action FROM work_card WHERE id = ?1").bind(id).first();
+    expect(filed).toMatchObject({ description: expect.stringContaining("inbound-email/2026-12-20/fixture.eml"), next_action: null });
+  });
+
+  it("keeps a live same-subject assignment open when a later email is an FYI", async () => {
+    const subject = "Check the event export";
+    const id = await emailed(subject, "Please check the team export and tell me whether it includes the signup date.");
+    const joined = await openAssignmentCard(env, {
+      subject,
+      partnerAddress: SCOOTER,
+      chiefOfStaff: "Walker",
+      raw: "Thanks, I am signing off for the night.",
+      limits: EMAILED_TASK_LIMITS,
+      emlKey: null,
+      readWords: async (_env, input) => ({ ...parseReplyIntent(replyIntent({ intent: "NOTHING" }), input.text), aiRunId: null }),
+    });
+
+    expect(joined).toBe(id);
+    expect(await card(id)).toMatchObject({ state: "OPEN", kind: "PARTNER_SESSION" });
+  });
+
   it("a mixed-ask email no fixed door claims opens ONE partner-session card on the chief's desk, not a dead end", async () => {
     const id = await emailed("A few things", "Can you look up who runs seed at Hustle Fund, draft a thank-you to Maya for Tuesday, and tell me what is on for Thursday?");
     const cards = ((await env.WP_OS_DB.prepare("SELECT id, kind, owner_id FROM work_card WHERE id = ?1 OR assigned_from_card_id = ?1").bind(id).all<{ id: string; kind: string; owner_id: string }>()).results ?? []);
