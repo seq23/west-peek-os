@@ -7832,3 +7832,10 @@ Every `claude` and `codex` child a West Peek job starts now carries `REPLY_CHECK
 each seat's JSON answer back for a sign-off line; the model replied with the sign-off alone, which is stripped, so both seats
 reported "no answer" and Scooter's reply was read by keywords. **PROVEN** by reproduction under a clean launchd-like environment
 (fails without the switch, answers with it) and `tests/vaultEnv.test.ts`.
+
+### Chief-read FYIs stop at intake (20 Dec 2026)
+
+A partner email classified by the chief as needing no action is filed and closed before work
+routing. Its original message and first-read decision are retained. A same-subject FYI leaves
+any live assignment open. The local sweep regression covers the closed record and absence of
+a queued session or completion email. The next qualifying production email remains unproven.
