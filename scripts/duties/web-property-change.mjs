@@ -3180,7 +3180,7 @@ function selfTest() {
     ["the claude child never sees a vaulted secret or an API key, keeps the ordinary environment, and the NAMES withheld are reported", () => {
       let told = [];
       const e = claudeChildEnv({ PATH: "/bin", HOME: "/h", SSH_AUTH_SOCK: "/s", [VAULT_INJECTED_VAR]: "CLOUDFLARE_API_TOKEN,RESEND_API_KEY", CLOUDFLARE_API_TOKEN: "cf", RESEND_API_KEY: "re", ANTHROPIC_API_KEY: "sk-x", ANTHROPIC_BASE_URL: "https://x", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_OAUTH_TOKEN: "o" }, (n) => (told = n), new Set());
-      return Object.keys(e).sort().join() === "HOME,PATH,SSH_AUTH_SOCK" && told.join() === "ANTHROPIC_API_KEY,ANTHROPIC_AUTH_TOKEN,ANTHROPIC_BASE_URL,CLAUDE_CODE_OAUTH_TOKEN,CLOUDFLARE_API_TOKEN,RESEND_API_KEY" && !strippedNote(told).includes("cf");
+      return Object.keys(e).sort().join() === "HOME,PATH,REPLY_CHECK_HARD_ONLY,SSH_AUTH_SOCK" && told.join() === "ANTHROPIC_API_KEY,ANTHROPIC_AUTH_TOKEN,ANTHROPIC_BASE_URL,CLAUDE_CODE_OAUTH_TOKEN,CLOUDFLARE_API_TOKEN,RESEND_API_KEY" && !strippedNote(told).includes("cf");
     }],
     ["the model's Bash may not run vault.mjs or read the Keychain", () => MODEL_DENIED_TOOLS.includes("Bash(*vault.mjs*)") && MODEL_DENIED_TOOLS.includes("Bash(security:*)") && /"--disallowedTools", \.\.\.MODEL_DENIED_TOOLS/.test(readFileSync(fileURLToPath(import.meta.url), "utf8"))],
     ["a pre-approved job tells the model to decide everything", () => renderContext({ phase: "PLAN", card: { id: "wc_1", title: "T" }, ask: "x", pre_approved: "your call" }, { worktree: "/w", branch: "b", packageDir: "/p", jobDir: "/j", resultPath: "/j/r.json" }).includes('PRE-APPROVED: the partner wrote "your call"')],
