@@ -35,7 +35,7 @@ describe("the model's child environment", () => {
     writeFileSync(join(dir, "mapping.json"), JSON.stringify({ secret_aliases: { WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: "GSC_SERVICE_ACCOUNT_JSON", NOT_IN_VAULT_ALIAS: "ABSENT" } }));
     const names = vaultNames(join(dir, "manifest.json"), join(dir, "mapping.json"));
     const old = claudeChildEnv({ ...ordinary, RESEND_API_KEY: "re_planted", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: "{}", NOT_IN_VAULT_ALIAS: "kept" }, undefined, names);
-    expect(Object.keys(old).sort()).toEqual([...Object.keys(ordinary), "NOT_IN_VAULT_ALIAS"].sort());
+    expect(Object.keys(old).sort()).toEqual([...Object.keys(ordinary), "NOT_IN_VAULT_ALIAS", "REPLY_CHECK_HARD_ONLY"].sort());
   });
 
   /*
@@ -77,11 +77,25 @@ describe("the model's child environment", () => {
   it("a caller that narrows the environment first still passes the token from the full one (Porter's partner sessions)", () => {
     const full = { ...ordinary, [SEAT_TOKEN_VAR]: "wp_plan_token", RESEND_API_KEY: "re_planted" };
     const e = claudeSeatEnv({ PATH: ordinary.PATH, HOME: ordinary.HOME }, undefined, new Set(), full);
-    expect(Object.keys(e).sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH"]);
+    expect(Object.keys(e).sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH", "REPLY_CHECK_HARD_ONLY"]);
   });
 
   it("the West Peek API key and plan token never ride through under their own names, even with no vault record of them", () => {
     const e = claudeChildEnv({ PATH: "/bin", WP_ANTHROPIC_API_KEY: "wpk", [SEAT_TOKEN_VAR]: "tok" }, undefined, new Set());
-    expect(Object.keys(e)).toEqual(["PATH"]);
+    expect(Object.keys(e)).toEqual(["PATH", "REPLY_CHECK_HARD_ONLY"]);
+  });
+
+  /*
+   * 20 Dec 2026, wc_3dcb44f1: her personal Stop hook sent every seat's JSON answer back for a sign-off line, the model
+   * answered with the sign-off alone and both seats returned "no answer" for 13 minutes. Every child a West Peek job
+   * starts (Claude seat, Codex, Porter's builds) carries the hook's own model-job switch, whatever the parent said.
+   */
+  it("every model child carries REPLY_CHECK_HARD_ONLY=1, so her reply hook never sends a machine answer back for a sign-off", () => {
+    for (const base of [{ PATH: "/bin" }, { PATH: "/bin", REPLY_CHECK_HARD_ONLY: "0" }]) {
+      expect(claudeChildEnv(base, undefined, new Set()).REPLY_CHECK_HARD_ONLY).toBe("1");
+      expect(claudeSeatEnv({ ...base, [SEAT_TOKEN_VAR]: "tok" }, undefined, new Set()).REPLY_CHECK_HARD_ONLY).toBe("1");
+    }
+    const seen = JSON.parse(execFileSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { env: claudeChildEnv({ PATH: process.env.PATH ?? "/usr/bin:/bin" }, undefined, new Set()) }).toString()) as Record<string, string>;
+    expect(seen.REPLY_CHECK_HARD_ONLY, "the switch must reach the real child process").toBe("1");
   });
 });

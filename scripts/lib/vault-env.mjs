@@ -52,8 +52,8 @@ export function vaultNames(manifestPath = MANIFEST, mappingPath = MAPPING) {
 }
 
 /**
- * `base` without any vault-injected name and without any ANTHROPIC_* / CLAUDE_* auth. `onStripped`
- * is told the NAMES removed (never a value), so the job log says what the model was not given.
+ * `base` without any vault-injected name and without any ANTHROPIC_* / CLAUDE_* auth, plus REPLY_CHECK_HARD_ONLY=1
+ * (below). `onStripped` is told the NAMES removed (never a value), so the job log says what the model was not given.
  */
 export function claudeChildEnv(base, onStripped, known = vaultNames()) {
   const vaulted = new Set([...known, ...String(base?.[VAULT_INJECTED_VAR] ?? "").split(",").filter(Boolean)]);
@@ -68,6 +68,16 @@ export function claudeChildEnv(base, onStripped, known = vaultNames()) {
     }
     out[k] = v;
   }
+  /*
+   * A MACHINE JOB'S ANSWER IS PARSED BY ITS CALLER, NEVER READ BY HER (20 Dec 2026, wc_3dcb44f1). Every `claude` and
+   * `codex` on this Mac loads her personal Stop hook (~/bin/reply-check.mjs), whose soft checks send a reply back until
+   * its last line is her sign-off, and then ask for "only the one or two lines that fix it". A seat's JSON answer was
+   * sent back, the model answered with the sign-off alone, the sign-off is stripped (stripSignOff), and every seat run
+   * came back "exited 0 with no answer": Claude and Codex both, so Scooter's reply on a finished Top Barz card was read
+   * by keywords and his voter-list ask was dropped. REPLY_CHECK_HARD_ONLY=1 is that hook's own switch for model jobs
+   * (her ai-run sets it on every model it starts): the soft checks are off, the hard LIVE_CLAIM check still holds.
+   */
+  out.REPLY_CHECK_HARD_ONLY = "1";
   onStripped?.(stripped.sort());
   return out;
 }

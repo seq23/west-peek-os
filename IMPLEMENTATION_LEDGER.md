@@ -7824,3 +7824,11 @@ for a hostile review of how they load.
 ### Website follow-up routing
 
 The chief's existing read now receives the open website jobs and can choose a job, separate work, or a clarification. The router checks the chosen job against the partner's open jobs and the sites the read identified. When the read names no site and makes no choice, the router asks for clarification. Regression cases cover a negated new-site request and an ambiguous request with one open job. Live partner-mail routing remains unverified for this change.
+
+### Seat answers no longer eaten by the reply hook (20 Dec 2026, wc_3dcb44f1)
+
+Every `claude` and `codex` child a West Peek job starts now carries `REPLY_CHECK_HARD_ONLY=1` (`scripts/lib/vault-env.mjs`
+`claudeChildEnv`, so the seat claimer, Porter's builds and the chiefs' helper all get it). Her personal Stop hook was sending
+each seat's JSON answer back for a sign-off line; the model replied with the sign-off alone, which is stripped, so both seats
+reported "no answer" and Scooter's reply was read by keywords. **PROVEN** by reproduction under a clean launchd-like environment
+(fails without the switch, answers with it) and `tests/vaultEnv.test.ts`.

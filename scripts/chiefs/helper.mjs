@@ -50,8 +50,10 @@ export const HELPER_DENY = Object.freeze([
  * THE HELPER'S ENVIRONMENT, an allowlist (finding 16). Seven names a shell needs to run, plus the one credential the
  * `claude` CLI itself signs in with (the West Peek plan token or its API key). Everything else the Mac's job runner holds,
  * every vault name and WP_OS_VAULT_INJECTED, is not passed on, whatever the caller built. Names only, never values.
+ * REPLY_CHECK_HARD_ONLY is a switch, not a secret: the shared builders set it so her reply hook never sends a machine
+ * answer back for a sign-off (20 Dec 2026, scripts/lib/vault-env.mjs).
  */
-export const HELPER_ENV_ALLOW = Object.freeze(["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
+export const HELPER_ENV_ALLOW = Object.freeze(["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "REPLY_CHECK_HARD_ONLY"]);
 export function helperChildEnvironment(env) {
   return Object.fromEntries(Object.entries(env ?? {}).filter(([name]) => HELPER_ENV_ALLOW.includes(name)));
 }
