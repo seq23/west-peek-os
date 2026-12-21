@@ -130,6 +130,14 @@ describe("window and email", () => {
     expect(w.end).toBe("2026-12-20");
     expect(w.start).toBe("2026-12-14");
   });
+  it("a topic is researched through the partner's lens, not every market (TEST 3 on 21 Dec came back as bond buybacks)", () => {
+    const w = windowFor("topic", new Date("2026-12-21T20:00:00Z"), "tender offers this week");
+    const wren = buildResearchTask({ kind: "topic", lens: "wren", topic: "tender offers this week", window: w })!;
+    expect(wren).toMatch(/startup employee tenders/);
+    expect(wren).toMatch(/never fills the list/);
+    expect(buildResearchTask({ kind: "topic", lens: "walker", topic: "sponsorship deals", window: w })!).toMatch(/sponsorship/);
+    expect(buildResearchTask({ kind: "weekly", lens: "wren", window: windowFor("weekly") })!).not.toMatch(/never fills the list/);
+  });
   it("a topic that names its time is searched over that time, today included (Wren's 21 Dec test asked for \"this week\")", () => {
     const now = new Date("2026-12-21T20:21:00Z");
     expect(windowFor("topic", now, "tender offers this week")).toMatchObject({ start: "2026-12-15", end: "2026-12-21" });
@@ -162,5 +170,11 @@ describe("what the first rehearsal got wrong (21 Dec 2026)", () => {
   it("a topic that names a time leads with that time", () => {
     expect(ask("THE COMMUNITY\nx")).toMatch(/names a time/);
     expect(ask("THE COMMUNITY\nx", "weekly")).not.toMatch(/names a time/);
+  });
+  it("the writer and the grader both hold the lead to the partner's focus (TEST 4 on 21 Dec led with a credit fund's buyback)", () => {
+    expect(ask("THE COMMUNITY\nx")).toMatch(/startup employee tenders[\s\S]*never leads/);
+    const g = buildGraderPrompt({ kind: "topic", lens: "wren", draft: "d", headline: "h", oneThing: "o", context: "c", findings: "f", today: "2026-12-21" });
+    expect(g).toMatch(/FOCUS: venture-backed private companies/);
+    expect(GRADER_QUESTIONS.some((q) => /never leading/.test(q))).toBe(true);
   });
 });
