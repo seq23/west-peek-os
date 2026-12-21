@@ -7846,6 +7846,10 @@ routing. Its original message and first-read decision are retained. A same-subje
 any live assignment open. The local sweep regression covers the closed record and absence of
 a queued session or completion email. The next qualifying production email remains unproven.
 
+### Chief session routing — API credit diagnosis
+
+Chief sessions use the Claude CLI's structured billing error for the API credit routing note, with a fallback to CLI stderr when no structured error is available. The runner regression tests verify the routing note and Codex handoff with simulated CLI results. Live provider behavior remains unproven for this repair.
+
 ### Learning Club contact-name check
 
 The name reader now requires a structured boolean from the governed AI boundary. An unreadable
