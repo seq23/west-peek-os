@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Landing sweep repair (2026-12-21)
+
+The sweep reopens a closed landing only while its observed card state, hold and landing run still
+match. The stop event commits with the guarded reopen. A local D1 regression reproduced the lost
+hold with the old sweep and passed with the repair. Production behavior was not exercised.
+
 ## Current status (2026-08-13)
 
 `P0–P25 IMPLEMENTED LOCALLY + D1–D4 DESIGN OVERHAUL APPLIED AND INDEPENDENTLY REVIEWED — NAMED EXTERNAL GATES REMAIN`
@@ -7843,3 +7849,10 @@ a queued session or completion email. The next qualifying production email remai
 ### Chief session routing — API credit diagnosis
 
 Chief sessions use the Claude CLI's structured billing error for the API credit routing note, with a fallback to CLI stderr when no structured error is available. The runner regression tests verify the routing note and Codex handoff with simulated CLI results. Live provider behavior remains unproven for this repair.
+
+### Learning Club contact-name check
+
+The name reader now requires a structured boolean from the governed AI boundary. An unreadable
+answer leaves the contact waiting without saving a decision. The local regression uses a model
+stand-in and reproduces the old behavior with the fix removed. Live provider behavior is unproven
+for this change.
