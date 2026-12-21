@@ -9,6 +9,7 @@ export const OFF_NAV_TITLES: Readonly<Record<string, { label: string; under: str
   "outside-email": { label: "Outside email", under: "setup" },
   private: { label: "Private layer", under: "home" },
   "work-kind-rules": { label: "Standing rules", under: "work" },
+  briefing: { label: "Briefing", under: "home" },
   jobs: { label: "Jobs", under: "machines" },
   "browser-tasks": { label: "Browser tasks", under: "machines" },
   "market-map": { label: "Market mapping", under: "research" },

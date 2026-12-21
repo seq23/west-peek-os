@@ -7428,3 +7428,12 @@ body {
 /* Her agy and Codex switch (AiOpsPage): the box and its words on one line that wraps, a finger-sized target at 390 px. */
 .backup-lanes-switch { display: flex; align-items: flex-start; gap: 0.5rem; min-height: 44px; cursor: pointer; }
 .backup-lanes-switch input { flex: none; width: 1.25rem; height: 1.25rem; margin-top: 0.1rem; }
+
+/* — A briefing a chief wrote on request (#/briefing/<id>). One column, phone first: the headline and the one thing to say come before anything else. */
+.briefing-page { max-width: 68ch; margin: 0 auto; padding: var(--space-lg) var(--space-md) var(--space-2xl); }
+.briefing-kicker { margin: 0 0 var(--space-xs); color: var(--wp-muted); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: var(--tracking-label); overflow-wrap: anywhere; }
+.briefing-title { margin: 0 0 var(--space-md); font-size: var(--text-xl); line-height: var(--lh-tight); letter-spacing: var(--tracking-tight); color: var(--wp-ink); overflow-wrap: anywhere; }
+.briefing-one-thing { margin: 0 0 var(--space-lg); padding: var(--space-md); background: var(--wp-surface-2); border: 1px solid var(--wp-line); border-radius: var(--radius-md); color: var(--wp-ink); line-height: var(--lh-normal); }
+.briefing-body { max-width: none; }
+.briefing-note { margin: 0 0 var(--space-lg); color: var(--wp-ink-2); line-height: var(--lh-normal); }
+.briefing-back { min-height: var(--touch-min); padding: 0 var(--space-lg); background: var(--wp-surface); color: var(--wp-ink); border: 1px solid var(--wp-line-control); border-radius: var(--radius-md); font: inherit; cursor: pointer; }

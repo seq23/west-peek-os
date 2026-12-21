@@ -62,6 +62,7 @@ import { BrowserTasksPage } from "./pages/BrowserTasksPage";
 import { WorkCardsPage as WorkSurface } from "./pages/WorkCardsPage";
 import { WorkCardPage } from "./pages/WorkCardPage";
 import { WorkKindRulesPage } from "./pages/WorkKindRulesPage";
+import { BriefingPage } from "./pages/BriefingPage";
 import { OutsideEmailPage } from "./pages/OutsideEmailPage";
 import { GOVERNANCE_UPDATE_TYPES, RECOMMENDED_GOVERNANCE, governanceType } from "@shared/governance/updateTypes";
 import { useSelectedFund } from "./lib/selectedFund";
@@ -433,6 +434,8 @@ const ALL_NAV_KEYS: ReadonlySet<string> = new Set([
   // by URL, never a nav item of its own — it is reached FROM a card, the same way `private` is
   // reached from Home's foot.
   "work-kind-rules",
+  // 21 Dec 2026: a weekly or topic briefing a chief wrote on request, opened from the email button (#/briefing/<id>).
+  "briefing",
   // 23 Oct 2026: Outside email, what may send. Reached from Set up, AI controls, a card and the TLC panel.
   "outside-email",
   // 23 Oct 2026: Events & Rooms is four pages (the approved v8 mock-up). The three below it are
@@ -2555,6 +2558,12 @@ function workCardIdFromHash(): string | null {
   return m ? m[1]! : null;
 }
 
+/** `#/briefing/<id>` — one briefing a chief wrote on request; the id is checked here and again by the Worker. */
+function briefingIdFromHash(): string | null {
+  const m = window.location.hash.match(/^#\/briefing\/(brf_[0-9a-f-]{36})(\?.*)?$/);
+  return m ? m[1]! : null;
+}
+
 /**
  * Addendum 1/7 (Wave A): `#/work-kind-rules/<kind>` is the standing-rules surface a card's own page
  * points at, rather than rendering its kind's global policy inline as if it belonged to one card.
@@ -2646,6 +2655,7 @@ function Shell() {
   // resolved from the URL the same way the artifact-inside-Documents address already is.
   const [workCardId, setWorkCardId] = useState<string | null>(() => (typeof window === "undefined" ? null : workCardIdFromHash()));
   const [workKindRulesKind, setWorkKindRulesKind] = useState<string | null>(() => (typeof window === "undefined" ? null : workKindRulesKindFromHash()));
+  const [briefingId, setBriefingId] = useState<string | null>(() => (typeof window === "undefined" ? null : briefingIdFromHash()));
   useEffect(() => {
     const onHash = () => {
       const key = keyFromHash((k) => ALL_NAV_KEYS.has(k));
@@ -2653,6 +2663,7 @@ function Shell() {
       setArtifactId(artifactIdFromHash());
       setWorkCardId(workCardIdFromHash());
       setWorkKindRulesKind(workKindRulesKindFromHash());
+      setBriefingId(briefingIdFromHash());
       if (SECONDARY_KEYS.has(key)) setSystemOpen(true);
     };
     window.addEventListener("hashchange", onHash);
@@ -3050,6 +3061,7 @@ function Shell() {
           {authed && active === "work-kind-rules" && workKindRulesKind && (
             <WorkKindRulesPage kind={workKindRulesKind} me={me.data!} onBack={() => navigate("work")} />
           )}
+          {authed && active === "briefing" && <BriefingPage id={briefingId} onBack={() => navigate("home")} />}
           {authed && active === "outside-email" && <OutsideEmailPage me={me.data!} onBack={() => (window.history.length > 1 ? window.history.back() : navigate("setup"))} />}
           {authed && active === "approvals" && <ApprovalsPage me={me.data!} refreshNonce={refreshNonce} />}
           {authed && active === "companies" && (
