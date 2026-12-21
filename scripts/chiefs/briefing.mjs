@@ -27,11 +27,11 @@ export async function runWebTask(worker, task, signal) {
 
 /**
  * deps: { step(op, extra) -> Worker answer, newWorker() -> { start, result, close }, write(prompt) -> text|null,
- *         grade(prompt) -> text|null, context() -> string|null, signal }
+ *         grade(prompt) -> text|null, context() -> string|null, signal, log(line)? }
  * Returns { outcome: "delivered" | "failed" | "closed", reason? }. Never throws.
  */
 export async function runBriefing(id, deps) {
-  const { step, signal } = deps;
+  const { step, signal, log = () => {} } = deps;
   const stop = async (reason) => { try { await step("fail", { reason }); } catch { /* the Worker's sweep closes it at the deadline */ } return { outcome: "failed", reason }; };
   let worker = null;
   try {
@@ -44,13 +44,22 @@ export async function runBriefing(id, deps) {
     if (!research || research.claims.length < MIN_CLAIMS) return await stop("the research came back without enough sources I could open and read");
     await step("progress", { note: "Checking each finding against its own page" });
     const verdicts = []; const gaps = [];
-    for (const task of buildVerifyTasks(research.claims, research.could_not_verify)) {
-      const v = await runWebTask(worker, task, signal);
-      const read = v.ok ? parseVerify(v.answer) : null; // an outage leaves that half "the check did not run": named, never used as fact
-      if (read) { verdicts.push(...read.checks); gaps.push(...read.gaps); }
+    for (const [i, task] of buildVerifyTasks(research.claims, research.could_not_verify).entries()) {
+      let read = null;
+      // A check that did not run or came back unreadable is asked once more, on a fresh helper (each allows three tasks).
+      for (let attempt = 1; attempt <= 2 && !read && !signal?.aborted; attempt += 1) {
+        if (attempt === 2) { await Promise.resolve(worker.close?.()).catch(() => undefined); worker = deps.newWorker(); }
+        const v = await runWebTask(worker, task, signal);
+        read = v.ok ? parseVerify(v.answer) : null;
+        if (!read) log(`briefing check ${i + 1}, try ${attempt}: ${v.ok ? `the answer was not in the agreed shape (${v.answer.length} characters)` : v.reason}`);
+      }
+      if (read) { verdicts.push(...read.checks); gaps.push(...read.gaps); } // still unread: named "the check did not run", never used as fact
     }
     const { used } = claimsForWriter(research.claims, verdicts);
-    if (used.length < MIN_CLAIMS) return await stop("too few of the findings could be checked against their own pages, so nothing was written from them");
+    const count = (verdict) => verdicts.filter((v) => v.verdict === verdict).length;
+    const tally = `${used.length} of ${research.claims.length} could be used: ${count("confirmed")} confirmed, ${count("different")} corrected from the page, ${count("not_found")} not on the page, ${count("unopenable")} would not open, ${Math.max(0, research.claims.length - verdicts.length)} not checked`;
+    log(`briefing findings: ${tally}`);
+    if (used.length < MIN_CLAIMS) return await stop(`too few of the findings could be checked against their own pages, so nothing was written from them (${tally})`);
     const context = deps.context();
     if (!context) return await stop("the Mac could not read West Peek's own facts, so the briefing could not say what it means for West Peek");
     await step("progress", { note: "Writing, then checking it" });
@@ -94,9 +103,28 @@ export async function runBriefing(id, deps) {
 export async function drainBriefings(ids, makeDeps, log = () => {}) {
   const results = [];
   for (const id of ids) {
-    const r = await runBriefing(id, makeDeps(id));
+    const r = await runBriefing(id, { log, ...makeDeps(id) });
     log(`briefing ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`);
     results.push(r);
   }
   return results;
+}
+
+/**
+ * The chief ends its turn saying "started"; the briefing then finishes or fails before that reply is sent. This puts the
+ * real ending into the result, so a failed briefing is never reported as done and a finished one is never "on its way".
+ * The ask is the one the chief marked `briefing: true`; else the only ask; else the ones that speak of a briefing.
+ */
+export function settleBriefings(result, outcomes) {
+  if (result?.status !== "ok" || !outcomes?.length) return result;
+  const failed = outcomes.filter((o) => o.outcome !== "delivered");
+  const line = failed.length
+    ? `The briefing is not done: ${failed.map((o) => (o.outcome === "closed" ? "it was closed before it finished" : o.reason ?? "it stopped")).join("; ")}. Ask me again and I will start a new one.`
+    : "The briefing is written. The link is in its own email to you.";
+  const asks = result.asks;
+  const marked = asks.filter((a) => a?.briefing === true);
+  const mine = marked.length ? marked : asks.length === 1 ? asks : asks.filter((a) => /brief/i.test(`${a?.words ?? ""} ${a?.why ?? ""}`));
+  return { ...result,
+    asks: asks.map((a) => (mine.includes(a) ? { ...a, status: failed.length ? "NOT_DONE" : "DONE", why: line } : a)),
+    reply: mine.length === asks.length ? line : [result.reply, line].filter(Boolean).join("\n\n") };
 }

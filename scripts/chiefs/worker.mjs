@@ -55,7 +55,8 @@ export function readWorkerAnswer(text) {
   let r;
   try { r = JSON.parse(text); } catch { return { status: "failed", reason: "the worker's answer is not JSON" }; }
   if (r?.status === "failed") return { status: "failed", reason: String(r.reason ?? "the worker stopped without saying why").slice(0, 900) };
-  const answer = typeof r?.answer === "string" ? r.answer.trim() : "";
+  // A task that asks for JSON often gets its answer as an object, not text: that is the finished work, never "empty".
+  const answer = typeof r?.answer === "string" ? r.answer.trim() : r?.answer && typeof r.answer === "object" && Object.keys(r.answer).length ? JSON.stringify(r.answer) : "";
   if (r?.status !== "ok" || !answer) return { status: "failed", reason: "the worker's answer is empty" };
   return { status: "done", answer: answer.slice(0, MAX_ANSWER_CHARS) };
 }

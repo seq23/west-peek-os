@@ -27,7 +27,7 @@ import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
 import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
-import { drainBriefings } from "../chiefs/briefing.mjs";
+import { drainBriefings, settleBriefings } from "../chiefs/briefing.mjs";
 import { readBriefingContext } from "../chiefs/briefing-context.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
@@ -643,13 +643,15 @@ export async function run(job, ctx, dependencies = {}) {
       }
       const result = readSessionResult(readChiefResult(resultPath));
       const reason = key === "claude_code" ? "the primary interactive seat" : key === "claude_api" ? "West Peek's Claude API key, while it has credit" : "the fallback for the unavailable primary seat";
-      return { ...result, routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
+      // A briefing the chief started runs to its end BEFORE this result is returned, so the reply says how it really ended.
+      const outcomes = signal.aborted ? [] : await Promise.resolve(tools?.drain?.((line) => progress(line))).catch(() => []);
+      return { ...settleBriefings(result, outcomes), routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
     }
     if (signal.aborted) return { phase: PHASE, status: "failed", reason: "The session was stopped.", routing };
     return { phase: PHASE, status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true,
       waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
   } finally {
-    // A briefing the chief started runs to its end here, while the lease and tool server are live; its own failure is named to the partner.
+    // A turn that ended any other way still runs what it started here, while the lease and tool server are live.
     try { if (!signal.aborted) await tools?.drain?.((line) => progress(line)); } catch { /* the Worker's sweep closes it at its deadline */ }
     try { await tools?.close(); await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
   }
