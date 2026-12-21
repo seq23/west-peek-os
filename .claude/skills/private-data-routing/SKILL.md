@@ -2,7 +2,7 @@
 name: private-data-routing
 description: Keeping confidential text away from model routes that may train on it — LP names, deal terms, investor names, children's names and writing, private brain sections. Use when building or changing anything that sends text to an LLM (router, provider row, new model, fallback chain, prompt builder, dispatch) or any document with private parts, in any repo.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/private-data-routing at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/private-data-routing at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 > **PRIVATE MAIL.** LP search and brokerage mail stay on paid models only (her words 17 Dec 2026: "for LP search and brokerage i do care and want private"). Her other private mail, calendar and chat follow the OS's one model order file for every model call (its add-on below names the file); read the order there, never retype it here. The data that order file marks as limited also gets everything below (masking, the door, confidential spans).
 
 # Private-data routing

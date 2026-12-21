@@ -2,7 +2,7 @@
 name: rule-zero-shapes
 description: Code shapes that make a script, scheduled job, validator, report line or LLM batch run unable to pass while doing nothing — named stops and exit codes, --self-test validators, completion sentinels, week-stamped records, "not read" cells and minimum row counts. Use when writing or fixing any job, validator, check, comparison or report in any repo.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/rule-zero-shapes at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/rule-zero-shapes at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Rule 0 shapes
 
 Rules: follow the repo's `AGENTS.md` and the OS's own rules file (proving: Rule 0; a stop the next run retries is a note); this skill is only the how-to.

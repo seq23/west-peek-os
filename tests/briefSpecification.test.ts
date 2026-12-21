@@ -102,7 +102,7 @@ describe("a brief that loses what the specification asks for is refused", () => 
   const headlines = Array.from({ length: HEADLINES_REQUIRED }, (_, i) => `Headline ${i + 1} [1]. Why it matters: it moves a number this firm watches. **Investor Importance: ${i + 2}/10**`).join("\n\n");
   const full = (over: Partial<Record<string, string>> = {}) =>
     REQUIRED_SECTIONS.map(
-      (k) => `===SECTION ${k}\n${over[k] ?? (k === "top_headlines" ? headlines : `A substantial paragraph about ${k} that carries a claim worth reading [1].`)}\n===END`,
+      (k) => `===SECTION ${k}\n${over[k] ?? (k === "top_headlines" ? headlines : k === "executive_summary" ? "5. **What this means for West Peek:** hold the first-check pace and watch the secondaries bid this week [1]." : `A substantial paragraph about ${k} that carries a claim worth reading [1].`)}\n===END`,
     ).join("\n");
 
   const sources = () => buildSources(packet());
@@ -147,5 +147,28 @@ describe("a brief that loses what the specification asks for is refused", () => 
       expect(problems.some((p) => p.problem === "missing_section" && p.section === key), `losing "${key}" was not refused`).toBe(true);
     }
     expect(REQUIRED_SECTIONS.length).toBe(11);
+  });
+
+  it("refuses astrology or spiritual text in any section, named, even in a section the schema does not know", () => {
+    for (const text of ["Today's horoscope says Mercury retrograde favours founders [1].", "A tarot reading of the quarter [1]."]) {
+      const problems = verifyBrief(parseReport(full({ watch: `The one thing to watch is the rate path. ${text}` }))!, sources(), { watchlistEmpty: true });
+      expect(problems.map((p) => p.problem), `barred text got through: ${text}`).toContain("barred_topic");
+    }
+    const unknown = verifyBrief([{ key: "horoscope", body_md: "Your zodiac sign today [1].", event_ids: [] }, ...parseReport(full())!], sources(), { watchlistEmpty: true });
+    expect(unknown.map((p) => p.problem)).toContain("barred_topic");
+  });
+
+  it("refuses fund-offer language in the daily, and a summary with no West Peek point", () => {
+    const offer = verifyBrief(parseReport(full({ watch: "We are now accepting commitments to the fund [1]." }))!, sources(), { watchlistEmpty: true });
+    expect(offer.map((p) => p.problem)).toContain("offer_language");
+    const none = verifyBrief(parseReport(full({ executive_summary: "Five points about the market, all cited, none about us [1]." }))!, sources(), { watchlistEmpty: true });
+    expect(none.map((p) => p.problem)).toContain("missing_west_peek_read");
+  });
+
+  it("tells the writer the West Peek point, the barred topics and per-row source times, in the prompt", () => {
+    const prompt = buildSynthesisPrompt(packet());
+    expect(prompt).toMatch(/What this means for West Peek/);
+    expect(prompt).toMatch(/NEVER WRITE astrology/);
+    expect(prompt).toMatch(/ITS OWN source was read/);
   });
 });

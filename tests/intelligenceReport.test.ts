@@ -419,7 +419,7 @@ describe("v5: the example brief's shape, and citations that resolve", () => {
   ).join("\n\n");
   const full = (over: Partial<Record<string, string>> = {}) =>
     REQUIRED_SECTIONS.map(
-      (k) => `===SECTION ${k}\n${over[k] ?? (k === "top_headlines" ? headlines : `A substantial paragraph about ${k} that carries a claim worth reading [1].`)}\n===END`,
+      (k) => `===SECTION ${k}\n${over[k] ?? (k === "top_headlines" ? headlines : `A substantial paragraph about ${k}${k === "executive_summary" ? " (what this means for West Peek: hold the pace)" : ""} that carries a claim worth reading [1].`)}\n===END`,
     ).join("\n");
 
   it("passes a brief with every section present and every section cited", () => {

@@ -25,7 +25,7 @@ const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
 const V5 = (over: Record<string, string> = {}) => [
   "executive_summary", "top_headlines", "markets_macro", "capital_markets", "venture_private",
   "government_legal", "ai_technology", "watchlist", "investor_insight", "key_events", "watch",
-].map((k) => `===SECTION ${k}\n${over[k] ?? (k === "top_headlines" ? HEADLINES : `A substantial paragraph about ${k}, the figure in **bold**, cited [1].`)}\n===END`).join("\n");
+].map((k) => `===SECTION ${k}\n${over[k] ?? (k === "top_headlines" ? HEADLINES : `A substantial paragraph about ${k}${k === "executive_summary" ? " (what this means for West Peek: hold the pace)" : ""}, the figure in **bold**, cited [1].`)}\n===END`).join("\n");
 
 // Five headlines, each scored, because a brief without the scores is refused
 // (docs/EXECUTIVE_BRIEF_SPECIFICATION.md §2). The fixture stands for a good brief, so it is one.

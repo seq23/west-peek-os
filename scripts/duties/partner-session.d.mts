@@ -31,6 +31,7 @@ export function run(
     agyUsable?: (group: string) => { ok: boolean; why?: string };
     runAgy?: SeatAttempt;
     toolServerMissing?: () => string;
+    worker?: Record<string, unknown>;
   },
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
 

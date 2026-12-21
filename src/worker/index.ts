@@ -252,6 +252,7 @@ import { handleDeckProcessReminder, handleGetDeckPreview, handleReleaseDeckPrevi
 import { handleAddReviewItem, handleDeleteReviewItem,
   handleRefileReviewItem, handleReviewNotes, handleGenerateWeeklyReview, handleGetWeeklyReview, handleSetItemExit } from "./services/weeklyReview";
 import { handleIngestTranscript } from "./services/captureAdapter";
+import { handleGetBriefingRequest } from "./services/briefings";
 import { handleBriefStatus, handleGenerateDailyReport, handleGetDailyReport, handleGetInterests, handleSetInterests } from "./services/dailyIntelligence";
 import { handleBuildPacket, handleExportPacket } from "./services/researchPacket";
 import { handleBuildMap, handleGetMap, handleListMaps } from "./services/marketMap";
@@ -1168,6 +1169,7 @@ const router = new Router()
   .get("/api/companies/:id/intelligence", handleCompanyIntelligence)
   .get("/api/follow-on", handleFollowOnCentre)
   .get("/api/secondaries", handleSecondaries)
+  .get("/api/briefing-requests/:id", handleGetBriefingRequest)
   .get("/api/daily-intelligence", handleGetDailyReport)
   .post("/api/daily-intelligence/generate", handleGenerateDailyReport)
   // === Brief overhaul ===

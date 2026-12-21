@@ -7850,6 +7850,19 @@ a queued session or completion email. The next qualifying production email remai
 
 Chief sessions use the Claude CLI's structured billing error for the API credit routing note, with a fallback to CLI stderr when no structured error is available. The runner regression tests verify the routing note and Codex handoff with simulated CLI results. Live provider behavior remains unproven for this repair.
 
+### 21 Dec 2026 — On-demand briefings from Wren and Walker, and the daily brought to the same bar
+
+A partner can ask a chief for a weekly or a topic briefing. The chief's one `briefing` tool records the
+request and ends its turn; a Mac pipeline (`scripts/chiefs/briefing.mjs`) researches the web with a task built by
+code from topic, window and sources only, re-opens every finding on its own page before it is used, writes on the chief's
+own seat with the West Peek facts, grades with a separate no-tools call and repairs at most three times. The
+partner gets a short email with one button to a page only that partner can open, or a named failure message;
+a sweep closes a request past its 90-minute deadline. Astrology, spiritual content and fund-offer language are cut
+in code for every kind, the daily included (`daily-intelligence-v7`). PROVEN locally: the unit tests and a real
+research-write-grade run through the real pipeline on the Mac with an in-memory Worker double. UNPROVEN: the
+chief's own turn, the production Worker path and email, and a real daily (no production brief since 19 Sep 2026).
+Not built: the daily's "Last issue" block and cutoff time.
+
 ### Learning Club contact-name check
 
 The name reader now requires a structured boolean from the governed AI boundary. An unreadable

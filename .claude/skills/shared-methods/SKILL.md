@@ -2,7 +2,7 @@
 name: shared-methods
 description: Use before editing any skill under .claude/skills in this repo, or when a skill seems wrong or a new reusable method is needed. Explains which skills are shared methods copied in from the library, which part is this repo's own add-on, and where each kind of change goes.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/shared-methods at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/shared-methods at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Shared methods: what to edit, and where
 
 Some skills in this repo's `.claude/skills/` folder are shared methods. They are copied in from one public library

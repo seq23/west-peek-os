@@ -1,7 +1,7 @@
 {
   "library": "seq23/seq-bin",
   "path": "methods",
-  "ref": "1c1a137d3210aa48eed5cf3ec2f4fda9dd8fc394",
+  "ref": "e07f7aefab749c7c281cb1d02eb10952f3f62840",
   "use": [
     "shared-methods",
     "agent-brief",
@@ -13,7 +13,8 @@
     "rule-zero-shapes",
     "search-loop",
     "ship-ready",
-    "outreach-voice"
+    "outreach-voice",
+    "executive-briefing"
   ],
   "copied": {
     "shared-methods": {
@@ -21,7 +22,7 @@
     },
     "agent-brief": {
       "SKILL.md": "1320109f34efaea9e400083cc7435f32654a02f3b017ffd97884dee65d708d82",
-      "panel.md": "0ab9c9489140dc747d984e79158aa5b49cc17a14139054f45e0f0ff8a0c91ea8"
+      "panel.md": "32bc7140d547ee8a125b41974d23fe9583a0b1badc9b49036059278645e38b50"
     },
     "expert-pov": {
       "SKILL.md": "0a9d0fa8763ae7b1e55bf51ddec3c1284581d492a80ab64e996ece0c26bad396",
@@ -76,6 +77,9 @@
     },
     "outreach-voice": {
       "SKILL.md": "15ea33e7472651cc0ad2ec1bd0143559ad0062e263c8e4e63b12242d3949080a"
+    },
+    "executive-briefing": {
+      "SKILL.md": "6fb8eda5c73ee4e5157d9ff29f66261eb7f0338d361031055230757f4c88f182"
     }
   }
 }

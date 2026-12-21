@@ -2,7 +2,7 @@
 name: repo-conventions
 description: Recipes shared across her repos — reading or updating a company brain (any "update the <business> brain" ask, such as a number, a ruling or a fact), a scheduled metric writer, writing a D1/SQL migration (schema_version row, pin test, additive only), scripts that wait on CI with land's bounded wait, and scheduling launchd jobs or Worker crons in Central time. Use when touching a brain, adding a migration, writing anything that waits on a GitHub run, or adding a scheduled job, in any repo.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/repo-conventions at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/repo-conventions at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Repo conventions
 
 Rules: follow the repo's `AGENTS.md` and the OS's own rules file (brains; merging and deploying: `land`, live records, additive migrations; waiting is a script's job); this skill is only the how-to.

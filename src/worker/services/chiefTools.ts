@@ -35,6 +35,7 @@ import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
 import { approvalArgs, requestChiefApproval, useChiefApproval } from "./chiefApprovals";
 import { chiefDailyBrief } from "./chiefBrief";
+import { briefingStep, startBriefing } from "./briefings";
 import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
 import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs, setChiefSwitch } from "./chiefReplies";
 
@@ -82,6 +83,22 @@ const freeBusySchema = leaseSchema.extend({
 const dailyBriefSchema = leaseSchema.extend({
   tool: z.literal("daily_brief"),
   args: z.object({ rebuild: z.boolean().optional() }).strict(),
+}).strict();
+// On-demand briefings. `briefing` is the chief's one tool (it only starts the row); `briefing_pipeline` is the Mac pipeline's own door
+// (params, progress, deliver, fail) and is NOT registered in workspace-mcp.mjs, so the chief's model has no name for it.
+const briefingSchema = leaseSchema.extend({
+  tool: z.literal("briefing"),
+  args: z.object({ kind: z.enum(["weekly", "topic"]), topic: z.string().trim().min(3).max(200).optional() }).strict(),
+}).strict();
+const briefingPipelineSchema = leaseSchema.extend({
+  tool: z.literal("briefing_pipeline"),
+  args: z.object({
+    op: z.enum(["params", "progress", "deliver", "fail"]), id: z.string().regex(/^brf_[0-9a-f-]{36}$/),
+    note: z.string().max(280).optional(), reason: z.string().max(300).optional(),
+    headline: z.string().max(300).optional(), one_thing: z.string().max(400).optional(), body_md: z.string().max(70_000).optional(),
+    faults: z.array(z.object({ q: z.number().int().min(0).max(40), fault: z.string().max(240) }).strict()).max(12).optional(),
+    repairs: z.number().int().min(0).max(3).optional(),
+  }).strict(),
 }).strict();
 const chiefAsksSchema = leaseSchema.extend({
   tool: z.literal("chief_asks"),
@@ -131,7 +148,7 @@ const localActionSchema = leaseSchema.extend({
     code: z.string().regex(/^[A-Z0-9_]{1,60}$/).optional(),
   }).strict().refine((a) => a.phase === "check" || (a.call_id !== undefined && a.outcome !== undefined), "finish needs call_id and outcome"),
 }).strict();
-const requestSchema = z.union([localActionSchema, sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([localActionSchema, sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -566,6 +583,20 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const result = await chiefDailyBrief(ctx.env, chief, input.args);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
       return reply(result, result.ok ? 200 : 502);
+    }
+    if (input.tool === "briefing") {
+      // On demand only, like daily_brief: a partner's own email or page message. A scheduled wake or a hand-off never starts one.
+      const source = await turnSource(ctx.env, input);
+      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_ASK_REQUIRED", 403);
+      const result = await startBriefing(ctx.env, chief, input.args);
+      if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
+      return reply(result, result.ok ? 200 : result.status === "refused" ? 200 : 502);
+    }
+    if (input.tool === "briefing_pipeline") {
+      // The Mac's pipeline, inside the same claimer job that took the partner's ask; bound to this chief's own row and live lease.
+      const result = await briefingStep(ctx.env, chief, input.args);
+      if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
+      return reply(result, result.ok ? 200 : 409);
     }
     if (input.tool === "daily_mail") {
       // Read-only: the chief's own partner's inboxes, through the same account gate as read_workspace.

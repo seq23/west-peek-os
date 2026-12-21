@@ -2,7 +2,7 @@
 name: ship-ready
 description: The ONE master skill for quality — the veteran's bar for anything a person will see, hear, use or receive (app, website, page, screen, dashboard, admin console, video, thumbnail, image, social profile or post, YouTube channel, email, PDF, deck, store listing, pin, cover), plus launch-ready for anything new, design ("make it calm"), hostile review, mock-ups, security, speed, SEO / AEO / GEO search readiness and page shape, owner emails and operator consoles. Use before building, before calling it done, before land, before anything goes public, and when she says "make it calm", "hostile review", "security check", "search readiness", "the grid" audit or "launch".
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/ship-ready at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Ship-ready (the veteran's bar)
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/ship-ready at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Ship-ready (the veteran's bar)
 Rules: the repo's `AGENTS.md` and the OS's own rules file (the bar) and her ruling in her own brain (named in the add-on below) → Settled decisions, 19 Nov 2026 "VETERAN QUALITY BAR, HANDS-OFF". This skill is the how-to.
 
 ## How we keep quality (the grid — her ask 6 Dec 2026: "all the things we do to keep our quality top notch consolidated")

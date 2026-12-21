@@ -27,6 +27,8 @@ import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
 import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
+import { drainBriefings } from "../chiefs/briefing.mjs";
+import { readBriefingContext } from "../chiefs/briefing-context.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -235,7 +237,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 
 export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy",
   "send_reply", "calendar_rsvp", "reminders", "chief_asks", "schedule_work",
-  "hand_to_chief", "daily_mail", "daily_brief", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
+  "hand_to_chief", "daily_mail", "daily_brief", "briefing", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
   "hand_to_worker", "worker_result", "upload_file"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
@@ -250,10 +252,22 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
   let browser = null;
   let worker = null;
   // Heavy work goes to a Codex or Claude seat started with no tool socket (scripts/chiefs/worker.mjs).
-  const work = () => worker ??= createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
+  const newWorker = (root = workerDeps.root) => createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
     // agy (her Google AI Pro plan) only when the real CLIs run: injected fakes never start the real agy.
     runAgy: workerDeps.runClaude || workerDeps.runCodex ? undefined : spawnAgy,
-    brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, workspace: (tool, args) => workspace(tool, args, signal) });
+    brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, root, workspace: (tool, args) => workspace(tool, args, signal) });
+  const work = () => worker ??= newWorker();
+  // ON-DEMAND BRIEFINGS: the chief's `briefing` tool only starts a row; the ids are kept here and run by drain() after the
+  // chief's turn ends, while this tool server and the job's lease are still live (scripts/chiefs/briefing.mjs).
+  const briefings = [];
+  const writeOnSeat = async (prompt, ms) => {
+    const claude = await judgeOnClaude(prompt, job.model, signal, ms).catch(() => null);
+    if (claude) return claude;
+    return job.backup_lanes_on === true && codexSeatUsable().ok ? judgeOnCodex(prompt, signal, ms).catch(() => null) : null;
+  };
+  const briefingDeps = (id) => ({ step: (op, extra) => workspace("briefing_pipeline", { id, op, ...extra }, signal), signal,
+    newWorker: () => newWorker(path.join(workerDeps.root ?? tmpdir(), `briefing-${id}`)),
+    write: (prompt) => writeOnSeat(prompt, WRITE_MS), grade: (prompt) => writeOnSeat(prompt, GRADE_MS), context: () => readBriefingContext(), ...workerDeps.briefing });
   const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
     worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },
     { judge: createEffectJudge([(prompt) => judgeOnClaude(prompt, job.model, signal), (prompt) => judgeOnCodex(prompt, signal)]), ...browserDeps });
@@ -286,6 +300,11 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "browser_open") return checkedLocal(tool, () => browse().open({ url: String(args?.url ?? ""), public_venue: args?.public_venue === true }));
     if (tool === "browser_read") return checkedLocal(tool, () => browse().read());
     if (tool === "browser_act") return checkedLocal(tool, () => browse().act(args ?? {}));
+    if (tool === "briefing") {
+      const started = await workspace(tool, args ?? {}, signal);
+      if (started?.ok === true && started.status === "started" && typeof started.id === "string" && !briefings.includes(started.id)) briefings.push(started.id);
+      return started ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+    }
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
     // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
@@ -315,6 +334,7 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
         (await workspace("github", { title: String(title ?? ""), patch: String(patch ?? "") }, signal))?.ok === true,
     });
   };
+  call.drain = (log) => drainBriefings(briefings.splice(0), briefingDeps, log);
   call.close = async () => { await Promise.allSettled([browser?.close(), worker?.close()]); };
   return call;
 }
@@ -466,15 +486,17 @@ const runFile = promisify(execFile);
 // THE SECOND JUDGE'S SEATS (effect-judge.mjs): a fresh call with no tools, no MCP, no socket and no page text; Claude,
 // then Codex, the only seats a private site's labels may reach. Each is bounded; a failure is "no answer" (a tap wait).
 const JUDGE_MS = 90_000;
+const WRITE_MS = 12 * 60_000;
+const GRADE_MS = 5 * 60_000;
 export function judgeClaudeArgs(model) {
   return ["-p", "--model", String(model || "sonnet"), "--tools", "", "--setting-sources=", "--strict-mcp-config", "--safe-mode",
     "--disallowedTools", "mcp__*", "--no-chrome", "--max-turns", "1", "--no-session-persistence", "--output-format", "json"];
 }
 
-async function judgeOnClaude(prompt, model, signal) {
+async function judgeOnClaude(prompt, model, signal, ms = JUDGE_MS) {
   const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
   try {
-    const running = runFile("claude", judgeClaudeArgs(model), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+    const running = runFile("claude", judgeClaudeArgs(model), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]),
       killSignal: "SIGKILL", env: claudeSeatEnv(chiefChildEnvironment(process.env), undefined, undefined, process.env), maxBuffer: 1024 * 1024 });
     running.child.stdin.on("error", () => {});
     running.child.stdin.end(prompt);
@@ -485,11 +507,11 @@ async function judgeOnClaude(prompt, model, signal) {
   }
 }
 
-async function judgeOnCodex(prompt, signal) {
+async function judgeOnCodex(prompt, signal, ms = JUDGE_MS) {
   const dir = mkdtempSync(path.join(tmpdir(), "chief-judge-"));
   const output = path.join(dir, "answer.txt");
   try {
-    const running = runFile("codex", chiefCodexArgs(output, null), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+    const running = runFile("codex", chiefCodexArgs(output, null), { cwd: dir, signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]),
       killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024 });
     running.child.stdin.on("error", () => {});
     running.child.stdin.end(prompt);
@@ -627,6 +649,8 @@ export async function run(job, ctx, dependencies = {}) {
     return { phase: PHASE, status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true,
       waits_seconds: limits.length ? soonestReset(limits) : 30 * 60, routing };
   } finally {
+    // A briefing the chief started runs to its end here, while the lease and tool server are live; its own failure is named to the partner.
+    try { if (!signal.aborted) await tools?.drain?.((line) => progress(line)); } catch { /* the Worker's sweep closes it at its deadline */ }
     try { await tools?.close(); await broker?.close(); } finally { rmSync(workDir, { recursive: true, force: true }); }
   }
 }

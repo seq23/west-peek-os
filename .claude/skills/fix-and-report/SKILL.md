@@ -2,7 +2,7 @@
 name: fix-and-report
 description: Anything found broken — failing job, red check, dead link, bounce, stale validator, wrong data. Use whenever a defect is found, in any repo or agent output.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/fix-and-report at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Fix and report
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/fix-and-report at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Fix and report
 Rules: follow the repo's `AGENTS.md` and the OS's own rules file (repairs need no yes; deciding, proving, merging and deploying); this skill is only the how-to.
 0. Before the fix: `git log -L`/`git log -S` the code. Fixed before for the same kind of problem → rebuild that design, not another patch (`ship-ready` engineering.md: "built from scratch today, would it look like this?").
 1. Root-cause, fix at source, add the guard (validator/test), break it once to watch it fail, restore.

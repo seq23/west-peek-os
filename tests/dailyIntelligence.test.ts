@@ -24,7 +24,7 @@ const V5_OUTPUT = [
     // Five headlines, each carrying its Investor Importance score — a brief without them is
     // refused (docs/EXECUTIVE_BRIEF_SPECIFICATION.md §2). This fixture stands for a good brief.
     ? Array.from({ length: 5 }, (_, i) => `**${i + 1}. A headline as a full claim** [1] — the figure in **bold**.\n\n**Investor Importance: ${i + 2}/10**`).join("\n\n")
-    : `A substantial paragraph about ${k}, with the figure in **bold** and a citation [1].`)
+    : `A substantial paragraph about ${k}${k === "executive_summary" ? " (what this means for West Peek: hold the pace)" : ""}, with the figure in **bold** and a citation [1].`)
   + (k === "capital_markets" ? " An acquisition was announced in the payments stack [2]." : "") + "\n===END").join("\n");
 
 const fakeModel: Synthesise = async () => ({
