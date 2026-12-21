@@ -173,6 +173,22 @@ describe("the pipeline's own door", () => {
     expect(res.body.lens).toBe("wren");
     expect(JSON.stringify(res.body)).not.toMatch(/Quillfeather|brain|Settled decisions/i);
   });
+  it("context serves the community brain scrubbed, asks for no other brain, and fails by name without it", async () => {
+    const asked: string[] = [];
+    const body = ["## Company", "- **What we sell:** Rooms, small dinners where founders and operators meet each other and leave with real introductions they can use.", "- **Raise:** a $40M target [private] from three families.", "## Priorities", "- Fill the January Learning Club with founders who are building with AI and want honest feedback from their peers.", "- Keep every Room small enough that each guest speaks with every other guest before the night ends.", "## Voice", "- Warm, plain and specific; never hype, never a promise that cannot be kept.", "## Settled decisions", "- QUIET-LINE"].join("\n");
+    const e = env as unknown as { WP_OS_BOSS_BRAINS?: unknown }; const before = e.WP_OS_BOSS_BRAINS;
+    try {
+      e.WP_OS_BOSS_BRAINS = { brain: async (s: string) => { asked.push(s); return { slug: s, body_md: body, updated_at: null }; } };
+      const { run, id } = await startWeekly("aie_wren");
+      const res = await callTool(run, "briefing_pipeline", { op: "context", id });
+      expect(res.status).toBe(200);
+      expect(res.body.context).toContain("small dinners");
+      expect(res.body.context).not.toMatch(/40M|private|QUIET-LINE/);
+      expect(asked).toEqual(["west-peek"]);
+      e.WP_OS_BOSS_BRAINS = { brain: async () => null };
+      expect((await callTool(run, "briefing_pipeline", { op: "context", id })).body.code).toBe("FACTS_UNREADABLE");
+    } finally { e.WP_OS_BOSS_BRAINS = before; }
+  });
   it("params hands the writer the partner's own last READY briefing of the same kind, never the other partner's, and the deadline", async () => {
     const { run: wrenRun, id: first } = await startWeekly("aie_wren");
     await deliver(wrenRun, first, { headline: "OWNER-LAST-ISSUE-HEADLINE" });

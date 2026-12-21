@@ -4,7 +4,7 @@ export interface BriefingDeps {
   newWorker: () => { start: (a: { task: string }) => Promise<any>; result: (id: string, ...rest: any[]) => Promise<any>; close: () => Promise<unknown> };
   write: (prompt: string) => Promise<string | null>;
   grade: (prompt: string) => Promise<string | null>;
-  context: () => string | null;
+  context: () => string | null | Promise<string | null>;
   signal: AbortSignal;
   log?: (line: string) => void;
 }

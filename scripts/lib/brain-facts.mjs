@@ -9,23 +9,12 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { withoutPrivateSpans } from "../../src/shared/briefings/briefingContext.mjs";
 
 export const BRAIN_PATH = path.join(homedir(), "Brains", "west-peek.md");
 export const BRAIN_SECTIONS = ["Partners", "Businesses and projects"];
 
-export function withoutPrivateSpans(text) {
-  let rest = String(text ?? "");
-  let out = "";
-  for (;;) {
-    const open = /<!--\s*confidential\s*-->/i.exec(rest);
-    if (!open) return out + rest;
-    out += rest.slice(0, open.index);
-    const after = rest.slice(open.index + open[0].length);
-    const close = /<!--\s*\/\s*confidential\s*-->/i.exec(after);
-    if (!close) return out;
-    rest = after.slice(close.index + close[0].length);
-  }
-}
+export { withoutPrivateSpans };
 
 /** The `## <prefix>…` section and everything under it, up to the next `## ` heading. */
 function level2(lines, prefix) {

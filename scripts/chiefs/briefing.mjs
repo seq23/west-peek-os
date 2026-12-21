@@ -37,6 +37,9 @@ export async function runBriefing(id, deps) {
   try {
     const p = await step("params");
     if (p?.ok !== true) return p?.code === "BRIEFING_CLOSED" || p?.code === "UNKNOWN_BRIEFING" ? { outcome: "closed", reason: p.code } : await stop("it could not be set up");
+    // Read first, so a machine that cannot read them stops in a second, not after the research. The research never sees them.
+    const context = await deps.context();
+    if (!context) return await stop("West Peek's own facts could not be read, so the briefing could not say what it means for West Peek");
     worker = deps.newWorker();
     const web = await runWebTask(worker, p.task, signal);
     if (!web.ok) return await stop(`the web research did not finish: ${web.reason}`);
@@ -60,8 +63,6 @@ export async function runBriefing(id, deps) {
     const tally = `${used.length} of ${research.claims.length} could be used: ${count("confirmed")} confirmed, ${count("different")} corrected from the page, ${count("not_found")} not on the page, ${count("unopenable")} would not open, ${Math.max(0, research.claims.length - verdicts.length)} not checked`;
     log(`briefing findings: ${tally}`);
     if (used.length < MIN_CLAIMS) return await stop(`too few of the findings could be checked against their own pages, so nothing was written from them (${tally})`);
-    const context = deps.context();
-    if (!context) return await stop("the Mac could not read West Peek's own facts, so the briefing could not say what it means for West Peek");
     await step("progress", { note: "Writing, then checking it" });
     const base = { kind: p.kind, lens: p.lens, topic: p.topic, window: p.window, claims: research.claims, verdicts, gaps, couldNotVerify: research.could_not_verify, context, lastIssue: p.last_issue };
     let prompt = buildWriterPrompt(base);

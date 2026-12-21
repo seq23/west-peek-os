@@ -265,9 +265,16 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (claude) return claude;
     return job.backup_lanes_on === true && codexSeatUsable().ok ? judgeOnCodex(prompt, signal, ms).catch(() => null) : null;
   };
+  // This Mac's own brains, else (the GitHub runner has none) the Worker's scrubbed copy.
+  const briefingFacts = async (id) => {
+    const here = (workerDeps.localFacts ?? readBriefingContext)();
+    if (here) return here;
+    const live = await workspace("briefing_pipeline", { id, op: "context" }, signal).catch(() => null);
+    return live?.ok === true && typeof live.context === "string" ? live.context : null;
+  };
   const briefingDeps = (id) => ({ step: (op, extra) => workspace("briefing_pipeline", { id, op, ...extra }, signal), signal,
     newWorker: () => newWorker(path.join(workerDeps.root ?? tmpdir(), `briefing-${id}`)),
-    write: (prompt) => writeOnSeat(prompt, WRITE_MS), grade: (prompt) => writeOnSeat(prompt, GRADE_MS), context: () => readBriefingContext(), ...workerDeps.briefing });
+    write: (prompt) => writeOnSeat(prompt, WRITE_MS), grade: (prompt) => writeOnSeat(prompt, GRADE_MS), context: () => briefingFacts(id), ...workerDeps.briefing });
   const browse = () => browser ??= createChiefBrowser({ chief: String(job.employee?.name ?? "").toLowerCase(),
     worker: (tool, args) => workspace(tool, args, signal), lane: () => seat.lane },
     { judge: createEffectJudge([(prompt) => judgeOnClaude(prompt, job.model, signal), (prompt) => judgeOnCodex(prompt, signal)]), ...browserDeps });
