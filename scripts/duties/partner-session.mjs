@@ -413,6 +413,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
     let err = "";
     let stopped;
     let receivedResult = false;
+    let providerError;
     const budget = helper ? readChiefRunBudget({ maxTurns: HELPER_MAX_TURNS, maxTokens: HELPER_MAX_TOKENS }) : readChiefRunBudget();
     const stop = (reason) => {
       stopped ??= reason;
@@ -427,6 +428,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
       if (!event || typeof event !== "object") return;
       const limit = budget(event);
       if (limit) stop(limit);
+      if (event.type === "assistant") providerError = event.error;
       if (event.type === "result") {
         out = line;
         receivedResult = event.subtype === "success" && event.is_error === false;
@@ -438,7 +440,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
     child.on("close", (code) => {
       signal.removeEventListener("abort", onAbort);
       if (!receivedResult && code === 0) code = -1;
-      resolve({ code, out, err, stopped });
+      resolve({ code, out, err, stopped, providerError });
     });
     child.stdin.end(prompt);
   });
@@ -613,7 +615,7 @@ export async function run(job, ctx, dependencies = {}) {
       if (limit || turn.code !== 0) {
         if (limit) limits.push(limit);
         // West Peek's API key with no credit (or a billing error) is not a stop: the next lane in the order takes the turn.
-        const noCredit = key === "claude_api" && apiOutOfCredit(`${turn.err ?? ""} ${turn.out ?? ""}`);
+        const noCredit = key === "claude_api" && (turn.providerError === "billing_error" || (!turn.providerError && apiOutOfCredit(turn.err ?? "")));
         routing.push(`${seat.label} ${noCredit ? "has no credit left, so the next lane took over" : limit ? "was out of subscription usage" : "exited before producing a result"}.`);
         continue;
       }

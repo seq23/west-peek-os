@@ -34,7 +34,7 @@ export function run(
   },
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
 
-type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean }) => Promise<{ code: number; out: string; err: string }>;
+type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean }) => Promise<{ code: number; out: string; err: string; providerError?: string }>;
 export const CHIEF_MCP_TOOLS: readonly string[];
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
