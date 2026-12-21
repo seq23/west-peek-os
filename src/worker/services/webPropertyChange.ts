@@ -9,7 +9,7 @@ import { firstReadQuestions, whoGaveIt } from "./partnerUnderstood";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
-import { appendEvent } from "../events";
+import { appendEvent, eventStatement } from "../events";
 import { actorFromIdentity, type Actor } from "./authorize";
 import { answerBlock, blockCard, PARTNER_ANSWER_MAX, restoreBlock } from "./blocks";
 import { notifyQuietly } from "./notifications";
@@ -3047,29 +3047,38 @@ export async function reopenClosedLandings(env: Env): Promise<string[]> {
   const rows =
     (
       await env.WP_OS_DB.prepare(
-        `SELECT c.id, c.state, c.held_reason, c.held_by, c.held_at, c.merged_into_card_id, c.firm_scope, r.id AS run_id,
+        `SELECT c.id, c.state, c.held_reason, c.held_by, c.held_at, c.merged_into_card_id, c.firm_scope, c.updated_at, r.id AS run_id,
                 (SELECT e.actor_id FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id AND e.event_type = 'work_card.state_changed' ORDER BY e.rowid DESC LIMIT 1) AS closed_by
            FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id JOIN subscription_seat_run r ON r.id = w.current_run_id
           WHERE w.phase = 'LAND' AND (c.state = 'CANCELLED' OR c.held_at IS NOT NULL)
             AND r.attempt_count > 0 AND r.status NOT IN ('QUEUED', 'CLAIMED') LIMIT 20`,
-      ).all<{ id: string; state: string; held_reason: string | null; held_by: string | null; held_at: string | null; merged_into_card_id: string | null; firm_scope: string; run_id: string; closed_by: string | null }>()
+      ).all<{ id: string; state: string; held_reason: string | null; held_by: string | null; held_at: string | null; merged_into_card_id: string | null; firm_scope: string; updated_at: string; run_id: string; closed_by: string | null }>()
     ).results ?? [];
+  const reopened: string[] = [];
   for (const c of rows) {
+    const reopen = env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'OPEN', held_reason = NULL, held_by = NULL, held_at = NULL, merged_into_card_id = NULL, work_attempts = 0, work_steps = 0, lease_until = NULL,
+              next_action = 'Reading whether this went live before it was stopped.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE id = ?1 AND state = ?2 AND updated_at = ?3 AND held_at IS ?4 AND held_by IS ?5 AND held_reason IS ?6 AND merged_into_card_id IS ?7
+          AND EXISTS (SELECT 1 FROM web_property_change w JOIN subscription_seat_run r ON r.id = w.current_run_id
+                       WHERE w.work_card_id = ?1 AND w.phase = 'LAND' AND r.id = ?8
+                         AND r.attempt_count > 0 AND r.status NOT IN ('QUEUED', 'CLAIMED'))`,
+    ).bind(c.id, c.state, c.updated_at, c.held_at, c.held_by, c.held_reason, c.merged_into_card_id, c.run_id);
     const { stop, toldItIsLive } = await pendingStop(env, c.id);
+    const statements = [reopen];
     if (!toldItIsLive) {
       const by = stop?.by ?? (await whoPressed(env, c.held_by ?? c.closed_by));
       const then: AfterStop = { to: "KEEP", state: c.state, held_reason: c.held_reason, held_by: c.held_by, held_at: c.held_at, merged_into_card_id: c.merged_into_card_id };
-      await appendEvent(env, {
+      // D1 runs this event immediately after the guarded update in the same transaction.
+      statements.push(eventStatement(env, {
         eventType: STOP_WHILE_LANDING, actorType: "system", actorId: by.firmUserId, objectType: "work_card", objectId: c.id, firmScope: c.firm_scope,
         payload: { what: "STOP", said: stop?.said || c.held_reason || "The card was closed.", run_id: c.run_id, then, by_name: by.firstName },
-      });
+      }, { afterChange: true }).statement);
     }
-    await env.WP_OS_DB.prepare(
-      `UPDATE work_card SET state = 'OPEN', held_reason = NULL, held_by = NULL, held_at = NULL, merged_into_card_id = NULL, work_attempts = 0, work_steps = 0, lease_until = NULL,
-              next_action = 'Reading whether this went live before it was stopped.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1`,
-    ).bind(c.id).run();
+    const [result] = await env.WP_OS_DB.batch(statements);
+    if (result && result.meta.changes > 0) reopened.push(c.id);
   }
-  return rows.map((c) => c.id);
+  return reopened;
 }
 
 /**
