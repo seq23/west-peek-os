@@ -162,6 +162,19 @@ describe("the pipeline's own door", () => {
     expect(res.body.lens).toBe("wren");
     expect(JSON.stringify(res.body)).not.toMatch(/Quillfeather|brain|Settled decisions/i);
   });
+  it("params hands the writer the partner's own last READY briefing of the same kind, never the other partner's, and the deadline", async () => {
+    const { run: wrenRun, id: first } = await startWeekly("aie_wren");
+    await deliver(wrenRun, first, { headline: "OWNER-LAST-ISSUE-HEADLINE" });
+    const { run: walkerRun, id: theirs } = await startWeekly("aie_walker");
+    await deliver(walkerRun, theirs, { headline: "OTHER-PARTNER-HEADLINE" });
+    const next = await callTool(await openSession("aie_wren", "EMAIL"), "briefing", { kind: "weekly" });
+    const run = await openSession("aie_wren", "EMAIL");
+    const res = await callTool(run, "briefing_pipeline", { op: "params", id: next.body.id });
+    expect(res.body.last_issue).toContain("OWNER-LAST-ISSUE-HEADLINE");
+    expect(res.body.last_issue).not.toContain("OTHER-PARTNER-HEADLINE");
+    expect(Date.parse(res.body.deadline_at)).toBeGreaterThan(Date.now());
+    expect(res.body.task).not.toContain("OWNER-LAST-ISSUE-HEADLINE");
+  });
   it("another chief cannot touch this chief's row", async () => {
     const { id } = await startWeekly("aie_wren");
     const run = await openSession("aie_walker", "EMAIL");

@@ -119,7 +119,11 @@ export async function briefingStep(env: Env, chief: string, args: Record<string,
     const window = windowFor(row.kind, new Date(row.created_at));
     const task = buildResearchTask({ kind: row.kind, lens, topic: row.topic ?? undefined, window });
     if (!task) return { ok: false, code: "TASK_NOT_BUILT" };
-    return { ok: true, kind: row.kind, lens, topic: row.topic, window, task };
+    // The partner's own last READY briefing of this kind (their data, for the writer and grader only; never in the research task).
+    const last = await env.WP_OS_DB.prepare("SELECT headline, one_thing, body_md FROM briefing_request WHERE firm_user_id = ?1 AND kind = ?2 AND status = 'READY' AND id != ?3 ORDER BY finished_at DESC LIMIT 1")
+      .bind(row.firm_user_id, row.kind, row.id).first<{ headline: string | null; one_thing: string | null; body_md: string | null }>().catch(() => null);
+    const lastIssue = last?.body_md ? `${last.headline ?? ""}\n${last.one_thing ?? ""}\n${last.body_md}`.slice(0, 6000) : null;
+    return { ok: true, kind: row.kind, lens, topic: row.topic, window, task, deadline_at: row.deadline_at, last_issue: lastIssue };
   }
   if (op === "progress") {
     const note = typeof args.note === "string" ? args.note.slice(0, 280) : null;

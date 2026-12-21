@@ -28,3 +28,6 @@ export declare function nextStep(grade: Grade, draft: string, repairs: number): 
 export declare function faultsHeader(faults: readonly { q: number; fault: string }[]): string;
 export declare function wordCount(text: string): number;
 export declare function buildEmail(input: { chief: string; kind: BriefingKind; headline: string; oneThing?: string | null; url: string; partnerFirstName?: string | null }): { subject: string; text: string; html: string } | null;
+export declare function claimsForWriter(claims: readonly Claim[], verdicts: unknown): { used: string[]; unverified: string[] };
+export declare function buildWriterPrompt(input: { kind: BriefingKind; lens: Lens; topic?: string | null; window?: Window; claims: readonly Claim[]; verdicts?: unknown; couldNotVerify?: readonly string[]; context: string; lastIssue?: string | null; repair?: { draft: string; faults: readonly { q: number; fault: string }[]; barredWhy?: string } }): string | null;
+export declare function parseDraft(answer: unknown): { headline: string; one_thing: string; body: string } | null;
