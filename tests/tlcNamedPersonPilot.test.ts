@@ -6,6 +6,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, splitSqlStatements, type Test
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import type { Env } from "../src/worker/env";
+import * as ai from "../src/worker/ai/runAi";
 import { applyGoNoGo, categoryRival, contentHashes, fileDraft, NAMES_CARD_PREFIX, runDrip, runDripPass, runTlcCard, runTlcDaily, type TlcDealRow, type TlcEventRow } from "../src/worker/services/learningClub";
 import { namesWanted, personCleared, type NameDeps } from "../src/worker/services/tlcNamedPerson";
 import { applyOwnerContact } from "../src/worker/services/tlcOwnerInstruction";
@@ -114,6 +115,29 @@ const toBrands = () => sends.filter((s) => /\.example/.test(s.to));
 
 describe("1 · only a named person is written to", () => {
   const contact = { brand: "Rhode", contact_source_url: "https://brand.example/team" };
+  it("requests a boolean model answer and waits on prose or invalid JSON fields", async () => {
+    const result = (output_text: string, status = "COMPLETED") =>
+      ({ run: { status, output_text } }) as ai.AIRunResult;
+    const model = vi.spyOn(ai, "runAi")
+      .mockResolvedValueOnce(result('My guess: {"is_person": true}'))
+      .mockResolvedValueOnce(result('{"is_person": "true"}'))
+      .mockResolvedValueOnce(result('{"is_person": true}', "FAILED"))
+      .mockResolvedValueOnce(result('{"is_person": false}'))
+      .mockResolvedValueOnce(result('{"is_person": true}'));
+    const check = (person = MAYA) => personCleared(env, { ...contact, ...person }, true, NOW, { page: yes.page });
+    try {
+      for (let i = 0; i < 3; i++) expect(await check()).toHaveProperty("wait");
+      expect(await one("SELECT 1 FROM tlc_person_check")).toBeNull();
+      expect(await check({ contact_name: "Acme Team", contact_email: "acme@brand.example" })).toHaveProperty("needsName");
+      expect(await check()).toEqual({ ok: true });
+      const output = model.mock.calls[0]?.[1].output;
+      expect(output?.schema.safeParse({ is_person: true }).success).toBe(true);
+      expect(output?.schema.safeParse({ is_person: "true" }).success).toBe(false);
+    } finally {
+      model.mockRestore();
+    }
+  });
+
   it("a person shown on the page with a fitting role passes, wherever the address came from; a team, an empty name, a name not on the page or a shared inbox does not", async () => {
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, yes)).toEqual({ ok: true });
     expect(await personCleared(env, { ...contact, ...TEAM }, true, NOW, yes)).toHaveProperty("needsName");
