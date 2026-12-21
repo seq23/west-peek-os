@@ -288,4 +288,11 @@ describe("the private page", () => {
     const page = await getPage(id, owner.email);
     expect(page.body).toMatchObject({ status: "RESEARCHING", body_md: null });
   });
+  it("text sitting on a row that is not READY is never served", async () => {
+    const { id } = await startWeekly();
+    await env.WP_OS_DB.prepare("UPDATE briefing_request SET body_md = 'DRAFT TEXT NOT SENT' WHERE id = ?1").bind(id).run();
+    const page = await getPage(id, owner.email);
+    expect(page.status).toBe(200);
+    expect(page.body.body_md).toBeNull();
+  });
 });
