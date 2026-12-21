@@ -130,6 +130,14 @@ describe("window and email", () => {
     expect(w.end).toBe("2026-12-20");
     expect(w.start).toBe("2026-12-14");
   });
+  it("a topic is researched through the partner's lens, not every market (TEST 3 on 21 Dec came back as bond buybacks)", () => {
+    const w = windowFor("topic", new Date("2026-12-21T20:00:00Z"), "tender offers this week");
+    const wren = buildResearchTask({ kind: "topic", lens: "wren", topic: "tender offers this week", window: w })!;
+    expect(wren).toMatch(/startup employee tenders/);
+    expect(wren).toMatch(/never fills the list/);
+    expect(buildResearchTask({ kind: "topic", lens: "walker", topic: "sponsorship deals", window: w })!).toMatch(/sponsorship/);
+    expect(buildResearchTask({ kind: "weekly", lens: "wren", window: windowFor("weekly") })!).not.toMatch(/never fills the list/);
+  });
   it("a topic that names its time is searched over that time, today included (Wren's 21 Dec test asked for \"this week\")", () => {
     const now = new Date("2026-12-21T20:21:00Z");
     expect(windowFor("topic", now, "tender offers this week")).toMatchObject({ start: "2026-12-15", end: "2026-12-21" });
