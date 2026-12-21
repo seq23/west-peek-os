@@ -477,3 +477,63 @@ describe("tell me what my instructions turned into", () => {
     ).rejects.toThrow();
   });
 });
+
+// ── A line the model filled in that nobody asked for (21 Dec 2026, wc_699452aa) ─────────────────
+
+describe("a CANNOT or a HANDOFF the partner never asked for", () => {
+  // The real reply from the 2026-W51 hire search, to two friendly notes of Scooter's.
+  const REAL_REPLY = [
+    "UNDERSTOOD: The partner confirmed the current search approach is good.",
+    "STEER: 4 — Ensure each candidate's public contact method is noted.",
+    "CANNOT: Contacting candidates or arranging interviews — step 7 explicitly states nobody is contacted.",
+    "HANDOFF: WEB_PROPERTY_CHANGE — Not applicable; no web property changes were requested.",
+  ].join("\n");
+  const answers = (check: string, ok = true) => {
+    const seen: string[] = [];
+    const interpret = async (_e: unknown, _a: unknown, prompt: string) => {
+      seen.push(prompt);
+      return seen.length === 1
+        ? { ok: true, text: REAL_REPLY, aiRunId: null, model: "test", detail: "COMPLETED" }
+        : { ok, text: check, aiRunId: null, model: "test", detail: ok ? "COMPLETED" : "FAILED" };
+    };
+    return { seen, interpret };
+  };
+  const porterCards = async (from: string) =>
+    (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE kind = 'WEB_PROPERTY_CHANGE' AND description LIKE ?1").bind(`%${from}%`).first<{ n: number }>())!.n;
+
+  it("neither stops the card nor opens one on another desk, keeps the real steer, and leaves a record", async () => {
+    await card("wc_unasked", { prompt: "thanks I reached out to her!" });
+    const { seen, interpret } = answers("1: NOT ASKED\n2: NOT ASKED");
+    const steer = await steerFor(env, actor(), req("wc_unasked"), interpret);
+    expect(steer.cannot).toEqual([]);
+    expect(steer.handoffs).toEqual([]);
+    expect(steer.text).toContain("public contact method");
+    expect(await porterCards("wc_unasked")).toBe(0);
+    expect(seen[1]).toContain("thanks I reached out to her!");
+    const event = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE event_type = 'work_card.instruction_not_asked_dropped' AND object_id = 'wc_unasked'").first<{ payload_json: string }>();
+    expect(JSON.parse(event!.payload_json).dropped).toHaveLength(2);
+    // The next stage reads the saved answer, and it must be the cleaned one.
+    const again = await steerFor(env, actor(), req("wc_unasked"), interpret);
+    expect(seen).toHaveLength(2);
+    expect(again.cannot).toEqual([]);
+    expect(await porterCards("wc_unasked")).toBe(0);
+  });
+
+  it("keeps the one that was asked and drops only the other", async () => {
+    await card("wc_half_asked", { prompt: "book the interviews for me" });
+    const steer = await steerFor(env, actor(), req("wc_half_asked"), answers("1: ASKED\n2: NOT ASKED").interpret);
+    expect(steer.cannot).toHaveLength(1);
+    expect(steer.handoffs).toEqual([]);
+  });
+
+  it("KEEPS EVERY LINE when the check is down, unreadable or contradicts itself", async () => {
+    const cases: [string, string, boolean][] = [["down", "", false], ["prose", "I think they did not ask.", true], ["both", "1: NOT ASKED\n1: ASKED\n2: ASKED", true]];
+    for (const [name, check, ok] of cases) {
+      const id = `wc_check_${name}`;
+      await card(id, { prompt: "book the interviews and fix the site" });
+      const steer = await steerFor(env, actor(), req(id), answers(check, ok).interpret);
+      expect(steer.cannot, name).toHaveLength(1);
+      expect(steer.handoffs, name).toHaveLength(1);
+    }
+  });
+});

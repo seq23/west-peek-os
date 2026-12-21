@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Landing sweep repair (2026-12-21)
+
+The sweep reopens a closed landing only while its observed card state, hold and landing run still
+match. The stop event commits with the guarded reopen. A local D1 regression reproduced the lost
+hold with the old sweep and passed with the repair. Production behavior was not exercised.
+
 ## Current status (2026-08-13)
 
 `P0–P25 IMPLEMENTED LOCALLY + D1–D4 DESIGN OVERHAUL APPLIED AND INDEPENDENTLY REVIEWED — NAMED EXTERNAL GATES REMAIN`
@@ -7852,3 +7858,10 @@ in code for every kind, the daily included (`daily-intelligence-v7`). PROVEN loc
 research-write-grade run through the real pipeline on the Mac with an in-memory Worker double. UNPROVEN: the
 chief's own turn, the production Worker path and email, and a real daily (no production brief since 19 Sep 2026).
 Not built: the daily's "Last issue" block and cutoff time.
+
+### Learning Club contact-name check
+
+The name reader now requires a structured boolean from the governed AI boundary. An unreadable
+answer leaves the contact waiting without saving a decision. The local regression uses a model
+stand-in and reproduces the old behavior with the fix removed. Live provider behavior is unproven
+for this change.
