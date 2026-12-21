@@ -146,7 +146,9 @@ export function buildVerifyTasks(claims, couldNotVerify = [], today = ymdInCentr
       `Return ONLY one JSON object: {"checks":[{"n":1,"verdict":"confirmed|different|not_found|unopenable","page_says":"what the page actually says about it, one sentence","now":"where it stands today with the date, or null"}],"gaps":[{"g":1,"found":true,"answer":"one plain sentence with its date","published":"YYYY-MM-DD","source_title":"","source_url":"https://..."}]}. Never call a claim confirmed from a search snippet.`,
     ].join("\n");
   });
-  return tasks.some((t) => lpMarkerIn([t])) ? [] : tasks;
+  // No LP fence here, on purpose: every word came back from the web helper, which was given only the fenced research task. The
+  // fence's market words ("fund size", "pre-money") are ordinary in public fund news and silently stopped the checks (21 Dec 2026).
+  return tasks;
 }
 
 /** One check answer as { checks, gaps }, or null when it is not in the shape. Numbers are the claims' own, so two answers can be joined. */

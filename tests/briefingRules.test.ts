@@ -88,6 +88,10 @@ describe("nothing the partner reads rests on an unchecked item (expert read, 21 
     for (const g of ["G1. gap one", "G2. gap two", "G3. gap three"]) expect(tasks.filter((t) => t.includes(g))).toHaveLength(1);
     for (const t of tasks) { expect(t).toContain("Today is 2026-12-21"); expect(t.length).toBeLessThanOrEqual(8000); }
   });
+  it("public fund news in ordinary market words is still checked, never silently skipped", () => {
+    const market = [{ ...claim(1), claim: "The median US venture fund size fell to $10M" }, { ...claim(2), claim: "Seed pre-money values rose" }];
+    expect(buildVerifyTasks(market, ["Carta's pre-money story would not open"])).toHaveLength(1);
+  });
   it("keeps an answer only when it names an opened page, and carries where a date stands today", () => {
     const out = parseVerify(JSON.stringify({ checks: [{ n: 7, verdict: "confirmed", page_says: "yes", now: "Comments closed 7 Dec 2026" }], gaps: [{ g: 1, found: true, answer: "Published 6 Oct 2026", published: "2026-10-06", source_title: "T", source_url: "https://x.example/r" }, { g: 2, found: true, answer: "no page", published: "2026-10-06", source_url: "" }] }))!;
     expect(out.gaps.map((g) => g.g)).toEqual([1]);
