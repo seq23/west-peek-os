@@ -147,7 +147,7 @@ export interface InterpretationContext {
   otherDomains?: { kind: string; employee: string; because: string }[];
 }
 
-export const INTERPRETATION_PROMPT_VERSION = "instruction/v2";
+export const INTERPRETATION_PROMPT_VERSION = "instruction/v3";
 
 /**
  * The prompt. Deliberately asks for a restatement FIRST: a model that has to say what it thinks it
@@ -213,7 +213,8 @@ export function buildInterpretationPrompt(ctx: InterpretationContext): string {
       ? [
           "HANDOFF: <KIND> — one line saying what you are giving them and why it is squarely their job,",
           "  not yours. Use a KIND exactly as spelled above, one per line, only when it is genuinely one",
-          "  of the domains named above — never invent a KIND that was not listed.",
+          "  of the domains named above — never invent a KIND that was not listed. Omit entirely if the",
+          "  partner asked for nothing of that sort; never write one to say it does not apply.",
         ]
       : []),
     "CANNOT: something genuinely impossible for anyone in this system to do, or something that would",
@@ -241,6 +242,7 @@ export function buildInterpretationPrompt(ctx: InterpretationContext): string {
     "  • A CANNOT stops the work and puts the card back in front of the partner, so be sure: reserve it",
     "    for what is genuinely impossible or genuinely off-limits, not for what merely was not",
     "    pre-enumerated and not for what belongs on somebody else's desk.",
+    "  • A limit in the steps that the partner never asked to cross is not a CANNOT. Write no line to restate it.",
     "  • Never write anything you were not told. You are reading an instruction, not doing the work.",
   ].join("\n");
 }
@@ -291,6 +293,46 @@ export function parseInterpretation(output: string | null | undefined): Interpre
     cannot: cannot.map((s) => s.slice(0, 600)),
     handoff,
   };
+}
+
+/**
+ * DID A PARTNER ASK FOR THIS AT ALL? (21 Dec 2026, wc_699452aa.) A free fallback model read two friendly replies from
+ * Scooter ("this is good", "thanks I reached out to her!") and filled every line of the template: a CANNOT restating a
+ * step's own limit, which stopped the weekly search, and a HANDOFF reading "Not applicable; no web property changes were
+ * requested", which became a card on Porter's desk and three ACTION REQUIRED emails. A CANNOT and a HANDOFF are the two
+ * answers that stop work or open it on somebody, so each is put back to a model beside the partner's words first.
+ */
+export function buildAskedPrompt(pieces: readonly InstructionPiece[], items: readonly string[]): string {
+  return [
+    "Below are a partner's own words, then a numbered list of things a reader says the partner asked for.",
+    "For each number, decide from the meaning of the partner's words whether they asked for that thing.",
+    "",
+    "THE PARTNER'S WORDS, oldest first:",
+    ...pieces.map((p) => `  [${SOURCE_LABELS[p.source]}${p.who ? `, ${p.who}` : ""}] ${p.text.trim()}`),
+    "",
+    "WHAT THE READER SAYS THEY ASKED FOR:",
+    ...items.map((t, i) => `  ${i + 1}. ${t}`),
+    "",
+    "A thing they only mentioned having done themselves, a rule of the work they never questioned, or a line saying",
+    "that something does not apply, is NOT ASKED. When you are in doubt, it is ASKED.",
+    "Answer with one line per number and nothing else, in exactly this shape:",
+    "1: ASKED",
+    "2: NOT ASKED",
+  ].join("\n");
+}
+
+/** The zero-based items a reader plainly said were never asked for. Anything unclear is absent, so it is kept. */
+export function parseNotAsked(output: string | null | undefined, count: number): Set<number> {
+  const verdicts = new Map<number, boolean>();
+  for (const line of (output ?? "").split(/\r?\n/)) {
+    const m = /^\W*(\d+)\W+(NOT ASKED|ASKED)\b/i.exec(line.trim());
+    if (!m) continue;
+    const i = Number(m[1]) - 1;
+    if (i < 0 || i >= count) continue;
+    // Two different verdicts on one item is doubt, and doubt keeps it.
+    verdicts.set(i, (verdicts.get(i) ?? true) && m[2]!.toUpperCase() === "NOT ASKED");
+  }
+  return new Set([...verdicts].filter(([, notAsked]) => notAsked).map(([i]) => i));
 }
 
 /** A handoff `steerFor` resolved to a live card on another employee's desk — what `steerBlock` reports. */
