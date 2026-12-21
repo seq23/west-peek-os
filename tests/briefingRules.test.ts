@@ -171,4 +171,10 @@ describe("what the first rehearsal got wrong (21 Dec 2026)", () => {
     expect(ask("THE COMMUNITY\nx")).toMatch(/names a time/);
     expect(ask("THE COMMUNITY\nx", "weekly")).not.toMatch(/names a time/);
   });
+  it("the writer and the grader both hold the lead to the partner's focus (TEST 4 on 21 Dec led with a credit fund's buyback)", () => {
+    expect(ask("THE COMMUNITY\nx")).toMatch(/startup employee tenders[\s\S]*never leads/);
+    const g = buildGraderPrompt({ kind: "topic", lens: "wren", draft: "d", headline: "h", oneThing: "o", context: "c", findings: "f", today: "2026-12-21" });
+    expect(g).toMatch(/FOCUS: venture-backed private companies/);
+    expect(GRADER_QUESTIONS.some((q) => /never leading/.test(q))).toBe(true);
+  });
 });
