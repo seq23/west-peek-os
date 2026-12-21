@@ -4,7 +4,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { claimRun, progressRun, reportRun, withdrawUntouchedRun } from "../src/worker/ai/subscriptionSeats";
-import { jobPhaseLine, mayMergeNow, parkPhase, pressStop, readWebPropertyChange, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { jobPhaseLine, mayMergeNow, parkPhase, pressStop, readWebPropertyChange, reopenClosedLandings, runWebPropertyChangeCard, type WebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { stageWords } from "../src/client/pages/WebPropertyChangePanel";
 import { CARRIED_BY_BUILD_ACTOR, mergeCard } from "../src/worker/services/mergeCards";
 import { scheduleWork } from "../src/worker/services/chiefWork";
@@ -633,6 +633,43 @@ describe("a button pressed while it lands is the same stop as a partner's word",
       expect(who).toMatch(/too late/);
       expect(who).toMatch(/undo this change/);
     }
+  });
+
+  it("preserves a newer hold when the landing sweep read an older card", async () => {
+    const id = await landing();
+    const run = await claimed(id);
+    await db().prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+    await report(run, REFUSED);
+
+    const database = db();
+    const prepare = database.prepare.bind(database);
+    const newerHold = { state: "OPEN", held_at: "2026-12-13T11:00:00Z", held_reason: "Wait for another review" };
+    const interleavedDb: D1Database = {
+      batch: database.batch.bind(database),
+      dump: database.dump.bind(database),
+      exec: database.exec.bind(database),
+      withSession: (constraint) => database.withSession(constraint),
+      prepare(sql) {
+        const statement = prepare(sql);
+        if (!sql.includes("AS closed_by")) return statement;
+        return {
+          bind: statement.bind.bind(statement),
+          first: statement.first.bind(statement),
+          run: statement.run.bind(statement),
+          raw: statement.raw.bind(statement),
+          async all<T>() {
+            const result = await statement.all<T>();
+            await prepare("UPDATE work_card SET state = ?2, held_at = ?3, held_reason = ?4 WHERE id = ?1")
+              .bind(id, newerHold.state, newerHold.held_at, newerHold.held_reason).run();
+            return result;
+          },
+        };
+      },
+    };
+    const reopened = await reopenClosedLandings({ ...env, WP_OS_DB: interleavedDb });
+    expect(await card(id)).toMatchObject(newerHold);
+    expect(await stops(id)).toBe(0);
+    expect(reopened).not.toContain(id);
   });
 
   it("closed by anything else and the Mac cannot say: it is asked again, and the card goes back as it was", async () => {
