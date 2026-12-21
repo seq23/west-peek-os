@@ -62,12 +62,21 @@ function addDays(ymd, n) {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
-/** { start, end, cutoff } for a kind. A topic looks back 90 days (what changed lately); a weekly is the 7 full days before today. */
-export function windowFor(kind, now = new Date()) {
+// A topic that names its own time is searched over that time, today included ("tender offers this week" = the last 7 days
+// through today); any other topic looks back 90 days, ending yesterday. Structure only: the words are a time span, not meaning.
+const NAMED_SPANS = [
+  [/\btoday\b/i, 0, 0], [/\byesterday\b/i, -1, -1],
+  [/\b(this|past|last)\s+week\b|\blast\s+7\s+days\b|\bthis\s+weekend\b/i, -6, 0],
+  [/\b(this|past|last)\s+month\b|\blast\s+30\s+days\b/i, -29, 0],
+  [/\b(this|past|last)\s+quarter\b|\blast\s+90\s+days\b/i, -89, 0],
+];
+/** { start, end, cutoff } for a kind. A weekly is the 7 full days before today; a topic follows the time it names, else 90 days. */
+export function windowFor(kind, now = new Date(), topic = null) {
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new Error("windowFor needs a real date");
   const today = ymdInCentral(now);
-  const end = addDays(today, -1);
-  const start = kind === "weekly" ? addDays(end, -6) : addDays(end, -89);
+  const named = kind === "topic" && typeof topic === "string" ? NAMED_SPANS.find(([re]) => re.test(topic)) : null;
+  const end = named ? addDays(today, named[2]) : addDays(today, -1);
+  const start = named ? addDays(today, named[1]) : kind === "weekly" ? addDays(end, -6) : addDays(end, -89);
   return { start, end, cutoff: `Covers ${start} to ${end} (Central time); nothing after ${end} is in it.` };
 }
 
