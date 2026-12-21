@@ -65,7 +65,7 @@ describe("the grader prompt", () => {
     for (const q of GRADER_QUESTIONS) expect(q).not.toMatch(/announc|button|email/i);
   });
   it("tells the writer to keep every West Peek point tied to a finding, and out of fund status and internal records", () => {
-    const w = buildWriterPrompt({ kind: "weekly", lens: "wren", window: { cutoff: "c" }, claims: [{ rank: 1, claim: "c", figure: "1%", figure_kind: "actual", figure_date: "2026-11", published: "2026-12-01", url: "https://x.example/a", opened: true }], verdicts: [], couldNotVerify: [], context: "facts" })!;
+    const w = buildWriterPrompt({ kind: "weekly", lens: "wren", window: { start: "2026-12-01", end: "2026-12-08", cutoff: "c" }, claims: [{ rank: 1, claim: "c", figure: "1%", figure_kind: "actual", figure_date: "2026-11", published: "2026-12-01", source_title: "t", source_url: "https://x.example/a" }], verdicts: [], couldNotVerify: [], context: "facts" })!;
     expect(w).toMatch(/follow from a finding/);
     expect(w).toMatch(/never describe how the fund is or is not offered/);
     expect(w).toMatch(/never mention a memory record, slug, field/);
