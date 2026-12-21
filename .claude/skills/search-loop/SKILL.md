@@ -2,7 +2,7 @@
 name: search-loop
 description: The shared search growth engine (seq23/search-loop) that finds easy searches and publishes question pages on every selling site. Use when a site adopts, changes, throttles or debugs the engine — search-loop.config.json, the Search Loop caller workflow, question pages (/questions/), free model lanes, NO_FREE_MODEL / RUN_HUNG / SECRET_MISSING stops, SEARCH_LOOP_MODE, the search-loop-week report.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/search-loop at 1c1a137d3210). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Search loop (how-to)
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/search-loop at f8b0652d16b6). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Search loop (how-to)
 Rules: follow the repo's `AGENTS.md` and the OS's own rules file and the site's brain. The spec (pace, waves, which sites need approval, health/dental gate, where client sites report) is the umbrella brain → Settled decisions → "Search growth loop on every selling site". Which category a repo is in: the owner's own brain → "Repo categories" (named in the OS's add-on). This skill is only the how-to.
 Related skills: `ship-ready` (search.md) (the checklist the engine's gate enforces; Monday audit). The gate blocks only safety, structure and floors missed by >25%; over-limit and style misses are `gate_notes` on the page (README "Problems vs notes"), `growth-director` (channels and reporting).
 
