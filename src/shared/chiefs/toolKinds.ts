@@ -15,7 +15,7 @@ export const CHIEF_TOOL_KINDS = Object.freeze({
   daily_mail: "read", daily_brief: "read", list_accounts: "read", browser_sites: "read", correspondence: "read",
   browser_open: "read", browser_read: "read", worker_result: "read",
   // the agent's own record
-  save_ask: "internal", schedule_work: "internal", hand_to_chief: "internal", browser_used: "internal", browser_bind: "internal",
+  save_ask: "internal", briefing: "internal", briefing_pipeline: "internal", schedule_work: "internal", hand_to_chief: "internal", browser_used: "internal", browser_bind: "internal",
   request_approval: "internal", use_approval: "internal", reminders: "internal", hand_to_worker: "internal", chief_asks: "internal",
   // outward
   write_workspace: "outward", upload_file: "outward", send_reply: "outward", calendar_rsvp: "outward", tell_partner: "outward",

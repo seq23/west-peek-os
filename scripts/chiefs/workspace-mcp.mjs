@@ -188,6 +188,11 @@ server.registerTool("daily_brief", {
   inputSchema: { rebuild: z.boolean().optional() },
 }, (args) => request("daily_brief", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
 
+server.registerTool("briefing", {
+  description: "Start your own partner's weekly briefing or a briefing on ONE topic, when they ask for it in an email or page message (never on a scheduled wake). Choose kind by what they meant: weekly = the week's briefing; topic = one subject (put it in topic, a few plain words, no names of people, investors or deals). It only STARTS the work: research runs for about 20 to 25 minutes after your turn ends, and they are emailed one link when it is written, or told by name why not. Answer from status only: started (say it is under way, about N minutes, and stop; never wait, never write the briefing yourself), already_running (one is already being written), or refused/failed (say the line it gives, in plain words). Never say a briefing was written or sent. If the ask is astrology, horoscopes or anything spiritual, the answer is the refusal line the tool gives.",
+  inputSchema: { kind: z.enum(["weekly", "topic"]), topic: z.string().optional() },
+}, (args) => request("briefing", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
+
 server.registerTool("tell_partner", {
   description: "Email the firm's partners (Sequoia and Scooter) from your seat: to (their addresses), what (the subject's topic), summary (one or two sentences), points (up to six lines) and optional details. Nobody outside the firm can be reached here; a draft for anyone else goes in your report for your partner to send.",
   inputSchema: {
