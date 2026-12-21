@@ -68,6 +68,13 @@ export const DIRECT_SEND_REGISTER = {
   "src/worker/services/chiefApprovals.ts": {
     why: "A chief's one-tap approval request is the owner's decision card, not finished work: it carries the signed Approve link and goes to her alone. Holding it as a preview would ask her to approve the asking.",
   },
+  "src/worker/services/briefings.ts": {
+    why:
+      "A briefing is the ANSWER to one partner's own request, sent to that partner alone (the address is read from his " +
+      "own signed-in session, never from the model) and carrying only a button to a page only he can open. Holding it as a " +
+      "preview would ask him to approve a briefing he asked for, with the briefing itself still unread. Nothing in it goes " +
+      "outside the firm; the writing is graded, barred words refused, and the Worker's deliver step is the only door.",
+  },
   "src/worker/services/chiefCorrespondence.ts": {
     why: "An approval request, not finished work: the exact email an employee wants to send outside, word for word, to the partner who decides it. Holding it as a preview would ask for an approval of the approval.",
   },
