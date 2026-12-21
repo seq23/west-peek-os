@@ -7839,3 +7839,10 @@ A partner email classified by the chief as needing no action is filed and closed
 routing. Its original message and first-read decision are retained. A same-subject FYI leaves
 any live assignment open. The local sweep regression covers the closed record and absence of
 a queued session or completion email. The next qualifying production email remains unproven.
+
+### Learning Club contact-name check
+
+The name reader now requires a structured boolean from the governed AI boundary. An unreadable
+answer leaves the contact waiting without saving a decision. The local regression uses a model
+stand-in and reproduces the old behavior with the fix removed. Live provider behavior is unproven
+for this change.
