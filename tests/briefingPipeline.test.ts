@@ -110,6 +110,7 @@ describe("briefing pipeline (the Mac side)", () => {
     const out = await runBriefing("brf_x", r.deps);
     expect(out.outcome).toBe("failed");
     expect(String(out.reason)).toMatch(/West Peek's own facts/);
+    expect(r.started).toEqual([]); // stopped before any research was paid for
     expect(ops(r)).not.toContain("deliver");
   });
 
@@ -197,6 +198,45 @@ describe("what the writer may know about West Peek", () => {
   it("is null when a section is missing or the file is empty", () => {
     expect(briefingContextFrom([["A", "## Company\nx"], ["B", brain()]])).toBeNull();
     expect(briefingContextFrom([["A", ""], ["B", brain()]])).toBeNull();
+  });
+});
+
+describe("on a machine with no brains (the GitHub runner, where Wren failed on 21 Dec 2026)", () => {
+  const session = async (context: Record<string, unknown>) => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-briefing-facts-"));
+    const prompts: string[] = [];
+    const r = rig({ write: async (p) => { prompts.push(p); return draft; } });
+    const workspace = vi.fn(async (tool: string, rawArgs: unknown) => {
+      const args = rawArgs as Record<string, unknown>;
+      if (tool === "briefing") return { ok: true, status: "started", id: "brf_11111111-1111-1111-1111-111111111111", minutes: 20 };
+      if (tool === "briefing_pipeline") return args.op === "context" ? context : r.deps.step(String(args.op), args);
+      return { ok: true, sites: [] };
+    });
+    try {
+      await run({ phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } }, { jobDir, workspace }, {
+        worker: { localFacts: () => null, briefing: { newWorker: r.deps.newWorker, write: r.deps.write, grade: r.deps.grade } },
+        runClaude: async ({ socket, resultPath }: { socket?: string; resultPath: string }) => {
+          const client = new Client({ name: "chief-test", version: "1.0.0" });
+          await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), String(socket)], stderr: "pipe" }));
+          await client.callTool({ name: "briefing", arguments: { kind: "topic", topic: "how emerging managers are raising first funds" } });
+          await client.close();
+          await writeFile(resultPath, JSON.stringify({ status: "ok", reply: "Started.", asks: [{ words: "Briefing", status: "DONE" }] }));
+          return { code: 0, out: "", err: "" };
+        },
+      });
+    } finally { await rm(jobDir, { recursive: true, force: true }); }
+    return { r, prompts };
+  };
+  it("the writer gets the live site's facts, and the research never does", async () => {
+    const { r, prompts } = await session({ ok: true, context: "LIVE-FACTS West Peek hosts Rooms." });
+    expect(prompts[0]).toContain("LIVE-FACTS");
+    expect(r.started.join("\n")).not.toContain("LIVE-FACTS");
+    expect(ops(r)).toContain("deliver");
+  });
+  it("no facts anywhere is a named failure, never a briefing without them", async () => {
+    const { r } = await session({ ok: false, code: "FACTS_UNREADABLE" });
+    expect(ops(r)).toContain("fail");
+    expect(ops(r)).not.toContain("deliver");
   });
 });
 

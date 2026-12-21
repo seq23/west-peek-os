@@ -85,7 +85,7 @@ const dailyBriefSchema = leaseSchema.extend({
   args: z.object({ rebuild: z.boolean().optional() }).strict(),
 }).strict();
 // On-demand briefings. `briefing` is the chief's one tool (it only starts the row); `briefing_pipeline` is the Mac pipeline's own door
-// (params, progress, deliver, fail) and is NOT registered in workspace-mcp.mjs, so the chief's model has no name for it.
+// (params, context, progress, deliver, fail) and is NOT registered in workspace-mcp.mjs, so the chief's model has no name for it.
 const briefingSchema = leaseSchema.extend({
   tool: z.literal("briefing"),
   args: z.object({ kind: z.enum(["weekly", "topic"]), topic: z.string().trim().min(3).max(200).optional() }).strict(),
@@ -93,7 +93,7 @@ const briefingSchema = leaseSchema.extend({
 const briefingPipelineSchema = leaseSchema.extend({
   tool: z.literal("briefing_pipeline"),
   args: z.object({
-    op: z.enum(["params", "progress", "deliver", "fail"]), id: z.string().regex(/^brf_[0-9a-f-]{36}$/),
+    op: z.enum(["params", "context", "progress", "deliver", "fail"]), id: z.string().regex(/^brf_[0-9a-f-]{36}$/),
     note: z.string().max(280).optional(), reason: z.string().max(300).optional(),
     headline: z.string().max(300).optional(), one_thing: z.string().max(400).optional(), body_md: z.string().max(70_000).optional(),
     faults: z.array(z.object({ q: z.number().int().min(0).max(40), fault: z.string().max(240) }).strict()).max(12).optional(),

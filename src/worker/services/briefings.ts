@@ -17,6 +17,7 @@ import {
   BRIEFING_DEADLINE_MINUTES, BRIEFING_KINDS, INTERNAL_FOOTER, NOT_COVERED_LINE, ROUGH_MINUTES,
   buildEmail, buildResearchTask, faultsHeader, safeTopic, windowFor, wordFallback,
 } from "../../shared/briefings/briefingRules.mjs";
+import { briefingContextFrom } from "../../shared/briefings/briefingContext.mjs";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import type { Env } from "../env";
@@ -103,6 +104,8 @@ export type StepResult = { ok: true; [k: string]: unknown } | { ok: false; code:
 /**
  * The Mac pipeline's calls (never the chief's model's: no MCP tool names them). Each is bound to the chief's own request row.
  *   params:   what to research, built by CODE from the row (kind, lens, topic, window): the only input of the web step;
+ *   context:  West Peek's own facts for the writer and the grader, for a machine with no brains (the GitHub runner): the
+ *             community brain read live from Boss OS, scrubbed by briefingContext.mjs; the fund brain is never served;
  *   progress: moves RESEARCHING to WRITING;
  *   deliver:  stores the finished text and emails the partner ONE button; a barred or offer hit is refused and never stored;
  *   fail:     the named reason, emailed to the partner.
@@ -124,6 +127,11 @@ export async function briefingStep(env: Env, chief: string, args: Record<string,
       .bind(row.firm_user_id, row.kind, row.id).first<{ headline: string | null; one_thing: string | null; body_md: string | null }>().catch(() => null);
     const lastIssue = last?.body_md ? `${last.headline ?? ""}\n${last.one_thing ?? ""}\n${last.body_md}`.slice(0, 6000) : null;
     return { ok: true, kind: row.kind, lens, topic: row.topic, window, task, deadline_at: row.deadline_at, last_issue: lastIssue };
+  }
+  if (op === "context") {
+    const brain = await env.WP_OS_BOSS_BRAINS?.brain("west-peek").catch(() => null);
+    const context = brain?.body_md ? briefingContextFrom([["THE COMMUNITY", brain.body_md]]) : null;
+    return context ? { ok: true, context } : { ok: false, code: "FACTS_UNREADABLE" };
   }
   if (op === "progress") {
     const note = typeof args.note === "string" ? args.note.slice(0, 280) : null;
