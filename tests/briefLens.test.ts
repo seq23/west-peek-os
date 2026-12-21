@@ -101,7 +101,7 @@ const HEADLINES = Array.from(
 const OUTPUT = REQUIRED_SECTIONS
   .map(
     (k) =>
-      `===SECTION ${k}\n${k === "top_headlines" ? HEADLINES : `A substantial paragraph about ${k}, with the figure in **bold** and a citation [1].`}\n===END`,
+      `===SECTION ${k}\n${k === "top_headlines" ? HEADLINES : `A substantial paragraph about ${k}${k === "executive_summary" ? " (what this means for West Peek: hold the pace)" : ""}, with the figure in **bold** and a citation [1].`}\n===END`,
   )
   .join("\n");
 const prompts: Record<string, string> = {};

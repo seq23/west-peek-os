@@ -36,7 +36,7 @@ const V5 = [
   "government_legal", "ai_technology", "watchlist", "investor_insight", "key_events", "watch",
 ].map((k) => `===SECTION ${k}\n${k === "top_headlines"
   ? Array.from({ length: 5 }, (_, i) => `**${i + 1}. A headline as a full claim** [1] — the figure in **bold**.\n\n**Investor Importance: ${i + 2}/10**`).join("\n\n")
-  : `A substantial paragraph about ${k}, the figure in **bold**, cited [1].`}\n===END`).join("\n");
+  : `A substantial paragraph about ${k}${k === "executive_summary" ? " (what this means for West Peek: hold the pace)" : ""}, the figure in **bold**, cited [1].`}\n===END`).join("\n");
 
 const good: BriefDeps = {
   synthesise: async () => ({ output: V5, aiRunId: null, model: "fake-test-model" }),

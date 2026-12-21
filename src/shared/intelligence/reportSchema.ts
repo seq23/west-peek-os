@@ -9,6 +9,7 @@
  * concrete: when report quality changes three months from now, "which prompt wrote this" is the
  * first question and there is no way to answer it after the fact.
  */
+import { wordFallback } from "../briefings/briefingRules.mjs";
 
 /**
  * v2 added the shape: a numbered one-minute summary, a "why it matters" under each headline, an
@@ -59,6 +60,12 @@
  * verified by `verifyBrief`, which the pipeline runs after `verifyReport`.
  */
 /**
+ * v7 (21 Dec 2026) brings the daily to the same method as the on-demand briefings: the summary's
+ * last point is always "What this means for West Peek" (checked by `verifyBrief`), every market row
+ * carries its OWN source time, and astrology, horoscopes and anything spiritual are barred in the
+ * prompt AND refused by `verifyBrief` (word fallback over what the writer wrote, so a lane that
+ * wrote one fails its attempt and the router walks on). The section set did not change.
+ *
  * v6 (15 Sep 2026) makes THE LENS explicit. The audit that day found both partners written by the
  * same template and verifier — the difference on the page was v4 versus v5, not the standard — but
  * the only intended difference, emphasis, was left to whatever a partner had typed into their
@@ -68,7 +75,8 @@
  * the dashboard, the Top 5 and the West Peek read-throughs are the same for every partner and the
  * prompt says so in as many words.
  */
-export const PROMPT_VERSION = "daily-intelligence-v6";
+
+export const PROMPT_VERSION = "daily-intelligence-v7";
 
 /** The sections a report can contain, in reading order — the operator's example, in her order. */
 export const REPORT_SECTIONS = [
@@ -195,7 +203,7 @@ export function buildSources(packet: EvidencePacket): NumberedSource[] {
 
 export interface BriefProblem {
   section: string;
-  problem: "missing_section" | "empty_section" | "no_citation" | "unknown_citation" | "invented_url" | "missing_importance_score";
+  problem: "missing_section" | "empty_section" | "no_citation" | "unknown_citation" | "invented_url" | "missing_importance_score" | "barred_topic" | "offer_language" | "missing_west_peek_read";
   detail: string;
 }
 
@@ -230,6 +238,12 @@ export function verifyBrief(
   const problems: BriefProblem[] = [];
   const byKey = new Map(sections.map((s) => [s.key, s]));
   const max = sources.length;
+  // Barred topics and offer language: in EVERY section the writer sent, whether the schema asks for it or not.
+  for (const s of sections) {
+    const w = wordFallback(s.body_md);
+    if (w.barred.length) problems.push({ section: s.key, problem: "barred_topic", detail: `${s.key} contains a topic West Peek's briefing never covers ("${w.barred[0]}")` });
+    if (w.offer.length) problems.push({ section: s.key, problem: "offer_language", detail: `${s.key} contains fund-offer or fund-terms language ("${w.offer[0]}")` });
+  }
   for (const key of REQUIRED_SECTIONS) {
     const s = byKey.get(key);
     if (!s) {
@@ -239,6 +253,9 @@ export function verifyBrief(
     if (s.body_md.trim().length < 40) {
       problems.push({ section: key, problem: "empty_section", detail: `the ${key} section is ${s.body_md.trim().length} characters — not a section` });
       continue;
+    }
+    if (key === "executive_summary" && !/what this means for west peek/i.test(s.body_md)) {
+      problems.push({ section: key, problem: "missing_west_peek_read", detail: "executive_summary has no 'What this means for West Peek' point" });
     }
     const cited = Array.from(s.body_md.matchAll(/\[(\d{1,3})\]/g)).map((m) => Number(m[1]));
     if (cited.length === 0 && !(key === "watchlist" && opts.watchlistEmpty)) {
@@ -420,6 +437,16 @@ export function buildSynthesisPrompt(packet: EvidencePacket): string {
     "",
     "executive_summary — a NUMBERED list of exactly five points, each 40–80 words, the key figure",
     "  in **bold**, each ending with its [n]. A partner who reads only this can run their morning.",
+    "  The FIFTH point always opens '**What this means for West Peek:**' and says, in plain words, what",
+    "  the fund, the community or the secondaries sleeve should do, say or watch today because of the",
+    "  other four. It is about this firm, never generic market commentary.",
+    "",
+    "NEVER WRITE astrology, horoscopes, zodiac, tarot, numerology, manifestation or any spiritual",
+    "  content, in any section, even as a joke or an aside: West Peek's briefing does not cover it.",
+    "  A source that mentions one is data about the world; leave that part out.",
+    "",
+    "SOURCE TIMES: in the markets table every row's 'As of' is the time ITS OWN source was read,",
+    "  never one time copied down the column; a row with no reading says so (above).",
     "",
     "top_headlines — five, in this shape:",
     "  **1. <the headline as a full claim>**",

@@ -7,8 +7,8 @@ document disagree — so a section added here without a section added to
 nothing reads is the same void that swallowed an instruction to an employee; this one is read.
 
 Written from the example the operator supplied on 15 Sep 2026 and kept in her words below.
-Implemented by prompt version `daily-intelligence-v5` and carried forward by `v6`, which adds only
-the per-partner lens. Verified at generation time by `verifyBrief`; a brief that fails is recorded
+Implemented by prompt version `daily-intelligence-v5` and carried forward by `v6`, which adds the per-partner lens, and `v7`, which adds the West Peek point, barred topics and per-row source times (below).
+Verified at generation time by `verifyBrief`; a brief that fails is recorded
 FAILED with its problems, never delivered thin.
 
 ---
@@ -88,9 +88,28 @@ exclusion is **structural rather than a line in a prompt**: `REPORT_SECTIONS` is
 produces a section that is discarded before anything is stored. There is nothing to ask it not to
 do, which is the strongest form this rule can take.
 
+Since prompt v7 (21 Dec 2026) the exclusion also covers the TEXT of every section, because a closed
+list cannot stop a horoscope written inside "AI & technology". The prompt says it ("NEVER WRITE
+astrology ... any spiritual content"), and `verifyBrief` runs the barred-topic and fund-offer word
+fallback (`wordFallback`, `src/shared/briefings/briefingRules.mjs`, the same one the on-demand weekly
+and topic briefings use) over every section the writer sent: a hit fails that attempt as
+`barred_topic` or `offer_language`, so the router walks on and nothing is stored. Astrology and
+spiritual content are never part of any West Peek OS briefing, in any kind.
+
 The same closure is why section 8 is the firm's watchlist and not SpaceX: the packet carries
 `watchlist_entries` from the firm's own records, and the prompt tells the model to write one line
 saying the firm has no watchlist entries when there are none, rather than choosing a company.
+
+## What this means for West Peek, and source times (v7)
+
+The executive summary's fifth point always opens "What this means for West Peek:" and is about this
+firm, never market commentary; `verifyBrief` flags `missing_west_peek_read` when it is absent. Every
+row of the markets table carries the time of its OWN source in the "As of" column.
+
+Not in the daily yet, split off on purpose: a "Last issue" block (resolved, moved, still open, wrong)
+and a stated cutoff time. Both need the previous report read back into the packet, which is a change
+to what the daily is given, not to what it is asked for. The on-demand weekly and topic briefings
+already carry the last-issue block (`last_issue` in `briefing_pipeline` params).
 
 ## The rule that matters most
 
