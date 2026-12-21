@@ -143,3 +143,16 @@ describe("window and email", () => {
     expect(buildEmail({ chief: "wren", kind: "weekly", headline: "x", url: "" })).toBeNull();
   });
 });
+
+describe("what the first rehearsal got wrong (21 Dec 2026)", () => {
+  const ask = (context: string, kind: "topic" | "weekly" = "topic") => String(buildWriterPrompt({ kind, lens: "wren", topic: "tender offers this week", window: windowFor(kind), context,
+    claims: [{ rank: 1, claim: "c", figure: "1%", figure_kind: "actual", source_title: "s", source_url: "https://example.com/a", published: "2026-12-16" }] as never, verdicts: [{ n: 1, verdict: "confirmed" }], couldNotVerify: [] } as never));
+  it("with no fund facts the writer is told never to imply a raise; with them it writes about the fund", () => {
+    expect(ask("THE COMMUNITY\nCompany: Rooms")).toMatch(/Never say or imply a raise is under way/);
+    expect(ask("THE COMMUNITY\nx\n\nTHE FUND (internal)\ny")).not.toMatch(/Never say or imply a raise/);
+  });
+  it("a topic that names a time leads with that time", () => {
+    expect(ask("THE COMMUNITY\nx")).toMatch(/names a time/);
+    expect(ask("THE COMMUNITY\nx", "weekly")).not.toMatch(/names a time/);
+  });
+});
