@@ -21,12 +21,14 @@ export const LENSES = Object.freeze({
     name: "Wren", reader: "the managing partner who runs the fund side",
     cares: "the fund and the market: how emerging managers raise and deploy, what limited partners are asking for, secondaries and liquidity, valuation and rates, regulation that touches a small manager. Lead with what most affects a small first-time manager who is raising and backing the earliest companies; a big-fund or secondaries story leads only when nothing nearer to that is as important",
     weeklyTopics: Object.freeze(["emerging manager fundraising", "limited partner allocations to emerging managers", "venture secondaries and liquidity", "venture fund regulation and compliance for small managers", "early-stage venture valuations and rounds"]),
+    focus: "venture-backed private companies (startup employee tenders, secondaries, rounds and valuations), venture funds and the limited partners who back them, and rules that touch a small venture manager",
     sources: Object.freeze(["sec.gov", "carta.com", "pitchbook.com", "reuters.com", "ft.com", "wsj.com", "bloomberg.com", "axios.com", "federalreserve.gov"]),
   }),
   walker: Object.freeze({
     name: "Walker", reader: "the partner who runs marketing, brand, community and sponsors",
     cares: "marketing, brand, culture and sponsors: what brands spend on community and events, creator and audience shifts, sponsorship deals, what is working in community-led brands",
     weeklyTopics: Object.freeze(["brand sponsorship and event marketing spend", "community-led brands and creator economy shifts", "Gen Z and millennial culture and consumer attention", "experiential and live-event marketing", "marketing and advertising industry news"]),
+    focus: "brands, marketing, community, culture, creators and sponsorship",
     sources: Object.freeze(["adage.com", "adweek.com", "digiday.com", "axios.com", "reuters.com", "wsj.com", "businessoffashion.com", "variety.com", "fastcompany.com"]),
   }),
 });
@@ -106,6 +108,7 @@ export function buildResearchTask({ kind, lens, topic, window }) {
   const task = [
     "You are researching public information for a small venture firm's internal briefing. Use web search and open each page you cite.",
     `Subject: ${subject}`,
+    ...(kind === "topic" ? [`Read the subject as it bears on ${l.focus}. Find those first. A public-company, bond or unrelated-industry item belongs only when it directly changes that picture, is labelled as such, and never fills the list; if the window has few items on the focus, say so in could_not_verify rather than padding.`] : []),
     `Window: only developments published ${window.start} to ${window.end}${kind === "topic" ? " (older background may be used only when labelled as background)" : ""}.`,
     `Prefer primary and reputable sources, for example: ${l.sources.join(", ")}.`,
     "Rules: open every page you cite and set opened true only if you read it (a search snippet is not a source). Every figure needs its kind (actual, estimate, forecast or survey) and the date the figure is for. Say exactly what each figure covers (which funds, which country, which months a survey ran); never narrow it. Never merge two kinds of price into one gap. For a rule, comment period, deadline or closing, look up where it stands today and give its real dates. If you cannot find or open something, list it in could_not_verify instead of guessing. Do not search for or write about astrology, horoscopes or spiritual topics. Do not recommend investments or comment on any named firm's private affairs.",
