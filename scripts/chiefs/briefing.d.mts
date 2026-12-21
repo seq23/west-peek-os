@@ -6,7 +6,9 @@ export interface BriefingDeps {
   grade: (prompt: string) => Promise<string | null>;
   context: () => string | null;
   signal: AbortSignal;
+  log?: (line: string) => void;
 }
 export function runWebTask(worker: unknown, task: string, signal: AbortSignal): Promise<{ ok: boolean; answer?: string; reason?: string }>;
 export function runBriefing(id: string, deps: BriefingDeps): Promise<{ outcome: string; [key: string]: unknown }>;
 export function drainBriefings(ids: string[], makeDeps: (id: string) => BriefingDeps, log?: (line: string) => void): Promise<unknown>;
+export declare function settleBriefings<T>(result: T, outcomes: readonly { outcome: string; reason?: string }[] | null | undefined): T;

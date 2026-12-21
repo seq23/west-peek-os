@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { runBriefing } from "../scripts/chiefs/briefing.mjs";
+import { runBriefing, settleBriefings } from "../scripts/chiefs/briefing.mjs";
+import { readWorkerAnswer } from "../scripts/chiefs/worker.mjs";
 import { briefingContextFrom, scrubLine } from "../scripts/chiefs/briefing-context.mjs";
 import { run } from "../scripts/duties/partner-session.mjs";
 import { GRADER_QUESTIONS, buildResearchTask, windowFor } from "../src/shared/briefings/briefingRules.mjs";
@@ -229,6 +230,7 @@ describe("the briefing survives the end of the chief's turn", () => {
       expect(order[0]).toBe("chief turn ended");
       expect(order).toContain("pipeline:deliver");
       expect(r.started[0]).toBe(task);
+      expect((result as { reply?: string }).reply).toMatch(/is written/);
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }
@@ -238,5 +240,46 @@ describe("the briefing survives the end of the chief's turn", () => {
     const mcp = readFileSync(fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), "utf8");
     expect(mcp).not.toMatch(/briefing_pipeline/);
     expect(mcp).toMatch(/"briefing"/);
+  });
+});
+
+describe("a check that did not run is asked again, and the chief's reply says how the briefing really ended", () => {
+  it("reads a helper answer written as an object, not text (it used to be thrown away as empty)", () => {
+    const answer = readWorkerAnswer(JSON.stringify({ status: "ok", answer: JSON.parse(verify) }));
+    expect(answer.status).toBe("done");
+    expect(JSON.parse((answer as { answer: string }).answer).checks).toHaveLength(6);
+    expect(readWorkerAnswer(JSON.stringify({ status: "ok", answer: {} })).status).toBe("failed");
+  });
+
+  it("asks once more when a check comes back unreadable, says why in the log, and then delivers", async () => {
+    const r = rig({ answers: [research, "I could not do that", verify] });
+    const lines: string[] = [];
+    expect((await runBriefing("brf_x", { ...r.deps, log: (l: string) => lines.push(l) })).outcome).toBe("delivered");
+    expect(lines.join("\n")).toMatch(/check 1, try 1: .*not in the agreed shape/);
+    expect(lines.join("\n")).toMatch(/6 confirmed/);
+  });
+
+  it("names the count of each verdict when too few findings stand", async () => {
+    const none = JSON.stringify({ checks: [1, 2, 3, 4, 5, 6].map((n) => ({ n, verdict: "unopenable", page_says: "" })) });
+    const r = rig({ answers: [research, none] });
+    expect((await runBriefing("brf_x", r.deps)).reason).toMatch(/0 of 6 could be used.*6 would not open/);
+  });
+
+  const started = { status: "ok", reply: "Started; about 20 minutes.", asks: [{ words: "Brief me on tenders", status: "DONE" }] };
+  it("a failed briefing is not done, and the reply says so with the reason", () => {
+    const s = settleBriefings(started, [{ outcome: "failed", reason: "the web research did not finish" }]);
+    expect(s.asks[0]!.status).toBe("NOT_DONE");
+    expect(s.reply).toMatch(/not done: the web research did not finish/);
+    expect(s.reply).not.toMatch(/Started/);
+  });
+
+  it("another ask in the same email keeps its own status and its own words", () => {
+    const s = settleBriefings({ status: "ok", reply: "Sent the note.", asks: [{ words: "Send the note", status: "DONE" }, { words: "The tender one", status: "DONE", briefing: true }] }, [{ outcome: "failed", reason: "x" }]);
+    expect(s.asks.map((a) => a.status)).toEqual(["DONE", "NOT_DONE"]);
+    expect(s.reply).toMatch(/^Sent the note\./);
+  });
+
+  it("a session with no briefing is untouched", () => {
+    expect(settleBriefings(started, [])).toBe(started);
   });
 });
