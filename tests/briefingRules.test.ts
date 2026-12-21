@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildResearchTask, buildEmail, buildGraderPrompt, parseGrade, parseResearch, nextStep, wordFallback, windowFor,
+  buildResearchTask, buildWriterPrompt, buildEmail, buildGraderPrompt, parseGrade, parseResearch, nextStep, wordFallback, windowFor,
   GRADER_QUESTIONS, EMAIL_WORDS_MAX, wordCount, MAX_REPAIRS, safeTopic,
 } from "../src/shared/briefings/briefingRules.mjs";
 
@@ -61,6 +61,15 @@ describe("research parse drops claims without a date or an opened source", () =>
 });
 
 describe("the grader prompt", () => {
+  it("never asks the grader about something it is not given (the announcing email is checked in code, not by the grader)", () => {
+    for (const q of GRADER_QUESTIONS) expect(q).not.toMatch(/announc|button|email/i);
+  });
+  it("tells the writer to keep every West Peek point tied to a finding, and out of fund status and internal records", () => {
+    const w = buildWriterPrompt({ kind: "weekly", lens: "wren", window: { cutoff: "c" }, claims: [{ rank: 1, claim: "c", figure: "1%", figure_kind: "actual", figure_date: "2026-11", published: "2026-12-01", url: "https://x.example/a", opened: true }], verdicts: [], couldNotVerify: [], context: "facts" })!;
+    expect(w).toMatch(/follow from a finding/);
+    expect(w).toMatch(/never describe how the fund is or is not offered/);
+    expect(w).toMatch(/never mention a memory record, slug, field/);
+  });
   it("carries all 11 questions and the draft", () => {
     expect(GRADER_QUESTIONS).toHaveLength(11);
     const p = buildGraderPrompt({ kind: "weekly", lens: "walker", draft: "DRAFT-BODY" });
@@ -73,6 +82,12 @@ describe("window and email", () => {
     const w = windowFor("weekly", new Date("2026-12-21T15:00:00Z"));
     expect(w.end).toBe("2026-12-20");
     expect(w.start).toBe("2026-12-14");
+  });
+  it("email greets by name with a lower-case sentence, and without a name starts a capital one", () => {
+    const base = { chief: "wren", kind: "weekly" as const, headline: "h", oneThing: "o", url: "https://os.joinwestpeek.com/#/briefing/abc" };
+    expect(buildEmail({ ...base, partnerFirstName: "Sam" })!.text.startsWith("Sam, your weekly briefing is written.")).toBe(true);
+    expect(buildEmail({ ...base, kind: "topic", partnerFirstName: "Sam" })!.text.startsWith("Sam, your briefing is written.")).toBe(true);
+    expect(buildEmail(base as never)!.text.startsWith("Your weekly briefing is written.")).toBe(true);
   });
   it("email is short, one button, and refuses a missing url", () => {
     const e = buildEmail({ chief: "wren", kind: "weekly", headline: "Fund raising slows", oneThing: "Ask one sponsor.", url: "https://os.joinwestpeek.com/#/briefing/abc", partnerFirstName: "Sam" })!;

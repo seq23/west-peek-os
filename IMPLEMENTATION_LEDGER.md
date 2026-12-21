@@ -7839,3 +7839,16 @@ A partner email classified by the chief as needing no action is filed and closed
 routing. Its original message and first-read decision are retained. A same-subject FYI leaves
 any live assignment open. The local sweep regression covers the closed record and absence of
 a queued session or completion email. The next qualifying production email remains unproven.
+
+## 21 Dec 2026 — On-demand briefings from Wren and Walker, and the daily brought to the same bar
+
+A partner can ask a chief for a weekly or a topic briefing. The chief's one `briefing` tool records the
+request and ends its turn; a Mac pipeline (`scripts/chiefs/briefing.mjs`) researches the web with a task built by
+code from topic, window and sources only, verifies the top findings against their pages, writes on the chief's
+own seat with the West Peek facts, grades with a separate no-tools call and repairs at most three times. The
+partner gets a short email with one button to a page only that partner can open, or a named failure message;
+a sweep closes a request past its 90-minute deadline. Astrology, spiritual content and fund-offer language are cut
+in code for every kind, the daily included (`daily-intelligence-v7`). PROVEN locally: the unit tests and a real
+research-write-grade run through the real pipeline on the Mac with an in-memory Worker double. UNPROVEN: the
+chief's own turn, the production Worker path and email, and a real daily (no production brief since 19 Sep 2026).
+Not built: the daily's "Last issue" block and cutoff time.
