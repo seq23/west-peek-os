@@ -147,6 +147,17 @@ describe("starting a briefing", () => {
   });
 });
 
+describe("what the chief is told", () => {
+  const prompt = readFileSync("scripts/duties/partner-session-prompt.md", "utf8");
+  it("the prompt says when to call briefing, to end the turn and never write it, and keeps Boss OS out of partner-facing text", () => {
+    expect(prompt).toMatch(/call `briefing` once/);
+    expect(prompt).toMatch(/never write the briefing yourself/);
+    expect(prompt).toMatch(/never schedule one/i);
+    expect(prompt).toMatch(/Wren: the fund and the market; Walker: marketing, brand, culture and sponsors/);
+    expect(prompt).not.toMatch(/Boss OS/i);
+  });
+});
+
 describe("the pipeline's own door", () => {
   it("is not a tool the chief's model can name", () => {
     expect(CHIEF_MCP_TOOLS).toContain("briefing");
