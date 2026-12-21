@@ -79,7 +79,7 @@ export async function startBriefing(env: Env, chief: string, args: { kind?: unkn
     const today = await env.WP_OS_DB.prepare("SELECT COUNT(*) n FROM briefing_request WHERE firm_user_id = ?1 AND central_day = ?2 AND status <> 'FAILED'")
       .bind(principal.firmUserId, day).first<{ n: number }>();
     if ((today?.n ?? 0) >= BRIEFINGS_PER_DAY) return refused("DAILY_LIMIT", `That is ${BRIEFINGS_PER_DAY} briefings today, which is the most I write in a day. Ask again tomorrow.`);
-    const w = windowFor(kind, now);
+    const w = windowFor(kind, now, topic);
     const id = `brf_${crypto.randomUUID()}`;
     const deadline = new Date(now.getTime() + BRIEFING_DEADLINE_MINUTES * 60_000).toISOString();
     await env.WP_OS_DB.prepare(`INSERT INTO briefing_request (id, firm_scope, firm_user_id, chief_id, kind, topic, window_start, window_end, status, deadline_at, central_day, created_at)
@@ -119,7 +119,7 @@ export async function briefingStep(env: Env, chief: string, args: Record<string,
   const lens = chief === "aie_wren" ? "wren" : "walker";
   if (op === "params") {
     // The window is recomputed from the request's own day by the one shared function; nothing else goes into the task.
-    const window = windowFor(row.kind, new Date(row.created_at));
+    const window = windowFor(row.kind, new Date(row.created_at), row.topic);
     const task = buildResearchTask({ kind: row.kind, lens, topic: row.topic ?? undefined, window });
     if (!task) return { ok: false, code: "TASK_NOT_BUILT" };
     // The partner's own last READY briefing of this kind (their data, for the writer and grader only; never in the research task).

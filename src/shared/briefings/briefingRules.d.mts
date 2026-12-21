@@ -15,7 +15,7 @@ export declare const BARRED_PATTERNS: readonly RegExp[];
 export declare const OFFER_PATTERNS: readonly RegExp[];
 export declare const GRADER_QUESTIONS: readonly string[];
 export declare function wordFallback(text: string): { barred: string[]; offer: string[] };
-export declare function windowFor(kind: BriefingKind, now?: Date): Window;
+export declare function windowFor(kind: BriefingKind, now?: Date, topic?: string | null): Window;
 export declare function safeTopic(raw: unknown): string | null;
 export declare function buildResearchTask(input: { kind: BriefingKind; lens: Lens; topic?: string; window: Window }): string | null;
 export declare function parseResearch(answer: unknown): { claims: Claim[]; dropped: number; could_not_verify: string[]; searched_to: string } | null;

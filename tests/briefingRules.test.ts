@@ -130,6 +130,14 @@ describe("window and email", () => {
     expect(w.end).toBe("2026-12-20");
     expect(w.start).toBe("2026-12-14");
   });
+  it("a topic that names its time is searched over that time, today included (Wren's 21 Dec test asked for \"this week\")", () => {
+    const now = new Date("2026-12-21T20:21:00Z");
+    expect(windowFor("topic", now, "tender offers this week")).toMatchObject({ start: "2026-12-15", end: "2026-12-21" });
+    expect(windowFor("topic", now, "secondaries news today")).toMatchObject({ start: "2026-12-21", end: "2026-12-21" });
+    expect(windowFor("topic", now, "venture debt this month")).toMatchObject({ start: "2026-11-22", end: "2026-12-21" });
+    expect(windowFor("topic", now, "tender offers")).toMatchObject({ start: "2026-09-22", end: "2026-12-20" });
+    expect(windowFor("weekly", now, "this week")).toMatchObject({ start: "2026-12-14", end: "2026-12-20" });
+  });
   it("email greets by name with a lower-case sentence, and without a name starts a capital one", () => {
     const base = { chief: "wren", kind: "weekly" as const, headline: "h", oneThing: "o", url: "https://os.joinwestpeek.com/#/briefing/abc" };
     expect(buildEmail({ ...base, partnerFirstName: "Sam" })!.text.startsWith("Sam, your weekly briefing is written.")).toBe(true);
