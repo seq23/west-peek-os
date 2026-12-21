@@ -11,6 +11,8 @@ import { createWorkCardInternal } from "./workCards";
 import { sweepIdentity } from "./workSweep";
 import {
   INTERPRETATION_PROMPT_VERSION,
+  buildAskedPrompt,
+  parseNotAsked,
   buildInterpretationPrompt,
   isWorthInterpreting,
   parseInterpretation,
@@ -368,6 +370,46 @@ export async function steerFor(
   return { ...steer, text: [steer.text, files, practices].filter(Boolean).join("\n\n") };
 }
 
+/**
+ * Drops a CANNOT or a HANDOFF the partner never asked for, before it can stop this card or open one on somebody else's
+ * desk (why: `buildAskedPrompt`). One extra read, only when there is such a line. FAILS TOWARDS KEEPING IT: a check that
+ * cannot be made or read changes nothing, so a real ask is never lost to a model being down.
+ */
+async function onlyWhatWasAsked(
+  env: Env,
+  actor: Actor,
+  req: SteerRequest,
+  pieces: InstructionPiece[],
+  read: Interpretation,
+  interpret: Interpreter,
+): Promise<Interpretation> {
+  const items = [...read.cannot, ...read.handoff.map((h) => `${h.kind}: ${h.note}`)];
+  if (items.length === 0) return read;
+  let reply = "";
+  try {
+    const out = await interpret(env, actor, buildAskedPrompt(pieces, items), req.cardId);
+    if (out.ok) reply = out.text;
+  } catch (err) {
+    console.error("the asked-for check could not run; every line is kept", err);
+  }
+  const notAsked = parseNotAsked(reply, items.length);
+  if (notAsked.size === 0) return read;
+  await appendEvent(env, {
+    eventType: "work_card.instruction_not_asked_dropped",
+    actorType: "system",
+    actorId: "instruction",
+    objectType: "work_card",
+    objectId: req.cardId,
+    firmScope: req.firmScope,
+    payload: { dropped: items.filter((_, i) => notAsked.has(i)), from_kind: req.cardKind, from_employee: req.employee },
+  });
+  return {
+    ...read,
+    cannot: read.cannot.filter((_, i) => !notAsked.has(i)),
+    handoff: read.handoff.filter((_, i) => !notAsked.has(read.cannot.length + i)),
+  };
+}
+
 async function interpretSteer(
   env: Env,
   actor: Actor,
@@ -417,7 +459,8 @@ async function interpretSteer(
     out = { ok: false, text: "", aiRunId: null, model: null, detail: err instanceof Error ? err.message : String(err) };
   }
 
-  const interpretation = out.ok ? parseInterpretation(out.text) : null;
+  const read = out.ok ? parseInterpretation(out.text) : null;
+  const interpretation = read ? await onlyWhatWasAsked(env, actor, req, pieces, read, interpret) : null;
   const failure = interpretation
     ? null
     : out.ok
