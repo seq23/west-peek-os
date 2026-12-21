@@ -2,7 +2,7 @@
 name: agent-brief
 description: Writing the brief for any agent that builds, fixes or reviews something (Claude subagent, build-phases, an OS's own builder), in any repo or project. Use BEFORE launching a build agent (and, from 2 Jan 2027, a review agent). The brief is written from the fresh reviewer's point of view, so the builder works to the exact checks it will be failed on.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/agent-brief at f8b0652d16b6). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/agent-brief at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Agent brief: built from the reviewer's point of view (her ruling 21 Nov 2026)
 
 Her words: "if the point of each brief is to get ready for review, we should use the reviewer's POV to build the brief."

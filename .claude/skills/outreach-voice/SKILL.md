@@ -2,7 +2,7 @@
 name: outreach-voice
 description: Any outbound email for the owner's businesses — prospects, LPs, sellers, brands, offices, partners. Use when drafting, templating or reviewing outreach or follow-ups.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/outreach-voice at f8b0652d16b6). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Outreach voice
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/outreach-voice at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Outreach voice
 Rules: follow the repo's `AGENTS.md` and the OS's own rules file (credentials and confidential data, NeverBounce and outreach defaults) and the business brain's Voice + Settled decisions (`~/Brains/<slug>.md`); this skill is only the how-to.
 - Where each voice lives: the brain of the business the email is for, as the OS's add-on below maps it.
 - Draft order: read that brain's Voice and Settled decisions → draft → check every line against them → NeverBounce the address → show her the exact words before any first send.

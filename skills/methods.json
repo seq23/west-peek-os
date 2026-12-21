@@ -1,7 +1,7 @@
 {
   "library": "seq23/seq-bin",
   "path": "methods",
-  "ref": "f8b0652d16b67a1394da0121cef33dbb168609cc",
+  "ref": "e07f7aefab749c7c281cb1d02eb10952f3f62840",
   "use": [
     "shared-methods",
     "agent-brief",

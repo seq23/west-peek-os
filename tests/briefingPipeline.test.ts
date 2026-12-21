@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { runBriefing } from "../scripts/chiefs/briefing.mjs";
-import { briefingContextFrom } from "../scripts/chiefs/briefing-context.mjs";
+import { briefingContextFrom, scrubLine } from "../scripts/chiefs/briefing-context.mjs";
 import { run } from "../scripts/duties/partner-session.mjs";
 import { GRADER_QUESTIONS, buildResearchTask, windowFor } from "../src/shared/briefings/briefingRules.mjs";
 
@@ -17,7 +17,7 @@ const window = windowFor("topic", new Date("2026-12-21T15:00:00Z"));
 const task = buildResearchTask({ kind: "topic", lens: "wren", topic: "how emerging managers are raising first funds", window })!;
 const claim = (n: number) => ({ rank: n, claim: `Claim ${n} about first-time fund raising`, figure: `${n}0%`, figure_kind: "actual", figure_date: "2026-11", published: "2026-12-01", source_title: `Source ${n}`, source_url: `https://example.org/${n}`, opened: true });
 const research = JSON.stringify({ claims: [1, 2, 3, 4, 5, 6].map(claim), could_not_verify: ["one thing"], searched_to: "2026-12-20" });
-const verify = JSON.stringify({ checks: [1, 2, 3, 4, 5].map((n) => ({ n, verdict: "confirmed", page_says: "yes" })) });
+const verify = JSON.stringify({ checks: [1, 2, 3, 4, 5, 6].map((n) => ({ n, verdict: "confirmed", page_says: "yes" })) });
 const body = `## What this means for West Peek\n${"A line true only of West Peek. ".repeat(12)}\n## What changed\nx\n## What could not be verified\nnothing`;
 const draft = `HEADLINE: First-time managers are raising slower\nONE_THING: Say the median close is longer\n===\n${body}`;
 const pass = JSON.stringify({ answers: GRADER_QUESTIONS.map((_, i) => ({ q: i + 1, pass: true, fault: "" })), barred: { hit: false, why: "" }, offer: { hit: false, why: "" } });
@@ -71,12 +71,37 @@ describe("briefing pipeline (the Mac side)", () => {
     expect(ops(r)).not.toContain("deliver");
   });
 
-  it("a verification outage still writes, but the writer is told the check did not run and gets those claims as not verified", async () => {
+  it("a verification outage is a named failure: nothing is written from findings nobody checked", async () => {
     const r = rig({ answers: [research] });
+    expect((await runBriefing("brf_x", r.deps)).outcome).toBe("failed");
+    expect(ops(r)).not.toContain("deliver");
+    expect(String(r.steps.find((s) => s.op === "fail")!.extra.reason)).toMatch(/checked against their own pages/);
+  });
+
+  it("when half the checks are lost it still writes, and the unchecked claims go to the writer as not verified", async () => {
+    const eight = JSON.stringify({ claims: [1, 2, 3, 4, 5, 6, 7, 8].map(claim), could_not_verify: [] });
+    const r = rig({ answers: [eight, verify] });
     expect((await runBriefing("brf_x", r.deps)).outcome).toBe("delivered");
     const unverified = r.writerPrompts[0]!.split("<<<NOT_VERIFIED")[1]!;
     expect(unverified).toContain("the check did not run");
-    expect(r.writerPrompts[0]!.split("<<<FINDINGS")[1]!.split("FINDINGS>>>")[0]).not.toContain("Claim 1 about");
+    expect(r.writerPrompts[0]!.split("<<<FINDINGS")[1]!.split("FINDINGS>>>")[0]).not.toContain("Claim 7 about");
+  });
+
+  it("the grader reads the same facts the writer had, so an untrue line about West Peek can be caught", async () => {
+    const seen: string[] = [];
+    const r = rig({ grade: async (p) => { seen.push(p); return pass; } });
+    await runBriefing("brf_x", r.deps);
+    expect(seen[0]).toContain(SENTINEL);
+    expect(seen[0]).toContain("Claim 1 about");
+    expect(seen[0]).toContain("Say the median close is longer");
+  });
+
+  it("a headline too long for a phone goes back to the writer even when the grader passes it", async () => {
+    const prompts: string[] = [];
+    const long = draft.replace("First-time managers are raising slower", "First-time managers are raising slower ".repeat(5).trim());
+    const r = rig({ write: async (p) => { prompts.push(p); return prompts.length === 1 ? long : draft; } });
+    expect(await runBriefing("brf_x", r.deps)).toMatchObject({ outcome: "delivered", repairs: 1, faults: 0 });
+    expect(prompts[1]).toContain("cut it to 12 words");
   });
 
   it("an unreadable brain fails by name instead of writing a generic note", async () => {
@@ -149,7 +174,16 @@ describe("what the writer may know about West Peek", () => {
     const c = briefingContextFrom([["A", brain(["- <!-- confidential -->SECRET-PRIVATE-FACT<!-- /confidential -->", "- The goal is a $30M Fund I with 2% fee", "- Brokerage comes first when time is short", "- Fund I is the main thing we talk about", "- Say about 5,000 members"])], ["B", brain()]])!;
     expect(c).toContain("warm, plain, confident");
     expect(c).toContain("about 5,000 members");
-    for (const bad of ["SECRET-PRIVATE-FACT", "$30M", "Fund I", "Brokerage", "main thing we talk"]) expect(c).not.toContain(bad);
+    expect(c).toContain("the fund is the main thing we talk about");
+    for (const bad of ["SECRET-PRIVATE-FACT", "$30M", "Fund I", "Brokerage", "2%"]) expect(c).not.toContain(bad);
+  });
+
+  it("keeps a true fact about the fund and cuts only the money, close, terms and private part of the line", () => {
+    expect(scrubLine("- **What we sell:** an earliest-stage venture fund, Fund I, being raised.")).toBe("**What we sell:** an earliest-stage venture fund, the fund, being raised.");
+    expect(scrubLine("- **Started:** the fund not launched yet (first close targeted mid-2027).")).toBe("**Started:** the fund not launched yet.");
+    expect(scrubLine("1. **Fund I**: deck review, strategy redesign, first close date recorded.")).toBe("1. **the fund**: deck review, strategy redesign");
+    expect(scrubLine("- A drip to family offices and foundations, target $30M, then more")).toBe("A drip to family offices and foundations");
+    for (const gone of ["- $30M is the goal", "- Fund I terms and timeline absent", "- Our projected IRR is strong", "- Boss OS runs the outreach"]) expect(scrubLine(gone)).toBe("");
   });
 
   it("is null when a section is missing or the file is empty", () => {

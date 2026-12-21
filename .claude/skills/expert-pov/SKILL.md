@@ -2,7 +2,7 @@
 name: expert-pov
 description: The expert's card for a kind of work (UI, web/SEO, store/ASO, copy/outreach, pricing, legal/IP, payments, mobile release, backend, SRE/jobs, data/privacy, AI prompts/agent rules, video/image, growth) - who judges it, what to study first, their top 10 checks, red flags, and what they decide alone versus what is hers. Use before writing any brief's EXPERT POV or CUSTOMER POV line, before building or reviewing that kind of work, and whenever she sends a link, post or idea that needs a veteran's read and recommendations.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/expert-pov at f8b0652d16b6). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/expert-pov at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Expert POV (the veteran's card for each kind of work)
 
 Made 4 Dec 2026 at her ask: "we need to make sure we have a system for instilling POVs when u do work to make sure it is good the first time". Her words 29 Nov 2026: "u r supposed to enact the correct POV everytime u do a job so it gives a veteran's touch"; "do not jump into asking me about things when u r supposed to be able to assume the role of expert for anything". History: `~/.claude/rules-history.md` [[expert-pov-not-menus]].

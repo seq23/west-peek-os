@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildResearchTask, buildWriterPrompt, buildEmail, buildGraderPrompt, parseGrade, parseResearch, nextStep, wordFallback, windowFor,
-  GRADER_QUESTIONS, EMAIL_WORDS_MAX, wordCount, MAX_REPAIRS, safeTopic,
+  GRADER_QUESTIONS, EMAIL_WORDS_MAX, wordCount, MAX_REPAIRS, safeTopic, buildVerifyTasks, parseVerify, claimsForWriter, faultsHeader, TRUST_QUESTIONS,
 } from "../src/shared/briefings/briefingRules.mjs";
 
 const passAll = () => ({
@@ -70,10 +70,48 @@ describe("the grader prompt", () => {
     expect(w).toMatch(/never describe how the fund is or is not offered/);
     expect(w).toMatch(/never mention a memory record, slug, field/);
   });
-  it("carries all 11 questions and the draft", () => {
-    expect(GRADER_QUESTIONS).toHaveLength(11);
-    const p = buildGraderPrompt({ kind: "weekly", lens: "walker", draft: "DRAFT-BODY" });
-    expect(p).toContain("DRAFT-BODY");
+  it("asks every question, and is given the facts, the findings, today, the headline and the line to say", () => {
+    const p = buildGraderPrompt({ kind: "weekly", lens: "walker", draft: "DRAFT-BODY", headline: "HEAD-LINE", oneThing: "SAY-THIS", context: "FACT-BLOCK", findings: "FINDING-ROWS", today: "2026-12-21" });
+    for (const q of GRADER_QUESTIONS) expect(p).toContain(q);
+    for (const given of ["DRAFT-BODY", "HEAD-LINE", "SAY-THIS", "FACT-BLOCK", "FINDING-ROWS", "2026-12-21", `${GRADER_QUESTIONS.length} items`]) expect(p).toContain(given);
+  });
+});
+
+describe("nothing the partner reads rests on an unchecked item (expert read, 21 Dec 2026)", () => {
+  const claim = (n: number) => ({ rank: n, claim: `Claim ${n}`, figure: `${n}%`, figure_kind: "actual", figure_date: "2026-11", covers: "US venture, growth and buyout funds", published: "2026-12-01", source_title: `S${n}`, source_url: `https://x.example/${n}` });
+  const claims = Array.from({ length: 12 }, (_, i) => claim(i + 1));
+  it("checks all twelve claims in two tasks, keeps their own numbers, and looks again for every gap once", () => {
+    const tasks = buildVerifyTasks(claims, ["gap one", "gap two", "gap three"], "2026-12-21");
+    expect(tasks).toHaveLength(2);
+    for (const c of claims) expect(tasks.filter((t) => t.includes(`PAGE: ${c.source_url}\n`))).toHaveLength(1);
+    expect(tasks[1]).toContain("7. CLAIM: Claim 7");
+    for (const g of ["G1. gap one", "G2. gap two", "G3. gap three"]) expect(tasks.filter((t) => t.includes(g))).toHaveLength(1);
+    for (const t of tasks) { expect(t).toContain("Today is 2026-12-21"); expect(t.length).toBeLessThanOrEqual(8000); }
+  });
+  it("keeps an answer only when it names an opened page, and carries where a date stands today", () => {
+    const out = parseVerify(JSON.stringify({ checks: [{ n: 7, verdict: "confirmed", page_says: "yes", now: "Comments closed 7 Dec 2026" }], gaps: [{ g: 1, found: true, answer: "Published 6 Oct 2026", published: "2026-10-06", source_title: "T", source_url: "https://x.example/r" }, { g: 2, found: true, answer: "no page", published: "2026-10-06", source_url: "" }] }))!;
+    expect(out.gaps.map((g) => g.g)).toEqual([1]);
+    const { used, unverified } = claimsForWriter(claims, out.checks);
+    expect(used).toHaveLength(1);
+    expect(used[0]).toContain("WHERE IT STANDS TODAY: Comments closed 7 Dec 2026");
+    expect(used[0]).toContain("covers US venture, growth and buyout funds");
+    expect(unverified).toHaveLength(11);
+  });
+  it("a gap the second look settled becomes a finding and leaves the not-verified list", () => {
+    const w = buildWriterPrompt({ kind: "weekly", lens: "wren", window: windowFor("weekly"), claims, verdicts: [{ n: 1, verdict: "confirmed" }], couldNotVerify: ["gap one", "gap two"], gaps: [{ g: 1, answer: "SETTLED-ANSWER", published: "2026-10-06", source_title: "T", source_url: "https://x.example/r" }], context: "facts", today: "2026-12-21" })!;
+    const findings = w.split("<<<FINDINGS")[1]!.split("FINDINGS>>>")[0]!; const open = w.split("<<<NOT_VERIFIED")[1]!.split("NOT_VERIFIED>>>")[0]!;
+    expect(findings).toContain("SETTLED-ANSWER");
+    expect(findings).not.toContain("Claim 2");
+    expect(open).toContain("gap two");
+    expect(open).not.toContain("gap one");
+    expect(w).toContain("Today is 2026-12-21");
+  });
+  it("shows a partner only a fault that could mislead, in the grader's own words and never the question", () => {
+    expect(faultsHeader([{ q: 8, fault: "Item 3 repeats item 1." }])).toBe("");
+    const top = faultsHeader([{ q: 8, fault: "Item 3 repeats item 1." }, { q: 3, fault: "The 9.8% figure has no date" }]);
+    expect(top).toContain("The 9.8% figure has no date.");
+    expect(top).not.toContain("repeats");
+    for (const q of TRUST_QUESTIONS) expect(top).not.toContain(GRADER_QUESTIONS[q - 1]!.slice(0, 30));
   });
 });
 
