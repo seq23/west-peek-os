@@ -8,7 +8,7 @@
  * partner-session.mjs drains the started ids before the session's tool server closes, so the job's lease stays live for
  * the minutes this takes (the end of the chief's turn does not end it). Nothing here is ever scheduled.
  */
-import { buildGraderPrompt, buildVerifyTasks, buildWriterPrompt, claimsForWriter, faultsOf, nextStep, parseDraft, parseGrade, parseResearch, parseVerify, HEADLINE_MAX, MAX_REPAIRS } from "../../src/shared/briefings/briefingRules.mjs";
+import { buildGraderPrompt, buildVerifyTasks, buildWriterPrompt, claimsForWriter, faultsOf, nextStep, parseDraft, wordFallback, parseGrade, parseResearch, parseVerify, HEADLINE_MAX, MAX_REPAIRS } from "../../src/shared/briefings/briefingRules.mjs";
 
 const MIN_CLAIMS = 3;
 
@@ -78,8 +78,10 @@ export async function runBriefing(id, deps) {
         return { outcome: "delivered", repairs, faults: next === "ship" ? 0 : faultsOf(grade).length };
       }
       repairs += 1;
+      // The word stop names what it saw, or the writer repairs blind and the briefing is cut for words nobody told it about.
+      const stopped = wordFallback(draft.body); const cutWords = [...stopped.barred, ...stopped.offer];
       if (repairs > MAX_REPAIRS) return await stop("the repair loop did not end");
-      prompt = buildWriterPrompt({ ...base, repair: { draft: draft.body, headline: draft.headline, oneThing: draft.one_thing, faults: faultsOf(grade), barredWhy: [grade.barred.hit ? grade.barred.why : "", grade.offer.hit ? grade.offer.why : ""].filter(Boolean).join("; ") } });
+      prompt = buildWriterPrompt({ ...base, repair: { draft: draft.body, headline: draft.headline, oneThing: draft.one_thing, faults: faultsOf(grade), barredWhy: [...cutWords.map((w) => `the words "${w}"`), grade.barred.hit ? grade.barred.why : "", grade.offer.hit ? grade.offer.why : ""].filter(Boolean).join("; ") } });
     }
   } catch (error) {
     return await stop(`it stopped unexpectedly (${String(error?.message ?? error).slice(0, 80)})`);

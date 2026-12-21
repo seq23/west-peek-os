@@ -46,6 +46,11 @@ describe("grader fails closed", () => {
     expect(wordFallback("Mercury retrograde will shape the quarter").barred.length).toBeGreaterThan(0);
     expect(nextStep(passAll(), "Mercury retrograde will shape the quarter", MAX_REPAIRS)).not.toBe("ship");
   });
+  it("the market's own \"Fund I to III\" is not our fund; our Fund I beside money words still is", () => {
+    expect(wordFallback("LPs back Fund I to III managers with less than $1bn in fund size.").offer).toEqual([]);
+    expect(wordFallback("Emerging means a Fund I or II under a $250M close.").offer).toEqual([]);
+    for (const ours of ["Fund I has a target close next year", "Our Fund I size is set", "Fund I and its fee"]) expect(wordFallback(ours).offer.length, ours).toBeGreaterThan(0);
+  });
   it("a clean, fully passed draft ships", () => {
     expect(nextStep(passAll(), "Plain text about fund markets.", 0)).toBe("ship");
   });

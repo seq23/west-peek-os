@@ -40,7 +40,8 @@ export const BARRED_PATTERNS = Object.freeze([
 export const OFFER_PATTERNS = Object.freeze([
   /\binvest\s+(?:with|in)\s+(?:us|west\s+peek|our\s+fund)\b/i, /\bjoin\s+(?:the|our)\s+fund\b/i, /\bwe\s+are\s+(?:now\s+)?(?:raising|offering|accepting)\b/i,
   /\baccepting\s+(?:commitments|investors|subscriptions)\b/i, /\bguaranteed?\s+returns?\b/i, /\bsubscribe\s+to\s+(?:the|our)\s+fund\b/i,
-  /\bfund\s+i\b[^.\n]{0,120}\b(?:fee|carry|carried|target|projected|irr|moic|multiple|minimum|size|terms?|close|commitment)/i,
+  // "Fund I to III", "Fund I or II" is how the market names small managers; a bare "Fund I" beside money words is ours.
+  /\bfund\s+i\b(?!\s*(?:to|through|or|and|[-–—/,])\s*(?:fund\s+)?(?:ii|iii|iv|v)\b)[^.\n]{0,120}\b(?:fee|carry|carried|target|projected|irr|moic|multiple|minimum|size|terms?|close|commitment)/i,
   /\b(?:our|west\s+peek'?s?)\s+(?:management\s+)?(?:fee|carry|carried\s+interest|target\s+(?:net\s+)?(?:irr|return)|projected\s+(?:irr|return)|fund\s+size|minimum\s+commitment)\b/i,
 ]);
 

@@ -149,6 +149,13 @@ describe("briefing pipeline (the Mac side)", () => {
     expect(ops(r)).not.toContain("deliver");
   });
 
+  it("the word stop tells the writer which words it saw, so the repair is not blind", async () => {
+    const prompts: string[] = [];
+    const r = rig({ write: async (p) => { prompts.push(p); return prompts.length === 1 ? draft.replace("A line", "Mercury retrograde means a line") : draft; } });
+    expect(await runBriefing("brf_x", r.deps)).toMatchObject({ outcome: "delivered", repairs: 1 });
+    expect(prompts[1]).toContain('the words "retrograde"');
+  });
+
   it("a Worker that refuses the delivery turns into a named failure", async () => {
     const r = rig();
     const step = r.deps.step;
