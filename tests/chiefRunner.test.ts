@@ -230,7 +230,14 @@ describe("chief runner", () => {
     }
   });
 
-  it("switch on (stamped on the job at the claim): hands the original fund turn to the subscribed Codex seat when Claude is out", async () => {
+  it.each([
+    { scenario: "a credit error on stderr", apiTurn: { out: "", err: "Your credit balance is too low to access the Anthropic API" }, routing: "has no credit left, so the next lane took over" },
+    { scenario: "a structured CLI billing error", apiTurn: { out: "", err: "", providerError: "billing_error" }, routing: "has no credit left, so the next lane took over" },
+    { scenario: "billing mentioned in result text", apiTurn: {
+      out: JSON.stringify({ type: "result", is_error: true, errors: ["Failed while summarizing billing records."] }),
+      err: "",
+    }, routing: "exited before producing a result" },
+  ])("hands the original turn to Codex and records the API failure accurately for $scenario", async ({ apiTurn, routing }) => {
     const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
     const request = "Summarize the term sheet for Larkspur Lantern Holdings.";
     const calls: string[] = [];
@@ -241,7 +248,7 @@ describe("chief runner", () => {
         runClaude: async ({ prompt, api }) => {
           expect(prompt).toContain(request);
           calls.push(api ? "ClaudeAPI" : "Claude");
-          return { code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached" };
+          return { code: 1, ...(api ? apiTurn : { out: "", err: "Usage limit reached" }) };
         },
         runCodex: async ({ prompt, resultPath }) => {
           expect(prompt).toContain(request);
@@ -251,7 +258,7 @@ describe("chief runner", () => {
         },
       });
       expect(calls).toEqual(["Claude", "ClaudeAPI", "Codex"]);
-      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining("has no credit left, so the next lane took over"), expect.stringContaining("Codex")] });
+      expect(outcome).toMatchObject({ status: "ok", reply: "Prepared a summary.", routing: [expect.stringContaining("Claude Code"), expect.stringContaining(routing), expect.stringContaining("Codex")] });
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }

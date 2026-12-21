@@ -7846,11 +7846,15 @@ routing. Its original message and first-read decision are retained. A same-subje
 any live assignment open. The local sweep regression covers the closed record and absence of
 a queued session or completion email. The next qualifying production email remains unproven.
 
-## 21 Dec 2026 — On-demand briefings from Wren and Walker, and the daily brought to the same bar
+### Chief session routing — API credit diagnosis
+
+Chief sessions use the Claude CLI's structured billing error for the API credit routing note, with a fallback to CLI stderr when no structured error is available. The runner regression tests verify the routing note and Codex handoff with simulated CLI results. Live provider behavior remains unproven for this repair.
+
+### 21 Dec 2026 — On-demand briefings from Wren and Walker, and the daily brought to the same bar
 
 A partner can ask a chief for a weekly or a topic briefing. The chief's one `briefing` tool records the
 request and ends its turn; a Mac pipeline (`scripts/chiefs/briefing.mjs`) researches the web with a task built by
-code from topic, window and sources only, verifies the top findings against their pages, writes on the chief's
+code from topic, window and sources only, re-opens every finding on its own page before it is used, writes on the chief's
 own seat with the West Peek facts, grades with a separate no-tools call and repairs at most three times. The
 partner gets a short email with one button to a page only that partner can open, or a named failure message;
 a sweep closes a request past its 90-minute deadline. Astrology, spiritual content and fund-offer language are cut
