@@ -7886,3 +7886,22 @@ same failure email twice and a "stuck" email after it. A session ask now carries
 failure email went out, the card stops with no automatic retry, and sends no email of its own when every ask is that briefing.
 When the failure email did not go, the one retry still runs. Local tests (`tests/briefings.test.ts`) drive the start, failure,
 report and sweep with a stubbed mail service. Production behavior was not exercised.
+
+### Wren's supervision list, rule and daily turn (23 Dec 2026)
+
+Wren's morning turn (`wren_daily_wake`) now carries a list built in code: every scheduled job and agent that did not
+do the work it owed, one line per cause, one owner, open until a later run proves it (`src/shared/work/owed.ts`,
+`src/shared/work/supervision.ts`, `src/worker/services/supervision.ts`, migration `0343`). Each job records what it
+owed and did (`job_run.work_json`); a run that says nothing is unproven, never fine. Walker's lines are Wren's while his
+daily wake is paused. A line not cleared in one working day goes into Wren's existing daily note once; that note is then
+sent even when the session asked for none. The health board shows DOWN when a due list was not written. Method copied
+from boss-os `src/shared/boss/supervision.ts` @ e65b45d7; nothing is imported across systems. Local tests
+(`tests/supervision.test.ts`) drive the real wake and the real session and send with a stubbed mail service.
+UNPROVEN: the production wake, the live repair of a line by Wren, and a real escalation email.
+Not built here: the check that a new job names an owner and an owed count, and the two chiefs' role text.
+
+Review fixes (23 Dec 2026): the sent-today note records notes due against notes really emailed, so a failed send reads as
+not done; a recurring job made from a partner's own words is listed under a fixed name and its key, never the words; a job
+that joins a line already told gets its own working-day clock, and each unread count is its own cause. Also: a weekend
+find starts its clock on Monday; no health alarm for a day when the wake or the work was switched off; times in the
+partner email are Central. Local tests only; production behavior was not exercised.

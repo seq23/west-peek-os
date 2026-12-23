@@ -13,6 +13,8 @@ import { runAi } from "../ai/runAi";
 import { privacyLabelSchema } from "../../shared/privacy";
 import { fetchFeed } from "../effects/feedClient";
 import { WORK_SWEEP_JOB } from "./sweepNow";
+import { prepareSupervision } from "./supervision";
+import { OWED_UNREAD, type Work } from "../../shared/work/owed";
 import { nextInZone, supportsTimeZone } from "../../shared/time/zonedClock";
 
 /**
@@ -204,6 +206,8 @@ interface RunOutcome {
   error?: string;
   aiRunId?: string;
   artifacts: Array<{ kind: string; ref_type?: string; ref_id?: string; note?: string }>;
+  /** What this run owed and did (shared/work/owed.ts). Left out, the run reads as unproven, never as done. */
+  work?: Work;
 }
 
 /**
@@ -317,7 +321,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     if (chief) {
       const { remindersOff } = await import("./chiefReplies");
       if (await remindersOff(env, chief)) {
-        return { status: "SUCCEEDED", summary: "Skipped: this chief's partner stopped its reminders and unasked notes. Its access is unchanged.", artifacts };
+        return { status: "SUCCEEDED", summary: "Skipped: this chief's partner stopped its reminders and unasked notes. Its access is unchanged.", artifacts, work: { owed: 0, done: 0, off: true } };
       }
     }
   }
@@ -376,6 +380,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `${out.register ? `; discrepancy register: ${out.register.recorded} recorded, ${out.register.derived} newly noticed` : "; NO discrepancy register"}` +
         `${out.failures.length > 0 ? `. FAILED: ${out.failures.map((f) => `${f.what} — ${f.detail}`).join("; ")}` : ""}`,
       artifacts,
+      work: { owed: out.packets.length + out.failures.length, done: out.packets.length },
     };
   }
 
@@ -399,6 +404,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `${unwritten > 0 ? ` (${unwritten} with no why-line — the brief says so)` : ""}` +
         `${out.failures.length > 0 ? `. FAILED: ${out.failures.map((f) => `"${f.title}" — ${f.detail}`).join("; ")}` : "."}`,
       artifacts,
+      work: { owed: out.examined, done: out.built.length + out.alreadyBriefed },
     };
   }
 
@@ -423,6 +429,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         ? `Deck preview round ${out.preview.round_no} built; it is emailed to both partners on the next sweep${out.preview.hold ? " once released" : ""}`
         : `Deck preview round ${out.preview.round_no} was already open; refreshed from the latest records`,
       artifacts,
+      work: { owed: 1, done: 1 },
     };
   }
 
@@ -441,7 +448,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     const { sweepTick } = await import("./workSweep");
     const out = await sweepTick(env, now);
     for (const card of out.cards) artifacts.push({ kind: "WORK_CARD", ref_type: "work_card", ref_id: card.id });
-    return { status: out.status, summary: out.summary, artifacts };
+    return { status: out.status, summary: out.summary, artifacts, work: { owed: 1, done: out.status === "SUCCEEDED" ? 1 : 0 } };
   }
   if (job.job_key === "diagnostics_sweep") {
     const { runHealthEscalation } = await import("./healthEscalation");
@@ -463,6 +470,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
           ? `${out.checked} checked · ${out.down} down · escalated ${out.escalated.join(", ") || "none"}${out.recovered.length ? ` · recovered ${out.recovered.join(", ")}` : ""}${deckNote}`
           : `${out.checked} checked · ${out.down} down · nothing new${deckNote}`,
       artifacts,
+      work: { owed: out.checked, done: out.checked },
     };
   }
 
@@ -486,6 +494,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `${out.kept.length > 0 ? `. KEPT ${out.kept.length} card(s): ${out.kept.map((k) => `${k.cardId} — ${k.detail}`).join("; ")}` : ""}` +
         `${out.blobFailures.length > 0 ? `. FAILED to delete ${out.blobFailures.length} stored blob(s): ${out.blobFailures.map((f) => `${f.r2Key} — ${f.detail}`).join("; ")}` : ""}`,
       artifacts,
+      work: { owed: out.examined - out.spared.length, done: out.purged.length },
     };
   }
 
@@ -525,6 +534,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       // reach Network OS" are opposite facts and a bare count says neither.
       summary: `${out.resource}: ${out.detail}`,
       artifacts,
+      work: { owed: 1, done: out.ok ? 1 : 0 },
     };
   }
 
@@ -568,6 +578,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
             // the firm.
             : `${out.read} read${out.failed ? ` · ${out.failed} could not be read` : ""}${out.skipped ? ` · ${out.skipped} waiting for a company to be opened` : ""}${out.deferred ? ` · ${out.deferred} left for the next run` : ""}`,
       artifacts,
+      work: { owed: out.skipped === -1 ? OWED_UNREAD : out.read + out.failed, done: out.read },
     };
   }
 
@@ -591,19 +602,20 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       status: results.every((r) => r.ok) ? "SUCCEEDED" : "FAILED",
       summary: results.map((r) => `${r.calendarKey}${r.via ? ` (${r.via})` : ""}: ${r.detail}`).join(" · "),
       artifacts,
+      work: { owed: results.length, done: results.filter((r) => r.ok).length },
     };
   }
   if (job.job_key === "meet_ingest") {
     const { runMeetIngest } = await import("./meetIngest");
     const out = await runMeetIngest(env, { now });
     for (const r of out.read) artifacts.push({ kind: "MEET_CONFERENCE", ref_type: "meet_event_inbox", ref_id: r.conference_record, note: `${r.state}: ${r.detail}` });
-    return { status: out.ok ? "SUCCEEDED" : "FAILED", summary: out.summary, artifacts };
+    return { status: out.ok ? "SUCCEEDED" : "FAILED", summary: out.summary, artifacts, work: { owed: out.read.length, done: out.ok ? out.read.length : 0 } };
   }
 
   if (job.job_key === "productions_intro_note") {
     const { runIntroNote } = await import("./productions");
     const out = await runIntroNote(env);
-    return { status: out.status, summary: out.summary, artifacts };
+    return { status: out.status, summary: out.summary, artifacts, work: { owed: 1, done: out.status === "SUCCEEDED" ? 1 : 0 } };
   }
 
   /*
@@ -637,6 +649,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       // A skipped month is a success, not a no-op worth alerting on — the shelf is already stocked.
       summary: out.generated ? `Rooms: ${out.detail}` : out.detail,
       artifacts,
+      work: { owed: out.generated || out.backstopCaught ? 1 : 0, done: out.generated && !out.backstopCaught ? 1 : 0 },
     };
   }
 
@@ -657,6 +670,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         ? `Opened "${out.title}" on Walker's desk; the employee sweep works it within minutes and emails Scooter.`
         : `This month's card is already open or done: "${out.title}".`,
       artifacts,
+      work: { owed: 1, done: 1 },
     };
   }
 
@@ -676,6 +690,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         ? `Opened "${out.title}" on Walker's desk; the employee sweep works it within minutes and emails Scooter.`
         : `This week's card is already open or done: "${out.title}".`,
       artifacts,
+      work: { owed: 1, done: 1 },
     };
   }
 
@@ -689,15 +704,17 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
    */
   if (job.job_key === "chief_sent_today") {
     const { sendTodaysSentNotes } = await import("./chiefReplies");
-    return { status: "SUCCEEDED", summary: (await sendTodaysSentNotes(env, now)).join("\n"), artifacts };
+    const notes = await sendTodaysSentNotes(env, now);
+    return { status: "SUCCEEDED", summary: notes.lines.join("\n"), artifacts, work: { owed: notes.due, done: notes.emailed } };
   }
 
   if (job.job_key === "wren_weekly_learn") {
     const { readWeeklyLearn, describeWeeklyLearn } = await import("./weeklyLearn");
     const lines = describeWeeklyLearn(await readWeeklyLearn(env, now, job.firm_scope));
     const unread = lines.filter((l) => /: not read \(/.test(l)).length;
-    if (unread === 3) return { status: "FAILED", summary: lines.join("\n"), artifacts };
-    return { status: "SUCCEEDED", summary: lines.join("\n"), artifacts };
+    const work = { owed: 3, done: 3 - unread };
+    if (unread === 3) return { status: "FAILED", summary: lines.join("\n"), artifacts, work };
+    return { status: "SUCCEEDED", summary: lines.join("\n"), artifacts, work };
   }
 
   /*
@@ -714,6 +731,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         ? `Opened "${out.title}" on Preston's desk; the employee sweep works it within minutes.`
         : `This week's card is already open or done: "${out.title}".`,
       artifacts,
+      work: { owed: 1, done: 1 },
     };
   }
 
@@ -727,13 +745,13 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     const open = job.job_key === "tlc_topics" ? tlc.openTopicsCard : job.job_key === "tlc_brand_batch" ? tlc.openBrandBatchCard : tlc.openTrendStoryCard;
     const out = await open(env, now, job.firm_scope);
     if (out.cardId) artifacts.push({ kind: "WORK_CARD", ref_type: "work_card", ref_id: out.cardId });
-    return { status: "SUCCEEDED", summary: `The Learning Club: ${out.detail}.`, artifacts };
+    return { status: "SUCCEEDED", summary: `The Learning Club: ${out.detail}.`, artifacts, work: { owed: out.cardId ? 1 : 0, done: out.cardId ? 1 : 0 } };
   }
   if (job.job_key === "tlc_drip") {
     const { runDripPass, claimDripPass } = await import("./learningClub");
     // One pass at a time; a pass killed at the platform's limit is closed here, not left RUNNING for 30 minutes.
     const claim = await claimDripPass(env, job.id, runId);
-    if (!claim.ok) return { status: "SUCCEEDED", summary: `The Learning Club drip: ${claim.why}.`, artifacts };
+    if (!claim.ok) return { status: "SUCCEEDED", summary: `The Learning Club drip: ${claim.why}.`, artifacts, work: { owed: 1, done: 0, waitUntil: new Date(now.getTime() + 24 * 3_600_000).toISOString(), waitFor: "the drip pass already running" } };
     const out = await runDripPass(env, now, job.firm_scope);
     const d = out.drip;
     return {
@@ -760,6 +778,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `${d.gate.open ? "" : ` (sending is off: ${d.gate.reasons.join("; ")})`}; notice: ${out.notice}${d.replies ? `; ${d.replies}` : ""}` +
         `${claim.released ? `; closed ${claim.released} earlier pass(es) killed at the 15-minute limit` : ""}.`,
       artifacts,
+      work: { owed: d.due, done: d.due - (d.unaccounted?.length ?? 0) },
     };
   }
   if (job.job_key === "tlc_daily") {
@@ -773,6 +792,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         `brand email goes on the drip pass only` +
         `${out.failures.length ? `. FAILED: ${out.failures.join("; ")}` : "."}`,
       artifacts,
+      work: { owed: out.bookingPacksOpened.length + out.swapFlagged.length + out.goChecks.length + out.failures.length, done: out.bookingPacksOpened.length + out.swapFlagged.length + out.goChecks.length },
     };
   }
 
@@ -821,6 +841,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       summary: `${result.run.status}: ${result.run.items_kept} item(s) kept, ${result.run.items_duplicate} duplicate, ${result.run.sources_failed} source failure(s).${briefingNote}`,
       error: result.run.failure_reason ?? undefined,
       artifacts,
+      work: { owed: result.run.sources_attempted, done: result.run.sources_attempted - result.run.sources_failed },
     };
   }
 
@@ -845,6 +866,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       status: "SUCCEEDED",
       summary: `evaluated ${companies.length} portfolio company/companies; ${alerts} alert row(s) touched`,
       artifacts,
+      work: { owed: companies.length, done: companies.length },
     };
   }
 
@@ -866,9 +888,21 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
   if (payload.session === "DAILY_WAKE" && employeeId) {
     const { openChiefTurn } = await import("./partnerSession");
     const { sweepIdentity } = await import("./workSweep");
-    const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE",
-      "Start your day. Work from your mandate, your partner’s standing direction and what you can verify this run. Leave a short note with what moved and what needs attention.", job.firm_scope);
-    return { status: "SUCCEEDED", summary: "Filed the daily session for the work sweep.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }] };
+    let request = "Start your day. Work from your mandate, your partner’s standing direction and what you can verify this run. Leave a short note with what moved and what needs attention.";
+    // The chiefs' morning turn carries the supervision list: what did not do the work it owed (23 Dec 2026).
+    let supervision: Awaited<ReturnType<typeof prepareSupervision>> | null = null;
+    if (employeeId === "aie_wren" || employeeId === "aie_walker") {
+      try {
+        supervision = await prepareSupervision(env, employeeId, job.firm_scope, now);
+        request = `${request}\n\n${supervision.text}`;
+      } catch (err) {
+        console.error("supervision list not built", err instanceof Error ? err.message : String(err));
+        request = `${request}\n\nCOULD NOT CHECK: today's supervision list could not be built (NAMED STOP [SUPERVISION_UNREAD]). Nothing is proven; find why first.`;
+      }
+    }
+    const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope);
+    await supervision?.filed(cardId);
+    return { status: "SUCCEEDED", summary: "Filed the daily session for the work sweep.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
   }
   // A CHIEF'S OWN RECURRING WORK (chiefWork.ts): her words, run as an ordinary session for her partner.
   if (payload.session === "OWN" && employeeId && typeof payload.words === "string" && payload.words.trim()) {
@@ -876,7 +910,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     const { sweepIdentity } = await import("./workSweep");
     const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE",
       `Your own recurring work, set up at your partner's direction:\n"""\n${payload.words.trim()}\n"""`, job.firm_scope, payload.words);
-    return { status: "SUCCEEDED", summary: "Filed the chief's own recurring session.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }] };
+    return { status: "SUCCEEDED", summary: "Filed the chief's own recurring session.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
   }
 
   const { run } = await runAi(env, {
@@ -904,6 +938,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     status: run.status === "COMPLETED" ? "SUCCEEDED" : "FAILED",
     summary: `governed run ${run.status}${run.model ? ` on ${run.model}` : ""}`,
     error: run.failure_reason ?? undefined,
+    work: { owed: 1, done: run.status === "COMPLETED" ? 1 : 0 },
     aiRunId: run.id,
     artifacts,
   };
@@ -1108,7 +1143,7 @@ export async function runJob(
       .run();
   }
 
-  await finishRun(env, runId, finalStatus, outcome.summary, outcome.error ?? null, outcome.aiRunId ?? null);
+  await finishRun(env, runId, finalStatus, outcome.summary, outcome.error ?? null, outcome.aiRunId ?? null, outcome.work);
   // The schedule already advanced when this run was claimed. Advancing again here would skip a day
   // every time a job completed normally.
 
@@ -1148,11 +1183,12 @@ async function finishRun(
   summary: string,
   error: string | null,
   aiRunId: string | null,
+  work?: Work,
 ): Promise<void> {
   await env.WP_OS_DB.prepare(
-    "UPDATE job_run SET status = ?2, outcome_summary = ?3, error = ?4, ai_run_id = ?5, finished_at = ?6 WHERE id = ?1",
+    "UPDATE job_run SET status = ?2, outcome_summary = ?3, error = ?4, ai_run_id = ?5, finished_at = ?6, work_json = ?7 WHERE id = ?1",
   )
-    .bind(runId, status, summary, error, aiRunId, new Date().toISOString())
+    .bind(runId, status, summary, error, aiRunId, new Date().toISOString(), work ? JSON.stringify(work) : null)
     .run();
 }
 

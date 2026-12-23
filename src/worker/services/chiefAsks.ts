@@ -365,7 +365,7 @@ export interface DailyChaserResult {
   due: ChiefAskRow[];
 }
 
-function centralDateKey(now: Date): string {
+export function centralDateKey(now: Date): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: CHIEF_TIMEZONE,
     year: "numeric",
