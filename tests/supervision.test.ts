@@ -119,7 +119,7 @@ describe("Wren's morning turn", () => {
     await recordRun("network_sync", "FAILED", null, new Date(Date.now() - 60_000), SECRET_TITLE);
     await recordRun("productions_monthly", "FAILED", null, new Date(Date.now() - 60_000));
     await exec("INSERT INTO work_card (id, firm_scope, title, state, owner_type, owner_id, updated_at) VALUES ('wc_fixture_old', 'west-peek', ?1, 'OPEN', 'AI', 'aie_porter', '2026-01-05T00:00:00.000Z')", SECRET_TITLE);
-    const out = await runJob(env, sweepIdentity("west-peek"), "wren_daily_wake", { trigger: "MANUAL" });
+    const out = await runJob(env, { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, "wren_daily_wake", { trigger: "MANUAL" });
     expect(out.run.status).toBe("SUCCEEDED");
     expect(out.run.work_json).toBe('{"owed":1,"done":1}');
     const asked = await all<{ request_text: string }>("SELECT p.request_text FROM partner_session p JOIN work_card w ON w.id = p.work_card_id WHERE w.owner_id = ?1", "aie_wren");
