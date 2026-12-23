@@ -270,18 +270,22 @@ export async function replyToRequester(
   // — the same reading webPropertyChange's noticeFor uses; a question addressed to her is a question.
   const blockReason = outcome === "BLOCKED" ? (await env.WP_OS_DB.prepare("SELECT block_reason FROM work_card WHERE id = ?1").bind(card.id).first<{ block_reason: string | null }>())?.block_reason ?? null : null;
   const stuck = outcome === "BLOCKED" && (isTechnicalBlock(blockReason) || ["tried_and_could_not_finish", "stopped_part_way"].includes(blockReason ?? ""));
+  // A DAILY LIMIT IS NEITHER A QUESTION NOR A FAULT: nothing for the reader to decide, and "ask again tomorrow" is the whole reply.
+  const limited = outcome === "BLOCKED" && blockReason === "daily_limit_reached";
   const previewSection = porter?.previewLine ? [{ label: "Current preview", bullets: [porter.previewLine] }] : [];
   const email = composed
     ? { employee: who, what: composed.what, tldr: composed.tldr, tldrBullets: [...composed.tldrBullets], sections: composed.sections.map((s) => ({ label: s.label, bullets: [...s.bullets] })), details: composed.details ?? null, ask: composed.ask ?? null, chiefSpendSummary: composed.chiefSpendSummary ?? null, weeklyLearnLines: composed.weeklyLearnLines?.length ? [...composed.weeklyLearnLines] : null, runLogLines: composed.runLogLines?.length ? [...composed.runLogLines] : null, routedBy }
     : {
         employee: who,
         // A LANE FAULT IS "STUCK", NOT A QUESTION: the reader cannot answer it, and it says so.
-        what: outcome === "DONE" ? `done — ${asked}` : stuck ? `stuck — ${asked}` : `a question — ${asked}`,
+        what: outcome === "DONE" ? `done — ${asked}` : limited ? `waiting for tomorrow — ${asked}` : stuck ? `stuck — ${asked}` : `a question — ${asked}`,
         // A question waits on the partner: the ask in bold and its default, and ACTION REQUIRED (execEmail reads `ask`).
-        ask: outcome === "BLOCKED" && !stuck ? { reply: "Reply to this email with your answer, and I carry on", ifSilent: "I hold it where it is, carry on with anything that does not need you, and ask again in a couple of days" } : null,
+        ask: outcome === "BLOCKED" && !stuck && !limited ? { reply: "Reply to this email with your answer, and I carry on", ifSilent: "I hold it where it is, carry on with anything that does not need you, and ask again in a couple of days" } : null,
         tldr:
           outcome === "DONE"
             ? `Finished what you asked for: ${asked}. Nothing needs deciding unless you want more.`
+            : limited
+            ? `Today's limit is used up, so I could not do ${asked} today. Ask me again tomorrow; there is nothing for you to decide.`
             : stuck
               ? `I'm stuck on ${asked}: something on our side has to be fixed first. What stopped me is below.`
               : `One question before I go on with ${asked}.`,
@@ -289,7 +293,7 @@ export async function replyToRequester(
           { label: "What you asked", bullets: [asked] },
           outcome === "DONE"
             ? { label: "What I found", bullets: finding.length ? finding : ["Finished. The findings are on the card."] }
-            : { label: stuck ? "What stopped me" : "What I need from you", bullets: finding.length ? finding : ["One decision from you, and I carry on."] },
+            : { label: stuck || limited ? "What stopped me" : "What I need from you", bullets: finding.length ? finding : ["One decision from you, and I carry on."] },
           ...previewSection,
           ...(missing ? [missing] : []),
           ...(notes ? [notes] : []),
@@ -298,7 +302,9 @@ export async function replyToRequester(
             bullets:
               outcome === "DONE"
                 ? ["Nothing, unless you want it taken further — reply and say how.", `Everything done on it is on the card: ${cardLink}`]
-                : // R8 FOR EVERY KIND (0254): the way to clear it is a reply — never "on the card", never a link into the OS.
+                : limited
+                  ? ["Nothing to decide. Ask again tomorrow and I will pick it up then."]
+                  : // R8 FOR EVERY KIND (0254): the way to clear it is a reply — never "on the card", never a link into the OS.
                   ["Reply to this email with your answer and I carry on — nothing else is needed."],
           },
         ],

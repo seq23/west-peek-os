@@ -6,13 +6,15 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { askKey, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { centralDay, centralDayBounds } from "../src/shared/centralDay";
+import { resurfaceStaleBlocks } from "../src/worker/services/blocks";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
@@ -192,6 +194,148 @@ it("all asks failing (an ok report, every ask NOT_DONE) is a zero run too: one r
   expect(await sweep(id)).toMatchObject({ blocked: true });
   expect((await deskNotices(id))[0]!.title).toMatch(/the parking site is not on my list/);
   expect((await sessionRow(id)).report.asks!.map((a) => a.status)).toEqual(["NOT_DONE"]);
+});
+
+/** What the action log holds after a tool refused this run (agentActions.ts writes the same two rows). */
+async function toolRefused(runId: string, tool: string, code: string, at = new Date().toISOString()) {
+  const call = crypto.randomUUID();
+  for (const [phase, outcome, outcomeCode] of [["DECIDED", "PENDING", null], ["FINISHED", "REFUSED", code]] as const) {
+    await env.WP_OS_DB.prepare(`INSERT INTO agent_action_log (id, call_id, phase, agent_id, run_id, tool, kind, decision, reason, outcome, outcome_code, central_day, created_at)
+      VALUES (?1, ?2, ?3, 'aie_wren', ?4, ?5, 'internal', 'ALLOW', 'ALLOWED', ?6, ?7, ?8, ?9)`)
+      .bind(`aal_${crypto.randomUUID()}`, call, phase, runId, tool, outcome, outcomeCode, centralDay(new Date(at)), at).run();
+  }
+}
+const notDone = (...asks: [string, string][]) => ({ phase: "SESSION", status: "ok", asks: asks.map(([words, why]) => ({ words, status: "NOT_DONE", why })) });
+const BRIEFING_LINE = "That is 2 briefings today, which is the most I write in a day. Ask again tomorrow.";
+
+/** Two real briefings on today's record, so the real tool refuses and the real action log says why. */
+async function briefingLimitHit(runId: string) {
+  for (const n of [1, 2]) await env.WP_OS_DB.prepare(`INSERT INTO briefing_request (id, firm_scope, firm_user_id, chief_id, kind, window_start, window_end, status, headline, body_md, deadline_at, central_day, created_at)
+      VALUES (?1, 'west-peek', ?2, 'aie_wren', 'weekly', '2026-01-01', '2026-01-08', 'READY', 'h', 'b', ?3, ?4, ?3)`)
+    .bind(`brf_limit_${runId}_${n}`, owner.firmUserId, new Date().toISOString(), centralDay()).run();
+  const tool = await request("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL,
+    { run_id: runId, attempt_count: 1, device_id: device, tool: "briefing", args: { kind: "weekly" } });
+  expect(await tool.json()).toMatchObject({ ok: false, code: "DAILY_LIMIT" });
+}
+const cardRow = (id: string) => env.WP_OS_DB.prepare("SELECT state, block_reason, block_nag_at, waiting_until FROM work_card WHERE id = ?1").bind(id)
+  .first<{ state: string; block_reason: string | null; block_nag_at: string | null; waiting_until: string | null }>();
+const PARTNER_DESKS = [...new Set(PARTNERS.map((p) => p.firmUserId))].sort();
+
+it("a daily limit blocks on the FIRST try: both partners are told at once, the card is not nagged, and nothing runs again, even after midnight", async () => {
+  const { id, runId } = await wrenTurn("Brief me on emerging managers");
+  await briefingLimitHit(runId);
+  await macReports(runId, notDone(["Brief me on emerging managers", BRIEFING_LINE]));
+  const before = await sessionRow(id);
+
+  const out = await sweep(id);
+  expect(out).toMatchObject({ finished: false, blocked: true, progressed: false });
+  expect(out.detail).not.toMatch(/Retrying once/);
+  expect(await cardRow(id)).toMatchObject({ state: "BLOCKED", block_reason: "daily_limit_reached", waiting_until: null });
+  // Told that day: an in-app notice on BOTH partners' desks that names the limit and says to ask tomorrow, with nothing to decide.
+  const notes = await deskNotices(id);
+  expect(notes.map((n) => n.firm_user_id).sort()).toEqual(PARTNER_DESKS);
+  for (const n of notes) expect(n.title).toMatch(/daily limit on briefings is used up\. Ask again tomorrow\./);
+  // Nothing rings again: the 0255 trigger gives every BLOCKED card a nag clock, so the resurface sweep must skip this reason.
+  await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = NULL WHERE id <> ?1").bind(id).run();
+  expect((await resurfaceStaleBlocks(env, new Date(Date.now() + 10 * 86_400_000))).map((r) => r.id)).not.toContain(id);
+  expect(await deskNotices(id)).toHaveLength(PARTNER_DESKS.length);
+  // Not a zero run, no spent allowance, and no second run (a retry would re-run the briefing the limit refused).
+  const after = await sessionRow(id);
+  expect(after.run_count).toBe(before.run_count);
+  expect(after.report.zero_runs).toBeUndefined();
+  expect(await runsOf(id)).toHaveLength(1);
+  // Past Central midnight: still no run is queued, so no briefing arrives that he was not told about.
+  const { end } = centralDayBounds(centralDay());
+  await runPartnerSessionCard(env, await sweepCard(id) as never, new Date(Date.parse(end) + 1000));
+  expect((await runsOf(id)).map((r) => r.status)).toEqual(["REPORTED"]);
+  expect((await sessionRow(id)).run_count).toBe(before.run_count);
+});
+
+it("the outside-email limit blocks the same way and names outside email", async () => {
+  const { id, runId } = await wrenTurn("Write to the venue");
+  await toolRefused(runId, "correspondence", "CORRESPONDENCE_DAILY_LIMIT");
+  await macReports(runId, notDone(["Write to the venue", "the daily limit for outside email is used up"]));
+  expect(await sweep(id)).toMatchObject({ blocked: true, finished: false });
+  expect(await cardRow(id)).toMatchObject({ state: "BLOCKED", block_reason: "daily_limit_reached" });
+  expect((await deskNotices(id))[0]!.title).toMatch(/daily limit on outside email is used up\. Ask again tomorrow\./);
+  expect(await runsOf(id)).toHaveLength(1);
+});
+
+it("the email to the partner who asked names the limit, says to ask again tomorrow, and asks nothing of him", async () => {
+  const live = makeTestEnv(db.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+  const sent: Array<{ to: string; subject: string; text: string }> = [];
+  vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).includes("api.resend.com")) {
+      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+      sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
+      return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
+    }
+    throw new Error(`unexpected fetch in test: ${String(url)}`);
+  });
+  try {
+    const { id, runId } = await wrenTurn("Brief me on emerging managers");
+    // The ask came by email, so the sweep's own announcement is the notice (stopOnDailyLimit adds none).
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(id).run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(id, owner.email).run();
+    await briefingLimitHit(runId);
+    await macReports(runId, notDone(["Brief me on emerging managers", BRIEFING_LINE]));
+    const out = await runPartnerSessionCard(live, await sweepCard(id) as never);
+    expect(out).toMatchObject({ blocked: true, finished: false });
+    expect(await deskNotices(id)).toEqual([]);
+    const card = await cardRow(id);
+    expect(card).toMatchObject({ state: "BLOCKED", block_reason: "daily_limit_reached" });
+    const { announceOutcome } = await import("../src/worker/services/workSweep");
+    await announceOutcome(live, await sweepCard(id) as never, "BLOCKED", out.detail);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe(owner.email);
+    expect(sent[0]!.subject).toMatch(/waiting for tomorrow/i);
+    expect(sent[0]!.subject).not.toMatch(/a question|stuck|ACTION REQUIRED/i);
+    expect(sent[0]!.text).toMatch(/limit on briefings is used up/i);
+    expect(sent[0]!.text).toMatch(/ask (me )?again tomorrow/i);
+    expect(sent[0]!.text).toMatch(/nothing (for you )?to decide/i);
+    expect(sent[0]!.text).not.toMatch(/ACTION REQUIRED|NOT LIVE UNTIL YOU REPLY|Reply to this email with your answer|Say whether to try again|drop it/i);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("only a proven limit stops the card: another ask that failed for its own reason, the chief's word with no refusal on record, or a log that cannot be read is retried as before", async () => {
+  const mixed = await wrenTurn("Brief me; renew the parking pass");
+  await toolRefused(mixed.runId, "briefing", "DAILY_LIMIT");
+  await macReports(mixed.runId, notDone(["Brief me", BRIEFING_LINE], ["Renew the parking pass", "the site did not load"]));
+  expect((await sweep(mixed.id)).detail).toMatch(/Retrying once/);
+  const unproven = await wrenTurn("Renew the parking pass");
+  await macReports(unproven.runId, notDone(["Renew the parking pass", "I think there is a daily limit"]));
+  expect((await sweep(unproven.id)).detail).toMatch(/Retrying once/);
+  expect((await cardRow(unproven.id))?.block_reason).not.toBe("daily_limit_reached");
+  const outage = await wrenTurn("Brief me on funds");
+  await toolRefused(outage.runId, "briefing", "DAILY_LIMIT");
+  await macReports(outage.runId, notDone(["Brief me on funds", BRIEFING_LINE]));
+  const unreadable = { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, { get(target, key) {
+    const value = Reflect.get(target, key);
+    if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+    return (sql: string) => { if (/FROM agent_action_log/.test(sql)) throw new Error("D1 unavailable"); return target.prepare(sql); };
+  } }) } as Env;
+  expect((await runPartnerSessionCard(unreadable, await sweepCard(outage.id) as never)).detail).toMatch(/Retrying once/);
+  expect((await cardRow(outage.id))?.block_reason).not.toBe("daily_limit_reached");
+});
+
+it("two asks that both met the limit stop on the first try; a card with an earlier finished ask finishes with it and holds nothing", async () => {
+  const both = await wrenTurn("Brief me twice");
+  await toolRefused(both.runId, "briefing", "DAILY_LIMIT");
+  await macReports(both.runId, notDone(["Brief me on funds", BRIEFING_LINE], ["Brief me on brands", BRIEFING_LINE]));
+  expect(await sweep(both.id)).toMatchObject({ blocked: true, finished: false });
+  expect((await cardRow(both.id))?.block_reason).toBe("daily_limit_reached");
+
+  const part = await wrenTurn("Tidy the labels; brief me");
+  expect((await saveAsk(part.runId, { words: "Tidy the labels", status: "DONE", why: "done" })).body.ok).toBe(true);
+  await toolRefused(part.runId, "briefing", "DAILY_LIMIT");
+  await macReports(part.runId, notDone(["Brief me", BRIEFING_LINE]));
+  const out = await sweep(part.id);
+  expect(out).toMatchObject({ finished: true, blocked: false });
+  expect((await sweepCard(part.id)).state).toBe("DONE");
+  expect((await cardRow(part.id))?.block_reason).not.toBe("daily_limit_reached");
+  expect(await runsOf(part.id)).toHaveLength(1);
 });
 
 it("outage: a save the store cannot write is 'not saved', never kept; with nothing saved the run is a zero run, never done", async () => {

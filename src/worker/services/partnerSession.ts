@@ -29,7 +29,7 @@ import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
-import { notifyQuietly } from "./notifications";
+import { notifyPartners, notifyQuietly } from "./notifications";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { BLOCK_PROVIDERS, PARTNER_ANSWER_MAX, type BlockReason } from "../../shared/work/blocks";
@@ -576,6 +576,51 @@ export function whereAsksStand(why: string, asks: readonly SessionAsk[]): string
 }
 
 /**
+ * WHICH DAILY LIMIT STOPPED THIS RUN, in his words ("briefings", "outside email"), or null when something else did.
+ * The proof is the action log's own refusal code on this run (agentActions.ts), never the chief's wording alone. With
+ * several asks each must give the limit as its reason, so work that could still go today is retried as before.
+ */
+async function dailyLimitHit(env: Env, runId: string, asks: readonly SessionAsk[]): Promise<string | null> {
+  // A log that cannot be read is "not proven": the run is retried as before, never stopped on the chief's word.
+  let hit: { code: string } | null = null;
+  try {
+    hit = await env.WP_OS_DB.prepare(`SELECT outcome_code AS code FROM agent_action_log
+      WHERE run_id = ?1 AND phase = 'FINISHED' AND outcome = 'REFUSED' AND outcome_code IN ('DAILY_LIMIT', 'CORRESPONDENCE_DAILY_LIMIT')
+      ORDER BY created_at DESC LIMIT 1`).bind(runId).first<{ code: string }>();
+  } catch {
+    return null;
+  }
+  if (!hit || !asks.length) return null;
+  const named = (a: SessionAsk) => /\bDAILY_LIMIT\b/.test(a.why) || /daily.limit|limit for today|today's limit|most I write in a day/i.test(a.why);
+  if (asks.length > 1 && !asks.every(named)) return null;
+  return hit.code === "CORRESPONDENCE_DAILY_LIMIT" ? "outside email" : "briefings";
+}
+
+/**
+ * THE FIRST TRY BLOCKS (her rule: a refusal that cannot change on a retry blocks at once). The block email names the limit
+ * and says "ask again tomorrow"; nothing is asked of him and nothing runs again by itself. A run with any finished ask is not a zero run: it finishes
+ * as usual and the unfinished ask is reported not done. A session that did not come from an email has no
+ * announcing email, so both partners' desks are told here.
+ */
+async function stopOnDailyLimit(env: Env, card: SessionCard, run: SeatRunRow, limit: string): Promise<SessionOutcome> {
+  const row = (await readSession(env, card.id))!;
+  await appendEvent(env, {
+    eventType: "partner_session.zero_run", actorType: "system", actorId: "partner_session", objectType: "work_card", objectId: card.id,
+    firmScope: card.firm_scope, payload: { run_id: run.id, retry: false, cause: `daily limit on ${limit}` },
+  });
+  if (row.source !== "EMAIL") {
+    const chief = chiefSessionFor(card.owner_id)?.employee.name ?? "The chief of staff";
+    await notifyPartners(env, {
+      kind: "EMPLOYEE_EXCEPTION", severity: "INFO",
+      title: `${chief} could not do "${card.title.slice(0, 80)}" today: the daily limit on ${limit} is used up. Ask again tomorrow.`.slice(0, 300),
+      body: "Nothing for you to decide. It does not run again by itself.",
+      objectType: "work_card", objectId: card.id, dedupeKey: `chief_daily_limit:${card.id}:${run.id}`, firmScope: card.firm_scope,
+    });
+  }
+  return stopSession(env, card, "daily_limit_reached", limit);
+}
+
+/**
  * A RUN THAT FINISHED NOTHING (28 Nov 2026): no ask done, saved or still running. It gets ONE automatic retry, never
  * a loop: `zero_runs` on the row counts it, and only progress or his new words reset it. A second one in a row puts
  * one plain line on Sequoia's desk naming the cause, and the card stops with whatever earlier runs finished (asks
@@ -754,6 +799,10 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // Progress resets the zero count; a run that finished nothing keeps it for afterZeroRun.
   await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
     .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })).run();
+  // A DAILY LIMIT CANNOT CHANGE ON A RETRY: the card stops on the first try and tells him (stopOnDailyLimit). Never a hold
+  // that re-runs by itself after midnight: a briefing is on demand only, and he must hear today that it will not happen.
+  const limit = zero ? await dailyLimitHit(env, run.id, report.asks) : null;
+  if (limit) return stopOnDailyLimit(env, card, run, limit);
   if (zero) return afterZeroRun(env, card, run, report.asks.map((a) => a.why).filter(Boolean).join("; ").slice(0, 240) || "every ask came back not done", now,
     await briefingFailuresTold(env, card.owner_id, report.asks));
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
