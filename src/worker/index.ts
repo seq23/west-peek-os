@@ -667,7 +667,11 @@ async function handleHealth(ctx: RouteContext): Promise<Response> {
     ).first<{ migration: string }>();
     d1 = { reachable: true, schemaVersion: row?.migration ?? null };
   } catch (err) {
-    d1 = { reachable: false, schemaVersion: null, error: err instanceof Error ? err.message : String(err) };
+    // The route is unauthenticated, so the raw driver message (table names, SQL, binding text) is
+    // logged for the operator and never returned to the caller (OWASP A05 / A09: no internal detail
+    // in an error body). The caller learns only that D1 was unreachable.
+    console.error("health: D1 probe failed", err instanceof Error ? err.message : String(err));
+    d1 = { reachable: false, schemaVersion: null, error: "d1_unreachable" };
   }
 
   return json({

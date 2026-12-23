@@ -103,6 +103,26 @@ describe("GET /api/health", () => {
     expect(body.bindings.WP_OS_DB).toBe(true);
   });
 
+  it("when D1 fails, answers ok:false with a fixed code and never the driver's message", async () => {
+    const secretText = "no such table: private_lp_secret_table_9 (SQLITE_ERROR) at /srv/db.sql";
+    const broken = {
+      ...env,
+      WP_OS_DB: {
+        prepare() {
+          throw new Error(secretText);
+        },
+      },
+    } as unknown as Env;
+    const res = await handleRequest(req("/api/health"), broken);
+    const raw = await res.text();
+    const body = JSON.parse(raw) as { ok: boolean; d1: { reachable: boolean; error?: string } };
+    expect(body.ok).toBe(false);
+    expect(body.d1.reachable).toBe(false);
+    expect(body.d1.error).toBe("d1_unreachable");
+    expect(raw).not.toContain("private_lp_secret_table_9");
+    expect(raw).not.toContain("SQLITE_ERROR");
+  });
+
   it("degrades cleanly when optional bindings are absent (reported, not fatal)", async () => {
     const res = await handleRequest(req("/api/health"), env);
     const body = (await res.json()) as { ok: boolean; bindings: Record<string, boolean> };
