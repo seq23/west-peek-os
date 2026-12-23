@@ -95,7 +95,7 @@ const exec = (sql: string, ...binds: unknown[]) => env.WP_OS_DB.prepare(sql).bin
 const jobId = async (key: string) => (await all<{ id: string }>("SELECT id FROM scheduled_job WHERE job_key = ?1", key))[0]!.id;
 async function recordRun(key: string, status: string, work: object | null, at: Date, error: string | null = null) {
   await exec(
-    "INSERT INTO job_run (id, job_id, idempotency_key, status, trigger, outcome_summary, error, work_json, started_at, finished_at) VALUES (?1, ?2, ?1, ?3, 'SCHEDULED', '', ?4, ?5, ?6, ?6)",
+    "INSERT INTO job_run (id, job_id, idempotency_key, status, trigger_kind, requested_by, outcome_summary, error, work_json, started_at, finished_at) VALUES (?1, ?2, ?1, ?3, 'SCHEDULED', 'system', '', ?4, ?5, ?6, ?6)",
     `jr_${crypto.randomUUID()}`, await jobId(key), status, error, work ? JSON.stringify(work) : null, at.toISOString(),
   );
 }
@@ -111,6 +111,7 @@ afterAll(async () => disposeTestDb(t));
 beforeEach(async () => {
   await exec("DELETE FROM supervision_line");
   await exec("DELETE FROM supervision_day");
+  await exec("DELETE FROM job_run_artifact");
   await exec("DELETE FROM job_run");
 });
 
@@ -118,7 +119,7 @@ describe("Wren's morning turn", () => {
   it("carries the list on the real wake, records it once, and keeps card titles and error text out", async () => {
     await recordRun("network_sync", "FAILED", null, new Date(Date.now() - 60_000), SECRET_TITLE);
     await recordRun("productions_monthly", "FAILED", null, new Date(Date.now() - 60_000));
-    await exec("INSERT INTO work_card (id, firm_scope, title, state, owner_type, owner_id, updated_at) VALUES ('wc_fixture_old', 'west-peek', ?1, 'OPEN', 'AI', 'aie_porter', '2026-01-05T00:00:00.000Z')", SECRET_TITLE);
+    await exec("INSERT INTO work_card (id, firm_scope, title, state, owner_type, owner_id, created_by, updated_at) VALUES ('wc_fixture_old', 'west-peek', ?1, 'OPEN', 'AI', 'aie_porter', 'fu_scooter_taylor', '2026-01-05T00:00:00.000Z')", SECRET_TITLE);
     const out = await runJob(env, { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, "wren_daily_wake", { trigger: "MANUAL" });
     expect(out.run.status).toBe("SUCCEEDED");
     expect(out.run.work_json).toBe('{"owed":1,"done":1}');
@@ -136,6 +137,15 @@ describe("Wren's morning turn", () => {
     expect(again.text).toContain("Network");
     expect(await lines()).toHaveLength(rows.length);
     await exec("DELETE FROM work_card WHERE id = 'wc_fixture_old'");
+  });
+
+  it("lets Walker's turn run with nothing of his own to mark", async () => {
+    await exec("UPDATE scheduled_job SET status = 'ACTIVE' WHERE job_key = 'walker_daily_wake'");
+    const walker = await runJob(env, { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, "walker_daily_wake", { trigger: "MANUAL" });
+    expect(walker.run.error).toBeNull();
+    expect(walker.run.status).toBe("SUCCEEDED");
+    expect(await all("SELECT day FROM supervision_day")).toHaveLength(0);
+    await exec("UPDATE scheduled_job SET status = 'PAUSED' WHERE job_key = 'walker_daily_wake'");
   });
 
   it("closes a line only when a later run proves the work", async () => {

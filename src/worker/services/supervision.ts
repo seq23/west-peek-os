@@ -133,14 +133,16 @@ export async function prepareSupervision(env: Env, chief: Chief, firmScope: stri
     text: listText({ chief, open, closed, units, walkerAwake: awake, now }),
     filed: async (cardId: string) => {
       const mine = open.filter((l) => !l.waiting && holderOf(l, awake, now) === chief);
-      await db.batch([
+      const marks = [
         ...mine.map((l) => db.prepare("UPDATE supervision_line SET routed_at = COALESCE(routed_at, ?2), routed_card_id = COALESCE(routed_card_id, ?3) WHERE id = ?1")
           .bind(l.id, now.toISOString(), cardId)),
         ...(chief === "aie_wren"
           ? [db.prepare("INSERT OR REPLACE INTO supervision_day (firm_scope, day, written_at, card_id) VALUES (?1, ?2, ?3, ?4)")
               .bind(firmScope, centralDateKey(now), now.toISOString(), cardId)]
           : []),
-      ]);
+      ];
+      // Walker with nothing of his own writes nothing, and D1 refuses an empty batch.
+      if (marks.length) await db.batch(marks);
     },
   };
 }
