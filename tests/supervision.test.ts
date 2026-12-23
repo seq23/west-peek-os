@@ -283,9 +283,9 @@ describe("Wren's morning turn", () => {
     await event("scheduled_job.activated", wake, "2026-12-16T19:00:00.000Z");
     expect(await state("2026-12-17T15:00:00.000Z")).toBe("OK");
     expect(await state("2026-12-18T15:00:00.000Z")).toBe("DOWN");
-    await exec("UPDATE chief_setting SET updated_at = '2026-12-17T19:00:00.000Z' WHERE chief_id = 'aie_wren' AND key = 'reminders_off'");
+    await exec("INSERT INTO chief_setting (chief_id, key, value, updated_by, updated_at) VALUES ('aie_wren', 'reminders_off', '0', 'fu_fixture', '2026-12-17T19:00:00.000Z')");
     expect(await state("2026-12-18T15:00:00.000Z")).toBe("OK");
-    await exec("UPDATE chief_setting SET updated_at = '2026-12-01T00:00:00.000Z' WHERE chief_id = 'aie_wren' AND key = 'reminders_off'");
+    await exec("DELETE FROM chief_setting WHERE chief_id = 'aie_wren' AND key = 'reminders_off'");
     await exec("UPDATE owner_operating_control SET stopped = 1 WHERE id = 1");
     expect(await state("2026-12-18T15:00:00.000Z")).toBe("OK");
     await exec("UPDATE owner_operating_control SET stopped = 0 WHERE id = 1");
