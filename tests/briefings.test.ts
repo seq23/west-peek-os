@@ -5,10 +5,12 @@ import { handleRequest } from "../src/worker/index";
 import type { Env } from "../src/worker/env";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { CHIEF_MCP_TOOLS } from "../scripts/duties/partner-session.mjs";
-import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import { parkRun, reportRun } from "../src/worker/ai/subscriptionSeats";
 import { startBriefing, sweepBriefings, BRIEFINGS_PER_DAY } from "../src/worker/services/briefings";
 import { BRIEFING_DEADLINE_MINUTES, INTERNAL_FOOTER, NOT_COVERED_LINE } from "../src/shared/briefings/briefingRules.mjs";
 import { readFileSync } from "node:fs";
+import { drainBriefings, settleBriefings } from "../scripts/chiefs/briefing.mjs";
+import { sweepOnce } from "../src/worker/services/workSweep";
 
 /**
  * ON-DEMAND BRIEFINGS, the Worker's side: the row is the promise. A request is started only by a partner's own ask, one at a time,
@@ -310,5 +312,70 @@ describe("the private page", () => {
     const page = await getPage(id, owner.email);
     expect(page.status).toBe(200);
     expect(page.body.body_md).toBeNull();
+  });
+});
+
+describe("one failed briefing, one failure email", () => {
+  const WORDS = "TEST briefing please";
+  /** The Mac's side of one run, with the real pipeline door: the briefing starts, fails, and its real ending goes into the report. */
+  async function failedTurn(run: { run_id: string; device_id: string; attempt_count: number }, others: Array<Record<string, unknown>> = []) {
+    const { body } = await callTool(run, "briefing", { kind: "weekly" });
+    expect(body.status).toBe("started");
+    const outcomes = await drainBriefings([body.id], () => ({ step: async (op: string, extra: object) => (await callTool(run, "briefing_pipeline", { op, id: body.id, ...extra })).body,
+      context: async () => null, signal: new AbortController().signal }) as never);
+    const result = settleBriefings({ phase: "SESSION", status: "ok", reply: "Started.", asks: [{ words: WORDS, status: "DONE", briefing: true }, ...others] }, outcomes);
+    expect((await reportRun(env, { runId: run.run_id, deviceId: run.device_id, outputText: JSON.stringify(result) })).accepted).toBe(true);
+  }
+  const cardOf = async (runId: string) => (await env.WP_OS_DB.prepare("SELECT c.id, c.state FROM work_card c JOIN subscription_seat_run r ON r.work_card_id = c.id WHERE r.id = ?1").bind(runId).first<{ id: string; state: string }>())!;
+  const runsOf = async (cardId: string) => (await env.WP_OS_DB.prepare("SELECT id, status FROM subscription_seat_run WHERE work_card_id = ?1 ORDER BY created_at, rowid").bind(cardId).all<{ id: string; status: string }>()).results;
+  async function emailedCard() {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED'").run();
+    const run = await openSession("aie_wren", "EMAIL");
+    const { id } = await cardOf(run.run_id);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET owner_type = 'AI' WHERE id = ?1").bind(id).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 1 WHERE work_card_id = ?1").bind(id).run();
+    return { run, id };
+  }
+  /** Sweep; when a rerun was parked, the Mac takes it and its briefing fails the same way; sweep again. */
+  async function sweepThrough(cardId: string, others: Array<Record<string, unknown>> = []) {
+    let now = Date.now();
+    await sweepOnce(env, new Date(now), {}, { housekeeping: false });
+    const next = (await runsOf(cardId)).find((r) => r.status === "QUEUED");
+    if (!next) return;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1").bind(next.id, device, new Date().toISOString()).run();
+    await failedTurn({ run_id: next.id, device_id: device, attempt_count: 1 }, others);
+    now += 60 * 60_000;
+    await sweepOnce(env, new Date(now), {}, { housekeeping: false });
+  }
+
+  it("a lasting cause emails the partner once in total: no automatic rerun, no second 'stuck' email, and the card is stopped, not done", async () => {
+    const { run, id } = await emailedCard();
+    await failedTurn(run);
+    expect(mails).toHaveLength(1);
+    await sweepThrough(id);
+    expect(mails.map((m) => m.subject)).toEqual(["Wren: the briefing did not finish"]);
+    expect(await runsOf(id)).toHaveLength(1);
+    expect((await cardOf(run.run_id)).state).toBe("BLOCKED");
+    expect(await allRows()).toHaveLength(1);
+  });
+
+  it("another ask that was not done is still answered: the failure is not rerun, and the stop is emailed", async () => {
+    const { run, id } = await emailedCard();
+    const other = [{ words: "Renew the parking pass", status: "NOT_DONE", why: "the parking site is not on my list" }];
+    await failedTurn(run, other);
+    await sweepThrough(id, other);
+    expect(mails.filter((m) => m.subject === "Wren: the briefing did not finish")).toHaveLength(1);
+    expect(mails).toHaveLength(2);
+    expect(mails[1]!.text).toContain("Renew the parking pass");
+  });
+
+  it("mail down: the failure email never went, so he was told nothing and the one retry still runs", async () => {
+    const { run, id } = await emailedCard();
+    mailDown = true;
+    await failedTurn(run);
+    mailDown = false;
+    await sweepOnce(env, new Date(), {}, { housekeeping: false });
+    expect(mails).toHaveLength(0);
+    expect(await runsOf(id)).toHaveLength(2);
   });
 });

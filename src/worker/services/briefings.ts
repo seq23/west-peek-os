@@ -184,6 +184,14 @@ export async function failBriefing(env: Env, row: Row, reason: string, now: Date
   await appendEvent(env, { eventType: "briefing.failed", actorType: "system", actorId: "briefing_sweep", objectType: "briefing_request", objectId: row.id, firmScope: row.firm_scope, payload: { kind: row.kind, reason: why } }).catch(() => undefined);
 }
 
+/** Which of these briefings failed AND had their failure email go out. One still open, or whose email did not go, is not told. */
+export async function failuresEmailed(env: Env, chief: string | null, ids: readonly string[]): Promise<Set<string>> {
+  if (!chief || !ids.length) return new Set();
+  const rows = await env.WP_OS_DB.prepare(`SELECT id FROM briefing_request WHERE chief_id = ?1 AND status = 'FAILED' AND notified_at IS NOT NULL
+      AND id IN (SELECT value FROM json_each(?2))`).bind(chief, JSON.stringify(ids)).all<{ id: string }>();
+  return new Set((rows.results ?? []).map((r) => r.id));
+}
+
 async function tellPartnerOf(env: Env, row: Row, what: "ready" | "failed"): Promise<boolean> {
   const session = chiefSessionFor(row.chief_id);
   if (!session) return false;
