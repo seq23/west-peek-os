@@ -59,7 +59,7 @@ export function namesOf(units: ReadonlyArray<{ name: string }>): string {
 
 export interface Reconciled {
   open: Array<Line & { isNew: boolean; waiting: boolean }>;
-  closed: Array<{ line: Line; reason: "proven" | "moved" | "off" }>;
+  closed: Array<{ line: Line; reason: "proven" | "cleared" | "moved" | "off" }>;
 }
 
 /** Yesterday's open lines against what the work says now. */
@@ -103,7 +103,8 @@ export function reconcile(previous: readonly Line[], units: readonly Unit[], now
     });
     if (left.length === 0) {
       // Switched off is not fixed: it drops without ever being reported as proven.
-      closed.push({ line, reason: line.units.some((u) => byId.get(u.id)?.state === "off") ? "off" : "proven" });
+      const cardsOnly = line.units.every((u) => u.id.startsWith("agent:"));
+      closed.push({ line, reason: line.units.some((u) => byId.get(u.id)?.state === "off") ? "off" : cardsOnly ? "cleared" : "proven" });
     } else if (left.every((u) => byId.get(u.id) && causeOf(byId.get(u.id)!))) {
       moved.push(line);
     } else {
@@ -185,15 +186,17 @@ export function listText(a: {
   const inScope = (chief: Chief): boolean => a.chief === "aie_wren" || chief === a.chief;
   const fixed = a.closed.filter((c) => c.reason === "proven" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
   const off = a.closed.filter((c) => c.reason === "off" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
+  const cleared = a.closed.filter((c) => c.reason === "cleared" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
   const unproven = a.units.filter((u) => u.state === "unproven" && inScope(u.chief));
   return [
     a.chief === "aie_wren"
-      ? "SUPERVISION LIST (you answer for every agent, Walker included). A line closes only when a later run proves the work was done."
+      ? "SUPERVISION LIST (you answer for every agent, Walker included). A job line closes only when a later run proves the work was done."
       : "SUPERVISION LIST (your own area). What you have not cleared in one working day goes to Wren, not to a partner.",
     rows.length ? rows.join("\n") : "Nothing owed was missed.",
     "A blocked card already rings you from the stuck tail: never open a second card for one.",
     fixed.length ? `Proven fixed: ${fixed.join("; ")}.` : "",
     off.length ? `Switched off, so dropped without being fixed: ${off.join("; ")}.` : "",
+    cleared.length ? `Card lines closed, which is not proof of a fix (moved, finished, cancelled, held or now with a partner): ${cleared.join("; ")}.` : "",
     unproven.length ? `Not proven either way (no count of work owed): ${unproven.length}. ${unproven.map((u) => u.name).join(", ")}.` : "",
   ].filter(Boolean).join("\n");
 }

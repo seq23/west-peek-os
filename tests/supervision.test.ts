@@ -65,6 +65,13 @@ describe("the list", () => {
     const text = listText({ chief: "aie_wren", ...off, units: [], walkerAwake: false, now: NOW });
     expect(text).not.toContain("Proven fixed");
     expect(text).toContain("dropped without being fixed");
+    const cards = lineOf(unit({ id: "agent:aie_wren:aie_wren", code: "WORK_LEFT" }));
+    for (const units of [[], [unit({ id: "agent:aie_wren:aie_wren", state: "nothing_owed", code: undefined })]]) {
+      const next = reconcile([cards], units, NOW, id);
+      const said = listText({ chief: "aie_wren", ...next, units: [], walkerAwake: false, now: NOW });
+      expect(said).toContain("Card lines closed, which is not proof of a fix");
+      expect(said).not.toContain("Proven fixed");
+    }
   });
   it("gives Walker's line to Wren while he is paused, and after one working day when he is not", () => {
     expect(ownerOfJob("productions_monthly")).toBe("aie_walker");
