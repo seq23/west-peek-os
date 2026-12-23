@@ -106,7 +106,7 @@ export async function drainBriefings(ids, makeDeps, log = () => {}) {
   for (const id of ids) {
     const r = await runBriefing(id, { log, ...makeDeps(id) });
     log(`briefing ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`);
-    results.push(r);
+    results.push({ ...r, id });
   }
   return results;
 }
@@ -115,6 +115,7 @@ export async function drainBriefings(ids, makeDeps, log = () => {}) {
  * The chief ends its turn saying "started"; the briefing then finishes or fails before that reply is sent. This puts the
  * real ending into the result, so a failed briefing is never reported as done and a finished one is never "on its way".
  * The ask is the one the chief marked `briefing: true`; else the only ask; else the ones that speak of a briefing.
+ * A failed one also carries its request's id (`failed_briefing`), so the Worker can see its failure email already went.
  */
 export function settleBriefings(result, outcomes) {
   if (result?.status !== "ok" || !outcomes?.length) return result;
@@ -122,10 +123,11 @@ export function settleBriefings(result, outcomes) {
   const line = failed.length
     ? `The briefing is not done: ${failed.map((o) => (o.outcome === "closed" ? "it was closed before it finished" : o.reason ?? "it stopped")).join("; ")}. Ask me again and I will start a new one.`
     : "The briefing is written. The link is in its own email to you.";
+  const failedId = failed.find((o) => o.id)?.id;
   const asks = result.asks;
   const marked = asks.filter((a) => a?.briefing === true);
   const mine = marked.length ? marked : asks.length === 1 ? asks : asks.filter((a) => /brief/i.test(`${a?.words ?? ""} ${a?.why ?? ""}`));
   return { ...result,
-    asks: asks.map((a) => (mine.includes(a) ? { ...a, status: failed.length ? "NOT_DONE" : "DONE", why: line } : a)),
+    asks: asks.map((a) => (mine.includes(a) ? { ...a, status: failed.length ? "NOT_DONE" : "DONE", why: line, ...(failedId ? { failed_briefing: failedId } : {}) } : a)),
     reply: mine.length === asks.length ? line : [result.reply, line].filter(Boolean).join("\n\n") };
 }

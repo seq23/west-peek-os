@@ -420,7 +420,7 @@ export async function announceOutcome(
   outcome: "DONE" | "BLOCKED" | "HANDED_ON",
   detail: string,
   /** A fault the requester cannot clear though its block reason is not a lane's (a refused push, #752): told like a technical block. */
-  opts: { technical?: boolean } = {},
+  opts: { technical?: boolean; partnerTold?: boolean } = {},
 ): Promise<{ emailed: string | null }> {
   if (card.kind === PARTNER_SESSION_KIND) {
     const session = await (await import("./partnerSession")).readSession(env, card.id);
@@ -486,6 +486,8 @@ export async function announceOutcome(
   // A REQUEST THAT CAME BY EMAIL IS ANSWERED BY EMAIL — at the end, not at the hand-off. The
   // partner asked for a thing, not for a tour of who holds the card.
   if (outcome === "HANDED_ON") return { emailed: null };
+  // The partner already has an email saying why this stopped (a failed briefing's own): never a second for one failure.
+  if (outcome === "BLOCKED" && opts.partnerTold) return { emailed: null };
   // Porter's web property change tells the partner PLAN, PREVIEW, QUESTION or DONE — each once
   // per cause (her rule, 21 Sep 2026). Every other kind keeps its own two emails.
   let notice: { kind: "RECEIVED" | "PLAN" | "PREVIEW" | "QUESTION" | "STUCK" | "DONE"; cause: string } | undefined;
@@ -959,7 +961,7 @@ export async function sweepOnce(
     artifact?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     partnerMessage?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; detail: string }>;
-    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; detail: string }>;
+    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; waitUntil?: string; detail: string }>;
   } = {},
   options: { leaseRenewMs?: number; housekeeping?: boolean } = {},
 ): Promise<SweepResult> {
@@ -999,6 +1001,7 @@ export async function sweepOnce(
   // continues it. Only a run that died, or an employee that chose nothing usable, costs an attempt.
   let progressed = false;
   let handedOn = false;
+  let partnerTold = false;
   // A card the Mac holds is left alone for HELD_MINUTES so the next card gets the tick.
   let held = false;
   // Both subscription plans spent: leave the card alone until the earlier one resets (webPropertyChange.holdUntilAPlanResets).
@@ -1017,6 +1020,7 @@ export async function sweepOnce(
       card.kind = PARTNER_SESSION_KIND;
       finished = out.finished;
       blocked = out.blocked;
+      partnerTold = out.partnerTold === true;
       progressed = out.progressed;
       held = out.held === true;
       waitUntil = out.waitUntil ?? null;
@@ -1195,7 +1199,7 @@ export async function sweepOnce(
       const { blockedEmailDetail } = await import("./webPropertyChange");
       question = (await blockedEmailDetail(env, card.id)) ?? question;
     }
-    await announceOutcome(env, card, "BLOCKED", question);
+    await announceOutcome(env, card, "BLOCKED", question, { partnerTold });
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" is blocked: ${question.slice(0, 160)}`, card, outcome: "BLOCKED" };
   }
 

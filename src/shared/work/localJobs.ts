@@ -687,6 +687,8 @@ export interface SessionAsk {
   why: string;
   /** A QUESTION's likely readings, two or three, each one the partner could answer with. */
   options: string[];
+  /** The briefing request that failed on this ask (scripts/chiefs/briefing.mjs settleBriefings); its own email names why. */
+  failed_briefing?: string;
 }
 
 export interface PartnerSessionReport {
@@ -745,6 +747,7 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
       status: (SESSION_ASK_STATUSES as readonly string[]).includes(st) ? (st as SessionAskStatus) : "NOT_DONE",
       why: str(a.why, 900),
       options: (Array.isArray(a.options) ? a.options : []).map((o) => str(o, 300)).filter(Boolean).slice(0, 3),
+      ...(typeof a.failed_briefing === "string" && /^brf_[0-9a-f-]{36}$/.test(a.failed_briefing) ? { failed_briefing: a.failed_briefing } : {}),
     };
   });
   // The Worker stores the report it read (subscriptionSeats reportRun), so a count already made is read back as is.
