@@ -9,6 +9,7 @@ import { STALE_AFTER_MINUTES } from "./dailyIntelligence";
 import { dailySpendUsd, workersAiConfigured } from "../ai/runAi";
 import { SEAT_WAIT_PREFIX } from "../ai/subscriptionSeats";
 import { actionName } from "../../shared/help/actionNames";
+import { supervisionHealth } from "./supervision";
 
 /**
  * How long a requested brief's failure counts as today's fault on the board. On demand, the press is
@@ -633,6 +634,14 @@ export async function runHealthChecks(env: Env): Promise<HealthCheck[]> {
     remedy: seatStalled && seatStalled.n > 0
       ? "Every retry is refused before any seat is asked. Check subscription_seat_device for a spent mark that no longer holds, and the card's lane."
       : undefined,
+  });
+
+  // Outside Wren's own run: if she did not write the list, this says so, and a DOWN here reaches a partner.
+  checks.push({
+    key: "wren_supervision_list",
+    label: "Wren's supervision list",
+    ...(await supervisionHealth(env, new Date())),
+    remedy: "Open Work for Wren's daily session and Admin for the wren_daily_wake runs.",
   });
 
   // Reported last so it names everything that failed above, and reported at all so a check that

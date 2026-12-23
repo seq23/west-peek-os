@@ -851,7 +851,12 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (card.title !== `${scheduledChief.employee.name} ${WATCH_TITLE}`) return true;
     return row.request_text.includes("This is the midday run") && await isWatchTurn(env, card.owner_id, card.id);
   };
-  if (row.source !== "EMAIL" && report.email_partner && report.reply && await reportAllowed()) {
+  // What the team could not clear reaches Wren's partner once, in her daily note, whether or not Wren asked to write.
+  const escalation = row.source === "SCHEDULE" && card.owner_id === "aie_wren" && / daily session$/.test(card.title)
+    ? await import("./supervision").then((m) => m.escalationsDue(env, card.firm_scope, new Date())).catch(() => null)
+    : null;
+  const reply = report.email_partner && report.reply ? report.reply : escalation?.lines.length ? "The team could not clear this in a working day." : null;
+  if (row.source !== "EMAIL" && reply && await reportAllowed()) {
     const who = await whoWorks(env, card.owner_id);
     const spend = / daily session$/.test(card.title)
       ? await chiefDailySpendSummary(env, card.firm_scope).then((s) => s.line).catch(() => null)
@@ -865,8 +870,12 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     const runLog = card.owner_id === "aie_wren" && / daily session$/.test(card.title)
       ? await import("./runLog").then((m) => m.runLogLines(env, new Date(), card.firm_scope)).catch(() => null)
       : null;
-    if (await reportAllowed()) await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, report.reply, { kind: "DONE", cause: `session-email:${run.id}` },
-      sessionEmail(card.title, report.reply, spend, learn, runLog));
+    if (await reportAllowed()) {
+      const note = await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, reply, { kind: "DONE", cause: `session-email:${run.id}` },
+        sessionEmail(card.title, reply, spend, learn, runLog, escalation?.lines));
+      // Marked told only when it was really sent: a failed send is tried again tomorrow.
+      if (note.sent && escalation) await import("./supervision").then((m) => m.markEscalated(env, escalation.ids, new Date()));
+    }
   }
   return finish(env, card.id, report.reply, report.asks, row.source);
 }
@@ -876,13 +885,13 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
  * "every Monday send me X" arrived as "Wren: done — Wren daily session"). The first paragraph is the TL;DR; the lines
  * after it are the points.
  */
-export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null, weeklyLearnLines?: string[] | null, runLogLines?: string[] | null) {
+export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null, weeklyLearnLines?: string[] | null, runLogLines?: string[] | null, notCleared?: string[] | null) {
   const [first = "", ...rest] = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
   const points = rest.flatMap((part) => part.split("\n")).map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
   const what = / daily session$/.test(title) ? "today's note" : title;
   // The email lane needs two labelled sections: the job in its own words, then what the session found.
   return { what, tldr: first.replace(/\s+/g, " ").slice(0, 600), tldrBullets: [] as string[],
-    sections: [{ label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
+    sections: [...(notCleared?.length ? [{ label: "Not cleared by the team", bullets: notCleared }] : []), { label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
     details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}), ...(weeklyLearnLines?.length ? { weeklyLearnLines } : {}), ...(runLogLines?.length ? { runLogLines } : {}) };
 }
 
