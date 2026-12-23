@@ -13,6 +13,7 @@ import { handleRequest } from "../src/worker/index";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { askKey, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { centralDay, centralDayBounds } from "../src/shared/centralDay";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
@@ -192,6 +193,86 @@ it("all asks failing (an ok report, every ask NOT_DONE) is a zero run too: one r
   expect(await sweep(id)).toMatchObject({ blocked: true });
   expect((await deskNotices(id))[0]!.title).toMatch(/the parking site is not on my list/);
   expect((await sessionRow(id)).report.asks!.map((a) => a.status)).toEqual(["NOT_DONE"]);
+});
+
+/** What the action log holds after a tool refused this run (agentActions.ts writes the same two rows). */
+async function toolRefused(runId: string, tool: string, code: string, at = new Date().toISOString()) {
+  const call = crypto.randomUUID();
+  for (const [phase, outcome, outcomeCode] of [["DECIDED", "PENDING", null], ["FINISHED", "REFUSED", code]] as const) {
+    await env.WP_OS_DB.prepare(`INSERT INTO agent_action_log (id, call_id, phase, agent_id, run_id, tool, kind, decision, reason, outcome, outcome_code, central_day, created_at)
+      VALUES (?1, ?2, ?3, 'aie_wren', ?4, ?5, 'internal', 'ALLOW', 'ALLOWED', ?6, ?7, ?8, ?9)`)
+      .bind(`aal_${crypto.randomUUID()}`, call, phase, runId, tool, outcome, outcomeCode, centralDay(new Date(at)), at).run();
+  }
+}
+const notDone = (...asks: [string, string][]) => ({ phase: "SESSION", status: "ok", asks: asks.map(([words, why]) => ({ words, status: "NOT_DONE", why })) });
+const BRIEFING_LINE = "That is 2 briefings today, which is the most I write in a day. Ask again tomorrow.";
+
+it("a daily limit is not retried today and asks no partner: the card waits for the next Central day, then runs again", async () => {
+  const { id, runId } = await wrenTurn("Brief me on emerging managers");
+  // Two real briefings are already on today's record, so the real tool refuses and the real action log says why.
+  for (const n of [1, 2]) await env.WP_OS_DB.prepare(`INSERT INTO briefing_request (id, firm_scope, firm_user_id, chief_id, kind, window_start, window_end, status, headline, body_md, deadline_at, central_day, created_at)
+      VALUES (?1, 'west-peek', ?2, 'aie_wren', 'weekly', '2026-01-01', '2026-01-08', 'READY', 'h', 'b', ?3, ?4, ?3)`)
+    .bind(`brf_limit_${n}`, owner.firmUserId, new Date().toISOString(), centralDay()).run();
+  const tool = await request("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL,
+    { run_id: runId, attempt_count: 1, device_id: device, tool: "briefing", args: { kind: "weekly" } });
+  expect(await tool.json()).toMatchObject({ ok: false, code: "DAILY_LIMIT" });
+  await macReports(runId, notDone(["Brief me on emerging managers", BRIEFING_LINE]));
+  const { end } = centralDayBounds(centralDay());
+  const before = (await sessionRow(id)).run_count;
+
+  const out = await sweep(id);
+  expect(out).toMatchObject({ finished: false, blocked: false, progressed: true, held: true, waitUntil: end });
+  expect(await runsOf(id)).toHaveLength(1);
+  expect(await deskNotices(id)).toEqual([]);
+  expect((await sweepCard(id)).state).toBe("IN_PROGRESS");
+  expect(await env.WP_OS_DB.prepare("SELECT waiting_until, waiting_for FROM work_card WHERE id = ?1").bind(id).first())
+    .toMatchObject({ waiting_until: end, waiting_for: expect.stringContaining("Waiting for tomorrow") });
+  // A wait spends no allowance and is not a zero run; the ask is still open.
+  const held = await sessionRow(id);
+  expect(held.run_count).toBe(before - 1);
+  expect(held.report.zero_runs).toBeUndefined();
+  expect(held.report.asks!.map((a) => a.status)).toEqual(["IN_PROGRESS"]);
+
+  // An early sweep still queues nothing; the first one after midnight Central queues exactly one run.
+  expect(await runPartnerSessionCard(env, await sweepCard(id) as never, new Date(Date.parse(end) - 1000))).toMatchObject({ held: true, waitUntil: end });
+  expect(await runsOf(id)).toHaveLength(1);
+  await runPartnerSessionCard(env, await sweepCard(id) as never, new Date(Date.parse(end) + 1000));
+  expect((await runsOf(id)).map((r) => r.status)).toEqual(["REPORTED", "QUEUED"]);
+});
+
+it("the outside-email limit counts UTC days: refused in the Central evening, it waits past the first midnight that would refuse it again", async () => {
+  const evening = await wrenTurn("Write to the venue");
+  // 02:00Z on 11 Jan is 8 pm Central on 10 Jan; the UTC day ends at 00:00Z on 12 Jan, before midnight Central (06:00Z).
+  await toolRefused(evening.runId, "correspondence", "CORRESPONDENCE_DAILY_LIMIT", "2026-01-11T02:00:00.000Z");
+  await macReports(evening.runId, notDone(["Write to the venue", "the daily limit for outside email is used up"]));
+  expect((await sweep(evening.id)).waitUntil).toBe("2026-01-12T06:00:00.000Z");
+  const noon = await wrenTurn("Write to the florist");
+  await toolRefused(noon.runId, "correspondence", "CORRESPONDENCE_DAILY_LIMIT", "2026-01-11T18:00:00.000Z");
+  await macReports(noon.runId, notDone(["Write to the florist", "the daily limit for outside email is used up"]));
+  expect((await sweep(noon.id)).waitUntil).toBe("2026-01-12T06:00:00.000Z");
+});
+
+it("only the limit holds a card: another ask that failed for its own reason, or the chief's word with no refusal on record, is retried as before", async () => {
+  const mixed = await wrenTurn("Brief me; renew the parking pass");
+  await toolRefused(mixed.runId, "briefing", "DAILY_LIMIT");
+  await macReports(mixed.runId, notDone(["Brief me", BRIEFING_LINE], ["Renew the parking pass", "the site did not load"]));
+  expect((await sweep(mixed.id)).detail).toMatch(/Retrying once/);
+  const unproven = await wrenTurn("Renew the parking pass");
+  await macReports(unproven.runId, notDone(["Renew the parking pass", "I think there is a daily limit"]));
+  expect((await sweep(unproven.id)).detail).toMatch(/Retrying once/);
+  const both = await wrenTurn("Brief me twice");
+  await toolRefused(both.runId, "briefing", "DAILY_LIMIT");
+  await macReports(both.runId, notDone(["Brief me on funds", BRIEFING_LINE], ["Brief me on brands", BRIEFING_LINE]));
+  expect((await sweep(both.id)).detail).toMatch(/Waiting for tomorrow/);
+});
+
+it("her new words end the wait: a correction on a card held for a daily limit runs now", async () => {
+  const { id, runId } = await wrenTurn("Brief me on emerging managers");
+  await toolRefused(runId, "briefing", "DAILY_LIMIT");
+  await macReports(runId, notDone(["Brief me on emerging managers", BRIEFING_LINE]));
+  expect((await sweep(id)).detail).toMatch(/Waiting for tomorrow/);
+  expect((await redirectSession(env, id, "Skip the briefing, tidy the labels instead", owner.email))?.runId).toBeTruthy();
+  expect(JSON.parse((await env.WP_OS_DB.prepare("SELECT report_json FROM partner_session WHERE work_card_id = ?1").bind(id).first<string>("report_json"))!).resume_at).toBeUndefined();
 });
 
 it("outage: a save the store cannot write is 'not saved', never kept; with nothing saved the run is a zero run, never done", async () => {

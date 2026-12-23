@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A daily limit waits for tomorrow (2026-12-22)
+
+A chief session whose only open work was refused by a daily limit (`DAILY_LIMIT`, `CORRESPONDENCE_DAILY_LIMIT` in
+`agent_action_log`) is no longer retried at once and then blocked. Its asks stay open and the card waits for the next
+Central day, then runs again. Other empty runs keep their one retry. Proven in `tests/chiefRunsFinish.test.ts` on a
+local D1; production behavior was not exercised.
+
 ## Landing sweep repair (2026-12-21)
 
 The sweep reopens a closed landing only while its observed card state, hold and landing run still
