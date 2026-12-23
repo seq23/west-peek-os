@@ -874,7 +874,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       const note = await replyToRequester(env, { ...card, requested_by_email: row.requested_by }, "DONE", who, reply, { kind: "DONE", cause: `session-email:${run.id}` },
         sessionEmail(card.title, reply, spend, learn, runLog, escalation?.lines));
       // Marked told only when it was really sent: a failed send is tried again tomorrow.
-      if (note.sent && escalation) await import("./supervision").then((m) => m.markEscalated(env, escalation.ids, new Date()));
+      if (note.sent && escalation) await import("./supervision").then((m) => m.markEscalated(env, escalation.due, new Date()));
     }
   }
   return finish(env, card.id, report.reply, report.asks, row.source);

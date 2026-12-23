@@ -20,6 +20,19 @@ export const JOB_OWNERS: Readonly<Record<string, Chief>> = {
 };
 export const ownerOfJob = (jobKey: string): Chief => JOB_OWNERS[jobKey] ?? "aie_wren";
 
+/**
+ * The name a line may carry. Only a seeded job ('system') is named by us: a chief or a partner who makes a job names
+ * it from their own words, which can hold an LP name or a deal term, so theirs gets a fixed label.
+ */
+export function safeJobName(job: { key: string; name: string; createdBy: string; targetId: string | null; targetName: string | null }): string {
+  if (job.createdBy === "system") return job.name;
+  if (job.createdBy !== "aie_wren" && job.createdBy !== "aie_walker") return "a recurring job a partner added";
+  const chief = CHIEF_NAME[job.createdBy];
+  return job.targetId === job.createdBy
+    ? `${chief}'s own recurring job (${job.key})`
+    : `a recurring job ${chief} set for ${job.targetName ?? "an employee"} (${job.key})`;
+}
+
 export interface Unit {
   id: string;
   name: string;
@@ -32,7 +45,8 @@ export interface Unit {
 export interface Line {
   id: string;
   cause: string;
-  units: Array<{ id: string; name: string }>;
+  /** `joinedAt`: it came onto a line a partner had already been told about, and has not been told itself. */
+  units: Array<{ id: string; name: string; joinedAt?: string }>;
   owner: Chief;
   text: string;
   firstSeenAt: string;
@@ -48,8 +62,8 @@ const OWN = new Set(["NO_RUN", "FAILED", "WORK_LEFT", "WAIT_OVERDUE"]);
 
 export function causeOf(unit: Unit): string | null {
   if (!PROBLEM.has(unit.state)) return null;
-  // What could not be read is one cause: the reader, not each job.
-  if (unit.state === "unread") return `${unit.chief}:UNREAD`;
+  // Each job makes its own count, so an unread count is that job's. A reader that fails throws the whole list.
+  if (unit.state === "unread") return `${unit.chief}:${unit.id}`;
   return unit.code && !OWN.has(unit.code) ? `${unit.chief}:${unit.code}` : `${unit.chief}:${unit.id}`;
 }
 
@@ -59,7 +73,7 @@ export function namesOf(units: ReadonlyArray<{ name: string }>): string {
 
 export interface Reconciled {
   open: Array<Line & { isNew: boolean; waiting: boolean }>;
-  closed: Array<{ line: Line; reason: "proven" | "cleared" | "moved" | "off" }>;
+  closed: Array<{ line: Line; reason: "proven" | "cleared" | "idle" | "moved" | "off" }>;
 }
 
 /** Yesterday's open lines against what the work says now. */
@@ -86,7 +100,7 @@ export function reconcile(previous: readonly Line[], units: readonly Unit[], now
       });
       open.push({
         ...line,
-        units: [...current.map((u) => ({ id: u.id, name: u.name })), ...unproven],
+        units: [...current.map((u) => entry(u, line, line.units, at)), ...unproven],
         text: problemText(current),
         lastSeenAt: at,
         isNew: false,
@@ -104,7 +118,10 @@ export function reconcile(previous: readonly Line[], units: readonly Unit[], now
     if (left.length === 0) {
       // Switched off is not fixed: it drops without ever being reported as proven.
       const cardsOnly = line.units.every((u) => u.id.startsWith("agent:"));
-      closed.push({ line, reason: line.units.some((u) => byId.get(u.id)?.state === "off") ? "off" : cardsOnly ? "cleared" : "proven" });
+      // A job that had nothing to do since has not shown that it can do it.
+      const idle = line.units.some((u) => !u.id.startsWith("agent:") && byId.get(u.id)?.state === "nothing_owed");
+      const off = line.units.some((u) => byId.get(u.id)?.state === "off");
+      closed.push({ line, reason: off ? "off" : cardsOnly ? "cleared" : idle ? "idle" : "proven" });
     } else if (left.every((u) => byId.get(u.id) && causeOf(byId.get(u.id)!))) {
       moved.push(line);
     } else {
@@ -126,7 +143,7 @@ export function reconcile(previous: readonly Line[], units: readonly Unit[], now
     open.push({
       id: newId(),
       cause,
-      units: current.map((u) => ({ id: u.id, name: u.name })),
+      units: current.map((u) => (from ? entry(u, from, from.units, at) : { id: u.id, name: u.name })),
       owner: current[0]!.chief,
       text: problemText(current),
       firstSeenAt: from?.firstSeenAt ?? at,
@@ -141,6 +158,12 @@ export function reconcile(previous: readonly Line[], units: readonly Unit[], now
   return { open, closed };
 }
 
+/** A unit's row on a line: what it already had, or, joining a line already told, a clock of its own from now. */
+function entry(unit: Unit, line: Line, before: Line["units"], at: string): Line["units"][number] {
+  const joinedAt = before.some((u) => u.id === unit.id) ? before.find((u) => u.id === unit.id)!.joinedAt : line.escalatedAt ? at : undefined;
+  return { id: unit.id, name: unit.name, ...(joinedAt ? { joinedAt } : {}) };
+}
+
 function problemText(units: Unit[]): string {
   const label = units[0]!.state === "unread" ? "COULD NOT CHECK" : "NOT WORKING";
   return `${label}: ${namesOf(units)}. ${units[0]!.proof}`;
@@ -152,11 +175,16 @@ export function holderOf(line: Pick<Line, "owner" | "firstSeenAt">, walkerAwake:
   return now.getTime() < addWorkingDays(Date.parse(line.firstSeenAt), 1) ? "aie_walker" : "aie_wren";
 }
 
-/** A partner hears a line once, and only after it has had one working day in Wren's hands. */
-export function escalationDue(line: Line & { waiting?: boolean }, walkerAwake: boolean, now: Date): boolean {
-  if (line.escalatedAt || line.waiting) return false;
+/**
+ * What a partner is owed now, each only after one working day in Wren's hands: the whole line once, then any unit
+ * that joined it afterwards, on that unit's own clock. Empty: nothing to tell.
+ */
+export function unitsToTell(line: Line & { waiting?: boolean }, walkerAwake: boolean, now: Date): Line["units"] {
+  if (line.waiting) return [];
   const days = line.owner === "aie_walker" && walkerAwake ? 2 : 1;
-  return now.getTime() >= addWorkingDays(Date.parse(line.firstSeenAt), days);
+  const due = (from: string): boolean => now.getTime() >= addWorkingDays(Date.parse(from), days);
+  if (!line.escalatedAt) return due(line.firstSeenAt) ? line.units : [];
+  return line.units.filter((u) => u.joinedAt && due(u.joinedAt));
 }
 
 /** What a chief reads in the morning turn. */
@@ -187,6 +215,7 @@ export function listText(a: {
   const fixed = a.closed.filter((c) => c.reason === "proven" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
   const off = a.closed.filter((c) => c.reason === "off" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
   const cleared = a.closed.filter((c) => c.reason === "cleared" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
+  const idle = a.closed.filter((c) => c.reason === "idle" && inScope(c.line.owner)).map((c) => namesOf(c.line.units));
   const unproven = a.units.filter((u) => u.state === "unproven" && inScope(u.chief));
   return [
     a.chief === "aie_wren"
@@ -195,6 +224,7 @@ export function listText(a: {
     rows.length ? rows.join("\n") : "Nothing owed was missed.",
     "A blocked card already rings you from the stuck tail: never open a second card for one.",
     fixed.length ? `Proven fixed: ${fixed.join("; ")}.` : "",
+    idle.length ? `Closed with nothing owed since, which is not proof of a fix: ${idle.join("; ")}.` : "",
     off.length ? `Switched off, so dropped without being fixed: ${off.join("; ")}.` : "",
     cleared.length ? `Card lines closed, which is not proof of a fix (moved, finished, cancelled, held or now with a partner): ${cleared.join("; ")}.` : "",
     unproven.length ? `Not proven either way (no count of work owed): ${unproven.length}. ${unproven.map((u) => u.name).join(", ")}.` : "",

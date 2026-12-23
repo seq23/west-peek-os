@@ -63,7 +63,14 @@ export function parseWork(json: string | null | undefined): Work | null {
 }
 
 const stop = (code: string, proof: string): Outcome => ({ state: "stopped", code, proof });
-const minute = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16)}Z`;
+const CENTRAL = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true,
+});
+/** A moment as a partner reads it: "Mon 4 Jan, 10:00 am Central". */
+function minute(ms: number): string {
+  const p = Object.fromEntries(CENTRAL.formatToParts(ms).map((part) => [part.type, part.value]));
+  return `${p.weekday} ${p.day} ${p.month}, ${p.hour}:${p.minute} ${p.dayPeriod!.toLowerCase()} Central`;
+}
 
 export function outcomeOf(a: {
   off: boolean;
@@ -83,7 +90,7 @@ export function outcomeOf(a: {
   if (quiet !== null && now - run.at > quiet) return stop("NO_RUN", `No finished run since ${minute(run.at)}.`);
   if (!run.ok) {
     const named = /NAMED (?:STOP|WAIT) \[([A-Z0-9_]{1,50})\]/.exec(run.reason)?.[1];
-    return stop(named ?? "FAILED", named ? `The last run stopped: ${named}.` : "The last run failed.");
+    return stop(named ?? "FAILED", named ? `The last run stopped: ${named.toLowerCase().replace(/_/g, " ")}.` : "The last run failed.");
   }
   if (run.owed === OWED_UNREAD) return { state: "unread", proof: "The last run could not read how much work was owed." };
   if (run.owed === null) {
@@ -103,10 +110,13 @@ export function outcomeOf(a: {
 
 /** Weekends are not working days. Central dates are close enough: the list is read in the morning. */
 export function addWorkingDays(from: number, days: number): number {
+  const weekend = (ms: number): boolean => [0, 6].includes(new Date(ms - 6 * HOUR).getUTCDay());
   let at = from;
+  // Found on a weekend starts its clock on Monday, so a whole working day still passes.
+  while (weekend(at)) at += 24 * HOUR;
   for (let i = 0; i < days; i += 1) {
     at += 24 * HOUR;
-    while ([0, 6].includes(new Date(at - 6 * HOUR).getUTCDay())) at += 24 * HOUR;
+    while (weekend(at)) at += 24 * HOUR;
   }
   return at;
 }

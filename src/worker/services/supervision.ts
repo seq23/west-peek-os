@@ -8,16 +8,20 @@
 import type { Env } from "../env";
 import { addWorkingDays, maxQuietMs, outcomeOf, parseWork, type LastRun } from "../../shared/work/owed";
 import {
-  escalationDue, holderOf, listText, ownerOfJob, reconcile, type Chief, type Line, type Unit,
+  holderOf, listText, namesOf, ownerOfJob, reconcile, safeJobName, unitsToTell, type Chief, type Line, type Unit,
 } from "../../shared/work/supervision";
 import { centralDateKey } from "./chiefAsks";
+import { operatingStopped } from "./chiefControls";
 import { remindersOff } from "./chiefReplies";
 import { stuckChiefFor } from "./workSweep";
 
 const PARTNER_BLOCKS = new Set(["SEQUOIA", "SCOOTER"]);
 const WINDOW_MS = 40 * 24 * 3_600_000;
 
-interface JobRow { id: string; job_key: string; name: string; status: string; schedule_kind: string; interval_minutes: number | null; created_at: string }
+interface JobRow {
+  id: string; job_key: string; name: string; status: string; schedule_kind: string; interval_minutes: number | null; created_at: string;
+  created_by: string; target_id: string | null; target_name: string | null;
+}
 interface RunRow { job_id: string; status: string; outcome_summary: string; error: string | null; finished_at: string; work_json: string | null }
 interface CardRow {
   owner_id: string; name: string | null; kind: string | null; requested_by_email: string | null; block_who: string | null;
@@ -28,7 +32,8 @@ const future = (iso: string | null, now: Date): boolean => !!iso && Date.parse(i
 
 async function jobUnits(env: Env, firmScope: string, now: Date): Promise<{ units: Unit[]; walkerWakeActive: boolean }> {
   const jobs = (await env.WP_OS_DB.prepare(
-    "SELECT id, job_key, name, status, schedule_kind, interval_minutes, created_at FROM scheduled_job WHERE firm_scope = ?1",
+    `SELECT j.id, j.job_key, j.name, j.status, j.schedule_kind, j.interval_minutes, j.created_at, j.created_by, j.target_id, e.name AS target_name
+       FROM scheduled_job j LEFT JOIN ai_employee e ON e.id = j.target_id WHERE j.firm_scope = ?1`,
   ).bind(firmScope).all<JobRow>()).results ?? [];
   const latest = (await env.WP_OS_DB.prepare(
     `SELECT job_id, status, outcome_summary, error, finished_at, work_json FROM (
@@ -56,7 +61,10 @@ async function jobUnits(env: Env, firmScope: string, now: Date): Promise<{ units
       off: job.status !== "ACTIVE", run, reports: reports.has(job.id),
       quiet: maxQuietMs(job.schedule_kind, job.interval_minutes), since: Date.parse(job.created_at), now: now.getTime(),
     });
-    return { id: job.job_key, name: job.name, chief: ownerOfJob(job.job_key), ...outcome };
+    const name = safeJobName({ key: job.job_key, name: job.name, createdBy: job.created_by, targetId: job.target_id, targetName: job.target_name });
+    // A key a partner typed is their words too, so their job is followed by its row id.
+    const id = ["system", "aie_wren", "aie_walker"].includes(job.created_by) ? job.job_key : job.id;
+    return { id, name, chief: ownerOfJob(job.job_key), ...outcome };
   });
   return { units, walkerWakeActive: jobs.some((j) => j.job_key === "walker_daily_wake" && j.status === "ACTIVE") };
 }
@@ -148,20 +156,42 @@ export async function prepareSupervision(env: Env, chief: Chief, firmScope: stri
 }
 
 /** The lines the managers could not clear, for the one place a partner hears of them: Wren's daily session email. */
-export async function escalationsDue(env: Env, firmScope: string, now: Date): Promise<{ ids: string[]; lines: string[] }> {
+export async function escalationsDue(env: Env, firmScope: string, now: Date): Promise<{ due: Told[]; lines: string[] }> {
   const wake = await env.WP_OS_DB.prepare("SELECT status FROM scheduled_job WHERE job_key = 'walker_daily_wake' AND firm_scope = ?1")
     .bind(firmScope).first<{ status: string }>();
   const awake = await walkerAwake(env, wake?.status === "ACTIVE");
-  const due = (await openLines(env, firmScope)).filter((line) => escalationDue(line, awake, now));
+  const lines = (await openLines(env, firmScope)).map((line) => ({ line, tell: unitsToTell(line, awake, now) })).filter((l) => l.tell.length);
   return {
-    ids: due.map((l) => l.id),
-    lines: due.map((l) => `${l.text} Not cleared since ${centralDateKey(new Date(l.firstSeenAt))}; Wren has it.`),
+    due: lines.map(({ line, tell }) => ({
+      id: line.id,
+      units: line.units.map((u) => (tell.some((t) => t.id === u.id) ? { id: u.id, name: u.name } : u)),
+    })),
+    lines: lines.map(({ line, tell }) => {
+      if (!line.escalatedAt) return `${line.text} Not cleared since ${centralDateKey(new Date(line.firstSeenAt))}; Wren has it.`;
+      const since = tell.map((u) => u.joinedAt!).sort()[0]!;
+      return `Also not cleared, under a cause you were told about: ${namesOf(tell)}. ${line.text} Added ${centralDateKey(new Date(since))}; Wren has it.`;
+    }),
   };
 }
 
-export async function markEscalated(env: Env, ids: readonly string[], now: Date): Promise<void> {
-  if (!ids.length) return;
-  await env.WP_OS_DB.batch(ids.map((id) => env.WP_OS_DB.prepare("UPDATE supervision_line SET escalated_at = ?2 WHERE id = ?1").bind(id, now.toISOString())));
+/** A line a partner was told about, with its units as they stand once told. */
+export interface Told { id: string; units: Line["units"] }
+
+export async function markEscalated(env: Env, due: readonly Told[], now: Date): Promise<void> {
+  if (!due.length) return;
+  await env.WP_OS_DB.batch(due.map((l) => env.WP_OS_DB.prepare("UPDATE supervision_line SET escalated_at = ?2, units_json = ?3 WHERE id = ?1")
+    .bind(l.id, now.toISOString(), JSON.stringify(l.units))));
+}
+
+/** Were operations or Wren's wake off now, or switched either way since the due day began (05:00Z, Central midnight or an hour before)? */
+async function switchedOffOn(env: Env, wakeId: string, due: string, now: Date): Promise<boolean> {
+  if (await operatingStopped(env)) return true;
+  const hit = await env.WP_OS_DB.prepare(
+    `SELECT 1 AS hit FROM event_record WHERE created_at >= ?1 AND created_at <= ?2 AND (event_type IN ('operations.stopped','operations.resumed')
+        OR (event_type IN ('scheduled_job.paused','scheduled_job.activated') AND object_id = ?3))
+      UNION ALL SELECT 1 FROM chief_setting WHERE chief_id = 'aie_wren' AND key = 'reminders_off' AND updated_at >= ?1 AND updated_at <= ?2 LIMIT 1`,
+  ).bind(`${due}T05:00:00.000Z`, now.toISOString(), wakeId).first();
+  return hit !== null;
 }
 
 /**
@@ -170,8 +200,8 @@ export async function markEscalated(env: Env, ids: readonly string[], now: Date)
  */
 export async function supervisionHealth(env: Env, now: Date, firmScope = "west-peek"): Promise<{ state: "OK" | "DEGRADED" | "DOWN"; reading: string }> {
   try {
-    const wake = await env.WP_OS_DB.prepare("SELECT status FROM scheduled_job WHERE job_key = 'wren_daily_wake' AND firm_scope = ?1")
-      .bind(firmScope).first<{ status: string }>();
+    const wake = await env.WP_OS_DB.prepare("SELECT id, status FROM scheduled_job WHERE job_key = 'wren_daily_wake' AND firm_scope = ?1")
+      .bind(firmScope).first<{ id: string; status: string }>();
     if (!wake) return { state: "DOWN", reading: "Wren's daily wake is not on the schedule, so nobody writes the supervision list." };
     if (wake.status !== "ACTIVE" || await remindersOff(env, "aie_wren")) return { state: "OK", reading: "Wren's daily wake is switched off, so no list is due." };
     const since = await env.WP_OS_DB.prepare("SELECT applied_at FROM schema_version WHERE migration = '0343_supervision'").first<{ applied_at: string }>();
@@ -181,7 +211,11 @@ export async function supervisionHealth(env: Env, now: Date, firmScope = "west-p
     const day = await env.WP_OS_DB.prepare(
       `SELECT c.state FROM supervision_day d LEFT JOIN work_card c ON c.id = d.card_id WHERE d.firm_scope = ?1 AND d.day = ?2`,
     ).bind(firmScope, due).first<{ state: string | null }>();
-    if (!day) return { state: "DOWN", reading: `No supervision list was written on ${due}, so missed work went unchecked.` };
+    if (!day) {
+      return await switchedOffOn(env, wake.id, due, now)
+        ? { state: "OK", reading: `The work or Wren's wake was switched off on or after ${due}, so no list is owed for that day.` }
+        : { state: "DOWN", reading: `No supervision list was written on ${due}, so missed work went unchecked.` };
+    }
     if (day.state === "BLOCKED") return { state: "DOWN", reading: `Wren's turn holding the ${due} supervision list is blocked.` };
     return { state: "OK", reading: `The ${due} supervision list was written.` };
   } catch {

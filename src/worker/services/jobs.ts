@@ -704,7 +704,8 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
    */
   if (job.job_key === "chief_sent_today") {
     const { sendTodaysSentNotes } = await import("./chiefReplies");
-    return { status: "SUCCEEDED", summary: (await sendTodaysSentNotes(env, now)).join("\n"), artifacts, work: { owed: 1, done: 1 } };
+    const notes = await sendTodaysSentNotes(env, now);
+    return { status: "SUCCEEDED", summary: notes.lines.join("\n"), artifacts, work: { owed: notes.due, done: notes.emailed } };
   }
 
   if (job.job_key === "wren_weekly_learn") {

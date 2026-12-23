@@ -324,6 +324,8 @@ export async function decideRsvp(env: Env, approvalId: string, chief: string, ac
 export async function sendTodaysSentNotes(env: Env, now: Date) {
   const since = new Date(now.getTime() - 24 * 3600_000).toISOString();
   const lines: string[] = [];
+  let due = 0;
+  let emailed = 0;
   for (const chief of ["aie_wren", "aie_walker"]) {
     const seat = chiefSessionFor(chief);
     if (!seat) continue;
@@ -335,6 +337,7 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
     const sent = results.filter((r) => r.state === "SENT");
     const failed = results.filter((r) => r.state === "FAILED");
     const line = (r: (typeof results)[number]) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject}${r.approval_id ? " (you tapped)" : " (auto-sent)"}`;
+    due += 1;
     const out = await sendOrPreview(env, {
       to: seat.principal.email, cardAsked: null, objectType: "chief_sent_today", objectId: `${chief}:${now.toISOString().slice(0, 10)}`, firmScope: HOME_FIRM_SCOPE, actorId: chief,
       finished: true,
@@ -349,9 +352,11 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
         ],
       },
     }).catch(() => ({ sent: false, previewed: false }));
+    if (out.sent) emailed += 1;
     lines.push(`${seat.employee.name}: ${sent.length} sent, ${failed.length} did not go, note ${out.sent ? "emailed" : "not emailed"}`);
   }
-  return lines;
+  // `due` against `emailed` is what the job stores: a swallowed send is a note owed and not done.
+  return { lines, due, emailed };
 }
 
 // ── The daytime watch ───────────────────────────────────────────────────────────────────────────────
