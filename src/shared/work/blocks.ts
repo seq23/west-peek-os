@@ -97,6 +97,9 @@ export const BLOCK_REASONS = [
   "permission_to_open_a_page",
   "tried_and_could_not_finish",
   "stopped_part_way",
+  // 23 Dec 2026: a daily limit cannot change on a retry, so the card stops on the first try, tells him which limit and
+  // asks nothing of him (no re-ask, no retry door). He asks again tomorrow.
+  "daily_limit_reached",
   "the_request_is_gone",
   "nothing_good_enough_to_send",
   "nothing_new_since_last_time",
@@ -147,7 +150,7 @@ const RETRY: BlockAction = {
  * cause was a setting she had since fixed. A stopped card must always be retryable by the person who owns it.
  *
  * Every reason EXCEPT the ones that exist to ask her something. A question wants an answer, not a retry; a
- * missing brief, a request that is gone, or a job these steps cannot do will fail the same way however often
+ * missing brief, a request that is gone, a daily limit that is used up, or a job these steps cannot do will fail the same way however often
  * it is sent back, so offering a retry there would be a button that wastes an attempt and teaches her to
  * stop pressing buttons.
  */
@@ -157,6 +160,7 @@ export const RETRYABLE_BLOCK_REASONS: ReadonlyArray<BlockReason> = BLOCK_REASONS
     r !== "permission_to_open_a_page" &&
     r !== "the_brief_is_missing" &&
     r !== "the_request_is_gone" &&
+    r !== "daily_limit_reached" &&
     r !== "asked_for_something_this_work_cannot_do",
 );
 
@@ -298,6 +302,15 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
     actions: [ANSWER("Answer it", `Type anything you want them to do differently, and ${f.employee} picks this up again.`), DROP, ESCALATE],
   }),
 
+  // `detail` names the limit in his words ("briefings", "outside email"). Nothing is asked of him: the shape is kept whole
+  // by `blockWaitDetail`, so the email and the card say "ask again tomorrow", never "reply with your answer".
+  daily_limit_reached: (f) => ({
+    stopped: `${f.employee} stopped because today's limit on ${f.detail?.trim() || "this"} is used up.`,
+    needed: `Waiting on: tomorrow, when the daily limit starts over. Why: ${f.employee} stopped because today's limit on ${f.detail?.trim() || "this"} is used up (what was asked for: ${f.trying.replace(/\s+/g, " ").trim().slice(0, 120)}). To clear it by email: nothing from you, ask again tomorrow.`,
+    who: f.who ?? "SEQUOIA",
+    actions: [DROP],
+  }),
+
   the_request_is_gone: (f) => ({
     stopped: `What ${f.employee} was asked to build is no longer on the list, so there is nothing to work on.`,
     needed: "Your word to drop it, or a new email to os@joinwestpeek.com asking for the thing again.",
@@ -429,6 +442,8 @@ export function blockSentence(b: Block): string {
         : "You can settle this.";
   // R7 FOR EVERY KIND (6 Oct 2026): the same three parts Porter's waits carry — what is waiting, why,
   // and the reply that clears it — composed in ONE place (shared/work/porterWaits.ts#blockWait).
+  // A limit that starts over tomorrow has nobody to "settle" it.
+  if (b.reason === "daily_limit_reached") return blockWaitDetail(b);
   return `${blockWaitDetail(b)} ${who}`;
 }
 

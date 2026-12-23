@@ -29,7 +29,7 @@ import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
-import { notifyQuietly } from "./notifications";
+import { notifyPartners, notifyQuietly } from "./notifications";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { BLOCK_PROVIDERS, PARTNER_ANSWER_MAX, type BlockReason } from "../../shared/work/blocks";
@@ -54,7 +54,6 @@ import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
 import { chiefDailySpendSummary } from "./execEmail";
-import { centralDay, centralDayBounds } from "../../shared/centralDay";
 
 /** A session is parked again at most this many times before it reports what it has (a loop is not work). */
 export const MAX_SESSION_RUNS = 6;
@@ -107,10 +106,9 @@ const list = (json: string | null | undefined): string[] => {
 
 /**
  * What the row keeps between runs: the last report, plus what the running session saved as it went (`saves_run`,
- * `saves`), how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words) and when a
- * card held on a daily limit runs again (`resume_at`).
+ * `saves`) and how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words).
  */
-type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number; resume_at?: string };
+type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number };
 
 function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
   try {
@@ -520,8 +518,6 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     if (run && row.applied_run_id !== run.id && run.status !== "ABANDONED") return applySessionRun(env, card, row, run, now);
     if (run && row.applied_run_id === run.id) {
       const report = savedSessionReport(row);
-      // Held on a daily limit: a sweep that comes early queues nothing before the limit resets.
-      if (report.resume_at && report.resume_at > now.toISOString()) return { ...held(DAILY_LIMIT_WAIT), waitUntil: report.resume_at };
       const asks = report.status === "failed" ? [] : report.asks ?? [];
       if (asks.some((a) => a.status === "QUESTION")) return held("Waiting for the partner’s answer to the question; the rest is done or running.", QUESTION_WAIT_HOURS * 60);
       if (asks.length && !asks.some((a) => a.status === "IN_PROGRESS")) {
@@ -577,26 +573,49 @@ export function whereAsksStand(why: string, asks: readonly SessionAsk[]): string
   return [`I stopped before writing my full answer (${why.replace(/[.\s]+$/, "")}). Where each ask stands:`, ...asks.map(askLine)].join("\n");
 }
 
-/** What a card held on a daily limit says, on the card and to the session that picks it up. */
-export const DAILY_LIMIT_WAIT = "Waiting for tomorrow: today's limit for this is used up, so it runs again by itself after midnight Central.";
+/**
+ * WHICH DAILY LIMIT STOPPED THIS RUN, in his words ("briefings", "outside email"), or null when something else did.
+ * The proof is the action log's own refusal code on this run (agentActions.ts), never the chief's wording alone. With
+ * several asks each must give the limit as its reason, so work that could still go today is retried as before.
+ */
+async function dailyLimitHit(env: Env, runId: string, asks: readonly SessionAsk[]): Promise<string | null> {
+  // A log that cannot be read is "not proven": the run is retried as before, never stopped on the chief's word.
+  let hit: { code: string } | null = null;
+  try {
+    hit = await env.WP_OS_DB.prepare(`SELECT outcome_code AS code FROM agent_action_log
+      WHERE run_id = ?1 AND phase = 'FINISHED' AND outcome = 'REFUSED' AND outcome_code IN ('DAILY_LIMIT', 'CORRESPONDENCE_DAILY_LIMIT')
+      ORDER BY created_at DESC LIMIT 1`).bind(runId).first<{ code: string }>();
+  } catch {
+    return null;
+  }
+  if (!hit || !asks.length) return null;
+  const named = (a: SessionAsk) => /\bDAILY_LIMIT\b/.test(a.why) || /daily.limit|limit for today|today's limit|most I write in a day/i.test(a.why);
+  if (asks.length > 1 && !asks.every(named)) return null;
+  return hit.code === "CORRESPONDENCE_DAILY_LIMIT" ? "outside email" : "briefings";
+}
 
 /**
- * WHEN A RUN STOPPED ONLY BY A DAILY LIMIT MAY RUN AGAIN: the start of the next Central day, or null when something else
- * stopped it. The proof is the action log's own refusal code on this run (agentActions.ts), never the chief's wording
- * alone. With several asks each must give the limit as its reason, so work that could still go today is not held.
+ * THE FIRST TRY BLOCKS (her rule: a refusal that cannot change on a retry blocks at once). The block email names the limit
+ * and says "ask again tomorrow"; nothing is asked of him and nothing runs again by itself. A run with any finished ask is not a zero run: it finishes
+ * as usual and the unfinished ask is reported not done. A session that did not come from an email has no
+ * announcing email, so both partners' desks are told here.
  */
-async function dailyLimitResumesAt(env: Env, runId: string, asks: readonly SessionAsk[], now: Date): Promise<string | null> {
-  const hit = await env.WP_OS_DB.prepare(`SELECT outcome_code AS code, created_at FROM agent_action_log
-      WHERE run_id = ?1 AND phase = 'FINISHED' AND outcome = 'REFUSED' AND outcome_code IN ('DAILY_LIMIT', 'CORRESPONDENCE_DAILY_LIMIT')
-      ORDER BY created_at DESC LIMIT 1`).bind(runId).first<{ code: string; created_at: string }>().catch(() => null);
-  const named = (a: SessionAsk) => /\bDAILY_LIMIT\b/.test(a.why);
-  if (!asks.length || (!hit && !asks.every(named))) return null;
-  if (hit && asks.length > 1 && !asks.every((a) => named(a) || /daily.limit|limit for today|today's limit|most I write in a day/i.test(a.why))) return null;
-  const at = hit ? new Date(hit.created_at) : now;
-  const { end } = centralDayBounds(centralDay(at));
-  // The outside-email limit counts UTC days: refused in the Central evening, it is still used up at that midnight.
-  if (hit?.code === "CORRESPONDENCE_DAILY_LIMIT" && end.slice(0, 10) === at.toISOString().slice(0, 10)) return centralDayBounds(centralDay(new Date(end))).end;
-  return end;
+async function stopOnDailyLimit(env: Env, card: SessionCard, run: SeatRunRow, limit: string): Promise<SessionOutcome> {
+  const row = (await readSession(env, card.id))!;
+  await appendEvent(env, {
+    eventType: "partner_session.zero_run", actorType: "system", actorId: "partner_session", objectType: "work_card", objectId: card.id,
+    firmScope: card.firm_scope, payload: { run_id: run.id, retry: false, cause: `daily limit on ${limit}` },
+  });
+  if (row.source !== "EMAIL") {
+    const chief = chiefSessionFor(card.owner_id)?.employee.name ?? "The chief of staff";
+    await notifyPartners(env, {
+      kind: "EMPLOYEE_EXCEPTION", severity: "INFO",
+      title: `${chief} could not do "${card.title.slice(0, 80)}" today: the daily limit on ${limit} is used up. Ask again tomorrow.`.slice(0, 300),
+      body: "Nothing for you to decide. It does not run again by itself.",
+      objectType: "work_card", objectId: card.id, dedupeKey: `chief_daily_limit:${card.id}:${run.id}`, firmScope: card.firm_scope,
+    });
+  }
+  return stopSession(env, card, "daily_limit_reached", limit);
 }
 
 /**
@@ -761,22 +780,13 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     const n = read.report.asks_left_over;
     report.reply = [report.reply?.trim(), `${n} more ask${n === 1 ? " was" : "s were"} not started: one session takes at most ${MAX_SESSION_ASKS}. Send ${n === 1 ? "it" : "them"} again and ${n === 1 ? "it runs" : "they run"} next.`].filter(Boolean).join("\n\n");
   }
-  // A DAILY LIMIT CANNOT CHANGE TODAY: no retry now and nothing for a partner to decide. The asks stay open and the card
-  // waits for the next Central day. Like a capacity wait, it leaves the session's run allowance as it was.
-  const resumeAt = zero ? await dailyLimitResumesAt(env, run.id, report.asks, now) : null;
-  if (resumeAt) {
-    const asks = report.asks.map((a) => ({ ...a, status: "IN_PROGRESS" as const, why: DAILY_LIMIT_WAIT }));
-    await env.WP_OS_DB.batch([
-      env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2, run_count = MAX(0, run_count - 1) WHERE work_card_id = ?1")
-        .bind(card.id, JSON.stringify({ ...report, asks, resume_at: resumeAt, ...(earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })),
-      env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2, waiting_for = ?2, waiting_until = ?3 WHERE id = ?1")
-        .bind(card.id, DAILY_LIMIT_WAIT, resumeAt),
-    ]);
-    return { finished: false, blocked: false, progressed: true, held: true, waitUntil: resumeAt, detail: DAILY_LIMIT_WAIT };
-  }
   // Progress resets the zero count; a run that finished nothing keeps it for afterZeroRun.
   await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
     .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })).run();
+  // A DAILY LIMIT CANNOT CHANGE ON A RETRY: the card stops on the first try and tells him (stopOnDailyLimit). Never a hold
+  // that re-runs by itself after midnight: a briefing is on demand only, and he must hear today that it will not happen.
+  const limit = zero ? await dailyLimitHit(env, run.id, report.asks) : null;
+  if (limit) return stopOnDailyLimit(env, card, run, limit);
   if (zero) return afterZeroRun(env, card, run, report.asks.map((a) => a.why).filter(Boolean).join("; ").slice(0, 240) || "every ask came back not done", now);
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
   const asker = sessionAsker(card, row);
@@ -898,7 +908,7 @@ export function sessionAsksJson(asks: readonly SessionAsk[]): string {
 export function answeredReport(row: Pick<PartnerSessionRow, "report_json" | "asked_json">): string | null {
   if (row.report_json == null) return null;
   const asked = list(row.asked_json);
-  const { fallback_draft: _draft, free_tried: _free, zero_runs: _zero, resume_at: _resume, ...kept } = savedSessionReport(row as PartnerSessionRow);
+  const { fallback_draft: _draft, free_tried: _free, zero_runs: _zero, ...kept } = savedSessionReport(row as PartnerSessionRow);
   if (!kept.asks) return JSON.stringify(kept);
   return JSON.stringify({ ...kept, asks: kept.asks.map((a) => a.status === "QUESTION" && asked.includes(a.words)
     ? { ...a, status: "IN_PROGRESS" as const, why: "He answered; working on it with his answer." } : a) });

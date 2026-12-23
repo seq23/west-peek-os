@@ -3,12 +3,14 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
-## A daily limit waits for tomorrow (2026-12-22)
+## A daily limit blocks on the first try (2026-12-23)
 
-A chief session whose only open work was refused by a daily limit (`DAILY_LIMIT`, `CORRESPONDENCE_DAILY_LIMIT` in
-`agent_action_log`) is no longer retried at once and then blocked. Its asks stay open and the card waits for the next
-Central day, then runs again. Other empty runs keep their one retry. Proven in `tests/chiefRunsFinish.test.ts` on a
-local D1; production behavior was not exercised.
+A chief session whose only open work was refused by a daily limit (`DAILY_LIMIT`, `CORRESPONDENCE_DAILY_LIMIT`, proven
+by the refusal row in `agent_action_log`, never by the chief's words alone) stops on the first try with the block reason
+`daily_limit_reached`. The partner's email names the limit and says to ask again tomorrow, with nothing to decide, and
+both partners get an in-app notice. Nothing is queued again, so no scheduled briefing runs after midnight. The card is not
+nagged. Any other empty run, an unproven limit or an unreadable log keeps the old one retry. Proven in
+`tests/chiefRunsFinish.test.ts` on a local D1; production behavior was not exercised.
 
 ## Landing sweep repair (2026-12-21)
 

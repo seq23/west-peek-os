@@ -99,9 +99,9 @@ describe("a stopped card always offers a retry", () => {
       const has = b.actions.some((a) => a.key === "RETRY");
       expect(has, `${reason}`).toBe(RETRYABLE_BLOCK_REASONS.includes(reason));
     }
-    // And the ones that exist to ask her something are exactly these five.
+    // The ones that exist to ask her something, plus the daily limit (a retry today meets the same limit; "ask again tomorrow" is the whole reply).
     expect(BLOCK_REASONS.filter((r) => !RETRYABLE_BLOCK_REASONS.includes(r)).sort()).toEqual(
-      ["a_question_for_you", "asked_for_something_this_work_cannot_do", "permission_to_open_a_page", "the_brief_is_missing", "the_request_is_gone"].sort(),
+      ["a_question_for_you", "asked_for_something_this_work_cannot_do", "daily_limit_reached", "permission_to_open_a_page", "the_brief_is_missing", "the_request_is_gone"].sort(),
     );
   });
 

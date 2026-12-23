@@ -514,6 +514,9 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
           -- negatively.
           AND held_at IS NULL
           AND block_nag_at IS NOT NULL AND block_nag_at < ?1
+          -- A DAILY LIMIT ASKS NOTHING OF HIM: it was told once, with "ask again tomorrow", so "still waiting on you" would be false.
+          -- (The 0255 trigger gives every BLOCKED card a nag clock, so the reason is excluded here.)
+          AND COALESCE(block_reason, '') <> 'daily_limit_reached'
           -- 0302: THE PARTNER SAID WHEN HE WILL BE BACK. No reminder before that time has passed.
           AND (partner_back_at IS NULL OR partner_back_at < ?1)
         ORDER BY blocked_at ASC LIMIT 5`,
