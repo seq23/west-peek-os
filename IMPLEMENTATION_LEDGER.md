@@ -7878,3 +7878,11 @@ The name reader now requires a structured boolean from the governed AI boundary.
 answer leaves the contact waiting without saving a decision. The local regression uses a model
 stand-in and reproduces the old behavior with the fix removed. Live provider behavior is unproven
 for this change.
+
+### One failed briefing, one failure email (22 Dec 2026)
+
+A failed on-demand briefing emails the partner "Ask me again". The session then retried by itself, so a lasting cause sent the
+same failure email twice and a "stuck" email after it. A session ask now carries the id of the briefing that failed; when that
+failure email went out, the card stops with no automatic retry, and sends no email of its own when every ask is that briefing.
+When the failure email did not go, the one retry still runs. Local tests (`tests/briefings.test.ts`) drive the start, failure,
+report and sweep with a stubbed mail service. Production behavior was not exercised.

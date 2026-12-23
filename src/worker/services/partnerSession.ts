@@ -92,6 +92,8 @@ export interface SessionOutcome {
   progressed: boolean;
   held?: boolean;
   waitUntil?: string;
+  /** The partner was already emailed why this stopped (a failed briefing's own email): the sweep sends no second one. */
+  partnerTold?: boolean;
   detail: string;
 }
 
@@ -623,16 +625,19 @@ async function stopOnDailyLimit(env: Env, card: SessionCard, run: SeatRunRow, li
  * a loop: `zero_runs` on the row counts it, and only progress or his new words reset it. A second one in a row puts
  * one plain line on Sequoia's desk naming the cause, and the card stops with whatever earlier runs finished (asks
  * still open are NOT_DONE), never marked done.
+ * A FAILED BRIEFING HAS ALREADY EMAILED HIM "ask me again" (`told`): no automatic retry, which would run the briefing
+ * again and email the same failure twice. When every ask is one, the stop itself sends no email either.
  */
-async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause: string, now: Date): Promise<SessionOutcome> {
+async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause: string, now: Date, told: "ALL" | "SOME" | "NONE" = "NONE"): Promise<SessionOutcome> {
   const row = (await readSession(env, card.id))!;
   const report = savedSessionReport(row);
   const zeroRuns = Number(report.zero_runs ?? 0);
+  const retry = told === "NONE" && zeroRuns < 1 && row.run_count < MAX_SESSION_RUNS;
   await appendEvent(env, {
     eventType: "partner_session.zero_run", actorType: "system", actorId: "partner_session", objectType: "work_card", objectId: card.id,
-    firmScope: card.firm_scope, payload: { run_id: run.id, zero_runs: zeroRuns + 1, retry: zeroRuns < 1 && row.run_count < MAX_SESSION_RUNS, cause: cause.slice(0, 240) },
+    firmScope: card.firm_scope, payload: { run_id: run.id, zero_runs: zeroRuns + 1, retry, cause: cause.slice(0, 240) },
   });
-  if (zeroRuns < 1 && row.run_count < MAX_SESSION_RUNS) {
+  if (retry) {
     await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify({ ...report, zero_runs: 1 })).run();
     const parked = await parkSession(env, card, (await readSession(env, card.id))!, `one retry: the last run finished nothing (${cause})`.slice(0, 300));
     const detail = parked.parked ? `Retrying once: the last run finished nothing (${cause}).` : parked.reason;
@@ -659,7 +664,18 @@ async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause:
     dedupeKey: `chief_zero_run:${card.id}:${run.id}`,
     firmScope: card.firm_scope,
   });
-  return finishWithWhatWeHave(env, card, row, `${zeroRuns >= 1 ? "it ran twice and" : "it"} finished nothing: ${plainCause}`);
+  const out = await finishWithWhatWeHave(env, card, row, `${zeroRuns >= 1 ? "it ran twice and" : "it"} finished nothing: ${plainCause}`);
+  return told === "ALL" ? { ...out, partnerTold: true } : out;
+}
+
+/** How many of these asks are a failed briefing whose own failure email went out. A record that cannot be read is NONE. */
+async function briefingFailuresTold(env: Env, chief: string | null, asks: readonly SessionAsk[]): Promise<"ALL" | "SOME" | "NONE"> {
+  const ids = asks.flatMap((a) => a.failed_briefing ?? []);
+  if (!ids.length) return "NONE";
+  const { failuresEmailed } = await import("./briefings");
+  const emailed = await failuresEmailed(env, chief, ids).catch(() => new Set<string>());
+  if (!emailed.size) return "NONE";
+  return asks.every((a) => a.failed_briefing && emailed.has(a.failed_briefing)) ? "ALL" : "SOME";
 }
 
 /** The Worker provider of each free lane in the chiefs' order, in that order. Pure. */
@@ -787,7 +803,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // that re-runs by itself after midnight: a briefing is on demand only, and he must hear today that it will not happen.
   const limit = zero ? await dailyLimitHit(env, run.id, report.asks) : null;
   if (limit) return stopOnDailyLimit(env, card, run, limit);
-  if (zero) return afterZeroRun(env, card, run, report.asks.map((a) => a.why).filter(Boolean).join("; ").slice(0, 240) || "every ask came back not done", now);
+  if (zero) return afterZeroRun(env, card, run, report.asks.map((a) => a.why).filter(Boolean).join("; ").slice(0, 240) || "every ask came back not done", now,
+    await briefingFailuresTold(env, card.owner_id, report.asks));
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
   const asker = sessionAsker(card, row);
   if (report.remember.length && partnerByEmail(asker)) await recordProfileNotes(env, asker, report.remember);
