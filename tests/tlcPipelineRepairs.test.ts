@@ -11,7 +11,7 @@ import { sendDraftNotice, unlistedDrafts } from "../src/worker/services/tlcDraft
 import { brandStageWords, buildRoundup, roundupDue, sendWeeklyRoundup } from "../src/worker/services/tlcRoundup";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { stageAfterReply } from "../src/shared/tlc/brandReply";
-import { TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
+import { FOLLOW_UPS_OFF, TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
 
 /**
  * TLC PIPELINE REPAIRS (31 Oct 2026). Fake brands and addresses only.
