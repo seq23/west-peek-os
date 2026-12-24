@@ -27,10 +27,15 @@ const approve = async () => {
   await setting("pitch_approved_hash", h.pitch);
   await setting("playbook_approved_hash", h.playbook);
 };
-const deal = (id: string, brand: string) => env.WP_OS_DB.prepare(
-  `INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope)
-   VALUES (?1, 'tlc_2027-01', ?2, 'Pat Lee', ?3, 'https://example.com/team', 'they run small evenings', 'PROSPECT', 0, '2026-11-05T14:00:00.000Z', 'west-peek')`,
-).bind(id, brand, `pat@${brand.toLowerCase().replace(/[^a-z]/g, "")}.example`).run();
+// A deal that is due, with its address already checked: a first email is only drafted to a checked address.
+const deal = async (id: string, brand: string) => {
+  const email = `pat@${brand.toLowerCase().replace(/[^a-z]/g, "")}.example`;
+  await env.WP_OS_DB.prepare("INSERT INTO tlc_address_check (email, result, source, checked_at) VALUES (?1, 'valid', 'neverbounce', ?2)").bind(email, NOW.toISOString()).run();
+  await env.WP_OS_DB.prepare(
+    `INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope)
+     VALUES (?1, 'tlc_2027-01', ?2, 'Pat Lee', ?3, 'https://example.com/team', 'they run small evenings', 'PROSPECT', 0, '2026-11-05T14:00:00.000Z', 'west-peek')`,
+  ).bind(id, brand, email).run();
+};
 const lastRun = async () => {
   const row = await env.WP_OS_DB.prepare("SELECT work_json FROM job_run WHERE job_id IN (SELECT id FROM scheduled_job WHERE job_key = 'tlc_drip') ORDER BY started_at DESC, rowid DESC LIMIT 1").first<{ work_json: string }>();
   return JSON.parse(row!.work_json) as { owed: number; done: number; off?: boolean };
@@ -64,14 +69,14 @@ describe("a held email is owed and not done", () => {
   it("the changed words hold the due email, and Wren's daily check lists the drip job", async () => {
     await deal("tld_heldco", "Held Co");
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A different evening' WHERE id = 'tlc_2027-01'").run();
-    expect(await wrenReads()).not.toContain(DRIP_JOB);
+    expect(await wrenReads()).not.toContain(`NOT WORKING: ${DRIP_JOB}`);
     await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
     const work = await lastRun();
     expect(work.off).toBeFalsy();
     expect(work.done).toBe(0);
     expect(work.owed).toBeGreaterThan(0);
     expect(sends).toHaveLength(0);
-    expect(await wrenReads()).toContain(`${DRIP_JOB}. 0 of 1 done`);
+    expect(await wrenReads()).toContain(`NOT WORKING: ${DRIP_JOB}. 0 of 1 done`);
   });
 });
 
@@ -96,9 +101,9 @@ describe("approval for words since replaced", () => {
   it("is withdrawn: the card is rejected and the send request denied", async () => {
     await approve();
     await deal("tld_oldco", "Old Words Co");
-    await runDrip(env, NOW, "west-peek", DRIP_DEPS);
+    const pass = await runDrip(env, NOW, "west-peek", DRIP_DEPS);
     const drafted = async () => (await env.WP_OS_DB.prepare("SELECT m.state, m.held_reason, c.state AS card, r.state AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_oldco' AND m.step = 0").first<{ state: string; held_reason: string | null; card: string; request: string }>())!;
-    expect((await drafted()).state).toBe("AWAITING_APPROVAL");
+    expect((await drafted())?.state, JSON.stringify(pass)).toBe("AWAITING_APPROVAL");
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A third evening' WHERE id = 'tlc_2027-01'").run();
     await runDrip(env, new Date(NOW.getTime() + 60_000), "west-peek", DRIP_DEPS);
     const after = await drafted();
