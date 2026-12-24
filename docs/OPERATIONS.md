@@ -210,6 +210,24 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - `perplexity/sonar` needs a pricing row before it is routable, and `liveSearch` refuses an answer
   from a model that cannot search (`tests/modelRegistry.test.ts`).
 
+## TLC sponsor emails (the 2027 plan, 24 Dec 2026)
+
+The approved words are private: they live in `tlc_words` (migration `0347`, one row per brand and slot `E1`..`E4`,
+`ANS_*`, `SHEET`), never in this repo. `services/tlcWords.ts` is the one reader. A brand with rows there is on the
+plan:
+
+- **One approval, four emails.** Email 1's card shows all four in exact words; only the owner's approval counts
+  (not the other partner's, not hands-off). The follow-ups go on days 3, 7 and 14 without another tap and stop for
+  good at a reply, bounce, opt-out or no. Words or address changed after that approval are held and asked again.
+- **What the approval replaces.** A plan email needs no approved pitch page or playbook. Every other brand email still
+  does. `brand_send`, the restart date, the spam pause, the outside-email list, NeverBounce and the exact-words guard
+  (`tlc_approved_email`) hold both.
+- **Pace.** At most 15 new first emails per New York week, counted over all passes; a company emailed in the last 60
+  days is held.
+
+Migration `0345` opens with a comment about the words a follow-up takes from the database. It holds no such table: it
+holds only `tlc_approved_email`. A merged migration is never edited, so the correction is here.
+
 ## Repo conventions
 
 The rules themselves are in `AGENTS.md` § Layout, the one copy. This section holds only the detail behind them.

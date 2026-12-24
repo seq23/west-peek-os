@@ -17,6 +17,7 @@ import {
 } from "../../shared/tlc/learningClub";
 import type { Env } from "../env";
 import { oldFollowUpRefusal } from "./tlcFollowUpWords";
+import { isPlanDeal, planRefusal } from "./tlcWords";
 import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
 
@@ -82,8 +83,12 @@ export async function brandMailRefusal(
         return { code: "tlc_internal_note", reason: `it repeats our own research note about this brand, which is never for them to read; ${next}` };
       }
     }
-    const retired = await oldFollowUpRefusal(env, request.id);
-    if (retired) return { code: "tlc_not_approved_text", reason: retired };
+    const drip = await env.WP_OS_DB.prepare("SELECT deal_id, step FROM tlc_drip_message WHERE effect_request_id = ?1")
+      .bind(request.id).first<{ deal_id: string; step: number }>();
+    // The 2027 plan has its own rule for every step; every other follow-up stays retired.
+    const plan = drip !== null && ("followups" in payload || (await isPlanDeal(env, drip.deal_id)));
+    const refused = plan ? await planRefusal(env, request, drip.deal_id, drip.step) : await oldFollowUpRefusal(env, request.id);
+    if (refused) return { code: "tlc_not_approved_text", reason: refused };
     const approved = await env.WP_OS_DB.prepare("SELECT destination, payload_json FROM tlc_approved_email WHERE request_id = ?1")
       .bind(request.id).first<{ destination: string; payload_json: string }>();
     if (!approved || approved.destination !== request.destination || approved.payload_json !== request.payload_json) {

@@ -26,7 +26,7 @@ export async function retireOldFollowUps(env: Env, firmScope: string, now: Date)
        JOIN tlc_deal d ON d.id = m.deal_id
        JOIN external_effect_request r ON r.id = m.effect_request_id
       WHERE d.firm_scope = ?1 AND m.step > 0 AND m.state IN ('AWAITING_APPROVAL','HELD','FAILED') AND r.executed_at IS NULL
-        AND r.state IN ('REQUESTED','APPROVED')`,
+        AND r.state IN ('REQUESTED','APPROVED') AND NOT EXISTS (SELECT 1 FROM tlc_words w WHERE w.deal_id = d.id)`,
   ).bind(firmScope).all<{ id: string; effect_request_id: string; approval_card_id: string | null }>()).results ?? [];
   for (const r of rows) {
     await env.WP_OS_DB.batch([
@@ -52,6 +52,7 @@ export async function withdrawReplacedWords(env: Env, firmScope: string, now: Da
     `SELECT 'drip' AS kind, m.id AS id, m.effect_request_id, m.approval_card_id FROM tlc_drip_message m
        JOIN tlc_deal d ON d.id = m.deal_id JOIN external_effect_request r ON r.id = m.effect_request_id
       WHERE d.firm_scope = ?1 AND m.state IN ('AWAITING_APPROVAL','HELD','FAILED') AND r.executed_at IS NULL AND r.state IN ('REQUESTED','APPROVED')
+        AND NOT EXISTS (SELECT 1 FROM tlc_words w WHERE w.deal_id = d.id)
      UNION ALL
      SELECT 'pitch', f.deal_id, f.effect_request_id, f.approval_card_id FROM tlc_pitch_followup f
        JOIN tlc_deal d ON d.id = f.deal_id JOIN external_effect_request r ON r.id = f.effect_request_id
