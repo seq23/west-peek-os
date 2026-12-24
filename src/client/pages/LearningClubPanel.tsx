@@ -24,7 +24,6 @@ interface TlcEvent {
   event_date?: string | null;
   one_pager_url: string | null;
   seats?: { min: number; max: number };
-  goal?: { goalUsd: number; costBudgetUsd: number };
   backup_json?: string | null;
   switch_deadline?: string | null;
   pilot?: number | null;
@@ -232,8 +231,8 @@ export function RoomsMap(): JSX.Element {
           <ul>
             <li>
               <strong>The Learning Club (TLC)</strong> is a series inside Rooms: one New York room, 3–4 hours on one
-              topic, paid for by brand sponsors, with a $10 ticket. Each club is sized to its sponsors — from about 30
-              people up to 120 for March 2027.
+              topic, paid for by Title sponsors; guests come free. One signed sponsor is enough for an evening to go
+              ahead, and an evening takes at most three.
             </li>
             <li>
               <strong>Workshops</strong> are the free, hands-on online sessions beside the Room.

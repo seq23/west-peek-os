@@ -94,7 +94,7 @@ export function notSentLines(approved: number, drip: Pick<DripResult, "gate" | "
   if (drip.waitingForAllowance) out.push(`${drip.waitingForAllowance} wait for the next day's warm-up allowance; nothing needed from you.`);
   if (drip.addressWaiting) out.push(`${drip.addressWaiting} wait for NeverBounce to answer; the next pass asks again.`);
   if (drip.addressRefused?.length) out.push(`Never sent, the address failed NeverBounce: ${drip.addressRefused.join(", ")}.`);
-  if (drip.goalStopped?.length) out.push(`Held, the club reached its sponsor goal: ${drip.goalStopped.join(", ")}.`);
+  if (drip.goalStopped?.length) out.push(`Held, the evening has all the sponsors it takes: ${drip.goalStopped.join(", ")}.`);
   const accounted = Math.max(drip.sent, drip.sentBrands.length) + drip.waitingForAllowance + (drip.addressWaiting ?? 0) + (drip.addressRefused?.length ?? 0);
   if (!out.length && accounted < approved) out.push(`${approved - accounted} did not go on this pass (another brand in the same category is live for that club); they go on the first pass that allows them.`);
   return out;
@@ -188,7 +188,7 @@ export async function sendDraftNotice(env: Env, now: Date, firmScope = "west-pee
   }
   const all = await pendingDrafts(env, firmScope);
   const short = await shortClubs(env, card.id, firmScope, now);
-  // WHERE EACH CLUB STANDS (owner, 26 Oct 2026): agreed cash against the $25,000 goal, and pitched / replied / yes.
+  // WHERE EACH CLUB STANDS (owner, 26 Oct 2026): what is signed, and pitched / replied / yes.
   const { clubProgress } = await import("./tlcVolume");
   const progress = await clubProgress(env, firmScope, now);
   const ref = mintRef();

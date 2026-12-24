@@ -2,7 +2,7 @@ import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
-import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, fileDraft, openBrandBatchCard, recordBrandMail, runDrip, runDripPass } from "../src/worker/services/learningClub";
@@ -63,6 +63,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await setPlanMoney(env);
   await contactsAreChecked(t.db);
   await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', ?1, 'Sequoia Taylor', 'ACTIVE')").bind(SEQUOIA).run();
   const cats = JSON.stringify([{ category: "Wearable", excluded_brands: ["Rival Ring"] }]);
@@ -112,10 +113,10 @@ describe("the rules, as pure functions", () => {
     expect(weekStartUtc(new Date("2026-11-09T00:00:00.000Z"))).toBe("2026-11-09T00:00:00.000Z");
     expect(TLC_NEW_BRANDS_PER_EVENT_WEEK).toBe(10);
     // A brand that asked for the teaser PDF has not signed on (owner, 31 Oct 2026): counted apart, never as a yes.
-    expect(progressLine({ club: "January 2027", topic: "The Longevity Reset", committedUsd: 0, goalUsd: 25_000, pitched: 2, replied: 1, yes: 0, teaser: 1, ready: 0, stopped: false }))
-      .toBe("January 2027 (The Longevity Reset): $0 agreed of $25,000. 2 pitched, 1 replied, 1 asked for the teaser, 0 signed on. 0 more brands ready to pitch.");
-    expect(progressLine({ club: "January 2027", topic: "The Longevity Reset", committedUsd: 15_000, goalUsd: 25_000, pitched: 12, replied: 3, yes: 1, ready: 20, stopped: false }))
-      .toBe("January 2027 (The Longevity Reset): $15,000 agreed of $25,000. 12 pitched, 3 replied, 0 asked for the teaser, 1 signed on. 20 more brands ready to pitch.");
+    expect(progressLine({ club: "January 2027", topic: "The Longevity Reset", committedUsd: 0, sponsors: 0, pitched: 2, replied: 1, yes: 0, teaser: 1, ready: 0, stopped: false }))
+      .toBe("January 2027 (The Longevity Reset): no signed sponsor yet; one is enough. 2 pitched, 1 replied, 1 asked for the teaser, 0 signed on. 0 more brands ready to pitch.");
+    expect(progressLine({ club: "January 2027", topic: "The Longevity Reset", committedUsd: 4_321, sponsors: 1, pitched: 12, replied: 3, yes: 1, ready: 20, stopped: false }))
+      .toBe("January 2027 (The Longevity Reset): 1 signed sponsor, $4,321 agreed. 12 pitched, 3 replied, 0 asked for the teaser, 1 signed on. 20 more brands ready to pitch.");
   });
 
   it("the daily send cap is the warm-up cap, unchanged: 5 a day in week one, then 10, 20, 30", () => {
@@ -324,14 +325,18 @@ describe("the daily send cap, spent nearest club first", () => {
   });
 });
 
-describe("stop at $25,000", () => {
+describe("stop when the evening is full (three signed sponsors, owner 24 Dec 2026)", () => {
   const agree = async (month: string, brand: string, usd: number, tier: string) =>
     deal(month, brand, { stage: "AGREED", tier, cash_offer_usd: usd, first_sent_at: "2026-11-01T14:00:00.000Z", next_send_at: null });
 
-  it("a club whose agreed sponsor cash reaches $25,000 gets no new brand, no first pitch and no follow-up; the others go on", async () => {
+  it("two signed sponsors, whatever they pay, stop nothing; the third stops new brands, first pitches and follow-ups; the others go on", async () => {
     await openGate();
     await agree("2027-01", "Big One", 15_000, "PRESENTING");
     await agree("2027-01", "Big Two", 10_000, "LEAD");
+    const { outreachStopped } = await import("../src/worker/services/tlcVolume");
+    expect(await outreachStopped(env, { id: "tlc_2027-01" })).toBe(false);
+    await agree("2027-01", "Big Three", 1_000, "TITLE");
+    expect(await outreachStopped(env, { id: "tlc_2027-01" })).toBe(true);
     for (let i = 1; i <= 3; i++) await prospect("2027-01", `Jan More ${i}`);
     await prospect("2027-02", "Feb More");
     await deal("2027-01", "Jan Queued");
@@ -345,29 +350,29 @@ describe("stop at $25,000", () => {
     expect(out.newDrafts.map((d) => d.brand)).toEqual(["Feb More"]);
     expect(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE d.event_id = 'tlc_2027-01'").first()).toBeNull();
     // Wynn's own weekly search skips the club too.
-    expect((await clubProgress(env, "west-peek", MONDAY))[0]).toBe("January 2027 (The Longevity Reset): $25,000 agreed of $25,000. 3 pitched, 0 replied, 0 asked for the teaser, 2 signed on. Goal reached, so new pitches for this club have stopped.");
+    expect((await clubProgress(env, "west-peek", MONDAY))[0]).toBe("January 2027 (The Longevity Reset): 3 signed sponsors, $26,000 agreed. 4 pitched, 0 replied, 0 asked for the teaser, 3 signed on. The evening is full, so new pitches for it have stopped.");
   });
 
-  it("an email already approved for a club that then reaches its goal is held, not sent; a product partner never counts toward the goal", async () => {
+  it("an email already approved for an evening that then fills is held, not sent; a sponsor who drops out opens it again", async () => {
     await openGate();
     await deal("2027-01", "Was Approved");
     await runDrip(env, MONDAY, "west-peek", DRIP_DEPS);
     await approveAll();
     await agree("2027-01", "Product Co", 0, "PRODUCT");
-    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET in_kind_value_usd = 30000 WHERE brand = 'Product Co'").run();
-    await agree("2027-01", "Title Co", 25_000, "TITLE");
+    await agree("2027-01", "Title Co", 4_321, "TITLE");
+    await agree("2027-01", "Third Co", 4_321, "TITLE");
     const out = await runDrip(env, new Date("2026-11-09T15:00:00.000Z"), "west-peek", DRIP_DEPS);
     expect(out.sent).toBe(0);
-    expect((await env.WP_OS_DB.prepare("SELECT state, held_reason FROM tlc_drip_message WHERE deal_id = 'tld_202701wasapproved'").first())).toEqual({ state: "HELD", held_reason: "the club reached its sponsor goal, so its outreach stopped" });
-    // Without the Title partner, the product partner's $30,000 of product does not stop anything.
-    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'DECLINED' WHERE brand = 'Title Co'").run();
+    expect((await env.WP_OS_DB.prepare("SELECT state, held_reason FROM tlc_drip_message WHERE deal_id = 'tld_202701wasapproved'").first())).toEqual({ state: "HELD", held_reason: "this evening has all the sponsors it takes, so its outreach stopped" });
+    // Two signed sponsors is not full: the evening takes brands again.
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'DECLINED' WHERE brand = 'Third Co'").run();
     await prospect("2027-01", "Still Going");
     expect((await promoteProspects(env, MONDAY)).promoted).toEqual(["Still Going (January 2027)"]);
   });
 });
 
 describe("the one weekly email says where each club stands", () => {
-  it("$ agreed against $25,000, pitched / replied / yes, per club, in the same single weekly email", async () => {
+  it("signed sponsors and money agreed, pitched / replied / yes, per club, in the same single weekly email", async () => {
     await openGate();
     await deal("2027-01", "Agreed Co", { stage: "AGREED", tier: "PARTNER", cash_offer_usd: 5_000, first_sent_at: "2026-11-01T14:00:00.000Z", replied_at: "2026-11-02T14:00:00.000Z", next_send_at: null });
     await deal("2027-01", "Replied Co", { stage: "PITCHED", first_sent_at: "2026-11-01T14:00:00.000Z", stop_reason: "REPLIED", replied_at: "2026-11-03T14:00:00.000Z", next_send_at: null });
@@ -382,9 +387,9 @@ describe("the one weekly email says where each club stands", () => {
     expect(notices).toHaveLength(1);
     const lines = await clubProgress(env, "west-peek", MONDAY);
     expect(lines).toEqual([
-      "January 2027 (The Longevity Reset): $5,000 agreed of $25,000. 3 pitched, 2 replied, 0 asked for the teaser, 1 signed on. 2 more brands ready to pitch.",
-      "February 2027 (Fragrance Lab): $0 agreed of $25,000. 0 pitched, 0 replied, 0 asked for the teaser, 0 signed on. 0 more brands ready to pitch.",
-      "March 2027 (Build Your Own AI Agent): $0 agreed of $25,000. 0 pitched, 0 replied, 0 asked for the teaser, 0 signed on. 0 more brands ready to pitch.",
+      "January 2027 (The Longevity Reset): 1 signed sponsor, $5,000 agreed. 3 pitched, 2 replied, 0 asked for the teaser, 1 signed on. 2 more brands ready to pitch.",
+      "February 2027 (Fragrance Lab): no signed sponsor yet; one is enough. 0 pitched, 0 replied, 0 asked for the teaser, 0 signed on. 0 more brands ready to pitch.",
+      "March 2027 (Build Your Own AI Agent): no signed sponsor yet; one is enough. 0 pitched, 0 replied, 0 asked for the teaser, 0 signed on. 0 more brands ready to pitch.",
     ]);
     // The lines are in the one email she gets, under their own heading, above the drafts.
     expect(notices[0]!.text).toContain("Where each club stands");

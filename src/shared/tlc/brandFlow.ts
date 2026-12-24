@@ -60,7 +60,7 @@ export type FlowTemplate = keyof typeof FLOW_TEMPLATES;
 
 /** The proposal's level lines, the same levels and words as that brand's sheet (renderBrandPitch). */
 export function proposalLevelLines(levels: ReadonlyArray<{ label: string; priceUsd: number | null; head: string; adds: readonly string[] }>): string {
-  return levels.map((l) => `• ${l.label} · ${l.priceUsd ? `$${l.priceUsd.toLocaleString("en-US")} per event` : "in kind"}: ${l.head ? `${l.head.replace(/:$/, "")} ` : ""}${l.adds.join("; ")}.`).join("\n");
+  return levels.map((l) => `• ${l.label} · ${l.priceUsd ? `$${l.priceUsd.toLocaleString("en-US")} per event` : "price on request"}: ${l.head ? `${l.head.replace(/:$/, "")} ` : ""}${l.adds.join("; ")}.`).join("\n");
 }
 
 /** A template filled in. Every placeholder must be given: a missing one throws rather than send "{brand}". */
@@ -90,14 +90,10 @@ export function greetingFor(contact: { name: string | null | undefined; email: s
   return recipients.cc.length ? "Hi all," : "Hi,";
 }
 
-/** Which partnership level a brand picked from the proposal ("Presenting works for us", "let's do Partner"), or null. */
-export function levelPicked(text: string): "TITLE" | "PRESENTING" | "LEAD" | "PARTNER" | "PRODUCT" | null {
+/** Whether a brand's words take the one level, Title sponsor, or null. Any other level named is an old one: answered as a question. */
+export function levelPicked(text: string): "TITLE" | null {
   const t = text.toLowerCase().replace(/[’]/g, "'");
   if (!/\b(?:let'?s|we'?d (?:like|love)|we'?ll (?:go|take|do)|go with|works for us|sign us up|we want|we choose|we pick|happy (?:with|to go)|count us in|do the|we're in|in for)\b/.test(t)) return null;
   if (/\btitle\b/.test(t)) return "TITLE";
-  if (/\bpresenting\b/.test(t)) return "PRESENTING";
-  if (/\blead partner\b|\blead level\b/.test(t)) return "LEAD";
-  if (/\bproduct partner\b|\bin[- ]kind\b|\bsupply product\b/.test(t)) return "PRODUCT";
-  if (/\bpartner\b/.test(t)) return "PARTNER";
   return null;
 }

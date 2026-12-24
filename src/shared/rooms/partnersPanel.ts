@@ -5,13 +5,14 @@
  * `tlc_deal` rows and a general Room's `evt_sponsor_prospect` rows. Per event: each brand that said
  * yes (name, Partner or Presenting, the amount, the stage: said yes, call, agreed, paid), its date,
  * a link to the conversation, a "New yes" badge for 7 days, and progress toward the event's own
- * target. TLC's target is the sponsor cash for $10,000 net ($15,000); a general Room uses its own
- * `sponsor_target_usd`, and with none it shows the committed dollars and says "no target set".
+ * target. A Learning Club evening has no dollar target: one signed sponsor is enough, at most three (the 2027 plan);
+ * a general Room uses its own `sponsor_target_usd`, and with none it says "no target set".
  *
  * PURE. The worker reads the rows (`services/partnersPanel.ts`); this turns them into the panel.
  */
 
 import { TLC_TIERS, isTlcTier } from "../tlc/learningClub";
+import { TLC_MAX_SPONSORS_PER_EVENING } from "../tlc/sponsorPlan";
 
 export type PartnerStage = "SAID_YES" | "CALL" | "AGREED" | "PAID";
 export const PARTNER_STAGE_WORDS: Record<PartnerStage, string> = { SAID_YES: "asked for the teaser", CALL: "call", AGREED: "agreed", PAID: "paid" };
@@ -36,6 +37,8 @@ export interface TlcEventIn {
   month: string;
   topic: string | null;
   event_date: string;
+  /** Set only once a room is booked; until then the club has no date. */
+  confirmed_date?: string | null;
 }
 export interface RoomSponsorIn {
   id: string;
@@ -116,11 +119,12 @@ function progress(committedUsd: number, count: number, targetUsd: number | null,
 
 export function partnersPanel(
   input: {
-    tlcEvents: ReadonlyArray<TlcEventIn & { sponsor_goal_usd?: number | null }>;
+    tlcEvents: ReadonlyArray<TlcEventIn>;
     tlcDeals: readonly TlcDealIn[];
     roomEvents: readonly RoomEventIn[];
     roomSponsors: readonly RoomSponsorIn[];
-    tlcTargetUsd: number;
+    /** The Title price from the private plan row; null when there is none. */
+    tlcPriceUsd: number | null;
     cardUrl: (id: string) => string;
   },
   now: Date,
@@ -134,28 +138,28 @@ export function partnersPanel(
       const stage = tlcStage(d.stage) ?? (d.yes_at ? "SAID_YES" : null);
       if (!stage) continue;
       const tier = isTlcTier(d.tier) ? d.tier : null;
-      if (tier === "PRODUCT") {
+      if (d.tier === "PRODUCT") {
         inKind.push({ id: d.id, brand: d.brand, what: d.in_kind_offer ?? null, stageWords: PARTNER_STAGE_WORDS[stage] });
         continue;
       }
-      const amount = d.cash_offer_usd ?? d.counter_usd ?? (tier ? TLC_TIERS[tier].priceUsd : null) ?? TLC_TIERS.PARTNER.priceUsd!;
+      const amount = d.cash_offer_usd ?? d.counter_usd ?? input.tlcPriceUsd ?? 0;
       const yesAt = d.yes_at ?? d.replied_at ?? d.updated_at;
       partners.push({
-        id: d.id, brand: d.brand, role: tier ? TLC_TIERS[tier].label : "Partner", amountUsd: amount, stage, stageWords: PARTNER_STAGE_WORDS[stage],
+        id: d.id, brand: d.brand, role: tier ? TLC_TIERS[tier].label : "Sponsor", amountUsd: amount, stage, stageWords: PARTNER_STAGE_WORDS[stage],
         yesAt, isNew: isNew(yesAt, now), threadUrl: d.decision_card_id ? input.cardUrl(d.decision_card_id) : null,
       });
     }
     const committed = partners.filter((p) => COMMITTED.includes(p.stage));
     const committedUsd = committed.reduce((s, p) => s + p.amountUsd, 0);
-    const target = ev.sponsor_goal_usd && ev.sponsor_goal_usd > 0 ? ev.sponsor_goal_usd : input.tlcTargetUsd;
     const warnings: string[] = [];
-    if (committed.some((p) => p.role === TLC_TIERS.TITLE.label) && committed.length > 1) warnings.push("A Title partner is the only cash partner that night; another cash partner is also agreed.");
+    const n = committed.length;
+    if (n > TLC_MAX_SPONSORS_PER_EVENING) warnings.push(`More than ${TLC_MAX_SPONSORS_PER_EVENING} sponsors are agreed for this evening.`);
     out.push({
-      source: "TLC", eventId: ev.id, title: `The Learning Club: ${ev.topic ?? "topic not picked yet"}`, when: ev.event_date,
-      partners: partners.sort((a, b) => b.yesAt.localeCompare(a.yesAt)), committedUsd, committedCount: committed.length,
-      targetUsd: target, partnersNeeded: null,
-      progressWords: `${usd(committedUsd)} of ${usd(target)} · ${committed.length} partner${committed.length === 1 ? "" : "s"}`,
-      progressPct: Math.min(100, Math.round((committedUsd / target) * 100)),
+      source: "TLC", eventId: ev.id, title: `The Learning Club: ${ev.topic ?? "topic not picked yet"}`, when: ev.confirmed_date ? ev.event_date : null,
+      partners: partners.sort((a, b) => b.yesAt.localeCompare(a.yesAt)), committedUsd, committedCount: n,
+      targetUsd: null, partnersNeeded: null,
+      progressWords: n ? `${n} signed sponsor${n === 1 ? "" : "s"} · ${usd(committedUsd)} committed` : "no signed sponsor yet",
+      progressPct: n ? 100 : 0,
       inKind, inKindWords: inKind.length ? `In kind: ${inKind.map((x) => `${x.brand}${x.what ? ` (${x.what})` : ""}`).join("; ")}` : null, warnings,
     });
   }

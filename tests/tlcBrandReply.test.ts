@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
-import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText, runDrip } from "../src/worker/services/learningClub";
@@ -68,6 +68,7 @@ const mailbox = gmailReadStub();
 beforeAll(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled" } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT } as Env;
+  await setPlanMoney(env);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const b = JSON.parse(String(init?.body)) as { to: string | string[]; from: string; subject: string; text: string; reply_to?: string | string[]; attachments?: Array<{ filename: string }> };
@@ -807,10 +808,10 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(sends.filter((x) => x.to.includes("flow.example"))).toHaveLength(1);
     // They pick a level: the confirmation, with a one-page agreement and the invoice, for her approval.
     sends.length = 0;
-    await take(e, "tld_flow", "Let's go with Presenting partner.", "f-2@flow.example", { samples: render });
+    await take(e, "tld_flow", "Let's go with the Title sponsor.", "f-2@flow.example", { samples: render });
     const c = (await e.WP_OS_DB.prepare("SELECT kind, tier, draft_body, attachments_json FROM tlc_brand_reply WHERE deal_id = 'tld_flow' AND kind = 'CONFIRM'").first<{ kind: string; tier: string; draft_body: string; attachments_json: string }>())!;
-    expect(c.tier).toBe("PRESENTING");
-    expect(c.draft_body).toContain("we're thrilled to have Flow Co as Presenting partner. Attached are a one-page agreement and the invoice.");
+    expect(c.tier).toBe("TITLE");
+    expect(c.draft_body).toContain("we're thrilled to have Flow Co as Title sponsor. Attached are a one-page agreement and the invoice.");
     expect((JSON.parse(c.attachments_json) as Array<{ name: string }>).map((f) => f.name)).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
     await sendReplyApprovals(e, MON);
     expect(sends.find((x) => x.subject.startsWith("Flow Co Agreement"))!.files).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
@@ -821,7 +822,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     const toBrand = sends.filter((x) => x.to.includes("flow.example"));
     expect(toBrand).toHaveLength(1);
     expect(toBrand[0]!.text).toContain("Flow Co - agreement.pdf");
-    expect(await e.WP_OS_DB.prepare("SELECT stage, tier, cash_offer_usd FROM tlc_deal WHERE id = 'tld_flow'").first()).toEqual({ stage: "AGREED", tier: "PRESENTING", cash_offer_usd: 15000 });
+    expect(await e.WP_OS_DB.prepare("SELECT stage, tier, cash_offer_usd FROM tlc_deal WHERE id = 'tld_flow'").first()).toEqual({ stage: "AGREED", tier: "TITLE", cash_offer_usd: 4321 });
     sends.length = 0;
     await approve(e, ref);
     expect(sends.filter((x) => x.to.includes("flow.example"))).toHaveLength(0);

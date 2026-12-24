@@ -11,7 +11,7 @@ import { BRAND_MUST_STAFF, CALL_ASK, MONEY_WORDS } from "../src/shared/tlc/brand
  * A fake brand only: the real instance lives in production data.
  */
 const SPONSOR = sponsorOf({ brand: "Vector Co", category: "Vector database" });
-const FAKE = { hi: "Hi Sam,", brand: "Vector Co", topic: "Build Your Own AI Agent", segment: "Giving your agent a memory", arc: "a run that follows the arc of building an agent", level: "Presenting partner", times: "• Tuesday 10 Nov, 2:00pm", time: "Tuesday 10 Nov, 2:00pm", levels: proposalLevelLines(brandLevels(SPONSOR, "Build Your Own AI Agent")), series: "A series of six: the same per-event price for each club, as a founding partner. ", howMany: "", when: "March 2027 (dates flexible)", desk: "info@vector.example", part: "evening" };
+const FAKE = { hi: "Hi Sam,", brand: "Vector Co", topic: "Build Your Own AI Agent", segment: "Giving your agent a memory", arc: "a run that follows the arc of building an agent", level: "Presenting partner", times: "• Tuesday 10 Nov, 2:00pm", time: "Tuesday 10 Nov, 2:00pm", levels: proposalLevelLines(brandLevels(SPONSOR, 4321)), series: "A series of six: the same per-event price for each club, as a founding partner. ", howMany: "", when: "March 2027 (dates flexible)", desk: "info@vector.example", part: "evening" };
 
 describe("the five steps and the call branch, as the code reads them", () => {
   it("five steps; money first at step 4; the silent follow-ups are retired, so no follow-up template exists", () => {
@@ -52,11 +52,13 @@ describe("the five steps and the call branch, as the code reads them", () => {
     expect(samplesCoverEmail({ brand: "Vector Co", contactName: "Sam Lee", topic: FAKE.topic, segmentTitle: FAKE.segment })).toBe(fillTemplate("cover", FAKE));
   });
 
-  it("reads which level they picked, and only when they say they want it", () => {
-    expect(levelPicked("Let's go with Presenting partner")).toBe("PRESENTING");
-    expect(levelPicked("We'd like the Title partner level")).toBe("TITLE");
-    expect(levelPicked("Partner works for us")).toBe("PARTNER");
-    expect(levelPicked("We'd love to supply product in kind instead")).toBe("PRODUCT");
-    expect(levelPicked("What does the Presenting partner include?")).toBeNull();
+  it("reads the one level, Title sponsor, and only when they say they want it", () => {
+    expect(levelPicked("Let's go with the Title sponsor")).toBe("TITLE");
+    expect(levelPicked("We'd like the Title sponsor")).toBe("TITLE");
+    // The old levels are gone (owner, 24 Dec 2026): naming one is a question for a person, never an agreement.
+    expect(levelPicked("Let's go with Presenting partner")).toBeNull();
+    expect(levelPicked("Partner works for us")).toBeNull();
+    expect(levelPicked("We'd love to supply product in kind instead")).toBeNull();
+    expect(levelPicked("What does the Title sponsor include?")).toBeNull();
   });
 });

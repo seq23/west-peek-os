@@ -2,7 +2,7 @@ import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createTestDb, disposeTestDb, makeTestEnv, splitSqlStatements, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, splitSqlStatements, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import type { Env } from "../src/worker/env";
@@ -67,6 +67,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await setPlanMoney(env);
   await run("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', 'sequoia@westpeek.ventures', 'Sequoia Taylor', 'ACTIVE')");
   await run("UPDATE tlc_must_pitch SET removed_at = '2026-12-01' WHERE removed_at IS NULL");
   const backup = JSON.stringify({ topic: "Find Your Voice: AI for creators", angle: "Guests make a short piece with AI tools.", packet: { hands_on: "Each guest makes a short piece." }, categories: [{ category: "Voice AI", why: "fits", example_brands: [] }], seats_min: 30, seats_max: 40 });
@@ -326,6 +327,8 @@ describe("3 · February is a free pilot", () => {
   it("without the pilot mark the same days switch and then drop it, and March keeps that rule", async () => {
     await runTlcDaily(env, NOW);
     expect((await event("2027-02")).topic).toBe("Find Your Voice: AI for creators");
+    expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(false); // no confirmed date yet
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date").run();
     expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(true);
     await migrate0331();
     expect(await applyGoNoGo(env, await event("2027-03"), new Date("2027-01-28T13:30:00Z"))).toBe(true);
@@ -335,7 +338,7 @@ describe("3 · February is a free pilot", () => {
     await migrate0331();
     await prospect("febbrand", { ...MAYA, event_id: "tlc_2027-02" });
     expect((await promoteProspects(env, NOW, "west-peek", fetch, yes)).promoted).toEqual([expect.stringMatching(/^febbrand/)]);
-    const view = (pilot: boolean) => ({ topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
+    const view = (pilot: boolean) => ({ priceUsd: 4321, topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
     expect(renderBrandPitch(view(true))).toContain(PILOT_WORDS);
     expect(renderBrandPitch(view(true))).not.toMatch(/\$\d/);
     expect(renderBrandPitch(view(true))).not.toMatch(/25\+|your goals|your product/);
@@ -450,6 +453,7 @@ describe("5 · the roundup and the team's results tell the truth", () => {
     await prospect("b");
     await emailed("inbox");
     await drip();
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE month = '2027-03'").run(); // March has its room
     const r = await buildRoundup(env, NOW);
     const all = r.sections.flatMap((s) => s.bullets).join("\n");
     expect(all).toMatch(/2 listed brands wait for a named person, and the emails to 1 more are held/);

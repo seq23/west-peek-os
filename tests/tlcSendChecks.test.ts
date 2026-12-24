@@ -2,7 +2,7 @@ import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createTestDb, disposeTestDb, makeTestEnv, splitSqlStatements, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, splitSqlStatements, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { applyGoNoGo, contentHashes, OPEN_FOR_SPONSORS_SQL, runDrip, type TlcEventRow } from "../src/worker/services/learningClub";
@@ -57,6 +57,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await setPlanMoney(env);
   await run("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', 'sequoia@westpeek.ventures', 'Sequoia Taylor', 'ACTIVE')");
   await run("UPDATE tlc_must_pitch SET removed_at = '2026-12-01' WHERE removed_at IS NULL");
   for (const [m, d, go] of [["2027-02", "2027-02-11", "2026-12-18"], ["2027-03", "2027-03-18", "2027-01-28"]] as const) {
@@ -141,6 +142,9 @@ describe("a club opens for sponsors once its topic is ready, not at Lock", () =>
   });
 
   it("a club dropped at go/no-go is stage CANCELLED too", async () => {
+    // With no confirmed date there is nothing to drop (owner, 24 Dec 2026): the day in the row is only the calendar's.
+    expect(await applyGoNoGo(env, await event("2027-02"), at(4))).toBe(false);
+    await run("UPDATE tlc_event SET confirmed_date = event_date WHERE month = '2027-02'");
     expect(await applyGoNoGo(env, await event("2027-02"), at(4))).toBe(true);
     expect(await event("2027-02")).toMatchObject({ status: "CANCELLED", stage: "CANCELLED", locked_at: null });
   });

@@ -27,12 +27,12 @@ import {
   runOfShowMinutes,
   sponsorshipAgreement,
   stageMoveProblem,
-  ticketPriceProblem,
   ticketVerdict,
   vetoedMonths,
   warmupDailyCap,
   type BookingPack,
 } from "../src/shared/tlc/learningClub";
+import { spendBudgetUsd } from "../src/shared/tlc/sponsorPlan";
 import {
   openBrandBatchCard,
   openDecisionCard,
@@ -56,8 +56,8 @@ import { brandPitchProblems, clubWhen, renderBrandPitch, renderInternalOnePager,
  * decides a deal; nobody here books or pays for anything.
  */
 
-const econ = (sponsorCashUsd: number, costs: number, tickets: number) =>
-  eventEconomics({ sponsorCashUsd, committedCostsUsd: costs, tickets: Array.from({ length: tickets }, () => ({ amount_usd: 10, fee_usd: null })) });
+const econ = (signedSponsors: number, costs: number, budgetUsd: number | null = 500) =>
+  eventEconomics({ sponsorCashUsd: signedSponsors * 1_000, signedSponsors, committedCostsUsd: costs, budgetUsd });
 
 const VIEW = (topic: string, month: string, over: Partial<TlcClubView> = {}): TlcClubView => ({
   topic, angle: `${topic}, taught properly. A second line.`, month, eventDate: `${month}-11`, slot: "EVENING", whyNow: "Brands in this category are paying for rooms like this now.",
@@ -82,48 +82,28 @@ describe("the rules, pure", () => {
     expect(m.max).toBeLessThanOrEqual(240);
   });
 
-  it("judges the $10K target and the $7.5K floor on sponsor money alone; tickets add to net after fees", () => {
-    const e = econ(12_000, 4_500, 30);
-    expect(e.sponsorNetUsd).toBe(7_500);
-    expect(e.hitsFloor).toBe(true);
-    expect(e.hitsTarget).toBe(false);
-    expect(e.ticketNetUsd).toBeCloseTo(30 * (10 - 0.59), 2);
-    expect(e.netUsd).toBeGreaterThan(e.sponsorNetUsd);
-    // 40 paid tickets can never carry a club to the target.
-    expect(econ(9_000, 0, 40).hitsTarget).toBe(false);
-    // The cost budget is $15,000 now (owner, 22 Oct 2026), and a club with its own goal carries its own budget.
-    expect(econ(30_000, 15_000, 0).overCostCap).toBe(false);
-    expect(econ(30_000, 15_001, 0).overCostCap).toBe(true);
-    expect(eventEconomics({ sponsorCashUsd: 40_000, committedCostsUsd: 25_000, tickets: [], costBudgetUsd: 30_000 }).overCostCap).toBe(false);
-    expect(eventEconomics({ sponsorCashUsd: 40_000, committedCostsUsd: 30_001, tickets: [], costBudgetUsd: 30_000 }).overCostCap).toBe(true);
-    // $25,000 raised less $15,000 spent is exactly the $10,000 net target; $7,500 stays the escalation line.
-    expect(econ(25_000, 15_000, 0).hitsTarget).toBe(true);
-    expect(econ(22_499, 15_000, 0).hitsFloor).toBe(false);
+  it("spends only the signed money less what is kept back, and with no plan row approves no cost", () => {
+    expect(spendBudgetUsd(1_000, { priceUsd: 1_000, keepUsd: 500 })).toBe(500);
+    expect(spendBudgetUsd(300, { priceUsd: 1_000, keepUsd: 500 })).toBe(0);
+    expect(spendBudgetUsd(1_000, { priceUsd: 1_000, keepUsd: null })).toBeNull();
+    expect(econ(1, 500).overCostCap).toBe(false);
+    expect(econ(1, 501).overCostCap).toBe(true);
+    expect(econ(1, 1, null).overCostCap).toBe(true);
+    expect(econ(1, 0, null).overCostCap).toBe(false);
   });
 
-  it("goes only at 21 and 14 days, on sponsor money alone: tickets are never counted", () => {
-    expect(goAheadCheck({ daysOut: 20, economics: econ(0, 0, 0) }).verdict).toBe("NOT_YET");
-    expect(goAheadCheck({ daysOut: 21, economics: econ(10_000, 2_000, 3) }).verdict).toBe("GO");
-    // Paid tickets are never entered in West Peek OS (owner, 15 Dec 2026), so none recorded two weeks out still goes.
-    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 0) }).verdict).toBe("GO");
-    expect(goAheadCheck({ daysOut: 14, economics: econ(10_000, 2_000, 0) }).reasons.join(" ")).not.toMatch(/ticket/);
-    const short = goAheadCheck({ daysOut: 14, economics: econ(7_000, 0, 40) });
-    expect(short.verdict).toBe("ESCALATE");
-    expect(short.reasons.join(" ")).toMatch(/under the \$7,500 floor/);
-    expect(short.reasons.join(" ")).not.toMatch(/ticket/);
-    expect(short.options).toHaveLength(3);
+  it("one signed sponsor is a go at 21 and 14 days; none, or costs over the budget, asks her; guests are never counted", () => {
+    expect(goAheadCheck({ daysOut: 20, economics: econ(0, 0) }).verdict).toBe("NOT_YET");
+    expect(goAheadCheck({ daysOut: 21, economics: econ(1, 400) }).verdict).toBe("GO");
+    expect(goAheadCheck({ daysOut: 14, economics: econ(1, 0) }).verdict).toBe("GO");
+    const none = goAheadCheck({ daysOut: 14, economics: econ(0, 0) });
+    expect(none.verdict).toBe("ESCALATE");
+    expect(none.reasons).toEqual(["No sponsor has signed."]);
+    expect(none.options).toHaveLength(3);
+    expect(goAheadCheck({ daysOut: 21, economics: econ(1, 501) }).reasons).toEqual(["Committed costs are over the $500 budget."]);
+    expect(goAheadCheck({ daysOut: 21, economics: econ(1, 1, null) }).reasons.join(" ")).toMatch(/none of them is approved/);
     expect(ticketVerdict(74, { min: 60, max: 75 }).verdict).toBe("OPEN");
     expect(ticketVerdict(75, { min: 60, max: 75 }).verdict).toBe("FULL");
-    expect(goAheadCheck({ daysOut: 21, economics: econ(7_000, 0, 40) }).verdict).toBe("ESCALATE");
-  });
-
-  it("sells $10 tickets, 40 at most", () => {
-    expect(ticketPriceProblem(0)).toMatch(/free seat/);
-    expect(ticketPriceProblem(12)).toMatch(/at most \$10/);
-    expect(ticketPriceProblem(10)).toBeNull();
-    expect(ticketVerdict(39).verdict).toBe("OPEN");
-    expect(ticketVerdict(TLC_SEATS.max).verdict).toBe("FULL");
-    expect(ticketVerdict(25).meetsFloor).toBe(true);
   });
 
   it("sends the first pitch and up to THREE follow-ups at day 3, 7 and 14 from the first send, then never again (owner, 6 Nov 2026), and stops on any stop", () => {
@@ -218,7 +198,7 @@ describe("the rules, pure", () => {
       photographers: [o("p1", 450), o("p2", 500)],
     };
     expect(bookingPackProblems(pack)).toEqual([]);
-    const t = bookingPackTotals(pack, 15_000);
+    const t = bookingPackTotals(pack, 15_000, 10_000);
     expect(t.costUsd).toBe(400 + 1200 + 800 + 1100 + 450 + 320);
     expect(t.underCap).toBe(true);
     expect(t.bestCaseCostUsd).toBe(t.costUsd - 1200);
@@ -253,26 +233,10 @@ describe("the rules, pure", () => {
     expect(changed.reasons).toEqual(["the brand pitch changed after it was approved; approve it again"]);
   });
 
-  it("prices Partner $5,000, Lead $10,000, Presenting $15,000, Title $25,000 (lowest first) and a Product partner in kind; the goal is $25,000 raised and no exclusivity is promised", async () => {
+  it("has one level, Title sponsor, no price in the code, one signed sponsor enough, and no exclusivity promised", async () => {
     const m = await import("../src/shared/tlc/learningClub");
-    expect(m.TLC_TIER_KEYS).toEqual(["PARTNER", "LEAD", "PRESENTING", "TITLE", "PRODUCT"]);
-    expect([m.TLC_TIERS.TITLE.priceUsd, m.TLC_TIERS.PARTNER.priceUsd, m.TLC_TIERS.LEAD.priceUsd, m.TLC_TIERS.PRESENTING.priceUsd, m.TLC_TIERS.PRODUCT.priceUsd]).toEqual([25_000, 5_000, 10_000, 15_000, null]);
-    expect(m.tierCashUsd("PRODUCT")).toBe(0);
-    expect(m.TLC_SPONSOR_GOAL_USD).toBe(25_000);
-    expect(m.TLC_COST_BUDGET_USD).toBe(15_000);
-    expect(m.TLC_SPONSOR_GOAL_USD - m.TLC_COST_BUDGET_USD).toBe(m.TLC_NET_TARGET_USD);
-    expect(m.TLC_PARTNERS_TO_TARGET).toBe(5);
-    expect(m.TLC_TARGET_PATH).toMatch(/one Title partner at \$25,000; or a mix: at least 5 partners at \$5,000, or larger sponsors at \$10,000–\$15,000/);
-    expect(m.seasonOption()).toMatch(/Partner \$15,000, Lead partner \$30,000, Presenting partner \$45,000, or Title partner \$75,000/);
-    // A Title partner is the only cash partner that night; product partners are another matter.
-    expect(m.titleConflict([{ id: "a", tier: "PARTNER" }], { id: "t", tier: "TITLE" })).toMatch(/only cash partner/);
-    expect(m.titleConflict([{ id: "t", tier: "TITLE" }], { id: "b", tier: "LEAD" })).toMatch(/Title partner/);
-    expect(m.titleConflict([{ id: "t", tier: "TITLE" }], { id: "p", tier: "PRODUCT" })).toBeNull();
-    expect(m.titleConflict([{ id: "p", tier: "PRODUCT" }], { id: "t", tier: "TITLE" })).toBeNull();
-    // Pace: 40% of the goal by 60 days out, 60% by 42.
-    expect(m.paceCheck(60, 9_999)).toEqual({ checkpoint: 60, neededUsd: 10_000, behind: true });
-    expect(m.paceCheck(42, 15_000)).toEqual({ checkpoint: 42, neededUsd: 15_000, behind: false });
-    expect(m.paceCheck(50, 0)).toBeNull();
+    expect(m.TLC_TIER_KEYS).toEqual(["TITLE"]);
+    expect(m.TLC_TIERS.TITLE.priceUsd).toBeNull();
     // The ONE place "exclusivity" may appear is the sentence that refuses it, exactly once.
     const NO_EXCLUSIVITY = "we never offer or claim category exclusivity.";
     expect(m.TLC_PLAYBOOK.join(" ").split(NO_EXCLUSIVITY).length - 1).toBe(1);
@@ -280,26 +244,25 @@ describe("the rules, pure", () => {
     for (const text of [m.TLC_PLAYBOOK.join(" ").replace(NO_EXCLUSIVITY, ""), sponsorshipAgreement({ brand: "Acme", topic: "T", eventDate: "2027-02-11", cashUsd: 5000, inKind: null, deliverables: null, dueDate: "2027-02-01" })]) {
       expect(text).not.toMatch(/exclusiv|one (sponsor )?per category|to itself/i);
     }
-    expect(m.TLC_PLAYBOOK.join(" ")).toMatch(/Partner \$5,000.*Lead partner \$10,000.*Presenting partner \$15,000.*Title partner \$25,000/);
-    // Lowest first, every price per event, "Presented by" only at Presenting, Title "with <Brand>" and only where it fits.
+    // No old level, price, goal or ticket is left for a prompt to read.
+    expect(m.TLC_PLAYBOOK.join(" ")).not.toMatch(/\$\d|Partner \$|Presenting partner|Lead partner|Product partner|ticket|goal of/i);
     const price = m.TLC_PLAYBOOK.find((l) => l.startsWith("Price"))!;
-    expect(price).toMatch(/^Price, every one PER EVENT, offered lowest first, each level adding to the one below: Partner \$5,000; Lead partner \$10,000/);
-    expect(price.match(/Presented by/g)).toHaveLength(1);
-    expect(price).toMatch(/Presenting partner \$15,000, the only level sold with "Presented by <Brand>"/);
-    expect(price).toMatch(/Title partner \$25,000, "The Learning Club: <topic>, with <Brand>"/);
-    expect(price).toMatch(/never for software or a service/);
-    expect(price).toMatch(/Never a level below \$5,000\./);
+    expect(price).toContain("one level, Title sponsor");
+    expect(price).toContain("One signed sponsor is enough");
+    expect(price).toContain("At most three sponsors an evening");
+    expect(price).toContain("At most two evenings are sold before the first has happened");
     // The room is sized per club, never a fixed 25 to 40; a guest is there by choice, never "paid to be there".
     const what = m.TLC_PLAYBOOK.find((l) => l.startsWith("What we sell:"))!;
     expect(what).toContain("a room sized to the partners' goals (an email to a brand says rooms of 25+ guests; set per club), each guest there by choice");
     expect(m.TLC_PLAYBOOK.join(" ")).not.toMatch(/paid to be there|paid ticket|seats sold/);
     expect(m.TLC_PLAYBOOK.join(" ")).not.toMatch(/25 to 40|25–40/);
-    expect(m.TLC_PLAYBOOK.join(" ")).not.toContain("a room of 25 to 40 people");
-    expect(m.TLC_PLAYBOOK.join(" ")).toMatch(/\$25,000 raised from sponsors, costs up to \$15,000, \$10,000 net/);
+    expect(m.TLC_PLAYBOOK.join(" ")).not.toMatch(/\$25,000|\$15,000|net\b/);
   });
 
   it("the brand pitch sells real hands-on time, never mentions charging guests, and carries no script", () => {
-    const html = renderBrandPitch(VIEW("Matcha & Tea", "2027-02"));
+    expect(brandPitchProblems(renderBrandPitch(VIEW("Matcha & Tea", "2027-02")))).toContain("no price");
+    const html = renderBrandPitch(VIEW("Matcha & Tea", "2027-02", { priceUsd: 4321 }));
+    expect(html).toContain("$4,321 per event");
     expect(html).not.toMatch(/\$10\b(?!,)|paid ticket|paid for|seats sold/);
     expect(html).toMatch(/who will choose this topic/);
     expect(html).toMatch(/hands-on hour/);
@@ -332,9 +295,9 @@ describe("the rules, pure", () => {
 
   it("marks the agreement as not legal advice and the decision email carries the net if we say yes", () => {
     expect(sponsorshipAgreement({ brand: "Acme", topic: "T", eventDate: "2027-02-18", cashUsd: 5000, inKind: null, deliverables: null, dueDate: "2027-02-01" })).toMatch(/^TEMPLATE ONLY\. NOT LEGAL ADVICE/);
-    const mail = decisionEmail({ brand: "Acme", topic: "T", month: "2027-02", cashUsd: 5000, inKind: "product for 40", inKindValueUsd: 800, wants: "a demo table" }, econ(6_000, 1_000, 0));
-    expect(mail.tldr).toMatch(/nets \$10,000/);
-    expect(mail.sections.map((s) => s.label)).toEqual(["The offer", "Net if we say yes", "Recommendation"]);
+    const mail = decisionEmail({ brand: "Acme", topic: "T", month: "2027-02", cashUsd: 5000, inKind: "product for 40", inKindValueUsd: 800, wants: "a demo table" }, econ(1, 100));
+    expect(mail.tldr).toContain("the evening holds $5,900 after booked costs");
+    expect(mail.sections.map((s) => s.label)).toEqual(["The offer", "If we say yes", "Recommendation"]);
     expect(`Wynn: ${mail.what}`.length).toBeLessThanOrEqual(70);
   });
 });
@@ -568,21 +531,23 @@ describe("the Learning Club in the database", () => {
     expect(after).toMatchObject({ stage: "CALL", decision: "COUNTER", counter_usd: 6500 });
   });
 
-  it("the daily pass escalates a club short of the floor two weeks out, to Sequoia, once", async () => {
-    const twoWeeks = new Date("2027-01-07T13:30:00.000Z"); // Jan club is the third Thursday, 21 Jan.
-    // GO / NO-GO (31 Oct 2026): a club still running 14 days out had a sponsor committed in writing by its go/no-go date,
-    // seven weeks out, or it was dropped then. One small agreed sponsor each keeps both clubs alive and short of the floor.
-    for (const m of ["2027-01", "2027-02"]) {
-      await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, stage, tier, cash_offer_usd, firm_scope) VALUES (?1, ?2, ?3, ?4, 'https://small.example/team', 'AGREED', 'PARTNER', 1000, 'west-peek')")
-        .bind(`tld_small_${m}`, `tlc_${m}`, `Small Co ${m}`, `pat@small${m.replace("-", "")}.example`).run();
-    }
-    const out = await runTlcDaily(env, twoWeeks);
+  it("checks only a confirmed date two weeks out: costs with no budget loaded ask her once, an unconfirmed date is never checked or dropped", async () => {
+    // January has a confirmed room and one signed sponsor, and costs booked that no loaded plan row approves.
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, stage, tier, cash_offer_usd, firm_scope) VALUES ('tld_small', 'tlc_2027-01', 'Small Co', 'pat@small.example', 'https://small.example/team', 'AGREED', 'TITLE', 1000, 'west-peek')").run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date, committed_costs_usd = 500 WHERE month = '2027-01'").run();
+    const out = await runTlcDaily(env, new Date("2027-01-07T13:30:00.000Z")); // 14 days before 21 Jan.
     expect(out.failures).toEqual([]);
-    // February (the 18th) is 42 days out the same day: its pace check runs too, and nothing is agreed.
-    expect(out.goChecks).toEqual([{ month: "2027-01", checkpoint: 14, verdict: "ESCALATE" }, { month: "2027-02", checkpoint: 42, verdict: "BEHIND_PACE" }]);
-    expect((await runTlcDaily(env, twoWeeks)).goChecks).toEqual([]);
-    const ev = await env.WP_OS_DB.prepare("SELECT status FROM tlc_event WHERE month = '2027-01'").first<{ status: string }>();
-    expect(ev!.status).toBe("ESCALATED");
+    expect(out.goChecks).toEqual([{ month: "2027-01", checkpoint: 14, verdict: "ESCALATE" }]);
+    expect((await runTlcDaily(env, new Date("2027-01-07T13:30:00.000Z"))).goChecks).toEqual([]);
+    const jan = await env.WP_OS_DB.prepare("SELECT status FROM tlc_event WHERE month = '2027-01'").first<{ status: string }>();
+    expect(jan!.status).toBe("ESCALATED");
+    // February has no confirmed room and no sponsor: 14 days before its pencilled date nothing is checked or dropped.
+    const later = await runTlcDaily(env, new Date("2027-02-04T13:30:00.000Z"));
+    expect(later.goChecks.filter((c) => c.month === "2027-02")).toEqual([]);
+    expect(later.dropped ?? []).toEqual([]);
+    const feb = await env.WP_OS_DB.prepare("SELECT status, dropped_at FROM tlc_event WHERE month = '2027-02'").first<{ status: string; dropped_at: string | null }>();
+    expect(feb!.status).not.toBe("CANCELLED");
+    expect(feb!.dropped_at).toBeNull();
   });
 });
 

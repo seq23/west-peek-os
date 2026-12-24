@@ -63,5 +63,5 @@ export function sheetMini(input: {
     const named = [s.quarterly ? `the ${s.quarterly.evenings.length} quarterly evenings` : "", s.monthly ? `the ${s.monthly.evenings.length} monthly ones` : ""].filter(Boolean).join(" and ");
     return { title, line, headers: ["Per event", ...seriesCounts(s).map(String)], rows, foot: named ? `The sheet also names ${named}. The full sheet is on the page.` : "The full sheet is on the page." };
   }
-  return { title, line, headers: ["Level", "Per event"], rows: input.levels.map((l) => ({ label: l.label, cells: [l.priceUsd ? usd(l.priceUsd) : "in kind"] })), foot: "The full sheet is on the page." };
+  return { title, line, headers: ["Level", "Per event"], rows: input.levels.map((l) => ({ label: l.label, cells: [l.priceUsd ? usd(l.priceUsd) : "price on request"] })), foot: "The full sheet is on the page." };
 }

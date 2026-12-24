@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { createTestDb, disposeTestDb, makeTestEnv, setPlanMoney, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { brandCopyProblems, brandLevels, brandPitchProblems, clubWhen, renderBrandPitch, renderInternalOnePager, safetyLines, sponsorOf, type TlcClubView } from "../src/shared/tlc/pitch";
@@ -25,7 +25,7 @@ import { clubViewOf, contentHashes, type TlcEventRow } from "../src/worker/servi
 
 // Shaped like the three real packets (the words are paraphrased; no sponsor data is in this repo).
 const JAN: TlcClubView = {
-  topic: "Zero-Proof Home Bar", month: "2027-01", eventDate: "2027-01-23", slot: "AFTERNOON",
+  priceUsd: 4321, topic: "Zero-Proof Home Bar", month: "2027-01", eventDate: "2027-01-23", slot: "AFTERNOON",
   angle: "Dry January, done properly. In one Saturday afternoon, 25–40 New Yorkers learn to build a home bar with no alcohol in it. The room is for people cutting back.",
   whyNow: "January is the category's biggest month. A survey found many drinkers likely to do Dry January 2026 — and non-alcoholic beer sales rose.",
   sources: [{ title: "NIQ — Dry January in the US On-Premise (2026)", url: "https://nielseniq.com/x" }],
@@ -33,13 +33,13 @@ const JAN: TlcClubView = {
   handsOn: "60 minutes at stations of four; each person builds three drinks.", takeHome: "Three recipes they made themselves.", recap: null,
 };
 const FEB: TlcClubView = {
-  topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING",
+  priceUsd: 4321, topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING",
   angle: "Blend your own signature scent the week before Valentine's Day. A working perfumer teaches the notes. Proposed date: Sat 6 Feb 2027, 1–5 pm. Fragrance is learned by nose.",
   whyNow: "Fragrance is still growing in the US.", sources: [{ title: "Retail Dive", url: "https://retaildive.com/x" }],
   categories: [{ category: "Fragrance house (lead)", why: "fits", example_brands: ["Brand B"] }], handsOn: null, takeHome: "A bottle of their own scent.", recap: null,
 };
 const MAR: TlcClubView = {
-  topic: "AI Tools for Your Work", month: "2027-03", eventDate: "2027-03-18", slot: "EVENING",
+  priceUsd: 4321, topic: "AI Tools for Your Work", month: "2027-03", eventDate: "2027-03-18", slot: "EVENING",
   angle: "A Thursday evening for people who already use AI at work. In four hours they go from occasional prompting to three automations running on their own work: a weekly report that drafts itself. Everyone brings a laptop.",
   whyNow: "Most people now use AI at work, and fewer get help to learn it.", sources: [{ title: "PwC survey", url: "https://pwc.example/x" }],
   categories: [{ category: "AI assistant (lead, category-exclusive)", why: "runs every build", example_brands: ["Brand C"] }], handsOn: "Build 1: paste a real meeting transcript into the assistant.", takeHome: "Three working automations in their own accounts.", recap: null,
@@ -53,21 +53,22 @@ describe("the three brand pitches read clean", () => {
     for (const v of [JAN, FEB, MAR]) {
       const html = renderBrandPitch(v);
       expect(brandPitchProblems(html)).toEqual([]);
-      // The approved pattern's order (owner, 4 Nov 2026): why it works, who is there, the levels, how to say yes, her sign-off.
+      // The approved pattern's order (owner, 4 Nov 2026): why it works, who is there, the level, how to say yes, her sign-off.
       const at = (h: string) => seen(html).indexOf(h);
       expect(at("Why this room works for")).toBeGreaterThan(0);
       expect(at("Why this room works for")).toBeLessThan(at("Who will be in the room"));
-      expect(at("Who will be in the room")).toBeLessThan(at("Partner levels, per event"));
-      expect(at("Partner levels, per event")).toBeLessThan(at("To say yes"));
+      expect(at("Who will be in the room")).toBeLessThan(at("Title sponsor, per event"));
+      expect(at("Title sponsor, per event")).toBeLessThan(at("To say yes"));
       expect(at("To say yes")).toBeLessThan(at(TLC_OWNER.email));
-      // Lowest first, each per event; the club's generic sheet shows neither Title nor in-kind.
-      expect(at("Partner · $5,000 per event")).toBeLessThan(at("Lead partner · $10,000 per event"));
-      expect(at("Lead partner · $10,000 per event")).toBeLessThan(at("Presenting partner · $15,000 per event"));
-      expect(html).not.toMatch(/Title partner|Product partner|in kind|\$25,000/);
+      // One level, the price given by the plan row (24 Dec 2026): none of the old levels or sums.
+      expect(at("Title sponsor · $4,321 per event")).toBeGreaterThan(0);
+      expect(html).not.toMatch(/Lead partner|Presenting partner|Product partner|in kind|\$5,000 per|\$15,000|\$25,000/);
+      // With no price given the sheet is refused.
+      expect(brandPitchProblems(renderBrandPitch({ ...v, priceUsd: null }))).toContain("no price");
       expect(html).not.toMatch(/\bgoal\b|cost budget|\bnet\b|\bseason\b/i);
       expect(html).toContain("25+ guests per event, flexible to your goals");
-      expect(html).toContain("A few brands can partner on each club.");
-      expect(html).toContain("payment is due within 14 days");
+      expect(html).toContain("At most 3 sponsors share an evening, with products that do not compete.");
+      expect(html).toContain("Your place is confirmed when the payment arrives.");
       // Gone (rule A4): the why-now and its sources, the partner categories, the closing question, a fixed weekday.
       expect(html).not.toContain(v.sources[0]!.url);
       expect(html).not.toMatch(/Why now|Partner categories|Would you be open to exploring a partnership\?/);
@@ -100,21 +101,21 @@ describe("the three brand pitches read clean", () => {
 });
 
 describe("how to say yes on a brand's one-pager (owner, 4 Nov 2026)", () => {
-  it("every brand's sheet ends with the level, the agreement and invoice, payment due within 14 days; only a deal whose reply said it can't commit yet leaves that out", async () => {
+  it("every brand's sheet ends with how to say yes: the agreement, the invoice, confirmed when paid; only a deal whose reply said it can't commit yet leaves that out", async () => {
     const { CANT_COMMIT } = await import("../src/shared/tlc/pitch");
     const deal = { brand: "Acme Vector", category: "vector database" };
     const yes = seen(renderBrandPitch(MAR, sponsorOf(deal)));
     expect(yes).toContain("To say yes");
-    expect(yes).toContain("We send a one-page agreement and an invoice; payment is due within 14 days.");
+    expect(yes).toContain("We send a short agreement and an invoice. Your place is confirmed when the payment arrives.");
     expect(yes.indexOf("To say yes")).toBeLessThan(yes.indexOf(TLC_OWNER.email));
     // Kyle at Notion, 16 Nov 2026: their own words set the deal's flag; the flag, read back from the deal, drops the payment step.
     expect(CANT_COMMIT.test("It'll help us understand the fit, though I can\u2019t commit to sponsorship or staffing at this stage.")).toBe(true);
     expect(CANT_COMMIT.test("Could you send what you'd want from us, including any other commitments?")).toBe(false);
     const notYet = seen(renderBrandPitch(MAR, sponsorOf({ ...deal, sheet_json: JSON.stringify({ cantCommitYet: true }) })));
-    expect(notYet).not.toMatch(/14 days|invoice|To say yes/);
+    expect(notYet).not.toMatch(/payment arrives|invoice|To say yes/);
     expect(notYet).toContain("Next step");
     // A malformed or absent flag is the default: the step stays.
-    expect(seen(renderBrandPitch(MAR, sponsorOf({ ...deal, sheet_json: '{"cantCommitYet":"yes"}' })))).toContain("payment is due within 14 days");
+    expect(seen(renderBrandPitch(MAR, sponsorOf({ ...deal, sheet_json: '{"cantCommitYet":"yes"}' })))).toContain("Your place is confirmed when the payment arrives");
   });
 });
 
@@ -175,16 +176,16 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
     }
     expect(sends.length).toBeGreaterThanOrEqual(6);
   });
-  it("on its deadline the backup takes over, Sequoia alone is told what switched and why; a Title yes keeps the primary", async () => {
+  it("on its deadline the backup takes over, Sequoia alone is told what switched and why; one sponsor's yes keeps the primary", async () => {
     await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_parker','aie_wynn')").run();
     const { applyBackupSwitch } = await import("../src/worker/services/learningClub");
     const backup = JSON.stringify({ topic: "Find Your Voice", angle: "Make a short piece with AI voice and video.", packet: { why_now: "w" }, categories: [{ category: "AI video", why: "x", example_brands: [] }], seats_min: 40, seats_max: 60 });
     await env.WP_OS_DB.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, status, backup_json, switch_deadline, seats_min, seats_max) VALUES ('tlc_2031-02', '2031-02', '2031-02-13', 'EVENING', 'Fragrance Lab', 'TOPIC_READY', ?1, '2030-12-15', 30, 40), ('tlc_2031-03', '2031-03', '2031-03-13', 'EVENING', 'Build Your Own AI Agent', 'TOPIC_READY', ?1, '2030-12-15', 80, 120)").bind(backup).run();
-    await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, stage, tier, yes_at) VALUES ('d_cash', 'tlc_2031-02', 'One', 'a@one.example', 'https://one.example', 'CALL', 'PARTNER', '2030-12-01'), ('d_prod', 'tlc_2031-02', 'Two', 'a@two.example', 'https://two.example', 'CALL', 'PRODUCT', '2030-12-01'), ('d_title', 'tlc_2031-03', 'Three', 'a@three.example', 'https://three.example', 'CALL', 'TITLE', '2030-12-01')").run();
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, stage, tier, yes_at) VALUES ('d_cash', 'tlc_2031-03', 'One', 'a@one.example', 'https://one.example', 'CALL', 'PARTNER', '2030-12-01'), ('d_prod', 'tlc_2031-02', 'Two', 'a@two.example', 'https://two.example', 'CALL', 'PRODUCT', '2030-12-01')").run();
     const row = async (id: string) => (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(id).first<TlcEventRow>())!;
     expect(await applyBackupSwitch(env, await row("tlc_2031-02"), new Date("2030-12-14T12:00:00Z"))).toBeNull();
     sends.length = 0;
-    // One cash yes (the product partner does not count), no Title partner: the backup takes over.
+    // No cash sponsor has said yes (the product partner does not count): the backup takes over.
     expect(await applyBackupSwitch(env, await row("tlc_2031-02"), new Date("2030-12-15T12:00:00Z"))).toBe("SWITCHED");
     const after = await row("tlc_2031-02");
     expect([after.topic, after.seats_min, after.seats_max, after.status]).toEqual(["Find Your Voice", 40, 60, "TOPIC_READY"]);
@@ -193,20 +194,20 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
     expect([sends[0]!.to].flat()).toEqual(["sequoia@westpeek.ventures"]);
     const body = JSON.stringify(sends[0]);
     expect(body).toContain("switched from Fragrance Lab to Find Your Voice");
-    expect(body).toMatch(/1(\\\*\\\*|<\/strong>)? cash sponsor had said yes and no Title partner/);
+    expect(body).toContain("no sponsor had said yes; one is enough to keep the topic");
     // Once done, never again.
     expect(await applyBackupSwitch(env, after, new Date("2030-12-16T12:00:00Z"))).toBeNull();
-    // A Title partner's yes keeps the primary.
+    // One sponsor's yes keeps the primary (24 Dec 2026: one sponsor is enough).
     expect(await applyBackupSwitch(env, await row("tlc_2031-03"), new Date("2030-12-15T12:00:00Z"))).toBe("KEPT");
     expect((await row("tlc_2031-03")).topic).toBe("Build Your Own AI Agent");
   });
 
-  it("counts a club as funded only when its agreed cash (never product) reaches its goal", async () => {
+  it("counts a club once it has one signed sponsor, whatever the amount", async () => {
     const { fundedEventCount } = await import("../src/worker/services/learningClub");
     const before = await fundedEventCount(env);
     await env.WP_OS_DB.prepare("INSERT INTO tlc_event (id, month, event_date, topic) VALUES ('tlc_2032-01', '2032-01', '2032-01-15', 'A'), ('tlc_2032-02', '2032-02', '2032-02-12', 'B')").run();
     await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, stage, tier, cash_offer_usd) VALUES ('f1', 'tlc_2032-01', 'T', 't@x.example', 'https://x.example', 'PAID', 'TITLE', 25000), ('f2', 'tlc_2032-02', 'P', 'p@x.example', 'https://x.example', 'AGREED', 'PARTNER', 20000), ('f3', 'tlc_2032-02', 'K', 'k@x.example', 'https://x.example', 'AGREED', 'PRODUCT', 9000)").run();
-    expect(await fundedEventCount(env)).toBe(before + 1);
+    expect(await fundedEventCount(env)).toBe(before + 2);
   });
 
   it("leaves every other email alone", async () => {
@@ -250,18 +251,19 @@ describe("the Partners panel, across TLC deals and general Room sponsors", () =>
         { id: "s2", event_id: "ev_a", org_name: "Lawco", tier: "SUPPORTING", stage: "SENT", committed_usd: null, ask_high_usd: 5_000, ask_low_usd: 2_500, contact_url: null, source_url: null, updated_at: "2026-11-19T00:00:00Z" },
         { id: "s3", event_id: "ev_b", org_name: "Bankco", tier: "SUPPORTING", stage: "COMMITTED", committed_usd: 3_000, ask_high_usd: null, ask_low_usd: null, contact_url: null, source_url: null, updated_at: "2026-11-15T00:00:00Z" },
       ],
-      tlcTargetUsd: 25_000, cardUrl: (id) => `#/work/${id}`,
+      tlcPriceUsd: 4321, cardUrl: (id) => `#/work/${id}`,
     },
     now,
   );
-  it("counts only agreed or paid money toward the target, lists every yes with its stage, and badges the new ones", () => {
+  it("counts only signed sponsors and their money, lists every yes with its stage, and badges the new ones", () => {
     const tlc = panel.find((e) => e.eventId === "tlc_2027-01")!;
-    expect(tlc.progressWords).toBe("$5,000 of $25,000 · 1 partner");
-    expect(tlc.progressPct).toBe(20);
+    expect(tlc.progressWords).toBe("1 signed sponsor · $5,000 committed");
+    expect(tlc.progressPct).toBe(100);
+    expect(tlc.targetUsd).toBeNull();
     expect(tlc.partners.map((p) => [p.brand, p.role, p.amountUsd, p.stageWords, p.isNew, p.threadUrl])).toEqual([
-      ["Ever", "Partner", 5000, "asked for the teaser", true, null],
-      ["Acme", "Partner", 5000, "agreed", true, "#/work/wc_d1"],
-      ["Bolt", "Presenting partner", 15000, "call", false, null],
+      ["Ever", "Sponsor", 4321, "asked for the teaser", true, null],
+      ["Acme", "Sponsor", 5000, "agreed", true, "#/work/wc_d1"],
+      ["Bolt", "Sponsor", 4321, "call", false, null],
     ]);
     const a = panel.find((e) => e.eventId === "ev_a")!;
     expect(a.progressWords).toBe("$12,000 of $20,000");
@@ -307,6 +309,7 @@ describe("approvals are of exact content, partners only; the public pitch needs 
     expect([401, 403]).toContain(res.status);
   });
   it("serves the brand pitch at its token with no login, and nothing at any other", async () => {
+    await setPlanMoney(env);
     const ok = await handleRequest(new Request("https://test.local/api/tlc-pitch/0123456789abcdef0123456789abcdef"), env);
     expect(ok.status).toBe(200);
     const html = await ok.text();
@@ -331,44 +334,29 @@ describe("the partner-levels sheet, made for each sponsor", () => {
   const large = sponsorOf({ brand: "Big Co", category: "AI assistant", large_brand: 1 });
   const FORBIDDEN = /\$10\b(?!,)|paid ticket|paid for|seats sold|\bvenue\b|your space|your office|most brands choose|brands usually|our last club|past partners|guests who signed up|a few brands partner on each club|never hosted|Why now/i;
 
-  it("a software brand: titled with its name, no in-kind level, every price per event, lowest first, Lead marked", () => {
-    const html = renderBrandPitch(MAR, software);
+  it("a software brand: titled with its name, one level, Title sponsor, at the plan's price", () => {
+    const html = renderBrandPitch({ ...MAR, priceUsd: 4321 }, software);
     expect(html).toContain("<title>AI Tools for Your Work, with Acme Vector</title>");
     expect(html).toContain("<h1>AI Tools for Your Work, with Acme Vector</h1>");
     expect(html).toContain("What guests will build with Acme Vector");
     expect(html).toContain("Acme Vector is the vector database every guest uses in the hands-on hour, with a starter account set up in the room");
-    expect(html).not.toMatch(/Product partner|in kind|in-kind/i);
-    expect(html).not.toContain("Title partner");
-    // Each level's name and price, as read (the sheet lays them out as name over price: owner, 6 Nov 2026).
+    expect(html).not.toMatch(/Product partner|in kind|in-kind|Lead partner|Presenting|Presented by|Title partner|series of six/i);
     const lines = [...html.matchAll(/<div class="tier" data-level="(\w+)"><b>([\s\S]*?)<\/b>/g)].map((m) => ({ key: m[1], price: m[2]!.replace(/<[^>]+>/g, "") }));
-    expect(lines.map((l) => l.key)).toEqual(["PARTNER", "LEAD", "PRESENTING"]);
-    for (const l of lines) expect(l.price).toMatch(/· \$[\d,]+ per event$/);
-    const prices = lines.map((l) => Number(/\$([\d,]+)/.exec(l.price)![1]!.replace(/,/g, "")));
-    expect(prices).toEqual([...prices].sort((a, b) => a - b));
-    expect(Math.min(...prices)).toBe(5_000);
-    // A sheet made for one brand carries no "most brands like" mark (Scooter's note wins, 7 Nov 2026).
+    expect(lines).toEqual([{ key: "TITLE", price: "Title sponsor · $4,321 per event" }]);
+    expect(seen(html)).toContain("At most 3 sponsors share an evening, with products that do not compete.");
     expect(html).not.toMatch(/class="mark"|benefit most/);
-    // "Presented by" is sold only at Presenting.
-    expect(html.match(/Presented by/g)).toHaveLength(1);
-    expect(html.indexOf("Presented by")).toBeGreaterThan(html.indexOf('data-level="PRESENTING"'));
-    expect(html).toContain("A series of six: the same per-event price for each club, as a founding partner.");
     expect(brandPitchProblems(html)).toEqual([]);
   });
 
-  it("in-kind only for a physical product; unknown never shows it (fail closed)", () => {
-    expect(seen(renderBrandPitch(JAN, drinks))).toContain("Product partner · in kind");
-    expect(renderBrandPitch(JAN, unknown)).not.toMatch(/Product partner|in kind/);
-    expect(brandLevels(unknown, "T").map((l) => l.key)).toEqual(["PARTNER", "LEAD", "PRESENTING"]);
-  });
-
-  it("Title only for a brand research marks as large (or one that asks to own the room): 'with <Brand>', never 'Presented by'", () => {
-    expect(brandLevels(software, "T").some((l) => l.key === "TITLE")).toBe(false);
-    const html = renderBrandPitch(MAR, large);
-    expect(seen(html)).toContain("Title partner · $25,000 per event");
-    expect(html).toContain("the whole room is yours: &quot;The Learning Club: AI Tools for Your Work, with Big Co&quot;; the only cash partner that night; first say on the format");
-    expect(html.match(/Presented by/g)).toHaveLength(1);
-    expect(html).toContain("Except with a Title partner, a few brands can partner on each club.");
-    expect(brandLevels({ ...software, askedToOwnRoom: true }, "T").at(-1)!.key).toBe("TITLE");
+  it("every brand, large, product-making or unknown, gets the same one level; with no plan price none is invented", () => {
+    for (const s of [software, drinks, unknown, large, { ...software, askedToOwnRoom: true }]) expect(brandLevels(s, 4321).map((l) => [l.key, l.priceUsd])).toEqual([["TITLE", 4321]]);
+    expect(seen(renderBrandPitch({ ...JAN, priceUsd: 4321 }, drinks))).not.toMatch(/Product partner|in kind/);
+    const big = renderBrandPitch({ ...MAR, priceUsd: 4321 }, large);
+    expect(seen(big)).toContain("Title sponsor · $4,321 per event");
+    expect(big).not.toMatch(/whole room is yours|only cash partner|Except with a Title partner|\$25,000/);
+    const unpriced = renderBrandPitch({ ...JAN, priceUsd: null }, drinks);
+    expect(seen(unpriced)).toContain("Title sponsor · price on request");
+    expect(unpriced.replace(/<style>[\s\S]*?<\/style>/g, "")).not.toMatch(/\$\d/);
   });
 
   it("no brand-facing render names another brand, a why-now, a ticket price, a venue or a track record", () => {
@@ -461,7 +449,7 @@ describe("the owner's rulings on rooms, money, sponsors and ideas (22 Oct 2026)"
     expect(TLC_IDEA_ORIGIN_LABEL.SUGGESTED_LIST).toBe("Suggested list (written by the assistant, 22 Oct)");
   });
 
-  it("a hands-on idea with a designed AI angle is eligible from April 2027; one without stays gated until 6 clubs have each raised $25,000", async () => {
+  it("a hands-on idea with a designed AI angle is eligible from April 2027; one without stays gated until 6 evenings have each had a signed sponsor", async () => {
     const { ideaEligibility } = await import("../src/shared/tlc/learningClub");
     const matcha = { topic: "Matcha & Tea", earliest_month: "2027-04", packet: { ai_angle: "An AI-designed tasting flight and a personal flavour profile." } };
     expect(ideaEligibility(matcha, "2027-03", 0)).toEqual({ eligible: false, why: "not before 2027-04" });
@@ -470,22 +458,23 @@ describe("the owner's rulings on rooms, money, sponsors and ideas (22 Oct 2026)"
     expect(ideaEligibility(plain, "2027-06", 0).eligible).toBe(false);
     // Six funded clubs, not two (owner correction, 22 Oct 2026).
     expect(ideaEligibility(plain, "2027-06", 2).eligible).toBe(false);
-    expect(ideaEligibility(plain, "2027-06", 5).why).toMatch(/waits until 6 clubs have each raised \$25,000 \(5 so far\)/);
+    expect(ideaEligibility(plain, "2027-06", 5).why).toMatch(/waits until 6 evenings have each had a signed sponsor \(5 so far\)/);
+    expect(ideaEligibility(plain, "2027-06", 5).why).not.toContain("$");
     expect(ideaEligibility(plain, "2027-06", 6)).toEqual({ eligible: true, why: null });
     // The AI-angled version is unaffected by the count.
     expect(ideaEligibility(matcha, "2027-04", 0)).toEqual({ eligible: true, why: null });
     expect(ideaEligibility({ topic: "Build Your Own AI Agent" }, "2027-03", 0).eligible).toBe(true);
   });
 
-  it("every month's backup takes over only on its deadline, only with fewer than 2 cash yeses and no Title partner", async () => {
+  it("every month's backup takes over only on its deadline, and only while no sponsor has said yes", async () => {
     const { switchVerdict } = await import("../src/shared/tlc/learningClub");
     const b = { topic: "Find Your Voice", angle: "a", packet: {}, categories: [] };
     const at = (d: string) => new Date(`${d}T13:00:00Z`);
     expect(switchVerdict(null, "2026-12-15", at("2026-12-20"), { cashYes: 0, titleYes: false })).toBe("NO_BACKUP");
     expect(switchVerdict(b, null, at("2026-12-20"), { cashYes: 0, titleYes: false })).toBe("NO_BACKUP");
     expect(switchVerdict(b, "2026-12-15", at("2026-12-14"), { cashYes: 0, titleYes: false })).toBe("NOT_DUE");
-    expect(switchVerdict(b, "2026-12-15", at("2026-12-15"), { cashYes: 1, titleYes: false })).toBe("SWITCH");
-    expect(switchVerdict(b, "2026-12-15", at("2026-12-15"), { cashYes: 2, titleYes: false })).toBe("KEEP");
+    expect(switchVerdict(b, "2026-12-15", at("2026-12-15"), { cashYes: 0, titleYes: false })).toBe("SWITCH");
+    expect(switchVerdict(b, "2026-12-15", at("2026-12-15"), { cashYes: 1, titleYes: false })).toBe("KEEP");
     expect(switchVerdict(b, "2026-12-15", at("2026-12-15"), { cashYes: 1, titleYes: true })).toBe("KEEP");
     expect(switchVerdict({ ...b, applied_at: "2026-12-15" }, "2026-12-15", at("2026-12-16"), { cashYes: 0, titleYes: false })).toBe("DONE");
   });
@@ -518,23 +507,23 @@ describe("the owner's rulings on rooms, money, sponsors and ideas (22 Oct 2026)"
     expect(bare).toMatch(/AI rule: &quot;The Longevity Reset&quot; is not an AI topic/);
   });
 
-  it("the Partners panel counts a Title deal as the whole goal, shows product partners apart, and never counts them", () => {
+  it("the Partners panel counts signed sponsors against no goal, shows product sponsors apart, and warns past three", () => {
     const now = new Date("2026-11-20T12:00:00Z");
     const deal = (id: string, tier: string | null, stage: string, cash: number | null, inKind: string | null = null) => ({ id, event_id: "e", brand: id, tier, stage, cash_offer_usd: cash, counter_usd: null, in_kind_offer: inKind, yes_at: "2026-11-18T10:00:00Z", replied_at: null, updated_at: "2026-11-18T10:00:00Z", decision_card_id: null });
-    const run = (deals: ReturnType<typeof deal>[]) => partnersPanel({ tlcEvents: [{ id: "e", month: "2027-01", topic: "T", event_date: "2027-01-23" }], tlcDeals: deals, roomEvents: [], roomSponsors: [], tlcTargetUsd: 25_000, cardUrl: (i) => i }, now)[0]!;
-    const title = run([deal("Claude", "TITLE", "AGREED", null), deal("Sensori", "PRODUCT", "AGREED", null, "spirit for the night")]);
-    expect(title.progressWords).toBe("$25,000 of $25,000 · 1 partner");
-    expect(title.progressPct).toBe(100);
-    expect(title.inKindWords).toBe("In kind: Sensori (spirit for the night)");
-    expect(title.partners.map((p) => p.role)).toEqual(["Title partner"]);
-    expect(title.warnings).toEqual([]);
-    const mix = run([deal("A", "PARTNER", "AGREED", null), deal("B", "LEAD", "PAID", null), deal("C", "PARTNER", "AGREED", 7_500), deal("D", "PRESENTING", "CALL", null)]);
-    expect(mix.progressWords).toBe("$22,500 of $25,000 · 3 partners");
-    const clash = run([deal("T", "TITLE", "AGREED", null), deal("X", "PARTNER", "AGREED", null)]);
-    expect(clash.warnings[0]).toMatch(/only cash partner/);
-    // A club the partners gave its own goal is measured against it.
-    const own = partnersPanel({ tlcEvents: [{ id: "e", month: "2027-03", topic: "T", event_date: "2027-03-18", sponsor_goal_usd: 40_000 }], tlcDeals: [deal("A", "LEAD", "AGREED", null)], roomEvents: [], roomSponsors: [], tlcTargetUsd: 25_000, cardUrl: (i) => i }, now)[0]!;
-    expect(own.progressWords).toBe("$10,000 of $40,000 · 1 partner");
+    const run = (deals: ReturnType<typeof deal>[]) => partnersPanel({ tlcEvents: [{ id: "e", month: "2027-01", topic: "T", event_date: "2027-01-23" }], tlcDeals: deals, roomEvents: [], roomSponsors: [], tlcPriceUsd: 4321, cardUrl: (i) => i }, now)[0]!;
+    const one = run([deal("Claude", "TITLE", "AGREED", null), deal("Sensori", "PRODUCT", "AGREED", null, "spirit for the night")]);
+    expect(one.progressWords).toBe("1 signed sponsor · $4,321 committed");
+    expect(one.progressPct).toBe(100);
+    expect(one.inKindWords).toBe("In kind: Sensori (spirit for the night)");
+    expect(one.partners.map((p) => p.role)).toEqual(["Title sponsor"]);
+    expect(one.warnings).toEqual([]);
+    const three = run([deal("A", "TITLE", "AGREED", null), deal("B", "TITLE", "PAID", null), deal("C", "TITLE", "AGREED", 7_500), deal("D", "TITLE", "CALL", null)]);
+    expect(three.progressWords).toBe("3 signed sponsors · $16,142 committed");
+    expect(three.warnings).toEqual([]);
+    const four = run(["A", "B", "C", "D"].map((id) => deal(id, "TITLE", "AGREED", null)));
+    expect(four.warnings).toEqual(["More than 3 sponsors are agreed for this evening."]);
+    const none = run([deal("E", "TITLE", "CALL", null)]);
+    expect([none.progressWords, none.progressPct]).toEqual(["no signed sponsor yet", 0]);
   });
 
   it("the 0264 relabel moves exactly the eleven assistant-list ideas, keeps the owner's own, and allows MERGED", async () => {

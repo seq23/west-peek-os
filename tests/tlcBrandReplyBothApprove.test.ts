@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
-import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText } from "../src/worker/services/learningClub";
@@ -75,6 +75,7 @@ beforeAll(async () => {
   const store = new Map<string, Uint8Array>();
   const docs = { put: async (k: string, v: Uint8Array) => { store.set(k, v); }, get: async (k: string) => (store.has(k) ? { text: async () => new TextDecoder().decode(store.get(k)), arrayBuffer: async () => store.get(k)!.buffer } : null) };
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled" } as Partial<Env>), WP_OS_DOCUMENTS: docs as never, RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT } as Env;
+  await setPlanMoney(env);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const b = JSON.parse(String(init?.body)) as { to: string | string[]; cc?: string[]; subject: string; text: string };
@@ -324,18 +325,19 @@ describe("THE GUARD (owner, 7 Nov 2026): pricing goes to the brand only on both 
   });
 });
 
-describe("series pricing, per brand (owner, 7 Nov 2026)", () => {
+describe("one price on every brand's sheet (owner, 24 Dec 2026)", () => {
   const SERIES = { year: 2027, prices: { PARTNER: { 1: 5000, 4: 5000, 6: 5000 }, LEAD: { 1: 10000, 4: 9000, 6: 8500 }, PRESENTING: { 1: 15000, 4: 13500, 6: 12750 } }, quarterly: null, monthly: null };
-  it("a setting with Partner below $5,000 is not read at all; a good one reaches the brand's sheet as per-event prices for 1, 4 and 6", async () => {
+  it("an old series-price setting left on a deal reaches no sheet: the brand reads the one Title price and no series table", async () => {
     const { seriesOf } = await import("../src/shared/tlc/series");
     expect(seriesOf(JSON.stringify({ ...SERIES, prices: { ...SERIES.prices, PARTNER: { 1: 5000, 4: 4500, 6: 4000 } } }))).toBeNull();
     expect(seriesOf(JSON.stringify(SERIES))!.prices.LEAD[6]).toBe(8500);
     const { renderBrandPitch, sponsorOf } = await import("../src/shared/tlc/pitch");
     const { clubViewOf } = await import("../src/worker/services/learningClub");
     const ev = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = 'tlc_2027-03'").first())! as never;
-    const html = renderBrandPitch(clubViewOf(ev), sponsorOf({ brand: "Vec Co", category: "Vector database", series_json: JSON.stringify(SERIES) }));
-    expect(html).toContain("Series prices, per event");
-    expect(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("Lead partner $10,000 $9,000 $8,500");
+    const html = renderBrandPitch(clubViewOf(ev, 4321), sponsorOf({ brand: "Vec Co", category: "Vector database", series_json: JSON.stringify(SERIES) }));
+    const read = html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(read).toContain("Title sponsor · $4,321 per event");
+    expect(read).not.toMatch(/Series prices|Lead partner|Presenting|\$8,500|\$13,500/);
   });
 });
 

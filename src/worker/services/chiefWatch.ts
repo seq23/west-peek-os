@@ -49,18 +49,18 @@ export async function sponsorFacts(env: Env, firmScope: string, now: Date): Prom
   const settings = await tlcSettings(env);
   const gate = await brandGateFor(env);
   const contentPause = await sendPauseLine(env, now);
-  // Due and not sent, per evening. An evening that reached its sponsor goal sends nothing on purpose, so it owes nothing.
+  // Due and not sent, per evening. A full evening sends nothing on purpose, so it owes nothing.
   const due = (await env.WP_OS_DB.prepare(
-    `SELECT e.id AS id, e.sponsor_goal_usd AS sponsor_goal_usd, COUNT(*) AS n, MIN(d.next_send_at) AS oldest
+    `SELECT e.id AS id, COUNT(*) AS n, MIN(d.next_send_at) AS oldest
        FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
       WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
         AND d.drip_step < ?2 AND d.next_send_at IS NOT NULL AND d.next_send_at <= ?3
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step
                          AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')
-      GROUP BY e.id, e.sponsor_goal_usd`,
+      GROUP BY e.id`,
   ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString())
-    .all<{ id: string; sponsor_goal_usd: number | null; n: number; oldest: string }>()).results ?? [];
+    .all<{ id: string; n: number; oldest: string }>()).results ?? [];
   const { outreachStopped } = await import("./tlcVolume");
   let owed = 0;
   let oldestDueAt: number | null = null;
