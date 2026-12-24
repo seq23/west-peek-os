@@ -112,7 +112,7 @@ const list = (json: string | null | undefined): string[] => {
  * What the row keeps between runs: the last report, plus what the running session saved as it went (`saves_run`,
  * `saves`) and how many runs in a row finished nothing (`zero_runs`, reset by progress or by his new words).
  */
-type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number };
+type SavedSessionReport = Partial<PartnerSessionReport> & { fallback_draft?: string; free_tried?: boolean; saves_run?: string; saves?: number; zero_runs?: number; question_send_failures?: number };
 
 function savedSessionReport(row: PartnerSessionRow): SavedSessionReport {
   try {
@@ -441,6 +441,9 @@ export const BEST_READING_OVER = 5;
 /** A safety bound on one question email, never a cap on what is asked: past it the email says "and N more". */
 export const QUESTION_EMAIL_BOUND = 40;
 
+/** How many times a question email is tried before the card stops and says it could not be sent. */
+const QUESTION_SEND_TRIES = 3;
+
 /**
  * THE QUESTION EMAIL (Sequoia, 15 Nov 2026): every unclear item is asked, none merged or dropped, each NUMBERED, quoting
  * his words and saying what is missing, so he can answer by number. Past BEST_READING_OVER items it says plainly the
@@ -453,11 +456,12 @@ export function questionEmail(all: readonly SessionAsk[], going: readonly Sessio
   const beyond = all.length - questions.length;
   const n = all.length;
   const several = n > BEST_READING_OVER;
+  const meanwhile = going.length ? "; everything else is being built meanwhile." : ".";
   return {
     what: `${ACTION_REQUIRED}${n === 1 ? `a question — "${questions[0]!.words.slice(0, 60)}"` : several ? `your request reads several ways — ${n} items` : `${n} questions, by number`}`,
     tldr: several
-      ? `Your request reads several ways, so below is my best reading of each of the ${n} items. Reply with the number of any I got wrong and what you meant; everything else is being built meanwhile.`
-      : `${n === 1 ? "One question" : `${n} questions`} before I finish ${n === 1 ? "that part" : "those parts"}. Reply with the number and your answer; everything else is being built meanwhile.`,
+      ? `Your request reads several ways, so below is my best reading of each of the ${n} items. Reply with the number of any I got wrong and what you meant${meanwhile}`
+      : `${n === 1 ? "One question" : `${n} questions`} before I finish ${n === 1 ? "that part" : "those parts"}. Reply with the number and your answer${meanwhile}`,
     tldrBullets: [] as string[],
     sections: [
       ...questions.map((q, i) => ({
@@ -468,6 +472,8 @@ export function questionEmail(all: readonly SessionAsk[], going: readonly Sessio
       })),
       ...(beyond > 0 ? [{ label: `And ${beyond} more`, bullets: [`${beyond} more items read several ways; they are on the card, and I will ask them next by number.`] }] : []),
       ...(going.length ? [{ label: "Still being built while you answer", bullets: going.map(askLine) }] : []),
+      // The partner email format refuses one labelled section (24 Dec 2026: a single question was never sent).
+      { label: "Your call", bullets: ["Reply to this email with the number and your answer."] },
     ],
     details: null,
   };
@@ -800,7 +806,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   }
   // Progress resets the zero count; a run that finished nothing keeps it for afterZeroRun.
   await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
-    .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}) })).run();
+    .bind(card.id, JSON.stringify({ ...report, ...(zero && earlier.zero_runs ? { zero_runs: earlier.zero_runs } : {}), ...(earlier.question_send_failures ? { question_send_failures: earlier.question_send_failures } : {}) })).run();
   // A DAILY LIMIT CANNOT CHANGE ON A RETRY: the card stops on the first try and tells him (stopOnDailyLimit). Never a hold
   // that re-runs by itself after midnight: a briefing is on demand only, and he must hear today that it will not happen.
   const limit = zero ? await dailyLimitHit(env, run.id, report.asks) : null;
@@ -809,7 +815,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     await briefingFailuresTold(env, card.owner_id, report.asks));
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
   const asker = sessionAsker(card, row);
-  if (report.remember.length && partnerByEmail(asker)) await recordProfileNotes(env, asker, report.remember);
+  // A report applied again only because its question email failed has already written its notes.
+  if (report.remember.length && !earlier.question_send_failures && partnerByEmail(asker)) await recordProfileNotes(env, asker, report.remember);
 
   const questions = report.asks.filter((a) => a.status === "QUESTION");
   const going = report.asks.filter((a) => a.status === "IN_PROGRESS");
@@ -825,8 +832,17 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (fresh.length && !(await alreadyTold(env, card.id, "QUESTION", cause))) {
       const who = await whoWorks(env, card.owner_id);
       // An emailed session asks whoever wrote the email: on a hand-off from the other partner's email, that partner.
-      await replyToRequester(env, { ...card, requested_by_email: asker }, "BLOCKED", who, fresh.map((q) => `${q.words}: ${q.options.join(" / ")}`).join("\n"), { kind: "QUESTION", cause }, questionEmail(fresh, going));
-      await env.WP_OS_DB.prepare("UPDATE partner_session SET asked_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify([...asked, ...fresh.map((q) => q.words)])).run();
+      const out = await replyToRequester(env, { ...card, requested_by_email: asker }, "BLOCKED", who, fresh.map((q) => `${q.words}: ${q.options.join(" / ")}`).join("\n"), { kind: "QUESTION", cause }, questionEmail(fresh, going));
+      // NOT ASKED UNTIL IT LEFT (24 Dec 2026: the card waited on an answer to a question nobody was sent). A refused
+      // send keeps the report unapplied, so the next sweep tries again; the third failure stops the card out loud.
+      if (!out.sent && out.failed !== false) {
+        const tries = Number(earlier.question_send_failures ?? 0) + 1;
+        await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = json_set(report_json, '$.question_send_failures', ?2) WHERE work_card_id = ?1").bind(card.id, tries).run();
+        if (tries >= QUESTION_SEND_TRIES) return stopSession(env, card, "stopped_part_way", `The question email could not be sent (${out.reason}). Nothing has been asked of you yet.`, row);
+        await env.WP_OS_DB.prepare("UPDATE partner_session SET applied_run_id = NULL WHERE work_card_id = ?1 AND applied_run_id = ?2").bind(card.id, run.id).run();
+        return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 15 * 60_000).toISOString(), detail: `The question email did not go (${out.reason}). Trying again.` };
+      }
+      await env.WP_OS_DB.prepare("UPDATE partner_session SET asked_json = ?2, report_json = json_remove(report_json, '$.question_send_failures') WHERE work_card_id = ?1").bind(card.id, JSON.stringify([...asked, ...fresh.map((q) => q.words)])).run();
     }
   }
   // THE CLEAR WORK KEEPS RUNNING while he answers: an IN_PROGRESS ask is parked again now, never held for the reply.

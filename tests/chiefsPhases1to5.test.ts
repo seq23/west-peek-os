@@ -3,6 +3,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { handleRequest } from "../src/worker/index";
 import type { Env } from "../src/worker/env";
+import { blockCard } from "../src/worker/services/blocks";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { formatChiefSpendSummary, lintExecEmail, renderExecEmail } from "../src/shared/email/execEmail";
 import { chiefDailySpendSummary } from "../src/worker/services/execEmail";
@@ -27,6 +28,7 @@ import {
 } from "../scripts/chiefs/browser.mjs";
 import { buildSessionPrompt } from "../scripts/duties/partner-session.mjs";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import { appendEvent } from "../src/worker/events";
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
@@ -601,5 +603,48 @@ describe("Phase 5 — Follow-through (chief_asks ledger + dated reminders + dail
 
     const secondTick = await runDueJobs(env, new Date("2026-12-13T17:00:00Z"), { limit: 0 });
     expect(secondTick.some((r) => r.job_key === "_chief_daily_chaser")).toBe(false);
+  });
+});
+
+describe("A stuck-card turn can act on the card it was handed, and on nothing else", () => {
+  async function stuckTurn() {
+    const stuckId = `wc_${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO work_card (id, firm_scope, title, kind, state, owner_id, created_by, created_at, updated_at)
+       VALUES (?1, 'west-peek', 'Synthetic stuck build', 'WORK', 'OPEN', 'aie_porter', ?2, ?3, ?3)`,
+    ).bind(stuckId, scooter.email, now).run();
+    await blockCard(env, { id: stuckId, title: "Synthetic stuck build", firm_scope: "west-peek", owner_id: "aie_porter" }, { reason: "stopped_part_way", trying: "Synthetic stuck build", employee: "Porter", who: "SEQUOIA" });
+    const turn = await openChiefSession("aie_walker", "SCHEDULE");
+    await appendEvent(env, {
+      eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: stuckId,
+      firmScope: "west-peek", payload: { to: "aie_walker", ok: true, chief_card: turn.cardId },
+    });
+    return { stuckId, turn };
+  }
+
+  it("passes the stuck card to Wren from the scheduled stuck turn", async () => {
+    const { stuckId, turn } = await stuckTurn();
+    const passed = await callTool(turn, "hand_to_chief", { to: "aie_wren", words: "The plan step fails on a code fault. Yours to route." });
+    expect(passed.status, JSON.stringify(passed.body)).toBe(200);
+    const mine = await env.WP_OS_DB.prepare(
+      "SELECT json_extract(payload_json, '$.to') AS to_chief, json_extract(payload_json, '$.passed_by') AS passed_by, json_extract(payload_json, '$.chief_card') AS card FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed' AND actor_id = 'aie_walker'",
+    ).bind(stuckId).first<{ to_chief: string; passed_by: string; card: string }>();
+    expect(mine).toMatchObject({ to_chief: "aie_wren", passed_by: "aie_walker" });
+    const wrens = await env.WP_OS_DB.prepare("SELECT request_text FROM partner_session WHERE work_card_id = ?1").bind(mine!.card).first<{ request_text: string }>();
+    expect(wrens?.request_text).toContain(stuckId);
+  });
+
+  it("any other scheduled turn is still refused without a partner's ask", async () => {
+    const turn = await openChiefSession("aie_walker", "SCHEDULE");
+    const refused = await callTool(turn, "hand_to_chief", { to: "aie_wren", words: "Nothing was handed to me." });
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.body)).toContain("PARTNER_YES_REQUIRED");
+  });
+
+  it("the draft-PR tool is not stopped for want of a partner's yes on a stuck turn", async () => {
+    const { turn } = await stuckTurn();
+    const res = await callTool(turn, "github", {});
+    expect(JSON.stringify(res.body)).not.toContain("PARTNER_YES_REQUIRED");
   });
 });

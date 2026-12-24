@@ -217,6 +217,64 @@ describe("step 3 · no stopwatch", () => {
 });
 
 describe("step 4 · start the clear parts, ask about the rest", () => {
+  const oneQuestion = {
+    phase: "SESSION",
+    status: "ok",
+    asks: [{ words: "the thing with the Nashville folks", status: "QUESTION", why: "two Nashville threads are open", options: ["the sponsor dinner", "the coffee"] }],
+  };
+  async function askOne(answer: () => Response, work: (live: Env, id: string, sends: () => number) => Promise<void>) {
+    const live = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+    let sends = 0;
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+      if (String(url).includes("api.resend.com")) {
+        sends += 1;
+        return answer();
+      }
+      throw new Error(`unexpected fetch in test: ${String(url)}`);
+    });
+    try {
+      const id = await emailed("One thing", "Set up the thing with the Nashville folks.");
+      await runPartnerSessionCard(live, await card(id));
+      const [first] = await runs(id);
+      expect((await macReports(first!.id, oneQuestion)).accepted).toBe(true);
+      await work(live, id, () => sends);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+  const askedOf = async (id: string) => (await env.WP_OS_DB.prepare("SELECT asked_json FROM partner_session WHERE work_card_id = ?1").bind(id).first<{ asked_json: string }>())!.asked_json;
+
+  it("a single question with nothing else going is really sent: the email has the two sections the format asks for", async () => {
+    await askOne(() => new Response(JSON.stringify({ id: "re_q1" }), { status: 200 }), async (live, id) => {
+      const out = await runPartnerSessionCard(live, await card(id));
+      expect(out.blocked).toBe(false);
+      const went = await live.WP_OS_DB.prepare("SELECT sent, detail FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'QUESTION'").bind(id).first<{ sent: number; detail: string | null }>();
+      expect(went?.detail ?? "").not.toContain("does not meet the format");
+      expect(went?.sent).toBe(1);
+      expect(JSON.parse(await askedOf(id))).toEqual(["the thing with the Nashville folks"]);
+    });
+  });
+
+  it("a question whose email did not go is not recorded as asked: tried again, then the card stops out loud", async () => {
+    let up = false;
+    await askOne(() => (up ? new Response(JSON.stringify({ id: "re_q2" }), { status: 200 }) : new Response("down", { status: 500 })), async (live, id) => {
+      const first = await runPartnerSessionCard(live, await card(id));
+      expect(first.held).toBe(true);
+      expect(first.detail).toContain("did not go");
+      expect(await askedOf(id)).toBe("[]");
+      up = true;
+      await runPartnerSessionCard(live, await card(id));
+      expect(JSON.parse(await askedOf(id))).toEqual(["the thing with the Nashville folks"]);
+    });
+    await askOne(() => new Response("down", { status: 500 }), async (live, id) => {
+      for (let i = 0; i < 2; i++) expect((await runPartnerSessionCard(live, await card(id))).blocked).toBe(false);
+      const third = await runPartnerSessionCard(live, await card(id));
+      expect(third.blocked).toBe(true);
+      expect((await card(id)).state).toBe("BLOCKED");
+      expect(await askedOf(id)).toBe("[]");
+    });
+  });
+
   it("a half-clear email gets ONE question with options, the card is not blocked, and the clear ask keeps running", async () => {
     const id = await emailed("Two things", "Pull the Q3 pipeline numbers, and set up the thing with the Nashville folks.");
     await runPartnerSessionCard(env, await card(id));
