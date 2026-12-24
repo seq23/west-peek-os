@@ -9,6 +9,7 @@ import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { decideApproval } from "../src/worker/services/approvals";
 import { applyDecision, type CardRow } from "../src/worker/services/employeeWork";
 import { firmMailToken, infoMailbox, readInfoInbox, sweepInfoInbox, writtenToUs } from "../src/worker/services/firmMailbox";
+import { replayStoredMessage } from "../src/worker/effects/inboundEmail";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 /**
@@ -161,6 +162,38 @@ describe("new mail is worked once, by the front door", () => {
     expect(await seen()).toEqual(["msg-fake-1@fixture.test", "msg-new-01@fixture.test"]);
     expect(await t.db.prepare("SELECT stopped FROM owner_operating_control WHERE id = 1").first<number>("stopped"), "a forged sender is never the owner").toBe(0);
     expect(await sweepInfoInbox(env, new Date(later.getTime() + 5 * 60_000)), "nothing is worked twice").toEqual([]);
+  });
+});
+
+describe("D6: a partner's email found in the info inbox is work, not a stranger's note", () => {
+  const domain = owner.email.split("@")[1]!;
+  const google = (result: string) => `mx.google.com; dkim=${result} header.i=@${domain}; spf=${result} smtp.mailfrom=${scooter.email}; dmarc=${result} header.from=${domain}`;
+  const cards = (subject: string) => t.db.prepare("SELECT COUNT(*) AS n FROM work_card WHERE title LIKE ?1").bind(`%${subject}%`).first<number>("n");
+  const sweptAt = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+
+  it("assigns it on Google's verdict, keeps the mark on the stored copy, and a re-read assigns it again", async () => {
+    await sweepInfoInbox(env, sweptAt(10)); // the first sweep only starts watching
+    mailbox = [{ id: "msg-scooter-6", at: sweptAt(16).getTime(), from: scooter.email, subject: "Footer wording", body: "Please change the footer wording on the newsletter.", extra: { "Authentication-Results": google("pass") } }];
+    expect((await sweepInfoInbox(env, sweptAt(20))).map((o) => o.did)).toEqual(["worked"]);
+    expect(await cards("Footer wording"), "the partner's request became a card").toBe(1);
+    const listed = await t.docs.list({ prefix: "inbound-email/", include: ["customMetadata"] } as R2ListOptions);
+    const stored = listed.objects.find((o) => o.customMetadata?.subject === "Footer wording")!;
+    expect(stored.customMetadata?.firm_mailbox).toBe("1");
+
+    await t.db.prepare("DELETE FROM inbound_email_seen WHERE message_id LIKE '%msg-scooter-6%'").run();
+    await t.db.prepare("UPDATE work_card SET title = 'superseded' WHERE title LIKE '%Footer wording%'").run();
+    expect(await replayStoredMessage(env, stored.key, null)).toBe(true);
+    expect(await cards("Footer wording"), "the re-read judged it the same way").toBe(1);
+  });
+
+  it("assigns nothing when only a verdict BELOW Google's own says it passed", async () => {
+    await sweepInfoInbox(env, sweptAt(25)); // the first sweep only starts watching
+    mailbox = [{ id: "msg-fake-6", at: sweptAt(31).getTime(), from: scooter.email, subject: "Forged footer", body: "Please change the footer.", extra: { "Authentication-Results": google("fail"), "authentication-results": google("pass") } }];
+    expect((await sweepInfoInbox(env, sweptAt(35))).map((o) => o.did)).toEqual(["worked"]);
+    expect(await cards("Forged footer")).toBe(0);
+    const listed = await t.docs.list({ prefix: "inbound-email/", include: ["customMetadata"] } as R2ListOptions);
+    const stored = listed.objects.find((o) => o.customMetadata?.subject === "Forged footer")!;
+    expect(await (await t.docs.get(stored.key))!.text(), "the lower claim is not in the kept copy").not.toContain("dkim=pass");
   });
 });
 

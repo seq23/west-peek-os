@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { openPrOnly } from "../scripts/duties/web-property-change.mjs";
 import { MUTATION_HEADING, SELF_REVIEW_CHECKS, SELF_REVIEW_HEADING, selfReviewProblem, withSelfReviewFixed, writeSelfReview } from "../scripts/lib/pr-self-review.mjs";
 
 /**
@@ -167,5 +168,36 @@ describe("a refused self-review gets one turn to be written again, never a finis
     expect(build.indexOf("await withSelfReviewFixed(")).toBeGreaterThan(build.indexOf("pr = await prFor("));
     expect(build.indexOf("await withSelfReviewFixed(")).toBeLessThan(build.indexOf("writeSelfReview("));
     expect(build).toMatch(/if \(!selfReview\.ok\) return \{ phase, status: "failed"/);
+  });
+});
+
+/**
+ * D7 (24 Dec 2026): a rebuild whose branch's only PR was CLOSED without merging watched its old checks and offered
+ * that dead PR for approval. The PR a BUILD reports is an open one, or the run fails by name.
+ */
+describe("D7: a closed PR is never the one a build offers", () => {
+  const closed = { number: 607, url: "https://github.com/seq23/x/pull/607", state: "CLOSED", headRefName: "porter/x" };
+
+  it("opens a new one on the updated branch and reports that", async () => {
+    const made: number[] = [];
+    const pr = await openPrOnly(closed, async (old: { number: number }) => void made.push(old.number), async () => ({ ...closed, number: 700, state: "OPEN" }));
+    expect(made).toEqual([607]);
+    expect(pr.number).toBe(700);
+  });
+
+  it("fails by name when no open one can be made", async () => {
+    await expect(openPrOnly(closed, async () => {}, async () => closed)).rejects.toThrow(/PR #607 is CLOSED and no open one/);
+  });
+
+  it("leaves an open PR alone", async () => {
+    let made = 0;
+    const open = { ...closed, state: "OPEN" };
+    expect(await openPrOnly(open, async () => void made++, async () => closed)).toBe(open);
+    expect(made).toBe(0);
+  });
+
+  it("both BUILD paths, one repo and several, run it right after reading the PR", () => {
+    const src = readFileSync(path.join(__dirname, "..", "scripts", "duties", "web-property-change.mjs"), "utf8");
+    expect(src.match(/pr = await prFor\(([^)]*)\);\n\s*pr = await openPrOnly\(pr, reopen\(/g)).toHaveLength(2);
   });
 });

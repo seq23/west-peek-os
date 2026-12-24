@@ -934,6 +934,7 @@ async function sweepHousekeeping(env: Env, now: Date): Promise<void> {
   await releaseSpendSettingBlocks(env, now);
   // A CARD THE SLEEPING MAC STOPPED RESUMES BY ITSELF once the Mac checks in inside its day: see `releaseMacAsleepBlocks`.
   await (await import("./webPropertyChange")).releaseMacAsleepBlocks(env, now);
+  await (await import("./blocks")).retryFaultBlocksAfterDeploy(env);
   // A LANDING WHOSE CARD WAS CLOSED OR HELD UNDER IT is still read, and both partners hear whether it went live.
   await (await import("./webPropertyChange")).reopenClosedLandings(env).catch((err) => console.error("landings under closed cards were not read", err));
   // 14 Nov 2026 (plan step 1): every partner email that opened or steered a card gets one "Got it" within the minute.

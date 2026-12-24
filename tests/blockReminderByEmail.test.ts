@@ -69,6 +69,9 @@ beforeAll(async () => {
       sent.push({ to: body.to[0]!, subject: body.subject, text: body.text, headers: body.headers ?? {} });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
+    if (String(url).startsWith("https://api.github.com/repos/seq23/topbarz-voting/pulls/")) {
+      return pull ? new Response(JSON.stringify(pull), { status: 200 }) : new Response("rate limited", { status: 403 });
+    }
     throw new Error(`unexpected fetch in test: ${String(url)}`);
   });
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_porter'").run();
@@ -79,8 +82,12 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
+/** The card's pull request as GitHub answers for it; null is a GitHub that cannot be read. */
+let pull: { state: string; merged_at?: string | null } | null = { state: "open" };
+
 beforeEach(async () => {
   sent.length = 0;
+  pull = { state: "open" };
   for (const id of [CARD, BARE]) {
     await env.WP_OS_DB.prepare("DELETE FROM work_card_notice WHERE work_card_id = ?1").bind(id).run();
     await env.WP_OS_DB.prepare("DELETE FROM web_property_change WHERE work_card_id = ?1").bind(id).run();
@@ -173,5 +180,42 @@ describe("a block reminder reaches an emailed requester by email", () => {
     expect(sent, "no duplicate of the reminder he already has").toHaveLength(0);
     const ev = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.reask_not_emailed'").bind(CARD).first<{ payload_json: string }>();
     expect(ev?.payload_json, "the skip is written on the card").toMatch(/already sent/);
+  });
+});
+
+describe("D8: a reminder never asks about a pull request that is no longer open", () => {
+  const card = () => env.WP_OS_DB.prepare("SELECT state, block_nags, block_nag_at FROM work_card WHERE id = ?1").bind(CARD).first<{ state: string; block_nags: number; block_nag_at: string | null }>();
+  const change = () => env.WP_OS_DB.prepare("SELECT phase, check_state, preview_url FROM web_property_change WHERE work_card_id = ?1").bind(CARD).first<{ phase: string; check_state: string | null; preview_url: string | null }>();
+
+  it("closed without merging: no email, no ring, and the card goes back to the build", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    pull = { state: "closed", merged_at: null };
+    await resurfaceStaleBlocks(env, NOW);
+    expect(sent).toHaveLength(0);
+    expect(await inApp(CARD)).toBe(0);
+    expect(await card()).toMatchObject({ state: "OPEN", block_nag_at: null });
+    expect(await change()).toEqual({ phase: "BUILD", check_state: null, preview_url: null });
+  });
+
+  it("already merged: no email, and his chief of staff is handed the re-check", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    pull = { state: "closed", merged_at: "2026-10-08T00:00:00Z" };
+    await resurfaceStaleBlocks(env, NOW);
+    expect(sent).toHaveLength(0);
+    expect(await inApp(CARD)).toBe(0);
+    expect(await card()).toMatchObject({ state: "BLOCKED", block_nags: 1 });
+    const handed = await env.WP_OS_DB.prepare("SELECT json_extract(payload_json, '$.to') AS chief FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(CARD).first<{ chief: string }>();
+    expect(handed?.chief).toBe("aie_walker");
+  });
+
+  it("GitHub unreadable: nobody is asked this time, and the next re-ask looks again", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    pull = null;
+    await resurfaceStaleBlocks(env, NOW);
+    expect(sent).toHaveLength(0);
+    expect(await card()).toMatchObject({ state: "BLOCKED", block_nags: 1 });
+    pull = { state: "open" };
+    await resurfaceStaleBlocks(env, new Date(NOW.getTime() + 10 * 86_400_000));
+    expect(sent).toHaveLength(1);
   });
 });

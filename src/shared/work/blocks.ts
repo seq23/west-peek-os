@@ -602,6 +602,22 @@ export const PARTNER_ANSWER_MAX = 8000;
 
 // ── The re-ask, for every employee (her ruling 21 Nov 2026) ──────────────────────────────────────
 
+/** A fault on our side (a lane refused, attempts spent, stopped part way): the reader has nothing to answer. */
+export function isFaultOnOurSide(reason: string | null | undefined): boolean {
+  return isTechnicalBlock(reason) || reason === "tried_and_could_not_finish" || reason === "stopped_part_way";
+}
+
+/** The day a partner is told to expect it: two working days on, named in Central time. Pure. */
+export function etaDay(now: Date): string {
+  const day = (d: Date) => d.toLocaleDateString("en-US", { weekday: "long", timeZone: "America/Chicago" });
+  let at = now;
+  for (let left = 2; left > 0; ) {
+    at = new Date(at.getTime() + 86_400_000);
+    if (!["Saturday", "Sunday"].includes(day(at))) left--;
+  }
+  return day(at);
+}
+
 /** A stage notice the employee already writes for this wait (Porter's preview or plan), reused for the first re-ask. */
 export interface ReAskStage {
   what: string;
@@ -617,8 +633,12 @@ export interface ReAskStage {
  * the ask and one line of why; every later one is the ask alone, with its count and day. Every one leads with the ask in
  * bold and the default (`ExecEmailInput.ask`), so its subject reads ACTION REQUIRED. Pure.
  */
-export function reAskEmail(input: { nag: number; days: number; title: string; cardId: string; needed: string; nextAskAt: string; now: Date; stage?: ReAskStage | null }): ReAskStage & { ask: ActionAsk } {
+export function reAskEmail(input: { nag: number; days: number; title: string; cardId: string; needed: string; nextAskAt: string; now: Date; stage?: ReAskStage | null; onUs?: boolean }): ReAskStage {
   const { nag, days, title, needed, stage } = input;
+  // A fault of ours is never asked of anyone: no "waiting on you", no ask, only that we have it and by when.
+  if (input.onUs) {
+    return { what: `${title}: we're on it`, tldr: `We're on it, ETA ${etaDay(input.now)}. Nothing for you to do.`, sections: [{ label: "The card", bullets: [`The card: https://os.joinwestpeek.com/#/work (card ${input.cardId})`] }] };
+  }
   const on = dayOf(input.nextAskAt);
   const ask: ActionAsk = stage?.ask ? { ...stage.ask, ifSilent: `${stage.ask.ifSilent.replace(/,? and I'll ask again in a couple of days$/, "")}, and I'll ask again on ${on}` } : reAskOf(needed, input.nextAskAt);
   const cardLine = `The card: https://os.joinwestpeek.com/#/work (card ${input.cardId})`;

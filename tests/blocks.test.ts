@@ -360,3 +360,38 @@ describe("dropping a card tells whoever asked for it (Fix 3)", () => {
     expect(filed!.n, "a card nobody asked for by email must not produce a notice to nobody").toBe(0);
   });
 });
+
+describe("a card our own fault stopped is tried once after the next deploy", () => {
+  it("retries it once on a newer build: never on an older one, never twice, never a question, never with no version", async () => {
+    const { retryFaultBlocksAfterDeploy } = await import("../src/worker/services/blocks");
+    const build = (timestamp: string) => ({ ...env, CF_VERSION_METADATA: { id: "v", tag: "", timestamp } });
+    const fault = await card("Deploy retry: our fault");
+    const question = await card("Deploy retry: a question");
+    const stop = () => blockCard(env, fault, { reason: "stopped_part_way", trying: fault.title, employee: "Parker", who: "SEQUOIA", detail: "It stopped part way through the job." });
+    await stop();
+    await blockCard(env, question, { reason: "a_question_for_you", trying: question.title, employee: "Parker", who: "SEQUOIA", detail: "Which page should carry it?" });
+
+    expect(await retryFaultBlocksAfterDeploy(env)).toEqual([]);
+    expect(await retryFaultBlocksAfterDeploy(build("2020-01-01T00:00:00.000Z")), "the build that stopped it is not a fix").toEqual([]);
+    const first = await retryFaultBlocksAfterDeploy(build("2099-01-01T00:00:00.000Z"));
+    expect(first).toContain(fault.id);
+    expect(first).not.toContain(question.id);
+    expect((await row(fault.id)).state).toBe("OPEN");
+    expect((await row(question.id)).state).toBe("BLOCKED");
+
+    await stop();
+    expect(await retryFaultBlocksAfterDeploy(build("2099-02-01T00:00:00.000Z")), "once per card, ever").not.toContain(fault.id);
+    expect((await row(fault.id)).state).toBe("BLOCKED");
+  });
+
+  it("the work sweep itself runs that retry: nobody has to call it", async () => {
+    const wired = await card("Deploy retry: run by the sweep");
+    await blockCard(env, wired, { reason: "stopped_part_way", trying: wired.title, employee: "Parker", who: "SEQUOIA", detail: "It stopped part way through the job." });
+    expect((await row(wired.id)).state).toBe("BLOCKED");
+
+    await sweepOnce({ ...env, CF_VERSION_METADATA: { id: "v", tag: "", timestamp: "2099-03-01T00:00:00.000Z" } }, new Date(), {
+      general: async () => ({ finished: true, blocked: false, detail: "done", steps: [{ action: "done", detail: "done" }] }),
+    });
+    expect((await row(wired.id)).state).not.toBe("BLOCKED");
+  });
+});

@@ -7912,3 +7912,21 @@ not done; a recurring job made from a partner's own words is listed under a fixe
 that joins a line already told gets its own working-day clock, and each unread count is its own cause. Also: a weekend
 find starts its clock on Monday; no health alarm for a day when the wake or the work was switched off; times in the
 partner email are Central. Local tests only; production behavior was not exercised.
+
+### Partner intake repairs (24 Dec 2026, PR 812)
+
+A partner's request stopped on 24 Dec and stayed stopped. Repaired on the paths it went through:
+
+- The repository a change is for reaches the Mac runner, and a sentence the mail client wrapped is read as one sentence.
+- A block message states how many times the card was really tried. The chief's stuck-card turn can hand on the card it was
+  woken for. A question email that did not go out is not recorded as asked.
+- Mail the info inbox sweep fetched itself is judged on Google's aligned top verdict (`FIRM_MAILBOX_AUTHSERV_ID`), and only
+  at the two assignment gates. The os@ door and the approval, steering and confirmation paths are unchanged.
+- A rebuild over a pull request closed without merging does not report ready. A reminder does not re-ask when its pull
+  request is closed or merged; the card goes back to be checked again.
+- A card blocked by a code or runner failure is tried once, automatically, after the next production deploy
+  (`retryFaultBlocksAfterDeploy`, Cloudflare version metadata binding).
+- A partner email about a wait on our side says "we're on it" with a day two working days out, and asks for nothing.
+
+Local and CI tests only; the production sweep, deploy-triggered retry and real partner emails were not exercised.
+Not built here: the rewrite of Wren's and Walker's job descriptions (branch `wren-walker-jobs`).
