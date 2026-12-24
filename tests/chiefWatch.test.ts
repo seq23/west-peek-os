@@ -325,6 +325,8 @@ describe("the daily jobs carry the watch", () => {
   it("Wren's morning turn carries the watch; Walker's carries his daily check", async () => {
     await runJob(env, partner, "wren_daily_wake", { trigger: "MANUAL", now: MON });
     expect(await request("aie_wren")).toContain("DAILY WATCH, read by code this morning");
+    // The run that filed the turn counts the monthly review as asked for; a watch nobody filed would not.
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'chief_watch.plan_review_due'").first("n")).toBe(1);
     await runJob(env, partner, "walker_daily_wake", { trigger: "MANUAL", now: MON });
     expect(await request("aie_walker")).toContain("YOUR DAILY CHECK");
   });
@@ -377,7 +379,7 @@ describe("partners' open asks reach the chief's daily session", () => {
     await ask("a4", "wren", "Call mum", "OPEN", "reminder");
     await ask("a5", "walker", "Book the Austin hotel");
     const wren = (await watch(env, MON)).text;
-    expect(wren).toContain("Scooter, asked 4 January, OPEN: Find a venue for the spring dinner");
+    expect(wren).toContain("Scooter, asked January 4, OPEN: Find a venue for the spring dinner");
     expect(wren).toContain("WAITING: Chase the printer");
     expect(wren).not.toContain("Old finished thing");
     expect(wren).not.toContain("Call mum");
