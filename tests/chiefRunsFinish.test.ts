@@ -15,6 +15,7 @@ import { PARTNERS } from "../src/shared/registry/partners";
 import { askKey, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { centralDay, centralDayBounds } from "../src/shared/centralDay";
 import { resurfaceStaleBlocks } from "../src/worker/services/blocks";
+import { sweepOnce } from "../src/worker/services/workSweep";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
@@ -194,6 +195,40 @@ it("all asks failing (an ok report, every ask NOT_DONE) is a zero run too: one r
   expect(await sweep(id)).toMatchObject({ blocked: true });
   expect((await deskNotices(id))[0]!.title).toMatch(/the parking site is not on my list/);
   expect((await sessionRow(id)).report.asks!.map((a) => a.status)).toEqual(["NOT_DONE"]);
+});
+
+it("a dated deferral in the reply opens its ONE card when the session finished no ask and the card ends BLOCKED", async () => {
+  const { id, runId } = await wrenTurn("Write the brief on widgets");
+  const reply = "I could not finish this today.\nDeferred to 2027-01-05: brief on widgets";
+  const nothingDone = { phase: "SESSION", status: "ok", reply, asks: [{ words: "Write the brief on widgets", status: "NOT_DONE", why: "the widget figures are not out yet" }] };
+  const deferred = async () => (await env.WP_OS_DB.prepare("SELECT id, title, state, owner_id, requested_by_email, lease_until FROM work_card WHERE assigned_from_card_id = ?1").bind(id)
+    .all<{ id: string; title: string; state: string; owner_id: string; requested_by_email: string | null; lease_until: string }>()).results ?? [];
+  /** The real sweep, with only this card free to claim. */
+  const tick = async () => {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = CASE WHEN id = ?1 THEN NULL ELSE '2099-01-01T00:00:00.000Z' END WHERE assigned_from_card_id IS NULL").bind(id).run();
+    const swept = await sweepOnce(env, new Date(), {}, { housekeeping: false });
+    expect(swept.card?.id).toBe(id);
+    return swept.outcome;
+  };
+  await macReports(runId, nothingDone);
+  expect(await tick()).toBe("PROGRESSED");
+  expect(await deferred(), "the one retry may still do the work").toEqual([]);
+  await macReports(await claimLatest(id), nothingDone);
+  expect(await tick()).toBe("BLOCKED");
+  const made = await deferred();
+  expect(made).toHaveLength(1);
+  // Hers, for the same chief, asleep until its date. A page message names no requester on its card, so the session's is used.
+  expect(made[0]).toMatchObject({ owner_id: "aie_wren", requested_by_email: owner.email, lease_until: "2027-01-05T14:00:00.000Z" });
+  expect(made[0]!.title).toContain("brief on widgets (deferred to 2027-01-05)");
+
+  // On its date it is work for the chief's session, not a card that stops for want of a requester.
+  expect(await sweep(made[0]!.id)).toMatchObject({ blocked: false, held: true, detail: "The session is queued for the Mac." });
+
+  // Blocked a second time with the same line: never a second card.
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', waiting_until = NULL WHERE id = ?1").bind(id).run();
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET applied_run_id = NULL WHERE work_card_id = ?1").bind(id).run();
+  expect(await tick()).toBe("BLOCKED");
+  expect(await deferred()).toHaveLength(1);
 });
 
 /** What the action log holds after a tool refused this run (agentActions.ts writes the same two rows). */
