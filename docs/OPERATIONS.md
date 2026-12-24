@@ -128,6 +128,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   guess is tried. Never several guesses at once. No answer yet means waiting. An unnamed deal has `tlc_deal.hold_reason = 'NEEDS_NAME'` and a HELD row saying
   why; an unnamed prospect stays listed and goes back to research. Contacts she gives, and addresses a brand's own reply
   sends us to, need no name.
+- **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
+  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
+  `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the
+  club is still on, a first approach or follow-up is not to a shared inbox, and the words do not repeat our research
+  note (`why_fit`, which is never put in a brand email). `tlc_setting` refuses a key that is not in `TLC_SETTING_KEYS` /
+  `TLC_SETTING_PREFIXES` (`NAMED STOP [TLC_UNKNOWN_SETTING]`, migration 0344): a new key needs both the list and a
+  migration.
 - **A free pilot club is `tlc_event.pilot = 1`:** no topic switch, go/no-go, swap, pace check, booking pack or brand
   pitching; Parker gets one free-room card (`shared/tlc/pilot.ts`).
 - **The same email again after 7 quiet days** (`resendUnanswered` in `services/tlcBrandReply.ts`).

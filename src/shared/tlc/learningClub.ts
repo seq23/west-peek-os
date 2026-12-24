@@ -635,7 +635,6 @@ export interface DripEmailInput {
   topic: string;
   month: string;
   eventDate: string;
-  why: string | null;
   /** The club's own room size; the default when not set. */
   seats?: Seats;
   /** The deal leads with the series of six (her angle or Wynn's rule; shared/tlc/pitch.ts sponsorOf). */
@@ -677,38 +676,26 @@ export const TLC_SIGNATURE: readonly string[] = [TLC_OWNER.name, TLC_OWNER.firm,
 export function signedBrandEmail(words: string, ps: string | null = null): string {
   return withBrandFooter([withoutBrandFooter(words).trim(), "", ...TLC_SIGNATURE, ...(ps ? ["", ps] : [])].join("\n"));
 }
-/*
- * THE BRAND SEES ONE SENTENCE OF WHY, NEVER THE RESEARCH NOTE (partner tail, 24 Oct 2026). `why_fit` is Parker's
- * note to Sequoia: the reason, then "Limits:", "Caveat:", which tier it fits, who it must not compete with, whether
- * the inbox is shared. The first batch (TLC-ZF84KK) pasted all of it into seven brand emails ("Caveat: McClaran
- * works at Hyperice's PR agency…") and lowercased the brand ("garmin makes…"). The email takes the first sentence
- * alone, and none at all when that sentence is itself internal; Approvals still shows her the whole note.
+/**
+ * OUR NOTES NEVER REACH A BRAND (owner's email panel, 24 Dec 2026). `why_fit` is research written for the partners; the
+ * first emails used to paste a sentence of it after "I am writing because", and 40 sent ones carried notes. The composer
+ * does not take it any more, and `carriesInternalNote` holds any draft (hers, a redraft, a model's) that repeats a run
+ * of its words. A run already in the email's own fixed text does not count.
  */
-export const TLC_INTERNAL_NOTE = /\b(?:limits?|caveats?|note|check that|never-approach|must not approach|compet\w*|tier|(?:title|lead|product|presenting) partner|partner seat|inbox|press contact|media contact|PR agency|not (?:a )?partnerships?|job title|newsroom|on the page|the page)\b/i;
-/*
- * THE REASON MUST BE A SENTENCE ABOUT THE BRAND (partner tail, 16 Nov 2026). Parker often writes `why_fit` as a noun
- * phrase: Therabody went out as "I am writing because Recovery devices for the hands-on station." and Weaviate was
- * drafted as "because an open-source vector database, now marketed as…". Only a reason that opens with the brand's
- * own name ("Hyperice makes…", "Garmin's band…") or a pronoun or time opener that starts a clause ("Their stores
- * host…", "Last year they…") is used; anything else, articles included, gets the template's own line.
- */
-const CLAUSE_OPENERS = new Set(["It", "Its", "Their", "They", "On", "In", "With", "As", "After", "Since", "Last", "Every", "Each"]);
-export function brandFacingReason(why: string | null | undefined, brand: string): string | null {
-  const text = (why ?? "").replace(/\s+/g, " ").trim();
-  if (!text) return null;
-  const first = (/^.+?[.!?](?=\s+[A-Z(]|$)/.exec(text)?.[0] ?? text).trim();
-  if (!first || TLC_INTERNAL_NOTE.test(first)) return null;
-  // A research note written as fragments ("Sleep and recovery ring; ran its own SoHo pop-up; …") is not a
-  // sentence a brand should read after "I am writing because" (Oura, 14 Nov 2026): the template's own line is used.
-  if (first.includes(";")) return null;
-  const sentence = first.replace(/[.!?]?$/, ".");
-  const word = /^\S+/.exec(sentence)?.[0] ?? "";
-  const bare = word.replace(/[’']s$/i, "").replace(/[^\p{L}\p{N}-]/gu, "").toLowerCase();
-  const brandWord = (/^\S+/.exec(brandDisplayName(brand))?.[0] ?? "").replace(/[^\p{L}\p{N}-]/gu, "").toLowerCase();
-  const opensWithBrand = bare !== "" && bare === brandWord;
-  if (!opensWithBrand && !CLAUSE_OPENERS.has(`${word.charAt(0).toUpperCase()}${word.slice(1)}`)) return null;
-  // Lowercase only an ordinary opening word ("Their", "Its"); a name ("Garmin", "InsideTracker") keeps its capital.
-  return !opensWithBrand ? `${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}` : sentence;
+const NOTE_RUN_WORDS = 6;
+const wordsOf = (s: string): string[] => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean);
+export function carriesInternalNote(text: string, note: string | null | undefined, ownText = ""): boolean {
+  const body = ` ${wordsOf(text).join(" ")} `;
+  const own = ` ${wordsOf(ownText).join(" ")} `;
+  const words = wordsOf(note ?? "");
+  // A whole sentence of the note pasted on its own is as much a leak as a long run of it.
+  const runs = (note ?? "").split(/[.!?;]+\s+/).map(wordsOf);
+  const n = Math.min(NOTE_RUN_WORDS, words.length);
+  for (let i = 0; i + n <= words.length; i += 1) runs.push(words.slice(i, i + n));
+  return runs.some((r) => {
+    const run = ` ${r.join(" ")} `;
+    return r.length >= 4 && body.includes(run) && !own.includes(run);
+  });
 }
 
 /**
@@ -727,8 +714,7 @@ export function dripEmail(raw: DripEmailInput): { subject: string; text: string 
   const hi = input.contactName ? `Hi ${input.contactName.split(" ")[0]},` : "Hi,";
   const when = monthWords(input.month);
   const subject = `${input.brand} + a small room in New York`;
-  const reason = brandFacingReason(input.why, input.brand);
-  const lead = reason ? `I am writing because ${reason}` : `I am writing because ${input.brand} feels like a natural fit for a room we are building.`;
+  const lead = `I am writing because ${input.brand} feels like a natural fit for a room we are building.`;
   const bodies = [
     [
       hi,
@@ -786,6 +772,35 @@ export const BRAND_SEND_SETTING = "brand_send";
  * services/tlcSpamPause.ts: { at, brand } as JSON. Sending restarts only when she turns the switch back on.
  */
 export const SPAM_PAUSE_SETTING = "brand_send_spam_pause";
+/**
+ * THE RESTART DATE (owner, 24 Dec 2026: "let set TLC brand emails to start back on Dec 28th"). One ISO instant with its
+ * offset; nothing goes to a brand before it, and from that minute the other checks decide as before. No row: no date is
+ * set. A value that cannot be read holds, never sends.
+ */
+export const BRAND_RESUME_SETTING = "brand_send_resume_at";
+/**
+ * EVERY KEY `tlc_setting` HOLDS. The database refuses any other (migration 0344): a key nothing reads is an "off" that
+ * stops nothing. A new key goes here and into a new migration that replaces the two triggers.
+ */
+export const TLC_SETTING_KEYS = [
+  "brand_send", "brand_send_spam_pause", "brand_send_resume_at", "brand_reply_approver_email", "call_link", "community_mix_json",
+  "drip_timed_for_days", "hands_off", "onepager_mock_approved_at", "pitch_approved_hash", "pitch_approved_text",
+  "pitch_template_approved_hash", "pitch_template_approved_text", "playbook_approved_at", "playbook_approved_hash",
+  "playbook_approved_text", "playbook_document_id", "send_pause_notice", "send_pause_raised",
+] as const;
+/** Keys that carry an id after the colon. */
+export const TLC_SETTING_PREFIXES = ["brand_reply_resend:", "brand_pilot_invite:", "topics_draft:"] as const;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+export function brandRestartHold(settings: Record<string, string | null | undefined>, now: Date): string | null {
+  if (!(BRAND_RESUME_SETTING in settings)) return null;
+  const raw = settings[BRAND_RESUME_SETTING];
+  const at = typeof raw === "string" && ISO_INSTANT.test(raw) ? Date.parse(raw) : Number.NaN;
+  if (Number.isNaN(at)) return "the restart date for brand emails cannot be read, so nothing goes; a partner has to set it again";
+  if (now.getTime() >= at) return null;
+  const words = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Chicago", weekday: "short", day: "numeric", month: "short" }).format(at).replace(",", "");
+  const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(at);
+  return `restarts ${words} at ${time} Central, set by a partner`;
+}
 /** Retired 22 Oct 2026: a time, not tied to any content. Never read as an approval again. */
 export const ONEPAGER_APPROVAL_SETTING = "onepager_mock_approved_at";
 export const PLAYBOOK_APPROVAL_SETTING = "playbook_approved_at";
@@ -891,6 +906,7 @@ export function brandSendGate(
   settings: Record<string, string | null | undefined>,
   outside: { allowed: boolean; code: string; reason: string },
   hashes: ContentHashes,
+  now: Date = new Date(),
 ): { open: boolean; reasons: string[]; outside_email_allowed: boolean } {
   const reasons: string[] = [];
   const pitch = pitchApprovalState(settings, hashes);
@@ -900,6 +916,8 @@ export function brandSendGate(
   if (playbook === "NOT_APPROVED") reasons.push("the owner has not approved the sales playbook");
   if (playbook === "CHANGED") reasons.push("the sales playbook changed after it was approved; approve it again");
   if (settings[BRAND_SEND_SETTING] !== "on") reasons.push(settings[SPAM_PAUSE_SETTING] ? "a spam complaint paused all brand sending; it restarts when she turns brand sending back on" : "the TLC brand-send switch is off");
+  const restart = brandRestartHold(settings, now);
+  if (restart) reasons.push(restart);
   if (!outside.allowed) reasons.push(outside.code === "NOT_ON_LIST" ? TLC_NOT_ON_OUTSIDE_LIST : `${outside.reason} — tap to open your Outside email list.`);
   return { open: reasons.length === 0, reasons, outside_email_allowed: outside.allowed };
 }

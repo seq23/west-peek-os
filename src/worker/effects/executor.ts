@@ -469,6 +469,13 @@ export async function executeExternalEffect(
     }
   }
 
+  // Brand mail is checked again where it leaves, whichever route asked (services/tlcSendGuard.ts).
+  if (request.effect_type === "email.send" && request.outside_job === TLC_BRAND_SALES_JOB && audienceOf(request.destination, managingPartnerEmails(env)) === "EXTERNAL") {
+    const { brandMailRefusal } = await import("../services/tlcSendGuard");
+    const refused = await brandMailRefusal(env, request);
+    if (refused) throw new EffectError(409, refused.code, refused.reason);
+  }
+
   const actionKey = EFFECT_TYPE_ACTION_KEYS[request.effect_type]!;
   const authz = await authorize(
     env,
