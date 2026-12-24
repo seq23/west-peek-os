@@ -108,7 +108,15 @@ describe("approval for words since replaced", () => {
     await runDrip(env, new Date(NOW.getTime() + 60_000), "west-peek", DRIP_DEPS);
     const after = await drafted();
     expect(after).toMatchObject({ state: "HELD", card: "rejected", request: "DENIED" });
-    expect(after.held_reason).toMatch(/WITHDRAWN/);
+    // The same pass rewrites the held first email, so the row says what a partner has to do now.
+    expect(after.held_reason).toMatch(/pitch changed after it was approved/);
+    // Approving the new words brings the brand back on a new card: a withdrawal loses no brand.
+    await approve();
+    await runDrip(env, new Date(NOW.getTime() + 120_000), "west-peek", DRIP_DEPS);
+    const redrafted = await drafted();
+    expect(redrafted.state).toBe("AWAITING_APPROVAL");
+    expect(redrafted.card).not.toBe("rejected");
+    expect(redrafted.request).not.toBe("DENIED");
     expect(sends).toHaveLength(0);
   });
 });
@@ -119,7 +127,8 @@ describe("sending turned off by a partner", () => {
     await setting("brand_send", "off");
     await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
     expect(await lastRun()).toMatchObject({ owed: 0, done: 0, off: true });
-    expect(await wrenReads()).not.toContain(DRIP_JOB);
+    // An earlier failing line may be reported once as dropped because it was switched off; it is never a failure.
+    expect(await wrenReads()).not.toContain(`NOT WORKING: ${DRIP_JOB}`);
     sends.length = 0;
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A fourth evening' WHERE id = 'tlc_2027-01'").run();
     await tellSendPause(env, NOW, "west-peek", { open: false });
