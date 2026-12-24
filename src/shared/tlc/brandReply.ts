@@ -193,14 +193,17 @@ export function helpdeskComment(text: string): string | null {
 /*
  * OUR EMAILS SAY A REPLY OF "NO" IS ENOUGH, so a reply that is that one word, and nothing but a signature under it, is
  * also an opt-out. "No" as a first line with anything more under it is not: the model or the word lists read the rest.
- * A signature is what follows "--", "Sent from my …" or a sign-off line, or one last line that is only a name.
+ * A signature is what follows "--", "Sent from my …" or a sign-off line, or a line right after the "no" that is only a
+ * name: a title, a company and a number under it are signature too. A question under the name is not. When in doubt
+ * between the two, we stop writing to them.
  */
 export function isBareNo(words: string): boolean {
   const lines = words.split("\n").map((l) => l.trim()).filter(Boolean);
   if (!/^no[.!]?$/i.test(lines[0] ?? "")) return false;
   const sig = lines.findIndex((l) => /^(?:--|—|__)$|^sent from my\b|^(?:thanks|thank you|best|cheers|regards|best regards|warmly|sincerely)[,!.]?$/i.test(l));
   const rest = lines.slice(1, sig < 0 ? undefined : sig);
-  return rest.length === 0 || (rest.length === 1 && /^\p{Lu}[\p{L}'.-]*(?: \p{Lu}[\p{L}'.-]*){0,2}$/u.test(rest[0]!));
+  // A question mark that ends a word; one inside a signature's web address asks nothing.
+  return rest.length === 0 || (/^\p{Lu}[\p{L}'.-]*(?: \p{Lu}[\p{L}'.-]*){0,2}$/u.test(rest[0]!) && !rest.some((l) => /\?(?=\s|$)/.test(l)));
 }
 
 export function classifyBrandReply(input: { subject: string; text: string; raw?: string; brandDomain?: string; notThese?: readonly string[]; helpdesk?: boolean }, now: Date): BrandReplyClass {

@@ -1043,6 +1043,18 @@ describe("a bare no is an opt-out only when it is the whole reply", () => {
       expect(read(text), JSON.stringify(text)).toEqual({ kind: "NO", unsubscribe: true });
     }
   });
+  it("a name right under it makes the rest a signature, with no sign-off needed", () => {
+    for (const text of [
+      "No.\n\nJane Doe\nMarketing Director, Acme\n555 0100",
+      "No.\n\nJane Doe\nSenior Director of Developer Marketing\nand Community Partnerships\nAcme\n555 0100",
+      "No\n\nJane Doe\nacme.example/?ref=sig",
+    ]) {
+      expect(read(text), JSON.stringify(text)).toEqual({ kind: "NO", unsubscribe: true });
+    }
+  });
+  it("a question under the name is not a signature", () => {
+    expect(read("No\n\nJane Doe\nWhat does it cost?")).not.toEqual({ kind: "NO", unsubscribe: true });
+  });
   it("not when anything more follows it", () => {
     for (const text of ["No\nbut send me the price", "No.\n\nWe never say that here, what does it cost?", "No\nSend details"]) {
       expect(read(text), JSON.stringify(text)).not.toEqual({ kind: "NO", unsubscribe: true });
