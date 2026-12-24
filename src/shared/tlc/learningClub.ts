@@ -912,10 +912,12 @@ export function brandSendGate(
   outside: { allowed: boolean; code: string; reason: string },
   hashes: ContentHashes,
   now: Date = new Date(),
+  /** An email of the 2027 plan is approved word for word, so the old pitch page and playbook approvals do not gate it. */
+  newPlan = false,
 ): { open: boolean; reasons: string[]; outside_email_allowed: boolean } {
   const reasons: string[] = [];
-  const pitch = pitchApprovalState(settings, hashes);
-  const playbook = approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords);
+  const pitch = newPlan ? "APPROVED" : pitchApprovalState(settings, hashes);
+  const playbook = newPlan ? "APPROVED" : approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords);
   if (pitch === "NOT_APPROVED") reasons.push("the owner has not approved the brand pitch");
   if (pitch === "CHANGED") reasons.push("the brand pitch changed after it was approved; approve it again");
   if (playbook === "NOT_APPROVED") reasons.push("the owner has not approved the sales playbook");

@@ -30,6 +30,7 @@ const dripRules = async (env: Env, firmScope: string): Promise<Array<{ code: str
   (await env.WP_OS_DB.prepare("SELECT code FROM tlc_wynn_rule WHERE active = 1 AND firm_scope = ?1").bind(firmScope).all<{ code: string | null }>().catch(() => ({ results: [] as Array<{ code: string | null }> }))).results ?? [];
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
+import { approveWithEmailOne, companyQuiet, dealWords, firstEmailWait, isPlanDeal, withdrawChangedWords } from "./tlcWords";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
 import { brandDomain, pickAddress } from "./tlcAddressGuess";
@@ -816,7 +817,6 @@ export interface DripResult {
   addressRefused?: string[];
   /** First emails waiting because NeverBounce could not be asked yet; the next pass asks again. */
   addressWaiting?: number;
-  /** Email 2s held because the brand's samples PDF could not be made yet (SAMPLES_PDF_NOT_READY); tried again each pass. */
   /** Follow-ups not written because the database does not hold their words. */
   followUpsOff?: string[];
   /** Follow-ups not filed because their conversation could not be found in her mailbox (NAMED STOP, nothing sent). */
@@ -913,17 +913,21 @@ export async function fileDraft(env: Env, deal: Pick<TlcDealRow, "id" | "brand" 
     threading = { gmail_thread_id: found.gmail_thread_id, in_reply_to: found.in_reply_to, references: found.references };
     mail = { ...mail, subject: `Re: ${original.replace(/^(?:Re:\s*)+/i, "")}` };
   }
+  // Email 1 of the plan carries its three follow-ups, so approving it approves their exact words too.
+  const followups = deal.drip_step === 0 ? (await dealWords(env, deal.id))?.followups : undefined;
+  const shown = (followups ?? []).map((f) => `\n\n--- Email ${f.step + 1}, day ${TLC_DRIP_DAYS[f.step]} ---\n\n${f.text}`).join("");
   const requestId = `eer_${crypto.randomUUID()}`;
   await env.WP_OS_DB.prepare(
     "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, 'AI', ?4, ?5)",
-  ).bind(requestId, deal.contact_email, JSON.stringify({ subject: mail.subject, text: mail.text, reply_to: BRAND_REPLY_TO, ...threading, ...(attachments.length ? { attachments } : {}) }), WYNN, TLC_BRAND_SALES_JOB).run();
+  ).bind(requestId, deal.contact_email, JSON.stringify({ subject: mail.subject, text: mail.text, reply_to: BRAND_REPLY_TO, ...threading, ...(attachments.length ? { attachments } : {}), ...(followups ? { followups } : {}) }), WYNN, TLC_BRAND_SALES_JOB).run();
   const { requestApproval } = await import("./approvals");
   const card = await requestApproval(env, wynn, {
     action_key: "effect.email.send",
     object_type: "external_effect_request",
     object_id: requestId,
     title: `Wynn: TLC email ${deal.drip_step + 1} of ${TLC_DRIP_DAYS.length} to ${deal.brand}`,
-    summary: `${mail.subject}\n\n${mail.text}${attachments.length ? `\n\n(Attached: ${attachments.map((a) => a.filename).join(", ")})` : ""}`.slice(0, 1800),
+    summary: followups ? `${mail.subject}\n\n${mail.text}${shown}`
+      : `${mail.subject}\n\n${mail.text}${attachments.length ? `\n\n(Attached: ${attachments.map((a) => a.filename).join(", ")})` : ""}`.slice(0, 1800),
     payload: { deal_id: deal.id, step: deal.drip_step },
     submit: true,
   });
@@ -1061,13 +1065,16 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   const composeBudgetMs = opts.composeBudgetMs ?? DRIP_COMPOSE_BUDGET_MS;
   await carryPitchTemplateApproval(env, now).catch(() => false);
   const settings = await tlcSettings(env);
-  const gate = brandSendGate(settings, await tlcOutside(env), await contentHashes(env), now);
+  const outside = await tlcOutside(env);
+  const hashes = await contentHashes(env);
+  const gate = brandSendGate(settings, outside, hashes, now);
+  const planGate = brandSendGate(settings, outside, hashes, now, true);
   const result: DripResult = { ...emptyDrip(), gate };
   const wynn = actorFor(WYNN, firmScope);
   // Once per sequence change: mid-sequence deals take their next date from the current days (owner, 6 Nov 2026).
   result.retimed = await retimeDrip(env, now, firmScope);
   // She turned sending back on after a spam complaint: the pause record goes and its named stop is posted cleared.
-  if (gate.open) {
+  if (planGate.open) {
     const { clearSpamPause } = await import("./tlcSpamPause");
     const cleared = await clearSpamPause(env, firmScope).catch(() => null);
     if (cleared) result.spamPauseCleared = cleared;
@@ -1084,13 +1091,14 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
 
   const { retireOldFollowUps, withdrawReplacedWords } = await import("./tlcFollowUpWords");
   await retireOldFollowUps(env, firmScope, now);
+  await withdrawChangedWords(env, firmScope, now);
   await withdrawReplacedWords(env, firmScope, now);
 
   // What this pass was asked to do and did not (`work`): `notOwed` was stopped for good, `later` the next pass does.
   let approvedSeen = 0, notOwed = 0, later = 0;
 
   // 1 · Execute what a partner has approved (gate re-checked: a switch turned off stops it here).
-  if (gate.open) {
+  if (gate.open || planGate.open) {
     const approved = (await env.WP_OS_DB.prepare(
       `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id, m.subject, m.body FROM tlc_drip_message m
          JOIN approval_card a ON a.id = m.approval_card_id
@@ -1113,6 +1121,8 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     // The nearest club's approved emails go first, so the day's allowance is spent where the date is closest.
     for (const m of approved) {
       approvedSeen += 1;
+      const plan = await isPlanDeal(env, m.deal_id);
+      if (!(plan ? planGate : gate).open) continue;
       if (names.waiting.has(m.deal_id)) continue;
       if (sendRoom <= 0) { result.waitingForAllowance += 1; later += 1; continue; }
       const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(m.deal_id).first<TlcDealRow>();
@@ -1158,7 +1168,8 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       if (m.step === 0 && (await categoryRival(env, deal, now, true))) { later += 1; continue; }
       // THE TEN-BRAND CAP, AGAIN AT THE SEND: drafts filed together all passed it while none had gone; each first email
       // counts the brands already written to now, so an approved eleventh waits (still approved) for a slot.
-      if (m.step === 0 && (await prospectCapWait(env, deal))) { result.waitingForAllowance += 1; later += 1; continue; }
+      // The plan has its own pace (15 new people a week) and holds a company written to in the last 60 days.
+      if (m.step === 0 && (plan ? await firstEmailWait(env, deal, now) : await prospectCapWait(env, deal))) { result.waitingForAllowance += 1; later += 1; continue; }
       // THE CLUB REACHED ITS GOAL (26 Oct 2026): its outreach stops; the approved email is held, never sent.
       const club = await env.WP_OS_DB.prepare("SELECT id, month, sponsor_goal_usd FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<{ id: string; month: string; sponsor_goal_usd: number | null }>();
       if (club && (await outreachStopped(env, club))) {
@@ -1168,7 +1179,8 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       }
       // NEVERBOUNCE BEFORE THE FIRST EMAIL, AND NEVER A FOLLOW-UP TO AN ADDRESS THAT BOUNCED.
       // An address she gave herself is hers to use once she approved the email; only a real bounce stops it (0284).
-      const addr = await dripAddressCheck(env, deal.contact_email, m.step, now, deal.contact_source_url.startsWith(OWNER_SUPPLIED_SOURCE));
+      // The plan takes no address on anyone's word: NeverBounce must pass it (owner's 24 Dec plan).
+      const addr = await dripAddressCheck(env, deal.contact_email, m.step, now, !plan && deal.contact_source_url.startsWith(OWNER_SUPPLIED_SOURCE));
       if (!addr.ok && "refused" in addr) {
         await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2 WHERE id = ?1").bind(m.id, await refuseAddress(env, deal, addr.refused, now)).run();
         result.addressRefused = [...(result.addressRefused ?? []), brandDisplayName(deal.brand)];
@@ -1291,9 +1303,29 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       }
     }
     // Email 1 uses her approved text word for word when she approved one for this brand and club (0266).
-    const approvedFirst = deal.drip_step === 0 ? await approvedDayZeroFor(env, deal.brand, ev.month, ev.topic, firmScope) : null;
-    // FOLLOW-UPS ARE OFF: a brand whose next step is one is held with why, and nothing is written for it.
-    if (deal.drip_step > 0) {
+    // A brand of the 2027 plan is written to only in its stored words (services/tlcWords.ts).
+    const plan = await isPlanDeal(env, deal.id);
+    const words = plan ? await dealWords(env, deal.id) : null;
+    if (plan && !words) {
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, '', 'HELD', ?5)
+         ON CONFLICT (deal_id, step) DO UPDATE SET held_reason = excluded.held_reason WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
+      ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, `email ${deal.drip_step + 1} to ${brandDisplayName(deal.brand)}`, "the approved words for this brand are not all loaded").run();
+      result.held += 1;
+      continue;
+    }
+    const approvedFirst = deal.drip_step === 0 && !plan ? await approvedDayZeroFor(env, deal.brand, ev.month, ev.topic, firmScope) : null;
+    const quiet = plan && deal.drip_step === 0 ? await companyQuiet(env, deal, now) : null;
+    if (quiet) {
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, 0, ?3, '', 'HELD', ?4)
+         ON CONFLICT (deal_id, step) DO UPDATE SET held_reason = excluded.held_reason WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
+      ).bind(`tdm_${crypto.randomUUID()}`, deal.id, `email 1 to ${brandDisplayName(deal.brand)}`, quiet).run();
+      result.held += 1;
+      continue;
+    }
+    // FOLLOW-UPS ARE OFF outside the plan: a brand whose next step is one is held with why, and nothing is written.
+    if (deal.drip_step > 0 && !plan) {
       await env.WP_OS_DB.prepare(
         `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, '', 'HELD', ?5)
          ON CONFLICT (deal_id, step) DO UPDATE SET held_reason = excluded.held_reason WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
@@ -1302,9 +1334,11 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       result.followUpsOff = [...(result.followUpsOff ?? []), brandDisplayName(deal.brand)];
       notOwed += 1; continue;
     }
-    const mail: { subject: string; text: string } = approvedFirst ? approvedDayZeroEmail(approvedFirst, deal.contact_name) : dripEmail({ step: deal.drip_step, brand: deal.brand, contactName: deal.contact_name, topic: ev.topic, month: ev.month, eventDate: ev.event_date, seats: seatsOf(ev), series: sponsorOf(deal, await dripRules(env, firmScope)).series });
-    if (!gate.open) {
-      const why = gate.reasons.join("; ");
+    const mail: { subject: string; text: string } = words ? { subject: words.subject, text: deal.drip_step === 0 ? words.text : words.followups[deal.drip_step - 1]!.text }
+      : approvedFirst ? approvedDayZeroEmail(approvedFirst, deal.contact_name) : dripEmail({ step: deal.drip_step, brand: deal.brand, contactName: deal.contact_name, topic: ev.topic, month: ev.month, eventDate: ev.event_date, seats: seatsOf(ev), series: sponsorOf(deal, await dripRules(env, firmScope)).series });
+    const sendGate = plan ? planGate : gate;
+    if (!sendGate.open) {
+      const why = sendGate.reasons.join("; ");
       await env.WP_OS_DB.prepare(
         `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, ?5, 'HELD', ?6)
          ON CONFLICT (deal_id, step) DO UPDATE SET subject = excluded.subject, body = excluded.body, held_reason = excluded.held_reason
@@ -1316,7 +1350,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     // NEVERBOUNCE BEFORE THE FIRST EMAIL: an address that fails is never drafted to; one not yet checkable waits.
     // An address SHE gave (owner-supplied) is hers to use (owner, 31 Oct 2026): NeverBounce still runs and its answer is
     // shown on her approval email, but only a real bounce stops it.
-    const ownerGave = deal.contact_source_url.startsWith(OWNER_SUPPLIED_SOURCE);
+    const ownerGave = !plan && deal.contact_source_url.startsWith(OWNER_SUPPLIED_SOURCE);
     const addr = await volume.dripAddressCheck(env, deal.contact_email, deal.drip_step, now, ownerGave);
     if (!addr.ok) {
       if ("refused" in addr) {
@@ -1328,13 +1362,13 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     }
     // Email 1 to her angle, when she gave one (0284), unless she approved her own first email for this brand.
     let toFile = mail;
-    if (deal.drip_step === 0 && !approvedFirst && deal.owner_angle) {
+    if (deal.drip_step === 0 && !approvedFirst && !plan && deal.owner_angle) {
       const { ownerAngleMail } = await import("./tlcOwnerInstruction");
       const m = await ownerAngleMail(env, { brand: deal.brand, contact_name: deal.contact_name, owner_angle: deal.owner_angle }, { month: ev.month, topic: ev.topic }, angleWriter);
       toFile = { subject: m.subject, text: m.text };
     }
     // The pilot sentence belongs to email 1; the follow-ups ask for a sponsorship fee.
-    if (deal.drip_step === 0) toFile = { ...toFile, text: withPilotLine(toFile.text, ev) };
+    if (deal.drip_step === 0 && !plan) toFile = { ...toFile, text: withPilotLine(toFile.text, ev) };
     // THE DEC 14 RULES WHERE THE DRAFT IS WRITTEN (TLC fix 3, 15 Dec 2026; services/tlcSendChecks.ts). A club still at
     // IDEA, a free pilot, a pitch naming a day while the club looks for sponsors, or a shared inbox: held, with why.
     {
@@ -1351,7 +1385,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         continue;
       }
       // TEN BRANDS IN PLAY PER CLUB AT MOST: an eleventh first email waits for a slot; it is not dropped.
-      const capped = deal.drip_step === 0 ? await prospectCapWait(env, deal) : null;
+      const capped = deal.drip_step === 0 && !plan ? await prospectCapWait(env, deal) : null;
       if (capped) {
         result.capWaiting = [...(result.capWaiting ?? []), brandDisplayName(deal.brand)];
         waiting.add(deal.id);
@@ -1384,7 +1418,12 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
      * check in step 1. With it off, it is a draft in the Drafts Queue like any other. (The old follow-up policy was
      * refused by the authorizer since the clean rebuild, so its emails failed and were refiled on every pass.)
      */
-    if (handsOff && deal.drip_step === 0) {
+    // A follow-up of the plan is approved on the strength of her approval of email 1, only if nothing changed since.
+    if (plan && deal.drip_step > 0 && await approveWithEmailOne(env, { dealId: deal.id, step: deal.drip_step, cardId, destination: deal.contact_email, text: toFile.text }, firmScope)) {
+      result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
+      later += 1; continue;
+    }
+    if (handsOff && deal.drip_step === 0 && !plan) {
       await approveByHandsOff(env, cardId, firmScope);
       result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
       later += 1; continue;

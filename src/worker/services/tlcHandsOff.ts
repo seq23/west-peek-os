@@ -46,6 +46,8 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
     .bind(requestId).first<{ effect_type: string; outside_job: string | null; payload_json: string }>();
   if (!req) return { ok: false, reason: "request_not_found" };
   if (req.effect_type !== "email.send" || req.outside_job !== TLC_BRAND_SALES_JOB) return { ok: false, reason: "not_a_tlc_brand_email" };
+  // An email of the 2027 plan is hers to approve: hands-off mode never does it for her.
+  if ("followups" in (JSON.parse(req.payload_json) as object)) return { ok: false, reason: "a_plan_email_waits_for_the_owner" };
   const drip = await env.WP_OS_DB.prepare("SELECT step FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first<{ step: number }>();
   if (drip) return drip.step === 0 ? { ok: true, reason: "drip_email" } : { ok: false, reason: "a_follow_up_waits_for_a_partner" };
   const reply = await env.WP_OS_DB.prepare(

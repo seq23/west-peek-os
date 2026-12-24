@@ -190,12 +190,24 @@ export function helpdeskComment(text: string): string | null {
   return body || null;
 }
 
+/*
+ * OUR EMAILS SAY A REPLY OF "NO" IS ENOUGH, so a reply that is that one word, and nothing but a signature under it, is
+ * also an opt-out. "No" as a first line with anything more under it is not: the model or the word lists read the rest.
+ * A signature is what follows "--", "Sent from my …" or a sign-off line, or one last line that is only a name.
+ */
+export function isBareNo(words: string): boolean {
+  const lines = words.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!/^no[.!]?$/i.test(lines[0] ?? "")) return false;
+  const sig = lines.findIndex((l) => /^(?:--|—|__)$|^sent from my\b|^(?:thanks|thank you|best|cheers|regards|best regards|warmly|sincerely)[,!.]?$/i.test(l));
+  const rest = lines.slice(1, sig < 0 ? undefined : sig);
+  return rest.length === 0 || (rest.length === 1 && /^\p{Lu}[\p{L}'.-]*(?: \p{Lu}[\p{L}'.-]*){0,2}$/u.test(rest[0]!));
+}
+
 export function classifyBrandReply(input: { subject: string; text: string; raw?: string; brandDomain?: string; notThese?: readonly string[]; helpdesk?: boolean }, now: Date): BrandReplyClass {
   const comment = helpdeskComment(input.text);
   const desk = Boolean(comment) || input.helpdesk === true;
   const words = comment ?? theirNewText(input.text);
-  // Our follow-ups end 'Reply "no" and I won't write again', so a reply whose first line is that word is a stop.
-  const bareNo = /^no[.!]?$/i.test(words.split("\n").map((l) => l.trim()).find(Boolean) ?? "");
+  const bareNo = isBareNo(words);
   const said = { no: replyLooksLikeNo(input.subject) || replyLooksLikeNo(words), stop: bareNo || replyAsksToStop(input.subject) || replyAsksToStop(words) };
   const unread = INBOX_UNREAD.test(words);
   const machine = AUTO_SUBJECT.test(input.subject) || AUTO_BODY.test(words) || unread || (!desk && (looksLikeAutoAck(`${input.subject}\n${words}`) || machineSentHeaders(input.raw)));
