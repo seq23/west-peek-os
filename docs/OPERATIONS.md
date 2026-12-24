@@ -146,6 +146,9 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   what happened; a stop only a person can clear is `STOPPED` there and emailed to her.
 - **"Show me first"** preview is off firm-wide (migration 0258). A held email on Home means a
   per-card tick, not the firm setting.
+- **The chiefs' daily check (`prepareChiefWatch`, `src/worker/services/chiefWatch.ts`).** Before Wren's and Walker's daily session, code reads the records and puts them in the session input: sponsor emails owed and unsent with the true cause (`judgeSponsor`, `src/shared/work/chiefWatch.ts`), every paused job with its reason, who and since when (none on record is a fault to fix that day), whether Walker ran on the last working day, the partners' open asks, and on the first session of the month the hostile review of every running plan. A read that fails is a named stop (`[SPONSOR_STATE_UNREAD]`, `[ASKS_UNREAD]`), never "fine".
+- **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.
+- **Walker's daily check runs with reminders off.** Migration `0346` switches the job on; the reminder switch is separate and stays off.
 
 ## The health board
 

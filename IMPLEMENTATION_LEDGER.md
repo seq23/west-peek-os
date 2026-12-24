@@ -7958,3 +7958,35 @@ the first run on or after 28 Dec.
 - The Open Loops row posted with the last notice: cleared when a partner switched sending off (the entry above); after a spam pause it stays until sending can go.
 
 PROVEN by `tests/tlcSendPause.test.ts`. UNPROVEN live until the deploy and the next weekday pass.
+
+### Partner intake repairs (24 Dec 2026, PR 812)
+
+A partner's request stopped on 24 Dec and stayed stopped. Repaired on the paths it went through:
+
+- The repository a change is for reaches the Mac runner, and a sentence the mail client wrapped is read as one sentence.
+- A block message states how many times the card was really tried. The chief's stuck-card turn can hand on the card it was
+  woken for. A question email that did not go out is not recorded as asked.
+- Mail the info inbox sweep fetched itself is judged on Google's aligned top verdict (`FIRM_MAILBOX_AUTHSERV_ID`), and only
+  at the two assignment gates. The os@ door and the approval, steering and confirmation paths are unchanged.
+- A rebuild over a pull request closed without merging does not report ready. A reminder does not re-ask when its pull
+  request is closed or merged; the card goes back to be checked again.
+- A card blocked by a code or runner failure is tried once, automatically, after the next production deploy
+  (`retryFaultBlocksAfterDeploy`, Cloudflare version metadata binding).
+- A partner email about a wait on our side says "we're on it" with a day two working days out, and asks for nothing.
+
+Local and CI tests only; the production sweep, deploy-triggered retry and real partner emails were not exercised.
+Not built here: the rewrite of Wren's and Walker's job descriptions (branch `wren-walker-jobs`).
+
+### 24 Dec 2026 — Wren's daily check names held sponsor emails, and Walker's daily check is back on
+
+Why: brand emails stopped while every daily card said fine, and the developer alarm never reached her.
+
+- Chief job descriptions: Wren owns programmes and plans and reviews a plan as its owner; Walker checks what ran.
+- Daily watch (`prepareChiefWatch`): sponsor emails owed, held or waiting with the true cause; paused jobs with reason, who and since;
+  whether Walker ran; partners' open asks; the monthly plan review. A failed read is a named stop.
+- Developer alarm for stopped sponsor emails (day one, again after two working days unless answered), and the preview-lane refusal that
+  kept every developer alarm from her Gmail is lifted for the two developer addresses only.
+- Migration `0346`: Walker's daily check is on again; reminders stay off.
+- Not exercised on production: no live daily session of either chief has run with this code yet. No sponsor email was sent and sponsor
+  sending was left off.
+

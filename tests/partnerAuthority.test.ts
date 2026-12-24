@@ -90,6 +90,27 @@ describe("the guard admits the actual partner, not an idealised one", () => {
   });
 });
 
+describe("D6: mail the info inbox sweep fetched itself is judged by Google's verdict", () => {
+  // Google's own shape: the signing identity is header.i=@domain, with no header.d at all.
+  const GOOGLE = `mx.google.com; dkim=pass header.i=@westpeek-ventures.20251104.gappssmtp.com header.s=20251104; spf=pass (google.com: domain of scooter@westpeek.ventures designates 209.85.220.41 as permitted sender) smtp.mailfrom=scooter@westpeek.ventures; dmarc=pass header.from=westpeek.ventures`;
+  const judge = (authenticationResults: string, fromFirmMailbox?: boolean) =>
+    mailAuthority({ fromHeader: "scooter@westpeek.ventures", authenticationResults, fromFirmMailbox });
+
+  it("assigns when code says it fetched the message from the firm's mailbox", () => {
+    const out = judge(GOOGLE, true);
+    expect(out.isAssignment, out.reason).toBe(true);
+  });
+
+  it("REFUSES the same header on a message that arrived at the os@ door", () => {
+    expect(judge(GOOGLE).isAssignment).toBe(false);
+  });
+
+  it("REFUSES another resolver's verdict on a swept message, and a second Google claim", () => {
+    expect(judge(GOOGLE.replace("mx.google.com;", `${TRUSTED_AUTHSERV_ID};`), true).isAssignment).toBe(false);
+    expect(judge(`${GOOGLE}, mx.google.com; spf=fail`, true).isAssignment).toBe(false);
+  });
+});
+
 describe("only an authenticated partner can assign work by email", () => {
   it("accepts a genuine message from each of the two partners, and routes it to their OWN chief of staff", () => {
     const sequoia = mailAuthority({

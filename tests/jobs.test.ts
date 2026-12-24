@@ -84,21 +84,24 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
-it("runs Wren every morning and leaves Walker PAUSED (0330; her words 13 Dec 2026)", async () => {
+it("runs Wren every morning and has Walker's daily check on (0346; her words 24 Dec 2026)", async () => {
   const wakes = await t.db.prepare("SELECT job_key, status, next_run_at FROM scheduled_job WHERE job_key LIKE '%_daily_wake' ORDER BY job_key").all();
   expect(wakes.results).toEqual([
-    { job_key: "walker_daily_wake", status: "PAUSED", next_run_at: null },
+    { job_key: "walker_daily_wake", status: "ACTIVE", next_run_at: null },
     { job_key: "wren_daily_wake", status: "ACTIVE", next_run_at: "2026-12-14T16:00:00.000Z" }]);
   const ran = await runDueJobs(env, new Date("2026-11-27T16:05:00.000Z"), { limit: 0 });
-  expect(ran.filter((r) => r.job_key.endsWith("_daily_wake"))).toEqual([]);
+  // Walker's has no next run yet, so it runs on the first tick, reminders still off. Wren's is not due.
+  expect(ran.filter((r) => r.job_key.endsWith("_daily_wake")).map((r) => [r.job_key, r.status])).toEqual([["walker_daily_wake", "SUCCEEDED"]]);
 });
 
 it("files one scheduled session for each chief after their partner enables it", async () => {
   const now = new Date("2026-11-27T16:00:00.000Z");
   await t.db.prepare("UPDATE scheduled_job SET status = 'ACTIVE' WHERE job_key LIKE '%_daily_wake'").run();
-  const muted = await runJob(env, MP_ACTOR, "walker_daily_wake", { trigger: "SCHEDULED", now: new Date("2026-11-26T16:00:00.000Z") });
+  // His other scheduled work stays stopped with his reminders; only his daily check runs (tests/chiefWatch.test.ts).
+  const sessionsBefore = await t.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first("n");
+  const muted = await runJob(env, MP_ACTOR, "productions_hire_search", { trigger: "SCHEDULED", now: new Date("2026-11-26T16:00:00.000Z") });
   expect(muted.run.outcome_summary).toContain("stopped its reminders");
-  expect(await t.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first("n")).toBe(0);
+  expect(await t.db.prepare("SELECT COUNT(*) AS n FROM partner_session").first("n")).toBe(sessionsBefore);
   await t.db.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
   for (const partner of PARTNERS) {
     const chief = chiefOfStaffFor(partner.fullName);

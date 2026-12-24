@@ -40,7 +40,7 @@ import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_R
 import { attachmentBytes, decodeHeader, readMail } from "../effects/mail";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import { strippedSubject } from "../../shared/intake/emailTriggers";
-import { isTechnicalBlock } from "../../shared/work/blocks";
+import { etaDay, isFaultOnOurSide } from "../../shared/work/blocks";
 import { INTAKE_JUDGMENT_STANDARD } from "../../shared/registry/aiEmployeePersonas";
 import { defaultGenerateBanterReply, replyToBanter, type BanterReplyGenerator } from "./banterReply";
 import { answerQuestionForCard, type QuestionAnswerer, type QuestionAnswerResult } from "./questionRouting";
@@ -242,6 +242,7 @@ import type { ActionAsk } from "../../shared/email/execEmail";
 import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import type { MissingMaterial } from "../../shared/work/missingMaterials";
+import { pullState } from "../effects/githubPullState";
 
 /** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
 const LANDING_UNCLEAR_CONTEXT = JSON.stringify({ wait: "LANDING_UNCLEAR" });
@@ -259,7 +260,7 @@ export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLO
   // "I could not tell whether it went live" is its own question, never the preview email with its "nothing goes live".
   if (card?.block_context === LANDING_UNCLEAR_CONTEXT) return { kind: "QUESTION", cause: (card.block_needed ?? "").slice(0, 400) };
   // A FAULT is "I'm stuck", not a question: a lane refused, three attempts spent, stopped part way.
-  if (isTechnicalBlock(card?.block_reason) || ["tried_and_could_not_finish", "stopped_part_way"].includes(card?.block_reason ?? "")) {
+  if (isFaultOnOurSide(card?.block_reason)) {
     return { kind: "STUCK", cause: `block:${card?.block_reason}` };
   }
   const isPlanBlock = /The plan is in this email|NOT PUBLISH-READY/.test(card?.block_needed ?? "");
@@ -382,6 +383,50 @@ async function tellRequester(
  * long it has waited. Cause `nag:<n>@<blocked_at>` (reAskCause) makes it once per ring of THIS block. Null composer (not a web property
  * change card) → nothing sent here; the in-app notice stands either way.
  */
+/**
+ * D8 (24 Dec 2026): A REMINDER NEVER ASKS ABOUT A PULL REQUEST THAT IS NO LONGER OPEN. Read before every re-ask of a
+ * preview wait. Closed without merging: the card goes back to the build, which opens a fresh one. Merged: nothing is
+ * left to approve, so its chief of staff re-checks it. Unreadable: nobody is asked this time, and the next re-ask looks
+ * again (unknown is never "still open").
+ */
+export async function previewWaitStillStands(
+  env: Env,
+  row: { id: string; block_reason?: string | null },
+  now: Date,
+): Promise<{ ask: true } | { ask: false; released: boolean; reason: string }> {
+  if (row.block_reason !== "a_question_for_you") return { ask: true };
+  const change = await readWebPropertyChange(env, row.id);
+  if (!change || change.phase !== "BUILD" || change.check_state !== "GREEN" || !change.pr_url || change.land_approved_at) return { ask: true };
+  const parts = await readParts(env, row.id);
+  const urls = parts.length ? parts.map((p) => p.pr_url).filter((u): u is string => Boolean(u)) : [change.pr_url];
+  const states = await Promise.all(urls.map((u) => pullState(env.WP_OS_RUNNER_DISPATCH_TOKEN, u)));
+  if (states.includes("UNREAD")) return { ask: false, released: false, reason: "the pull request could not be read" };
+  const closed = states.includes("CLOSED");
+  const merged = states.includes("MERGED");
+  if (!closed && states.includes("OPEN")) return { ask: true };
+  const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL").bind(row.id).first<SweepCard>();
+  if (!card) return { ask: false, released: false, reason: "the card is no longer waiting" };
+  if (merged) {
+    const reason = "the pull request is already merged, so there is nothing left to approve";
+    const { handStuckToChief } = await import("./workSweep");
+    await handStuckToChief(env, card, { employee: "Porter", why: reason, detail: `${urls.join(" ")}: ${reason}. No reminder was sent. Check the change is live, then close the card.`, refusal: null }, now);
+    return { ask: false, released: false, reason };
+  }
+  const reason = "the pull request was closed without merging";
+  const at = now.toISOString();
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare("UPDATE web_property_change SET check_state = NULL, check_green_at = NULL, preview_url = NULL WHERE work_card_id = ?1").bind(row.id),
+    env.WP_OS_DB.prepare("UPDATE web_property_change_part SET check_state = NULL WHERE work_card_id = ?1").bind(row.id),
+    env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, waiting_until = NULL, waiting_for = NULL,
+              next_action = ?2, block_answer = ?3, block_answered_by = 'work_sweep', block_answered_at = ?4, block_nag_at = NULL, updated_at = ?4
+        WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL`,
+    ).bind(row.id, `Back in the queue: ${reason}, so it is being built again.`, `AUTO-RETRY: ${reason}`, at),
+  ]);
+  await appendEvent(env, { eventType: "work_card.auto_released", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: row.id, firmScope: card.firm_scope, payload: { reason, pull_requests: urls } });
+  return { ask: false, released: true, reason };
+}
+
 export async function remindRequesterByEmail(
   env: Env,
   row: { id: string; title?: string | null; block_needed: string | null; block_nags: number; blocked_at: string | null; block_reason?: string | null },
@@ -402,7 +447,7 @@ export async function remindRequesterByEmail(
   // Porter's first re-ask is his stage notice again (the preview, the plan); the shared writer shapes every re-ask.
   const full = await porterNoticeEmail(env, row.id, kind, row.block_needed ?? "", { resend: true });
   if (!full) return { sent: false, reason: "not a web property change card", failed: false };
-  const email = reAskEmail({ nag, days, title, cardId: card.id, needed: row.block_needed ?? "", nextAskAt: nextOn, now, stage: full });
+  const email = reAskEmail({ nag, days, title, cardId: card.id, needed: row.block_needed ?? "", nextAskAt: nextOn, now, stage: full, onUs: isFaultOnOurSide(row.block_reason) });
   const { reAskCause } = await import("./requestReply");
   const out = await tellRequester(env, card, { kind, cause: reAskCause(nag, row.blocked_at) }, email);
   return { sent: out.sent, reason: out.reason, failed: out.failed === true };
@@ -486,7 +531,7 @@ export async function sendReceived(env: Env, cardId: string, input: { tldr?: str
 export async function sendStuck(env: Env, card: WebPropertyChangeCard, cause: string, reason: string, next: string): Promise<{ sent: boolean; reason: string }> {
   return tellRequester(env, card, { kind: "STUCK", cause }, {
     what: stageSubject((await porterContext(env, card.id))?.title ?? card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").slice(0, 60), STAGE.STUCK),
-    tldr: `Blocked: ${reason} — ${next}`,
+    tldr: `We're on it, ETA ${etaDay(new Date())}. ${reason} — ${next}`,
     sections: [
       { label: "Why", bullets: [reason] },
       { label: "What happens next", bullets: [next, `The card: https://os.joinwestpeek.com/#/work (card ${card.id})`] },
@@ -751,12 +796,15 @@ export function notGreenParts(parts: readonly Pick<WebPropertyChangePart, "repo"
     .map((p) => `${p.repo} ${p.pr_url ? `${p.check_state ?? "PENDING"} (${p.pr_url})` : "has no PR yet"}`);
 }
 
-function partPayload(p: WebPropertyChangePart): LocalJobPart {
+function partPayload(p: WebPropertyChangePart, registry: Awaited<ReturnType<typeof loadRegistry>>): LocalJobPart {
   return {
     repo: p.repo,
     property_host: p.property_host,
-    sites: sitesOf(p.property_host),
-    pages_hosts: pagesHostsOf(p.property_host),
+    // The Mac clones a repo it has not checked out from this name alone. A part without it failed
+    // the whole PLAN in one second (24 Dec 2026).
+    github_repo: registry.find((e) => e.repo === p.repo)?.githubRepo ?? null,
+    sites: sitesOf(p.property_host, registry),
+    pages_hosts: pagesHostsOf(p.property_host, registry),
     ask: p.ask,
     pr: p.pr_url ? { url: p.pr_url, number: p.pr_number, branch: p.branch, check_state: p.check_state, check_green_at: p.check_green_at, preview_url: p.preview_url } : null,
     merge_sha: p.merge_sha,
@@ -1091,7 +1139,7 @@ export async function parkPhase(
     other_open_jobs: phase === "BUILD" ? await otherOpenJobsOnRepo(env, card.id, row.target_repo) : [],
     // #611: the builder names what it filled against this list, word for word — never a diff of two wordings.
     missing_before: phase === "BUILD" ? await missingFor(env, card.id) : [],
-    ...(parts.length ? { parts: parts.map(partPayload) } : {}),
+    ...(parts.length ? { parts: parts.map((p) => partPayload(p, registry)) } : {}),
     queue_max_seconds: spec.queueMaxSeconds,
   };
   /*
@@ -5060,11 +5108,11 @@ export async function handleReingestStoredEmail(ctx: RouteContext): Promise<Resp
   // read is where it landed; an unchanged old link says nothing about this read.
   const linkBefore = (await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM inbound_message WHERE r2_key = ?1").bind(key).first<{ work_card_id: string | null }>())?.work_card_id ?? null;
   const startedAt = new Date().toISOString();
-  const { handleInboundEmail } = await import("../effects/inboundEmail");
+  const { handleInboundEmail, firmMailboxMark } = await import("../effects/inboundEmail");
   const bytes = new TextEncoder().encode(raw);
   // What a non-card handler did with the message (a TLC drafts reply that approved and sent, a packet decision).
   const handledBy: import("../effects/inboundEmail").DoorHandled[] = [];
-  const door = () => handleInboundEmail({ from, to: headers.get("to") ?? "os@joinwestpeek.com", headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, ctx.env, { receivedTldr, replyOnThread, onHandled: (h) => handledBy.push(h) });
+  const door = () => handleInboundEmail({ from, to: headers.get("to") ?? "os@joinwestpeek.com", headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, ctx.env, { receivedTldr, replyOnThread, ...firmMailboxMark(obj), onHandled: (h) => handledBy.push(h) });
   // "wrong_thread" (24 Nov 2026): every partner email this read sends goes under the partner's own email, to both, with an apology.
   if (correction) {
     const { withWrongThreadCorrection } = await import("./mailCorrection");

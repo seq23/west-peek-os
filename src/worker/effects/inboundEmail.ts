@@ -315,6 +315,12 @@ export interface InboundOptions {
   /** 9 Oct 2026 (rule 1d): where the partner said this stored email goes — re-read once his answer arrives. */
   routeAs?: RouteAs | null;
   /**
+   * D6 (24 Dec 2026): the info inbox sweep fetched this message itself, so Google's verdict is the receiving
+   * resolver's. Set by code only, and kept on the stored copy so a re-read judges it the same way. It widens who
+   * may ASSIGN work and nothing else: the approval readers keep asking for Cloudflare's verdict.
+   */
+  fromFirmMailbox?: boolean;
+  /**
    * 24 Oct 2026: told when the door handled the message WITHOUT opening or steering a card (a TLC drafts-notice
    * reply, a packet decision, a "which job?" question). The re-read route reads this, so a replay that approved
    * and sent emails is reported as done, never as "no card".
@@ -436,6 +442,12 @@ export async function handleInboundEmail(
   if (partner && ASSIGNING_PARTNERS.includes(partner.toLowerCase()) && !await operatingStopped(env)) await refreshWorkingOn(env, partner).catch(() => 0);
 }
 
+/** D6: how a stored copy says the sweep fetched it. Code writes it; nothing inside the message can. */
+const FIRM_MAILBOX_MARK = "firm_mailbox";
+export function firmMailboxMark(stored: { customMetadata?: Record<string, string> } | null | undefined): { fromFirmMailbox?: boolean } {
+  return stored?.customMetadata?.[FIRM_MAILBOX_MARK] === "1" ? { fromFirmMailbox: true } : {};
+}
+
 /**
  * RE-READ A STORED MESSAGE WITH ITS ROUTE DECIDED (9 Oct 2026, rule 1d). The partner answered "which
  * job is this for?" (or 24 hours passed): the same bytes go through the same door once more, with the
@@ -444,15 +456,15 @@ export async function handleInboundEmail(
  * one decided read, and the clarification row (resolved atomically) is what makes it once.
  */
 export async function rerouteStoredMessage(env: Env, input: { emlKey: string | null; rawText: string | null; routeAs: RouteAs }): Promise<boolean> {
-  let raw = input.rawText;
-  if (!raw && input.emlKey && env.WP_OS_DOCUMENTS) raw = (await (await env.WP_OS_DOCUMENTS.get(input.emlKey))?.text()) ?? null;
+  const stored = input.emlKey && env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(input.emlKey) : null;
+  const raw = input.rawText ?? (await stored?.text()) ?? null;
   if (!raw) return false;
   const headers = headersOfRaw(raw);
   const from = (addressIn(headers.get("from")) ?? headers.get("from") ?? "").trim().toLowerCase();
   const bytes = new TextEncoder().encode(raw);
   // Not through `oneBigMailAtATime`: the caller holds the turn. A reply that settles a clarification is inside its door,
   // which holds it (taking it again would wait for itself); the clarification sweep takes it before it settles.
-  await handleInboundEmailOnce({ from, to: headers.get("to") ?? INTAKE_MAILBOX, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, env, { routeAs: input.routeAs });
+  await handleInboundEmailOnce({ from, to: headers.get("to") ?? INTAKE_MAILBOX, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, env, { routeAs: input.routeAs, ...firmMailboxMark(stored) });
   return true;
 }
 
@@ -461,13 +473,14 @@ export async function rerouteStoredMessage(env: Env, input: { emlKey: string | n
  * (`operating_held_mail` is the claim). Its route, when it had one, rides along.
  */
 export async function replayStoredMessage(env: Env, emlKey: string, routeAs: RouteAs | null): Promise<boolean> {
-  const raw = env.WP_OS_DOCUMENTS ? (await (await env.WP_OS_DOCUMENTS.get(emlKey))?.text()) ?? null : null;
+  const stored = env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(emlKey) : null;
+  const raw = (await stored?.text()) ?? null;
   if (!raw) return false;
   const headers = headersOfRaw(raw);
   const from = (addressIn(headers.get("from")) ?? headers.get("from") ?? "").trim().toLowerCase();
   const bytes = new TextEncoder().encode(raw);
   const message = { from, to: headers.get("to") ?? INTAKE_MAILBOX, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength };
-  await oneBigMailAtATime(message.rawSize, () => handleInboundEmailOnce(message, env, { replayedFromHold: true, ...(routeAs ? { routeAs } : {}) }));
+  await oneBigMailAtATime(message.rawSize, () => handleInboundEmailOnce(message, env, { replayedFromHold: true, ...(routeAs ? { routeAs } : {}), ...firmMailboxMark(stored) }));
   return true;
 }
 
@@ -558,6 +571,7 @@ async function keepTheMessage(
     sender: string;
     authority: ReturnType<typeof mailAuthority>;
     firmScope: string;
+    fromFirmMailbox?: boolean;
   },
 ): Promise<KeptMessage> {
   const { message, subject, sender, authority, firmScope } = input;
@@ -627,7 +641,7 @@ async function keepTheMessage(
     if (buffered) {
       await env.WP_OS_DOCUMENTS.put(key, buffered, {
         httpMetadata: { contentType: "message/rfc822" },
-        customMetadata: { from: sender.slice(0, 200), subject: subject.slice(0, 200) },
+        customMetadata: { from: sender.slice(0, 200), subject: subject.slice(0, 200), ...(input.fromFirmMailbox ? { [FIRM_MAILBOX_MARK]: "1" } : {}) },
       });
     } else {
       /*
@@ -642,7 +656,7 @@ async function keepTheMessage(
       const pumped = message.raw.pipeTo(sized.writable);
       await env.WP_OS_DOCUMENTS.put(key, sized.readable, {
         httpMetadata: { contentType: "message/rfc822" },
-        customMetadata: { from: sender.slice(0, 200), subject: subject.slice(0, 200) },
+        customMetadata: { from: sender.slice(0, 200), subject: subject.slice(0, 200), ...(input.fromFirmMailbox ? { [FIRM_MAILBOX_MARK]: "1" } : {}) },
       });
       await pumped;
     }
@@ -787,6 +801,7 @@ async function handleIfReply(
     quotedOnly: readonly string[];
     /** 9 Oct 2026 (rule 1d): the partner's answer to "which job is this for?", when there is one. */
     routeAs?: RouteAs | null;
+    fromFirmMailbox?: boolean;
     onHandled?: (handled: DoorHandled) => void;
   },
 ): Promise<boolean> {
@@ -818,7 +833,7 @@ async function handleIfReply(
    * RULE 4 (0255): "PORTER, NOTE: …" from an authenticated partner is kept verbatim in his profile.
    * An email that says nothing else opens nothing; anything else in it is routed as usual.
    */
-  const authority = mailAuthority({ fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results") });
+  const authority = mailAuthority({ fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results"), fromFirmMailbox: input.fromFirmMailbox });
   if (authority.isAssignment && authority.partnerAddress) {
     const { notes, rest } = profileNotesIn(written);
     if (notes.length) {
@@ -1108,6 +1123,7 @@ async function handleInboundEmailOnce(
   const authority = mailAuthority({
     fromHeader: message.headers.get("from"),
     authenticationResults: message.headers.get("authentication-results"),
+    fromFirmMailbox: options.fromFirmMailbox,
   });
 
   /*
@@ -1115,7 +1131,7 @@ async function handleInboundEmailOnce(
    * message that got past the dedupe — see `keepTheMessage` for why this cannot live in the doors.
    * It also CONSUMES the stream, so everything below reads `kept.text` rather than `message.raw`.
    */
-  const kept = await keepTheMessage(env, { message, subject, sender, authority, firmScope });
+  const kept = await keepTheMessage(env, { message, subject, sender, authority, firmScope, fromFirmMailbox: options.fromFirmMailbox });
 
   // THE FIRM'S OWN "(ignore)" TEST SEND (6 Nov 2026): kept above, recorded here, and no card. See shared/intake/firmSelfTest.ts.
   if (isFirmSelfTest({ from: sender, subject, verdict: authority.verdict, isPartner: authority.partnerAddress !== null })) {
@@ -1332,7 +1348,7 @@ async function handleInboundEmailOnce(
       // THE SAME REPLY CHECK AS A SMALL MESSAGE, before any card is opened (27 Sep 2026): a
       // partner's oversize reply steers the card it answers and creates nothing new.
       kept.chiefRead = chiefReadOf(subject, mail);
-      if (await handleIfReply(env, { message, subject, sender, raw: rawText, kept, inReplyTo, references, firmScope, quotedOnly: [], routeAs: options.routeAs ?? null, onHandled: options.onHandled })) return;
+      if (await handleIfReply(env, { message, subject, sender, raw: rawText, kept, inReplyTo, references, firmScope, quotedOnly: [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
       const cardId = await openAssignmentCard(env, {
         subject,
         partnerAddress: authority.partnerAddress!,
@@ -1490,7 +1506,7 @@ async function handleInboundEmailOnce(
    * was refused is finished here; an ordinary email falls through to the ladder below.
    */
   kept.chiefRead = chiefReadOf(subject, mail);
-  if (await handleIfReply(env, { message, subject, sender, raw, kept, inReplyTo, references, firmScope, quotedOnly: summary.quotedOnly ?? [], routeAs: options.routeAs ?? null, onHandled: options.onHandled })) return;
+  if (await handleIfReply(env, { message, subject, sender, raw, kept, inReplyTo, references, firmScope, quotedOnly: summary.quotedOnly ?? [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
 
   /*
    * A COMPANY GOES TO THE FUNNEL. A message nobody could place goes to Capture.

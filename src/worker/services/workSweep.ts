@@ -26,6 +26,7 @@ import { attemptsAllowedFor, isLaneFailure, readLaneFailure, type LaneFailure } 
 function isProductionsKind(kind: string | null | undefined): boolean {
   return kind === "PRODUCTIONS_CUSTOMERS" || kind === "PRODUCTIONS_PRESS" || kind === "PRODUCTIONS_MONTHLY" || kind === "PRODUCTIONS_HIRE_SEARCH";
 }
+import { handArgs } from "./chiefWork";
 import { replyToRequester } from "./requestReply";
 import { PRODUCTIONS_PARTNER } from "../../shared/registry/partners";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
@@ -343,6 +344,37 @@ export async function handStuckToChief(
     payload: { to: chief, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
   }).catch(() => undefined);
   return out.ok;
+}
+
+/**
+ * A STUCK CARD'S REPAIR PASSED TO THE OTHER CHIEF (24 Dec 2026). A hand_to_chief note carries no power to change
+ * anything, so a stuck card passed that way could only be talked about. From a stuck turn it opens the other chief's
+ * own stuck turn for that one card: the sweep's event names the card, so nothing the caller writes can widen it.
+ */
+export async function passStuckCard(env: Env, from: string, cardId: string, raw: unknown, now: Date) {
+  const parsed = handArgs.safeParse(raw);
+  if (!parsed.success || parsed.data.to === from) return { ok: false, code: "HANDOFF_REQUIRED" } as const;
+  const to = parsed.data.to;
+  const card = await env.WP_OS_DB.prepare("SELECT title, firm_scope FROM work_card WHERE id = ?1").bind(cardId).first<{ title: string; firm_scope: string }>();
+  if (!card) return { ok: false, code: "HANDOFF_REQUIRED" } as const;
+  const open = await env.WP_OS_DB.prepare(
+    `SELECT json_extract(e.payload_json, '$.chief_card') AS id FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
+      WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
+        AND json_extract(e.payload_json, '$.to') = ?2 AND t.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`,
+  ).bind(cardId, to).first<{ id: string }>();
+  if (open?.id) return { ok: true, card: open.id, already: true } as const;
+  const words = [
+    `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is blocked.`,
+    `Their note:\n${parsed.data.words}`,
+    "Find the cause, open the draft pull request for a code or setup fault, and tell the partner what is happening and when to expect it.",
+  ].join("\n\n");
+  const out = await fileChiefTurnOnce(env, to, `Stuck: ${card.title}`, words, card.firm_scope);
+  if (!out.ok) return out;
+  await appendEvent(env, {
+    eventType: "work_card.stuck_chief_handed", actorType: "ai_employee", actorId: from, objectType: "work_card", objectId: cardId,
+    firmScope: card.firm_scope, payload: { to, at: now.toISOString(), ok: true, chief_card: out.card, passed_by: from },
+  });
+  return { ok: true, card: out.card } as const;
 }
 
 /**
@@ -902,6 +934,7 @@ async function sweepHousekeeping(env: Env, now: Date): Promise<void> {
   await releaseSpendSettingBlocks(env, now);
   // A CARD THE SLEEPING MAC STOPPED RESUMES BY ITSELF once the Mac checks in inside its day: see `releaseMacAsleepBlocks`.
   await (await import("./webPropertyChange")).releaseMacAsleepBlocks(env, now);
+  await (await import("./blocks")).retryFaultBlocksAfterDeploy(env);
   // A LANDING WHOSE CARD WAS CLOSED OR HELD UNDER IT is still read, and both partners hear whether it went live.
   await (await import("./webPropertyChange")).reopenClosedLandings(env).catch((err) => console.error("landings under closed cards were not read", err));
   // 14 Nov 2026 (plan step 1): every partner email that opened or steered a card gets one "Got it" within the minute.
@@ -1451,7 +1484,7 @@ export async function sweepOnce(
             vendorWords: lane.failure.vendorWords,
             raw: lane.raw,
           }
-        : { reason: "tried_and_could_not_finish", trying: card.title, employee, who },
+        : { reason: "tried_and_could_not_finish", trying: card.title, employee, who, attempts: card.work_attempts },
       now,
     );
     // A Productions notice goes to Scooter's desk; a seat that never answered is not his to clear, so it stays on hers (the block).

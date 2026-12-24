@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { sendViaResend } from "../effects/resendClient";
 import { isCloudflareEmailEnabled, sendViaCloudflare } from "../effects/cloudflareEmailClient";
-import type { EmailAttachment, EmailSendResult } from "../effects/emailTransport";
+import { DEVELOPER_ALARM_ENV_KEY, type EmailAttachment, type EmailSendResult } from "../effects/emailTransport";
 import { aiOutboundSwitches } from "../../shared/policy/aiOutbound";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
@@ -299,13 +299,16 @@ export async function sendDeveloperAlarm(
   if ("refusal" in sender) return refuse(sender.refusal);
   // Straight to the transport, never through `transport()`: its wrong-thread correction adds the partners.
   const payload = { to: input.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, headers: { "X-Priority": "1", Importance: "high" }, replyTo: INTAKE_MAILBOX };
-  const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(env, payload) : await sendViaResend(env, payload);
-  const sent = result.sent;
-  await record(env, actor, sent ? "work_card.stuck_developer_emailed" : "work_card.stuck_developer_email_failed", {
-    to: [...input.to],
-    subject: input.rendered.subject,
-  });
-  return sent ? { sent: true } : { sent: false, reason: "the transport refused it" };
+  // Without this the send lane refuses her Gmail as "outside the firm" and no alarm ever arrives.
+  const alarmEnv = { ...env, [DEVELOPER_ALARM_ENV_KEY]: true } as Env;
+  try {
+    const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(alarmEnv, payload) : await sendViaResend(alarmEnv, payload);
+    if (!result.sent) return await refuse(result.detail ?? "the transport refused it");
+  } catch (err) {
+    return await refuse(err instanceof Error ? err.message.slice(0, 200) : "the send failed");
+  }
+  await record(env, actor, "work_card.stuck_developer_emailed", { to: [...input.to], subject: input.rendered.subject });
+  return { sent: true };
 }
 
 /**

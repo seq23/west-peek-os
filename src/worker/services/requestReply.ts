@@ -1,5 +1,5 @@
 import { isEmailSendEnabled } from "../effects/resendClient";
-import { isTechnicalBlock } from "../../shared/work/blocks";
+import { etaDay, isFaultOnOurSide } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import type { Env } from "../env";
@@ -210,6 +210,13 @@ export async function replyToRequester(
   if (!ASSIGNING_PARTNERS.includes(to)) {
     return { sent: false, to, reason: `${to} is not one of the two partner addresses; a reply goes nowhere else` };
   }
+  // Walker's daily check runs with Scooter's reminders still stopped: what it finds goes to Wren, never to him.
+  if (card.title === "Walker daily session") {
+    const { remindersOff } = await import("./chiefReplies");
+    if (await remindersOff(env, "aie_walker")) {
+      return { sent: false, to, reason: "Walker's findings go to Wren while Scooter's reminders are stopped" };
+    }
+  }
   if (notice && (await alreadyTold(env, card.id, notice.kind, notice.cause))) {
     return { sent: false, to, reason: `${notice.kind} was already sent for this cause; not ringing twice` };
   }
@@ -269,7 +276,7 @@ export async function replyToRequester(
   // STUCK only when the block is a fault on our side (a lane refused, attempts spent, stopped part way)
   // — the same reading webPropertyChange's noticeFor uses; a question addressed to her is a question.
   const blockReason = outcome === "BLOCKED" ? (await env.WP_OS_DB.prepare("SELECT block_reason FROM work_card WHERE id = ?1").bind(card.id).first<{ block_reason: string | null }>())?.block_reason ?? null : null;
-  const stuck = outcome === "BLOCKED" && (isTechnicalBlock(blockReason) || ["tried_and_could_not_finish", "stopped_part_way"].includes(blockReason ?? ""));
+  const stuck = outcome === "BLOCKED" && isFaultOnOurSide(blockReason);
   // A DAILY LIMIT IS NEITHER A QUESTION NOR A FAULT: nothing for the reader to decide, and "ask again tomorrow" is the whole reply.
   const limited = outcome === "BLOCKED" && blockReason === "daily_limit_reached";
   const previewSection = porter?.previewLine ? [{ label: "Current preview", bullets: [porter.previewLine] }] : [];
@@ -278,7 +285,7 @@ export async function replyToRequester(
     : {
         employee: who,
         // A LANE FAULT IS "STUCK", NOT A QUESTION: the reader cannot answer it, and it says so.
-        what: outcome === "DONE" ? `done — ${asked}` : limited ? `waiting for tomorrow — ${asked}` : stuck ? `stuck — ${asked}` : `a question — ${asked}`,
+        what: outcome === "DONE" ? `done — ${asked}` : limited ? `waiting for tomorrow — ${asked}` : stuck ? `we're on it — ${asked}` : `a question — ${asked}`,
         // A question waits on the partner: the ask in bold and its default, and ACTION REQUIRED (execEmail reads `ask`).
         ask: outcome === "BLOCKED" && !stuck && !limited ? { reply: "Reply to this email with your answer, and I carry on", ifSilent: "I hold it where it is, carry on with anything that does not need you, and ask again in a couple of days" } : null,
         tldr:
@@ -287,7 +294,7 @@ export async function replyToRequester(
             : limited
             ? `Today's limit is used up, so I could not do ${asked} today. Ask me again tomorrow; there is nothing for you to decide.`
             : stuck
-              ? `I'm stuck on ${asked}: something on our side has to be fixed first. What stopped me is below.`
+              ? `We're on it, ETA ${etaDay(new Date())}: something on our side has to be fixed before ${asked} moves. What stopped it is below.`
               : `One question before I go on with ${asked}.`,
         sections: [
           { label: "What you asked", bullets: [asked] },
