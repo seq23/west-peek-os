@@ -375,8 +375,8 @@ describe("the partner-levels sheet, made for each sponsor", () => {
     const renders = [
       ...[JAN, FEB, MAR].flatMap((v) => [renderBrandPitch(v), renderBrandPitch(v, software), renderBrandPitch(v, drinks), renderBrandPitch(v, large)]),
       TLC_ABOUT_COMMUNITY,
-      dripEmail({ step: 0, brand: "Acme Vector", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18", why: null }).text,
-      dripEmail({ step: 1, brand: "Acme Vector", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18", why: null }).text,
+      dripEmail({ step: 0, brand: "Acme Vector", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18" }).text,
+      dripEmail({ step: 1, brand: "Acme Vector", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18" }).text,
     ];
     for (const r of renders) {
       expect(r.replace(/<style>[\s\S]*?<\/style>/g, "")).not.toMatch(FORBIDDEN);
@@ -397,7 +397,7 @@ describe("the partner-levels sheet, made for each sponsor", () => {
     expect([viaAngle.series, viaRule.series, software.series]).toEqual([true, true, false]);
     const sheet = renderBrandPitch(MAR, viaRule);
     expect(sheet.indexOf("A series of six rooms, one a month for six months, with Acme Vector in every room. A single evening is the option.")).toBeLessThan(sheet.indexOf('class="tiers"'));
-    expect(dripEmail({ step: 0, brand: "Acme Vector", contactName: null, topic: "Build Your Own AI Agent", month: "2027-03", eventDate: "2027-03-18", why: null, series: true }).text)
+    expect(dripEmail({ step: 0, brand: "Acme Vector", contactName: null, topic: "Build Your Own AI Agent", month: "2027-03", eventDate: "2027-03-18", series: true }).text)
       .toContain("as a series of six rooms, one a month: rooms of 25+ guests (sized to your goals) each time, going deep on Build Your Own AI Agent, hands-on, with Acme Vector in every room. A single evening is an option too.");
     const words = { title: "T", leaveFact: "a working agent", openingTheme: "o", panelAngle: "p", dinnerPick: "d", segmentTitle: "s", segmentDoes: "does", leaveWith: "w", seriesTitle: "Agents, month by month", seriesTail: "ending with a team of agents.", months: Array.from({ length: 6 }, (_, k) => ({ title: `M${k + 1}`, line: "l", brand: k === 2 })), whyLead: "w", whyLine: "l", perks: [{ lead: "a", line: "b" }] };
     const samples = renderSamplesPdf({ brand: "Acme Vector", topic: "Build Your Own AI Agent", month: "2027-03", words, mix: [], leadWithSeries: true } as never);
@@ -418,9 +418,9 @@ describe("the owner's rulings on rooms, money, sponsors and ideas (22 Oct 2026)"
     expect(renderBrandPitch(big)).toContain("Rooms of 25+ New Yorkers per event, sized to your goals, who will choose this topic");
     expect(renderBrandPitch(big)).not.toMatch(/80–120|80 to 120/);
     expect(renderInternalOnePager({ ...big, origin: null, status: "TOPIC_READY", vetoUntil: null, committedUsd: 0, committedPartners: 0, pitchUrl: null })).toContain("Room: planned for 80–120 people");
-    const d = dripEmail({ step: 0, brand: "Acme", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18", why: null, seats: { min: 80, max: 120 } });
+    const d = dripEmail({ step: 0, brand: "Acme", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18", seats: { min: 80, max: 120 } });
     expect(d.text).toContain("rooms of 25+ guests (sized to your goals)");
-    for (const step of [0, 1]) expect(dripEmail({ step, brand: "Acme", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18", why: null, seats: { min: 80, max: 120 } }).text).not.toMatch(/80 to 120|80–120/);
+    for (const step of [0, 1]) expect(dripEmail({ step, brand: "Acme", contactName: null, topic: "T", month: "2027-03", eventDate: "2027-03-18", seats: { min: 80, max: 120 } }).text).not.toMatch(/80 to 120|80–120/);
   });
 
   it("sponsors are complementary: competing categories are flagged inside, and peptide sellers or sportsbooks in Q1 never stand; prediction markets may", async () => {

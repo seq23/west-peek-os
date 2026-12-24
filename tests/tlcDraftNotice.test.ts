@@ -264,8 +264,9 @@ describe("one TLC email a week, every club at once, approved by reply", () => {
     expect(await repairLeakedDrafts(env, MORNING)).toMatch(/^1 draft\(s\) re-composed without the research note; the clean list re-sent on TLC-/);
     const after = (await env.WP_OS_DB.prepare("SELECT m.body, m.approval_card_id, m.notice_ref, r.payload_json, a.state, a.summary FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card a ON a.id = m.approval_card_id WHERE m.id = ?1").bind(m.id).first<{ body: string; approval_card_id: string; notice_ref: string; payload_json: string; state: string; summary: string }>())!;
     for (const words of [after.body, (JSON.parse(after.payload_json) as { text: string }).text, after.summary]) {
-      expect(words).toContain("I am writing because Leak Co makes sleep trackers for longevity rooms.");
-      expect(words).not.toMatch(/Caveat|inbox|Lead partner tier/);
+      // Owner's email panel, 24 Dec 2026: no sentence of the note reaches a brand, not even the clean first one.
+      expect(words).toContain("I am writing because Leak Co feels like a natural fit for a room we are building.");
+      expect(words).not.toMatch(/sleep trackers|Caveat|inbox|Lead partner tier/);
     }
     // Same card, still hers to decide; nothing to a brand; exactly one email to her, on the week's thread, a new ref.
     expect(after.approval_card_id).toBe(m.approval_card_id);
@@ -277,8 +278,8 @@ describe("one TLC email a week, every club at once, approved by reply", () => {
     expect(toHer[0]!.text).toMatch(/Nothing has gone to a brand/);
     // Her copy keeps the note as "Why this brand" (it is hers); the brand email inside it does not.
     expect(toHer[0]!.text).toContain("Why this brand: Leak Co makes sleep trackers");
-    expect(toHer[0]!.text).toContain("I am writing because Leak Co makes sleep trackers for longevity rooms.\n");
-    expect(toHer[0]!.text).not.toMatch(/I am writing because[^\n]*Caveat/);
+    expect(toHer[0]!.text).toContain("I am writing because Leak Co feels like a natural fit for a room we are building.\n");
+    expect(toHer[0]!.text).not.toMatch(/I am writing because[^\n]*(sleep trackers|Caveat)/);
     expect(after.notice_ref).not.toBe(ref);
     // Once: a repaired draft no longer carries the note.
     expect(await repairLeakedDrafts(env, MORNING)).toBe("no draft carries a research note");
@@ -286,8 +287,8 @@ describe("one TLC email a week, every club at once, approved by reply", () => {
     // Her approve-all on the clean list sends the clean words.
     await reply(`Re: ${subject}`, asRawMime(`Approve all\n\n> Ref ${after.notice_ref}`));
     const out = sends.find((s) => s.to === "pat@leakco.example");
-    expect(out?.text).toContain("I am writing because Leak Co makes sleep trackers");
-    expect(out?.text).not.toMatch(/Caveat/);
+    expect(out?.text).toContain("I am writing because Leak Co feels like a natural fit for a room we are building.");
+    expect(out?.text).not.toMatch(/sleep trackers|Caveat/);
   });
 });
 

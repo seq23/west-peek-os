@@ -49,7 +49,7 @@ describe("outreach text cannot claim a community count above the source of truth
     const { DECK_SLIDES } = await import("../src/shared/deck/definition");
     const told = [
       TLC_DRIP_PROOF_LINE, TLC_ABOUT_COMMUNITY, TLC_ABOUT_WEST_PEEK,
-      dripEmail({ step: 0, brand: "Vector Co", contactName: "Pat", topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11", why: null }).text,
+      dripEmail({ step: 0, brand: "Vector Co", contactName: "Pat", topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11" }).text,
       ownerAngleFirstEmail({ brand: "Vector Co", contactName: "Pat", topic: "Fragrance Lab", month: "2027-02", angleLine: null }).text,
       JSON.stringify(DECK_SLIDES),
     ];

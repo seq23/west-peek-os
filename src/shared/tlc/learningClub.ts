@@ -672,6 +672,10 @@ export const TLC_PS_BY_STEP: readonly string[] = [
 ];
 export const TLC_OPT_OUT_LINE = TLC_PS_BY_STEP[0]!;
 export const TLC_SIGNATURE: readonly string[] = [TLC_OWNER.name, TLC_OWNER.firm, TLC_OWNER.email];
+/** A brand email's words, signed by her, with the P.S. when there is one, ending with the mailing-address footer. */
+export function signedBrandEmail(words: string, ps: string | null = null): string {
+  return withBrandFooter([withoutBrandFooter(words).trim(), "", ...TLC_SIGNATURE, ...(ps ? ["", ps] : [])].join("\n"));
+}
 /**
  * OUR NOTES NEVER REACH A BRAND (owner's email panel, 24 Dec 2026). `why_fit` is research written for the partners; the
  * first emails used to paste a sentence of it after "I am writing because", and 40 sent ones carried notes. The composer

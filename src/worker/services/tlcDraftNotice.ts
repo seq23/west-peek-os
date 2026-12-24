@@ -659,7 +659,7 @@ export async function recomposeBrandNames(env: Env, firmScope = "west-peek"): Pr
   const done: string[] = [];
   for (const r of rows) {
     if (brandDisplayName(r.brand) === r.brand) continue;
-    const input = { step: r.step, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, why: r.why_fit, seats: seatsOf(r) };
+    const input = { step: r.step, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, seats: seatsOf(r) };
     const old = oldTemplate({ ...input, brand: r.brand });
     if (r.subject !== old.subject || r.body !== old.text) continue;
     const mail = dripEmail({ ...input, brand: r.brand });

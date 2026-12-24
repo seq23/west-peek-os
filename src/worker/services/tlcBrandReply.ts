@@ -1809,7 +1809,7 @@ async function sendOnThread(
   title: string, approval: string, onFiled: (requestId: string, cardId: string) => Promise<unknown> = async () => undefined,
 ): Promise<string> {
   // THE LAST LOOK BEFORE ANYTHING IS FILED (TLC fix 4): the switch, the spam pause, and a brand that asked us to stop.
-  const off = await replySendingOff(env, now);
+  const off = await replySendingOff(env);
   if (off) throw new SendingOffError(off);
   const stopped = await env.WP_OS_DB.prepare("SELECT stop_reason FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<{ stop_reason: string | null }>();
   if (stopped?.stop_reason === "UNSUBSCRIBED") throw new Error("NAMED STOP [TLC_BRAND_UNSUBSCRIBED] the brand asked us to stop, so nothing more goes to it");
