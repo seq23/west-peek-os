@@ -257,7 +257,8 @@ describe("G · email 1 never carries or waits for the samples PDF, and no follow
     const out = await runDrip(env, day3, "west-peek", DRIP_DEPS);
     expect(out.followUpsOff).toContain("Pdf Co");
     expect(out.newDrafts.map((d) => d.brand)).not.toContain("Pdf Co");
-    expect((await pdfCo())!).toMatchObject({ step: 0, state: "SENT" });
+    expect((await pdfCo())!).toMatchObject({ step: 1, state: "HELD", held_reason: FOLLOW_UPS_OFF, payload_json: null });
+    expect(await env.WP_OS_DB.prepare("SELECT state FROM tlc_drip_message WHERE deal_id = 'tld_PdfCo' AND step = 0").first()).toEqual({ state: "SENT" });
     expect(sends.filter((s) => s.to.includes("pdfco.example"))).toHaveLength(0);
   });
 

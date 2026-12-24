@@ -47,9 +47,9 @@ async function approvedEmail(brand: string, opts: { event?: string; email?: stri
   const due = "2026-12-22T15:00:00.000Z";
   await noRestartRow();
   await sql("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope) VALUES (?1, ?2, ?3, 'Pat Example', ?4, 'https://example.test/team', 'they make memory', 'PROSPECT', 0, ?5, 'west-peek')", deal, event, brand, email, due).run();
-  await pass(new Date(Date.parse(due) + 60_000));
+  const out = await pass(new Date(Date.parse(due) + 60_000));
   const row = await sql("SELECT id, state, held_reason, effect_request_id, approval_card_id FROM tlc_drip_message WHERE deal_id = ?1 AND step = 0", deal).first<Omit<Queued, "deal" | "email">>();
-  expect(row, `${brand} has an email waiting: ${row?.held_reason}`).toMatchObject({ state: "AWAITING_APPROVAL" });
+  expect(row, `${brand} has an email waiting: ${row?.held_reason ?? JSON.stringify(out)}`).toMatchObject({ state: "AWAITING_APPROVAL" });
   expect(sentTo(brand.toLowerCase()), "drafted, not yet sent").toHaveLength(0);
   await setting(BRAND_RESUME_SETTING, RELEASE);
   return { ...row!, deal, email };

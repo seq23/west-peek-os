@@ -98,6 +98,8 @@ describe("the four emails, day 0/3/7/14, then never again", () => {
 
   it("a due follow-up always ends in one visible outcome: a draft on its thread, or a HELD row that says why; never neither", async () => {
     // 13 Nov 2026: a follow-up came due past day 14, lost its date and left no row ("1 due, 0 sent, 0 awaiting approval, 0 HELD").
+    // Earlier tests' brands leave the schedule, so this pass counts only the three below.
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL").run();
     const step2 = { drip_step: 2, last_sent_at: day(3, 2).toISOString(), next_send_at: day(7, 0).toISOString() };
     const threaded = await pitched("Threadco", step2);
     const lost = await pitched("Lostco", step2);

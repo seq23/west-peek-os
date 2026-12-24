@@ -7,7 +7,7 @@ import type { Env } from "../src/worker/env";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
-import { runDrip, contentHashes, fileDraft } from "../src/worker/services/learningClub";
+import { runDrip, contentHashes, ensureRollingEvents, fileDraft } from "../src/worker/services/learningClub";
 import { brandMailRefusal } from "../src/worker/services/tlcSendGuard";
 import { FOLLOW_UPS_OFF } from "../src/shared/tlc/learningClub";
 import { runJob } from "../src/worker/services/jobs";
@@ -46,7 +46,8 @@ beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { RESEND_API_KEY: "re_test" } as Partial<Env>);
   await contactsAreChecked(t.db);
-  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', stage = 'SPONSOR_SEARCH' WHERE id = 'tlc_2027-01'").run();
+  await ensureRollingEvents(env, NOW);
+  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', stage = 'SPONSOR_SEARCH', topic = 'Build Your Own AI Agent', angle = 'A hands-on evening.' WHERE id = 'tlc_2027-01'").run();
   await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')").run();
   await setting("brand_send", "on");
   await approve();
