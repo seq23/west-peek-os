@@ -16,6 +16,8 @@ export const dayName = (ms: number): string =>
 export interface SponsorFacts {
   /** Brand emails due now and not sent. */
   owed: number;
+  /** When the longest-waiting of them came due. */
+  oldestDueAt: number | null;
   /** Drafts waiting for a partner's approval. */
   waitingApproval: number;
   gate: { open: boolean; reasons: string[] };
@@ -66,11 +68,18 @@ export function judgeSponsor(f: SponsorFacts, now: number): SponsorVerdict {
     else if (!f.switchOn) recommendation = `Turn brand sending back on, one switch on the Learning Club page (${SPONSOR_PAGE}). Nobody is on record as having switched it off.`;
     else recommendation = `Clear what the gate names (${SPONSOR_PAGE}).`;
   } else {
-    if (f.lastSentAt !== null && centralDay(addWorkingDays(f.lastSentAt, 2)) > centralDay(now)) {
-      return fine(`Sponsor emails: ${emails(f.owed)} due, sending is on, last brand email ${sent}.`);
+    // Open gate: stopped only when nothing has gone for two working days AND something has sat due for one. An email
+    // that came due this morning, after a quiet week, has not been missed yet.
+    const quiet = f.lastSentAt === null || centralDay(addWorkingDays(f.lastSentAt, 2)) <= centralDay(now);
+    const sat = f.oldestDueAt !== null && centralDay(addWorkingDays(f.oldestDueAt, 1)) <= centralDay(now);
+    if (!quiet || !sat) return fine(`Sponsor emails: ${emails(f.owed)} due, sending is on, last brand email ${sent}.`);
+    if (f.waitingApproval > 0) {
+      cause = `${f.waitingApproval} draft${f.waitingApproval === 1 ? " is" : "s are"} waiting for a partner's yes, and no brand email has gone for two working days or more (last: ${sent}).`;
+      recommendation = `Approve or stop the waiting drafts on the Learning Club page (${SPONSOR_PAGE}).`;
+    } else {
+      cause = `The switch and approvals are open, but no brand email has gone for two working days or more (last: ${sent}).`;
+      recommendation = "Yes to Wren opening the sponsor email job today and reporting why it sends nothing.";
     }
-    cause = `The switch and approvals are open, but no brand email has gone for two working days or more (last: ${sent}).`;
-    recommendation = "Yes to Wren opening the sponsor email job today and reporting why it sends nothing.";
   }
   return {
     stopped: true,

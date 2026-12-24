@@ -171,8 +171,11 @@ describe("Wren's morning turn", () => {
     expect(asked[0]!.request_text).toContain("NOT WORKING");
     const rows = await lines();
     expect(rows.map((r) => r.cause).sort()).toContain("aie_wren:network_sync");
-    expect(rows.every((r) => r.routed_at)).toBe(true);
-    expect(rows.some((r) => r.cause === "aie_walker:productions_monthly")).toBe(true);
+    // Walker's daily check is on (0346), so a line in his area is his to route for one working day. The rest are Wren's now.
+    const his = rows.find((r) => r.cause === "aie_walker:productions_monthly")!;
+    expect(his.routed_at).toBeNull();
+    expect(rows.filter((r) => r !== his).every((r) => r.routed_at)).toBe(true);
+    expect(asked[0]!.request_text).toContain("Walker has it");
     expect(JSON.stringify([rows, asked])).not.toContain("Fixture Family Office");
     expect(await all("SELECT day FROM supervision_day")).toHaveLength(1);
     // The same causes the next morning are the same lines, never a second repair.
@@ -184,12 +187,10 @@ describe("Wren's morning turn", () => {
   });
 
   it("lets Walker's turn run with nothing of his own to mark", async () => {
-    await exec("UPDATE scheduled_job SET status = 'ACTIVE' WHERE job_key = 'walker_daily_wake'");
     const walker = await runJob(env, { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, "walker_daily_wake", { trigger: "MANUAL" });
     expect(walker.run.error).toBeNull();
     expect(walker.run.status).toBe("SUCCEEDED");
     expect(await all("SELECT day FROM supervision_day")).toHaveLength(0);
-    await exec("UPDATE scheduled_job SET status = 'PAUSED' WHERE job_key = 'walker_daily_wake'");
   });
 
   it("closes a line only when a later run proves the work", async () => {

@@ -48,14 +48,27 @@ export async function sponsorFacts(env: Env, firmScope: string, now: Date): Prom
   const settings = await tlcSettings(env);
   const gate = await brandGateFor(env);
   const contentPause = await sendPauseLine(env, now);
-  const due = await env.WP_OS_DB.prepare(
-    `SELECT COUNT(*) AS n FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
+  // Due and not sent, per evening. An evening that reached its sponsor goal sends nothing on purpose, so it owes nothing.
+  const due = (await env.WP_OS_DB.prepare(
+    `SELECT e.id AS id, e.sponsor_goal_usd AS sponsor_goal_usd, COUNT(*) AS n, MIN(d.next_send_at) AS oldest
+       FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
       WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
         AND d.drip_step < ?2 AND d.next_send_at IS NOT NULL AND d.next_send_at <= ?3
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step
-                         AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')`,
-  ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString()).first<{ n: number }>();
+                         AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')
+      GROUP BY e.id, e.sponsor_goal_usd`,
+  ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString())
+    .all<{ id: string; sponsor_goal_usd: number | null; n: number; oldest: string }>()).results ?? [];
+  const { outreachStopped } = await import("./tlcVolume");
+  let owed = 0;
+  let oldestDueAt: number | null = null;
+  for (const e of due) {
+    if (await outreachStopped(env, e)) continue;
+    owed += e.n;
+    const at = ms(e.oldest);
+    if (at !== null && (oldestDueAt === null || at < oldestDueAt)) oldestDueAt = at;
+  }
   const waiting = await env.WP_OS_DB.prepare(
     `SELECT COUNT(*) AS n FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id
       WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND d.stop_reason IS NULL`,
@@ -68,7 +81,8 @@ export async function sponsorFacts(env: Env, firmScope: string, now: Date): Prom
     .first<{ set_by: string | null; set_at: string | null }>();
   const restart = brandRestartHold(settings, now);
   return {
-    owed: due?.n ?? 0,
+    owed,
+    oldestDueAt,
     waitingApproval: waiting?.n ?? 0,
     gate: { open: gate.open, reasons: gate.reasons },
     contentPause,
@@ -146,7 +160,7 @@ async function pausedJobs(env: Env, firmScope: string): Promise<PausedJob[]> {
 
 async function switchLines(env: Env): Promise<string[]> {
   const rows = (await env.WP_OS_DB.prepare(
-    "SELECT chief_id, set_by, set_at FROM chief_setting WHERE key = 'reminders_off' AND value = '1' ORDER BY chief_id",
+    "SELECT chief_id, updated_by AS set_by, updated_at AS set_at FROM chief_setting WHERE key = 'reminders_off' AND value = '1' ORDER BY chief_id",
   ).all<{ chief_id: string; set_by: string | null; set_at: string | null }>()).results ?? [];
   return rows.map((r) => {
     const at = ms(r.set_at);
