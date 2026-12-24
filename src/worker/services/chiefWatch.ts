@@ -13,6 +13,7 @@ import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
 import { CHIEF_NAME, safeJobName, type Chief } from "../../shared/work/supervision";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
+import { listChiefAsks } from "./chiefAsks";
 
 export interface ChiefWatch {
   text: string;
@@ -189,9 +190,22 @@ async function walkerFacts(env: Env, firmScope: string) {
   return { jobActive: job?.status === "ACTIVE", lastAt: ms(card?.created_at), lastState: card?.state ?? null, findings };
 }
 
-export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: string, now: Date): Promise<ChiefWatch> {
-  if (chief === "aie_walker") return { text: WALKER_CHECK_LINE, filed: async () => {} };
+const ASKS_SHOWN = 25;
 
+/** What the partners have asked of this chief and is not done. A list in the session input: nothing is sent. */
+async function openAsks(env: Env, chief: Chief): Promise<string> {
+  const { ok, asks } = await listChiefAsks(env, chief, { kind: "ask", limit: 100 });
+  if (!ok) throw new Error("not a chief");
+  if (!asks.length) return "PARTNERS' OPEN ASKS: none on record.";
+  const lines = asks.slice(0, ASKS_SHOWN).map(
+    (a) => `- ${a.partner}, asked ${dayName(Date.parse(a.created_at))}, ${a.status}: ${a.subject.replace(/\s+/g, " ").slice(0, 160)}`,
+  );
+  const more = asks.length - lines.length;
+  if (more > 0) lines.push(`- and ${asks.length === 100 ? "at least " : ""}${more} more: list them with chief_asks.`);
+  return `PARTNERS' OPEN ASKS (move each on, or say what blocks it; this list is not a reminder to anyone):\n${lines.join("\n")}`;
+}
+
+export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: string, now: Date): Promise<ChiefWatch> {
   const part = async (label: string, stop: string, read: () => Promise<string>): Promise<string> => {
     try {
       return await read();
@@ -200,6 +214,8 @@ export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: strin
       return `COULD NOT CHECK ${label} (NAMED STOP [${stop}]). Nothing is proven; find why first.`;
     }
   };
+  const asks = await part("partners' open asks", "ASKS_UNREAD", () => openAsks(env, chief));
+  if (chief === "aie_walker") return { text: `${WALKER_CHECK_LINE}\n\n${asks}`, filed: async () => {} };
   const sponsors = await part("sponsor sending", "SPONSOR_UNREAD", () => watchSponsors(env, firmScope, now));
   const paused = await part("paused jobs and switches", "PAUSED_UNREAD", async () => {
     const lines = [...pausedLines(await pausedJobs(env, firmScope)), ...(await switchLines(env))];
@@ -215,7 +231,7 @@ export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: strin
     review = true;
   }
   return {
-    text: ["DAILY WATCH, read by code this morning. Act on each line.", sponsors, paused, walker, ...(review ? [PLAN_REVIEW_LINE] : [])].join("\n\n"),
+    text: ["DAILY WATCH, read by code this morning. Act on each line.", sponsors, paused, walker, asks, ...(review ? [PLAN_REVIEW_LINE] : [])].join("\n\n"),
     filed: async () => {
       if (review) await event(env, firmScope, "chief_watch.plan_review_due", "plan_review", now);
     },

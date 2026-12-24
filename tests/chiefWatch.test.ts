@@ -355,3 +355,63 @@ describe("the daily jobs carry the watch", () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe("partners' open asks reach the chief's daily session", () => {
+  let env: Env;
+  beforeEach(async () => {
+    ({ env } = await setUp());
+  });
+
+  const ask = (id: string, chief: "wren" | "walker", subject: string, status = "OPEN", kind = "ask") =>
+    env.WP_OS_DB.prepare(
+      "INSERT INTO chief_asks (id, chief, partner, subject, summary, status, kind, created_at, updated_at) VALUES (?1, ?2, 'Scooter', ?3, 's', ?4, ?5, '2027-01-04T15:00:00.000Z', '2027-01-04T15:00:00.000Z')",
+    )
+      .bind(id, chief, subject, status, kind)
+      .run();
+  const walkerText = async (e: Env) => (await prepareChiefWatch(e, "aie_walker", "fs_west_peek", new Date(MON))).text;
+
+  it("each chief sees their own open and waiting asks, not done ones, reminders or the other chief's", async () => {
+    await ask("a1", "wren", "Find a venue for the spring dinner");
+    await ask("a2", "wren", "Chase the printer", "WAITING");
+    await ask("a3", "wren", "Old finished thing", "DONE");
+    await ask("a4", "wren", "Call mum", "OPEN", "reminder");
+    await ask("a5", "walker", "Book the Austin hotel");
+    const wren = (await watch(env, MON)).text;
+    expect(wren).toContain("Scooter, asked 4 January, OPEN: Find a venue for the spring dinner");
+    expect(wren).toContain("WAITING: Chase the printer");
+    expect(wren).not.toContain("Old finished thing");
+    expect(wren).not.toContain("Call mum");
+    expect(wren).not.toContain("Austin hotel");
+    const walker = await walkerText(env);
+    expect(walker).toContain("YOUR DAILY CHECK");
+    expect(walker).toContain("Book the Austin hotel");
+    expect(walker).not.toContain("spring dinner");
+  });
+
+  it("a long list says how many are not shown", async () => {
+    for (let i = 0; i < 27; i++) await ask(`b${i}`, "wren", `Thing ${i}`);
+    expect((await watch(env, MON)).text).toContain("and 2 more");
+  });
+
+  it("asks that cannot be read say so, never none", async () => {
+    const broken: Env = {
+      ...env,
+      WP_OS_DB: new Proxy(env.WP_OS_DB, {
+        get(db, prop) {
+          if (prop === "prepare") {
+            return (sql: string) => {
+              if (sql.includes("FROM chief_asks")) throw new Error("read failed");
+              return db.prepare(sql);
+            };
+          }
+          const value = Reflect.get(db, prop) as unknown;
+          return typeof value === "function" ? value.bind(db) : value;
+        },
+      }),
+    };
+    for (const text of [(await watch(broken, MON)).text, await walkerText(broken)]) {
+      expect(text).toContain("ASKS_UNREAD");
+      expect(text).not.toContain("OPEN ASKS: none");
+    }
+  });
+});
