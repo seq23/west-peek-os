@@ -459,7 +459,14 @@ export async function takeOverCard(env: Env, cardId: string, input: { why: strin
  * on the card's web_property_change row (the proof trigger 0219 reads), and the card closes DONE.
  * Without it a website job still goes back waiting on the partner's word on the preview.
  */
-export interface HandBackLanded { prUrl: string; mergeSha: string; checkGreenAt: string; approvedBy: string; liveProof?: string | null; repo?: string | null }
+export interface HandBackLanded { prUrl: string; mergeSha: string; checkGreenAt: string; approvedBy: string; liveProof?: string | null; repo?: string | null; parts?: readonly HandBackLandedPart[] }
+/**
+ * ONE PR PER REPO ON A JOB THAT SPANS SEVERAL (24 Dec 2026). A card whose ask names sites in two repos has one part per
+ * repo (0236), and it cannot go DONE until every part carries its merge. The first PR is `landed` itself; every other
+ * repo's PR is one entry here. The hand-back records each on its own part, and refuses, naming the repo, when a part
+ * has no PR given or a PR names a repo the card has no part for. Found on wc_f9e937a2 (Scooter's /nye wall).
+ */
+export interface HandBackLandedPart { prUrl: string; mergeSha: string; checkGreenAt: string }
 const PR_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)\/?$/;
 export function landedProblem(l: HandBackLanded): string | null {
   if (!PR_URL_RE.test(l.prUrl.trim())) return "landed.pr_url must be a GitHub pull request URL";
@@ -467,6 +474,11 @@ export function landedProblem(l: HandBackLanded): string | null {
   if (Number.isNaN(Date.parse(l.checkGreenAt))) return "landed.check_green_at must be when gh pr checks read green";
   if (l.approvedBy.trim().length < 3) return "landed.approved_by is required: whose word took it live (e.g. Scooter's reply, or Sequoia as the requester)";
   if (!approverNamedIn(l.approvedBy)) return "landed.approved_by must name the one partner whose word took it live: Sequoia or Scooter, not both and not someone else";
+  for (const p of l.parts ?? []) {
+    if (!PR_URL_RE.test(p.prUrl.trim())) return "every landed.parts[].pr_url must be a GitHub pull request URL";
+    if (!/^[0-9a-f]{7,40}$/i.test(p.mergeSha.trim())) return `landed.parts merge_sha for ${p.prUrl.trim()} must be the merge commit sha`;
+    if (Number.isNaN(Date.parse(p.checkGreenAt))) return `landed.parts check_green_at for ${p.prUrl.trim()} must be when gh pr checks read green`;
+  }
   return null;
 }
 
@@ -550,6 +562,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
     : close ? `Every ask was done by hand; waiting for ${Partner}'s next instruction.` : `Start from the developer's note: ${words.slice(0, 300)}`;
   const state = waitOnPartner ? (card.state === "DONE" ? "IN_PROGRESS" : card.state) : close ? "DONE" : "OPEN";
   const stmts: D1PreparedStatement[] = [];
+  let missingParts: string[] = [];
   // The proof goes in BEFORE the card's state changes: trigger 0219 reads it on the DONE update, in this batch.
   // Whose word took it live IS the landing approval: a row Porter opened preview-first (0238) is refused a merge
   // without one (trigger 0220; the 13 Dec 2026 500 on wc_911878f4). Stored as that partner's id, the form 0329 checks;
@@ -569,6 +582,25 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
           WHERE work_card_id = ?1`,
       ).bind(card.id, landed.prUrl.trim(), Number(m[2]), green, landed.mergeSha.trim(), now, landed.liveProof?.trim() || null, approverNamedIn(landed.approvedBy)!.firmUserId),
     );
+    // A job over several repos: each repo's PR on its own part. Every part is marked green before any is marked merged,
+    // after the parent row above holds the landing approval: trigger 0236 lands all or none.
+    const partRepos = ((await env.WP_OS_DB.prepare("SELECT repo FROM web_property_change_part WHERE work_card_id = ?1 ORDER BY position").bind(card.id).all<{ repo: string }>()).results ?? []).map((r) => r.repo);
+    const given = [{ repo, prUrl: landed.prUrl.trim(), mergeSha: landed.mergeSha.trim(), green }, ...(landed.parts ?? []).map((p) => ({ repo: p.prUrl.trim().match(PR_URL_RE)![1]!, prUrl: p.prUrl.trim(), mergeSha: p.mergeSha.trim(), green: new Date(p.checkGreenAt).toISOString() }))];
+    if (partRepos.length) {
+      // The first PR may be the parent row's own repo (no part of its own); every other PR must be a part's.
+      const stray = given.slice(1).filter((g) => !partRepos.includes(g.repo)).map((g) => g.repo);
+      if (stray.length) return { ok: false, status: 400, error: "invalid_input", detail: `the card has no part for ${stray.join(", ")}` };
+      missingParts = partRepos.filter((r) => !given.some((g) => g.repo === r));
+      for (const g of given.filter((x) => partRepos.includes(x.repo))) {
+        stmts.push(env.WP_OS_DB.prepare("UPDATE web_property_change_part SET pr_url = ?3, pr_number = ?4, check_state = 'GREEN', check_green_at = ?5, live_proof = COALESCE(?6, live_proof), updated_at = ?7 WHERE work_card_id = ?1 AND repo = ?2")
+          .bind(card.id, g.repo, g.prUrl, Number(g.prUrl.match(PR_URL_RE)![2]), g.green, landed.liveProof?.trim() || null, now));
+      }
+      for (const g of given.filter((x) => partRepos.includes(x.repo))) {
+        stmts.push(env.WP_OS_DB.prepare("UPDATE web_property_change_part SET merge_sha = ?3, landed_at = ?4, updated_at = ?4 WHERE work_card_id = ?1 AND repo = ?2").bind(card.id, g.repo, g.mergeSha, now));
+      }
+    } else if (given.length > 1) {
+      return { ok: false, status: 400, error: "invalid_input", detail: "this job is one repo: give one PR, not landed.parts" };
+    }
   }
   stmts.push(
     env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
@@ -597,7 +629,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
     await env.WP_OS_DB.batch(stmts);
   } catch (e) {
     const refused = triggerRefusal(e);
-    if (refused) return { ok: false, status: 409, error: "refused_by_record", detail: refused };
+    if (refused) return { ok: false, status: 409, error: "refused_by_record", detail: missingParts.length ? `${refused}; give the merged PR for ${missingParts.join(", ")} too (landed.parts, or --also on the script)` : refused };
     throw e;
   }
   await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
@@ -605,7 +637,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
   return { ok: true, card_id: card.id, state, ...(told ? { partner_email: told } : {}), detail: words };
 }
 
-/** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at?, covers?, landed?: { pr_url, merge_sha, check_green_at, approved_by, live_proof?, repo? } } — the tail door, the Mac's identity only. */
+/** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at?, covers?, landed?: { pr_url, merge_sha, check_green_at, approved_by, live_proof?, repo?, parts?: [{ pr_url, merge_sha, check_green_at }] } } — the tail door, the Mac's identity only. */
 export async function handleDeveloperTakeover(ctx: RouteContext): Promise<Response> {
   return takeoverDoor(ctx, "TAKE");
 }
@@ -619,7 +651,8 @@ async function takeoverDoor(ctx: RouteContext, which: "TAKE" | "BACK"): Promise<
   const body = (await ctx.request.json().catch(() => null)) as { why?: unknown; note?: unknown; all_done?: unknown; finished_at?: unknown; covers?: unknown; landed?: unknown } | null;
   const l = body?.landed && typeof body.landed === "object" ? body.landed as Record<string, unknown> : null;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
-  const landed: HandBackLanded | null = l ? { prUrl: str(l.pr_url), mergeSha: str(l.merge_sha), checkGreenAt: str(l.check_green_at), approvedBy: str(l.approved_by), liveProof: str(l.live_proof) || null, repo: str(l.repo) || null } : null;
+  const parts = Array.isArray(l?.parts) ? (l!.parts as unknown[]).filter((p): p is Record<string, unknown> => !!p && typeof p === "object").map((p) => ({ prUrl: str(p.pr_url), mergeSha: str(p.merge_sha), checkGreenAt: str(p.check_green_at) })) : [];
+  const landed: HandBackLanded | null = l ? { prUrl: str(l.pr_url), mergeSha: str(l.merge_sha), checkGreenAt: str(l.check_green_at), approvedBy: str(l.approved_by), liveProof: str(l.live_proof) || null, repo: str(l.repo) || null, parts } : null;
   const out = which === "TAKE"
     ? await takeOverCard(ctx.env, ctx.params.id ?? "", { why: typeof body?.why === "string" ? body.why : "", by, enteredBy: ctx.identity.email })
     : await handBackCard(ctx.env, ctx.params.id ?? "", { note: typeof body?.note === "string" ? body.note : "", allDone: body?.all_done === true, finishedAt: typeof body?.finished_at === "string" ? body.finished_at : null, covers: Array.isArray(body?.covers) ? body.covers.filter((c: unknown): c is string => typeof c === "string") : [], landed, by, enteredBy: ctx.identity.email });
