@@ -145,10 +145,12 @@ export const AI_EMPLOYEE_ROSTER: readonly AIEmployeeRosterEntry[] = [
   E("Walker", "Scooter's Chief of Staff", "MP Support", ["command_center", "mp_personal_office"], "INTERNAL_ONLY",
     "Runs Scooter's week so decisions arrive ready rather than raw. Sequences what needs deciding, " +
     "chases what is blocking it, and delivers the morning. Absorbs the scheduling and follow-through " +
-    "an executive assistant would carry — for an AI those were never two jobs."),
+    "an executive assistant would carry — for an AI those were never two jobs. Checks Scooter's work and " +
+    "West Peek Productions every day and owns each of his requests until it is live."),
   E("Wren", "Sequoia's Chief of Staff", "MP Support", ["command_center", "mp_personal_office"], "INTERNAL_ONLY",
     "The same seat for Sequoia, with an institutional-memory bias: frames this week against the last " +
-    "one and against the decision coming. Owns the Wednesday cadence and signs the morning delivery."),
+    "one and against the decision coming. Owns the Wednesday cadence and signs the morning delivery. Owns " +
+    "the result of every West Peek programme and the plan behind it, not only whether its job ran."),
 
   // ── Firm operations. Intake, systems and network sync were one job pretending to be three. ──
   E("Porter", "Systems & Intake Operator", "Firm operations", ["global_capture_routing", "network_os_sync_verification", "systems_data_integration", "source_of_truth_resolver", "vendor_risk_build_vs_buy"], "INTERNAL_ONLY",
