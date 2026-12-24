@@ -75,7 +75,8 @@ export async function brandMailRefusal(
       // The template's own words are not a leak, even where the research note happens to use them too.
       const own = [0, 1, 2, 3].map((step) => dripEmail({ step, brand: d.brand, contactName: d.contact_name, topic: d.topic ?? "", month: d.month, eventDate: d.event_date, seats: seatsOf(d) }).text).join("\n");
       if (carriesInternalNote(words, d.why_fit, own)) {
-        return { code: "tlc_internal_note", reason: "it repeats our own research note about this brand, which is never for them to read; ask for it to be written again" };
+        const next = link?.kind === "DRIP" ? "the drip writes it again from the standard words" : "ask for it to be written again";
+        return { code: "tlc_internal_note", reason: `it repeats our own research note about this brand, which is never for them to read; ${next}` };
       }
     }
     const held = await brandSendingHold(env, now);

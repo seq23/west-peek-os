@@ -174,9 +174,11 @@ describe("Wynn's ten a week, nearest club first", () => {
     // 08:00 Central is the brand batch's minute: nothing goes to anyone yet, not even the roundup,
     // which waits for 08:30 Central (schedule rebalance, 1 Nov 2026).
     expect(sends).toEqual([]);
-    // Legacy Monday roundup / email-reply digests are retired: all pending drafts live in #/learning-club.
+    // 08:30: Monday's roundup goes to the partners (restored 24 Dec 2026; the email-reply digests stay retired).
+    // Nothing goes to a brand while the gate is shut.
     const second = await runDripPass(env, new Date(MONDAY.getTime() + 30 * 60_000));
-    expect(sends).toEqual([]);
+    expect(sends.length).toBeGreaterThan(0);
+    expect(sends.filter((s) => !/TLC roundup/.test(s.subject) || !String(s.to).endsWith("@westpeek.ventures"))).toEqual([]);
     expect(second.notice).toContain("#/learning-club");
   });
 });

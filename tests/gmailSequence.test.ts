@@ -32,11 +32,13 @@ beforeAll(async () => {
   // A brand email needs HER approval of it (owner ruling, 4 Nov 2026): the receipt fixture is decided by her.
   await t.db.prepare("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', 'sequoia@westpeek.ventures', 'Sequoia Taylor', 'ACTIVE')").run();
   await t.db.prepare("INSERT OR IGNORE INTO firm_user_role (firm_user_id, role_id) VALUES ('fu_sequoia_taylor', 'role_managing_partner')").run();
+  // The send door refuses while the switch is not on (24 Dec 2026), so this fixture turns it on.
+  await t.db.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('brand_send', 'on', 'test', '2026-12-14T00:00:00Z')").run();
 });
 afterEach(() => { sent.length = 0; });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
-async function deal(id: string, email = "hello@fixture.example") {
+async function deal(id: string, email = "jordan@fixture.example") {
   const month = `2028-${String(++eventNumber).padStart(2, "0")}`;
   await t.db.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, status) VALUES (?1, ?2, ?3, 'EVENING', 'Fixture Workshop', 'TOPIC_READY')").bind(id, month, `${month}-12`).run();
   await t.db.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, firm_scope) VALUES (?1, ?1, 'Fixture Co', ?2, 'https://fixture.example/contact', 'west-peek')").bind(id, email).run();
