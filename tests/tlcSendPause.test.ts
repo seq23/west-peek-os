@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { brandGateFor, contentHashes, contentTexts, runDrip } from "../src/worker/services/learningClub";
-import { PAUSE_NOTICE_SETTING, PAUSE_RAISED_SETTING, SEND_PAUSE_LOOP, applySendPauseApproval, changedLines } from "../src/worker/services/tlcSendPause";
+import { PAUSE_ACTION, PAUSE_NOTICE_SETTING, PAUSE_RAISED_SETTING, SEND_PAUSE_LOOP, applySendPauseApproval, changedLines, sendPauseLine } from "../src/worker/services/tlcSendPause";
+import { buildRoundup } from "../src/worker/services/tlcRoundup";
 import { inboundRead } from "./helpers/aiShapes";
 import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
 import type { Reader } from "../src/worker/services/partnerUnderstood";
@@ -13,7 +14,7 @@ vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./h
 
 /**
  * BRAND EMAILS NEVER STOP SILENTLY (owner, 4 Nov 2026). A pitch or playbook change voids her approval and closes the
- * send gate; she is told ONCE per new content, her "approve" reopens it, and the named stop clears. Fake data only.
+ * send gate; she is told once per new content and reminded, and the named stop clears when it is approved. Fake data only.
  */
 let t: TestDb;
 let env: Env;
@@ -53,20 +54,104 @@ beforeAll(async () => {
 afterEach(() => { sends.length = 0; });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
-describe("legacy TLP-* send-pause reply emails are retired in favor of #/learning-club", () => {
+/*
+ * NO SILENT PAUSE (24 Dec 2026). The notice, the reminders and Monday's roundup were all unhooked from the drip pass
+ * on 14 Dec (#733) with the reply-to-approve emails, so the pause from that day was never said again. They are back,
+ * asking for a tap on the Learning Club page and never for a reply.
+ */
+const HOUR = 3_600_000;
+const later = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
+const said = () => sends.filter((s) => /Brand emails are (still )?paused/.test(s.subject));
+const changeAngle = (angle: string) => env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = ?1 WHERE id = 'tlc_2027-03'").bind(angle).run();
+
+describe("brand email held for a partner's approval says so until it is approved", () => {
   it("sending on: no pause notice, no email", async () => {
-    expect((await runDrip(env, NOW, "west-peek", DRIP_DEPS)).pause).toBeUndefined();
-    expect(paused()).toEqual([]);
+    expect((await runDrip(env, NOW, "west-peek", DRIP_DEPS)).pause).toBe("sending is on");
+    expect(said()).toEqual([]);
     expect(await stops()).toEqual([]);
+    expect(await sendPauseLine(env, NOW)).toBeNull();
   });
 
-  it("pitch change closes the gate and points to #/learning-club without sending a TLP-* reply-trap email", async () => {
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A hands-on evening for builders.' WHERE id = 'tlc_2027-03'").run();
+  it("a change tells her once, from the page, with the date it began", async () => {
+    await changeAngle("A hands-on evening for builders.");
     expect((await brandGateFor(env)).open).toBe(false);
     const first = await runDrip(env, NOW, "west-peek", DRIP_DEPS);
-    expect(first.pause).toBe("sending paused; manage switch in #/learning-club");
-    expect(paused()).toEqual([]);
-    expect(loops).toEqual([]);
+    expect(first.pause).toMatch(/^paused; she was told \(TLP-/);
+    expect(paused()).toHaveLength(1);
+    expect(paused()[0]!.text).toContain("since November 5, 2026");
+    expect(paused()[0]!.text).toContain("https://os.joinwestpeek.com/#/learning-club");
+    expect(paused()[0]!.text).not.toMatch(/Reply .{0,3}approve/i);
+    expect(loops).toHaveLength(1);
+    expect(JSON.stringify(loops[0]!.body)).toContain("Approve the new words on the Learning Club page");
+    await runDrip(env, later(2), "west-peek", DRIP_DEPS);
+    expect(said()).toHaveLength(1);
+  });
+
+  it("reminds once a day inside weekday hours, never at the weekend", async () => {
+    expect((await runDrip(env, later(25), "west-peek", DRIP_DEPS)).pause).toMatch(/^paused since November 5, 2026; reminded/);
+    expect(said()).toHaveLength(1);
+    expect(said()[0]!.subject).toContain("still paused");
+    await runDrip(env, later(26), "west-peek", DRIP_DEPS);
+    expect(said()).toHaveLength(1);
+    await runDrip(env, later(50), "west-peek", DRIP_DEPS); // Saturday 7 November
+    expect(said()).toHaveLength(1);
+  });
+
+  it("a newer change gets its own notice and keeps the date the pause began", async () => {
+    await changeAngle("A hands-on evening for people who build.");
+    await runDrip(env, later(96), "west-peek", DRIP_DEPS); // Monday 9 November
+    expect(said()).toHaveLength(1);
+    expect(said()[0]!.text).toContain("since November 5, 2026");
+  });
+
+  it("Monday's roundup leads with the pause, its date and the one action", async () => {
+    const line = (await sendPauseLine(env, later(97)))!;
+    expect(line).toContain("since November 5, 2026");
+    expect(line).toContain(PAUSE_ACTION);
+    const r = await buildRoundup(env, later(97), "west-peek");
+    expect(r.sections[0]!.bullets[0]).toBe(line);
+    expect(r.tldr).toMatch(/Brand emails are paused/);
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_roundup").run();
+    const { runDripPass } = await import("../src/worker/services/learningClub");
+    const pass = await runDripPass(env, later(97), "west-peek");
+    expect(pass.notice).toContain("sent to");
+    const mail = sends.find((s) => /TLC roundup/.test(s.subject))!;
+    expect(mail.text).toContain("since November 5, 2026");
+    expect(mail.text).not.toContain('Reply "approve all"');
+  });
+
+  it("the chief of staff's morning request carries it", async () => {
+    const { runJob } = await import("../src/worker/services/jobs");
+    await runJob(env, { type: "HUMAN", firmUserId: "fu_sequoia_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, "wren_daily_wake", { trigger: "MANUAL", now: later(98) });
+    const asked = await env.WP_OS_DB.prepare("SELECT request_text FROM partner_session ORDER BY rowid DESC LIMIT 1").first<{ request_text: string }>();
+    expect(asked!.request_text).toContain("SAY THIS FIRST IN YOUR NOTE");
+    expect(asked!.request_text).toContain("since November 5, 2026");
+  });
+
+  it("a read that fails is said in the roundup, never read as not paused", async () => {
+    const real = env.WP_OS_DB;
+    let asked = 0;
+    const db = new Proxy(real, { get: (target, key) => (key === "prepare" ? (sql: string) => {
+      if (sql === "SELECT key, value FROM tlc_setting" && asked++ === 0) throw new Error("D1 is away");
+      return target.prepare(sql);
+    } : Reflect.get(target, key)) });
+    const r = await buildRoundup({ ...env, WP_OS_DB: db }, later(99), "west-peek");
+    expect(r.sections[0]!.bullets[0]).toContain("COULD NOT CHECK");
+  });
+
+  it("approved on the page before the restart date: the stop clears and the reminders end, and nothing goes early", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES ('brand_send_resume_at', '2026-12-28T14:00:00.000Z')").run();
+    expect(await sendPauseLine(env, later(120))).toContain("Approving now does not send early: restarts Mon 28 Dec");
+    const h = await contentHashes(env);
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = CASE key WHEN 'pitch_approved_hash' THEN ?1 ELSE ?2 END WHERE key IN ('pitch_approved_hash', 'playbook_approved_hash')").bind(h.pitch, h.playbook).run();
+    const done = await runDrip(env, later(121), "west-peek", DRIP_DEPS);
+    expect(done.pause).toMatch(/words approved; .*cleared/);
+    expect(done.gate.open).toBe(false);
+    expect((await stops()).at(-1)!.cleared).toBe(true);
+    await runDrip(env, later(150), "west-peek", DRIP_DEPS);
+    expect(said()).toEqual([]);
+    expect(await sendPauseLine(env, later(150))).toBeNull();
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
   });
 
   it("with no token here the reporter sends nothing and says so; a refused post never fails the caller", async () => {

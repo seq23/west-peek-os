@@ -900,6 +900,12 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         request = `${request}\n\nCOULD NOT CHECK: today's supervision list could not be built (NAMED STOP [SUPERVISION_UNREAD]). Nothing is proven; find why first.`;
       }
     }
+    // A PAUSE NEVER SITS UNNOTICED (24 Dec 2026): held brand email is in the chiefs' morning note until approved.
+    if (employeeId === "aie_wren" || employeeId === "aie_walker") {
+      const { sendPauseLine } = await import("./tlcSendPause");
+      const paused = await sendPauseLine(env, now).catch(() => "COULD NOT CHECK whether brand emails are paused for approval.");
+      if (paused) request = `${request}\n\nSAY THIS FIRST IN YOUR NOTE, in these words: ${paused}`;
+    }
     const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope);
     await supervision?.filed(cardId);
     return { status: "SUCCEEDED", summary: "Filed the daily session for the work sweep.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };

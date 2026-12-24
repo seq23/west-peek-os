@@ -21,7 +21,7 @@ import {
 } from "./tlcState";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { withPilotLine } from "../../shared/tlc/pilot";
-import { BRAND_SEND_SETTING } from "../../shared/tlc/learningClub";
+import { BRAND_RESUME_SETTING, BRAND_SEND_SETTING, brandRestartHold } from "../../shared/tlc/learningClub";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
@@ -451,6 +451,8 @@ async function isGlobalSendingOn(db: D1Database): Promise<boolean> {
 export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promise<DraftQueueItem[]> {
   const db = env.WP_OS_DB;
   const sendingOn = await isGlobalSendingOn(db);
+  const resume = await db.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(BRAND_RESUME_SETTING).first<{ value: string | null }>();
+  const restartHold = brandRestartHold(resume ? { [BRAND_RESUME_SETTING]: resume.value } : {}, new Date());
   const rows =
     (
       await db
@@ -522,6 +524,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
     const reasons: string[] = [];
 
     if (!sendingOn) reasons.push("Global Sending switch is OFF");
+    if (restartHold) reasons.push(`Brand emails ${restartHold}`);
     if (row.neverbounce_result === "invalid") reasons.push("NeverBounce marked recipient invalid");
     if (row.neverbounce_result === "bounced") reasons.push("Recipient address previously bounced");
     if (row.state !== "AWAITING_APPROVAL") reasons.push(row.held_reason || `Draft is ${row.state}`);

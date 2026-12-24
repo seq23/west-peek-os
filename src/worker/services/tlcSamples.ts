@@ -182,7 +182,7 @@ export function wordsProblems(w: StoredWords): string[] {
  * Wynn writes ONLY the per-brand words of the standard template (owner, 30 Oct 2026). The standard text is never in
  * his hands: the prompt asks for these fields, the schema accepts nothing else, and the page is assembled in code.
  */
-export function samplesWordsPrompt(brand: string, topic: string, whyFit: string | null, research: string | null, theirText: string): string {
+export function samplesWordsPrompt(brand: string, topic: string, research: string | null, theirText: string): string {
   return [
     `You are Wynn, who looks after brand partners for The Learning Club at West Peek Ventures. ${brand} said yes to seeing three sample pages for the club "${clubTitle(topic)}".`,
     "The pages are a fixed template. Everything else on them is standard and written already (the date, the guest range, the hours, the evening's shape, the community, the team, the legal text). Write ONLY these fields, for this brand:",
@@ -201,7 +201,6 @@ export function samplesWordsPrompt(brand: string, topic: string, whyFit: string 
     `perks: two to four {lead, line}: what partnering gets ${brand}, specific to its product (like {"lead":"Built in from day one:","line":"${brand} is set up in every workflow guests build."}).`,
     "No prices, money or fees. No names of people. Invent nothing about the brand. No guest numbers or community size (those are standard).",
     "",
-    `Why the brand fits: ${whyFit ?? "(not recorded)"}`,
     ...(research ? ["What we found researching them:", research] : []),
     "Their message:",
     theirText,
@@ -213,7 +212,7 @@ export function samplesWordsPrompt(brand: string, topic: string, whyFit: string 
 /** Wynn writes the brand's words from what we know of it; the plain fallback stands in when he cannot. */
 async function writeWords(env: Env, deal: TlcDealRow, ev: TlcEventRow, theirText: string, research: string | null, deps: SamplesDeps): Promise<SamplesWords> {
   const brand = brandDisplayName(deal.brand);
-  const prompt = samplesWordsPrompt(brand, ev.topic ?? "", deal.why_fit ?? null, research, theirText);
+  const prompt = samplesWordsPrompt(brand, ev.topic ?? "", research, theirText);
   const writer: SamplesWriter = deps.writer ?? (async (e, actor, p) => {
     const { run } = await runAi(e, {
       purpose: "The Learning Club: the brand's words on the three samples",

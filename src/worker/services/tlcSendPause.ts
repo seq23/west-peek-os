@@ -8,21 +8,24 @@ import { readerWords } from "../../shared/intake/inboundRead";
 import { approvesOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
-import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, pitchApprovalState } from "../../shared/tlc/learningClub";
+import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, pitchApprovalState } from "../../shared/tlc/learningClub";
+import { REMIND_EVERY_HOURS, inReminderWindow } from "./tlcApprovalReminder";
+import { TLC_SEND_SWITCH_URL } from "./tlcDraftNotice";
 
 /**
  * BRAND EMAILS NEVER STOP SILENTLY (owner, 4 Nov 2026). Approved drafts sat unsent for three days: a sales-playbook
  * change (#313) and a brand-pitch change (#319) each voided her approval of the old text (approvals are of exact
  * content), so the send gate read CHANGED / CHANGED for 186 drip passes, and said so only inside a job summary.
  *
- * Now, when the gate is closed because the pitch or the playbook CHANGED:
- *   1. Wynn sends her ONE email per new content (de-duplicated on the hashes): "Brand emails are paused: the pitch
- *      changed on <date>. What changed: <the changed lines>. Reply 'approve' to restart." Her authenticated "approve"
- *      on that thread approves exactly the content the email described (a newer change gets its own email).
- *   2. A named stop, TLC_SEND_PAUSED, is reported to Boss OS Open Loops through its one-call reporter
- *      (services/openLoops.ts; a row seq23/west-peek-os#TLC_SEND_PAUSED), and posted cleared (cleared: true) once the
- *      gate opens again. Each report is also on the event spine (`tlc.send_paused`).
- * A code change that alters brand copy therefore pauses sending AND tells her, in the same pass.
+ * Now, while the pitch or the playbook is CHANGED since it was approved:
+ *   1. Wynn sends one email per new content (de-duplicated on the hashes), then a reminder at the reminder cadence
+ *      (every REMIND_EVERY_HOURS, weekdays 9 to 5 Central). Each says since when, and the one action: approve the
+ *      new words on the Learning Club page.
+ *   2. A named stop, TLC_SEND_PAUSED, is reported to Boss OS Open Loops (services/openLoops.ts), cleared once the
+ *      words are approved. Each report is also on the event spine (`tlc.send_paused`).
+ *   3. `sendPauseLine` puts the same sentence in Monday's roundup and the chiefs' morning request.
+ * Answering by email stopped approving anything on 14 Dec 2026 (#733): the route below is no longer called, and no
+ * message here may ask for a reply.
  */
 
 export const SEND_PAUSE_REF_RE = /\bTLP-[A-Z0-9]{6}\b/;
@@ -43,15 +46,30 @@ async function reportStop(env: Env, stop: { why: string } | null): Promise<strin
   const out = await reportToOpenLoops({
     repo: OPEN_LOOPS_REPO,
     business: OPEN_LOOPS_BUSINESS,
-    finish: "Learning Club brand emails are sending again",
+    finish: "Learning Club brand emails are approved again",
     known: ["TLC_SEND_PAUSED"],
     stops: stop ? [{ code: "TLC_SEND_PAUSED", why: stop.why }] : [],
-    words: { TLC_SEND_PAUSED: { title: "Learning Club brand emails are paused", next_step: "Reply approve to Wynn's paused-emails email", owner: "sequoia" } },
+    words: { TLC_SEND_PAUSED: { title: "Learning Club brand emails are paused", next_step: "Approve the new words on the Learning Club page", owner: "sequoia" } },
   }, { url: env.WP_OS_BOSS_OPEN_LOOPS_URL ?? "", token: env.WP_OS_BOSS_OPEN_LOOPS_TOKEN ?? "" }).catch((err) => ({ line: `open loops: not sent (${err instanceof Error ? err.message : String(err)})` }));
   return out.line;
 }
 
-interface PauseNotice { key: string; ref: string; at: string; pitch: string; playbook: string }
+/** `at` is the latest notice; `since` when this pause began (a newer change does not restart it). */
+interface PauseNotice { key: string; ref: string; at: string; pitch: string; playbook: string; since?: string; remindedAt?: string }
+
+const readNotice = (raw: string | null | undefined): PauseNotice | null => {
+  try { return JSON.parse(raw ?? "null") as PauseNotice | null; } catch { return null; }
+};
+const sinceOf = (n: PauseNotice): string => n.since ?? n.at;
+export const PAUSE_ACTION = "approve the new words on the Learning Club page";
+
+/** What waits for a partner because its words changed since it was approved; null = nothing does. */
+function changedContent(settings: Record<string, string | null>, hashes: { pitch: string; playbook: string; pitchWords?: string; pitchTemplate?: string; playbookWords?: string }): { pitch: boolean; playbook: boolean; what: string } | null {
+  const pitch = pitchApprovalState(settings, hashes as Parameters<typeof pitchApprovalState>[1]) === "CHANGED";
+  const playbook = approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) === "CHANGED";
+  if (!pitch && !playbook) return null;
+  return { pitch, playbook, what: pitch && playbook ? "the brand pitch and the sales playbook" : pitch ? "the brand pitch" : "the sales playbook" };
+}
 
 const mintRef = (): string => {
   const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -66,6 +84,18 @@ async function putSetting(env: Env, key: string, value: string | null, by: strin
   if (value === null) { await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(key).run(); return; }
   await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value, set_by, set_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at")
     .bind(key, value, by, new Date().toISOString()).run();
+}
+
+/** While brand email waits for a partner's approval: since when, and the one action. null = it is not waiting. */
+export async function sendPauseLine(env: Env, now: Date): Promise<string | null> {
+  const { contentHashes, tlcSettings } = await import("./learningClub");
+  const settings = await tlcSettings(env);
+  const held = changedContent(settings, await contentHashes(env));
+  if (!held) return null;
+  const notice = settings[PAUSE_RAISED_SETTING] ? readNotice(settings[PAUSE_NOTICE_SETTING]) : null;
+  const since = notice ? ` since ${dayWords(new Date(sinceOf(notice)))}` : "";
+  const hold = brandRestartHold(settings, now);
+  return `Brand emails are paused${since}: ${held.what} changed and waits for a partner's approval. One action: ${PAUSE_ACTION} (${TLC_SEND_SWITCH_URL}).${hold ? ` Approving now does not send early: ${hold}.` : ""}`;
 }
 
 /** The changed lines, in plain words: what is new or reworded, and what went. PURE. */
@@ -87,24 +117,42 @@ export function changedLines(before: string | null, now: string, max = 12): stri
 export async function tellSendPause(env: Env, now: Date, firmScope: string, gate: { open: boolean }): Promise<string> {
   const { contentHashes, contentTexts, emailOwner, tlcSettings } = await import("./learningClub");
   const raised = await getSetting(env, PAUSE_RAISED_SETTING);
-  if (gate.open) {
-    if (!raised) return "sending is on";
+  const settings = await tlcSettings(env);
+  const hashes = await contentHashes(env);
+  const held = gate.open ? null : changedContent(settings, hashes);
+  if (!held) {
+    if (!raised) return gate.open ? "sending is on" : "sending is off for another reason (no content change to tell her about)";
     await putSetting(env, PAUSE_RAISED_SETTING, null, "tlc_drip");
     const reported = await reportStop(env, null);
     await appendEvent(env, { eventType: "tlc.send_paused", actorType: "system", actorId: "tlc_drip", objectType: "open_loop", objectId: SEND_PAUSE_LOOP, firmScope, payload: { loop: SEND_PAUSE_LOOP, cleared: true, ref: raised, open_loops: reported } });
-    return `brand sending reopened; ${SEND_PAUSE_LOOP} cleared (${reported})`;
+    return `brand ${gate.open ? "sending reopened" : "words approved"}; ${SEND_PAUSE_LOOP} cleared (${reported})`;
   }
-  const settings = await tlcSettings(env);
-  const hashes = await contentHashes(env);
-  const pitch = pitchApprovalState(settings, hashes) === "CHANGED";
-  const playbook = approvalState(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) === "CHANGED";
-  if (!pitch && !playbook) return "sending is off for another reason (no content change to tell her about)";
+  const { pitch, playbook, what } = held;
+  const hold = brandRestartHold(settings, now);
   const key = `${pitch ? hashes.pitch : "-"}|${playbook ? hashes.playbook : "-"}`;
-  const last = (() => { try { return JSON.parse(settings[PAUSE_NOTICE_SETTING] ?? "null") as PauseNotice | null; } catch { return null; } })();
-  if (last?.key === key) return `paused; she was told on ${last.at.slice(0, 10)} (${last.ref})`;
+  const last = raised ? readNotice(settings[PAUSE_NOTICE_SETTING]) : null;
+  if (last?.key === key) {
+    const quiet = now.getTime() - Date.parse(last.remindedAt ?? last.at) < REMIND_EVERY_HOURS * 3_600_000;
+    if (quiet || !inReminderWindow(now)) return `paused; she was told on ${last.at.slice(0, 10)} (${last.ref})`;
+    const began = dayWords(new Date(sinceOf(last)));
+    const reminded = await emailOwner(env, {
+      employee: "Wynn",
+      email: {
+        what: `Brand emails are still paused · ${last.ref}`,
+        tldr: `Brand emails have been paused since ${began}: ${what} changed. Approve the new words on the Learning Club page.`,
+        tldrBullets: ["Approve on the Learning Club page"],
+        sections: [{ label: "Until then", bullets: ["Nothing goes to a brand", ...(hold ? [`Approving now does not send early: ${hold}`] : [])] }],
+        details: `${TLC_SEND_SWITCH_URL}\n\nRef ${last.ref}`,
+      },
+      objectType: "tlc_send_pause", objectId: last.ref, cardId: null, cardKind: null, firmScope,
+    });
+    if (reminded.length === 0) return "paused; the reminder could not be sent, the next pass tries again";
+    await putSetting(env, PAUSE_NOTICE_SETTING, JSON.stringify({ ...last, remindedAt: now.toISOString() }), "aie_wynn");
+    return `paused since ${began}; reminded (${last.ref})`;
+  }
+  const since = last ? sinceOf(last) : now.toISOString();
 
   const texts = await contentTexts(env);
-  const what = pitch && playbook ? "the brand pitch and the sales playbook" : pitch ? "the brand pitch" : "the sales playbook";
   const lines = [
     ...(pitch ? changedLines(settings[APPROVED_TEXT_SETTING.pitch] ?? null, texts.pitch).map((l) => `Pitch · ${l}`) : []),
     ...(playbook ? changedLines(settings[APPROVED_TEXT_SETTING.playbook] ?? null, texts.playbook).map((l) => `Playbook · ${l}`) : []),
@@ -114,22 +162,22 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
     employee: "Wynn",
     email: {
       what: `Brand emails are paused · ${ref}`,
-      tldr: `Brand emails are paused: ${what} changed on ${dayWords(now)}. Reply 'approve' to restart.`,
-      tldrBullets: ["Reply \"approve\" to restart sending"],
+      tldr: `Brand emails are paused since ${dayWords(new Date(since))}: ${what} changed. Approve the new words on the Learning Club page.`,
+      tldrBullets: ["Approve on the Learning Club page"],
       sections: [
         { label: "What changed", bullets: lines.slice(0, 6) },
-        { label: "On your word", bullets: ["\"approve\" approves exactly the content this email describes", "Emails you already approved are kept, and go on the next pass", "Until then, nothing goes to a brand"] },
+        { label: "Until then", bullets: ["Nothing goes to a brand", "A reply to this email approves nothing; the page does", ...(hold ? [`Approving now does not send early: ${hold}`] : [])] },
       ],
       // "In full" only when the list above was cut (6 Nov 2026 live read: four short lines told twice).
-      details: [...(lines.length > 6 || lines.some((l) => l.length > 220) ? ["What changed, in full:", ...lines, ""] : []), `Ref ${ref}`].join("\n"),
+      details: [...(lines.length > 6 || lines.some((l) => l.length > 220) ? ["What changed, in full:", ...lines, ""] : []), TLC_SEND_SWITCH_URL, "", `Ref ${ref}`].join("\n"),
     },
     objectType: "tlc_send_pause", objectId: ref, cardId: null, cardKind: null, firmScope,
   });
   if (sent.length === 0) return "paused; the notice to her could not be sent, the next pass tries again";
-  const notice: PauseNotice = { key, ref, at: now.toISOString(), pitch: hashes.pitch, playbook: hashes.playbook };
+  const notice: PauseNotice = { key, ref, at: now.toISOString(), since, pitch: hashes.pitch, playbook: hashes.playbook };
   await putSetting(env, PAUSE_NOTICE_SETTING, JSON.stringify(notice), "aie_wynn");
   await putSetting(env, PAUSE_RAISED_SETTING, ref, "aie_wynn");
-  const reported = await reportStop(env, { why: `${what} changed on ${dayWords(now)}; her approval of the old text no longer holds` });
+  const reported = await reportStop(env, { why: `${what} changed on ${dayWords(now)}; her approval of the old text no longer holds; paused since ${dayWords(new Date(since))}` });
   await appendEvent(env, { eventType: "tlc.send_paused", actorType: "ai_employee", actorId: "aie_wynn", objectType: "open_loop", objectId: SEND_PAUSE_LOOP, firmScope, payload: { loop: SEND_PAUSE_LOOP, cleared: false, ref, changed: what, open_loops: reported } });
   return `paused; she was told (${ref}): ${what} changed (${reported})`;
 }
