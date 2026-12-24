@@ -191,6 +191,11 @@ const HAND_ON: BlockAction = {
   hint: "Pick a different employee. They start it again from the beginning, with a note saying why it moved.",
 };
 
+/** "once", "twice", "3 times": a block states the count it was given, never a fixed one (24 Dec 2026). */
+function timesInWords(n: number): string {
+  return n === 1 ? "once" : n === 2 ? "twice" : n === 3 ? "three times" : `${n} times`;
+}
+
 export interface BlockFacts {
   /** The assignment, in the words it was given in. */
   trying: string;
@@ -198,6 +203,8 @@ export interface BlockFacts {
   employee: string;
   /** The employee's own question or account, where the reason has one. */
   detail?: string;
+  /** How many runs the card actually took. Left out when the caller does not know: no count is stated. */
+  attempts?: number;
   /** The page a permission block is about. */
   url?: string;
   /** Overrides the catalogue's default when the work belongs to Scooter's office. */
@@ -269,7 +276,7 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
   }),
 
   tried_and_could_not_finish: (f) => ({
-    stopped: `${f.employee} tried three times and could not get this done.`,
+    stopped: `${f.employee} ${f.attempts ? `tried ${timesInWords(f.attempts)} and ` : ""}could not get this done.`,
     needed: f.detail?.trim() || `Tell ${f.employee} what to do differently, change what you asked for, or drop it.`,
     who: f.who ?? "SEQUOIA",
     actions: [

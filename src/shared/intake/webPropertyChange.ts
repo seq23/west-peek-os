@@ -348,9 +348,18 @@ export function partsFromHosts(propertyHost: string | null | undefined, request:
  * least one sentence of its own — then each slice is the shared sentences plus its own, in the
  * order written. Otherwise every repo gets the whole request (its SITES line still scopes it).
  * Pure and deterministic, like everything else read at the door.
+ *
+ * ONE NEWLINE IS A SOFT WRAP (24 Dec 2026). A mail client breaks a long line in the middle of a
+ * sentence; splitting there gave one repo half a sentence and every repo the tail. A sentence ends
+ * at its punctuation, a blank line, a line ending in a colon, or where the next list item starts.
  */
 export function slicesByRepo(request: string, repos: readonly string[], registry: readonly WebProperty[] = WEB_PROPERTIES): Map<string, string> {
-  const sentences = request.replace(/\r/g, "").split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter((x) => x.length > 0);
+  const sentences = request
+    .replace(/\r/g, "")
+    .split(/\n[ \t]*\n\s*|(?<=:)[ \t]*\n|\n(?=[ \t]*(?:[-*•–]|\d{1,2}[.)])[ \t])/)
+    .flatMap((block) => block.replace(/[ \t]*\n[ \t]*/g, " ").split(/(?<=[.!?])\s+/))
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0);
   const owner = sentences.map((sentence) => {
     const inIt = [...new Set(propertiesIn(sentence, registry).map((p) => p.repo))];
     return inIt.length === 1 && repos.includes(inIt[0]!) ? inIt[0]! : null;

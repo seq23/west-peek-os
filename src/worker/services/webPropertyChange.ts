@@ -751,12 +751,15 @@ export function notGreenParts(parts: readonly Pick<WebPropertyChangePart, "repo"
     .map((p) => `${p.repo} ${p.pr_url ? `${p.check_state ?? "PENDING"} (${p.pr_url})` : "has no PR yet"}`);
 }
 
-function partPayload(p: WebPropertyChangePart): LocalJobPart {
+function partPayload(p: WebPropertyChangePart, registry: Awaited<ReturnType<typeof loadRegistry>>): LocalJobPart {
   return {
     repo: p.repo,
     property_host: p.property_host,
-    sites: sitesOf(p.property_host),
-    pages_hosts: pagesHostsOf(p.property_host),
+    // The Mac clones a repo it has not checked out from this name alone. A part without it failed
+    // the whole PLAN in one second (24 Dec 2026).
+    github_repo: registry.find((e) => e.repo === p.repo)?.githubRepo ?? null,
+    sites: sitesOf(p.property_host, registry),
+    pages_hosts: pagesHostsOf(p.property_host, registry),
     ask: p.ask,
     pr: p.pr_url ? { url: p.pr_url, number: p.pr_number, branch: p.branch, check_state: p.check_state, check_green_at: p.check_green_at, preview_url: p.preview_url } : null,
     merge_sha: p.merge_sha,
@@ -1091,7 +1094,7 @@ export async function parkPhase(
     other_open_jobs: phase === "BUILD" ? await otherOpenJobsOnRepo(env, card.id, row.target_repo) : [],
     // #611: the builder names what it filled against this list, word for word — never a diff of two wordings.
     missing_before: phase === "BUILD" ? await missingFor(env, card.id) : [],
-    ...(parts.length ? { parts: parts.map(partPayload) } : {}),
+    ...(parts.length ? { parts: parts.map((p) => partPayload(p, registry)) } : {}),
     queue_max_seconds: spec.queueMaxSeconds,
   };
   /*

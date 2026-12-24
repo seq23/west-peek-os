@@ -61,6 +61,15 @@ describe("every block reads as one plain sentence", () => {
     for (const a of audited) expect(a.problems, `${a.reason}: ${a.problems.join("; ")}`).toEqual([]);
   });
 
+  it("says how many times a card was really tried, and states no count it was not given", () => {
+    const facts = { trying: "Publish the page", employee: "Porter" };
+    const stopped = (attempts?: number) => describeBlock("tried_and_could_not_finish", { ...facts, attempts }).stopped;
+    expect(stopped(1)).toContain("tried once");
+    expect(stopped(2)).toContain("tried twice");
+    expect(stopped(3)).toContain("tried three times");
+    expect(stopped(undefined)).not.toMatch(/tried|times|once|twice/);
+  });
+
   it("refuses the sentences that were actually on cards before this", () => {
     // Every one of these is a real stored reason from this repo or from production.
     const real = [

@@ -1451,7 +1451,7 @@ export async function sweepOnce(
             vendorWords: lane.failure.vendorWords,
             raw: lane.raw,
           }
-        : { reason: "tried_and_could_not_finish", trying: card.title, employee, who },
+        : { reason: "tried_and_could_not_finish", trying: card.title, employee, who, attempts: card.work_attempts },
       now,
     );
     // A Productions notice goes to Scooter's desk; a seat that never answered is not his to clear, so it stays on hers (the block).
