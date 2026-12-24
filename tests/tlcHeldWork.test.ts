@@ -36,6 +36,8 @@ const lastRun = async () => {
   return JSON.parse(row!.work_json) as { owed: number; done: number; off?: boolean };
 };
 const wrenReads = async () => (await prepareSupervision(env, "aie_wren", "west-peek", NOW)).text;
+// Wren's list names a job by what it is called, not by its key.
+const DRIP_JOB = "The Learning Club: drip every half hour (Wynn)";
 
 beforeAll(async () => {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -62,14 +64,14 @@ describe("a held email is owed and not done", () => {
   it("the changed words hold the due email, and Wren's daily check lists the drip job", async () => {
     await deal("tld_heldco", "Held Co");
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A different evening' WHERE id = 'tlc_2027-01'").run();
-    expect(await wrenReads()).not.toContain("tlc_drip");
+    expect(await wrenReads()).not.toContain(DRIP_JOB);
     await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
     const work = await lastRun();
     expect(work.off).toBeFalsy();
     expect(work.done).toBe(0);
     expect(work.owed).toBeGreaterThan(0);
     expect(sends).toHaveLength(0);
-    expect(await wrenReads()).toContain("tlc_drip");
+    expect(await wrenReads()).toContain(`${DRIP_JOB}. 0 of 1 done`);
   });
 });
 
@@ -78,7 +80,9 @@ describe("a follow-up queued before the retirement", () => {
     await approve();
     await deal("tld_queuedco", "Queued Co");
     await env.WP_OS_DB.prepare("UPDATE tlc_deal SET drip_step = 1, next_send_at = NULL WHERE id = 'tld_queuedco'").run();
-    await fileDraft(env, { id: "tld_queuedco", brand: "Queued Co", contact_email: "pat@queuedco.example", drip_step: 1 }, { subject: "Queued Co + a small room", text: "Hi Pat,\n\nOld words." });
+    await fileDraft(env, { id: "tld_queuedco", brand: "Queued Co", contact_email: "pat@queuedco.example", drip_step: 1 }, { subject: "Queued Co + a small room", text: "Hi Pat,\n\nOld words." }, "west-peek", null, [],
+      // Its first email is on a conversation in her mailbox, as any queued follow-up's was.
+      async () => ({ threadId: "th_queuedco", messageId: "first@mail.gmail.example", subject: "Queued Co + a small room", references: [] }));
     const row = async () => (await env.WP_OS_DB.prepare("SELECT m.held_reason, c.state AS card, r.id, r.destination, r.payload_json, r.state AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_queuedco'").first<{ held_reason: string | null; card: string; id: string; destination: string; payload_json: string; request: string }>())!;
     expect(await brandMailRefusal(env, await row(), NOW)).toMatchObject({ code: "tlc_not_approved_text", reason: FOLLOW_UPS_OFF });
     await runDrip(env, NOW, "west-peek", DRIP_DEPS);
@@ -110,7 +114,7 @@ describe("sending turned off by a partner", () => {
     await setting("brand_send", "off");
     await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
     expect(await lastRun()).toMatchObject({ owed: 0, done: 0, off: true });
-    expect(await wrenReads()).not.toContain("tlc_drip");
+    expect(await wrenReads()).not.toContain(DRIP_JOB);
     sends.length = 0;
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A fourth evening' WHERE id = 'tlc_2027-01'").run();
     await tellSendPause(env, NOW, "west-peek", { open: false });

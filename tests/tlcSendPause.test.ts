@@ -103,7 +103,7 @@ describe("brand email held for a partner's approval says so until it is approved
     await changeAngle("A hands-on evening for people who build.");
     await runDrip(env, later(96), "west-peek", DRIP_DEPS); // Monday 9 November
     expect(said()).toHaveLength(1);
-    expect(said()[0]!.text).toContain("since November 12, 2026");
+    expect(said()[0]!.text).toContain("since November 5, 2026");
   });
 
   it("Monday's roundup leads with the pause, its date and the one action", async () => {

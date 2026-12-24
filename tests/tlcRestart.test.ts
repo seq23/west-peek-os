@@ -64,7 +64,7 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-20T15:00:00.000Z"));
   t = await createTestDb();
-  env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_AI_EMAIL_EXTERNAL: "enabled", WP_OS_PUBLIC_URL: "https://os.joinwestpeek.com", NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_AI_EMAIL_EXTERNAL: "enabled", WP_OS_PUBLIC_URL: "https://os.joinwestpeek.com", WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
   await contactsAreChecked(t.db);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const read = sentMailbox(String(url));
