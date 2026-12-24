@@ -51,7 +51,7 @@ async function approvedFollowUp(brand: string, opts: { first?: string; event?: s
   await sql("INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, sent_at) VALUES (?1, ?2, 0, ?3, 'x', 'SENT', ?4)", `tdm_${brand}_0`, deal, `${brand} + a small room in New York`, first).run();
   await pass(new Date(Date.parse(due) + 60_000));
   const row = await sql("SELECT id, state, held_reason, effect_request_id, approval_card_id FROM tlc_drip_message WHERE deal_id = ?1 AND step = 1", deal).first<Omit<Queued, "deal" | "email">>();
-  expect(row, `${brand} has a follow-up waiting`).toMatchObject({ state: "AWAITING_APPROVAL" });
+  expect(row, `${brand} has a follow-up waiting: ${row?.held_reason}`).toMatchObject({ state: "AWAITING_APPROVAL" });
   expect(sentTo(brand.toLowerCase()), "drafted, not yet sent").toHaveLength(0);
   await setting(BRAND_RESUME_SETTING, RELEASE);
   return { ...row!, deal, email };
@@ -66,7 +66,7 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-20T15:00:00.000Z"));
   t = await createTestDb();
-  env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_AI_EMAIL_EXTERNAL: "enabled", WP_OS_PUBLIC_URL: "https://os.joinwestpeek.com", NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_AI_EMAIL_EXTERNAL: "enabled", WP_OS_PUBLIC_URL: "https://os.joinwestpeek.com", NEVERBOUNCE_API_KEY: "nb_test" } as Env;
   await contactsAreChecked(t.db);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const read = sentMailbox(String(url));
@@ -138,7 +138,11 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
 
   it("at the release, a brand that replied gets nothing and a sequence past day 14 stays stopped", async () => {
     const answered = await approvedFollowUp("Answeredco");
+    // Drafting the next brand lifts the hold for a moment, so this one is claimed away from that pass.
+    const claim = (at: string | null) => sql("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", answered.id, at).run();
+    await claim("2099-01-01T00:00:00.000Z");
     const old = await approvedFollowUp("Oldco", { first: "2026-12-05T15:00:00.000Z" });
+    await claim(null);
     await sql("UPDATE tlc_deal SET stop_reason = 'REPLIED' WHERE id = ?1", answered.deal).run();
     await pass(AT);
     expect(sentTo("answeredco").length + sentTo("oldco").length).toBe(0);
@@ -170,16 +174,23 @@ describe("what never goes, refused where the email leaves", () => {
     expect(sentTo("inboxco")).toHaveLength(0);
   });
 
-  it("an email that repeats our own research note about the brand, which the drip then holds with why", async () => {
+  it("an email that repeats our own research note never goes: the drip writes it again without it", async () => {
     const m = await approvedFollowUp("Noteco");
     const note = "likely has a small devrel budget and no events lead yet";
     await sql("UPDATE tlc_deal SET why_fit = ?2 WHERE id = ?1", m.deal, note).run();
     const stored = await sql("SELECT payload_json FROM external_effect_request WHERE id = ?1", m.effect_request_id).first<{ payload_json: string }>();
     const payload = JSON.parse(stored!.payload_json) as { text: string };
     await sql("UPDATE external_effect_request SET payload_json = ?2 WHERE id = ?1", m.effect_request_id, JSON.stringify({ ...payload, text: `I am writing because ${note}.\n\n${payload.text}` })).run();
+    vi.setSystemTime(AT);
+    await expect(send(m)).rejects.toMatchObject({ code: "tlc_internal_note" });
     await pass(AT);
     expect(sentTo("noteco")).toHaveLength(0);
-    expect(await message(m.id)).toMatchObject({ state: "HELD", held_reason: expect.stringContaining("our own research note") });
+    // The same pass files a fresh draft in the refused one's place; the refused words are never the ones that go.
+    const after = await sql("SELECT effect_request_id FROM tlc_drip_message WHERE id = ?1", m.id).first<{ effect_request_id: string }>();
+    expect(after!.effect_request_id).not.toBe(m.effect_request_id);
+    await pass(new Date(AT.getTime() + 20 * 60_000));
+    expect(sentTo("noteco")).toHaveLength(1);
+    expect(JSON.stringify(sentTo("noteco"))).not.toContain("small devrel budget");
   });
 });
 

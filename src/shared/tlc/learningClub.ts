@@ -676,16 +676,17 @@ export function signedBrandEmail(words: string, ps: string | null = null): strin
 const NOTE_RUN_WORDS = 6;
 const wordsOf = (s: string): string[] => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean);
 export function carriesInternalNote(text: string, note: string | null | undefined, ownText = ""): boolean {
-  const words = wordsOf(note ?? "");
-  const n = Math.min(NOTE_RUN_WORDS, words.length);
-  if (n < 4) return false;
   const body = ` ${wordsOf(text).join(" ")} `;
   const own = ` ${wordsOf(ownText).join(" ")} `;
-  for (let i = 0; i + n <= words.length; i += 1) {
-    const run = ` ${words.slice(i, i + n).join(" ")} `;
-    if (body.includes(run) && !own.includes(run)) return true;
-  }
-  return false;
+  const words = wordsOf(note ?? "");
+  // A whole sentence of the note pasted on its own is as much a leak as a long run of it.
+  const runs = (note ?? "").split(/[.!?;]+\s+/).map(wordsOf);
+  const n = Math.min(NOTE_RUN_WORDS, words.length);
+  for (let i = 0; i + n <= words.length; i += 1) runs.push(words.slice(i, i + n));
+  return runs.some((r) => {
+    const run = ` ${r.join(" ")} `;
+    return r.length >= 4 && body.includes(run) && !own.includes(run);
+  });
 }
 
 /**

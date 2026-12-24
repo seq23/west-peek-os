@@ -144,7 +144,10 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
         what: `Brand emails are still paused · ${last.ref}`,
         tldr: `Brand emails have been paused since ${began}: ${what} changed. Approve the new words on the Learning Club page.`,
         tldrBullets: ["Approve on the Learning Club page"],
-        sections: [{ label: "Until then", bullets: ["Nothing goes to a brand", ...(hold ? [`Approving now does not send early: ${hold}`] : [])] }],
+        sections: [
+          { label: "What changed", bullets: [`Still waiting for a partner to approve: ${what}`] },
+          { label: "Until then", bullets: ["Nothing goes to a brand", ...(hold ? [`Approving now does not send early: ${hold}`] : [])] },
+        ],
         details: `${TLC_SEND_SWITCH_URL}\n\nRef ${last.ref}`,
       },
       objectType: "tlc_send_pause", objectId: last.ref, cardId: null, cardKind: null, firmScope,
