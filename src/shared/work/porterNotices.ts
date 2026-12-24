@@ -1,5 +1,6 @@
 import { ACTION_REQUIRED, SUBJECT_MAX, type ActionAsk } from "../email/execEmail";
 import type { Ask } from "./approvalReply";
+import { etaDay } from "./blocks";
 import type { MissingMaterial } from "./missingMaterials";
 
 /**
@@ -323,7 +324,7 @@ const MAX_LINES = 6;
 /**
  * THE STAGE, IN PLAIN WORDS, IN THE SUBJECT AND THE FIRST LINE (owner, 23 Sep 2026: "the word
  * 'blocked' should only be used when he is blocked by something … the next email should have said
- * 'preview done'"). One word-set per notice kind; "Blocked" belongs to STUCK alone.
+ * 'preview done'"). One word-set per notice kind; "We're on it" belongs to STUCK alone.
  */
 export const STAGE = {
   RECEIVED: "Got it",
@@ -333,7 +334,7 @@ export const STAGE = {
   PREVIEW: "Preview ready",
   REBUILD: "New preview ready",
   QUESTION: "A question for you",
-  STUCK: "Blocked",
+  STUCK: "We're on it",
   /** The Mac that builds is asleep (28 Sep 2026): the work waits, it is not blocked, and the subject never says so. */
   ASLEEP: "Waiting for the Mac",
   DONE: "Live",
@@ -529,12 +530,12 @@ export function questionNotice(input: { title: string; question: readonly string
   return { what: stageSubject(input.title, STAGE.QUESTION), tldr: `${STAGE.QUESTION}.`, ask: { reply: "Reply to this email with your answer to the question below, and I carry on", ifSilent: "I keep building everything the question does not touch and ask again in a couple of days" }, tldrBullets: [], sections };
 }
 
-/** STUCK — the one notice that says "Blocked", and says by what, in one line. Pure. */
-export function stuckNotice(input: { title: string; blockedBy: string; next: string; previewLine: string | null; cardId: string }): NoticeEmail {
+/** STUCK — a fault on our side: "we're on it" with the day, and what stopped it in one line. Never "Blocked" to a partner. Pure. */
+export function stuckNotice(input: { title: string; blockedBy: string; next: string; previewLine: string | null; cardId: string; now?: Date }): NoticeEmail {
   const sections: NoticeEmail["sections"] = [{ label: "What happens next", bullets: [clauseLine(input.next, 200)] }];
   if (input.previewLine) sections.push({ label: "Current preview", bullets: [input.previewLine] });
   sections.push(ON_THE_CARD(input.cardId));
-  return { what: stageSubject(input.title, STAGE.STUCK), tldr: `Blocked: ${clauseLine(input.blockedBy, 200)}`, tldrBullets: [], sections };
+  return { what: stageSubject(input.title, STAGE.STUCK), tldr: `We're on it, ETA ${etaDay(input.now ?? new Date())}. What stopped it: ${clauseLine(input.blockedBy, 200)}`, tldrBullets: [], sections };
 }
 
 /** DONE — it is live; where, and anything still missing. Proof stays on the card. Pure. */

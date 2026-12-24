@@ -12,6 +12,8 @@ export interface Env {
   ASSETS: Fetcher;
   /** local | preview | production */
   WP_OS_ENV: string;
+  /** Which build is live and when it was uploaded (Cloudflare version metadata binding). Absent locally. */
+  WP_OS_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
   /**
    * Provider credentials (P16). Names only — values live in the encrypted vault and are
    * injected as Worker secrets by the operator. Absent in every current environment, which is

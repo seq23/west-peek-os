@@ -130,7 +130,7 @@ describe("the preview email (owner's spec, 23 Sep 2026)", () => {
   });
 });
 
-describe("every notice names its stage, and only STUCK says \"Blocked\"", () => {
+describe("every notice names its stage, and no partner notice says \"Blocked\"", () => {
   const line = currentPreviewLine(ROW_GREEN);
   const notices: Array<[string, NoticeEmail]> = [
     [STAGE.PLAN, planNotice({ title: "T", asks: SIX_ASKS.slice(0, 1), missing: [], previewLine: line, cardId: "wc_1" })],
@@ -141,13 +141,13 @@ describe("every notice names its stage, and only STUCK says \"Blocked\"", () => 
     [STAGE.STUCK, stuckNotice({ title: "T", blockedBy: "the Mac has been asleep for 46 minutes", next: "Sequoia has been told.", previewLine: line, cardId: "wc_1" })],
   ];
   for (const [stage, n] of notices) {
-    it(`${stage}: the subject is "<title>: ${stage}", the preview link rides on it, and "blocked" appears only if it is STUCK`, () => {
+    it(`${stage}: the subject is "<title>: ${stage}", the preview link rides on it, and it never says "blocked"`, () => {
       const r = render(n);
       expect(r.subject).toBe(`${stage === STAGE.DONE || stage === STAGE.STUCK ? "" : "ACTION REQUIRED: "}Porter: T: ${stage}`);
       expect(r.text).toMatch(/https:\/\/work-wpc-c9e36e8b\.west-peek-community\.pages\.dev/);
       const said = `${r.subject}\n${r.text}`.replace(/card wc_\S+/g, "");
-      if (stage === STAGE.STUCK) expect(r.text).toMatch(/^\*\*TL;DR:\*\* Blocked: the Mac has been asleep for \*\*46\*\* minutes/);
-      else expect(said).not.toMatch(/blocked/i);
+      if (stage === STAGE.STUCK) expect(r.text).toMatch(/^\*\*TL;DR:\*\* We're on it, ETA (Mon|Tues|Wednes|Thurs|Fri)day\. What stopped it: the Mac has been asleep for \*\*46\*\* minutes/);
+      expect(said).not.toMatch(/blocked/i);
       expect(lintExecEmail(r.subject, r.text, "Porter")).toEqual([]);
     });
   }
@@ -395,5 +395,25 @@ describe("pagePathsFrom / withChangedPages — the preview links each changed pa
     expect(withChangedPages(root, null)).toBe(root);
     expect(withChangedPages(`${root} · https://x.other.pages.dev`, JSON.stringify(["/entry"]))).toBe(`${root} · https://x.other.pages.dev`);
     expect(withChangedPages(null, JSON.stringify(["/entry"]))).toBeNull();
+  });
+});
+
+describe("a fault of ours reads \"we're on it\" with a day, and asks nothing of a partner", () => {
+  it("the day is two working days out, skipping the weekend, in Central time", async () => {
+    const { etaDay } = await import("../src/shared/work/blocks");
+    expect(etaDay(new Date("2026-12-22T15:00:00Z")), "Tuesday").toBe("Thursday");
+    expect(etaDay(new Date("2026-12-24T15:00:00Z")), "Thursday").toBe("Monday");
+    expect(etaDay(new Date("2026-12-26T15:00:00Z")), "Saturday").toBe("Tuesday");
+    expect(etaDay(new Date("2026-12-23T03:00:00Z")), "Tuesday evening in Chicago").toBe("Thursday");
+  });
+  it("a re-ask for our own fault carries no ask and never says waiting on you or blocked", async () => {
+    const { reAskEmail } = await import("../src/shared/work/blocks");
+    const base = { nag: 2, days: 4, title: "T", cardId: "wc_1", needed: "The job stopped part way.", nextAskAt: "2026-12-29T15:00:00Z", now: new Date("2026-12-22T15:00:00Z") };
+    const ours = reAskEmail({ ...base, onUs: true });
+    expect(ours.what).toBe("T: we're on it");
+    expect(ours.tldr).toBe("We're on it, ETA Thursday. Nothing for you to do.");
+    expect(ours.ask).toBeUndefined();
+    expect(JSON.stringify(ours)).not.toMatch(/waiting on you|blocked/i);
+    expect(reAskEmail(base).ask, "a real question still asks").toBeDefined();
   });
 });

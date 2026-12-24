@@ -92,6 +92,13 @@ export const ASSIGNING_PARTNERS: readonly string[] = PARTNER_EMAILS;
  */
 export const TRUSTED_AUTHSERV_ID = "mx.cloudflare.net";
 
+/**
+ * D6 (24 Dec 2026): mail the info inbox sweep FETCHED ITSELF out of the firm's Google mailbox never passed
+ * Cloudflare, so Google's verdict is the receiving resolver's there. Only code that did the fetching may ask for
+ * it (`fromFirmMailbox`); a message that arrived at os@ and carries a Google verdict is still refused.
+ */
+export const FIRM_MAILBOX_AUTHSERV_ID = "mx.google.com";
+
 export interface AuthenticationVerdict {
   spf: string;
   dkim: string;
@@ -139,6 +146,7 @@ function resultsOf(segment: string, method: string): Array<{ result: string; ide
     const identity =
       /smtp\.mailfrom\s*=\s*([^\s;]+)/i.exec(tail)?.[1] ??
       /header\.d\s*=\s*([^\s;]+)/i.exec(tail)?.[1] ??
+      /header\.i\s*=\s*([^\s;]+)/i.exec(tail)?.[1] ??
       /header\.from\s*=\s*([^\s;]+)/i.exec(tail)?.[1] ??
       null;
     out.push({ result: m[1]!.toLowerCase(), identity: identity?.toLowerCase() ?? null });
@@ -208,6 +216,7 @@ function domainOf(address: string | null): string | null {
 export function authenticationVerdict(
   authenticationResults: string | null | undefined,
   fromAddress: string | null,
+  fromFirmMailbox = false,
 ): AuthenticationVerdict {
   const header = (authenticationResults ?? "").trim();
   if (!header) return NOT_PRESENT;
@@ -225,24 +234,25 @@ export function authenticationVerdict(
    * anything inside parentheses is ignored by every parser, so a forgery written there would not be
    * read as a verdict either. What is counted is the identifier in the position a verdict starts.
    */
+  const trusted = fromFirmMailbox ? FIRM_MAILBOX_AUTHSERV_ID : TRUSTED_AUTHSERV_ID;
   const withoutComments = header.replace(/\([^()]*\)/g, " ");
-  const occurrences = withoutComments.toLowerCase().split(TRUSTED_AUTHSERV_ID).length - 1;
+  const occurrences = withoutComments.toLowerCase().split(trusted).length - 1;
   if (occurrences === 0) {
     return {
       ...NOT_PRESENT,
-      reason: `the Authentication-Results header was not written by ${TRUSTED_AUTHSERV_ID}, so the verdict in it is the sender's own claim`,
+      reason: `the Authentication-Results header was not written by ${trusted}, so the verdict in it is the sender's own claim`,
     };
   }
   if (occurrences > 1) {
     return {
       ...NOT_PRESENT,
-      reason: `the message carries more than one Authentication-Results claiming to be ${TRUSTED_AUTHSERV_ID}, which only happens when somebody is forging one`,
+      reason: `the message carries more than one Authentication-Results claiming to be ${trusted}, which only happens when somebody is forging one`,
     };
   }
-  if (withoutComments.split(";")[0]?.trim().toLowerCase() !== TRUSTED_AUTHSERV_ID) {
+  if (withoutComments.split(";")[0]?.trim().toLowerCase() !== trusted) {
     return {
       ...NOT_PRESENT,
-      reason: `the verdict from ${TRUSTED_AUTHSERV_ID} is not the first in the header, so it is not the one the receiving resolver wrote`,
+      reason: `the verdict from ${trusted} is not the first in the header, so it is not the one the receiving resolver wrote`,
     };
   }
 
@@ -334,9 +344,11 @@ function partnerFirstName(address: string): string {
 export function mailAuthority(input: {
   fromHeader: string | null;
   authenticationResults: string | null;
+  /** D6: set by code, only for a message the sweep fetched from the firm's own Google mailbox. */
+  fromFirmMailbox?: boolean;
 }): MailAuthority {
   const from = addressIn(input.fromHeader);
-  const verdict = authenticationVerdict(input.authenticationResults, from);
+  const verdict = authenticationVerdict(input.authenticationResults, from, input.fromFirmMailbox === true);
 
   // ORDER MATTERS ONLY FOR THE MESSAGE, NEVER FOR THE OUTCOME: both conditions are required, so a
   // message failing both is refused once, with the reason a reader can act on first.
