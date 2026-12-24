@@ -1,5 +1,5 @@
 import { pauseForSpamComplaint } from "../src/worker/services/tlcSpamPause";
-import { planRefusal } from "../src/worker/services/tlcWords";
+import { approveWithEmailOne, dealWords, planRefusal } from "../src/worker/services/tlcWords";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -176,6 +176,20 @@ describe("only her approval, only the words she saw", () => {
     expect(again.summary).toContain("A changed note.");
   });
 
+  it("words changed while email 1 still waits for her replace the card, so she never reads the old ones", async () => {
+    const id = await brandOnPlan("Freshco");
+    await pass(0);
+    const old = (await card(id, 0))!.card;
+    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E3'", id, "Hello Pat,\n\nA newer note.").run();
+    await pass(0);
+    const now = (await card(id, 0))!;
+    expect(now.card, "a new card").not.toBe(old);
+    expect(now.card_state).toBe("pending_review");
+    expect(now.summary).toContain("A newer note.");
+    expect(await sql("SELECT state FROM approval_card WHERE id = ?1", old).first<{ state: string }>()).toMatchObject({ state: "rejected" });
+    expect(to("freshco")).toEqual([]);
+  });
+
   it("a follow-up whose words changed after email 1 went is held for her; neither version goes by itself", async () => {
     const id = await brandOnPlan("Laterco");
     await pass(0);
@@ -197,9 +211,42 @@ describe("only her approval, only the words she saw", () => {
     await approve(id, 0);
     await pass(0);
     await sql("UPDATE tlc_deal SET contact_email = 'sam@moveco.example', contact_name = 'Sam Example' WHERE id = ?1", id).run();
+    // The new person is a checked one, so the named-person rule is not what holds the follow-up.
+    await sql("INSERT INTO tlc_person_check (name_key, email, is_person, on_page, checked_at) VALUES ('sam example', 'sam@moveco.example', 1, 1, ?1)", day(0).toISOString()).run();
     await pass(3);
     await pass(6);
     expect(to("moveco")).toHaveLength(1);
+    expect((await card(id, 1))!, "the follow-up is not even offered for the new address").toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/did not go to this address/) });
+  });
+
+  it("approving with email 1 covers that address only, and files no decision for another", async () => {
+    const id = await brandOnPlan("Coverco");
+    await pass(0);
+    await approve(id, 0);
+    await pass(0);
+    const cardId = (await card(id, 0))!.card;
+    const decisions = async () => (await sql("SELECT COUNT(*) AS n FROM approval_decision WHERE approval_card_id = ?1", cardId).first<{ n: number }>())!.n;
+    const followup = { dealId: id, step: 1, cardId, destination: "sam@coverco.example", text: (await dealWords(env, id))!.followups[0]!.text };
+    const before = await decisions();
+    expect(await approveWithEmailOne(env, followup, "west-peek")).toBe(false);
+    expect(await decisions()).toBe(before);
+    expect(await approveWithEmailOne(env, { ...followup, destination: "pat@coverco.example" }, "west-peek"), "the same words to the same address are covered").toBe(true);
+  });
+
+  it("a follow-up she approved does not go to the old address after the brand's address changes", async () => {
+    const id = await brandOnPlan("Driftco");
+    await pass(0);
+    await approve(id, 0);
+    await pass(0);
+    await sql("UPDATE tlc_words SET body = 'Hello Pat,\n\nA newer second note.' WHERE deal_id = ?1 AND slot = 'E2'", id).run();
+    await pass(3);
+    await approve(id, 1);
+    await sql("UPDATE tlc_deal SET contact_email = 'sam@driftco.example' WHERE id = ?1", id).run();
+    await pass(4);
+    expect(to("driftco"), "only email 1").toHaveLength(1);
+    const request = (await sql("SELECT r.id, r.destination, r.payload_json FROM external_effect_request r JOIN tlc_drip_message m ON m.effect_request_id = r.id WHERE m.deal_id = ?1 AND m.step = 1", id)
+      .first<{ id: string; destination: string; payload_json: string }>())!;
+    expect(await planRefusal(env, request, id, 1)).toMatch(/address changed/);
   });
 
   it("a recipient changed on the request after her approval gets nothing", async () => {
@@ -217,6 +264,48 @@ describe("only her approval, only the words she saw", () => {
     await pass(0);
     expect((await card(id, 0))!).toMatchObject({ state: "HELD", held_reason: "the approved words for this brand are not all loaded" });
   });
+});
+
+/** A database that cannot answer one question (about one deal, or about any), and counts how often it was asked. */
+function unreadable(question: RegExp, about: string | null): { env: Env; asked: () => number } {
+  const db = env.WP_OS_DB;
+  let asked = 0;
+  const prepare = (q: string) => {
+    const statement = db.prepare(q);
+    if (!question.test(q)) return statement;
+    return { bind: (...args: unknown[]) => {
+      if (about && !args.includes(about)) return statement.bind(...args);
+      // The answer fails when it is read, as D1's does, so a `.catch` around the read would swallow it here too.
+      const fail = async () => { asked += 1; throw new Error("D1_ERROR: unreadable"); };
+      return { first: fail, all: fail, run: fail };
+    } };
+  };
+  return { env: { ...env, WP_OS_DB: { prepare, batch: db.batch.bind(db) } } as unknown as Env, asked: () => asked };
+}
+
+describe("an unreadable answer holds the email", () => {
+  for (const [name, brand, question, step, aboutTheDeal] of [
+    ["whether the deal is on the plan", "Blindco", /SELECT 1 AS x FROM tlc_words/, 0, true],
+    ["the plan's words for the deal", "Dimco", /SELECT slot, subject, body FROM tlc_words/, 0, true],
+    ["whether the approval was hers", "Murkco", /FROM tlc_approved_email a JOIN approval_card/, 0, false],
+    ["what she approved with email 1", "Hazeco", /SELECT a\.destination, a\.payload_json/, 1, true],
+  ] as const) {
+    it(name, async () => {
+      const id = await brandOnPlan(brand);
+      await pass(0);
+      await approve(id, 0);
+      if (step === 1) await pass(0);
+      const broken = unreadable(question, aboutTheDeal ? id : null);
+      const run = runDrip(broken.env, day(step === 1 ? 3 : 0, 3), "west-peek", DRIP_DEPS);
+      // Asked at the send door the error is caught there and the send refused; asked earlier it stops the whole pass.
+      if (aboutTheDeal) await expect(run).rejects.toThrow("unreadable");
+      else await run;
+      expect(broken.asked()).toBeGreaterThan(0);
+      expect(to(brand)).toHaveLength(step);
+      await pass(step === 1 ? 3 : 0);
+      expect(to(brand), "it goes once the answer can be read").toHaveLength(step + 1);
+    });
+  }
 });
 
 describe("every other switch still holds an approved email of the plan", () => {

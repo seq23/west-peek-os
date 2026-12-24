@@ -49,6 +49,7 @@ const WHY_INCOMPLETE = "the approved words for this brand are not all loaded, so
 const WHY_NOT_HERS = "an email of this plan goes only on the owner's own approval";
 const WHY_CHANGED = "the words changed after this was approved, so neither version goes; it needs her approval again";
 const WHY_NO_FIRST = "email 1 did not go to this address on her approval, so no follow-up goes to it";
+const WHY_ADDRESS_CHANGED = "the brand's email address changed after this was written, so it does not go to the old one";
 
 export async function isPlanDeal(env: Env, dealId: string): Promise<boolean> {
   return (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_words WHERE deal_id = ?1 LIMIT 1").bind(dealId).first()) !== null;
@@ -87,6 +88,9 @@ export async function planRefusal(env: Env, request: { id: string; destination: 
   const hers = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_approved_email a JOIN approval_card c ON c.id = a.card_id WHERE a.request_id = ?1 AND c.decided_by = ?2")
     .bind(request.id, TLC_OWNER.firmUserId).first();
   if (!hers) return WHY_NOT_HERS;
+  // Her approval covered one recipient: a deal whose address has changed since gets nothing on it.
+  const deal = await env.WP_OS_DB.prepare("SELECT contact_email FROM tlc_deal WHERE id = ?1").bind(dealId).first<{ contact_email: string }>();
+  if (deal?.contact_email !== request.destination) return WHY_ADDRESS_CHANGED;
   const p = JSON.parse(request.payload_json) as Payload;
   if (step === 0) {
     const same = p.subject === words.subject && p.text === words.text && JSON.stringify(p.followups) === JSON.stringify(words.followups);
@@ -96,6 +100,11 @@ export async function planRefusal(env: Env, request: { id: string; destination: 
   const sequence = await approvedSequence(env, dealId);
   if (!sequence || sequence.destination !== request.destination) return WHY_NO_FIRST;
   return bare(p.subject ?? "") === bare(sequence.subject) ? null : WHY_CHANGED;
+}
+
+/** Why no follow-up is written for this address, or null. Nothing is filed: an approval there could never send. */
+export async function followUpWithoutFirst(env: Env, dealId: string, email: string): Promise<string | null> {
+  return (await approvedSequence(env, dealId))?.destination === email ? null : WHY_NO_FIRST;
 }
 
 /**

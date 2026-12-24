@@ -56,6 +56,8 @@ const FILES = {
   spamPause: "src/worker/services/tlcSpamPause.ts",
   handsOff: "src/shared/tlc/handsOff.ts",
   handsOffService: "src/worker/services/tlcHandsOff.ts",
+  sendGuard: "src/worker/services/tlcSendGuard.ts",
+  words: "src/worker/services/tlcWords.ts",
 };
 
 // Product source is read WITHOUT its comments: a sentence explaining a rule must never satisfy it,
@@ -73,7 +75,7 @@ export function check(src) {
     if (!v || !v.trim()) f.push(`${k}: file missing or empty — a scan that read nothing is not a pass`);
   }
   if (f.length) return f;
-  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, dripPolicy, authorize, executor, spamPause, handsOff, handsOffService } = src;
+  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, dripPolicy, authorize, executor, spamPause, handsOff, handsOffService, sendGuard, words } = src;
 
   // 7 · The four-email drip: never after day 14, the policy never sends email 1, a spam complaint stops everything.
   if (!/due > dripEndsAt\(firstSentAt\) \? null/.test(shared)) f.push("nextDripAt no longer refuses a follow-up after day 14");
@@ -184,14 +186,33 @@ export function check(src) {
   // 6 · More volume, the same rules.
   if (!/TLC_NEW_BRANDS_PER_EVENT_WEEK = 10;/.test(volume)) f.push("the owner's number moved: about 10 new brands per club per week");
   if (!/addressSendable = \(r: AddressResult \| null \| undefined\): boolean => r === "valid";/.test(volume)) f.push("an address other than NeverBounce's valid can receive a first email");
-  const addrAt = dripBody.indexOf("dripAddressCheck(");
-  const addrFileAt = dripBody.lastIndexOf("dripAddressCheck(");
-  if (addrAt < 0 || !(addrFileAt < fileAt) || addrAt === addrFileAt) f.push("the drip does not check the address both before it sends an approved email and before it files a draft");
+  const sentCheckAt = dripBody.indexOf("await dripAddressCheck(env, deal.contact_email, m.step,");
+  const draftCheckAt = dripBody.indexOf("await volume.dripAddressCheck(env, deal.contact_email, deal.drip_step,");
+  if (sentCheckAt < 0 || draftCheckAt < 0 || !(sentCheckAt < fileAt && draftCheckAt < fileAt)) f.push("the drip does not check the address both before it sends an approved email and before it files a draft");
   if ((dripBody.match(/outreachStopped\(/g) ?? []).length < 2) f.push("the drip does not stop a club's outreach once its goal is reached (send and draft)");
   if (!/recordBounce\(env, d\.contact_email/.test(service)) f.push("a bounce does not mark the address for good");
   // 0284: an address SHE gave skips NeverBounce's "valid" bar, but never a bounce, and only for her own source.
   if (!/export async function ownerAddressCheck[\s\S]{0,200}if \(await addressBounced\(env, email\)\) return \{ ok: false, refused: "bounced" \};/.test(volume + "\n" + volumeService)) f.push("an address she gave can be written to after it bounced");
   if (!/dripAddressCheck\(env, deal\.contact_email, m\.step, now, deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\)\)/.test(service)) f.push("the owner-supplied exception is not tied to her own source");
+  // 9 · The 2027 plan's own path (24 Dec 2026). It differs from the old one in ONE thing, no pitch page or playbook
+  // approval; every other switch holds it, and what goes is the exact words to the exact address she approved.
+  const oldOnly = /\n  if \(!newPlan\) \{\n([\s\S]*?)\n  \}\n/.exec(sendGate)?.[1] ?? "";
+  if (!oldOnly || !oldOnly.split("\n").every((l) => /^\s*if \((pitch|playbook) === "(NOT_APPROVED|CHANGED)"\) reasons\.push\(/.test(l)) || (sendGate.match(/newPlan/g) ?? []).length !== 2) f.push("the plan's gate skips more than the old pitch page and playbook approvals");
+  if (!/const restart = brandRestartHold\(settings, now\);\s*if \(restart\) reasons\.push\(restart\);/.test(sendGate)) f.push("brandSendGate does not hold until the restart date");
+  if (!/const planGate = brandSendGate\(settings, outside, hashes, now, true\);/.test(dripBody)) f.push("the plan's gate is not brandSendGate on the same settings, outside list and clock");
+  if (!/if \(!\(plan \? planGate : gate\)\.open\) continue;/.test(dripBody)) f.push("an approved email of the plan is sent without asking its gate");
+  if (!/if \(plan\) \{\s*if \(!planGate\.open\) \{ await holdOnGate\(planGate\.reasons\); continue; \}/.test(dripBody) || dripBody.indexOf("if (!planGate.open) {") > fileAt) f.push("an email of the plan can be filed past its closed gate");
+  if (!/const addr = plan\s*\? await dripAddressCheck\(env, deal\.contact_email, m\.step, now, false\)/.test(dripBody) || !/const ownerGave = !plan && deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\);/.test(dripBody)) f.push("an email of the plan can go to an address NeverBounce did not pass");
+  if (!/await followUpWithoutFirst\(env, deal\.id, deal\.contact_email\)/.test(dripBody)) f.push("a follow-up of the plan can be written to an address her approval did not name");
+  if (!/const refused = plan \? await planRefusal\(env, request, drip\.deal_id, drip\.step\) : await oldFollowUpRefusal\(env, request\.id\);\s*if \(refused\) return/.test(sendGuard)) f.push("the send door does not ask the plan's own rule");
+  if (!/approved\.destination !== request\.destination \|\| approved\.payload_json !== request\.payload_json\) \{\s*return \{ code: "tlc_not_approved_text"/.test(sendGuard)) f.push("an email that is not exactly what was approved can go");
+  if (!/const held = await brandSendingHold\(env, now\);\s*return held \? \{ code: "tlc_sending_held", reason: held \} : null;/.test(sendGuard) || !/if \(settings\[BRAND_SEND_SETTING\] !== "on"\) return /.test(sendGuard) || !/return brandRestartHold\(settings, now\);/.test(sendGuard)) f.push("the send door no longer holds on the brand switch and the restart date");
+  if (!/\} catch \{\s*return \{ code: "tlc_sending_held"/.test(sendGuard)) f.push("an answer the send door cannot read does not hold the email");
+  if (!/await brandMailRefusal\(env, request\)/.test(executor)) f.push("the executor no longer asks the brand-mail door");
+  if (!/if \(!hers\) return WHY_NOT_HERS;/.test(words) || !/c\.decided_by = \?2/.test(words)) f.push("an email of the plan can go on an approval that is not the owner's");
+  if (!/JSON\.stringify\(p\.followups\) === JSON\.stringify\(words\.followups\);\s*return same \? null : WHY_CHANGED;/.test(words) || !/if \(p\.text !== words\.followups\[step - 1\]\?\.text\) return WHY_CHANGED;/.test(words)) f.push("words that changed after her approval can still go");
+  if (!/if \(deal\?\.contact_email !== request\.destination\) return WHY_ADDRESS_CHANGED;/.test(words) || !/sequence\.destination !== m\.destination \|\| sequence\.followups\[m\.step - 1\]\?\.text !== m\.text\) return false;/.test(words)) f.push("her approval can cover an address or words it did not show");
+
   // 8 · Hands off until money or booking (owner, 15 Dec 2026): off unless a partner turns it on; only a plain answer
   // with no price, file or time qualifies; the authorizer re-checks each send against the database.
   if (!/if \(r\.kind && r\.kind !== "ANSWER" && r\.kind !== "REPLY"\) return/.test(handsOff) || !/if \(r\.intent !== "QUESTION"\) return/.test(handsOff) || !/if \(r\.agreed_slot \|\| filled\(r\.offered_slots_json\)\) return/.test(handsOff) || !/if \(filled\(r\.attachments_json\)\) return/.test(handsOff) || !/mentionsMoneyOrCommitment\(r\.draft_body\)/.test(handsOff)) f.push("hands-off mode no longer keeps money, files, times, proposals and yeses waiting for her");
@@ -298,6 +319,26 @@ function selfTest() {
     ["hands-off sends any file on a samples answer", { handsOffService: good.handsOffService.replace("files[0]!.filename === reply.samples_pdf_name", "true") }],
     ["hands-off sends a samples answer without its PDF", { handsOffService: good.handsOffService.replace('if (reply.kind === "SAMPLES" && !samplesPdfOnly) return { ok: false', 'if (false) return { ok: false') }],
     ["authorizer trusts hands-off blindly", { authorize: good.authorize.replace("handsOffCovers(env, card.object_id)", "({ ok: true, reason: \"x\" })") }],
+    ["plan path skips brand_send", { shared: good.shared.replace('if (settings[BRAND_SEND_SETTING] !== "on") reasons.push(', 'if (!newPlan && settings[BRAND_SEND_SETTING] !== "on") reasons.push(') }],
+    ["plan path skips the restart date", { shared: good.shared.replace("if (restart) reasons.push(restart);", "if (restart && !newPlan) reasons.push(restart);") }],
+    ["plan path skips the spam pause", { shared: good.shared.replace("settings[SPAM_PAUSE_SETTING] ?", "settings[SPAM_PAUSE_SETTING] && !newPlan ?") }],
+    ["plan path skips the outside list", { shared: good.shared.replace("if (!outside.allowed) reasons.push(", "if (!outside.allowed && !newPlan) reasons.push(") }],
+    ["restart date folded into the old-plan block", { shared: good.shared.replace("\n  }\n  if (settings[BRAND_SEND_SETTING]", "\n    if (brandRestartHold(settings, now)) reasons.push(\"late\");\n  }\n  if (settings[BRAND_SEND_SETTING]") }],
+    ["plan gate not asked at the send", { service: good.service.replace("if (!(plan ? planGate : gate).open) continue;", "") }],
+    ["plan drafted past its gate", { service: good.service.replace("if (!planGate.open) { await holdOnGate(planGate.reasons); continue; }", "") }],
+    ["plan send skips NeverBounce", { service: good.service.replace("await dripAddressCheck(env, deal.contact_email, m.step, now, false)", "await dripAddressCheck(env, deal.contact_email, m.step, now, true)") }],
+    ["plan draft skips NeverBounce", { service: good.service.replace("const ownerGave = !plan && ", "const ownerGave = ") }],
+    ["follow-up written to a new address", { service: good.service.replace("await followUpWithoutFirst(env, deal.id, deal.contact_email)", "null") }],
+    ["plan's own rule not asked at the door", { sendGuard: good.sendGuard.replace("await planRefusal(env, request, drip.deal_id, drip.step)", "null") }],
+    ["not-the-approved-text let through", { sendGuard: good.sendGuard.replace("|| approved.payload_json !== request.payload_json", "") }],
+    ["send door ignores the switch and date", { sendGuard: good.sendGuard.replace("const held = await brandSendingHold(env, now);", "const held = null;") }],
+    ["restart date ignored at the door", { sendGuard: good.sendGuard.replace("return brandRestartHold(settings, now);", "return null;") }],
+    ["unreadable answer sends", { sendGuard: good.sendGuard.replace('return { code: "tlc_sending_held", reason: "what this', 'return null; return { code: "x", reason: "what this') }],
+    ["executor skips the brand door", { executor: good.executor.replace("await brandMailRefusal(env, request)", "null") }],
+    ["someone else's approval counts", { words: good.words.replace("if (!hers) return WHY_NOT_HERS;", "") }],
+    ["changed words still go", { words: good.words.replace("if (p.text !== words.followups[step - 1]?.text) return WHY_CHANGED;", "") }],
+    ["old address still written to", { words: good.words.replace("if (deal?.contact_email !== request.destination) return WHY_ADDRESS_CHANGED;", "") }],
+    ["email 1 approval covers any address", { words: good.words.replace("sequence.destination !== m.destination || ", "") }],
     ["file missing", { service: null }],
   ];
   let caught = 0;
