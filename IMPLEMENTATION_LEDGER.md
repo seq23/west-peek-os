@@ -7939,6 +7939,16 @@ before the restart); the Rooms next step; the 2027 Partners campaign.
 PROVEN by tests in CI (`tests/tlcRestart.test.ts`, `tests/tlcSendPause.test.ts`). UNPROVEN live until the deploy and
 the first run on or after 28 Dec.
 
+### 24 Dec 2026 — TLC: nobody is asked to approve brand words while nothing can go
+
+- `tlcSendPause.ts`: while brand sending is off, or before the restart date (or that date cannot be read), the pause
+  notice and its reminders are not sent, and the Monday roundup and the chiefs' morning request do not ask either.
+  Nothing is written: the stop stays as it was. Once sending can go, a partner is asked again. The unused "Approving
+  now does not send early" lines went with it.
+- Still standing: the Open Loops row posted with the last notice stays until the words are approved.
+
+PROVEN by `tests/tlcSendPause.test.ts`. UNPROVEN live until the deploy and the next weekday pass.
+
 ### Partner intake repairs (24 Dec 2026, PR 812)
 
 A partner's request stopped on 24 Dec and stayed stopped. Repaired on the paths it went through:
