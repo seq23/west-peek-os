@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const boom = { watch: false };
 vi.mock("../src/worker/services/chiefWatch", async (orig) => {
