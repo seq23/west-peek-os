@@ -13,6 +13,7 @@ import { runAi } from "../ai/runAi";
 import { privacyLabelSchema } from "../../shared/privacy";
 import { fetchFeed } from "../effects/feedClient";
 import { WORK_SWEEP_JOB } from "./sweepNow";
+import { prepareChiefWatch } from "./chiefWatch";
 import { prepareSupervision } from "./supervision";
 import { OWED_UNREAD, type Work } from "../../shared/work/owed";
 import { nextInZone, supportsTimeZone } from "../../shared/time/zonedClock";
@@ -315,8 +316,11 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
    * free to have access to it all but no reminders"). A chief whose reminders were stopped runs none of its scheduled
    * work that would write to its partner unasked: the daily session, its own recurring notes, Walker's monthly and
    * weekly Productions emails. Access stays, a partner's own ask still runs, and a person can still run a job by hand.
+   *
+   * THE ONE EXCEPTION (her words, 24 Dec 2026): Walker's daily check runs, because it writes to Wren and never to
+   * Scooter (`replyToRequester` refuses its reply while his reminders are off). Everything else of his stays stopped.
    */
-  if (trigger === "SCHEDULED" && job.target_kind === "EMPLOYEE" && job.target_id) {
+  if (trigger === "SCHEDULED" && job.target_kind === "EMPLOYEE" && job.target_id && job.job_key !== "walker_daily_wake") {
     const chief = ["aie_wren", "Wren"].includes(job.target_id) ? "aie_wren" : ["aie_walker", "Walker"].includes(job.target_id) ? "aie_walker" : null;
     if (chief) {
       const { remindersOff } = await import("./chiefReplies");
@@ -900,6 +904,17 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
         request = `${request}\n\nCOULD NOT CHECK: today's supervision list could not be built (NAMED STOP [SUPERVISION_UNREAD]). Nothing is proven; find why first.`;
       }
     }
+    // The daily watch (24 Dec 2026): sponsor sending and its alarm, paused jobs, whether Walker ran, the plan review.
+    let watch: Awaited<ReturnType<typeof prepareChiefWatch>> | null = null;
+    if (employeeId === "aie_wren" || employeeId === "aie_walker") {
+      try {
+        watch = await prepareChiefWatch(env, employeeId, job.firm_scope, now);
+        request = `${request}\n\n${watch.text}`;
+      } catch (err) {
+        console.error("daily watch not built", err instanceof Error ? err.message : String(err));
+        request = `${request}\n\nCOULD NOT CHECK: today's daily watch could not be built (NAMED STOP [WATCH_UNREAD]). Nothing is proven; find why first.`;
+      }
+    }
     // A PAUSE NEVER SITS UNNOTICED (24 Dec 2026): held brand email is in the chiefs' morning note until approved.
     if (employeeId === "aie_wren" || employeeId === "aie_walker") {
       const { sendPauseLine } = await import("./tlcSendPause");
@@ -908,6 +923,7 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
     }
     const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope);
     await supervision?.filed(cardId);
+    await watch?.filed();
     return { status: "SUCCEEDED", summary: "Filed the daily session for the work sweep.", artifacts: [{ kind: "WORK_CARD", ref_type: "work_card", ref_id: cardId }], work: { owed: 1, done: 1 } };
   }
   // A CHIEF'S OWN RECURRING WORK (chiefWork.ts): her words, run as an ordinary session for her partner.
