@@ -1,5 +1,6 @@
 import { PREVIEW_RECIPIENT, previewHeader, previewHeaderHtml, previewSubject } from "../../shared/work/preview";
 import { isPartnerEmail } from "../../shared/registry/partners";
+import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
 
 /**
  * What every outbound email transport agrees on.
@@ -245,6 +246,13 @@ export function applyPreviewBoundary(env: unknown, payload: EmailPayload): Email
  */
 export const APPROVED_SEND_ENV_KEY = "__wpApprovedSend";
 
+/** Set only by `sendDeveloperAlarm`. It widens the lane to `DEVELOPER_ALARM_TO` (fixed in code) and nothing else. */
+export const DEVELOPER_ALARM_ENV_KEY = "__wpDeveloperAlarm";
+
+function isDeveloperAlarm(env: unknown): boolean {
+  return !!env && typeof env === "object" && (env as Record<string, unknown>)[DEVELOPER_ALARM_ENV_KEY] === true;
+}
+
 export interface ApprovedSendMarker {
   /** `preview_approval.id`. On the refusal event and the delivery record. */
   approvalId: string;
@@ -287,6 +295,8 @@ export function assertPreviewLane(env: unknown, payload: EmailPayload): void {
 
   const outside = recipients.filter((a) => !isPartnerEmail(a));
   if (outside.length === 0) return;
+  // The developer's stuck alarm (her ruling, 14 Dec 2026) clears ONLY her two developer addresses, never anyone else.
+  if (isDeveloperAlarm(env) && outside.every((a) => DEVELOPER_ALARM_TO.includes(a))) return;
 
   const approved = approvedSendOf(env);
   if (!approved) {

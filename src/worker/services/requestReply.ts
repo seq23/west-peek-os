@@ -210,6 +210,13 @@ export async function replyToRequester(
   if (!ASSIGNING_PARTNERS.includes(to)) {
     return { sent: false, to, reason: `${to} is not one of the two partner addresses; a reply goes nowhere else` };
   }
+  // Walker's daily check runs with Scooter's reminders still stopped: what it finds goes to Wren, never to him.
+  if (card.title === "Walker daily session") {
+    const { remindersOff } = await import("./chiefReplies");
+    if (await remindersOff(env, "aie_walker")) {
+      return { sent: false, to, reason: "Walker's findings go to Wren while Scooter's reminders are stopped" };
+    }
+  }
   if (notice && (await alreadyTold(env, card.id, notice.kind, notice.cause))) {
     return { sent: false, to, reason: `${notice.kind} was already sent for this cause; not ringing twice` };
   }

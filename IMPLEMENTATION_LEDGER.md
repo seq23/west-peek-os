@@ -7976,3 +7976,17 @@ A partner's request stopped on 24 Dec and stayed stopped. Repaired on the paths 
 
 Local and CI tests only; the production sweep, deploy-triggered retry and real partner emails were not exercised.
 Not built here: the rewrite of Wren's and Walker's job descriptions (branch `wren-walker-jobs`).
+
+### 24 Dec 2026 — Wren's daily check names held sponsor emails, and Walker's daily check is back on
+
+Why: brand emails stopped while every daily card said fine, and the developer alarm never reached her.
+
+- Chief job descriptions: Wren owns programmes and plans and reviews a plan as its owner; Walker checks what ran.
+- Daily watch (`prepareChiefWatch`): sponsor emails owed, held or waiting with the true cause; paused jobs with reason, who and since;
+  whether Walker ran; partners' open asks; the monthly plan review. A failed read is a named stop.
+- Developer alarm for stopped sponsor emails (day one, again after two working days unless answered), and the preview-lane refusal that
+  kept every developer alarm from her Gmail is lifted for the two developer addresses only.
+- Migration `0346`: Walker's daily check is on again; reminders stay off.
+- Not exercised on production: no live daily session of either chief has run with this code yet. No sponsor email was sent and sponsor
+  sending was left off.
+

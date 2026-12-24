@@ -4,6 +4,7 @@ import { handleRequest } from "../src/worker/index";
 import type { Env } from "../src/worker/env";
 import {
   APPROVED_SEND_ENV_KEY,
+  DEVELOPER_ALARM_ENV_KEY,
   SendBlocked,
   applyPreviewBoundary,
   assertPreviewLane,
@@ -23,6 +24,7 @@ import {
 } from "../src/shared/work/previewLane";
 import { PARTNERS, PARTNER_EMAILS, PREVIEW_PARTNER, partnerByFirmUserId } from "../src/shared/registry/partners";
 import { SCOOTER_EMAIL } from "../src/worker/services/productions";
+import { DEVELOPER_ALARM_TO } from "../src/shared/work/stuckAlarm";
 
 /**
  * THE PREVIEW LANE, PROVEN OFFLINE (17 Sep 2026).
@@ -137,6 +139,14 @@ describe("the send boundary refuses an unapproved outsider", () => {
     expect(() => assertPreviewLane(env, payload([...PARTNER_EMAILS, "founder@somestartup.example"]))).toThrow(
       SendBlocked,
     );
+  });
+
+  it("the developer alarm reaches her two developer addresses and nobody else", () => {
+    const alarm = { ...env, [DEVELOPER_ALARM_ENV_KEY]: true } as Env;
+    expect(() => assertPreviewLane(env, payload([...DEVELOPER_ALARM_TO]))).toThrow(SendBlocked);
+    expect(() => assertPreviewLane(alarm, payload([...DEVELOPER_ALARM_TO]))).not.toThrow();
+    expect(() => assertPreviewLane(alarm, payload("founder@somestartup.example"))).toThrow(SendBlocked);
+    expect(() => assertPreviewLane(alarm, payload([...DEVELOPER_ALARM_TO, "founder@somestartup.example"]))).toThrow(SendBlocked);
   });
 
   it("accepts the approval it was given and refuses it for anybody else", () => {

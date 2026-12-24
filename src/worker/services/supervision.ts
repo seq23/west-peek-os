@@ -113,10 +113,6 @@ async function openLines(env: Env, firmScope: string): Promise<Array<Line & { wa
   }));
 }
 
-async function walkerAwake(env: Env, wakeActive: boolean): Promise<boolean> {
-  return wakeActive && !(await remindersOff(env, "aie_walker"));
-}
-
 /**
  * Work the list for one chief's morning turn: read, close what is proven, keep the rest open. Call `filed` once the
  * turn's card exists: only then is a repair "asked for" and the day counted as written.
@@ -124,7 +120,7 @@ async function walkerAwake(env: Env, wakeActive: boolean): Promise<boolean> {
 export async function prepareSupervision(env: Env, chief: Chief, firmScope: string, now: Date): Promise<{ text: string; filed: (cardId: string) => Promise<void> }> {
   const { units: jobs, walkerWakeActive } = await jobUnits(env, firmScope, now);
   const units = [...jobs, ...(await agentUnits(env, firmScope, now))];
-  const awake = await walkerAwake(env, walkerWakeActive);
+  const awake = walkerWakeActive;
   const { open, closed } = reconcile(await openLines(env, firmScope), units, now, () => `sup_${crypto.randomUUID()}`);
   const db = env.WP_OS_DB;
   const writes = [
@@ -159,7 +155,7 @@ export async function prepareSupervision(env: Env, chief: Chief, firmScope: stri
 export async function escalationsDue(env: Env, firmScope: string, now: Date): Promise<{ due: Told[]; lines: string[] }> {
   const wake = await env.WP_OS_DB.prepare("SELECT status FROM scheduled_job WHERE job_key = 'walker_daily_wake' AND firm_scope = ?1")
     .bind(firmScope).first<{ status: string }>();
-  const awake = await walkerAwake(env, wake?.status === "ACTIVE");
+  const awake = wake?.status === "ACTIVE";
   const lines = (await openLines(env, firmScope)).map((line) => ({ line, tell: unitsToTell(line, awake, now) })).filter((l) => l.tell.length);
   return {
     due: lines.map(({ line, tell }) => ({
