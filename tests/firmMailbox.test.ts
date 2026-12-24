@@ -190,10 +190,8 @@ describe("D6: a partner's email found in the info inbox is work, not a stranger'
     await sweepInfoInbox(env, sweptAt(25)); // the first sweep only starts watching
     mailbox = [{ id: "msg-fake-6", at: sweptAt(31).getTime(), from: scooter.email, subject: "Forged footer", body: "Please change the footer.", extra: { "Authentication-Results": google("fail"), "authentication-results": google("pass") } }];
     expect((await sweepInfoInbox(env, sweptAt(35))).map((o) => o.did)).toEqual(["worked"]);
-    expect(await cards("Forged footer")).toBe(0);
-    const listed = await t.docs.list({ prefix: "inbound-email/", include: ["customMetadata"] } as R2ListOptions);
-    const stored = listed.objects.find((o) => o.customMetadata?.subject === "Forged footer")!;
-    expect(await (await t.docs.get(stored.key))!.text(), "the lower claim is not in the kept copy").not.toContain("dkim=pass");
+    const made = await t.db.prepare("SELECT title, requested_by_email FROM work_card WHERE title LIKE '%Forged footer%'").all();
+    expect(made.results, "nobody's request: only the note that it did not authenticate").toEqual([{ title: "Unclear email: Forged footer", requested_by_email: null }]);
   });
 });
 

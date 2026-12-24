@@ -26,6 +26,10 @@ const sent: Array<{ to: string; subject: string; text: string; headers: Record<s
 const SCOOTER = "scooter@westpeek.ventures";
 const CARD = "wc_block_nag_email";
 const BARE = "wc_block_nag_no_requester";
+// D8 has its own cards: an in-app notice outlives its card, so a reused id would count an earlier test's ring.
+const D8_CLOSED = "wc_d8_closed";
+const D8_MERGED = "wc_d8_merged";
+const D8_UNREAD = "wc_d8_unread";
 const ROOT_TOKEN = `wpt_${"d".repeat(32)}`;
 const PREVIEW = "https://work-wpc-test.topbarz-voting.pages.dev";
 const NOW = new Date("2026-10-09T20:00:00.000Z");
@@ -88,7 +92,7 @@ let pull: { state: string; merged_at?: string | null } | null = { state: "open" 
 beforeEach(async () => {
   sent.length = 0;
   pull = { state: "open" };
-  for (const id of [CARD, BARE]) {
+  for (const id of [CARD, BARE, D8_CLOSED, D8_MERGED, D8_UNREAD]) {
     await env.WP_OS_DB.prepare("DELETE FROM work_card_notice WHERE work_card_id = ?1").bind(id).run();
     await env.WP_OS_DB.prepare("DELETE FROM web_property_change WHERE work_card_id = ?1").bind(id).run();
     await env.WP_OS_DB.prepare("DELETE FROM work_card WHERE id = ?1").bind(id).run();
@@ -184,38 +188,47 @@ describe("a block reminder reaches an emailed requester by email", () => {
 });
 
 describe("D8: a reminder never asks about a pull request that is no longer open", () => {
-  const card = () => env.WP_OS_DB.prepare("SELECT state, block_nags, block_nag_at FROM work_card WHERE id = ?1").bind(CARD).first<{ state: string; block_nags: number; block_nag_at: string | null }>();
-  const change = () => env.WP_OS_DB.prepare("SELECT phase, check_state, preview_url FROM web_property_change WHERE work_card_id = ?1").bind(CARD).first<{ phase: string; check_state: string | null; preview_url: string | null }>();
+  const card = (id: string) => env.WP_OS_DB.prepare("SELECT state, block_nags, block_nag_at FROM work_card WHERE id = ?1").bind(id).first<{ state: string; block_nags: number; block_nag_at: string | null }>();
+  const change = (id: string) => env.WP_OS_DB.prepare("SELECT phase, check_state, preview_url FROM web_property_change WHERE work_card_id = ?1").bind(id).first<{ phase: string; check_state: string | null; preview_url: string | null }>();
 
   it("closed without merging: no email, no ring, and the card goes back to the build", async () => {
-    await seedBlocked(CARD, SCOOTER);
+    await seedBlocked(D8_CLOSED, SCOOTER);
     pull = { state: "closed", merged_at: null };
     await resurfaceStaleBlocks(env, NOW);
     expect(sent).toHaveLength(0);
-    expect(await inApp(CARD)).toBe(0);
-    expect(await card()).toMatchObject({ state: "OPEN", block_nag_at: null });
-    expect(await change()).toEqual({ phase: "BUILD", check_state: null, preview_url: null });
+    expect(await inApp(D8_CLOSED)).toBe(0);
+    expect(await card(D8_CLOSED)).toMatchObject({ state: "OPEN", block_nag_at: null });
+    expect(await change(D8_CLOSED)).toEqual({ phase: "BUILD", check_state: null, preview_url: null });
   });
 
   it("already merged: no email, and his chief of staff is handed the re-check", async () => {
-    await seedBlocked(CARD, SCOOTER);
+    await seedBlocked(D8_MERGED, SCOOTER);
     pull = { state: "closed", merged_at: "2026-10-08T00:00:00Z" };
     await resurfaceStaleBlocks(env, NOW);
     expect(sent).toHaveLength(0);
-    expect(await inApp(CARD)).toBe(0);
-    expect(await card()).toMatchObject({ state: "BLOCKED", block_nags: 1 });
-    const handed = await env.WP_OS_DB.prepare("SELECT json_extract(payload_json, '$.to') AS chief FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(CARD).first<{ chief: string }>();
+    expect(await inApp(D8_MERGED)).toBe(0);
+    expect(await card(D8_MERGED)).toMatchObject({ state: "BLOCKED", block_nags: 1 });
+    const handed = await env.WP_OS_DB.prepare("SELECT json_extract(payload_json, '$.to') AS chief FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(D8_MERGED).first<{ chief: string }>();
     expect(handed?.chief).toBe("aie_walker");
   });
 
   it("GitHub unreadable: nobody is asked this time, and the next re-ask looks again", async () => {
-    await seedBlocked(CARD, SCOOTER);
+    await seedBlocked(D8_UNREAD, SCOOTER);
     pull = null;
     await resurfaceStaleBlocks(env, NOW);
     expect(sent).toHaveLength(0);
-    expect(await card()).toMatchObject({ state: "BLOCKED", block_nags: 1 });
+    expect(await card(D8_UNREAD)).toMatchObject({ state: "BLOCKED", block_nags: 1 });
     pull = { state: "open" };
     await resurfaceStaleBlocks(env, new Date(NOW.getTime() + 10 * 86_400_000));
     expect(sent).toHaveLength(1);
+    expect(await inApp(D8_UNREAD)).toBe(0); // the second ask is nag 2
+    expect(await card(D8_UNREAD)).toMatchObject({ block_nags: 2 });
+  });
+
+  it("still open: the ring and the email both go", async () => {
+    await seedBlocked(D8_UNREAD, SCOOTER);
+    await resurfaceStaleBlocks(env, NOW);
+    expect(sent).toHaveLength(1);
+    expect(await inApp(D8_UNREAD)).toBe(1);
   });
 });
