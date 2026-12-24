@@ -131,7 +131,11 @@ describe("sending turned off by a partner", () => {
     expect(await wrenReads()).not.toContain(`NOT WORKING: ${DRIP_JOB}`);
     sends.length = 0;
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A fourth evening' WHERE id = 'tlc_2027-01'").run();
+    // A notice already up from before the switch was turned off is taken down, not left standing.
+    await setting("send_pause_raised", "TLP-TEST000");
     await tellSendPause(env, NOW, "west-peek", { open: false });
+    expect(await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = 'send_pause_raised' AND value IS NOT NULL AND value <> ''").first()).toBeNull();
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'tlc.send_paused' AND json_extract(payload_json,'$.cleared') = 1").first()).toEqual({ n: 1 });
     expect(sends).toHaveLength(0);
     expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'tlc.send_paused' AND json_extract(payload_json,'$.cleared') = 0").first()).toEqual({ n: 0 });
   });
