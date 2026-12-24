@@ -13,6 +13,13 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - An approval written for words that have since changed is withdrawn, so it cannot release the old text.
 - Every send switch stays off. PROVEN by tests in CI (`tests/tlcHeldWork.test.ts`). UNPROVEN live.
 
+## A blocked session keeps its dated deferrals (2026-12-24)
+
+A `Deferred to YYYY-MM-DD: <ask>` line in a chief session's reply opened its dated card only when the card ended DONE.
+A session that finished no ask ends BLOCKED, and its reply never reached the sweep, so the dated work was lost. The
+stopped session now hands its reply to the sweep, which opens the one dated card for the same chief and requester.
+Proven in `tests/chiefRunsFinish.test.ts` on a local D1; production behavior was not exercised.
+
 ## A daily limit blocks on the first try (2026-12-23)
 
 A chief session whose only open work was refused by a daily limit (`DAILY_LIMIT`, `CORRESPONDENCE_DAILY_LIMIT`, proven
