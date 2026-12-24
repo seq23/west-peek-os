@@ -231,7 +231,7 @@ describe("F · the go/no-go rule", () => {
   });
 });
 
-describe("G · email 1 never carries or waits for the samples PDF; email 2 carries it (owner, 4 Nov 2026)", () => {
+describe("G · email 1 never carries or waits for the samples PDF, and no follow-up is written", () => {
   const broken = { samples: { renderPdf: async () => ({ pdfBase64: null, pageCount: 0, reason: "the renderer is busy" }), writer: async () => ({ ok: false, text: "" }) } };
   const pdfCo = () => env.WP_OS_DB.prepare("SELECT m.step, m.state, m.held_reason, m.approval_card_id, r.payload_json FROM tlc_drip_message m LEFT JOIN external_effect_request r ON r.id = m.effect_request_id WHERE m.deal_id = 'tld_PdfCo' ORDER BY m.step DESC").first<{ step: number; state: string; held_reason: string | null; approval_card_id: string | null; payload_json: string | null }>();
 
@@ -261,31 +261,14 @@ describe("G · email 1 never carries or waits for the samples PDF; email 2 carri
     expect((await env.WP_OS_DB.prepare("SELECT state FROM tlc_drip_message WHERE deal_id = 'tld_PdfCo' AND step = 0").first<{ state: string }>())!.state).toBe("SENT");
   });
 
-  it("email 2 waits for the PDF (SAMPLES_PDF_NOT_READY), then, with hands-off mode off, is a draft for her that goes with it attached once approved", async () => {
+  it("no email 2 follows: the follow-up is reported as off, nothing is drafted and nothing is sent", async () => {
     const day3 = new Date(MONDAY.getTime() + 3 * 86_400_000 + 120_000);
-    const held = await runDrip(env, day3, "west-peek", broken);
-    expect(held.samplesHeld).toContain("Pdf Co");
-    const h = (await pdfCo())!;
-    expect(h).toMatchObject({ step: 1, state: "HELD", approval_card_id: null });
-    expect(h.held_reason).toMatch(/^SAMPLES_PDF_NOT_READY: the samples PDF could not be made \(the PDF could not be made yet: the renderer is busy\)/);
-    const queued = await runDrip(env, new Date(day3.getTime() + 60_000), "west-peek", DRIP_DEPS);
-    // Hands-off mode is off: a draft in the Drafts Queue, never a policy decision (and never a failed send refiled).
-    expect(queued.followUpsQueued ?? 0).toBe(0);
-    expect(queued.newDrafts.map((d) => d.brand)).toContain("Pdf Co");
-    const q = (await pdfCo())!;
-    expect(q).toMatchObject({ step: 1, state: "AWAITING_APPROVAL" });
-    expect((JSON.parse(q.payload_json!) as { attachments: Array<{ contentType: string }> }).attachments).toEqual([expect.objectContaining({ contentType: "application/pdf" })]);
-    expect(await env.WP_OS_DB.prepare("SELECT decided_by FROM approval_card WHERE id = ?1").bind(q.approval_card_id).first()).toEqual({ decided_by: null });
     sends.length = 0;
-    // Nothing goes on the next pass without her.
-    await runDrip(env, new Date(day3.getTime() + 90_000), "west-peek", DRIP_DEPS);
+    const out = await runDrip(env, day3, "west-peek", DRIP_DEPS);
+    expect(out.followUpsOff).toContain("Pdf Co");
+    expect(out.newDrafts.map((d) => d.brand)).not.toContain("Pdf Co");
+    expect((await pdfCo())!).toMatchObject({ step: 0, state: "SENT" });
     expect(sends.filter((s) => s.to.includes("pdfco.example"))).toHaveLength(0);
-    expect((await pdfCo())!.state).toBe("AWAITING_APPROVAL");
-    // Her approval releases the follow-up.
-    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(q.approval_card_id).run();
-    await runDrip(env, new Date(day3.getTime() + 120_000), "west-peek", DRIP_DEPS);
-    expect(sends.filter((s) => s.to.includes("pdfco.example"))).toHaveLength(1);
-    expect(await env.WP_OS_DB.prepare("SELECT state FROM tlc_samples WHERE deal_id = 'tld_PdfCo'").first()).toEqual({ state: "SENT" });
   });
 
   it("the policy decides nothing else: the same decider on any other card is no receipt", async () => {

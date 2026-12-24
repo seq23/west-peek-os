@@ -787,6 +787,17 @@ export function brandRestartHold(settings: Record<string, string | null | undefi
   const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(at);
   return `restarts ${words} at ${time} Central, set by a partner`;
 }
+/**
+ * A STOP A PARTNER CHOSE (owner, 24 Dec 2026): sending is switched off (or was never switched on), or a partner set a
+ * later restart date. It reads as off: nothing is owed and nobody is asked about it. A spam pause and a restart date
+ * that cannot be read are nobody's choice.
+ */
+export function partnerChoseStop(settings: Record<string, string | null | undefined>, now: Date): boolean {
+  if (settings[BRAND_SEND_SETTING] !== "on" && !settings[SPAM_PAUSE_SETTING]) return true;
+  const raw = settings[BRAND_RESUME_SETTING];
+  return typeof raw === "string" && ISO_INSTANT.test(raw) && Date.parse(raw) > now.getTime();
+}
+
 /** Retired 22 Oct 2026: a time, not tied to any content. Never read as an approval again. */
 export const ONEPAGER_APPROVAL_SETTING = "onepager_mock_approved_at";
 export const PLAYBOOK_APPROVAL_SETTING = "playbook_approved_at";

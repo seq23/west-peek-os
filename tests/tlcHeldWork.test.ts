@@ -1,0 +1,100 @@
+/**
+ * A held email is work owed and not done, so it reaches Wren's daily check; a stop a partner chose is off, not
+ * failed; and an approval for words that have since changed is withdrawn so it cannot release them.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Env } from "../src/worker/env";
+import { createTestDb, makeTestEnv, type TestDb } from "./helpers/d1";
+import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { runDrip, contentHashes } from "../src/worker/services/learningClub";
+import { runJob } from "../src/worker/services/jobs";
+import { prepareSupervision } from "../src/worker/services/supervision";
+import { tellSendPause } from "../src/worker/services/tlcSendPause";
+
+let t: TestDb;
+let env: Env;
+const realFetch = globalThis.fetch;
+const sends: string[] = [];
+const NOW = new Date("2026-11-05T15:00:00.000Z");
+const ACTOR = { type: "HUMAN" as const, firmUserId: "fu_sequoia_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] };
+
+const setting = (key: string, value: string) => env.WP_OS_DB.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by) VALUES (?1, ?2, 'test')").bind(key, value).run();
+const approve = async () => {
+  const h = await contentHashes(env);
+  await setting("pitch_approved_hash", h.pitch);
+  await setting("playbook_approved_hash", h.playbook);
+};
+const deal = (id: string, brand: string) => env.WP_OS_DB.prepare(
+  `INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, verified_at, verify_result, stage, drip_step, next_send_at, created_by, firm_scope)
+   VALUES (?1, 'tlc_2027-01', ?2, 'Pat Lee', ?3, 'https://example.com/team', '2026-11-01T00:00:00.000Z', 'valid', 'PROSPECT', 0, '2026-11-05T14:00:00.000Z', 'fu_sequoia_taylor', 'west-peek')`,
+).bind(id, brand, `pat@${brand.toLowerCase().replace(/[^a-z]/g, "")}.example`).run();
+const lastRun = async () => {
+  const row = await env.WP_OS_DB.prepare("SELECT work_json FROM job_run WHERE job_key = 'tlc_drip' ORDER BY started_at DESC, rowid DESC LIMIT 1").first<{ work_json: string }>();
+  return JSON.parse(row!.work_json) as { owed: number; done: number; off?: boolean };
+};
+const wrenReads = async () => (await prepareSupervision(env, "aie_wren", "west-peek", NOW)).text;
+
+beforeAll(async () => {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("resend.com")) { sends.push(url); return new Response(JSON.stringify({ id: `re_${sends.length}` }), { status: 200 }); }
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  t = await createTestDb();
+  env = makeTestEnv(t.db, { RESEND_API_KEY: "re_test" } as Partial<Env>);
+  await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', stage = 'SPONSOR_SEARCH' WHERE id = 'tlc_2027-01'").run();
+  await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO outside_email_allow (kind, value, added_by) VALUES ('JOB','tlc_brand_sales','test')").run();
+  await setting("brand_send", "on");
+  await approve();
+});
+
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await t.dispose();
+});
+
+describe("a held email is owed and not done", () => {
+  it("the changed words hold the due email, and Wren's daily check lists the drip job", async () => {
+    await deal("tld_heldco", "Held Co");
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A different evening' WHERE id = 'tlc_2027-01'").run();
+    expect(await wrenReads()).not.toContain("tlc_drip");
+    await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
+    const work = await lastRun();
+    expect(work.off).toBeFalsy();
+    expect(work.done).toBe(0);
+    expect(work.owed).toBeGreaterThan(0);
+    expect(sends).toHaveLength(0);
+    expect(await wrenReads()).toContain("tlc_drip");
+  });
+});
+
+describe("approval for words since replaced", () => {
+  it("is withdrawn: the card is rejected and the send request denied", async () => {
+    await approve();
+    await deal("tld_oldco", "Old Words Co");
+    await runDrip(env, NOW, "west-peek", DRIP_DEPS);
+    const drafted = async () => (await env.WP_OS_DB.prepare("SELECT m.state, m.held_reason, c.state AS card, r.status AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_oldco' AND m.step = 0").first<{ state: string; held_reason: string | null; card: string; request: string }>())!;
+    expect((await drafted()).state).toBe("AWAITING_APPROVAL");
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A third evening' WHERE id = 'tlc_2027-01'").run();
+    await runDrip(env, new Date(NOW.getTime() + 60_000), "west-peek", DRIP_DEPS);
+    const after = await drafted();
+    expect(after).toMatchObject({ state: "HELD", card: "rejected", request: "DENIED" });
+    expect(after.held_reason).toMatch(/WITHDRAWN/);
+    expect(sends).toHaveLength(0);
+  });
+});
+
+describe("sending turned off by a partner", () => {
+  it("is off, not failed: nothing owed, nothing listed, no pause notice", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM job_run WHERE job_key = 'tlc_drip'").run();
+    await setting("brand_send", "off");
+    await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
+    expect(await lastRun()).toMatchObject({ owed: 0, done: 0, off: true });
+    expect(await wrenReads()).not.toContain("tlc_drip");
+    sends.length = 0;
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A fourth evening' WHERE id = 'tlc_2027-01'").run();
+    await tellSendPause(env, NOW, "west-peek", { open: false });
+    expect(sends).toHaveLength(0);
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'tlc.send_paused' AND json_extract(payload_json,'$.cleared') = 0").first()).toEqual({ n: 0 });
+  });
+});
