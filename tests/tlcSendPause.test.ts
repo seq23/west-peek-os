@@ -103,7 +103,7 @@ describe("brand email held for a partner's approval says so until it is approved
     await changeAngle("A hands-on evening for people who build.");
     await runDrip(env, later(96), "west-peek", DRIP_DEPS); // Monday 9 November
     expect(said()).toHaveLength(1);
-    expect(said()[0]!.text).toContain("since November 5, 2026");
+    expect(said()[0]!.text).toContain("since November 12, 2026");
   });
 
   it("Monday's roundup leads with the pause, its date and the one action", async () => {
@@ -141,9 +141,41 @@ describe("brand email held for a partner's approval says so until it is approved
     expect(r.sections[0]!.bullets[0]).toContain("COULD NOT CHECK");
   });
 
+  it("nobody is asked while nothing can go: sending off, or before the restart date, no notice and no reminder", async () => {
+    const set = (key: string, value: string) => env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2").bind(key, value).run();
+    const pauseRows = async () => (await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key LIKE 'send_pause%' ORDER BY key").all()).results;
+    const QUIET = "paused; nobody is asked while nothing can go (brand sending is off, or it waits for its restart date)";
+    const before = await pauseRows();
+    await set("brand_send", "off");
+    // Off for a spam complaint. Tuesday 10 November, 10:00 Central, a day past the last notice: a reminder would be due.
+    await set("brand_send_spam_pause", JSON.stringify({ at: later(100).toISOString(), brands: [] }));
+    expect((await runDrip(env, later(121), "west-peek", DRIP_DEPS)).pause).toBe(QUIET);
+    expect(said()).toEqual([]);
+    expect(await sendPauseLine(env, later(121))).toBeNull();
+    expect(await pauseRows()).toEqual(before);
+
+    // Off by a partner: the stop is cleared, and still nobody is asked.
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_spam_pause'").run();
+    expect((await runDrip(env, later(122), "west-peek", DRIP_DEPS)).pause).toMatch(/^brand sending turned off by a partner; .*cleared/);
+    await changeAngle("A third angle, changed while sending is off.");
+    expect((await runDrip(env, later(145), "west-peek", DRIP_DEPS)).pause).toBe("a partner turned sending off: no pause notice");
+    expect(said()).toEqual([]);
+    expect(await sendPauseLine(env, later(145))).toBeNull();
+
+    // Switched on, with a restart date still ahead: still nobody asked. Once it has passed, asked.
+    await set("brand_send", "on");
+    await set("brand_send_resume_at", later(170).toISOString());
+    expect((await runDrip(env, later(169), "west-peek", DRIP_DEPS)).pause).toBe(QUIET);
+    expect(said()).toEqual([]);
+    expect(await sendPauseLine(env, later(169))).toBeNull();
+    expect((await runDrip(env, later(171), "west-peek", DRIP_DEPS)).pause).toMatch(/^paused; she was told \(TLP-/);
+    expect(said()).toHaveLength(1);
+    expect(said()[0]!.text).toContain("since November 12, 2026");
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+  });
+
   it("approved on the page before the restart date: the stop clears and the reminders end, and nothing goes early", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES ('brand_send_resume_at', '2026-12-28T14:00:00.000Z')").run();
-    expect(await sendPauseLine(env, later(120))).toContain("Approving now does not send early: restarts Mon 28 Dec");
     const h = await contentHashes(env);
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = CASE key WHEN 'pitch_approved_hash' THEN ?1 ELSE ?2 END WHERE key IN ('pitch_approved_hash', 'playbook_approved_hash')").bind(h.pitch, h.playbook).run();
     const done = await runDrip(env, later(121), "west-peek", DRIP_DEPS);

@@ -8,7 +8,7 @@ import { readerWords } from "../../shared/intake/inboundRead";
 import { approvesOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
-import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, partnerSwitchedOff, pitchApprovalState } from "../../shared/tlc/learningClub";
+import { BRAND_SEND_SETTING, PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, partnerSwitchedOff, pitchApprovalState } from "../../shared/tlc/learningClub";
 import { REMIND_EVERY_HOURS, inReminderWindow } from "./tlcApprovalReminder";
 import { TLC_SEND_SWITCH_URL } from "./tlcDraftNotice";
 import { NOTICE_REF_RE } from "../../shared/tlc/draftReply";
@@ -87,16 +87,22 @@ async function putSetting(env: Env, key: string, value: string | null, by: strin
     .bind(key, value, by, new Date().toISOString()).run();
 }
 
-/** While brand email waits for a partner's approval: since when, and the one action. null = it is not waiting. */
+/**
+ * NOBODY IS ASKED WHILE NOTHING CAN GO (24 Dec 2026): brand sending off, or before the restart date. Words being
+ * replaced during a stop must not be put in front of a partner to approve.
+ */
+const nothingCanGo = (settings: Record<string, string | null | undefined>, now: Date): boolean =>
+  settings[BRAND_SEND_SETTING] !== "on" || brandRestartHold(settings, now) !== null;
+
+/** While brand email waits for a partner's approval: since when, and the one action. null = nobody is asked now. */
 export async function sendPauseLine(env: Env, now: Date): Promise<string | null> {
   const { contentHashes, tlcSettings } = await import("./learningClub");
   const settings = await tlcSettings(env);
   const held = changedContent(settings, await contentHashes(env));
-  if (!held) return null;
+  if (!held || nothingCanGo(settings, now)) return null;
   const notice = settings[PAUSE_RAISED_SETTING] ? readNotice(settings[PAUSE_NOTICE_SETTING]) : null;
   const since = notice ? ` since ${dayWords(new Date(sinceOf(notice)))}` : "";
-  const hold = brandRestartHold(settings, now);
-  return `Brand emails are paused${since}: ${held.what} changed and waits for a partner's approval. One action: ${PAUSE_ACTION} (${TLC_SEND_SWITCH_URL}).${hold ? ` Approving now does not send early: ${hold}.` : ""}`;
+  return `Brand emails are paused${since}: ${held.what} changed and waits for a partner's approval. One action: ${PAUSE_ACTION} (${TLC_SEND_SWITCH_URL}).`;
 }
 
 /** The changed lines, in plain words: what is new or reworded, and what went. PURE. */
@@ -130,8 +136,9 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
     await appendEvent(env, { eventType: "tlc.send_paused", actorType: "system", actorId: "tlc_drip", objectType: "open_loop", objectId: SEND_PAUSE_LOOP, firmScope, payload: { loop: SEND_PAUSE_LOOP, cleared: true, ref: raised, open_loops: reported } });
     return `brand ${gate.open ? "sending reopened" : chosen ? "sending turned off by a partner" : "words approved"}; ${SEND_PAUSE_LOOP} cleared (${reported})`;
   }
+  // No notice, no reminder, and nothing written: the stop stays as it is until sending can go.
+  if (nothingCanGo(settings, now)) return "paused; nobody is asked while nothing can go (brand sending is off, or it waits for its restart date)";
   const { pitch, playbook, what } = held;
-  const hold = brandRestartHold(settings, now);
   const key = `${pitch ? hashes.pitch : "-"}|${playbook ? hashes.playbook : "-"}`;
   const last = raised ? readNotice(settings[PAUSE_NOTICE_SETTING]) : null;
   if (last?.key === key) {
@@ -146,7 +153,7 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
         tldrBullets: ["Approve on the Learning Club page"],
         sections: [
           { label: "What changed", bullets: [`Still waiting for a partner to approve: ${what}`] },
-          { label: "Until then", bullets: ["Nothing goes to a brand", ...(hold ? [`Approving now does not send early: ${hold}`] : [])] },
+          { label: "Until then", bullets: ["Nothing goes to a brand"] },
         ],
         details: `${TLC_SEND_SWITCH_URL}\n\nRef ${last.ref}`,
       },
@@ -172,7 +179,7 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
       tldrBullets: ["Approve on the Learning Club page"],
       sections: [
         { label: "What changed", bullets: lines.slice(0, 6) },
-        { label: "Until then", bullets: ["Nothing goes to a brand", "A reply to this email approves nothing; the page does", ...(hold ? [`Approving now does not send early: ${hold}`] : [])] },
+        { label: "Until then", bullets: ["Nothing goes to a brand", "A reply to this email approves nothing; the page does"] },
       ],
       // "In full" only when the list above was cut (6 Nov 2026 live read: four short lines told twice).
       details: [...(lines.length > 6 || lines.some((l) => l.length > 220) ? ["What changed, in full:", ...lines, ""] : []), TLC_SEND_SWITCH_URL, "", `Ref ${ref}`].join("\n"),
