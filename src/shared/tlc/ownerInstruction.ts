@@ -13,7 +13,7 @@
 import { COMMUNITY_ABOUT } from "../community/size";
 import { brandKey } from "./mustPitch";
 import { withBrandFooter } from "./brandFooter";
-import { BRAND_GUESTS, TLC_DRIP_ASK, TLC_PS_BY_STEP, TLC_SIGNATURE, monthWords } from "./learningClub";
+import { BRAND_GUESTS, TLC_DRIP_ASK, TLC_OPT_OUT_LINE, TLC_SIGNATURE, monthWords } from "./learningClub";
 
 export interface OwnerContactInstruction {
   /** The brand as she or the list writes it. */
@@ -157,7 +157,7 @@ export function ownerAngleFirstEmail(input: { brand: string; contactName: string
     "",
     ...TLC_SIGNATURE,
     "",
-    TLC_PS_BY_STEP[0]!,
+    TLC_OPT_OUT_LINE,
   ].join("\n");
   return { subject: `${input.brand} + a small room in New York`, text: withBrandFooter(text) };
 }

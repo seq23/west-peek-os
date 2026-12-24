@@ -13,7 +13,7 @@ import { TLC_DRIP_DAYS } from "./learningClub";
  */
 export const DRIP_STEP_2_POLICY = "policy:drip_step_2";
 export const DRIP_STEP_2_RULE =
-  "Owner ruling, 6 Nov 2026: no email to a TLC brand is sent without her approval of that email, except the drip's follow-ups (emails 2 to 4, day 3/7/14), which go on their own; email 2 carries the brand's samples PDF.";
+  "Retired. It once let the day 3/7/14 follow-ups go without a partner; every brand email now needs a partner's approval of that email. Kept so cards already decided by it can be read.";
 /** The drip steps (0-based) the policy may approve: every follow-up, never the first email. */
 export const DRIP_POLICY_FIRST_STEP = 1;
 export const DRIP_POLICY_LAST_STEP = TLC_DRIP_DAYS.length - 1;

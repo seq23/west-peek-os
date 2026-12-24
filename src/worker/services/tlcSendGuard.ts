@@ -9,11 +9,14 @@
  *   · the club was cancelled, dropped or is over: it never goes, however often it is approved again.
  *   · a drip email to a shared inbox: a first approach needs a named person.
  *   · the words repeat our own research note about the brand: held until they are written again.
+ *   · the recipient or anything in the email differs from what was approved, or nothing records an approval.
+ *   · a day 3, 7 or 14 follow-up written from retired words.
  */
 import {
   BRAND_RESUME_SETTING, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING, brandRestartHold, carriesInternalNote, dripEmail, seatsOf,
 } from "../../shared/tlc/learningClub";
 import type { Env } from "../env";
+import { oldFollowUpRefusal } from "./tlcFollowUpWords";
 import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
 
@@ -33,16 +36,16 @@ export async function brandSendingHold(env: Env, now: Date = new Date()): Promis
 
 export interface BrandMailRefusal {
   /** `tlc_sending_held` waits and is tried again; the others stand until somebody changes the email or the deal. */
-  code: "tlc_sending_held" | "tlc_club_cancelled" | "tlc_shared_inbox" | "tlc_internal_note";
+  code: "tlc_sending_held" | "tlc_club_cancelled" | "tlc_shared_inbox" | "tlc_internal_note" | "tlc_not_approved_text";
   reason: string;
 }
 
 interface DealRow {
-  id: string; brand: string; contact_name: string | null; contact_email: string; contact_source_url: string | null; why_fit: string | null;
+  id: string; firm_scope: string; brand: string; contact_name: string | null; contact_email: string; contact_source_url: string | null; why_fit: string | null;
   topic: string | null; month: string; event_date: string; seats_min: number | null; seats_max: number | null;
 }
 
-const DEAL_SQL = `SELECT d.id, d.brand, d.contact_name, d.contact_email, d.contact_source_url, d.why_fit,
+const DEAL_SQL = `SELECT d.id, d.firm_scope, d.brand, d.contact_name, d.contact_email, d.contact_source_url, d.why_fit,
     e.topic, e.month, e.event_date, e.seats_min, e.seats_max
   FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id`;
 
@@ -73,10 +76,17 @@ export async function brandMailRefusal(
     const words = `${payload.subject ?? ""}\n${payload.text ?? payload.body ?? ""}`;
     for (const d of deals) {
       // The template's own words are not a leak, even where the research note happens to use them too.
-      const own = [0, 1, 2, 3].map((step) => dripEmail({ step, brand: d.brand, contactName: d.contact_name, topic: d.topic ?? "", month: d.month, eventDate: d.event_date, seats: seatsOf(d) }).text).join("\n");
+      const own = dripEmail({ step: 0, brand: d.brand, contactName: d.contact_name, topic: d.topic ?? "", month: d.month, eventDate: d.event_date, seats: seatsOf(d) }).text;
       if (carriesInternalNote(words, d.why_fit, own)) {
         return { code: "tlc_internal_note", reason: "it repeats our own research note about this brand, which is never for them to read; ask for it to be written again" };
       }
+    }
+    const retired = await oldFollowUpRefusal(env, request.id);
+    if (retired) return { code: "tlc_not_approved_text", reason: retired };
+    const approved = await env.WP_OS_DB.prepare("SELECT destination, payload_json FROM tlc_approved_email WHERE request_id = ?1")
+      .bind(request.id).first<{ destination: string; payload_json: string }>();
+    if (!approved || approved.destination !== request.destination || approved.payload_json !== request.payload_json) {
+      return { code: "tlc_not_approved_text", reason: "this email or its recipient is not exactly what was approved, so it does not go; it needs a new approval" };
     }
     const held = await brandSendingHold(env, now);
     return held ? { code: "tlc_sending_held", reason: held } : null;

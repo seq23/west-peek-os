@@ -15,7 +15,7 @@ import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
 import { herNoteOf } from "../../shared/tlc/brandReply";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
-import { TLC_DRIP_DAYS, BRAND_EMAIL_ROOM_WORDS, BRAND_GUESTS, carriesInternalNote, TLC_OWNER, TLC_PS_BY_STEP, TLC_SAMPLES_OFFER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, dripEmail, monthWords, seatsOf, signedBrandEmail } from "../../shared/tlc/learningClub";
+import { FOLLOW_UPS_OFF, TLC_DRIP_DAYS, BRAND_EMAIL_ROOM_WORDS, BRAND_GUESTS, carriesInternalNote, TLC_OWNER, TLC_OPT_OUT_LINE, TLC_SAMPLES_OFFER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, dripEmail, monthWords, seatsOf, signedBrandEmail } from "../../shared/tlc/learningClub";
 import { actorForFirmUser, type Actor } from "./authorize";
 import type { DripResult } from "./learningClub";
 
@@ -62,7 +62,7 @@ async function pendingDrafts(env: Env, firmScope: string): Promise<PendingDraft[
        JOIN approval_card a ON a.id = f.approval_card_id
       WHERE d.firm_scope = ?1 AND f.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review'`,
   ).bind(firmScope).all<PendingDraft>()).results ?? [];
-  // The PDF email 2 will carry is linked beside email 1 when it is made (owner, 4 Nov 2026); email 1 never carries it.
+  // The samples PDF is linked beside email 1 when it is made (owner, 4 Nov 2026); no email in the sequence attaches it.
   const { samplesPreviewLink } = await import("./tlcSamples");
   for (const d of drip) if (d.step === 0 && d.samples_id) d.samples_url = await samplesPreviewLink(env, d.samples_id).catch(() => null);
   // Brands that said yes first (they are waiting on us), then the new drafts, nearest club first.
@@ -149,9 +149,8 @@ function listOf(all: readonly PendingDraft[]): { items: NoticeItem[]; sections: 
     // Exactly what goes out, the mailing-address footer included (the executor adds it to any older draft too).
     withBrandFooter(d.body),
     ...(d.kind === "drip" && d.step === 0
-      ? ["", d.samples_url
-        ? `THE 3-PAGE SAMPLES PDF (not attached to this email): it goes attached to the one follow-up on day 12, on its own by your rule: ${d.samples_url}`
-        : "THE 3-PAGE SAMPLES PDF is not made yet. This email goes without it either way; the follow-up on day 12 waits until it is made."]
+      && d.samples_url
+      ? ["", `THE 3-PAGE SAMPLES PDF, for when they reply (no email in the sequence attaches it): ${d.samples_url}`]
       : []),
   ].join("\n")).join("\n\n");
   return { items, sections, copy };
@@ -432,17 +431,19 @@ export async function applyTlcDraftReply(
     if (it.kind === "pitch") { lines.problems.push(`${label(it)}: the pitch email is changed on Approvals, not by reply`); continue; }
     if (!(await live(it))) { lines.problems.push(`${label(it)}: already decided, left as it was`); continue; }
     const row = (await env.WP_OS_DB.prepare(
-      "SELECT m.subject, m.body, d.id AS deal_id, d.brand, d.contact_email, d.drip_step FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE m.id = ?1",
-    ).bind(it.message_id).first<{ subject: string; body: string; deal_id: string; brand: string; contact_email: string; drip_step: number }>())!;
+      "SELECT m.subject, m.body, m.step, d.id AS deal_id, d.brand, d.contact_email, d.drip_step FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE m.id = ?1",
+    ).bind(it.message_id).first<{ subject: string; body: string; deal_id: string; brand: string; contact_email: string; drip_step: number; step: number }>())!;
     const { brandGateFor, fileDraft } = await import("./learningClub");
     // The same gate as the drip: a redraft is filed only while brand sending is approved and on.
     const gate = await brandGateFor(env);
     if (!gate.open) { lines.problems.push(`${label(it)}: not redrafted, brand sending is off (${gate.reasons.join("; ")})`); continue; }
+    // Follow-ups are off, so one is never redrafted; the drip retires it.
+    if (row.step > 0) { lines.problems.push(`${label(it)}: an old follow-up, not redrafted: ${FOLLOW_UPS_OFF}`); continue; }
     const out = await (deps.redraft ?? defaultRedraft)(env, wynn, { subject: row.subject, body: wordsOf(row.body), note: c.note, brand: row.brand });
     if (!out.ok) { lines.problems.push(`${label(it)}: Wynn could not redraft it (${out.detail}); it is unchanged and still waiting`); continue; }
     await decideApproval(env, actor, it.card_id, "rejected", `Redraft asked by email reply (${ref}): ${c.note}`.slice(0, 1000)).catch(() => undefined);
     try {
-      await fileDraft(env, { id: row.deal_id, brand: row.brand, contact_email: row.contact_email, drip_step: row.drip_step }, { subject: out.subject, text: signedBrandEmail(out.body, TLC_PS_BY_STEP[Math.min(row.drip_step, 3)]!) }, firmScope, c.note);
+      await fileDraft(env, { id: row.deal_id, brand: row.brand, contact_email: row.contact_email, drip_step: row.drip_step }, { subject: out.subject, text: signedBrandEmail(out.body, TLC_OPT_OUT_LINE) }, firmScope, c.note);
     } catch (err) {
       if (!(err instanceof BrandThreadError)) throw err;
       // A follow-up with no conversation to reply on is not filed (services/tlcBrandThread.ts): she is told, nothing goes.
@@ -518,7 +519,7 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
             e.topic, e.month, e.event_date, e.seats_min, e.seats_max
        FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN tlc_event e ON e.id = d.event_id
        JOIN approval_card a ON a.id = m.approval_card_id
-      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review' AND m.redraft_note IS NULL AND d.why_fit IS NOT NULL`,
+      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review' AND m.redraft_note IS NULL AND m.step = 0 AND d.why_fit IS NOT NULL`,
   ).bind(firmScope).all<{ id: string; body: string; step: number; effect_request_id: string; approval_card_id: string; notice_ref: string | null; brand: string; contact_name: string | null; why_fit: string; topic: string; month: string; event_date: string; seats_min: number | null; seats_max: number | null }>()).results ?? [];
   const clean = (r: (typeof rows)[number]) => dripEmail({ step: r.step, brand: r.brand, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, seats: seatsOf(r) });
   const leaked = rows.filter((r) => r.body.includes("I am writing because ") && carriesInternalNote(r.body, r.why_fit, clean(r).text));
@@ -586,30 +587,6 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
  * the drip each pass and is a no-op once nothing matches.
  */
 /**
- * AN OLD EMAIL 2 NEVER GOES (owner, 4 Nov 2026). Email 2 now carries the brand's samples PDF and goes on its own, approved
- * with email 1. An unsent email 2 in an older template (the "quick picture of the room" one, 22 Oct; or the one that
- * offered to send the samples, 26 Oct) is held, never re-worded in place: re-wording it would say "attached" with nothing
- * attached. The drip files it again with the PDF on its next pass. Her own redrafts and sent mail are never touched.
- */
-const OLD_SECOND_EMAIL_MARKS = ["A quick picture of the room, in case it helps.", "Just say the word and I'll send them over."];
-export async function recomposeSecondEmails(env: Env, firmScope = "west-peek"): Promise<string[]> {
-  const rows = (await env.WP_OS_DB.prepare(
-    `SELECT m.id, d.brand FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id
-      WHERE d.firm_scope = ?1 AND m.step = 1 AND m.state = 'AWAITING_APPROVAL' AND m.redraft_note IS NULL
-        AND (instr(m.body, ?2) > 0 OR instr(m.body, ?3) > 0)`,
-  ).bind(firmScope, OLD_SECOND_EMAIL_MARKS[0], OLD_SECOND_EMAIL_MARKS[1]).all<{ id: string; brand: string }>()).results ?? [];
-  const done: string[] = [];
-  for (const r of rows) {
-    await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'an older email 2 without the samples PDF; the drip files it again with the PDF attached' WHERE id = ?1 AND state = 'AWAITING_APPROVAL'").bind(r.id).run();
-    done.push(brandDisplayName(r.brand));
-  }
-  if (done.length) {
-    await appendEvent(env, { eventType: "tlc.second_emails_held_for_pdf", actorType: "system", actorId: "tlc_drip", objectType: "tlc_drip_message", objectId: done.join(",").slice(0, 200), firmScope, payload: { held: done } });
-  }
-  return done;
-}
-
-/**
  * A BRAND IS TOLD ROOMS OF 25+ GUESTS, SIZED TO ITS GOALS (owner, 1 Nov 2026; was "25 to 100+" from 30 Oct), in queued
  * drafts too. An unsent drip draft (undecided, or approved and waiting for its allowance) whose room size is a range
  * ("60 to 75 people spending…", "25 to 100+ people per event (flexible to your goals) spending…", "80 to 120 New
@@ -626,7 +603,7 @@ export async function recomposeGuestCounts(env: Env, firmScope = "west-peek"): P
   const rows = (await env.WP_OS_DB.prepare(
     `SELECT m.id, m.subject, m.body, m.effect_request_id, m.approval_card_id, m.redraft_note, d.brand
        FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN approval_card a ON a.id = m.approval_card_id
-      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state IN ('pending_review','approved')`,
+      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review'`,
   ).bind(firmScope).all<{ id: string; subject: string; body: string; effect_request_id: string; approval_card_id: string; brand: string; redraft_note: string | null }>()).results ?? [];
   const done: string[] = [];
   for (const r of rows) {
@@ -638,7 +615,7 @@ export async function recomposeGuestCounts(env: Env, firmScope = "west-peek"): P
     const payload = { ...(JSON.parse(req.payload_json) as Record<string, unknown>), text };
     await env.WP_OS_DB.batch([
       env.WP_OS_DB.prepare("UPDATE external_effect_request SET payload_json = ?2 WHERE id = ?1 AND executed_at IS NULL").bind(r.effect_request_id, JSON.stringify(payload)),
-      env.WP_OS_DB.prepare("UPDATE approval_card SET summary = ?2 WHERE id = ?1 AND state IN ('pending_review','approved')").bind(r.approval_card_id, `${r.subject}\n\n${text}`.slice(0, 1800)),
+      env.WP_OS_DB.prepare("UPDATE approval_card SET summary = ?2 WHERE id = ?1 AND state = 'pending_review'").bind(r.approval_card_id, `${r.subject}\n\n${text}`.slice(0, 1800)),
       env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET body = ?2 WHERE id = ?1 AND state = 'AWAITING_APPROVAL'").bind(r.id, text),
     ]);
     done.push(brandDisplayName(r.brand));
@@ -653,8 +630,8 @@ export async function recomposeBrandNames(env: Env, firmScope = "west-peek"): Pr
             e.topic, e.month, e.event_date, e.seats_min, e.seats_max
        FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN tlc_event e ON e.id = d.event_id
        JOIN approval_card a ON a.id = m.approval_card_id
-      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state IN ('pending_review','approved')
-        AND m.redraft_note IS NULL AND d.brand LIKE '%(%'`,
+      WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review'
+        AND m.step = 0 AND m.redraft_note IS NULL AND d.brand LIKE '%(%'`,
   ).bind(firmScope).all<{ id: string; subject: string; body: string; step: number; effect_request_id: string; approval_card_id: string; brand: string; contact_name: string | null; why_fit: string | null; topic: string; month: string; event_date: string; seats_min: number | null; seats_max: number | null }>()).results ?? [];
   const done: string[] = [];
   for (const r of rows) {
@@ -668,7 +645,7 @@ export async function recomposeBrandNames(env: Env, firmScope = "west-peek"): Pr
     const payload = { ...(JSON.parse(req.payload_json) as Record<string, unknown>), subject: mail.subject, text: mail.text };
     await env.WP_OS_DB.batch([
       env.WP_OS_DB.prepare("UPDATE external_effect_request SET payload_json = ?2 WHERE id = ?1 AND executed_at IS NULL").bind(r.effect_request_id, JSON.stringify(payload)),
-      env.WP_OS_DB.prepare("UPDATE approval_card SET summary = ?2 WHERE id = ?1 AND state IN ('pending_review','approved')").bind(r.approval_card_id, `${mail.subject}\n\n${mail.text}`.slice(0, 1800)),
+      env.WP_OS_DB.prepare("UPDATE approval_card SET summary = ?2 WHERE id = ?1 AND state = 'pending_review'").bind(r.approval_card_id, `${mail.subject}\n\n${mail.text}`.slice(0, 1800)),
       env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET subject = ?2, body = ?3 WHERE id = ?1 AND state = 'AWAITING_APPROVAL'").bind(r.id, mail.subject, mail.text),
     ]);
     done.push(brandDisplayName(r.brand));
@@ -676,7 +653,8 @@ export async function recomposeBrandNames(env: Env, firmScope = "west-peek"): Pr
   // The pitch email after a yes: only its subject carried the name.
   const pitches = (await env.WP_OS_DB.prepare(
     `SELECT f.deal_id, f.subject, f.effect_request_id, d.brand FROM tlc_pitch_followup f JOIN tlc_deal d ON d.id = f.deal_id
-      WHERE d.firm_scope = ?1 AND f.state IN ('HELD','AWAITING_APPROVAL') AND d.brand LIKE '%(%'`,
+      WHERE d.firm_scope = ?1 AND f.state IN ('HELD','AWAITING_APPROVAL') AND d.brand LIKE '%(%'
+        AND NOT EXISTS (SELECT 1 FROM tlc_approved_email x WHERE x.request_id = f.effect_request_id)`,
   ).bind(firmScope).all<{ deal_id: string; subject: string; effect_request_id: string | null; brand: string }>()).results ?? [];
   for (const p of pitches) {
     const subject = `${brandDisplayName(p.brand)} + a small room in New York`;

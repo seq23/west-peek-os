@@ -21,7 +21,7 @@ export interface FlowStep {
 
 export const BRAND_FLOW: readonly FlowStep[] = [
   { n: 1, email: "First pitch", money: "No", movesOnWhen: "They reply", attaches: [] },
-  { n: 2, email: "Reply, or the follow-ups if they're silent (days 3, 7 and 14 from the first send, the only automatic sends, by her rule): the first carries the 3-page samples PDF and waits until it is made. After day 14, nothing more", money: "No", movesOnWhen: "Interest or questions", attaches: ["the 3-page samples PDF"] },
+  { n: 2, email: "Reply, or the follow-ups if they're silent (days 3, 7 and 14 from the first send, then nothing more): each explains a little more, none has an attachment, and a partner approves each one before it goes", money: "No", movesOnWhen: "Interest or questions", attaches: [] },
   { n: 3, email: "One 3-page PDF, made for them", money: "No", movesOnWhen: "Interest or questions", attaches: ["the 3-page samples PDF"] },
   { n: 4, email: "Proposal: partner options (also straight away when they ask the price)", money: "First time", movesOnWhen: "They pick one", attaches: ["the partner-levels sheet made for this brand, every price per event"] },
   { n: 5, email: "Agreement + invoice", money: "Yes", movesOnWhen: "Signed and paid", attaches: ["a one-page agreement", "the invoice"] },
@@ -36,17 +36,7 @@ export const FOLLOW_UPS = 3;
  * partnership level they picked, {times} the open times from her calendar, one per line.
  */
 export const FLOW_TEMPLATES = {
-  followUp:
-    "{hi}\n\nOne follow-up on The Learning Club: rather than describe it, I've attached a short 3-page PDF built around {brand}.\nIt shows how the evening will run, what a series of six could look like, and who will be in the room.\nIf any of it fits, just reply and I'll take it from there.",
-  /*
-   * Emails 3 and 4 (owner, 6 Nov 2026): short, each adds something new, never a guilt line ("just checking in", "did you
-   * see"). Drafted for her approval: they are quoted word for word in the playbook, so changing them pauses brand
-   * sending until she approves (services/tlcSendPause.ts).
-   */
-  followUp2:
-    "{hi}\n\nOne thing I didn't mention: the hands-on hour at The Learning Club ({topic}) is built around a partner's product, so guests will leave having used {brand}, not just heard about it.\nWe host every segment, so nobody from {brand} needs to be there unless you'd like to be.",
-  followUp3:
-    "{hi}\n\nA last note on The Learning Club: the 2027 dates are flexible, and a partner can join for a single evening or a series of six.\nIf the timing works better later in the year, a one-line reply is all it takes and I'll pick it up from there.",
+  // The day 3, 7 and 14 follow-up texts that stood here are retired (owner, 24 Dec 2026; FOLLOW_UPS_OFF).
   cover:
     "{hi}\n\nHere's a short 3-page PDF, built around {brand}:\n\n1. Run of show: how the evening flows, and where {brand} comes in: \"{segment}\", a segment led by {brand} or by our host.\n2. A series of six: how the room could grow into {arc}.\n3. Who's in the room: the kinds of people we'd invite, shaped around who you told us you want to reach.\n\nEverything here can bend to your launches and your audience. Tell me what you'd change and I'll come back with options for how {brand} could take part.",
   proposal:
