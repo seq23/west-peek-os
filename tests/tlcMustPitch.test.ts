@@ -291,7 +291,7 @@ describe("ElevenLabs: her approved first email is kept, she sent it herself, and
     expect((await env.WP_OS_DB.prepare("SELECT next_send_at FROM tlc_deal WHERE id = 'tld_eleven'").first<{ next_send_at: string | null }>())!.next_send_at).toBeNull();
   });
 
-  it("a must-pitch brand with an approved first email gets it verbatim as email 1, held by the gate like any other; email 2 is generated; a backup topic falls back", async () => {
+  it("a must-pitch brand with an approved first email gets it verbatim as email 1, held by the gate like any other; no email 2 is written; a backup topic falls back", async () => {
     const row = await env.WP_OS_DB.prepare("SELECT day0_subject, day0_body FROM tlc_must_pitch WHERE brand = 'ElevenLabs'").first<{ day0_subject: string; day0_body: string }>();
     await env.WP_OS_DB.prepare("INSERT INTO tlc_must_pitch (id, month, brand, reason, added_by, day0_subject, day0_body, day0_topic, day0_approved_by, day0_approved_at) VALUES ('tmp_test_scent', '2027-02', 'Scent Test Co', 'test', 'Sequoia', ?1, ?2, 'Fragrance Lab', 'Sequoia', '2026-10-23T00:00:00.000Z')").bind(row!.day0_subject, row!.day0_body).run();
     await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, next_send_at) VALUES ('tld_scent', 'tlc_2027-02', 'Scent Test Co', 'Ana Lee', 'ana@scent.example', 'https://scent.example/team', '2026-11-01T00:00:00.000Z')").run();
@@ -306,8 +306,8 @@ describe("ElevenLabs: her approved first email is kept, she sent it herself, and
     expect((await scent(0))!.body).toBe(`Hi Ana,\n\n${APPROVED_BODY}\n\n${BRAND_MAILING_ADDRESS}`);
     await env.WP_OS_DB.prepare("UPDATE tlc_deal SET drip_step = 1 WHERE id = 'tld_scent'").run();
     await runDrip(env, new Date("2026-11-09T15:04:00.000Z"), "west-peek", DRIP_DEPS);
-    expect((await scent(1))!.subject).toBe("Scent Test Co + a small room in New York");
-    expect((await scent(1))!.body).not.toContain("Eleven v4");
+    // Follow-ups are off (24 Dec 2026): the step is held with no words, so nothing generated or approved goes as email 2.
+    expect(await scent(1)).toEqual({ subject: "follow-up 1 to Scent Test Co", body: "", state: "HELD" });
     await env.WP_OS_DB.prepare("UPDATE tlc_deal SET drip_step = 0 WHERE id = 'tld_scent'").run();
   });
 });

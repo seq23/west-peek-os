@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/worker/env";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { contactsAreChecked } from "./helpers/namedContacts";
 import { runDrip, contentHashes, fileDraft } from "../src/worker/services/learningClub";
 import { brandMailRefusal } from "../src/worker/services/tlcSendGuard";
 import { FOLLOW_UPS_OFF } from "../src/shared/tlc/learningClub";
@@ -27,11 +28,11 @@ const approve = async () => {
   await setting("playbook_approved_hash", h.playbook);
 };
 const deal = (id: string, brand: string) => env.WP_OS_DB.prepare(
-  `INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, verified_at, verify_result, stage, drip_step, next_send_at, created_by, firm_scope)
-   VALUES (?1, 'tlc_2027-01', ?2, 'Pat Lee', ?3, 'https://example.com/team', '2026-11-01T00:00:00.000Z', 'valid', 'PROSPECT', 0, '2026-11-05T14:00:00.000Z', 'fu_sequoia_taylor', 'west-peek')`,
+  `INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope)
+   VALUES (?1, 'tlc_2027-01', ?2, 'Pat Lee', ?3, 'https://example.com/team', 'they run small evenings', 'PROSPECT', 0, '2026-11-05T14:00:00.000Z', 'west-peek')`,
 ).bind(id, brand, `pat@${brand.toLowerCase().replace(/[^a-z]/g, "")}.example`).run();
 const lastRun = async () => {
-  const row = await env.WP_OS_DB.prepare("SELECT work_json FROM job_run WHERE job_key = 'tlc_drip' ORDER BY started_at DESC, rowid DESC LIMIT 1").first<{ work_json: string }>();
+  const row = await env.WP_OS_DB.prepare("SELECT work_json FROM job_run WHERE job_id IN (SELECT id FROM scheduled_job WHERE job_key = 'tlc_drip') ORDER BY started_at DESC, rowid DESC LIMIT 1").first<{ work_json: string }>();
   return JSON.parse(row!.work_json) as { owed: number; done: number; off?: boolean };
 };
 const wrenReads = async () => (await prepareSupervision(env, "aie_wren", "west-peek", NOW)).text;
@@ -44,6 +45,7 @@ beforeAll(async () => {
   }) as typeof fetch;
   t = await createTestDb();
   env = makeTestEnv(t.db, { RESEND_API_KEY: "re_test" } as Partial<Env>);
+  await contactsAreChecked(t.db);
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', stage = 'SPONSOR_SEARCH' WHERE id = 'tlc_2027-01'").run();
   await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')").run();
   await setting("brand_send", "on");
@@ -103,7 +105,7 @@ describe("approval for words since replaced", () => {
 
 describe("sending turned off by a partner", () => {
   it("is off, not failed: nothing owed, nothing listed, no pause notice", async () => {
-    await env.WP_OS_DB.prepare("DELETE FROM job_run WHERE job_key = 'tlc_drip'").run();
+    await env.WP_OS_DB.prepare("DELETE FROM job_run WHERE job_id IN (SELECT id FROM scheduled_job WHERE job_key = 'tlc_drip')").run();
     await setting("brand_send", "off");
     await runJob(env, ACTOR, "tlc_drip", { trigger: "SCHEDULED", now: NOW });
     expect(await lastRun()).toMatchObject({ owed: 0, done: 0, off: true });

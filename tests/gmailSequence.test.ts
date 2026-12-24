@@ -45,15 +45,26 @@ async function deal(id: string, email = "jordan@fixture.example") {
   return { id, brand: "Fixture Co", contact_email: email, drip_step: 0 };
 }
 
-async function send(d: Awaited<ReturnType<typeof deal>>, subject: string, finder?: ThreadFinder) {
+/** File the draft card for this deal's current step, as Wynn does. Returns what it would send. */
+async function file(d: Awaited<ReturnType<typeof deal>>, subject: string, finder?: ThreadFinder) {
   const card = await fileDraft(env, d, { subject, text: "Fixture message." }, "west-peek", null, [], finder);
+  const request = (await t.db.prepare("SELECT r.id, r.payload_json FROM approval_card a JOIN external_effect_request r ON r.id = a.object_id WHERE a.id = ?1").bind(card).first<{ id: string; payload_json: string }>())!;
+  return { card, request: request.id, payload: JSON.parse(request.payload_json) as Record<string, unknown> };
+}
+
+async function approveAndSend(filed: { card: string; request: string }, email: string) {
   // Local receipt fixture only. No approval API or live transport is called.
-  await t.db.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(card).run();
-  const request = (await t.db.prepare("SELECT object_id FROM approval_card WHERE id = ?1").bind(card).first<{ object_id: string }>())!;
-  const result = await executeExternalEffect(approvedFor(env, card, d.contact_email), actor, request.object_id, card);
-  await t.db.prepare("UPDATE tlc_drip_message SET state = 'SENT' WHERE effect_request_id = ?1").bind(request.object_id).run();
+  await t.db.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(filed.card).run();
+  const result = await executeExternalEffect(approvedFor(env, filed.card, email), actor, filed.request, filed.card);
+  await t.db.prepare("UPDATE tlc_drip_message SET state = 'SENT' WHERE effect_request_id = ?1").bind(filed.request).run();
   return result;
 }
+
+async function send(d: Awaited<ReturnType<typeof deal>>, subject: string, finder?: ThreadFinder) {
+  return approveAndSend(await file(d, subject, finder), d.contact_email);
+}
+
+const bareId = (id: string | undefined) => (id ?? "").replace(/^<|>$/g, "");
 
 describe("Gmail sequence threading", () => {
   it("stores Gmail ids and the exact RFC Message-ID of the first send", async () => {
@@ -65,19 +76,32 @@ describe("Gmail sequence threading", () => {
     expect(header(sent[0]!.raw, "In-Reply-To")).toBeUndefined();
   });
 
-  it("sends every follow-up in that thread, replying to the previous Message-ID with the original subject", async () => {
+  // Follow-ups are retired (24 Dec 2026): one can still be filed (a redraft of an old card), always on its thread,
+  // and the send door refuses it even when a partner approves it.
+  it("a follow-up is filed on the first email's thread with its subject, and the send door refuses it", async () => {
     const d = await deal("thread-follow");
     await send(d, "Fixture invitation");
-    for (const step of [1, 2]) {
-      await send({ ...d, drip_step: step }, "A different draft subject");
-      expect(sent[step]!.threadId).toBe("thread-1");
-      expect(header(sent[step]!.raw, "In-Reply-To")).toBe(header(sent[step - 1]!.raw, "Message-ID"));
-      expect(header(sent[step]!.raw, "References")).toBe(header(sent[step - 1]!.raw, "Message-ID"));
-      expect(header(sent[step]!.raw, "Subject")).toBe("Re: Fixture invitation");
-      expect(header(sent[step]!.raw, "Message-ID")).not.toBe(header(sent[step - 1]!.raw, "Message-ID"));
-      const draft = await t.db.prepare("SELECT subject FROM tlc_drip_message WHERE deal_id = ?1 AND step = ?2").bind(d.id, step).first<{ subject: string }>();
-      expect(draft?.subject).toBe("Re: Fixture invitation");
-    }
+    const filed = await file({ ...d, drip_step: 1 }, "A different draft subject");
+    expect(filed.payload).toMatchObject({ gmail_thread_id: "thread-1", in_reply_to: bareId(header(sent[0]!.raw, "Message-ID")), subject: "Re: Fixture invitation" });
+    const draft = await t.db.prepare("SELECT subject FROM tlc_drip_message WHERE deal_id = ?1 AND step = 1").bind(d.id).first<{ subject: string }>();
+    expect(draft?.subject).toBe("Re: Fixture invitation");
+    await expect(approveAndSend(filed, d.contact_email)).rejects.toThrow("follow-ups are off");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("an approved answer goes out on its thread, answering the brand's Message-ID with the chain before it", async () => {
+    const d = await deal("thread-answer");
+    const filed = await file(d, "Re: A room for Fixture Co");
+    // An answer is not a drip message: its conversation is in the payload, which is what she approves.
+    await t.db.prepare("DELETE FROM tlc_drip_message WHERE effect_request_id = ?1").bind(filed.request).run();
+    await t.db.prepare("UPDATE external_effect_request SET payload_json = ?2 WHERE id = ?1")
+      .bind(filed.request, JSON.stringify({ ...filed.payload, gmail_thread_id: "thread-9", in_reply_to: "CAreal@mail.gmail.example", references: ["CAolder@mail.gmail.example"] })).run();
+    await approveAndSend(filed, d.contact_email);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.threadId).toBe("thread-9");
+    expect(header(sent[0]!.raw, "In-Reply-To")).toBe("<CAreal@mail.gmail.example>");
+    expect(header(sent[0]!.raw, "References")).toBe("<CAolder@mail.gmail.example> <CAreal@mail.gmail.example>");
+    expect(header(sent[0]!.raw, "Subject")).toBe("Re: A room for Fixture Co");
   });
 
   /*
@@ -116,31 +140,25 @@ describe("Gmail sequence threading", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("answers the Message-ID Gmail really gave the first email (Gmail replaces ours), on its thread, with the chain it references", async () => {
+  it("a follow-up answers the Message-ID Gmail really gave the first email (Gmail replaces ours), on its thread, with the chain it references", async () => {
     const d = await deal("thread-real-id");
     await send(d, "Fixture invitation");
     const asked: unknown[] = [];
     const finder: ThreadFinder = async (_env, where) => { asked.push(where); return { threadId: "thread-1", messageId: "CAreal123@mail.gmail.example", references: ["CAolder@mail.gmail.example"], subject: "Fixture invitation" }; };
-    await send({ ...d, drip_step: 1 }, "A different draft subject", finder);
+    const filed = await file({ ...d, drip_step: 1 }, "A different draft subject", finder);
     expect(asked).toEqual([{ id: "gmail-1" }]);
-    expect(sent[1]!.threadId).toBe("thread-1");
-    expect(header(sent[1]!.raw, "In-Reply-To")).toBe("<CAreal123@mail.gmail.example>");
-    expect(header(sent[1]!.raw, "References")).toBe("<CAolder@mail.gmail.example> <CAreal123@mail.gmail.example>");
-    expect(header(sent[1]!.raw, "Subject")).toBe("Re: Fixture invitation");
+    expect(filed.payload).toMatchObject({ gmail_thread_id: "thread-1", in_reply_to: "CAreal123@mail.gmail.example", references: ["CAolder@mail.gmail.example"], subject: "Re: Fixture invitation" });
   });
 
-  it("a first email she wrote herself (no send of ours on record): the follow-up goes on her own email's thread, found in her Sent mail to that address", async () => {
+  it("a first email she wrote herself (no send of ours on record): the follow-up is filed on her own email's thread, found in her Sent mail to that address", async () => {
     const d = await deal("thread-her-own", "pat@herown.example");
     const asked: unknown[] = [];
     const finder: ThreadFinder = async (_env, where) => { asked.push(where); return "query" in where && where.query === "in:sent to:pat@herown.example" ? { threadId: "herthread9", messageId: "CAhers@mail.gmail.example", references: [], subject: "A room for Fixture Co" } : null; };
-    await send({ ...d, drip_step: 1 }, "Wynn's follow-up subject", finder);
+    const filed = await file({ ...d, drip_step: 1 }, "Wynn's follow-up subject", finder);
     expect(asked).toEqual([{ query: "in:sent to:pat@herown.example" }]);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.threadId).toBe("herthread9");
-    expect(header(sent[0]!.raw, "In-Reply-To")).toBe("<CAhers@mail.gmail.example>");
-    expect(header(sent[0]!.raw, "Subject")).toBe("Re: A room for Fixture Co");
-    // Negative proof: the same follow-up with nothing in her Sent mail is not filed and not sent.
-    await expect(send({ ...await deal("thread-her-own-none", "sam@none.example"), drip_step: 1 }, "Follow-up", finder)).rejects.toThrow("TLC_BRAND_THREAD_NOT_FOUND");
-    expect(sent).toHaveLength(1);
+    expect(filed.payload).toMatchObject({ gmail_thread_id: "herthread9", in_reply_to: "CAhers@mail.gmail.example", subject: "Re: A room for Fixture Co" });
+    // Negative proof: the same follow-up with nothing in her Sent mail is not filed.
+    await expect(file({ ...await deal("thread-her-own-none", "sam@none.example"), drip_step: 1 }, "Follow-up", finder)).rejects.toThrow("TLC_BRAND_THREAD_NOT_FOUND");
+    expect(sent).toHaveLength(0);
   });
 });

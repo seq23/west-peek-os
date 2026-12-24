@@ -30,7 +30,6 @@ describe("the mailing-address footer on every brand email (owner, 1 Nov 2026)", 
     const reply: ReplyDraftInput = { intent: "QUESTION", brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", theirText: "Tell me more?", pitchUrl: null, callLink: null };
     const built: Array<[string, string]> = [
       ["drip email 1", dripEmail({ ...drip, step: 0 }).text],
-      ["drip email 2", dripEmail({ ...drip, step: 1 }).text],
       ["her approved first email", approvedDayZeroEmail({ subject: "Acme", body: "Hi [Name],\n\nHello.\n\nSequoia Taylor\nWest Peek Ventures\nsequoia@westpeek.ventures" }, "Jo Doe").text],
       ["her angle first email", ownerAngleFirstEmail({ brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", angleLine: null }).text],
       ["an answer to a brand", signedBrandEmail(fallbackReplyBody(reply, monthWords))],

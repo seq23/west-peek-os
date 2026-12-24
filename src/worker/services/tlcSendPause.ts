@@ -8,7 +8,7 @@ import { readerWords } from "../../shared/intake/inboundRead";
 import { approvesOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
-import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, partnerChoseStop, pitchApprovalState } from "../../shared/tlc/learningClub";
+import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, partnerSwitchedOff, pitchApprovalState } from "../../shared/tlc/learningClub";
 import { REMIND_EVERY_HOURS, inReminderWindow } from "./tlcApprovalReminder";
 import { TLC_SEND_SWITCH_URL } from "./tlcDraftNotice";
 import { NOTICE_REF_RE } from "../../shared/tlc/draftReply";
@@ -121,7 +121,7 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
   const settings = await tlcSettings(env);
   const hashes = await contentHashes(env);
   // A PARTNER WHO TURNED SENDING OFF IS NOT EMAILED THAT IT IS PAUSED (24 Dec 2026).
-  const chosen = partnerChoseStop(settings, now);
+  const chosen = partnerSwitchedOff(settings);
   const held = gate.open || chosen ? null : changedContent(settings, hashes);
   if (!held) {
     if (!raised) return gate.open ? "sending is on" : chosen ? "a partner turned sending off: no pause notice" : "sending is off for another reason (no content change to tell her about)";

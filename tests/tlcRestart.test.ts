@@ -9,7 +9,7 @@ import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import type { Env } from "../src/worker/env";
 import type { Actor } from "../src/worker/services/authorize";
 import { executeExternalEffect } from "../src/worker/effects/executor";
-import { DRIP_PAST_DAY_14, approvedFor, contentHashes, runDrip } from "../src/worker/services/learningClub";
+import { approvedFor, contentHashes, fileDraft, runDrip } from "../src/worker/services/learningClub";
 import { BRAND_RESUME_SETTING, TLC_SETTING_KEYS, TLC_SETTING_PREFIXES, brandRestartHold } from "../src/shared/tlc/learningClub";
 import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 // @ts-expect-error — a plain .mjs script with no type declarations.
@@ -37,21 +37,19 @@ const pass = async (at: Date) => { vi.setSystemTime(at); return runDrip(env, at,
 interface Queued { id: string; state: string; held_reason: string | null; effect_request_id: string; approval_card_id: string; deal: string; email: string }
 
 /**
- * A follow-up (email 2) drafted and approved before the restart date existed: the state every approved email waits in.
- * `first` is when email 1 went; `event` is the club it was pitched for.
+ * A first email drafted and approved before the restart date existed: the state every approved email waits in.
+ * `event` is the club it is pitched for. (Follow-ups are retired, so a waiting email is a first email.)
  */
-async function approvedFollowUp(brand: string, opts: { first?: string; event?: string; email?: string } = {}): Promise<Queued> {
-  const first = opts.first ?? "2026-12-22T15:00:00.000Z";
+async function approvedEmail(brand: string, opts: { event?: string; email?: string } = {}): Promise<Queued> {
   const event = opts.event ?? "tlc_2027-03";
   const email = opts.email ?? `pat@${brand.toLowerCase()}.example`;
   const deal = `tld_${brand}`;
-  const due = new Date(Date.parse(first) + 3 * 86_400_000).toISOString();
+  const due = "2026-12-22T15:00:00.000Z";
   await noRestartRow();
-  await sql("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, first_sent_at, last_sent_at, next_send_at, firm_scope) VALUES (?1, ?2, ?3, 'Pat Example', ?4, 'https://example.test/team', 'they make memory', 'PITCHED', 1, ?5, ?5, ?6, 'west-peek')", deal, event, brand, email, first, due).run();
-  await sql("INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, sent_at) VALUES (?1, ?2, 0, ?3, 'x', 'SENT', ?4)", `tdm_${brand}_0`, deal, `${brand} + a small room in New York`, first).run();
+  await sql("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope) VALUES (?1, ?2, ?3, 'Pat Example', ?4, 'https://example.test/team', 'they make memory', 'PROSPECT', 0, ?5, 'west-peek')", deal, event, brand, email, due).run();
   await pass(new Date(Date.parse(due) + 60_000));
-  const row = await sql("SELECT id, state, held_reason, effect_request_id, approval_card_id FROM tlc_drip_message WHERE deal_id = ?1 AND step = 1", deal).first<Omit<Queued, "deal" | "email">>();
-  expect(row, `${brand} has a follow-up waiting: ${row?.held_reason}`).toMatchObject({ state: "AWAITING_APPROVAL" });
+  const row = await sql("SELECT id, state, held_reason, effect_request_id, approval_card_id FROM tlc_drip_message WHERE deal_id = ?1 AND step = 0", deal).first<Omit<Queued, "deal" | "email">>();
+  expect(row, `${brand} has an email waiting: ${row?.held_reason}`).toMatchObject({ state: "AWAITING_APPROVAL" });
   expect(sentTo(brand.toLowerCase()), "drafted, not yet sent").toHaveLength(0);
   await setting(BRAND_RESUME_SETTING, RELEASE);
   return { ...row!, deal, email };
@@ -111,7 +109,7 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
   });
 
   it("an approved follow-up waits at 7:59 on both the drip and the send itself, then goes by itself at 8:00", async () => {
-    const m = await approvedFollowUp("Holdco");
+    const m = await approvedEmail("Holdco");
     await pass(new Date("2026-12-27T14:00:00.000Z"));
     await pass(BEFORE);
     await expect(send(m)).rejects.toMatchObject({ code: "tlc_sending_held" });
@@ -120,11 +118,11 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     await pass(AT);
     expect(sentTo("holdco"), "one email, at the release minute").toHaveLength(1);
     await pass(new Date("2026-12-28T14:05:00.000Z"));
-    expect(sentTo("holdco"), "and email 3 does not follow on its heels").toHaveLength(1);
+    expect(sentTo("holdco"), "and no follow-up comes after it").toHaveLength(1);
   });
 
   it("a restart date nobody can read holds everything, however late it is, and so does the switch set to off", async () => {
-    const m = await approvedFollowUp("Fogco");
+    const m = await approvedEmail("Fogco");
     await setting(BRAND_RESUME_SETTING, "next monday");
     await pass(new Date("2026-12-29T15:00:00.000Z"));
     await expect(send(m)).rejects.toMatchObject({ code: "tlc_sending_held" });
@@ -136,24 +134,28 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     await setting("brand_send", "on");
   });
 
-  it("at the release, a brand that replied gets nothing and a sequence past day 14 stays stopped", async () => {
-    const answered = await approvedFollowUp("Answeredco");
-    // Drafting the next brand lifts the hold for a moment, so this one is claimed away from that pass.
-    const claim = (at: string | null) => sql("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", answered.id, at).run();
-    await claim("2099-01-01T00:00:00.000Z");
-    const old = await approvedFollowUp("Oldco", { first: "2026-12-05T15:00:00.000Z" });
-    await claim(null);
+  it("at the release, a brand that replied gets nothing", async () => {
+    const answered = await approvedEmail("Answeredco");
     await sql("UPDATE tlc_deal SET stop_reason = 'REPLIED' WHERE id = ?1", answered.deal).run();
     await pass(AT);
-    expect(sentTo("answeredco").length + sentTo("oldco").length).toBe(0);
+    expect(sentTo("answeredco")).toHaveLength(0);
     expect(await message(answered.id)).toMatchObject({ state: "HELD" });
-    expect(await message(old.id)).toMatchObject({ state: "HELD", held_reason: DRIP_PAST_DAY_14 });
+  });
+
+  it("at the release, a follow-up queued before the retirement is taken back, never sent", async () => {
+    await sql("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, first_sent_at, last_sent_at, firm_scope) VALUES ('tld_Oldco', 'tlc_2027-03', 'Oldco', 'Pat Example', 'pat@oldco.example', 'https://example.test/team', 'they make memory', 'PITCHED', 1, ?1, ?1, 'west-peek')", "2026-12-22T15:00:00.000Z").run();
+    await fileDraft(env, { id: "tld_Oldco", brand: "Oldco", contact_email: "pat@oldco.example", drip_step: 1 }, { subject: "Oldco + a small room", text: "Hi Pat,\n\nOld words." });
+    await pass(AT);
+    expect(sentTo("oldco")).toHaveLength(0);
+    const row = await sql("SELECT state, held_reason FROM tlc_drip_message WHERE deal_id = 'tld_Oldco' AND step = 1").first<{ state: string; held_reason: string }>();
+    expect(row).toMatchObject({ state: "HELD" });
+    expect(row!.held_reason).toMatch(/^RETIRED/);
   });
 });
 
 describe("what never goes, refused where the email leaves", () => {
   it("a cancelled club's email, even after it is approved again", async () => {
-    const m = await approvedFollowUp("Februaryco", { event: "tlc_2027-02" });
+    const m = await approvedEmail("Februaryco", { event: "tlc_2027-02" });
     await sql("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED' WHERE id = 'tlc_2027-02'").run();
     vi.setSystemTime(AT);
     await expect(send(m)).rejects.toMatchObject({ code: "tlc_club_cancelled" });
@@ -166,7 +168,7 @@ describe("what never goes, refused where the email leaves", () => {
   });
 
   it("a drip email to a shared inbox", async () => {
-    const m = await approvedFollowUp("Inboxco");
+    const m = await approvedEmail("Inboxco");
     const shared = "press@inboxco.example";
     await sql("UPDATE tlc_deal SET contact_email = ?2 WHERE id = ?1", m.deal, shared).run();
     vi.setSystemTime(AT);
@@ -175,7 +177,7 @@ describe("what never goes, refused where the email leaves", () => {
   });
 
   it("an email that repeats our own research note never goes: the drip writes it again without it", async () => {
-    const m = await approvedFollowUp("Noteco");
+    const m = await approvedEmail("Noteco");
     const note = "likely has a small devrel budget and no events lead yet";
     await sql("UPDATE tlc_deal SET why_fit = ?2 WHERE id = ?1", m.deal, note).run();
     const stored = await sql("SELECT payload_json FROM external_effect_request WHERE id = ?1", m.effect_request_id).first<{ payload_json: string }>();

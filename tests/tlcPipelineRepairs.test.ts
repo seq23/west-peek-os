@@ -131,7 +131,9 @@ describe("B · a brand she emailed herself gets no follow-up while follow-ups ar
     expect(out.followUpsOff).toContain("Voice Co");
     expect(out.newDrafts.filter((d) => d.brand === "Voice Co")).toEqual([]);
     expect(out.followUpsQueued ?? 0).toBe(0);
-    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_drip_message WHERE deal_id = 'tld_VoiceCo'").first()).toEqual({ n: 0 });
+    // One row saying why it is held: no words, no card, nothing to approve.
+    expect((await env.WP_OS_DB.prepare("SELECT step, state, held_reason, body, approval_card_id FROM tlc_drip_message WHERE deal_id = 'tld_VoiceCo'").all()).results)
+      .toEqual([{ step: 1, state: "HELD", held_reason: FOLLOW_UPS_OFF, body: "", approval_card_id: null }]);
     expect(sends.filter((s) => s.to.includes("voiceco.example"))).toHaveLength(0);
     // Isolate Voice Co from later test cases.
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'off' WHERE key = ?1").bind(HANDS_OFF_SETTING).run();

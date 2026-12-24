@@ -789,12 +789,19 @@ export function brandRestartHold(settings: Record<string, string | null | undefi
   return `restarts ${words} at ${time} Central, set by a partner`;
 }
 /**
+ * The switch itself is off and no spam complaint put it there. No pause notice goes then; a restart date keeps the
+ * notice, because sending starts again by itself on that date and changed words still need approving first.
+ */
+export function partnerSwitchedOff(settings: Record<string, string | null | undefined>): boolean {
+  return settings[BRAND_SEND_SETTING] !== "on" && !settings[SPAM_PAUSE_SETTING];
+}
+/**
  * A STOP A PARTNER CHOSE (owner, 24 Dec 2026): sending is switched off (or was never switched on), or a partner set a
  * later restart date. It reads as off: nothing is owed and nobody is asked about it. A spam pause and a restart date
  * that cannot be read are nobody's choice.
  */
 export function partnerChoseStop(settings: Record<string, string | null | undefined>, now: Date): boolean {
-  if (settings[BRAND_SEND_SETTING] !== "on" && !settings[SPAM_PAUSE_SETTING]) return true;
+  if (partnerSwitchedOff(settings)) return true;
   const raw = settings[BRAND_RESUME_SETTING];
   return typeof raw === "string" && ISO_INSTANT.test(raw) && Date.parse(raw) > now.getTime();
 }
