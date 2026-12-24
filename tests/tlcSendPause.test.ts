@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { brandGateFor, contentHashes, contentTexts, runDrip } from "../src/worker/services/learningClub";
+import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
+import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { PAUSE_ACTION, PAUSE_NOTICE_SETTING, PAUSE_RAISED_SETTING, SEND_PAUSE_LOOP, applySendPauseApproval, changedLines, sendPauseLine } from "../src/worker/services/tlcSendPause";
 import { buildRoundup } from "../src/worker/services/tlcRoundup";
 import { inboundRead } from "./helpers/aiShapes";
@@ -167,5 +169,41 @@ describe("brand email held for a partner's approval says so until it is approved
   it("lists the changed lines in plain words, and says so when the old words were not kept", () => {
     expect(changedLines("a\nb\nc", "a\nB\nc")).toEqual(["Now: B", "Was: b"]);
     expect(changedLines(null, "x")[0]).toMatch(/were not kept/);
+  });
+});
+
+/*
+ * THE RETIRED REPLY DOOR ANSWERS (24 Dec 2026). Driven through the real Email Worker entry point: since 14 Dec her
+ * "approve" to a pause notice or a draft list changed nothing and she was never told.
+ */
+describe("a reply to a retired approval email is answered, through the real inbound route", () => {
+  const nothing = () => sends.filter((s) => /your reply approved nothing/.test(s.subject));
+  const deliver = (subject: string, text: string, from = SEQUOIA, authResults = auth(from)) => {
+    const headers = { from, to: INTAKE_MAILBOX, subject, "authentication-results": authResults, "message-id": `<${crypto.randomUUID()}@test>` };
+    const bytes = new TextEncoder().encode(text);
+    return handleInboundEmail({ from, to: INTAKE_MAILBOX, headers: new Headers(headers), raw: new Blob([bytes]).stream(), rawSize: bytes.byteLength }, env);
+  };
+  const gate = () => env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting ORDER BY key").all<{ key: string; value: string }>();
+
+  it("an approve reply to a pause notice: told once, with the page link, and nothing is approved", async () => {
+    const before = (await gate()).results;
+    await deliver("Re: Brand emails are paused", "approve\n\nOn Thu Wynn wrote:\n> Ref TLP-ABC234");
+    expect(nothing()).toHaveLength(1);
+    expect(nothing()[0]!.to).toBe(SEQUOIA);
+    expect(nothing()[0]!.text).toContain("https://os.joinwestpeek.com/#/learning-club");
+    expect((await gate()).results).toEqual(before);
+    await deliver("Re: Brand emails are paused", "approve\n\n> Ref TLP-ABC234");
+    expect(nothing()).toHaveLength(1);
+  });
+
+  it("an approve reply to a draft list is answered; a made-up draft ref, a stranger and a failed check are not", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_draft_notice (ref, items_json, firm_scope, batch_card_id, root_ref, created_at) VALUES ('TLC-ABC234', '[]', 'west-peek', NULL, 'TLC-ABC234', ?1)").bind(NOW.toISOString()).run();
+    await deliver("Re: TLC brands", "approve all\n\n> Ref TLC-ZZZ999");
+    await deliver("Re: TLC brands", "approve all\n\n> Ref TLC-ABC234", "someone@example.com");
+    await deliver("Re: TLC brands", "approve all\n\n> Ref TLC-ABC234", SEQUOIA, `${TRUSTED_AUTHSERV_ID}; spf=fail; dkim=fail; dmarc=fail`);
+    expect(nothing()).toEqual([]);
+    await deliver("Re: TLC brands", "approve all\n\n> Ref TLC-ABC234");
+    expect(nothing()).toHaveLength(1);
+    expect(nothing()[0]!.subject).toContain("TLC-ABC234");
   });
 });

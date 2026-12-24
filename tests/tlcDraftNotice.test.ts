@@ -276,6 +276,9 @@ describe("one TLC email a week, every club at once, approved by reply", () => {
     expect(toHer).toHaveLength(1);
     expect(toHer[0]!.headers["In-Reply-To"]).toBeTruthy();
     expect(toHer[0]!.text).toMatch(/Nothing has gone to a brand/);
+    // The words are true: the page approves, a reply does not.
+    expect(toHer[0]!.text).toContain(TLC_SEND_SWITCH_URL);
+    expect(toHer[0]!.text).not.toMatch(/Reply .{0,3}approve|your next reply/i);
     // Her copy keeps the note as "Why this brand" (it is hers); the brand email inside it does not.
     expect(toHer[0]!.text).toContain("Why this brand: Leak Co makes sleep trackers");
     expect(toHer[0]!.text).toContain("I am writing because Leak Co feels like a natural fit for a room we are building.\n");

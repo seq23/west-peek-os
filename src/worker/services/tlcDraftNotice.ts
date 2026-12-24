@@ -551,11 +551,11 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
     await emailOwner(env, {
       employee: "Wynn",
       email: {
-        what: `TLC: this week's brands, ${waiting.length} to approve · ${rootRef}`,
-        tldr: `Nothing has gone to a brand. Your reply was not read (our bug, now fixed), and ${repaired.length} draft${repaired.length === 1 ? "" : "s"} had my research notes pasted into the email itself. Everything waiting for you (${waiting.length}) is below in full, clean.`,
-        tldrBullets: ['Reply "approve all"', 'Or "approve 1, 3" · "skip 2" · "change 2: what to change"'],
+        what: `TLC: ${waiting.length} brand draft${waiting.length === 1 ? "" : "s"} for the Learning Club page · ${rootRef}`,
+        tldr: `Nothing has gone to a brand. ${repaired.length} draft${repaired.length === 1 ? "" : "s"} had my research notes pasted into the email itself. I re-wrote ${repaired.length === 1 ? "it" : "them"}. Everything waiting for you (${waiting.length}) is below in full.`,
+        tldrBullets: [`Approve or change them here: ${TLC_SEND_SWITCH_URL}`, "A reply to this email approves nothing"],
         sections: [
-          { label: "What happened", bullets: [`Re-written without the notes: ${repaired.join(", ")}`.slice(0, 300), "The notes stay on Approvals for you; a brand only ever sees one plain sentence of why", "Nothing was approved for you; your next reply decides them"] },
+          { label: "What happened", bullets: [`Re-written without the notes: ${repaired.join(", ")}`.slice(0, 300), "My notes stay in the deal record and are not in the re-written emails", `Nothing was approved for you; decide them on the Learning Club page: ${TLC_SEND_SWITCH_URL}`] },
           ...listed.sections,
         ],
         details: [`Ref ${nextRef}`, "", listed.copy].join("\n"),

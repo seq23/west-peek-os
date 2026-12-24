@@ -11,6 +11,7 @@ import type { Reader } from "./partnerUnderstood";
 import { PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, pitchApprovalState } from "../../shared/tlc/learningClub";
 import { REMIND_EVERY_HOURS, inReminderWindow } from "./tlcApprovalReminder";
 import { TLC_SEND_SWITCH_URL } from "./tlcDraftNotice";
+import { NOTICE_REF_RE } from "../../shared/tlc/draftReply";
 
 /**
  * BRAND EMAILS NEVER STOP SILENTLY (owner, 4 Nov 2026). Approved drafts sat unsent for three days: a sales-playbook
@@ -231,4 +232,54 @@ export async function applySendPauseApproval(
   await approvePitchTemplate(env, by);
   await appendEvent(env, { eventType: "tlc.setting", actorType: "firm_user", actorId: by, objectType: "tlc_setting", objectId: "pitch_and_playbook", payload: { what: "approve by email", ref, pitch: hashes.pitch, playbook: hashes.playbook, reader: meant.reader } });
   return { handled: true, ref, detail: "the current brand pitch and playbook are approved; sending restarts on the next pass" };
+}
+
+/**
+ * A REPLY TO A RETIRED APPROVAL EMAIL IS ANSWERED (24 Dec 2026). Since 14 Dec a reply to a send-pause notice (TLP-*)
+ * or to a draft list (TLC-*) approves nothing, and nobody was told. Her authenticated reply carrying one of those refs
+ * gets one email per ref per day saying so, with the page link. No words are read, nothing is approved or sent to a
+ * brand, and the reply carries on to the ordinary routing, so an instruction written in it is not swallowed.
+ */
+export async function answerRetiredApproveReply(
+  env: Env,
+  message: { fromHeader: string | null; authenticationResults: string | null; subject: string; body: string; mail?: Mail },
+  now: Date = new Date(),
+): Promise<string> {
+  const body = (await mailOf(message.body, message.mail)).text;
+  const pauseRef = SEND_PAUSE_REF_RE.exec(body)?.[0] ?? SEND_PAUSE_REF_RE.exec(message.subject)?.[0] ?? null;
+  const ref = pauseRef ?? NOTICE_REF_RE.exec(body)?.[0] ?? NOTICE_REF_RE.exec(message.subject)?.[0] ?? null;
+  if (!ref) return "no retired approval ref";
+  // These notices go to her alone, and so does the answer: anyone else's reply is left to the ordinary routing.
+  const from = (addressIn(message.fromHeader) ?? "").toLowerCase();
+  if (from !== TLC_OWNER.email.toLowerCase() || !authenticationVerdict(message.authenticationResults, from).passed) return "not her authenticated reply";
+  // A draft ref must be one we really sent.
+  if (!pauseRef && !(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_draft_notice WHERE ref = ?1").bind(ref).first())) return "unknown ref";
+  const objectId = `${ref}:nothing-sent:${now.toISOString().slice(0, 10)}`;
+  const told = await env.WP_OS_DB.prepare("SELECT 1 FROM event_record WHERE event_type = 'tlc.reply_nothing_sent' AND object_id = ?1").bind(objectId).first();
+  if (told) return `${ref}: already told today`;
+  const { emailOwner } = await import("./learningClub");
+  const sent = await emailOwner(env, {
+    employee: "Wynn",
+    email: {
+      what: `TLC: your reply approved nothing \u00b7 ${ref}`,
+      tldr: `Your reply approved nothing and sent nothing to a brand. Approve it here: ${TLC_SEND_SWITCH_URL}`,
+      sections: [
+        { label: "Why", bullets: ["Replies to this kind of TLC email stopped approving anything on 14 December 2026", "The Learning Club page is the one place that approves"] },
+        { label: "What to do", bullets: [`Open ${TLC_SEND_SWITCH_URL} and approve or change it there`] },
+      ],
+      details: [`Ref ${ref}`, TLC_SEND_SWITCH_URL].join("\n"),
+    },
+    objectType: "tlc_drip",
+    objectId,
+    cardId: null,
+    cardKind: null,
+    firmScope: "west-peek",
+  }).catch(() => [] as string[]);
+  // Not delivered = not recorded, so her next reply is answered.
+  if (sent.length === 0) return `${ref}: could not email her`;
+  await appendEvent(env, {
+    eventType: "tlc.reply_nothing_sent", actorType: "system", actorId: "tlc_drip", objectType: "tlc_drip", objectId, firmScope: "west-peek",
+    payload: { ref, at: now.toISOString() },
+  });
+  return `${ref}: told her the reply approved nothing and where to approve`;
 }
