@@ -7912,3 +7912,29 @@ not done; a recurring job made from a partner's own words is listed under a fixe
 that joins a line already told gets its own working-day clock, and each unread count is its own cause. Also: a weekend
 find starts its clock on Monday; no health alarm for a day when the wake or the work was switched off; times in the
 partner email are Central. Local tests only; production behavior was not exercised.
+
+### TLC brand emails restart on 28 Dec, "off" is real, and a pause reports itself (24 Dec 2026)
+
+Owner: "let set TLC brand emails to start back on Dec 28th". This allows the restart date; it approves no wording.
+
+Built:
+- Restart date: `tlc_setting.brand_send_resume_at` = `2026-12-28T14:00:00.000Z` (8:00 AM Chicago), migration 0344.
+  `brandRestartHold` holds every brand send until then; a missing or unreadable value holds. The reason shows on the
+  brand-sending panel and in the drafts queue.
+- One switch: the dead "off" of 14 Dec was a hand-run `wrangler d1 execute` that inserted `brand_send_enabled`, a key
+  no code reads. Migration 0344 adds triggers that refuse a `tlc_setting` key the code does not use
+  (`NAMED STOP [TLC_UNKNOWN_SETTING]`); the old row stays. `scripts/ops/brand-email-off.mjs` writes `brand_send` and
+  reads it back before it says "off".
+- Send guard at the one effect choke point (`services/tlcSendGuard.ts`): a cancelled club's email, a first email to a
+  shared inbox, a draft carrying internal fit notes, and anything while sending is held are refused.
+- Internal fit notes no longer reach the email body (`why_fit` removed from the drafting and sample paths).
+- Pause reports itself: the daily reminder keeps the date the pause began, the weekly roundup lists it first under
+  "Waiting on you", and the chief of staff's morning request carries the same sentence.
+- The missing roundup for the week of 21 Dec: PR #733 (14 Dec) took `sendWeeklyRoundup` and `tellSendPause` out of
+  the drip pass. Both calls are back. The weekly approve-all email and the reply-to-approve routes stay retired.
+
+Not built here: the March/April sequences for emails 1 to 4 and the required person-written first line (next PR,
+before the restart); the Rooms next step; the 2027 Partners campaign.
+
+PROVEN by tests in CI (`tests/tlcRestart.test.ts`, `tests/tlcSendPause.test.ts`). UNPROVEN live until the deploy and
+the first run on or after 28 Dec.

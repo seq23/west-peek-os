@@ -26,8 +26,8 @@ describe("the mailing-address footer on every brand email (owner, 1 Nov 2026)", 
 
   it("is the last line, once, of every brand-email builder's output, and sits small and muted in the HTML part", () => {
     expect(BRAND_MAILING_ADDRESS).toBe("2055 Lombard St #471024, San Francisco, CA 94147");
-    const drip = { brand: "Acme", contactName: "Jo Doe", topic: "Sleep", month: "2027-02", eventDate: "2027-02-11", why: null };
-    const reply: ReplyDraftInput = { intent: "QUESTION", brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", why: null, theirText: "Tell me more?", pitchUrl: null, callLink: null };
+    const drip = { brand: "Acme", contactName: "Jo Doe", topic: "Sleep", month: "2027-02", eventDate: "2027-02-11" };
+    const reply: ReplyDraftInput = { intent: "QUESTION", brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", theirText: "Tell me more?", pitchUrl: null, callLink: null };
     const built: Array<[string, string]> = [
       ["drip email 1", dripEmail({ ...drip, step: 0 }).text],
       ["drip email 2", dripEmail({ ...drip, step: 1 }).text],
@@ -62,7 +62,7 @@ describe("the mailing-address footer on every brand email (owner, 1 Nov 2026)", 
 });
 
 describe("a call they ask for is always a yes; Wynn never proposes one (owner, 1 Nov 2026)", () => {
-  const base: ReplyDraftInput = { intent: "CALL", brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", why: null, theirText: "Could we hop on a call next week?", pitchUrl: null, callLink: "https://cal.example/sequoia" };
+  const base: ReplyDraftInput = { intent: "CALL", brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", theirText: "Could we hop on a call next week?", pitchUrl: null, callLink: "https://cal.example/sequoia" };
   it("says yes to their call, with her calendar, whatever rules are loaded; otherwise the next step is the samples", () => {
     const yes = fallbackReplyBody(base, monthWords);
     expect(yes).toContain("Happy to talk. Here is my calendar, pick whatever suits you: https://cal.example/sequoia");

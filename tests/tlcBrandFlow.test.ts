@@ -55,7 +55,7 @@ describe("the five steps and the call branch, as the code reads them", () => {
   });
 
   it("the drip's follow-ups and the cover email ARE the templates; there is no fifth email", () => {
-    const at = (step: number) => dripEmail({ step, brand: "Vector Co", contactName: "Sam Lee", topic: FAKE.topic, month: "2027-03", eventDate: "2027-03-18", why: null }).text;
+    const at = (step: number) => dripEmail({ step, brand: "Vector Co", contactName: "Sam Lee", topic: FAKE.topic, month: "2027-03", eventDate: "2027-03-18" }).text;
     expect(at(1)).toBe([fillTemplate("followUp", FAKE), "", ...TLC_SIGNATURE, "", BRAND_MAILING_ADDRESS].join("\n"));
     expect(at(2)).toBe([fillTemplate("followUp2", FAKE), "", ...TLC_SIGNATURE, "", TLC_PS_BY_STEP[2], "", BRAND_MAILING_ADDRESS].join("\n"));
     expect(at(3)).toBe([fillTemplate("followUp3", FAKE), "", ...TLC_SIGNATURE, "", TLC_PS_BY_STEP[3], "", BRAND_MAILING_ADDRESS].join("\n"));

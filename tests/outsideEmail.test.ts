@@ -145,7 +145,9 @@ describe("her list in D1: Allow and Stop, with audit", () => {
     expect(job.changed_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(r.body.audit[0]).toMatchObject({ item_type: "JOB", item_id: TLC_BRAND_SALES_JOB, action: "ALLOW", changed_by: job.changed_by });
     expect((await outsideEmailAllowed(env, { job: TLC_BRAND_SALES_JOB })).allowed).toBe(true);
-    // Past the list, the approval receipt is still required: allowing sends nothing by itself.
+    // Past the list, the approval receipt is still required: allowing sends nothing by itself. Brand sending is switched
+    // on here so that the receipt, not the brand-send switch, is what refuses.
+    await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('brand_send', 'on', 'test', '2026-12-14T00:00:00Z')").run();
     expect(await refusal("eer_out_1")).toBe("authorization_required");
     // A different job, or none, is still refused.
     await fileEmail("eer_out_2", null);

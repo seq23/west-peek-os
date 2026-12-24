@@ -195,6 +195,9 @@ export async function createTestDb(): Promise<TestDb> {
   const { TLC_DRIP_DAYS } = await import("../../src/shared/tlc/learningClub");
   await db.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('drip_timed_for_days', ?1, 'test', '2026-01-01T00:00:00.000Z')").bind(TLC_DRIP_DAYS.join(",")).run();
 
+  // Migration 0344 dates the brand-email restart at 28 Dec 2026; fixtures start past it. tests/tlcRestart.test.ts puts it back.
+  await db.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+
   return { mf, db, docs, dir };
 }
 

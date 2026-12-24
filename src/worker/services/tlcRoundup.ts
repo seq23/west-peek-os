@@ -12,12 +12,12 @@ import { wallClockIn } from "../../shared/time/zonedClock";
 /**
  * WYNN'S MONDAY ROUNDUP (owner's ask, 31 Oct 2026). One email a week, Monday from ROUNDUP_LOCAL (08:30 Central), to Sequoia only
  * (`emailOwner` sends to TLC_RECIPIENTS and nobody else — never Scooter). Calm and in plain words, what needs her first:
- *   1 · what is waiting on her, with the count and the approval email it is in;
+ *   1 · what is waiting on her: a pause (since when, the one action), and the count of drafts to approve;
  *   2 · anything stuck, and any club dropped at its go/no-go date or close to it;
  *   3 · each club: date, topic, backup, topic-switch deadline, go/no-go date; brands by stage; emailed against the
  *       ~35 target and the 5-a-week pace; replies; cash and in-kind committed against the goal.
  * A brand that asked for the teaser PDF is said as exactly that, never "said yes" (owner, 31 Oct 2026, Pinecone).
- * Nothing in it is a decision; she answers drafts in the approval email.
+ * Nothing in it is a decision; drafts are approved on the Learning Club page.
  */
 /**
  * When the roundup may go: Monday from 08:30 on her clock (schedule rebalance approved 1 Nov 2026 — half an
@@ -85,12 +85,13 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
   const db = env.WP_OS_DB;
   const clubs = ((await db.prepare("SELECT * FROM tlc_event WHERE firm_scope = ?1 AND (status IN ('TOPIC_READY','GO','ESCALATED') OR dropped_at >= ?2) ORDER BY month").bind(firmScope, new Date(now.getTime() - 8 * 86_400_000).toISOString()).all<TlcEventRow>()).results ?? [])
     .filter((e) => e.dropped_at || Date.parse(e.event_date) > now.getTime());
-  const { unlistedDrafts } = await import("./tlcDraftNotice");
   const pending = (await db.prepare(
     `SELECT COUNT(*) AS n FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN approval_card a ON a.id = m.approval_card_id
       WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review'`,
   ).bind(firmScope).first<{ n: number }>())?.n ?? 0;
-  const unlisted = (await unlistedDrafts(env, firmScope)).length;
+  const { sendPauseLine } = await import("./tlcSendPause");
+  // A read that fails is said, never read as "not paused".
+  const paused = await sendPauseLine(env, now).catch(() => "COULD NOT CHECK whether brand emails are paused for approval.");
   const notice = await db.prepare("SELECT ref, created_at FROM tlc_draft_notice WHERE firm_scope = ?1 ORDER BY created_at DESC LIMIT 1").bind(firmScope).first<{ ref: string; created_at: string }>();
   const firstSent = (await db.prepare("SELECT MIN(sent_at) AS at FROM tlc_drip_message WHERE state = 'SENT'").first<{ at: string | null }>())?.at ?? null;
   const weeks = firstSent ? Math.floor((now.getTime() - Date.parse(firstSent)) / (7 * 86_400_000)) + 1 : 0;
@@ -98,8 +99,9 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
 
   const yours: string[] = [];
   if (pending > 0) {
-    yours.push(`${pending} brand email${pending === 1 ? " is" : "s are"} waiting for your approval.${notice && unlisted === 0 ? ` They are all in the email "TLC: this week's brands … · ${notice.ref}" (${day(notice.created_at)}). Reply "approve all" there.` : " A new approval email with all of them goes to you within the day."}`);
+    yours.push(`${pending} brand email${pending === 1 ? " is" : "s are"} waiting for your approval, in the Drafts Queue on the Learning Club page.`);
   }
+  if (paused) yours.unshift(paused);
   const stuck: string[] = [];
   const failed = (await db.prepare("SELECT d.brand FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE d.firm_scope = ?1 AND m.state = 'FAILED'").bind(firmScope).all<{ brand: string }>()).results ?? [];
   if (failed.length) stuck.push(`${failed.length} approved email${failed.length === 1 ? "" : "s"} did not send: ${[...new Set(failed.map((f) => brandDisplayName(f.brand)))].join(", ")}. Wynn retries them.`);
@@ -169,7 +171,9 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
     ...(closed.length ? [{ label: CLOSED_LABEL, bullets: closed }] : []),
     ...clubSections,
   ];
-  const tldr = pending > 0
+  const tldr = paused
+    ? "Brand emails are paused; the first line below says why and what to do."
+    : pending > 0
     ? `${pending} brand email${pending === 1 ? "" : "s"} waiting for your approval; everything else is below, club by club.`
     : "Nothing is waiting on you this week. Where each club stands is below.";
   // DRIFT PREVENTION (13 Nov 2026): one row per deliverable against its best past run. (The monthly read is added

@@ -317,7 +317,6 @@ export interface ReplyDraftInput {
   contactName: string | null;
   topic: string;
   month: string;
-  why: string | null;
   theirText: string;
   pitchUrl: string | null;
   callLink: string | null;

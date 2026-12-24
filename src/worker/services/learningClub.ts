@@ -566,9 +566,13 @@ export async function runDripPass(env: Env, now: Date, firmScope = "west-peek"):
   // The budget counts from the start of the pass: the replies, sheets and prospects above spend it too.
   const drip = await runDrip(env, now, firmScope, {}, undefined, { composeBudgetMs: Math.max(0, DRIP_COMPOSE_BUDGET_MS - (Date.now() - passStartedAt)) });
   const repaired = await repairLeakedDrafts(env, now, firmScope);
-  // Legacy email-reply approval digests (TLC-*), reminders (TLR-*), and Monday roundups are retired;
-  // all pending TLC drafts are reviewed and approved in the #/learning-club Drafts Queue.
+  // Legacy email-reply approval digests (TLC-*) and their reminders (TLR-*) are retired: pending TLC drafts are
+  // reviewed and approved in the #/learning-club Drafts Queue. Monday's roundup asks for no reply and still goes; it
+  // was dropped with them on 14 Dec 2026 (#733), so the week of 21 Dec had none.
+  const { sendWeeklyRoundup } = await import("./tlcRoundup");
+  const roundup = await sendWeeklyRoundup(env, now, firmScope).catch((err) => `roundup failed: ${err instanceof Error ? err.message : String(err)}`);
   const said = [
+    roundup.startsWith("not Monday") || roundup.includes("already went") ? "" : roundup,
     "drafts queued in #/learning-club (email-reply digests retired)",
     repaired.startsWith("no draft") ? "" : repaired,
   ].filter(Boolean).join("; ");
@@ -1053,7 +1057,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   const composeBudgetMs = opts.composeBudgetMs ?? DRIP_COMPOSE_BUDGET_MS;
   await carryPitchTemplateApproval(env, now).catch(() => false);
   const settings = await tlcSettings(env);
-  const gate = brandSendGate(settings, await tlcOutside(env), await contentHashes(env));
+  const gate = brandSendGate(settings, await tlcOutside(env), await contentHashes(env), now);
   const result: DripResult = { ...emptyDrip(), gate };
   const wynn = actorFor(WYNN, firmScope);
   // Once per sequence change: mid-sequence deals take their next date from the current days (owner, 6 Nov 2026).
@@ -1064,8 +1068,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     const cleared = await clearSpamPause(env, firmScope).catch(() => null);
     if (cleared) result.spamPauseCleared = cleared;
   }
-  // Legacy TLP-* send-pause reply emails are retired; Global Sending is toggled in #/learning-club.
-  result.pause = gate.open ? undefined : "sending paused; manage switch in #/learning-club";
+  // NEVER PAUSED SILENTLY (services/tlcSendPause.ts): while the words wait for approval she is told, then reminded.
+  const { tellSendPause } = await import("./tlcSendPause");
+  result.pause = await tellSendPause(env, now, firmScope, gate).catch((err) => `the pause notice could not be sent: ${err instanceof Error ? err.message : String(err)}`);
 
   // 0 · ONLY A NAMED PERSON IS WRITTEN TO (owner, 13 Dec 2026; services/tlcNamedPerson.ts): a first email or follow-up to
   // an unnamed contact is held now, with why. A name nobody could check yet waits: not drafted, not sent.
@@ -1181,7 +1186,13 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         ).bind(deal.id, step, first, now.toISOString(), nextDripAt(step, first, now, null, m.step === 0 ? null : now.toISOString())).run();
         result.sent += 1;
       } catch (err) {
-        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'FAILED', held_reason = ?2 WHERE id = ?1").bind(m.id, err instanceof Error ? err.message.slice(0, 300) : "failed").run();
+        // A hold (switch, restart date) leaves the approved email waiting; a refusal of the email itself holds it.
+        const code = err instanceof EffectError ? err.code : "";
+        if (code === "tlc_sending_held") {
+          await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET send_claimed_at = NULL WHERE id = ?1").bind(m.id).run();
+          continue;
+        }
+        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = ?3, held_reason = ?2 WHERE id = ?1").bind(m.id, err instanceof Error ? err.message.slice(0, 300) : "failed", code.startsWith("tlc_") ? "HELD" : "FAILED").run();
       }
     }
   }
@@ -1273,7 +1284,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     const approvedFirst = deal.drip_step === 0 ? await approvedDayZeroFor(env, deal.brand, ev.month, ev.topic, firmScope) : null;
     const mail = approvedFirst
       ? approvedDayZeroEmail(approvedFirst, deal.contact_name)
-      : dripEmail({ step: deal.drip_step, brand: deal.brand, contactName: deal.contact_name, topic: ev.topic, month: ev.month, eventDate: ev.event_date, why: deal.why_fit, seats: seatsOf(ev), series: sponsorOf(deal, await dripRules(env, firmScope)).series });
+      : dripEmail({ step: deal.drip_step, brand: deal.brand, contactName: deal.contact_name, topic: ev.topic, month: ev.month, eventDate: ev.event_date, seats: seatsOf(ev), series: sponsorOf(deal, await dripRules(env, firmScope)).series });
     if (!gate.open) {
       const why = gate.reasons.join("; ");
       await env.WP_OS_DB.prepare(
@@ -1399,6 +1410,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         await env.WP_OS_DB.prepare("UPDATE tlc_deal SET yes_at = COALESCE(yes_at, ?2), updated_at = ?2 WHERE id = ?1").bind(f.deal_id, now.toISOString()).run();
         result.sent += 1;
       } catch (err) {
+        if ((err as { code?: string }).code === "tlc_sending_held") continue;
         await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'FAILED', held_reason = ?2 WHERE deal_id = ?1").bind(f.deal_id, err instanceof Error ? err.message.slice(0, 300) : "failed").run();
       }
     }
