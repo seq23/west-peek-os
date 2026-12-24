@@ -131,4 +131,30 @@ describe("a landed hand-back tells the partner who asked", () => {
     const { id, by } = await takenOver();
     expect(await handBackCard(env, id, { note: "Live.", allDone: true, by, enteredBy: "test", landed: landed({ approvedBy: "a friend of the firm" }) })).toMatchObject({ ok: false, status: 400 });
   });
+
+  it("a job over two repos closes only when each repo's PR is given, each on its own part", async () => {
+    const { id, by } = await takenOver();
+    for (const [i, repo, host] of [[0, "topbarz-voting", "voting.topbarz.xyz"], [1, "west-peek-network-os", "network.joinwestpeek.com"]] as const) {
+      await env.WP_OS_DB.prepare("INSERT INTO web_property_change_part (work_card_id, repo, position, property_host) VALUES (?1, ?2, ?3, ?4)").bind(id, repo, i, host).run();
+    }
+    const one = await handBackCard(env, id, { note: "Live.", allDone: true, by, enteredBy: "test", landed: landed() });
+    expect(one, "the record refuses it").toMatchObject({ ok: false, status: 409 });
+    expect(!one.ok && one.detail, "and names the repo whose PR is missing").toContain("west-peek-network-os");
+    expect((await row(id))?.state, "nothing changed").toBe("IN_PROGRESS");
+    const stray = await handBackCard(env, id, { note: "Live.", allDone: true, by, enteredBy: "test", landed: landed({ parts: [{ prUrl: "https://github.com/seq23/west-peek-network-os/pull/41", mergeSha: "46460a2c", checkGreenAt: "2026-12-24T21:30:06Z" }, { prUrl: "https://github.com/seq23/some-other-repo/pull/2", mergeSha: "abcdef12", checkGreenAt: "2026-12-24T21:30:06Z" }] }) });
+    expect(!stray.ok && stray.detail, "a PR for a repo the card does not span is refused").toContain("some-other-repo");
+    const both = await handBackCard(env, id, { note: "Live.", allDone: true, by, enteredBy: "test", landed: landed({ parts: [{ prUrl: "https://github.com/seq23/west-peek-network-os/pull/41", mergeSha: "46460a2c", checkGreenAt: "2026-12-24T21:30:06Z" }] }) });
+    expect(both).toMatchObject({ ok: true, state: "DONE" });
+    const parts = (await env.WP_OS_DB.prepare("SELECT repo, pr_number, check_state, merge_sha FROM web_property_change_part WHERE work_card_id = ?1 ORDER BY position").bind(id).all<Record<string, unknown>>()).results;
+    expect(parts.map((p) => [p.repo, p.check_state, Boolean(p.merge_sha)])).toEqual([["topbarz-voting", "GREEN", true], ["west-peek-network-os", "GREEN", true]]);
+    expect(parts[1]?.pr_number).toBe(41);
+  });
+
+  it("a one-repo job given a second PR is refused, not half-recorded", async () => {
+    const { id, by } = await takenOver();
+    const back = await handBackCard(env, id, { note: "Live.", allDone: true, by, enteredBy: "test", landed: landed({ parts: [{ prUrl: "https://github.com/seq23/west-peek-network-os/pull/41", mergeSha: "46460a2c", checkGreenAt: "2026-12-24T21:30:06Z" }] }) });
+    expect(back).toMatchObject({ ok: false, status: 400 });
+    expect((await row(id))?.state).toBe("IN_PROGRESS");
+  });
 });
+

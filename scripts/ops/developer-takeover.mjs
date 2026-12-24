@@ -17,13 +17,19 @@
  */
 const BASE_URL = process.env.WP_OS_BASE_URL ?? "https://os.joinwestpeek.com";
 const [which, cardId, ...rest] = process.argv.slice(2);
+// A job over several repos: one `--also "<pr_url> <merge_sha> <check_green_at>"` per repo after the first.
+const alsoParts = () => rest.flatMap((a, i) => (a === "--also" ? [rest[i + 1] ?? ""] : [])).map((v) => {
+  const [pr_url, merge_sha, check_green_at] = v.trim().split(/\s+/);
+  if (!pr_url || !merge_sha || !check_green_at) stop('--also takes "<pr_url> <merge_sha> <check_green_at>"');
+  return { pr_url, merge_sha, check_green_at };
+});
 const opt = (name) => {
   const i = rest.indexOf(name);
   return i >= 0 ? rest[i + 1] ?? null : null;
 };
 function stop(msg) {
   console.error(msg);
-  console.error('usage: developer-takeover.mjs take <wc_…> --why "…" | hand-back <wc_…> --note "…" [--all-done] [--finished-at <ISO>] [--covers inm_…,…] [--pr <url> --merge-sha <sha> --check-green-at <ISO> --approved-by "…" [--live-proof "…"]]');
+  console.error('usage: developer-takeover.mjs take <wc_…> --why "…" | hand-back <wc_…> --note "…" [--all-done] [--finished-at <ISO>] [--covers inm_…,…] [--pr <url> --merge-sha <sha> --check-green-at <ISO> --approved-by "…" [--live-proof "…"] [--also "<pr_url> <merge_sha> <check_green_at>" …]]');
   process.exit(1);
 }
 if (!["take", "hand-back"].includes(which ?? "")) stop("the first argument is take or hand-back");
@@ -34,7 +40,7 @@ if (!id || !secret) stop("WP_OS_MAC_ACCESS_CLIENT_ID / WP_OS_MAC_ACCESS_CLIENT_S
 const body = which === "take"
   ? { why: opt("--why") ?? stop("--why is required") }
   : { note: opt("--note") ?? stop("--note is required"), all_done: rest.includes("--all-done"), finished_at: opt("--finished-at"), covers: (opt("--covers") ?? "").split(",").map((c) => c.trim()).filter(Boolean),
-      ...(opt("--pr") ? { landed: { pr_url: opt("--pr"), merge_sha: opt("--merge-sha") ?? stop("--merge-sha is required with --pr"), check_green_at: opt("--check-green-at") ?? stop("--check-green-at is required with --pr"), approved_by: opt("--approved-by") ?? stop("--approved-by is required with --pr: whose word took it live"), live_proof: opt("--live-proof") } } : {}) };
+      ...(opt("--pr") ? { landed: { pr_url: opt("--pr"), merge_sha: opt("--merge-sha") ?? stop("--merge-sha is required with --pr"), check_green_at: opt("--check-green-at") ?? stop("--check-green-at is required with --pr"), approved_by: opt("--approved-by") ?? stop("--approved-by is required with --pr: whose word took it live"), live_proof: opt("--live-proof"), parts: alsoParts() } } : {}) };
 const res = await fetch(`${BASE_URL}/api/work-cards/${cardId}/${which === "take" ? "developer-takeover" : "developer-hand-back"}`, {
   method: "POST",
   headers: { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret, "content-type": "application/json" },

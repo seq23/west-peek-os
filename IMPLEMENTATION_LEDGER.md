@@ -7990,3 +7990,15 @@ Why: brand emails stopped while every daily card said fine, and the developer al
 - Not exercised on production: no live daily session of either chief has run with this code yet. No sponsor email was sent and sponsor
   sending was left off.
 
+
+### 24 Dec 2026 — A hand-built job over two repos can be closed: each repo's PR goes on its own part
+
+Why: Scooter's /nye card (joinwestpeek.com and network.joinwestpeek.com) was built and landed by hand, but the hand-back
+records one PR on the parent row only, so trigger 0236 refused DONE and the card could never close.
+
+- `handBackCard` takes `landed.parts` (one entry per repo after the first) and writes each PR, its green check and its
+  merge on that repo's `web_property_change_part` row, all green before any merged, so 0236 still lands all or none.
+- A PR for a repo the card has no part for is refused (400); a missing repo is still the record's own 409, now naming
+  the repo whose PR is missing. A one-repo job given a second PR is refused.
+- `scripts/ops/developer-takeover.mjs hand-back … --also "<pr_url> <merge_sha> <check_green_at>"`, once per extra repo.
+- PROVEN in tests only until the /nye card's hand-back runs on production with this code.
