@@ -148,6 +148,9 @@ describe("her list in D1: Allow and Stop, with audit", () => {
     // Past the list, the approval receipt is still required: allowing sends nothing by itself. Brand sending is switched
     // on here so that the receipt, not the brand-send switch, is what refuses.
     await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('brand_send', 'on', 'test', '2026-12-14T00:00:00Z')").run();
+    // Past the list, a brand email still needs an approval of its exact words, and then the receipt still decides.
+    expect(await refusal("eer_out_1")).toBe("tlc_not_approved_text");
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_approved_email (request_id, card_id, destination, payload_json) VALUES ('eer_out_1', 'apc_other', 'ana@brand.example', '{}')").run();
     expect(await refusal("eer_out_1")).toBe("authorization_required");
     // A different job, or none, is still refused.
     await fileEmail("eer_out_2", null);

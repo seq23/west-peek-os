@@ -8,7 +8,7 @@ import { readerWords } from "../../shared/intake/inboundRead";
 import { approvesOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
-import { BRAND_SEND_SETTING, PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, pitchApprovalState } from "../../shared/tlc/learningClub";
+import { BRAND_SEND_SETTING, PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH_SETTING, TLC_OWNER, approvalState, brandRestartHold, partnerSwitchedOff, pitchApprovalState } from "../../shared/tlc/learningClub";
 import { REMIND_EVERY_HOURS, inReminderWindow } from "./tlcApprovalReminder";
 import { TLC_SEND_SWITCH_URL } from "./tlcDraftNotice";
 import { NOTICE_REF_RE } from "../../shared/tlc/draftReply";
@@ -126,13 +126,15 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
   const raised = await getSetting(env, PAUSE_RAISED_SETTING);
   const settings = await tlcSettings(env);
   const hashes = await contentHashes(env);
-  const held = gate.open ? null : changedContent(settings, hashes);
+  // A PARTNER WHO TURNED SENDING OFF IS NOT EMAILED THAT IT IS PAUSED (24 Dec 2026).
+  const chosen = partnerSwitchedOff(settings);
+  const held = gate.open || chosen ? null : changedContent(settings, hashes);
   if (!held) {
-    if (!raised) return gate.open ? "sending is on" : "sending is off for another reason (no content change to tell her about)";
+    if (!raised) return gate.open ? "sending is on" : chosen ? "a partner turned sending off: no pause notice" : "sending is off for another reason (no content change to tell her about)";
     await putSetting(env, PAUSE_RAISED_SETTING, null, "tlc_drip");
     const reported = await reportStop(env, null);
     await appendEvent(env, { eventType: "tlc.send_paused", actorType: "system", actorId: "tlc_drip", objectType: "open_loop", objectId: SEND_PAUSE_LOOP, firmScope, payload: { loop: SEND_PAUSE_LOOP, cleared: true, ref: raised, open_loops: reported } });
-    return `brand ${gate.open ? "sending reopened" : "words approved"}; ${SEND_PAUSE_LOOP} cleared (${reported})`;
+    return `brand ${gate.open ? "sending reopened" : chosen ? "sending turned off by a partner" : "words approved"}; ${SEND_PAUSE_LOOP} cleared (${reported})`;
   }
   // No notice, no reminder, and nothing written: the stop stays as it is until sending can go.
   if (nothingCanGo(settings, now)) return "paused; nobody is asked while nothing can go (brand sending is off, or it waits for its restart date)";
@@ -233,6 +235,7 @@ export async function applySendPauseApproval(
   }
   const texts = await contentTexts(env);
   const by = TLC_OWNER.firmUserId;
+  await (await import("./tlcFollowUpWords")).withdrawReplacedWords(env, "west-peek", new Date());
   await putSetting(env, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, by);
   await putSetting(env, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, by);
   await putSetting(env, APPROVED_TEXT_SETTING.pitch, texts.pitch, by);

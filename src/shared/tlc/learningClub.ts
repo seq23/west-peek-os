@@ -2,7 +2,6 @@ import { ACTION_REQUIRED } from "../email/execEmail";
 import { BRAND_COMMUNITY_LINE, COMMUNITY_ABOUT } from "../community/size";
 import { withBrandFooter, withoutBrandFooter } from "./brandFooter";
 import { PARTNERS } from "../registry/partners";
-import { FLOW_TEMPLATES, fillTemplate } from "./brandFlow";
 import { HANDS_OFF_SETTING, namesAPrice } from "./handsOff";
 /**
  * WEST PEEK ROOMS — THE LEARNING CLUB (TLC) EDITION. Owner-approved 22 Oct 2026.
@@ -91,10 +90,9 @@ export const TLC_GO_CHECK_DAYS = [21, 14] as const;
 /** The booking pack goes to the partners ~6 weeks out; a topic with no interested brand is flagged then. */
 export const TLC_BOOKING_PACK_DAYS = 42;
 /**
- * Brand emails: the first pitch and up to THREE follow-ups, at day 0, 3, 7 and 14 counted from the first send, then never
- * again (owner, 6 Nov 2026, replacing "one follow-up at day 12"; risk brain R-EML-04). Email 1 needs her approval; emails
- * 2 to 4 go by policy (shared/tlc/dripPolicy.ts). Email 2 carries the brand's 3-page samples PDF. Any reply, bounce or
- * opt-out stops that brand at once; a spam complaint pauses ALL brand sending (services/tlcSpamPause.ts).
+ * Brand emails: the first pitch, which needs a partner's approval. The day 3, 7 and 14 follow-ups are OFF (owner,
+ * 24 Dec 2026, FOLLOW_UPS_OFF); TLC_DRIP_DAYS keeps the days a sequence would use. Any reply, bounce or opt-out stops
+ * that brand at once; a spam complaint pauses ALL brand sending (services/tlcSpamPause.ts).
  */
 export const TLC_DRIP_DAYS = [0, 3, 7, 14] as const;
 /** Two follow-ups never go closer together than this, even when a held sequence catches up. */
@@ -645,8 +643,7 @@ export interface DripEmailInput {
  * THE FOUR BRAND EMAILS (owner, 22 Oct 2026). Signed by Sequoia Taylor, West Peek Ventures; replies
  * come to her. Email 1 leads with the brand's own reason, gives one proof line, and asks one
  * question: "Would you be open to exploring a partnership?". No pitch, no price and no attachment
- * until they reply; the pitch PDF goes only in answer to a yes. Email 2 adds a short picture of the
- * room. No exclusivity line anywhere. A quiet subject, the same on all four so they thread.
+ * until they reply; the pitch PDF goes only in answer to a yes. No exclusivity line anywhere. A quiet subject, the same on all four so they thread.
  */
 export const TLC_DRIP_PROOF_LINE = `${BRAND_COMMUNITY_LINE} We meet in person through West Peek Rooms, our event series in New York.`;
 export const TLC_DRIP_ASK = "Would you be open to exploring a partnership?";
@@ -654,23 +651,17 @@ export const TLC_DRIP_ASK = "Would you be open to exploring a partnership?";
 export const BRAND_GUESTS = `rooms of ${BRAND_EMAIL_ROOM_WORDS} guests (sized to your goals)`;
 /**
  * THE NEXT STEP IS THREE SAMPLES, NEVER A CALL (owner, 26 Oct 2026). Wynn never suggests or asks for a call; deals
- * close over email. Email 2 (the one follow-up to a brand that has not replied) and every answer Wynn drafts offer
+ * close over email. Every answer Wynn drafts offers
  * these three things instead, with no price.
  */
 export const TLC_SAMPLES_OFFER =
   "If it would help, I can send you three things: a sample run of show for the evening, a sketch of what a series of six could look like, and a breakdown of the kind of people in the room.";
 /*
- * THE OPT-OUT IS A SOFT, HUMAN P.S. (owner, 24 Oct 2026), one per drip step, and it still works: a reply that
- * says it is not a fit (replyLooksLikeNo) stops the sequence for good. Under it, the mailing-address footer
- * (shared/tlc/brandFooter.ts, owner, 1 Nov 2026) is the email's last line; there is no unsubscribe-reply line.
+ * THE OPT-OUT IS A SOFT, HUMAN P.S. (owner, 24 Oct 2026) on email 1, and it still works: a reply that says it is not
+ * a fit (replyLooksLikeNo) stops the sequence for good. Under it, the mailing-address footer (shared/tlc/brandFooter.ts,
+ * owner, 1 Nov 2026) is the email's last line; there is no unsubscribe-reply line.
  */
-export const TLC_PS_BY_STEP: readonly string[] = [
-  "P.S. If this isn't a fit, just let me know and I won't follow up.",
-  "P.S. If it isn't a fit, just say so and I won't follow up.",
-  "P.S. If this isn't a fit, a quick note back is all it takes and I won't follow up.",
-  "P.S. If it isn't a fit, no need to reply at all; this is my last note.",
-];
-export const TLC_OPT_OUT_LINE = TLC_PS_BY_STEP[0]!;
+export const TLC_OPT_OUT_LINE = "P.S. If this isn't a fit, just let me know and I won't follow up.";
 export const TLC_SIGNATURE: readonly string[] = [TLC_OWNER.name, TLC_OWNER.firm, TLC_OWNER.email];
 /** A brand email's words, signed by her, with the P.S. when there is one, ending with the mailing-address footer. */
 export function signedBrandEmail(words: string, ps: string | null = null): string {
@@ -715,36 +706,32 @@ export function dripEmail(raw: DripEmailInput): { subject: string; text: string 
   const when = monthWords(input.month);
   const subject = `${input.brand} + a small room in New York`;
   const lead = `I am writing because ${input.brand} feels like a natural fit for a room we are building.`;
-  const bodies = [
-    [
-      hi,
-      "",
-      lead,
-      input.series
-        ? `From ${when} we are hosting The Learning Club in New York as a series of six rooms, one a month: ${BRAND_GUESTS} each time, going deep on ${input.topic}, hands-on, with ${input.brand} in every room. A single evening is an option too. We are looking for a few founding partners.`
-        : `In ${when} we are hosting The Learning Club in New York: ${BRAND_GUESTS} spending an afternoon or evening going deep on ${input.topic}, hands-on. We are looking for a few founding partners for the first clubs.`,
-      TLC_DRIP_PROOF_LINE,
-      "",
-      TLC_DRIP_ASK,
-    ],
-    // Step 2 of her flow (shared/tlc/brandFlow.ts): the first follow-up, day 3, a three-line cover with the brand's
-    // 3-page samples PDF attached (owner, 4 Nov 2026). It carries no P.S. (her template).
-    [fillTemplate("followUp", { hi, brand: input.brand })],
-    // Emails 3 (day 7) and 4 (day 14), owner, 6 Nov 2026: short, something new each, the soft P.S. of their step.
-    [fillTemplate("followUp2", { hi, brand: input.brand, topic: input.topic })],
-    [fillTemplate("followUp3", { hi })],
+  if (input.step !== 0) throw new Error(`NAMED STOP [DRIP_PAST_LAST_EMAIL] dripEmail writes email 1 only; email ${input.step + 1} does not exist: ${FOLLOW_UPS_OFF}`);
+  const body = [
+    hi,
+    "",
+    lead,
+    input.series
+      ? `From ${when} we are hosting The Learning Club in New York as a series of six rooms, one a month: ${BRAND_GUESTS} each time, going deep on ${input.topic}, hands-on, with ${input.brand} in every room. A single evening is an option too. We are looking for a few founding partners.`
+      : `In ${when} we are hosting The Learning Club in New York: ${BRAND_GUESTS} spending an afternoon or evening going deep on ${input.topic}, hands-on. We are looking for a few founding partners for the first clubs.`,
+    TLC_DRIP_PROOF_LINE,
+    "",
+    TLC_DRIP_ASK,
   ];
-  if (input.step >= bodies.length) throw new Error(`NAMED STOP [DRIP_PAST_LAST_EMAIL] there is no brand email ${input.step + 1}; the sequence is ${bodies.length} emails`);
-  const step = input.step;
-  const ps = step === 1 ? null : TLC_PS_BY_STEP[step] ?? null;
-  const text = [...bodies[step]!, "", ...TLC_SIGNATURE, ...(ps ? ["", ps] : [])].join("\n");
+  const text = [...body, "", ...TLC_SIGNATURE, "", TLC_OPT_OUT_LINE].join("\n");
   return { subject, text: withBrandFooter(text) };
 }
 
 /**
+ * FOLLOW-UPS ARE OFF (owner, 24 Dec 2026): the old day 3, 7 and 14 emails are retired and no new wording is approved,
+ * so none is written and none is sent, whoever approved it. Turning them on is new wording and a code change.
+ */
+export const FOLLOW_UPS_OFF = "follow-ups are off: the old ones are retired and no new wording is approved yet";
+
+/**
  * AN OWNER-APPROVED FIRST EMAIL, WORD FOR WORD (owner, 23 Oct 2026, ElevenLabs). Her text is used as it
  * was approved: "[Name]" becomes the contact's first name, and "Hi [Name]," becomes "Hi," when there is
- * none. Only the opt-out line every brand email carries, and the mailing-address footer, are added after it. Emails 2 to 4 stay generated.
+ * none. Only the opt-out line every brand email carries, and the mailing-address footer, are added after it. Emails 2 to 4 are off (FOLLOW_UPS_OFF).
  */
 export function approvedDayZeroEmail(approved: { subject: string; body: string }, contactName: string | null): { subject: string; text: string } {
   const first = contactName?.trim().split(/\s+/)[0] ?? "";
@@ -801,6 +788,24 @@ export function brandRestartHold(settings: Record<string, string | null | undefi
   const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(at);
   return `restarts ${words} at ${time} Central, set by a partner`;
 }
+/**
+ * The switch itself is off and no spam complaint put it there. No pause notice goes then; a restart date keeps the
+ * notice, because sending starts again by itself on that date and changed words still need approving first.
+ */
+export function partnerSwitchedOff(settings: Record<string, string | null | undefined>): boolean {
+  return settings[BRAND_SEND_SETTING] !== "on" && !settings[SPAM_PAUSE_SETTING];
+}
+/**
+ * A STOP A PARTNER CHOSE (owner, 24 Dec 2026): sending is switched off (or was never switched on), or a partner set a
+ * later restart date. It reads as off: nothing is owed and nobody is asked about it. A spam pause and a restart date
+ * that cannot be read are nobody's choice.
+ */
+export function partnerChoseStop(settings: Record<string, string | null | undefined>, now: Date): boolean {
+  if (partnerSwitchedOff(settings)) return true;
+  const raw = settings[BRAND_RESUME_SETTING];
+  return typeof raw === "string" && ISO_INSTANT.test(raw) && Date.parse(raw) > now.getTime();
+}
+
 /** Retired 22 Oct 2026: a time, not tied to any content. Never read as an approval again. */
 export const ONEPAGER_APPROVAL_SETTING = "onepager_mock_approved_at";
 export const PLAYBOOK_APPROVAL_SETTING = "playbook_approved_at";
@@ -1155,15 +1160,6 @@ const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"
 // ── The sales playbook (Wynn's), as the prompts read it ────────────────────────────────────────
 
 /**
- * Emails 3 and 4 in the playbook, word for word, one line each (owner, 6 Nov 2026): so her approval of the playbook is
- * of their exact words, and the "Brand emails are paused" email shows each line whole (it cuts a line past 220).
- */
-function followUpWords(n: 3 | 4, name: "followUp2" | "followUp3", ps: number): string[] {
-  const lines = FLOW_TEMPLATES[name].replace(/^\{hi\}\n+/, "").replace(/\{brand\}/g, "<brand>").replace(/\{topic\}/g, "<club topic>").split("\n").filter(Boolean);
-  return [...lines.map((l, i) => (i === 0 ? `Email ${n} (day ${TLC_DRIP_DAYS[n - 1]}): "${l}"` : `Email ${n}, next: "${l}"`)), `Email ${n} ends with: "${TLC_PS_BY_STEP[ps]}"`];
-}
-
-/**
  * WYNN'S PLAYBOOK. Every TLC prompt carries this text, so the playbook the owner approves IS the
  * instruction the model is given — never a document beside it.
  */
@@ -1176,11 +1172,8 @@ export const TLC_PLAYBOOK: readonly string[] = [
   "Who we write to: a named person at the brand whose job is partnerships, events, community or brand marketing, shown with that role on a live page, at their own address, which NeverBounce must call valid. Never a shared inbox, never a made-up address, never a contact without an email.",
   "How we write: signed by Sequoia Taylor, West Peek Ventures; replies go to her. Short, plain, warm, professional. Lead with the brand's own reason. One ask: \"Would you be open to exploring a partnership?\" No pitch, price or attachment until they reply. No inflated claims, no numbers we cannot show, no invented case studies. The first Learning Club is in 2027: describe it in the future tense; never imply past clubs, past partners, past guests or a track record, and never say outright that it has not run. Never mention charging guests or a ticket price to a brand. Never offer or mention a venue, the brand's office or their space: these are our own branded events.",
   "Cadence: the first email and up to three follow-ups, at day 0, 3, 7 and 14 from the first send, then never again. Sequoia approves email 1, which carries no attachment.",
-  "Emails 2, 3 and 4 are the only emails that go without her approval of each one. Email 2 carries the brand's 3-page samples PDF and waits until that PDF is made.",
-  "Each follow-up is short, adds something new and never guilt-trips. Stop that brand the moment they reply, bounce or ask us to stop.",
+  "Follow-ups (days 3, 7 and 14) are off: the old ones are retired and no new wording is approved, so none is written or sent. Stop that brand the moment they reply, bounce or ask us to stop.",
   "A spam complaint pauses all brand sending until she turns it back on. Warm up slowly: 5 a day the first week, then 10, 20, 30.",
-  ...followUpWords(3, "followUp2", 2),
-  ...followUpWords(4, "followUp3", 3),
   "A brand that asks the price goes straight to the proposal with its own partner-levels sheet, as a draft for her approval. When a brand replies yes: send them the brand pitch PDF, and tell Sequoia. Never suggest or ask for a call: deals close by email; if they ask for one, say yes and schedule it from her calendar. Once they have said what they want (by email, or on a call they asked for), write up their cash, their in-kind and what they want, and send Sequoia one email with a recommendation and the club's net if we say yes. Her reply decides: yes, no, or counter with an amount.",
   "Money: we invoice and send West Peek's own payment link. We never book, buy or pay for anything; hosts, venues, food, materials and photographers go to the partners as options with prices and book-by dates.",
   "Privacy: no attendee name, email or list ever goes to a sponsor.",

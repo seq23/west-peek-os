@@ -3,6 +3,16 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The Learning Club: old follow-ups off, held email counts as not done (2026-12-24)
+
+- Old sponsor follow-ups (emails 2 to 4) are retired: none is written, their waiting drafts are taken back, and the send
+  guard refuses one whoever approved it (`FOLLOW_UPS_OFF`, `services/tlcFollowUpWords.ts`, migration `0345`). New
+  follow-up wording is not built.
+- The drip job's work record counts a held email as owed and not done, so it reaches Wren's daily check. A stop a
+  partner chose reads as off and sends no pause notice.
+- An approval written for words that have since changed is withdrawn, so it cannot release the old text.
+- Every send switch stays off. PROVEN by tests in CI (`tests/tlcHeldWork.test.ts`). UNPROVEN live.
+
 ## A blocked session keeps its dated deferrals (2026-12-24)
 
 A `Deferred to YYYY-MM-DD: <ask>` line in a chief session's reply opened its dated card only when the card ended DONE.
@@ -7945,6 +7955,6 @@ the first run on or after 28 Dec.
   notice and its reminders are not sent, and the Monday roundup and the chiefs' morning request do not ask either.
   Nothing is written: the stop stays as it was. Once sending can go, a partner is asked again. The unused "Approving
   now does not send early" lines went with it.
-- Still standing: the Open Loops row posted with the last notice stays until the words are approved.
+- The Open Loops row posted with the last notice: cleared when a partner switched sending off (the entry above); after a spam pause it stays until sending can go.
 
 PROVEN by `tests/tlcSendPause.test.ts`. UNPROVEN live until the deploy and the next weekday pass.

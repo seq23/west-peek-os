@@ -194,7 +194,9 @@ export function classifyBrandReply(input: { subject: string; text: string; raw?:
   const comment = helpdeskComment(input.text);
   const desk = Boolean(comment) || input.helpdesk === true;
   const words = comment ?? theirNewText(input.text);
-  const said = { no: replyLooksLikeNo(input.subject) || replyLooksLikeNo(words), stop: replyAsksToStop(input.subject) || replyAsksToStop(words) };
+  // Our follow-ups end 'Reply "no" and I won't write again', so a reply whose first line is that word is a stop.
+  const bareNo = /^no[.!]?$/i.test(words.split("\n").map((l) => l.trim()).find(Boolean) ?? "");
+  const said = { no: replyLooksLikeNo(input.subject) || replyLooksLikeNo(words), stop: bareNo || replyAsksToStop(input.subject) || replyAsksToStop(words) };
   const unread = INBOX_UNREAD.test(words);
   const machine = AUTO_SUBJECT.test(input.subject) || AUTO_BODY.test(words) || unread || (!desk && (looksLikeAutoAck(`${input.subject}\n${words}`) || machineSentHeaders(input.raw)));
   /*

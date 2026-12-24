@@ -147,13 +147,20 @@ describe("brand email held for a partner's approval says so until it is approved
     const QUIET = "paused; nobody is asked while nothing can go (brand sending is off, or it waits for its restart date)";
     const before = await pauseRows();
     await set("brand_send", "off");
-    // Tuesday 10 November, 10:00 Central, a day past the last notice: a reminder would be due.
+    // Off for a spam complaint. Tuesday 10 November, 10:00 Central, a day past the last notice: a reminder would be due.
+    await set("brand_send_spam_pause", JSON.stringify({ at: later(100).toISOString(), brands: [] }));
     expect((await runDrip(env, later(121), "west-peek", DRIP_DEPS)).pause).toBe(QUIET);
-    await changeAngle("A third angle, changed while sending is off.");
-    expect((await runDrip(env, later(122), "west-peek", DRIP_DEPS)).pause).toBe(QUIET);
     expect(said()).toEqual([]);
-    expect(await sendPauseLine(env, later(122))).toBeNull();
+    expect(await sendPauseLine(env, later(121))).toBeNull();
     expect(await pauseRows()).toEqual(before);
+
+    // Off by a partner: the stop is cleared, and still nobody is asked.
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_spam_pause'").run();
+    expect((await runDrip(env, later(122), "west-peek", DRIP_DEPS)).pause).toMatch(/^brand sending turned off by a partner; .*cleared/);
+    await changeAngle("A third angle, changed while sending is off.");
+    expect((await runDrip(env, later(145), "west-peek", DRIP_DEPS)).pause).toBe("a partner turned sending off: no pause notice");
+    expect(said()).toEqual([]);
+    expect(await sendPauseLine(env, later(145))).toBeNull();
 
     // Switched on, with a restart date still ahead: still nobody asked. Once it has passed, asked.
     await set("brand_send", "on");
@@ -163,7 +170,7 @@ describe("brand email held for a partner's approval says so until it is approved
     expect(await sendPauseLine(env, later(169))).toBeNull();
     expect((await runDrip(env, later(171), "west-peek", DRIP_DEPS)).pause).toMatch(/^paused; she was told \(TLP-/);
     expect(said()).toHaveLength(1);
-    expect(said()[0]!.text).toContain("since November 5, 2026");
+    expect(said()[0]!.text).toContain("since November 12, 2026");
     await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
   });
 

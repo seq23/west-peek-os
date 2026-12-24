@@ -19,6 +19,7 @@ import { teamResults } from "../src/worker/services/chiefTools";
 import { renderBrandPitch } from "../src/shared/tlc/pitch";
 import { PILOT_WORDS, withPilotLine } from "../src/shared/tlc/pilot";
 import { MONEY_WORDS } from "../src/shared/tlc/brandReply";
+import { FOLLOW_UPS_OFF } from "../src/shared/tlc/learningClub";
 // Her "approved" is read by the stand-in model, as in tlcBrandReply.test.ts.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -215,22 +216,20 @@ describe("2 · follow-ups to unnamed contacts are held", () => {
     await emailed("person", MAYA);
     const out = await drip();
     expect(out.heldForName).toEqual(["inbox"]);
-    // Hands-off mode is off: the named person's follow-up is a draft for her, not a policy decision.
-    expect(out.awaitingApproval).toBe(1);
-    expect(out.followUpsQueued ?? 0).toBe(0);
+    // Follow-ups are off (24 Dec 2026): the named person's is held too, and there is nothing to approve.
+    expect(out.awaitingApproval).toBe(0);
+    expect(out.followUpsOff).toEqual(["person"]);
+    expect(await held("person")).toMatchObject({ state: "HELD", held_reason: FOLLOW_UPS_OFF });
     expect(await held("inbox")).toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/no named partnership person/) });
     expect((await one<{ state: string }>("SELECT state FROM tlc_drip_message WHERE id = 'm0_inbox'"))!.state).toBe("SENT");
     // Even when something gives it a date again (an auto-reply's return date does), it stays held.
     await run("UPDATE tlc_deal SET next_send_at = ?1 WHERE id = 'inbox'", NOW.toISOString());
-    // Her approval releases the named person's follow-up.
-    await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id IN (SELECT approval_card_id FROM tlc_drip_message WHERE deal_id = 'person' AND state = 'AWAITING_APPROVAL')");
     for (const m of [30, 60]) {
-      const next = await drip(new Date(NOW.getTime() + m * 60_000));
-      expect(next.followUpsQueued ?? 0).toBe(0);
+      await drip(new Date(NOW.getTime() + m * 60_000));
       expect((await held("inbox"))!.state).toBe("HELD");
+      expect((await held("person"))!.state).toBe("HELD");
     }
-    expect((await held("inbox"))!.state).toBe("HELD");
-    expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
+    expect(toBrands()).toEqual([]);
   });
 
   it("a follow-up already approved and waiting to go is held, not sent", async () => {
