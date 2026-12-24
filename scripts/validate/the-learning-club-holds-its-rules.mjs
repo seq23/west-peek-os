@@ -86,7 +86,9 @@ export function check(src) {
 
   // 1 · The send gate.
   if (!/INSERT INTO tlc_setting \(key, value, set_by\) VALUES \('brand_send', 'off'/.test(migration)) f.push("the brand-send switch is not seeded 'off' in 0259");
-  if (!/settings\[BRAND_SEND_SETTING\] !== "on"/.test(shared)) f.push("brandSendGate does not require the exact string 'on'");
+  // Read inside the gate itself: the same words elsewhere in the file (partnerChoseStop) must not satisfy it.
+  const sendGate = /export function brandSendGate\([\s\S]*?\n}\n/.exec(shared)?.[0] ?? "";
+  if (!/settings\[BRAND_SEND_SETTING\] !== "on"/.test(sendGate)) f.push("brandSendGate does not require the exact string 'on'");
   // 22 Oct 2026: an approval is of exact content: the gate compares stored hashes to the current ones.
   if (!/approvalState\(settings, PITCH_APPROVAL_HASH_SETTING, hashes\.pitch, hashes\.pitchWords\)/.test(shared) || !/approvalState\(settings, PLAYBOOK_APPROVAL_HASH_SETTING, hashes\.playbook, hashes\.playbookWords\)/.test(shared)) f.push("brandSendGate does not require both owner approvals of the current content");
   // 16 Dec 2026: the pitch approved once as a template, only with hands-off mode exactly 'on', only for a pitch she
@@ -226,7 +228,7 @@ function selfTest() {
   }
   const plants = [
     ["switch seeded on", { migration: good.migration.replace("VALUES ('brand_send', 'off'", "VALUES ('brand_send', 'on'") }],
-    ["gate reads truthy", { shared: good.shared.replace('settings[BRAND_SEND_SETTING] !== "on"', "!settings[BRAND_SEND_SETTING]") }],
+    ["gate reads truthy", { shared: good.shared.replace('settings[BRAND_SEND_SETTING] !== "on") reasons.push', "!settings[BRAND_SEND_SETTING]) reasons.push") }],
     ["outside list dropped", { shared: good.shared.replace("if (!outside.allowed) reasons.push(", "if (false) reasons.push(") }],
     ["gate reads env", { shared: good.shared.replace("if (!outside.allowed) reasons.push(", 'if (env.WP_OS_AI_EMAIL_EXTERNAL !== "enabled") reasons.push(') }],
     ["service skips the one function", { service: good.service.replace("outsideEmailAllowed(env, { job: TLC_BRAND_SALES_JOB })", "({ allowed: true, code: \"ALLOWED\", reason: \"\" })") }],

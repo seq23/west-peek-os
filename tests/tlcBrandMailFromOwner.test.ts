@@ -29,8 +29,8 @@ describe("the brand's name, as a person writes it", () => {
     expect(brandDisplayName("(stealth)")).toBe("(stealth)");
   });
 
-  it("every drip step and the pitch email use the clean name in subject and body", () => {
-    for (const step of [0, 1, 2, 3]) {
+  it("the first email and the pitch email use the clean name in subject and body", () => {
+    for (const step of [0]) {
       const m = dripEmail({ step, brand: "Osmo (Generation)", contactName: "Pat Lee", topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11" });
       expect(m.subject).toBe("Osmo + a small room in New York");
       expect(m.text).not.toContain("(Generation)");
@@ -95,7 +95,7 @@ describe("in the database", () => {
     "SELECT m.state, m.subject, m.body, a.state AS card, a.summary, r.payload_json FROM tlc_drip_message m JOIN approval_card a ON a.id = m.approval_card_id JOIN external_effect_request r ON r.id = m.effect_request_id WHERE m.deal_id = ?1",
   ).bind(deal).first<{ state: string; subject: string; body: string; card: string; summary: string; payload_json: string }>();
 
-  it("drafts filed before the fix are re-composed in place, approved or not; nothing is approved, her own text is untouched", async () => {
+  it("an undecided draft filed before the fix is re-composed in place; approved words and her own text are untouched", async () => {
     // Each queued address passed NeverBounce, as the first email requires (26 Oct 2026).
     await addressesPassed(env);
     // As the composer wrote them before the display name: the stored brand, parenthetical and all.
@@ -114,19 +114,22 @@ describe("in the database", () => {
     await approve("tld_quest");
     expect((await draft("tld_quest"))!.subject).toBe("Quest Diagnostics (questhealth.com) + a small room in New York");
 
-    expect((await recomposeBrandNames(env)).sort()).toEqual(["Osmo", "Quest Diagnostics"]);
-    for (const [deal, name, card] of [["tld_osmo", "Osmo", "pending_review"], ["tld_quest", "Quest Diagnostics", "approved"]] as const) {
-      const m = (await draft(deal))!;
-      expect(m.card).toBe(card);
-      expect(m.state).toBe("AWAITING_APPROVAL");
-      const sent = JSON.parse(m.payload_json) as { subject: string; text: string };
-      // No brand qualifier anywhere (the template's own "(sized to your goals)" is not one).
-      for (const words of [m.subject, m.body, m.summary, sent.subject, sent.text]) {
-        expect(words).not.toMatch(/\((?:Generation|questhealth\.com)\)/);
-        expect(words.replace(/\(sized to your goals\)/g, "")).not.toMatch(/\(/);
-      }
-      expect(sent.subject).toBe(`${name} + a small room in New York`);
+    // Only the undecided draft is rewritten. Words a partner approved are never changed under their approval.
+    const approvedBefore = (await draft("tld_quest"))!;
+    expect(await recomposeBrandNames(env)).toEqual(["Osmo"]);
+    const kept = (await draft("tld_quest"))!;
+    expect(kept.card).toBe("approved");
+    expect([kept.subject, kept.body, kept.payload_json]).toEqual([approvedBefore.subject, approvedBefore.body, approvedBefore.payload_json]);
+    const m = (await draft("tld_osmo"))!;
+    expect(m.card).toBe("pending_review");
+    expect(m.state).toBe("AWAITING_APPROVAL");
+    const sent = JSON.parse(m.payload_json) as { subject: string; text: string };
+    // No brand qualifier anywhere (the template's own "(sized to your goals)" is not one).
+    for (const words of [m.subject, m.body, m.summary, sent.subject, sent.text]) {
+      expect(words).not.toMatch(/\((?:Generation|questhealth\.com)\)/);
+      expect(words.replace(/\(sized to your goals\)/g, "")).not.toMatch(/\(/);
     }
+    expect(sent.subject).toBe("Osmo + a small room in New York");
     expect((await draft("tld_own"))!.subject).toBe("Mine Co (owner text) and you");
     expect(await recomposeBrandNames(env)).toEqual([]);
   });

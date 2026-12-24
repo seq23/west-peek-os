@@ -1000,7 +1000,7 @@ describe("brand colleagues and the approval boundary", () => {
     expect(sends[0]!.to).toBe("sequoia@westpeek.ventures");
   });
 
-  it("refuses an unapproved brand email at the executor (named stop, nothing sent); the drip's follow-ups (steps 2 to 4) still send", async () => {
+  it("refuses an unapproved brand email at the executor (named stop, nothing sent); a follow-up never goes, and an answer goes only on the brand's thread", async () => {
     const { executeExternalEffect } = await import("../src/worker/effects/executor");
     const { requestApproval, decideApproval } = await import("../src/worker/services/approvals");
     const { actorForFirmUser } = await import("../src/worker/services/authorize");
@@ -1014,15 +1014,22 @@ describe("brand colleagues and the approval boundary", () => {
     await expect(executeExternalEffect(approvedFor(env, card.id, "jordan@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("TLC_BRAND_OWNER_APPROVAL_REQUIRED");
     expect(sends).toHaveLength(0);
     await env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id,deal_id,step,subject,body,state,effect_request_id,approval_card_id) VALUES ('tdm_guard','tld_thread',1,'Follow-up','Hi again','AWAITING_APPROVAL','eer_guard',?1)").bind(card.id).run();
-    // WYNN NEVER DROPS THE THREAD (owner, 13 Nov 2026): a follow-up that is not a reply on the brand's conversation is refused too.
-    await expect(executeExternalEffect(approvedFor(env, card.id, "jordan@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("TLC_BRAND_THREAD_REQUIRED");
+    // FOLLOW-UPS ARE RETIRED (owner, 24 Dec 2026): a follow-up does not go, whoever approved its card.
+    await expect(executeExternalEffect(approvedFor(env, card.id, "jordan@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("follow-ups are off");
     expect(sends).toHaveLength(0);
-    // The same follow-up as a reply on the conversation (Gmail's thread and the Message-ID it answers) sends, with no approval of hers.
-    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES ('eer_guard_threaded','email.send','jordan@thread.example',?1,'AI','aie_wynn','tlc_brand_sales')").bind(JSON.stringify({ subject: "Re: First", text: "Hi again", gmail_thread_id: "thread1", in_reply_to: "first@mail.example" })).run();
-    const threaded = await requestApproval(env, actor, { action_key: "effect.email.send", object_type: "external_effect_request", object_id: "eer_guard_threaded", title: "Follow-up", summary: "Hi again", payload: {}, submit: true });
-    await decideApproval(env, (await actorForFirmUser(env, "fu_scooter_taylor"))!, threaded.id, "approved", "Another partner approved");
-    await env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id,deal_id,step,subject,body,state,effect_request_id,approval_card_id) VALUES ('tdm_guard_threaded','tld_thread',2,'Re: First','Hi again','AWAITING_APPROVAL','eer_guard_threaded',?1)").bind(threaded.id).run();
-    await executeExternalEffect(approvedFor(env, threaded.id, "jordan@thread.example"), actor, "eer_guard_threaded", threaded.id);
+    // WYNN NEVER DROPS THE THREAD (owner, 13 Nov 2026): an answer she approved that is not a reply on the brand's conversation is refused.
+    const hers = async (id: string, payload: Record<string, string>) => {
+      await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES (?1,'email.send','jordan@thread.example',?2,'AI','aie_wynn','tlc_brand_sales')").bind(id, JSON.stringify(payload)).run();
+      const made = await requestApproval(env, actor, { action_key: "effect.email.send", object_type: "external_effect_request", object_id: id, title: "Answer", summary: "Hi again", payload: {}, submit: true });
+      await decideApproval(env, (await actorForFirmUser(env, "fu_sequoia_taylor"))!, made.id, "approved", "approved");
+      return made.id;
+    };
+    const bare = await hers("eer_guard_bare", { subject: "Answer", text: "Hi again" });
+    await expect(executeExternalEffect(approvedFor(env, bare, "jordan@thread.example"), actor, "eer_guard_bare", bare)).rejects.toThrow("TLC_BRAND_THREAD_REQUIRED");
+    expect(sends).toHaveLength(0);
+    // The same answer as a reply on the conversation (Gmail's thread and the Message-ID it answers) sends.
+    const threaded = await hers("eer_guard_threaded", { subject: "Re: First", text: "Hi again", gmail_thread_id: "thread1", in_reply_to: "first@mail.example" });
+    await executeExternalEffect(approvedFor(env, threaded, "jordan@thread.example"), actor, "eer_guard_threaded", threaded);
     expect(sends).toHaveLength(1);
     expect(sends[0]!.to).toBe("jordan@thread.example");
     expect(sends[0]!.inReplyTo).toBe("<first@mail.example>");

@@ -76,12 +76,6 @@ async function deal(id: string, o: Record<string, unknown> = {}): Promise<string
   await insert("tlc_deal", { id, event_id: "tlc_2027-03", brand: id, category: null, contact_name: null, contact_email: `hello@${id}.example`, contact_source_url: "https://brand.example/team", next_send_at: NOW.toISOString(), created_at: at(-3).toISOString(), ...o });
   return id;
 }
-/** A brand emailed three days ago whose second email is due now. */
-const emailed = async (id: string, o: Record<string, unknown> = {}) => {
-  await deal(id, { stage: "PITCHED", drip_step: 1, first_sent_at: at(-3).toISOString(), last_sent_at: at(-3).toISOString(), ...o });
-  await insert("tlc_drip_message", { id: `m0_${id}`, deal_id: id, step: 0, subject: `${id} + a small room in New York`, body: "x", state: "SENT", sent_at: at(-3).toISOString() });
-  return id;
-};
 const MAYA = { contact_name: "Maya Chen", contact_email: "maya@brand.example" };
 async function openGate(): Promise<void> {
   const h = await contentHashes(env);
@@ -91,28 +85,28 @@ async function openGate(): Promise<void> {
 const toBrands = () => sends.filter((s) => /\.example/.test(s.to));
 
 const msg = (dealId: string, step = 1) => one<{ id: string; state: string; held_reason: string | null; send_claimed_at: string | null; effect_request_id: string; approval_card_id: string }>("SELECT * FROM tlc_drip_message WHERE deal_id = ?1 AND step = ?2", dealId, step);
-/** A follow-up she approved, waiting for the next pass to send it. */
-async function approvedFollowUp(id: string): Promise<string> {
+/** A first email she approved, waiting for the next pass to send it (follow-ups are retired). */
+async function approvedEmail(id: string): Promise<string> {
   await openGate();
-  await emailed(id, MAYA);
-  const card = await fileDraft(env, await dealRow(id), { subject: `Re: ${id} + a small room in New York`, text: "Hi Maya,\n\nA short note back." }, "west-peek", null, [], DRIP_DEPS.thread);
+  await deal(id, MAYA);
+  const card = await fileDraft(env, await dealRow(id), { subject: `${id} + a small room in New York`, text: "Hi Maya,\n\nA short note." }, "west-peek", null, [], DRIP_DEPS.thread);
   await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1", card);
-  return (await msg(id))!.id;
+  return (await msg(id, 0))!.id;
 }
 
 describe("a draft she killed stays gone", () => {
-  it("killing a follow-up stops the brand's clock; a pass that finds the step due again files nothing", async () => {
+  it("killing a draft stops the brand's clock; a pass that finds the step due again files nothing", async () => {
     await openGate();
-    await emailed("killco", MAYA);
+    await deal("killco", MAYA);
     await drip();
-    const m = (await msg("killco"))!;
+    const m = (await msg("killco", 0))!;
     expect(m.state).toBe("AWAITING_APPROVAL");
     await killDraft(env, m.id, "fu_sequoia_taylor", "Not this one", NOW);
     expect((await dealRow("killco")).next_send_at).toBeNull();
     // Something sets its clock again (a retime, an old path): the killed step is still never filed.
     await run("UPDATE tlc_deal SET next_send_at = ?2 WHERE id = ?1", "killco", NOW.toISOString());
     await drip(at(0.1));
-    expect(await msg("killco")).toMatchObject({ state: "HELD", held_reason: "KILLED: Not this one" });
+    expect(await msg("killco", 0)).toMatchObject({ state: "HELD", held_reason: "KILLED: Not this one" });
     expect(await one("SELECT COUNT(*) AS n FROM tlc_drip_message WHERE deal_id = 'killco' AND state = 'AWAITING_APPROVAL'")).toEqual({ n: 0 });
     expect(toBrands()).toEqual([]);
   });
@@ -120,39 +114,39 @@ describe("a draft she killed stays gone", () => {
 
 describe("one approved email, one send", () => {
   it("an email another pass has claimed is left to that pass", async () => {
-    const id = await approvedFollowUp("claimco");
+    const id = await approvedEmail("claimco");
     await run("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", id, NOW.toISOString());
     await drip();
     expect(toBrands()).toEqual([]);
-    expect((await msg("claimco"))!.state).toBe("AWAITING_APPROVAL");
+    expect((await msg("claimco", 0))!.state).toBe("AWAITING_APPROVAL");
   });
 
   it("a claim left by a killed pass: an email that already went is recorded as sent, never sent again", async () => {
-    const id = await approvedFollowUp("deadpass");
-    const m = (await msg("deadpass"))!;
+    const id = await approvedEmail("deadpass");
+    const m = (await msg("deadpass", 0))!;
     await run("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", id, new Date(NOW.getTime() - DRIP_PASS_WALL_MS - 60_000).toISOString());
     await run("UPDATE external_effect_request SET state = 'EXECUTED', executed_at = ?2 WHERE id = ?1", m.effect_request_id, NOW.toISOString());
     await drip();
     expect(toBrands()).toEqual([]);
-    expect((await msg("deadpass"))!.state).toBe("SENT");
-    expect((await dealRow("deadpass")).drip_step).toBe(2);
+    expect((await msg("deadpass", 0))!.state).toBe("SENT");
+    expect((await dealRow("deadpass")).drip_step).toBe(1);
   });
 
   it("an approved email with no claim goes once, and a second pass sends nothing more", async () => {
-    await approvedFollowUp("onceco");
+    await approvedEmail("onceco");
     await drip();
     await drip(at(0.01));
     expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
-    expect((await msg("onceco"))!.state).toBe("SENT");
+    expect((await msg("onceco", 0))!.state).toBe("SENT");
   });
 
   it("the daily run sends no brand email; the drip pass does", async () => {
     // February's switch deadline is today in this fixture: its backup topic would change the pitch she approved.
     await run("UPDATE tlc_event SET switch_deadline = '2027-01-15' WHERE id = 'tlc_2027-02'");
-    await approvedFollowUp("dailyco");
+    await approvedEmail("dailyco");
     await runTlcDaily(env, NOW);
     expect(toBrands()).toEqual([]);
-    expect((await msg("dailyco"))!.state).toBe("AWAITING_APPROVAL");
+    expect((await msg("dailyco", 0))!.state).toBe("AWAITING_APPROVAL");
     await drip();
     expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
   });

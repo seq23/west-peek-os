@@ -1,6 +1,6 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
-import { HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, TLC_HANDS_OFF_RULE } from "../src/shared/tlc/handsOff";
+import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -11,7 +11,7 @@ import { sendDraftNotice, unlistedDrafts } from "../src/worker/services/tlcDraft
 import { brandStageWords, buildRoundup, roundupDue, sendWeeklyRoundup } from "../src/worker/services/tlcRoundup";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { stageAfterReply } from "../src/shared/tlc/brandReply";
-import { TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
+import { FOLLOW_UPS_OFF, TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
 
 /**
  * TLC PIPELINE REPAIRS (31 Oct 2026). Fake brands and addresses only.
@@ -120,33 +120,24 @@ describe("A · no waiting draft is left out of her email", () => {
   });
 });
 
-describe("B · a brand she emailed herself gets its follow-ups, the first with the samples PDF, on their own", () => {
-  it("drip_step 1 with no date and no draft is armed and queued; with hands-off mode on it goes on its own, decided by the policy (owner, 15 Dec 2026); her own first email is never re-sent by Wynn", async () => {
+describe("B · a brand she emailed herself gets no follow-up while follow-ups are retired", () => {
+  it("drip_step 1 with no date and no draft is armed, and even with hands-off mode on nothing is written, queued or sent", async () => {
     await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES (?1, 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(HANDS_OFF_SETTING).run();
-    await env.WP_OS_DB.prepare("INSERT INTO tlc_must_pitch (id, month, brand, reason, added_by, added_at, owner_contacted_at) VALUES ('tmp_voice', '2027-02', 'Voice Co', 'AI partner', 'Sequoia', '2026-11-01T00:00:00.000Z', '2026-11-01T22:00:00.000Z')").run();
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_must_pitch (id, month, brand, reason, added_by, added_at, owner_contacted_at) VALUES ('tmp_voice', '2027-02', 'Voice Co', 'AI partner', 'Sequoia', '2026-11-01T00:00:00.000Z', '2026-11-01T21:34:13.000Z')").run();
     await deal("Voice Co", "2027-02", { stage: "PITCHED", drip_step: 1, first_sent_at: "2026-11-01T21:34:13.000Z", next_send_at: null, contact_source_url: "owner-contacted" });
     expect(await armOwnerFollowUps(env, MONDAY)).toEqual(["Voice Co"]);
-    // Due on day 3 from her own first email (owner, 6 Nov 2026; was day 12).
-    expect((await env.WP_OS_DB.prepare("SELECT next_send_at FROM tlc_deal WHERE brand = 'Voice Co'").first<{ next_send_at: string }>())!.next_send_at).toBe("2026-11-04T21:34:13.000Z");
+    sends.length = 0;
     const out = await runDrip(env, new Date("2026-11-04T21:40:00.000Z"), "west-peek", DRIP_DEPS);
-    // Not a draft for her: queued to go on its own, the PDF attached, its card decided with the hands-off rule named.
+    expect(out.followUpsOff).toContain("Voice Co");
     expect(out.newDrafts.filter((d) => d.brand === "Voice Co")).toEqual([]);
-    expect(out.followUpsQueued).toBe(1);
-    const m = (await env.WP_OS_DB.prepare("SELECT m.step, m.state, m.approval_card_id, a.state AS card, a.decided_by, a.decision_note, r.payload_json FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN approval_card a ON a.id = m.approval_card_id JOIN external_effect_request r ON r.id = m.effect_request_id WHERE d.brand = 'Voice Co'").first<{ step: number; state: string; approval_card_id: string; card: string; decided_by: string; decision_note: string; payload_json: string }>())!;
-    // Decided by the policy, with the rule quoted: never recorded as a person's approval.
-    expect(m).toMatchObject({ step: 1, state: "AWAITING_APPROVAL", card: "approved", decided_by: TLC_HANDS_OFF_POLICY });
-    expect(m.decision_note).toBe(TLC_HANDS_OFF_RULE);
-    expect((JSON.parse(m.payload_json) as { attachments: Array<{ filename: string; contentType: string }> }).attachments).toEqual([expect.objectContaining({ contentType: "application/pdf" })]);
-    // The authorizer takes that decision while the mode is on, and not once it is off.
-    const { verifyAuthorizationReceipt } = await import("../src/worker/services/authorize");
-    expect(await verifyAuthorizationReceipt(env, m.approval_card_id, "effect.email.send", { objectType: "external_effect_request" })).toMatchObject({ ok: true });
+    expect(out.followUpsQueued ?? 0).toBe(0);
+    // One row saying why it is held: no words, no card, nothing to approve.
+    expect((await env.WP_OS_DB.prepare("SELECT step, state, held_reason, body, approval_card_id FROM tlc_drip_message WHERE deal_id = 'tld_VoiceCo'").all()).results)
+      .toEqual([{ step: 1, state: "HELD", held_reason: FOLLOW_UPS_OFF, body: "", approval_card_id: null }]);
+    expect(sends.filter((s) => s.to.includes("voiceco.example"))).toHaveLength(0);
+    // Isolate Voice Co from later test cases.
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'off' WHERE key = ?1").bind(HANDS_OFF_SETTING).run();
-    expect(await verifyAuthorizationReceipt(env, m.approval_card_id, "effect.email.send", { objectType: "external_effect_request" })).toMatchObject({ ok: false, reason: "receipt_policy_not_applicable:hands_off_mode_off" });
-    // Armed once: a draft exists now, so nothing re-arms it (a skip would leave it HELD, still never re-armed).
-    expect(await armOwnerFollowUps(env, MONDAY)).toEqual([]);
-    // Isolate Voice Co from later test cases (hands-off mode is off again, so it would wait for her).
     await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL WHERE brand = 'Voice Co'").run();
-    await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD' WHERE deal_id = (SELECT id FROM tlc_deal WHERE brand = 'Voice Co')").run();
   });
 });
 
@@ -231,7 +222,7 @@ describe("F · the go/no-go rule", () => {
   });
 });
 
-describe("G · email 1 never carries or waits for the samples PDF; email 2 carries it (owner, 4 Nov 2026)", () => {
+describe("G · email 1 never carries or waits for the samples PDF, and no follow-up is written", () => {
   const broken = { samples: { renderPdf: async () => ({ pdfBase64: null, pageCount: 0, reason: "the renderer is busy" }), writer: async () => ({ ok: false, text: "" }) } };
   const pdfCo = () => env.WP_OS_DB.prepare("SELECT m.step, m.state, m.held_reason, m.approval_card_id, r.payload_json FROM tlc_drip_message m LEFT JOIN external_effect_request r ON r.id = m.effect_request_id WHERE m.deal_id = 'tld_PdfCo' ORDER BY m.step DESC").first<{ step: number; state: string; held_reason: string | null; approval_card_id: string | null; payload_json: string | null }>();
 
@@ -245,7 +236,6 @@ describe("G · email 1 never carries or waits for the samples PDF; email 2 carri
     const first = await runDrip(env, MONDAY, "west-peek", broken);
     expect(first.newDrafts.filter((d) => d.brand === "Pdf Co").map((d) => d.step)).toEqual([0]);
     expect(first.samplesPending).toContain("Pdf Co");
-    expect(first.samplesHeld ?? []).not.toContain("Pdf Co");
     expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_samples WHERE deal_id = 'tld_PdfCo' AND pdf_r2_key IS NOT NULL").first()).toEqual({ n: 0 });
     const filed = (await pdfCo())!;
     expect(filed).toMatchObject({ step: 0, state: "AWAITING_APPROVAL", held_reason: null });
@@ -261,31 +251,15 @@ describe("G · email 1 never carries or waits for the samples PDF; email 2 carri
     expect((await env.WP_OS_DB.prepare("SELECT state FROM tlc_drip_message WHERE deal_id = 'tld_PdfCo' AND step = 0").first<{ state: string }>())!.state).toBe("SENT");
   });
 
-  it("email 2 waits for the PDF (SAMPLES_PDF_NOT_READY), then, with hands-off mode off, is a draft for her that goes with it attached once approved", async () => {
+  it("no email 2 follows: the follow-up is reported as off, nothing is drafted and nothing is sent", async () => {
     const day3 = new Date(MONDAY.getTime() + 3 * 86_400_000 + 120_000);
-    const held = await runDrip(env, day3, "west-peek", broken);
-    expect(held.samplesHeld).toContain("Pdf Co");
-    const h = (await pdfCo())!;
-    expect(h).toMatchObject({ step: 1, state: "HELD", approval_card_id: null });
-    expect(h.held_reason).toMatch(/^SAMPLES_PDF_NOT_READY: the samples PDF could not be made \(the PDF could not be made yet: the renderer is busy\)/);
-    const queued = await runDrip(env, new Date(day3.getTime() + 60_000), "west-peek", DRIP_DEPS);
-    // Hands-off mode is off: a draft in the Drafts Queue, never a policy decision (and never a failed send refiled).
-    expect(queued.followUpsQueued ?? 0).toBe(0);
-    expect(queued.newDrafts.map((d) => d.brand)).toContain("Pdf Co");
-    const q = (await pdfCo())!;
-    expect(q).toMatchObject({ step: 1, state: "AWAITING_APPROVAL" });
-    expect((JSON.parse(q.payload_json!) as { attachments: Array<{ contentType: string }> }).attachments).toEqual([expect.objectContaining({ contentType: "application/pdf" })]);
-    expect(await env.WP_OS_DB.prepare("SELECT decided_by FROM approval_card WHERE id = ?1").bind(q.approval_card_id).first()).toEqual({ decided_by: null });
     sends.length = 0;
-    // Nothing goes on the next pass without her.
-    await runDrip(env, new Date(day3.getTime() + 90_000), "west-peek", DRIP_DEPS);
+    const out = await runDrip(env, day3, "west-peek", DRIP_DEPS);
+    expect(out.followUpsOff).toContain("Pdf Co");
+    expect(out.newDrafts.map((d) => d.brand)).not.toContain("Pdf Co");
+    expect((await pdfCo())!).toMatchObject({ step: 1, state: "HELD", held_reason: FOLLOW_UPS_OFF, payload_json: null });
+    expect(await env.WP_OS_DB.prepare("SELECT state FROM tlc_drip_message WHERE deal_id = 'tld_PdfCo' AND step = 0").first()).toEqual({ state: "SENT" });
     expect(sends.filter((s) => s.to.includes("pdfco.example"))).toHaveLength(0);
-    expect((await pdfCo())!.state).toBe("AWAITING_APPROVAL");
-    // Her approval releases the follow-up.
-    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(q.approval_card_id).run();
-    await runDrip(env, new Date(day3.getTime() + 120_000), "west-peek", DRIP_DEPS);
-    expect(sends.filter((s) => s.to.includes("pdfco.example"))).toHaveLength(1);
-    expect(await env.WP_OS_DB.prepare("SELECT state FROM tlc_samples WHERE deal_id = 'tld_PdfCo'").first()).toEqual({ state: "SENT" });
   });
 
   it("the policy decides nothing else: the same decider on any other card is no receipt", async () => {
@@ -303,7 +277,7 @@ describe("G · email 1 never carries or waits for the samples PDF; email 2 carri
 describe("H · a drip pass finishes inside one invocation (6 Nov 2026: 15 due brands, the pass was ended mid-run)", () => {
   const NOW = new Date("2026-11-09T15:00:00.000Z");
   it("past its time budget the pass drafts nothing more, names the brands left, and the next pass drafts them", async () => {
-    await deal("Late Co", "2027-02", { stage: "PITCHED", drip_step: 2, first_sent_at: "2026-11-02T14:00:00.000Z", last_sent_at: "2026-11-05T14:00:00.000Z", next_send_at: "2026-11-09T14:00:00.000Z" });
+    await deal("Late Co", "2027-02", { next_send_at: "2026-11-09T14:00:00.000Z" });
     const h = await contentHashes(env);
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = CASE key WHEN 'pitch_approved_hash' THEN ?1 ELSE ?2 END WHERE key IN ('pitch_approved_hash','playbook_approved_hash')").bind(h.pitch, h.playbook).run();
     const msg = () => env.WP_OS_DB.prepare("SELECT step, state FROM tlc_drip_message WHERE deal_id = 'tld_LateCo'").first<{ step: number; state: string }>();
@@ -315,10 +289,6 @@ describe("H · a drip pass finishes inside one invocation (6 Nov 2026: 15 due br
 
     const next = await runDrip(env, new Date(NOW.getTime() + 60_000), "west-peek", DRIP_DEPS);
     expect(next.leftForNextPass ?? []).not.toContain("Late Co");
-    expect(await msg()).toEqual({ step: 2, state: "AWAITING_APPROVAL" });
-  });
-
-  it("emails 3 and 4 never spend a model call on samples (only email 2 carries them)", async () => {
-    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_samples WHERE deal_id = 'tld_LateCo'").first()).toEqual({ n: 0 });
+    expect(await msg()).toEqual({ step: 0, state: "AWAITING_APPROVAL" });
   });
 });

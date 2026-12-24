@@ -35,7 +35,7 @@ export const SAMPLES_FREE_SQL = `COALESCE((SELECT CASE WHEN s.state = 'READY' AN
  * May this request go on the hands-off policy's decision? Only when, read now:
  *   - hands-off mode is on, the brand-send switch is on and no spam pause stands;
  *   - it is an `email.send` on the TLC brand-sales lane;
- *   - it is a drip email (any step), or a drafted answer that `replyWaitsForHer` lets through and whose request
+ *   - it is a drip email 1 (never a follow-up: a partner approves each), or a drafted answer that `replyWaitsForHer` lets through and whose request
  *     carries no words about money or terms and no file, except, on a free samples reply, that samples' own PDF.
  */
 export async function handsOffCovers(env: Env, requestId: string): Promise<HandsOffCoverage> {
@@ -46,8 +46,8 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
     .bind(requestId).first<{ effect_type: string; outside_job: string | null; payload_json: string }>();
   if (!req) return { ok: false, reason: "request_not_found" };
   if (req.effect_type !== "email.send" || req.outside_job !== TLC_BRAND_SALES_JOB) return { ok: false, reason: "not_a_tlc_brand_email" };
-  const drip = await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first();
-  if (drip) return { ok: true, reason: "drip_email" };
+  const drip = await env.WP_OS_DB.prepare("SELECT step FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first<{ step: number }>();
+  if (drip) return drip.step === 0 ? { ok: true, reason: "drip_email" } : { ok: false, reason: "a_follow_up_waits_for_a_partner" };
   const reply = await env.WP_OS_DB.prepare(
     `SELECT r.kind, r.intent, r.draft_body, r.draft_subject, r.samples_id, r.agreed_slot, r.offered_slots_json, r.attachments_json, r.round,
             ${SAMPLES_FREE_SQL} AS samples_free, (SELECT s.pdf_name FROM tlc_samples s WHERE s.id = r.samples_id) AS samples_pdf_name

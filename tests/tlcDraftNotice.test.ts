@@ -337,32 +337,29 @@ describe("a re-read of her stored reply is reported as done (24 Oct 2026, learne
   });
 });
 
-describe("a queued email 2 in an older template never goes without the samples PDF (owner, 4 Nov 2026)", () => {
-  it("holds unsent old email 2 drafts (never re-worded to say 'attached'); sent mail and her own redrafts are never touched", async () => {
+describe("a queued follow-up draft is retired and can never be approved or sent (owner, 24 Dec 2026)", () => {
+  it("holds it, rejects its card and denies its send request; a sent follow-up and a first email are not touched", async () => {
     const { fileDraft } = await import("../src/worker/services/learningClub");
-    const { recomposeSecondEmails } = await import("../src/worker/services/tlcDraftNotice");
-    const OLD = "Hi Pat,\n\nA quick picture of the room, in case it helps. 30 New Yorkers, each with a paid seat.\n\nWould you be open to exploring a partnership?";
-    const mk = async (brand: string) => {
+    const { retireOldFollowUps } = await import("../src/worker/services/tlcFollowUpWords");
+    const mk = async (brand: string, step: number) => {
       await deal(brand, "2027-01");
       const id = `tld_${brand.replace(/\W/g, "")}`;
-      await env.WP_OS_DB.prepare("UPDATE tlc_deal SET drip_step = 1 WHERE id = ?1").bind(id).run();
-      await fileDraft(env, { id, brand, contact_email: `pat@${brand.toLowerCase().replace(/\W/g, "")}.example`, drip_step: 1 }, { subject: `${brand} + a small room in New York`, text: OLD });
+      await env.WP_OS_DB.prepare("UPDATE tlc_deal SET drip_step = ?2 WHERE id = ?1").bind(id, step).run();
+      await fileDraft(env, { id, brand, contact_email: `pat@${brand.toLowerCase().replace(/\W/g, "")}.example`, drip_step: step }, { subject: `${brand} + a small room in New York`, text: "Hi Pat,\n\nOld words." });
       return id;
     };
-    const queued = await mk("Second Co");
-    const sent = await mk("Sent Co");
-    const mine = await mk("Mine Co");
+    const queued = await mk("Second Co", 1);
+    const sent = await mk("Sent Co", 1);
+    const first = await mk("First Co", 0);
     await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'SENT' WHERE deal_id = ?1").bind(sent).run();
-    await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET redraft_note = 'her words' WHERE deal_id = ?1").bind(mine).run();
-    expect(await recomposeSecondEmails(env)).toEqual(["Second Co"]);
-    const row = (id: string) => env.WP_OS_DB.prepare("SELECT m.body, m.state, m.held_reason FROM tlc_drip_message m WHERE m.deal_id = ?1").bind(id).first<{ body: string; state: string; held_reason: string | null }>();
-    const FILED = `${OLD}\n\n2055 Lombard St #471024, San Francisco, CA 94147`;
-    // Held, its words untouched: the drip files it again with the PDF; the old text is never sent.
-    expect(await row(queued)).toEqual({ body: FILED, state: "HELD", held_reason: "an older email 2 without the samples PDF; the drip files it again with the PDF attached" });
-    expect(await row(sent)).toMatchObject({ body: FILED, state: "SENT" });
-    expect(await row(mine)).toMatchObject({ body: FILED, state: "AWAITING_APPROVAL" });
-    // A second pass changes nothing.
-    expect(await recomposeSecondEmails(env)).toEqual([]);
+    await retireOldFollowUps(env, "west-peek", new Date("2026-12-24T12:00:00.000Z"));
+    const row = async (id: string) => (await env.WP_OS_DB.prepare("SELECT m.state, m.held_reason, c.state AS card, r.state AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = ?1").bind(id).first<{ state: string; held_reason: string | null; card: string; request: string }>())!;
+    const gone = await row(queued);
+    expect(gone).toMatchObject({ state: "HELD", card: "rejected" });
+    expect(gone.held_reason).toMatch(/^RETIRED/);
+    expect(gone.request).not.toBe("REQUESTED");
+    expect(await row(sent)).toMatchObject({ state: "SENT", request: "REQUESTED" });
+    expect(await row(first)).toMatchObject({ state: "AWAITING_APPROVAL", request: "REQUESTED" });
   });
 });
 
