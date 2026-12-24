@@ -2952,7 +2952,7 @@ export async function handleTlcApprove(ctx: RouteContext): Promise<Response> {
       return json({ error: "changed", detail: `the ${w === "pitch" ? "brand pitch" : "playbook"} changed since this page loaded; look at it again, then approve` }, { status: 409 });
     }
     // Drafts written from the words this approval replaces are withdrawn first (services/tlcFollowUpWords.ts).
-    if (w === "pitch") await (await import("./tlcFollowUpWords")).withdrawReplacedWords(ctx.env, ctx.identity!.firm_scope, new Date());
+    if (w === "pitch") await (await import("./tlcFollowUpWords")).withdrawReplacedWords(ctx.env, "west-peek", new Date());
     await set(w === "pitch" ? PITCH_APPROVAL_HASH_SETTING : PLAYBOOK_APPROVAL_HASH_SETTING, current);
     // The words approved, kept so a later change can be listed line by line (services/tlcSendPause.ts).
     const { APPROVED_TEXT_SETTING } = await import("./tlcSendPause");

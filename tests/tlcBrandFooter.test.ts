@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BRAND_MAILING_ADDRESS, RETIRED_MAILING_ADDRESSES, brandEmailHtml, withBrandFooter, withoutBrandFooter } from "../src/shared/tlc/brandFooter";
-import { approvedDayZeroEmail, dripEmail, monthWords, signedBrandEmail, TLC_PS_BY_STEP } from "../src/shared/tlc/learningClub";
+import { approvedDayZeroEmail, dripEmail, monthWords, signedBrandEmail, TLC_OPT_OUT_LINE } from "../src/shared/tlc/learningClub";
 import { ownerAngleFirstEmail } from "../src/shared/tlc/ownerInstruction";
 import { fallbackReplyBody, THREE_THINGS_OFFER, type ReplyDraftInput } from "../src/shared/tlc/brandReply";
 import { draftProblems } from "../src/worker/services/tlcBrandReply";
@@ -34,7 +34,7 @@ describe("the mailing-address footer on every brand email (owner, 1 Nov 2026)", 
       ["her approved first email", approvedDayZeroEmail({ subject: "Acme", body: "Hi [Name],\n\nHello.\n\nSequoia Taylor\nWest Peek Ventures\nsequoia@westpeek.ventures" }, "Jo Doe").text],
       ["her angle first email", ownerAngleFirstEmail({ brand: "Acme", contactName: "Jo", topic: "Sleep", month: "2027-02", angleLine: null }).text],
       ["an answer to a brand", signedBrandEmail(fallbackReplyBody(reply, monthWords))],
-      ["a redraft with its P.S.", signedBrandEmail("Hi,\n\nWords.", TLC_PS_BY_STEP[1]!)],
+      ["a redraft with its P.S.", signedBrandEmail("Hi,\n\nWords.", TLC_OPT_OUT_LINE)],
     ];
     for (const [what, text] of built) {
       expect(text.endsWith(`\n\n${BRAND_MAILING_ADDRESS}`), what).toBe(true);
@@ -45,7 +45,7 @@ describe("the mailing-address footer on every brand email (owner, 1 Nov 2026)", 
       expect(withBrandFooter(text), what).toBe(text);
     }
     // The P.S. stays the line above the footer on email 1.
-    expect(built[0]![1].endsWith(`${TLC_PS_BY_STEP[0]!}\n\n${BRAND_MAILING_ADDRESS}`)).toBe(true);
+    expect(built[0]![1].endsWith(`${TLC_OPT_OUT_LINE}\n\n${BRAND_MAILING_ADDRESS}`)).toBe(true);
 
     const html = brandEmailHtml(built[0]![1]);
     expect(html).toMatch(/<p style="[^"]*font-size:11px[^"]*color:#9a9a9a[^"]*">2055 Lombard St #471024, San Francisco, CA 94147<\/p>\n<\/div>$/);

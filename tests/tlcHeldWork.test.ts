@@ -4,9 +4,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/worker/env";
-import { createTestDb, makeTestEnv, type TestDb } from "./helpers/d1";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
-import { runDrip, contentHashes } from "../src/worker/services/learningClub";
+import { runDrip, contentHashes, fileDraft } from "../src/worker/services/learningClub";
+import { brandMailRefusal } from "../src/worker/services/tlcSendGuard";
+import { FOLLOW_UPS_OFF } from "../src/shared/tlc/learningClub";
 import { runJob } from "../src/worker/services/jobs";
 import { prepareSupervision } from "../src/worker/services/supervision";
 import { tellSendPause } from "../src/worker/services/tlcSendPause";
@@ -43,14 +45,14 @@ beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { RESEND_API_KEY: "re_test" } as Partial<Env>);
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'TOPIC_READY', stage = 'SPONSOR_SEARCH' WHERE id = 'tlc_2027-01'").run();
-  await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO outside_email_allow (kind, value, added_by) VALUES ('JOB','tlc_brand_sales','test')").run();
+  await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')").run();
   await setting("brand_send", "on");
   await approve();
 });
 
 afterAll(async () => {
   globalThis.fetch = realFetch;
-  await t.dispose();
+  await disposeTestDb(t);
 });
 
 describe("a held email is owed and not done", () => {
@@ -68,12 +70,27 @@ describe("a held email is owed and not done", () => {
   });
 });
 
+describe("a follow-up queued before the retirement", () => {
+  it("is refused at the send and taken back by the next drip pass", async () => {
+    await approve();
+    await deal("tld_queuedco", "Queued Co");
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET drip_step = 1, next_send_at = NULL WHERE id = 'tld_queuedco'").run();
+    await fileDraft(env, { id: "tld_queuedco", brand: "Queued Co", contact_email: "pat@queuedco.example", drip_step: 1 }, { subject: "Queued Co + a small room", text: "Hi Pat,\n\nOld words." });
+    const row = async () => (await env.WP_OS_DB.prepare("SELECT m.held_reason, c.state AS card, r.id, r.destination, r.payload_json, r.state AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_queuedco'").first<{ held_reason: string | null; card: string; id: string; destination: string; payload_json: string; request: string }>())!;
+    expect(await brandMailRefusal(env, await row(), NOW)).toMatchObject({ code: "tlc_not_approved_text", reason: FOLLOW_UPS_OFF });
+    await runDrip(env, NOW, "west-peek", DRIP_DEPS);
+    const after = await row();
+    expect(after).toMatchObject({ card: "rejected", request: "DENIED" });
+    expect(after.held_reason).toMatch(/^RETIRED/);
+  });
+});
+
 describe("approval for words since replaced", () => {
   it("is withdrawn: the card is rejected and the send request denied", async () => {
     await approve();
     await deal("tld_oldco", "Old Words Co");
     await runDrip(env, NOW, "west-peek", DRIP_DEPS);
-    const drafted = async () => (await env.WP_OS_DB.prepare("SELECT m.state, m.held_reason, c.state AS card, r.status AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_oldco' AND m.step = 0").first<{ state: string; held_reason: string | null; card: string; request: string }>())!;
+    const drafted = async () => (await env.WP_OS_DB.prepare("SELECT m.state, m.held_reason, c.state AS card, r.state AS request FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_oldco' AND m.step = 0").first<{ state: string; held_reason: string | null; card: string; request: string }>())!;
     expect((await drafted()).state).toBe("AWAITING_APPROVAL");
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET angle = 'A third evening' WHERE id = 'tlc_2027-01'").run();
     await runDrip(env, new Date(NOW.getTime() + 60_000), "west-peek", DRIP_DEPS);

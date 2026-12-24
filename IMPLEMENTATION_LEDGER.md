@@ -3,6 +3,16 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The Learning Club: old follow-ups off, held email counts as not done (2026-12-24)
+
+- Old sponsor follow-ups (emails 2 to 4) are retired: none is written, their waiting drafts are taken back, and the send
+  guard refuses one whoever approved it (`FOLLOW_UPS_OFF`, `services/tlcFollowUpWords.ts`, migration `0345`). New
+  follow-up wording is not built.
+- The drip job's work record counts a held email as owed and not done, so it reaches Wren's daily check. A stop a
+  partner chose reads as off and sends no pause notice.
+- An approval written for words that have since changed is withdrawn, so it cannot release the old text.
+- Every send switch stays off. PROVEN by tests in CI (`tests/tlcHeldWork.test.ts`). UNPROVEN live.
+
 ## A daily limit blocks on the first try (2026-12-23)
 
 A chief session whose only open work was refused by a daily limit (`DAILY_LIMIT`, `CORRESPONDENCE_DAILY_LIMIT`, proven
