@@ -186,6 +186,14 @@ describe("Wren's morning turn", () => {
     await exec("DELETE FROM work_card WHERE id = 'wc_fixture_old'");
   });
 
+  it("leaves Walker's area with him when Scooter's reminders are off: the daily check is not a reminder", async () => {
+    await recordRun("productions_monthly", "FAILED", null, new Date(Date.now() - 60_000));
+    await exec("UPDATE chief_setting SET value = '1' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'");
+    const turn = await prepareSupervision(env, "aie_wren", "west-peek", new Date());
+    await exec("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'");
+    expect(turn.text).toContain("Walker has it");
+  });
+
   it("lets Walker's turn run with nothing of his own to mark", async () => {
     const walker = await runJob(env, { type: "HUMAN", firmUserId: "fu_scooter_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] }, "walker_daily_wake", { trigger: "MANUAL" });
     expect(walker.run.error).toBeNull();
