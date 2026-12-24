@@ -1,4 +1,4 @@
--- 0346: the words of the 2027 sponsor plan, one row per brand and slot. They are private, so they live only here:
+-- 0347: the words of the 2027 sponsor plan, one row per brand and slot. They are private, so they live only here:
 -- the repository is public and holds none of them. E1 is the first email (with its subject), E2 to E4 its three
 -- follow-ups; the ANS_ slots are the drafted answers and SHEET the one-page sheet. Loaded by a script; additive.
 CREATE TABLE IF NOT EXISTS tlc_words (
@@ -10,4 +10,4 @@ CREATE TABLE IF NOT EXISTS tlc_words (
   PRIMARY KEY (deal_id, slot)
 );
 
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0346_tlc_plan_words');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0347_tlc_plan_words');

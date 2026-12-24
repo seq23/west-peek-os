@@ -212,7 +212,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 
 ## TLC sponsor emails (the 2027 plan, 24 Dec 2026)
 
-The approved words are private: they live in `tlc_words` (migration `0346`, one row per brand and slot `E1`..`E4`,
+The approved words are private: they live in `tlc_words` (migration `0347`, one row per brand and slot `E1`..`E4`,
 `ANS_*`, `SHEET`), never in this repo. `services/tlcWords.ts` is the one reader. A brand with rows there is on the
 plan:
 
