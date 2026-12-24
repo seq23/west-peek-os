@@ -222,6 +222,7 @@ describe("step 4 · start the clear parts, ask about the rest", () => {
     status: "ok",
     asks: [{ words: "the thing with the Nashville folks", status: "QUESTION", why: "two Nashville threads are open", options: ["the sponsor dinner", "the coffee"] }],
   };
+  let asked = 0;
   async function askOne(answer: () => Response, work: (live: Env, id: string, sends: () => number) => Promise<void>) {
     const live = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
     let sends = 0;
@@ -232,14 +233,19 @@ describe("step 4 · start the clear parts, ask about the rest", () => {
       }
       throw new Error(`unexpected fetch in test: ${String(url)}`);
     });
+    let id = "";
     try {
-      const id = await emailed("One thing", "Set up the thing with the Nashville folks.");
+      // Each use is its own email: the same words would reopen the card an earlier test already applied.
+      asked += 1;
+      id = await emailed(`One thing ${asked}`, `Set up the thing with the Nashville folks. (note ${asked})`);
       await runPartnerSessionCard(live, await card(id));
       const [first] = await runs(id);
       expect((await macReports(first!.id, oneQuestion)).accepted).toBe(true);
       await work(live, id, () => sends);
     } finally {
       vi.unstubAllGlobals();
+      // These cards share the file's database: aged, so they do not count towards Walker's cards-an-hour guard.
+      await env.WP_OS_DB.prepare("UPDATE work_card SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1").bind(id).run();
     }
   }
   const askedOf = async (id: string) => (await env.WP_OS_DB.prepare("SELECT asked_json FROM partner_session WHERE work_card_id = ?1").bind(id).first<{ asked_json: string }>())!.asked_json;
