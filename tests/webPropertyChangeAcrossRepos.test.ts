@@ -139,6 +139,21 @@ describe("the door reads sites in several repos as ONE job with a part per repo"
     expect(ask.parts![1]!.ask, "a shared sentence goes to every part").toMatch(/two things/);
   });
 
+  it("a sentence the mail client wrapped onto two lines is still one sentence", () => {
+    const repos = ["join-west-peek-main", "westpeek-live"];
+    const flat = slicesByRepo(TWO_REPOS, repos);
+    for (const wrapped of [TWO_REPOS.replace("footer link ", "footer link\n"), TWO_REPOS.replace("homepage banner ", "homepage banner\r\n"), TWO_REPOS.replace("On the community ", "On the\ncommunity ")]) {
+      expect(wrapped).not.toBe(TWO_REPOS);
+      expect([...slicesByRepo(wrapped, repos)], JSON.stringify(wrapped)).toEqual([...flat]);
+    }
+    // Blank lines and list items still separate, with or without punctuation.
+    for (const listed of ["Two things:\n- on the community site fix the footer\n- on westpeek live change the banner", "On the community site fix the footer\n\nOn westpeek live change the banner"]) {
+      const m = slicesByRepo(listed, repos);
+      expect(m.get("join-west-peek-main")).not.toMatch(/banner/);
+      expect(m.get("westpeek-live")).not.toMatch(/footer/);
+    }
+  });
+
   it("when the email does not separate them, every part gets the whole request", () => {
     const whole = "Please put the new West Peek logo on the community site and on westpeek live.";
     const ask = parseWebPropertyAsk("logo", whole)!;
@@ -228,6 +243,12 @@ describe("community site + westpeek live in one email, preview first, then land"
       ["westpeek-live", ["."]],
     ]);
     expect(payload.parts![1]!.ask).toMatch(/Fall Summit/);
+    // Each part names the GitHub repo the Mac clones it from when it has no checkout.
+    for (const part of payload.parts!) {
+      const registered = await env.WP_OS_DB.prepare("SELECT github_repo FROM web_property_registry WHERE repo = ?1 AND github_repo IS NOT NULL LIMIT 1").bind(part.repo).first<{ github_repo: string }>();
+      expect(part.github_repo, part.repo).toBe(registered!.github_repo);
+      expect(part.github_repo, part.repo).toMatch(/^[\w.-]+\/[\w.-]+$/);
+    }
   });
 
   it("ONE plan over both repos → ONE approval email; one \"approved\" parks ONE BUILD with both parts", async () => {

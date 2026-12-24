@@ -27,6 +27,7 @@ import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
+import { passStuckCard } from "./workSweep";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -206,6 +207,20 @@ async function turnSource(env: Env, input: Lease) {
     WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count)
     .first<{ source: string; handoff: number }>();
   return !row ? "" : row.handoff ? "HANDOFF" : row.source;
+}
+
+/** What a chief may use to unstick a card on the turn the sweep opened for it: a draft pull request, a word to a
+ *  partner, and the repair passed to the other chief. Everything else still needs the partner's yes. */
+const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief"];
+
+/** The stuck card the sweep opened this turn for, or null. Read from the sweep's own event, never from the call. */
+async function stuckCardOfTurn(env: Env, chief: string, input: Lease): Promise<string | null> {
+  if (await turnSource(env, input) !== "SCHEDULE") return null;
+  return env.WP_OS_DB.prepare(`SELECT e.object_id FROM subscription_seat_run r
+      JOIN event_record e ON e.event_type = 'work_card.stuck_chief_handed' AND e.object_type = 'work_card'
+        AND json_extract(e.payload_json, '$.chief_card') = r.work_card_id AND json_extract(e.payload_json, '$.to') = ?2
+      JOIN work_card s ON s.id = e.object_id AND s.state NOT IN ('DONE', 'CANCELLED')
+    WHERE r.id = ?1 ORDER BY e.object_id LIMIT 1`).bind(input.run_id, chief).first<string>("object_id");
 }
 
 async function sha256(text: string) {
@@ -423,7 +438,8 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   const deny = (reason: string, status: number) => ({ decision: "DENY" as const, reason, status, kind });
   if (!OTHER_PARTNER_TOOLS.includes(tool) && await forOtherPartner(env, chief, input)) return deny("OTHER_PARTNERS_TURN", 403);
   if (WREN_ONLY_TOOLS.includes(tool) && chief !== "aie_wren") return deny("TEAM_MANAGER_REQUIRED", 403);
-  if (PARTNER_YES_TOOLS.includes(tool) && !chiefMayChange(chief, await turnSource(env, input))) return deny("PARTNER_YES_REQUIRED", 403);
+  if (PARTNER_YES_TOOLS.includes(tool) && !chiefMayChange(chief, await turnSource(env, input))
+      && !(STUCK_TURN_TOOLS.includes(tool) && await stuckCardOfTurn(env, chief, input))) return deny("PARTNER_YES_REQUIRED", 403);
   return { decision: "ALLOW", reason: "RULES_PASSED", status: 200, kind };
 }
 
@@ -621,13 +637,19 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     if (input.tool === "tell_partner") {
       // Telling a partner is how a hand-off is acted on: the partner decides.
       const source = await turnSource(ctx.env, input);
-      if (source !== "HANDOFF" && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
+      if (source !== "HANDOFF" && !chiefMayChange(chief, source) && !await stuckCardOfTurn(ctx.env, chief, input)) return refused("PARTNER_YES_REQUIRED", 403);
       if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off) return refused("REMINDERS_OFF", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);
     }
     if (input.tool === "schedule_work" || input.tool === "hand_to_chief") {
+      // Passing a stuck card's repair on is the one hand-off with power: it opens the other chief's own stuck turn.
+      const stuck = input.tool === "hand_to_chief" ? await stuckCardOfTurn(ctx.env, chief, input) : null;
+      if (stuck) {
+        const passed = await passStuckCard(ctx.env, chief, stuck, input.args, new Date());
+        return reply(passed, passed.ok ? 200 : 400);
+      }
       const changing = input.tool === "hand_to_chief" || input.args.op !== "list";
       if (changing && !chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
       if (changing) {

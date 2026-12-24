@@ -1407,15 +1407,35 @@ function branchIsAncestor(worktree, branch) {
 async function ensureStagedPr(names, job, progress) {
   const open = await prFor(names.worktree, names.branch).catch(() => null);
   if (open?.state === "OPEN") return open;
+  const was = job.pr?.url ? ` It replaces ${job.pr.url} once approved.` : "";
+  await openBranchPr(names, progress, `Staged rebuild of ${names.stagedFrom}`, `A rebuild staged on its own branch and preview so the preview the partner holds (${names.stagedFrom}) stays as it was until this one passes.${was}`);
+  return prFor(names.worktree, names.branch);
+}
+
+async function openBranchPr(names, progress, title, body) {
   // A REFUSED PUSH IS THE LANE'S, NEVER THE PARTNER'S (#752, wc_540eb071): a key that cannot write says so by name.
   await git(names.worktree, "push", "-q", "-u", "origin", names.branch).catch((err) => {
     throw new Error(`${PUSH_REFUSED_STOP} git could not push ${names.branch}: ${String(err instanceof Error ? err.message : err).slice(0, 300)}`);
   });
-  const was = job.pr?.url ? ` It replaces ${job.pr.url} once approved.` : "";
-  await sh("gh", ["pr", "create", "--base", "main", "--head", names.branch, "--title", `Staged rebuild of ${names.stagedFrom}`, "--body", `A rebuild staged on its own branch and preview so the preview the partner holds (${names.stagedFrom}) stays as it was until this one passes.${was}`], { cwd: names.worktree });
-  progress(`opened the staged PR for ${names.branch}`);
-  return prFor(names.worktree, names.branch);
+  await sh("gh", ["pr", "create", "--base", "main", "--head", names.branch, "--title", title, "--body", body], { cwd: names.worktree });
+  progress(`opened a PR for ${names.branch}`);
 }
+
+/**
+ * D7 (24 Dec 2026): THE PR A BUILD REPORTS IS AN OPEN ONE. gh answers a branch name with its latest PR even when
+ * that one was closed without merging, so a rebuild watched its old checks and offered it for approval. A closed
+ * (or already merged) PR gets a new one on the updated branch; if none can be made the run fails by name.
+ */
+export async function openPrOnly(pr, create, view) {
+  if (pr.state === "OPEN") return pr;
+  await create(pr);
+  const fresh = await view();
+  if (fresh.state !== "OPEN") throw new Error(`PR #${fresh.number} is ${fresh.state} and no open one could be made, so there is nothing to approve`);
+  return fresh;
+}
+
+const reopen = (names, progress) => (old) =>
+  openBranchPr(names, progress, `Rebuild on ${names.branch}`, `The earlier pull request on this branch (#${old.number}) is ${String(old.state).toLowerCase()}, so this one carries the rebuild. Nothing merges without approval.`);
 
 async function prFor(worktree, branch) {
   const { stdout } = await sh("gh", ["pr", "view", branch, "--json", "url,number,state,headRefName"], { cwd: worktree });
@@ -2117,6 +2137,7 @@ async function runPhase(job, ctx) {
     try {
       if (names.stagedFrom) await ensureStagedPr(names, job, progress);
       pr = await prFor(names.worktree, names.branch);
+      pr = await openPrOnly(pr, reopen(names, progress), () => prFor(names.worktree, names.branch));
     } catch (err) {
       return { phase, status: "failed", reason: `the model reported a PR but gh finds none on ${names.branch}: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}` };
     }
@@ -2927,6 +2948,7 @@ async function runSeveral(job, ctx) {
       let pr;
       try {
         pr = await prFor(p.names.worktree, p.names.branch);
+        pr = await openPrOnly(pr, reopen(p.names, progress), () => prFor(p.names.worktree, p.names.branch));
       } catch (err) {
         return { phase, status: "failed", reason: `gh finds no PR on ${p.names.branch} in ${p.repo}: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}`, parts: reports };
       }

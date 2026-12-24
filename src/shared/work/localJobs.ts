@@ -271,6 +271,8 @@ export interface LocalJobPayload {
 export interface LocalJobPart {
   repo: string;
   property_host: string;
+  /** `owner/name` from the registry, so the Mac can clone a repo it has not checked out. */
+  github_repo: string | null;
   /** The site folders of this repo the job may change; ["."] is the whole repo. */
   sites: string[];
   /** The Pages subdomains this repo's sites preview under (23 Sep 2026). */

@@ -108,3 +108,5 @@ export function joinedFields(joined: any): any;
 export function cliResult(code: number, out: string, err: string, withheld?: readonly string[]): { code: number; out: string; err: string; withheld: string };
 export function splitMaterial(m: unknown): unknown;
 export declare const PUSH_REFUSED_STOP: string;
+/** D7: the given PR when it is OPEN, else a new one made by `create` and re-read; throws when no open one can be made. */
+export function openPrOnly<T extends { number: number; state: string }>(pr: T, create: (old: T) => Promise<unknown>, view: () => Promise<T>): Promise<T>;

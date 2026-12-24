@@ -158,6 +158,21 @@ export function writtenToUs(header: (name: string) => string, ownAddress: string
  * who owns it, deduplicated by its Message-ID (an email sent to both addresses is one email). Every five minutes on the
  * Worker's own clock, day and night. The cursor moves only past what was handled, so Google being down loses nothing.
  */
+/**
+ * D6 (24 Dec 2026): Google writes its verdict ABOVE everything the sender wrote, so only the topmost
+ * Authentication-Results counts, and only when it is Google's. Every other one is cut from the copy that is kept,
+ * so a later re-read of the stored message judges exactly what this read judged.
+ */
+export function onlyGooglesVerdict(raw: string): { raw: string; verdict: string | null } {
+  const end = /\r?\n\r?\n/.exec(raw)?.index ?? raw.length;
+  const fields = raw.slice(0, end).split(/\r?\n(?![ \t])/);
+  const claims = fields.filter((f) => /^authentication-results\s*:/i.test(f));
+  const top = claims[0]?.replace(/\r?\n[ \t]+/g, " ").replace(/^authentication-results\s*:\s*/i, "") ?? "";
+  const verdict = /^mx\.google\.com\s*;/i.test(top) ? top : null;
+  const kept = fields.filter((f) => !claims.includes(f) || (verdict !== null && f === claims[0]));
+  return { raw: kept.join("\r\n") + raw.slice(end), verdict };
+}
+
 export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetch = fetch): Promise<Array<{ id: string; did: string }>> {
   const own = infoMailbox(env);
   if (now.getUTCMinutes() % EVERY_MINUTES !== 0 || !own || !firmMailReady(env) || !env.WP_OS_KV) return [];
@@ -183,12 +198,12 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
       const words = await readMail(raw).then((m) => m.text, () => "");
       await recordStop(env, { from: addressIn(meta.header("from")), text: words, messageId: meta.id });
       // Only Google's own verdict on who sent it: a sender can write this header into their own message.
-      const verdict = raw.split(/\r?\n\r?\n/, 1)[0]!.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/).find((l) => /^authentication-results:\s*mx\.google\.com;/i.test(l));
+      const seenByGoogle = onlyGooglesVerdict(raw);
       headers.delete("authentication-results");
-      if (verdict) headers.set("authentication-results", verdict.replace(/^authentication-results:\s*/i, ""));
-      const bytes = new TextEncoder().encode(raw);
+      if (seenByGoogle.verdict) headers.set("authentication-results", seenByGoogle.verdict);
+      const bytes = new TextEncoder().encode(seenByGoogle.raw);
       try {
-        await handleInboundEmail({ from: addressIn(meta.header("from")), to: own, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, env);
+        await handleInboundEmail({ from: addressIn(meta.header("from")), to: own, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, env, { fromFirmMailbox: true });
         out.push({ id: meta.id, did: "worked" });
       } catch (err) {
         // The door has already put it on the desk (`raiseUnreadMail`); one bad email never holds up the next.

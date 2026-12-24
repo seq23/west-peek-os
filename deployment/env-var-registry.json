@@ -34,6 +34,11 @@
       "required": true,
       "purpose": "Static React client assets."
     },
+    "WP_OS_VERSION_METADATA": {
+      "kind": "binding",
+      "required": false,
+      "purpose": "Cloudflare version metadata (the id of the running deploy), so a card blocked by a fault on our side is retried once after the next production deploy. Unset means no automatic retry."
+    },
     "AI": {
       "kind": "binding",
       "required": false,

@@ -288,6 +288,19 @@ describe("Sequoia emails a request", () => {
   });
 });
 
+describe("a fault of ours, told to the partner who asked", () => {
+  it("says we're on it with a day, asks nothing, and never says blocked or stuck", async () => {
+    await env.WP_OS_DB.prepare("INSERT INTO work_card (id, title, description, owner_type, owner_id, state, block_reason, priority, privacy_label, firm_scope, requested_by_email, created_by, block_who, block_needed, block_stopped, block_trying, block_actions_json) VALUES ('wc_t_ours', 'Add the sponsor page', 'x', 'AI', 'aie_wesley', 'BLOCKED', 'stopped_part_way', 'NORMAL', 'INTERNAL', 'west-peek', 'scooter@westpeek.ventures', 'test', 'ENGINEER', 'the job run again', 'the job stopped part way', 'adding the sponsor page', '[{\"key\":\"ANSWER\",\"label\":\"Answer\"}]')").run();
+    const before = sent.length;
+    await replyToRequester(env, { id: "wc_t_ours", title: "Add the sponsor page", requested_by_email: "scooter@westpeek.ventures", firm_scope: "west-peek" }, "BLOCKED", "Wesley", "The job stopped part way.");
+    expect(sent.length).toBe(before + 1);
+    const last = sent[sent.length - 1]!;
+    expect(last.subject).toBe("Wesley: we're on it — Add the sponsor page");
+    expect(last.text).toMatch(/^\*\*TL;DR:\*\* We're on it, ETA (Mon|Tues|Wednes|Thurs|Fri)day: something on our side has to be fixed before Add the sponsor page moves\./);
+    expect(`${last.subject}\n${last.text}`).not.toMatch(/blocked|stuck|ACTION REQUIRED/i);
+  });
+});
+
 describe("the reply cannot be steered", () => {
   it("refuses any destination that is not one of the two partners, whatever the column holds", async () => {
     const before = sent.length;

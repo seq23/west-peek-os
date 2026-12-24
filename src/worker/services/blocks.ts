@@ -29,7 +29,7 @@ import {
   type BlockProvider,
   type BlockReason,
 } from "../../shared/work/blocks";
-import { blockWaitDetail, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
+import { blockWaitDetail, isFaultOnOurSide, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
 import { ASKS_HIM_NOTHING, type PorterWaitKind } from "../../shared/work/porterWaits";
 export { PARTNER_ANSWER_MAX };
 
@@ -402,6 +402,46 @@ export async function releaseSpendSettingBlocks(env: Env, now: Date = new Date()
 }
 
 /**
+ * A CARD OUR CODE OR RUNNER STOPPED IS TRIED ONCE MORE BY ITSELF AFTER THE NEXT DEPLOY (24 Dec 2026). The fix is
+ * usually what shipped, and waiting for a person to press "try it again" is how a partner's request sat. Once per
+ * card ever: a second failure stays stopped and goes the ordinary way. No version to read → nothing is retried.
+ */
+export async function retryFaultBlocksAfterDeploy(env: Env): Promise<string[]> {
+  const shipped = Date.parse(env.WP_OS_VERSION_METADATA?.timestamp ?? "");
+  if (!Number.isFinite(shipped)) return [];
+  const faults = RETRYABLE_BLOCK_REASONS.filter(isFaultOnOurSide);
+  const marks = faults.map((_, i) => `?${i + 2}`).join(", ");
+  const rows =
+    (
+      await env.WP_OS_DB.prepare(
+        `SELECT c.id, c.firm_scope FROM work_card c
+          WHERE c.state = 'BLOCKED' AND c.held_at IS NULL AND c.blocked_at IS NOT NULL AND c.blocked_at < ?1 AND c.block_reason IN (${marks})
+            AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+                              AND e.event_type = 'work_card.auto_released' AND e.payload_json LIKE '%"after_deploy"%')
+          LIMIT 20`,
+      )
+        .bind(new Date(shipped).toISOString(), ...faults)
+        .all<{ id: string; firm_scope: string }>()
+    ).results ?? [];
+  const released: string[] = [];
+  for (const r of rows) {
+    if (!(await reopen(env, r.id, "work_sweep", "AUTO-RETRY", "a newer build is live since this stopped"))) continue;
+    await env.WP_OS_DB.prepare("UPDATE work_card SET next_action = 'Being tried again: a newer build is live since this stopped.' WHERE id = ?1").bind(r.id).run();
+    await appendEvent(env, {
+      eventType: "work_card.auto_released",
+      actorType: "system",
+      actorId: "work_sweep",
+      objectType: "work_card",
+      objectId: r.id,
+      firmScope: r.firm_scope,
+      payload: { reason: "after_deploy", deployed_at: new Date(shipped).toISOString() },
+    });
+    released.push(r.id);
+  }
+  return released;
+}
+
+/**
  * "TRY EVERY STOPPED CARD AGAIN" — the one button for a morning when several cards stopped for a reason that
  * has since been fixed. Every BLOCKED card whose reason is one a retry can help (see RETRYABLE_BLOCK_REASONS),
  * except one she has already sent to an engineer: that stays until they have fixed it. Returns how many.
@@ -527,6 +567,14 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
 
   for (const row of rows) {
     const nags = (row.block_nags ?? 0) + 1;
+    // D8: a preview wait whose pull request is closed or merged is never re-asked, in the OS or by email.
+    const { previewWaitStillStands } = await import("./webPropertyChange");
+    const wait = await previewWaitStillStands(env, row, now);
+    if (!wait.ask) {
+      await appendEvent(env, { eventType: "work_card.reask_not_emailed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: row.id, firmScope: row.firm_scope, payload: { nag: nags, reason: wait.reason, will_retry: false } });
+      if (!wait.released) await env.WP_OS_DB.prepare("UPDATE work_card SET block_nags = ?2, block_nag_at = ?3 WHERE id = ?1").bind(row.id, nags, nagAt(now, row.block_reason, nags)).run();
+      continue;
+    }
     const days = row.blocked_at ? Math.max(1, Math.round((now.getTime() - Date.parse(row.blocked_at)) / 86_400_000)) : 1;
     const who = await employeeName(env, row.owner_id);
     // R7 / R8 FOR EVERY KIND (6 Oct 2026): the reminder is the same three parts as the block itself,
@@ -619,7 +667,7 @@ export function waitAsksHimNothing(blockContext: string | null | undefined): boo
 async function remindRequester(env: Env, row: StoredBlock, nags: number, now: Date): Promise<{ sent: boolean; settled: boolean; reason: string } | null> {
   const partner = partnerByName(row.block_who ?? "");
   // A fault on our side (a lane refused, the Mac, attempts spent) waits on no partner's answer: its in-app ring is enough.
-  if (!partner || isTechnicalBlock(row.block_reason) || ["tried_and_could_not_finish", "stopped_part_way"].includes(row.block_reason ?? "")) return null;
+  if (!partner || isFaultOnOurSide(row.block_reason)) return null;
   /*
    * A WAIT THAT CLEARS ITSELF IS NOT HIS TO ANSWER (23 Nov 2026, wc_59ef2d40). A build the sleeping Mac never claimed was
    * blocked "the Mac; it resumes by itself", and a day later Porter's re-ask re-sent his stage notice: "ACTION REQUIRED:
@@ -645,9 +693,9 @@ async function remindRequester(env: Env, row: StoredBlock, nags: number, now: Da
     }
     const days = row.blocked_at ? Math.max(1, Math.round((now.getTime() - Date.parse(row.blocked_at)) / 86_400_000)) : 1;
     const title = card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || card.title;
-    const email = reAskEmail({ nag: nags, days, title, cardId: card.id, needed: row.block_needed ?? "", nextAskAt: nagAt(now, row.block_reason, nags), now });
+    const email = reAskEmail({ nag: nags, days, title, cardId: card.id, needed: row.block_needed ?? "", nextAskAt: nagAt(now, row.block_reason, nags), now, onUs: isFaultOnOurSide(row.block_reason) });
     const { replyToRequester } = await import("./requestReply");
-    const out = await replyToRequester(env, { ...card, requested_by_email: partner.email }, "BLOCKED", await employeeName(env, row.owner_id), "", { kind: "QUESTION", cause: (await import("./requestReply")).reAskCause(nags, row.blocked_at) }, { ...email, tldrBullets: [] });
+    const out = await replyToRequester(env, { ...card, requested_by_email: partner.email }, "BLOCKED", await employeeName(env, row.owner_id), "", { kind: isFaultOnOurSide(row.block_reason) ? "STUCK" : "QUESTION", cause: (await import("./requestReply")).reAskCause(nags, row.blocked_at) }, { ...email, tldrBullets: [] });
     return { sent: out.sent, settled: out.sent || !out.failed, reason: out.reason };
   } catch (err) {
     return { sent: false, settled: false, reason: err instanceof Error ? err.message : String(err) };
