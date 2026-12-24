@@ -227,9 +227,10 @@ describe("the stop script says off only when the switch reads off", () => {
     };
     expect(brandEmailOff(run).code).toBe(0);
     expect(seen[0]).toContain("'brand_send', 'off'");
-    const fresh = await makeTestEnv();
-    await fresh.WP_OS_DB.prepare(seen[0]!).run();
-    expect((await fresh.WP_OS_DB.prepare(seen[1]!).first<{ value: string }>())!.value).toBe("off");
+    const fresh = await createTestDb();
+    await fresh.db.prepare(seen[0]!).run();
+    expect((await fresh.db.prepare(seen[1]!).first<{ value: string }>())!.value).toBe("off");
+    await disposeTestDb(fresh);
   });
 
   it("a read back that is not off, or a database that cannot be reached, is never a success", () => {
