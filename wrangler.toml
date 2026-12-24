@@ -114,7 +114,7 @@ preview_urls = false
 
 # Which build is live and since when: a card our own fault stopped is tried once more after a deploy.
 [env.production.version_metadata]
-binding = "CF_VERSION_METADATA"
+binding = "WP_OS_VERSION_METADATA"
 
 [env.production.assets]
 directory = "./dist/client"

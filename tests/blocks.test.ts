@@ -364,7 +364,7 @@ describe("dropping a card tells whoever asked for it (Fix 3)", () => {
 describe("a card our own fault stopped is tried once after the next deploy", () => {
   it("retries it once on a newer build: never on an older one, never twice, never a question, never with no version", async () => {
     const { retryFaultBlocksAfterDeploy } = await import("../src/worker/services/blocks");
-    const build = (timestamp: string) => ({ ...env, CF_VERSION_METADATA: { id: "v", tag: "", timestamp } });
+    const build = (timestamp: string) => ({ ...env, WP_OS_VERSION_METADATA: { id: "v", tag: "", timestamp } });
     const fault = await card("Deploy retry: our fault");
     const question = await card("Deploy retry: a question");
     const stop = () => blockCard(env, fault, { reason: "stopped_part_way", trying: fault.title, employee: "Parker", who: "SEQUOIA", detail: "It stopped part way through the job." });
@@ -389,7 +389,7 @@ describe("a card our own fault stopped is tried once after the next deploy", () 
     await blockCard(env, wired, { reason: "stopped_part_way", trying: wired.title, employee: "Parker", who: "SEQUOIA", detail: "It stopped part way through the job." });
     expect((await row(wired.id)).state).toBe("BLOCKED");
 
-    await sweepOnce({ ...env, CF_VERSION_METADATA: { id: "v", tag: "", timestamp: "2099-03-01T00:00:00.000Z" } }, new Date(), {
+    await sweepOnce({ ...env, WP_OS_VERSION_METADATA: { id: "v", tag: "", timestamp: "2099-03-01T00:00:00.000Z" } }, new Date(), {
       general: async () => ({ finished: true, blocked: false, detail: "done", steps: [{ action: "done", detail: "done" }] }),
     });
     expect((await row(wired.id)).state).not.toBe("BLOCKED");

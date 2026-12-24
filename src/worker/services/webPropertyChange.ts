@@ -242,6 +242,7 @@ import type { ActionAsk } from "../../shared/email/execEmail";
 import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import type { MissingMaterial } from "../../shared/work/missingMaterials";
+import { pullState } from "../effects/githubPullState";
 
 /** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
 const LANDING_UNCLEAR_CONTEXT = JSON.stringify({ wait: "LANDING_UNCLEAR" });
@@ -398,7 +399,7 @@ export async function previewWaitStillStands(
   if (!change || change.phase !== "BUILD" || change.check_state !== "GREEN" || !change.pr_url || change.land_approved_at) return { ask: true };
   const parts = await readParts(env, row.id);
   const urls = parts.length ? parts.map((p) => p.pr_url).filter((u): u is string => Boolean(u)) : [change.pr_url];
-  const states = await Promise.all(urls.map((u) => pullState(env, u)));
+  const states = await Promise.all(urls.map((u) => pullState(env.WP_OS_RUNNER_DISPATCH_TOKEN, u)));
   if (states.includes("UNREAD")) return { ask: false, released: false, reason: "the pull request could not be read" };
   const closed = states.includes("CLOSED");
   const merged = states.includes("MERGED");
@@ -424,29 +425,6 @@ export async function previewWaitStillStands(
   ]);
   await appendEvent(env, { eventType: "work_card.auto_released", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: row.id, firmScope: card.firm_scope, payload: { reason, pull_requests: urls } });
   return { ask: false, released: true, reason };
-}
-
-/** One pull request as GitHub has it now. Her repos are public, so a refused token is retried without it. */
-async function pullState(env: Env, url: string): Promise<"OPEN" | "MERGED" | "CLOSED" | "UNREAD"> {
-  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url);
-  if (!m) return "UNREAD";
-  const tokens = env.WP_OS_RUNNER_DISPATCH_TOKEN ? [env.WP_OS_RUNNER_DISPATCH_TOKEN, null] : [null];
-  for (const token of tokens) {
-    try {
-      const res = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}/pulls/${m[3]}`, {
-        headers: { accept: "application/vnd.github+json", "user-agent": "west-peek-os-worker", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) continue;
-      const pr = (await res.json()) as { state?: string; merged?: boolean; merged_at?: string | null };
-      if (pr.state === "open") return "OPEN";
-      if (pr.state === "closed") return pr.merged || pr.merged_at ? "MERGED" : "CLOSED";
-      return "UNREAD";
-    } catch {
-      continue;
-    }
-  }
-  return "UNREAD";
 }
 
 export async function remindRequesterByEmail(
@@ -824,7 +802,7 @@ function partPayload(p: WebPropertyChangePart, registry: Awaited<ReturnType<type
     property_host: p.property_host,
     // The Mac clones a repo it has not checked out from this name alone. A part without it failed
     // the whole PLAN in one second (24 Dec 2026).
-    github_repo: null,
+    github_repo: registry.find((e) => e.repo === p.repo)?.githubRepo ?? null,
     sites: sitesOf(p.property_host, registry),
     pages_hosts: pagesHostsOf(p.property_host, registry),
     ask: p.ask,

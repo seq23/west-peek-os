@@ -85,6 +85,9 @@ const NON_REASONING_VENDORS = new Set(["src/worker/effects/runwareClient.ts"]);
 // This adapter uses Google user OAuth against fixed Workspace API origins. It remains
 // subject to both the model hostname and the model SDK checks above the bearer heuristic.
 const WORKSPACE_OAUTH_ADAPTER = "src/worker/effects/chiefGoogleWorkspace.ts";
+// Reads one pull request from api.github.com with the runner's GitHub token: not a model call. Like the
+// Workspace adapter it is excused from the bearer heuristic only; hostname and SDK checks still apply.
+const GITHUB_READ_ADAPTER = "src/worker/effects/githubPullState.ts";
 
 export function checkSources(files) {
   const violations = [];
@@ -105,7 +108,7 @@ export function checkSources(files) {
     if (MODEL_HOSTNAMES.test(source)) {
       violations.push(`${rel}: model API hostname outside src/worker/ai/providers/ (run_ai boundary breach)`);
     }
-    if (rel !== WORKSPACE_OAUTH_ADAPTER && /\bfetch\s*\(/.test(source) && BEARER.test(source)) {
+    if (rel !== WORKSPACE_OAUTH_ADAPTER && rel !== GITHUB_READ_ADAPTER && /\bfetch\s*\(/.test(source) && BEARER.test(source)) {
       violations.push(`${rel}: fetch + Bearer authorization outside src/worker/ai/providers/ (bearer-token model call)`);
     }
   }
@@ -130,6 +133,7 @@ function selfTest() {
     // P16: importing our OWN adapter factory is the sanctioned way to reach a vendor.
     "src/worker/ai/routing.ts": 'import { createOpenRouterAdapter } from "./providers/openRouter";\nconst a = createOpenRouterAdapter(opts);',
     [WORKSPACE_OAUTH_ADAPTER]: 'await fetch("https://docs.googleapis.com/v1/documents/fixture", { headers: { authorization: "Bearer " + grant } });',
+    [GITHUB_READ_ADAPTER]: 'await fetch("https://api.github.com/repos/o/r/pulls/1", { headers: { authorization: "Bearer " + token } });',
   };
   const failures = [];
   if (checkSources(clean).length !== 0) failures.push("clean fixture was flagged (providers dir must be the allowed exception)");
@@ -150,6 +154,10 @@ function selfTest() {
     "model hostname in Workspace adapter": {
       ...clean,
       [WORKSPACE_OAUTH_ADAPTER]: 'await fetch("https://generativelanguage.googleapis.com", { headers: { authorization: "Bearer " + grant } });',
+    },
+    "model hostname in GitHub adapter": {
+      ...clean,
+      [GITHUB_READ_ADAPTER]: 'await fetch("https://api.openai.com/v1/chat/completions", { headers: { authorization: "Bearer " + token } });',
     },
     "bearer-token model call": {
       ...clean,

@@ -407,7 +407,7 @@ export async function releaseSpendSettingBlocks(env: Env, now: Date = new Date()
  * card ever: a second failure stays stopped and goes the ordinary way. No version to read → nothing is retried.
  */
 export async function retryFaultBlocksAfterDeploy(env: Env): Promise<string[]> {
-  const shipped = Date.parse(env.CF_VERSION_METADATA?.timestamp ?? "");
+  const shipped = Date.parse(env.WP_OS_VERSION_METADATA?.timestamp ?? "");
   if (!Number.isFinite(shipped)) return [];
   const faults = RETRYABLE_BLOCK_REASONS.filter(isFaultOnOurSide);
   const marks = faults.map((_, i) => `?${i + 2}`).join(", ");
