@@ -94,6 +94,8 @@ export interface SessionOutcome {
   waitUntil?: string;
   /** The partner was already emailed why this stopped (a failed briefing's own email): the sweep sends no second one. */
   partnerTold?: boolean;
+  /** A stopped session's own reply and who it answers: `detail` is then the block, so the sweep reads dated deferrals here. */
+  stoppedReply?: { text: string; asker: string };
   detail: string;
 }
 
@@ -546,7 +548,7 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string): Promise<SessionOutcome> {
   const report = savedSessionReport(row);
   if (!report.asks?.some((ask) => ask.status === "DONE")) {
-    return stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000));
+    return stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000), row);
   }
   const asks = stopOpenAsks(report.asks, why);
   // The card's own record says the same as his reply: written before the card is done, so a failed write leaves it open.
@@ -617,7 +619,7 @@ async function stopOnDailyLimit(env: Env, card: SessionCard, run: SeatRunRow, li
       objectType: "work_card", objectId: card.id, dedupeKey: `chief_daily_limit:${card.id}:${run.id}`, firmScope: card.firm_scope,
     });
   }
-  return stopSession(env, card, "daily_limit_reached", limit);
+  return stopSession(env, card, "daily_limit_reached", limit, row);
 }
 
 /**
@@ -840,7 +842,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
   if (!report.asks.some((ask) => ask.status === "DONE")) {
-    return stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.");
+    return stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", (await readSession(env, card.id)) ?? row);
   }
   // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
   // only to the chief's own partner, once per run, through the same partner-only reply path.
@@ -895,13 +897,15 @@ export function sessionEmail(title: string, reply: string, chiefSpendSummary?: s
     details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}), ...(weeklyLearnLines?.length ? { weeklyLearnLines } : {}), ...(runLogLines?.length ? { runLogLines } : {}) };
 }
 
-async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string): Promise<SessionOutcome> {
+/** `row` is the session as stored now, given only when it really ran: its reply goes back to the sweep with the block. */
+async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string, row?: PartnerSessionRow): Promise<SessionOutcome> {
   const chief = chiefSessionFor(card.owner_id);
   const who = BLOCK_PROVIDERS.find((provider) => provider === chief?.principal.firstName.toUpperCase());
   const description = await blockCard(env, card, {
     reason, detail, who, trying: card.title, employee: chief?.employee.name ?? "Your chief of staff",
   });
-  return { finished: false, blocked: true, progressed: false, detail: description };
+  const text = row ? savedSessionReport(row).reply?.trim() : null;
+  return { finished: false, blocked: true, progressed: false, ...(row && text ? { stoppedReply: { text, asker: sessionAsker(card, row) } } : {}), detail: description };
 }
 
 /**

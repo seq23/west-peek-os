@@ -74,7 +74,7 @@ ALL-KINDS rules are enforced at the shared layer:
 - **Code-enforced:** R7/R8 — every kind's block is three parts (`blockWait`), the reminder too, and an
   email reply's "drop it" / "try again" / "send it to an engineer" takes that door on any kind
   (`blockReplyDoor`); R14/R23 — `Deferred to YYYY-MM-DD: <ask>` in any employee's result opens a dated
-  card (`deferCard`, from the sweep); R15/R17 — `doneLines`; R19 — the `partner_constraint` register;
+  card (`deferCard`, from the sweep), also when a chief's session finished no ask and its card is blocked; R15/R17 — `doneLines`; R19 — the `partner_constraint` register;
   R21 — `drive_watch` rows at the door, read every 15 minutes, day and night, by the Worker's cron (`sweepDriveWatches`),
   loaded on arrival with no new email, "still empty" emailed once.
 

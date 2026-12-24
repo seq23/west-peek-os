@@ -961,7 +961,7 @@ export async function sweepOnce(
     artifact?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     partnerMessage?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; detail: string }>;
-    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; waitUntil?: string; detail: string }>;
+    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; stoppedReply?: { text: string; asker: string }; waitUntil?: string; detail: string }>;
   } = {},
   options: { leaseRenewMs?: number; housekeeping?: boolean } = {},
 ): Promise<SweepResult> {
@@ -1002,6 +1002,7 @@ export async function sweepOnce(
   let progressed = false;
   let handedOn = false;
   let partnerTold = false;
+  let stoppedReply: { text: string; asker: string } | null = null;
   // A card the Mac holds is left alone for HELD_MINUTES so the next card gets the tick.
   let held = false;
   // Both subscription plans spent: leave the card alone until the earlier one resets (webPropertyChange.holdUntilAPlanResets).
@@ -1021,6 +1022,7 @@ export async function sweepOnce(
       finished = out.finished;
       blocked = out.blocked;
       partnerTold = out.partnerTold === true;
+      stoppedReply = out.stoppedReply ?? null;
       progressed = out.progressed;
       held = out.held === true;
       waitUntil = out.waitUntil ?? null;
@@ -1192,6 +1194,9 @@ export async function sweepOnce(
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" finished (attempt ${card.work_attempts})${emailed ? `, ${emailed} emailed` : ""}: ${detail.slice(0, 160)}`, card, outcome: "DONE" };
   }
   if (state === "BLOCKED" || blocked) {
+    // R14 / R23 on a session that finished no ask: the work it dated for later still gets its card. A page or scheduled
+    // card names no requester, so the session's own is used; without one the dated card would block on its date.
+    if (stoppedReply) await deferDatedItems(env, { ...card, requested_by_email: stoppedReply.asker }, stoppedReply.text).catch((err) => console.error("deferring dated items failed", err));
     let question = fresh?.next_action ?? detail;
     // A WEB PROPERTY CHANGE's blocked email carries THE WHOLE PLAN above the numbered asks (owner,
     // 21 Sep 2026: zero-friction approval — one word back). The card's column stays short.
