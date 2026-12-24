@@ -31,11 +31,11 @@ describe("the brand's name, as a person writes it", () => {
 
   it("every drip step and the pitch email use the clean name in subject and body", () => {
     for (const step of [0, 1, 2, 3]) {
-      const m = dripEmail({ step, brand: "Osmo (Generation)", contactName: "Pat Lee", topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11", why: null });
+      const m = dripEmail({ step, brand: "Osmo (Generation)", contactName: "Pat Lee", topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11" });
       expect(m.subject).toBe("Osmo + a small room in New York");
       expect(m.text).not.toContain("(Generation)");
     }
-    expect(dripEmail({ step: 0, brand: "Osmo (Generation)", contactName: null, topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11", why: null }).text)
+    expect(dripEmail({ step: 0, brand: "Osmo (Generation)", contactName: null, topic: "Fragrance Lab", month: "2027-02", eventDate: "2027-02-11" }).text)
       .toContain("I am writing because Osmo feels like a natural fit for a room we are building.");
     expect(pitchFollowUp({ brand: "Quest Diagnostics (questhealth.com)", contactName: null, topic: "The Longevity Reset", month: "2027-01", pitchUrl: "https://x.example/p", callLink: null }).subject)
       .toBe("Quest Diagnostics + a small room in New York");

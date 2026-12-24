@@ -985,8 +985,8 @@ describe("brand colleagues and the approval boundary", () => {
 
   it("matches sent Gmail and RFC threads across domains, but rejects unrelated and free-mail strangers", async () => {
     const { dealsForSender } = await import("../src/worker/services/tlcBrandReply");
-    await deal("tld_thread", "Thread Co", "contact@thread.example");
-    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,gmail_thread_id,rfc_message_id) VALUES ('eer_thread','email.send','contact@thread.example','{}','AI','aie_wynn','sent-thread','sent@thread.example')").run();
+    await deal("tld_thread", "Thread Co", "jordan@thread.example");
+    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,gmail_thread_id,rfc_message_id) VALUES ('eer_thread','email.send','jordan@thread.example','{}','AI','aie_wynn','sent-thread','sent@thread.example')").run();
     await env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id,deal_id,step,subject,body,state,effect_request_id) VALUES ('tdm_thread','tld_thread',0,'Thread','Hi','SENT','eer_thread')").run();
     for (const domain of ["unrelated.example", "gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "aol.com", "proton.me"]) {
       expect(await dealsForSender(env, `stranger@${domain}`)).toEqual([]);
@@ -994,7 +994,7 @@ describe("brand colleagues and the approval boundary", () => {
     expect((await dealsForSender(env, "other@gmail.com", { threadId: "sent-thread" })).map((d) => d.id)).toEqual(["tld_thread"]);
     expect((await dealsForSender(env, "other@agency.example", { text: "References: <older@example.test>\r\n <sent@thread.example>\r\n\r\nHow much?" })).map((d) => d.id)).toEqual(["tld_thread"]);
     expect((await dealsForSender(env, "colleague@thread.example")).map((d) => d.id)).toEqual(["tld_thread"]);
-    expect(await recordBrandReplyText(env, { from: "other@agency.example", subject: "Re: Thread", text: "From: other@agency.example\r\nTo: sequoia@westpeek.ventures\r\nCc: contact@thread.example\r\nIn-Reply-To: <sent@thread.example>\r\n\r\nWhat kind of people will be in the room?", messageId: "agency-question@example.test", now: MORNING })).toEqual({ matched: 1, stop: "REPLIED" });
+    expect(await recordBrandReplyText(env, { from: "other@agency.example", subject: "Re: Thread", text: "From: other@agency.example\r\nTo: sequoia@westpeek.ventures\r\nCc: jordan@thread.example\r\nIn-Reply-To: <sent@thread.example>\r\n\r\nWhat kind of people will be in the room?", messageId: "agency-question@example.test", now: MORNING })).toEqual({ matched: 1, stop: "REPLIED" });
     expect(await env.WP_OS_DB.prepare("SELECT state, send_to FROM tlc_brand_reply WHERE deal_id = 'tld_thread'").first()).toEqual({ state: "NOTIFIED", send_to: "other@agency.example" });
     expect(sends).toHaveLength(1);
     expect(sends[0]!.to).toBe("sequoia@westpeek.ventures");
@@ -1006,25 +1006,25 @@ describe("brand colleagues and the approval boundary", () => {
     const { actorForFirmUser } = await import("../src/worker/services/authorize");
     const { approvedFor } = await import("../src/worker/services/learningClub");
     const actor = { type: "AI" as const, aiEmployeeId: "aie_wynn", roles: [], firmScopes: ["west-peek"] };
-    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES ('eer_guard','email.send','contact@thread.example',?1,'AI','aie_wynn','tlc_brand_sales')").bind(JSON.stringify({ subject: "Follow-up", text: "Hi again" })).run();
+    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES ('eer_guard','email.send','jordan@thread.example',?1,'AI','aie_wynn','tlc_brand_sales')").bind(JSON.stringify({ subject: "Follow-up", text: "Hi again" })).run();
     await expect(executeExternalEffect(env, actor, "eer_guard", undefined)).rejects.toThrow();
     expect(sends).toHaveLength(0);
     const card = await requestApproval(env, actor, { action_key: "effect.email.send", object_type: "external_effect_request", object_id: "eer_guard", title: "Follow-up", summary: "Hi again", payload: {}, submit: true });
     await decideApproval(env, (await actorForFirmUser(env, "fu_scooter_taylor"))!, card.id, "approved", "Another partner approved");
-    await expect(executeExternalEffect(approvedFor(env, card.id, "contact@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("TLC_BRAND_OWNER_APPROVAL_REQUIRED");
+    await expect(executeExternalEffect(approvedFor(env, card.id, "jordan@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("TLC_BRAND_OWNER_APPROVAL_REQUIRED");
     expect(sends).toHaveLength(0);
     await env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id,deal_id,step,subject,body,state,effect_request_id,approval_card_id) VALUES ('tdm_guard','tld_thread',1,'Follow-up','Hi again','AWAITING_APPROVAL','eer_guard',?1)").bind(card.id).run();
     // WYNN NEVER DROPS THE THREAD (owner, 13 Nov 2026): a follow-up that is not a reply on the brand's conversation is refused too.
-    await expect(executeExternalEffect(approvedFor(env, card.id, "contact@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("TLC_BRAND_THREAD_REQUIRED");
+    await expect(executeExternalEffect(approvedFor(env, card.id, "jordan@thread.example"), actor, "eer_guard", card.id)).rejects.toThrow("TLC_BRAND_THREAD_REQUIRED");
     expect(sends).toHaveLength(0);
     // The same follow-up as a reply on the conversation (Gmail's thread and the Message-ID it answers) sends, with no approval of hers.
-    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES ('eer_guard_threaded','email.send','contact@thread.example',?1,'AI','aie_wynn','tlc_brand_sales')").bind(JSON.stringify({ subject: "Re: First", text: "Hi again", gmail_thread_id: "thread1", in_reply_to: "first@mail.example" })).run();
+    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES ('eer_guard_threaded','email.send','jordan@thread.example',?1,'AI','aie_wynn','tlc_brand_sales')").bind(JSON.stringify({ subject: "Re: First", text: "Hi again", gmail_thread_id: "thread1", in_reply_to: "first@mail.example" })).run();
     const threaded = await requestApproval(env, actor, { action_key: "effect.email.send", object_type: "external_effect_request", object_id: "eer_guard_threaded", title: "Follow-up", summary: "Hi again", payload: {}, submit: true });
     await decideApproval(env, (await actorForFirmUser(env, "fu_scooter_taylor"))!, threaded.id, "approved", "Another partner approved");
     await env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id,deal_id,step,subject,body,state,effect_request_id,approval_card_id) VALUES ('tdm_guard_threaded','tld_thread',2,'Re: First','Hi again','AWAITING_APPROVAL','eer_guard_threaded',?1)").bind(threaded.id).run();
-    await executeExternalEffect(approvedFor(env, threaded.id, "contact@thread.example"), actor, "eer_guard_threaded", threaded.id);
+    await executeExternalEffect(approvedFor(env, threaded.id, "jordan@thread.example"), actor, "eer_guard_threaded", threaded.id);
     expect(sends).toHaveLength(1);
-    expect(sends[0]!.to).toBe("contact@thread.example");
+    expect(sends[0]!.to).toBe("jordan@thread.example");
     expect(sends[0]!.inReplyTo).toBe("<first@mail.example>");
   });
 });

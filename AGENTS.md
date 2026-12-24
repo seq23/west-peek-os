@@ -75,6 +75,9 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   sponsor yeses go to both partners ("the TLC sponsor emails should come to ME and money asks / yeses come to both of us
   me and scooter"; "TLC is less than 99.99% handsoff now and that is okay"). TLC hands-off mode
   (`src/shared/tlc/handsOff.ts`, off) must not send a sponsor email without her yes; its code is not changed here.
+- **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
+  the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
+  nothing for ten days (14 Dec 2026).
 - **Once an LP signs on, that LP and their records belong to West Peek.** LP search runs in Boss OS, and Boss OS jobs,
   code and agents never move into this repo. Today nothing hands a signed LP from Boss OS to West Peek OS.
 - **Goal, not built: Wren is to take over the West Peek Ventures inbox** ("westpeek ventures - B (wren should takeover

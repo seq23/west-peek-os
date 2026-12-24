@@ -15,7 +15,7 @@ import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
 import { herNoteOf } from "../../shared/tlc/brandReply";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
-import { TLC_DRIP_DAYS, BRAND_EMAIL_ROOM_WORDS, BRAND_GUESTS, TLC_INTERNAL_NOTE, TLC_OWNER, TLC_PS_BY_STEP, TLC_SAMPLES_OFFER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, dripEmail, monthWords, seatsOf, signedBrandEmail } from "../../shared/tlc/learningClub";
+import { TLC_DRIP_DAYS, BRAND_EMAIL_ROOM_WORDS, BRAND_GUESTS, carriesInternalNote, TLC_OWNER, TLC_PS_BY_STEP, TLC_SAMPLES_OFFER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, dripEmail, monthWords, seatsOf, signedBrandEmail } from "../../shared/tlc/learningClub";
 import { actorForFirmUser, type Actor } from "./authorize";
 import type { DripResult } from "./learningClub";
 
@@ -512,10 +512,6 @@ export async function applyTlcDraftReply(
  * and she gets ONE email on the week's thread with the clean copy under a new reference. A repaired draft no
  * longer carries the note, so this runs once. Her own redrafts and approved day-zero text are never touched.
  */
-const oldLead = (why: string): string => {
-  const reason = why.trim().replace(/\.?$/, ".");
-  return `I am writing because ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
-};
 export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-peek"): Promise<string> {
   const rows = (await env.WP_OS_DB.prepare(
     `SELECT m.id, m.body, m.step, m.effect_request_id, m.approval_card_id, m.notice_ref, d.brand, d.contact_name, d.why_fit,
@@ -524,13 +520,13 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
        JOIN approval_card a ON a.id = m.approval_card_id
       WHERE d.firm_scope = ?1 AND m.state = 'AWAITING_APPROVAL' AND a.state = 'pending_review' AND m.redraft_note IS NULL AND d.why_fit IS NOT NULL`,
   ).bind(firmScope).all<{ id: string; body: string; step: number; effect_request_id: string; approval_card_id: string; notice_ref: string | null; brand: string; contact_name: string | null; why_fit: string; topic: string; month: string; event_date: string; seats_min: number | null; seats_max: number | null }>()).results ?? [];
-  const leaked = rows.filter((r) => TLC_INTERNAL_NOTE.test(r.why_fit) && r.body.includes(oldLead(r.why_fit)));
+  const clean = (r: (typeof rows)[number]) => dripEmail({ step: r.step, brand: r.brand, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, seats: seatsOf(r) });
+  const leaked = rows.filter((r) => r.body.includes("I am writing because ") && carriesInternalNote(r.body, r.why_fit, clean(r).text));
   if (leaked.length === 0) return "no draft carries a research note";
   const roots = new Set<string>();
   const repaired: string[] = [];
   for (const r of leaked) {
-    const mail = dripEmail({ step: r.step, brand: r.brand, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, why: r.why_fit, seats: seatsOf(r) });
-    if (TLC_INTERNAL_NOTE.test(mail.text)) continue;
+    const mail = clean(r);
     const req = await env.WP_OS_DB.prepare("SELECT payload_json FROM external_effect_request WHERE id = ?1 AND executed_at IS NULL").bind(r.effect_request_id).first<{ payload_json: string }>();
     if (!req) continue;
     const payload = { ...(JSON.parse(req.payload_json) as Record<string, unknown>), subject: mail.subject, text: mail.text };
@@ -545,7 +541,7 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
       if (n) roots.add(n.root_ref ?? n.ref);
     }
   }
-  if (repaired.length === 0) return `${leaked.length} draft(s) carry a research note the template could not clean; left for her on Approvals`;
+  if (repaired.length === 0) return `${leaked.length} draft(s) carry a research note and could not be re-composed; they are held at send`;
   const { emailOwner } = await import("./learningClub");
   const waiting = await pendingDrafts(env, firmScope);
   for (const rootRef of roots) {
@@ -555,11 +551,11 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
     await emailOwner(env, {
       employee: "Wynn",
       email: {
-        what: `TLC: this week's brands, ${waiting.length} to approve · ${rootRef}`,
-        tldr: `Nothing has gone to a brand. Your reply was not read (our bug, now fixed), and ${repaired.length} draft${repaired.length === 1 ? "" : "s"} had my research notes pasted into the email itself. Everything waiting for you (${waiting.length}) is below in full, clean.`,
-        tldrBullets: ['Reply "approve all"', 'Or "approve 1, 3" · "skip 2" · "change 2: what to change"'],
+        what: `TLC: ${waiting.length} brand draft${waiting.length === 1 ? "" : "s"} for the Learning Club page · ${rootRef}`,
+        tldr: `Nothing has gone to a brand. ${repaired.length} draft${repaired.length === 1 ? "" : "s"} had my research notes pasted into the email itself. I re-wrote ${repaired.length === 1 ? "it" : "them"}. Everything waiting for you (${waiting.length}) is below in full.`,
+        tldrBullets: [`Approve or change them here: ${TLC_SEND_SWITCH_URL}`, "A reply to this email approves nothing"],
         sections: [
-          { label: "What happened", bullets: [`Re-written without the notes: ${repaired.join(", ")}`.slice(0, 300), "The notes stay on Approvals for you; a brand only ever sees one plain sentence of why", "Nothing was approved for you; your next reply decides them"] },
+          { label: "What happened", bullets: [`Re-written without the notes: ${repaired.join(", ")}`.slice(0, 300), "My notes stay in the deal record and are not in the re-written emails", `Nothing was approved for you; decide them on the Learning Club page: ${TLC_SEND_SWITCH_URL}`] },
           ...listed.sections,
         ],
         details: [`Ref ${nextRef}`, "", listed.copy].join("\n"),
@@ -663,7 +659,7 @@ export async function recomposeBrandNames(env: Env, firmScope = "west-peek"): Pr
   const done: string[] = [];
   for (const r of rows) {
     if (brandDisplayName(r.brand) === r.brand) continue;
-    const input = { step: r.step, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, why: r.why_fit, seats: seatsOf(r) };
+    const input = { step: r.step, contactName: r.contact_name, topic: r.topic, month: r.month, eventDate: r.event_date, seats: seatsOf(r) };
     const old = oldTemplate({ ...input, brand: r.brand });
     if (r.subject !== old.subject || r.body !== old.text) continue;
     const mail = dripEmail({ ...input, brand: r.brand });

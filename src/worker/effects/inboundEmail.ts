@@ -902,7 +902,12 @@ async function handleIfReply(
     }
   }
   // The TLP-* send-pause and TLC-* draft-digest reply doors stay retired: the pitch, the playbook and every drip draft
-  // are approved in the #/learning-club page.
+  // are approved in the #/learning-club page. A reply to one is told so, then carries on below.
+  {
+    const { answerRetiredApproveReply } = await import("../services/tlcSendPause");
+    await answerRetiredApproveReply(env, { fromHeader: message.headers.get("from"), authenticationResults: message.headers.get("authentication-results"), subject, body: raw, mail })
+      .catch((err) => console.error("answerRetiredApproveReply", err));
+  }
   const replyDecision = await applyReplyDecision(env, {
     fromHeader: message.headers.get("from"),
     authenticationResults: message.headers.get("authentication-results"),
