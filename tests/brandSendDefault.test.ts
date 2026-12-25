@@ -165,7 +165,11 @@ describe("a chief never asks a partner to turn brand emails on", () => {
     const outcome = await applied(id, runId, [question(THE_ASK)]);
     expect(await questionsSent(id)).toHaveLength(0);
     expect(await brandOffLine(env)).toBe("Brand emails are off: switched off by Sequoia Taylor on 2026-12-25.");
-    expect(outcome.detail).toContain("switched off by Sequoia Taylor");
+    // The ruled question was the only ask: the turn is finished, never counted as a run that got nothing done.
+    expect(outcome).toMatchObject({ finished: true, blocked: false });
+    expect((await card(id)).state).toBe("DONE");
+    // The line is in the answer itself (what a scheduled turn emails), not only beside the ask.
+    expect(outcome.detail.split('\n\n{"asks"')[0]).toContain("switched off by Sequoia Taylor");
     expect(outcome.detail).not.toContain("brand emails on");
   });
 
