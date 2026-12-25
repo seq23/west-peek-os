@@ -142,7 +142,7 @@ export async function brandMailRefusal(
     const drip = await env.WP_OS_DB.prepare("SELECT deal_id, step FROM tlc_drip_message WHERE effect_request_id = ?1")
       .bind(request.id).first<{ deal_id: string; step: number }>();
     // The 2027 plan has its own rule for every step; every other follow-up stays retired.
-    const plan = drip !== null && ("followups" in payload || (await isPlanDeal(env, drip.deal_id)));
+    const plan = drip !== null && (await isPlanDeal(env, drip.deal_id));
     const refused = plan ? await planRefusal(env, request, drip.deal_id, drip.step) : await oldFollowUpRefusal(env, request.id);
     if (refused) return { code: "tlc_not_approved_text", reason: refused };
     const approved = await env.WP_OS_DB.prepare(

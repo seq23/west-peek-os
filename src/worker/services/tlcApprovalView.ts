@@ -5,10 +5,10 @@
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import type { ApprovalEmail } from "../../shared/tlc/approvalEmail";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
-import { TLC_DRIP_DAYS, TLC_OWNER } from "../../shared/tlc/learningClub";
+import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import type { Env } from "../env";
 import { brandSendingHold } from "./tlcSendGuard";
-import { followupsOf } from "./tlcWords";
+import { followUpNote } from "./tlcWords";
 
 interface CardRef { action_key: string; object_type: string; object_id: string }
 interface RequestRow { destination: string; payload_json: string }
@@ -36,6 +36,8 @@ export async function brandApprovalEmail(env: Env, card: CardRef, now: Date = ne
   }
   const words = payload.text ?? payload.body;
   if (typeof words !== "string") return null;
+  const drip = await env.WP_OS_DB.prepare("SELECT deal_id, step FROM tlc_drip_message WHERE effect_request_id = ?1")
+    .bind(card.object_id).first<{ deal_id: string; step: number }>();
   return {
     from: `${TLC_OWNER.name} <${TLC_OWNER.email}>`,
     to: request.destination,
@@ -43,7 +45,7 @@ export async function brandApprovalEmail(env: Env, card: CardRef, now: Date = ne
     cc: (Array.isArray(payload.cc) ? payload.cc : []).map((a) => String(a).trim().toLowerCase()).filter((a) => /^[^\s@<>,]+@[^\s@<>,]+\.[a-z]{2,}$/.test(a)),
     subject: typeof payload.subject === "string" ? payload.subject : "(no subject)",
     text: withBrandFooter(words),
-    followups: followupsOf(request.payload_json).map((f) => ({ day: TLC_DRIP_DAYS[f.step]!, text: withBrandFooter(f.text) })),
+    followupNote: drip ? await followUpNote(env, drip.deal_id, drip.step) : null,
     attachments: (Array.isArray(payload.attachments) ? payload.attachments : []).map((a) => String((a as { filename?: unknown })?.filename ?? "")).filter(Boolean),
     hold: await brandSendingHold(env, now),
   };

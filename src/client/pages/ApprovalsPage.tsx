@@ -313,7 +313,7 @@ function ReopenForm({ card, onChanged }: { card: ApprovalCardRow; onChanged: () 
   );
 }
 
-/** A sponsor email exactly as it will be sent, each follow-up under its day, as the Drafts Queue shows it. */
+/** A sponsor email exactly as it will be sent, as the Drafts Queue shows it. */
 function ApprovalEmailView({ id, email }: { id: string; email: ApprovalEmail }): JSX.Element {
   return (
     <div className="approval-email" data-testid={`approval-email-${id}`}>
@@ -333,12 +333,7 @@ function ApprovalEmailView({ id, email }: { id: string; email: ApprovalEmail }):
         )}
       </p>
       <p className="small approval-words">{email.text}</p>
-      {email.followups.map((f) => (
-        <div key={f.day} className="approval-followup">
-          <p className="small muted">Follow-up, day {f.day} (approved with this email):</p>
-          <p className="small approval-words">{f.text}</p>
-        </div>
-      ))}
+      {email.followupNote && <p className="small muted" data-testid={`approval-followups-${id}`}>{email.followupNote}</p>}
     </div>
   );
 }

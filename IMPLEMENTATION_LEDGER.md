@@ -8039,3 +8039,15 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Found, unchanged: the old "you said yes" pitch carries no thread, so the send step's thread rule refuses it. The 2027
   words retire that pitch.
 - Local and CI tests only. No sponsor email was sent, no words were approved, no switch was turned on.
+
+## 24 Dec 2026 — TLC sponsor plan B: email 1 loads alone, follow-ups wait for Wren
+
+- A plan brand now asks for a yes on email 1 only. Its follow-ups are held with a plain reason ("waiting for Wren")
+  and are not approved by email 1's yes. The send check refuses them even if a row is marked approved.
+- A follow-up held past day 14 lapses under the existing rule (`DRIP_PAST_DAY_14`).
+- New: `scripts/ops/load-sponsor-plan.mjs` (dry run unless `--apply`) and `scripts/ops/compare-sponsor-plan.mjs`
+  (reads only, word for word). A second load adds nothing.
+- The role-inbox list moved to `src/shared/tlc/roleInbox.ts`, so the loader and the send path read one list.
+- Not built here: Wren's follow-ups, answers and one-page sheet paragraph; four of the six plan brands have no
+  checked address; the agreement entity is blank.
+- Tests only. No sponsor email was sent, nothing was loaded into production, no switch was turned on.

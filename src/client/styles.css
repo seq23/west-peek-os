@@ -5187,11 +5187,6 @@ body {
 .approval-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval-email { min-width: 0; }
 .approval-email-head { overflow-wrap: anywhere; }
-.approval-followup {
-  border-top: 1px solid var(--wp-line);
-  padding-top: var(--space-sm);
-  margin-top: var(--space-sm);
-}
 .work-card-lean.is-open { background: var(--wp-surface-2); }
 
 /* The lean, in-flight row gets the same "just arrived" edge as the card grid above. */
