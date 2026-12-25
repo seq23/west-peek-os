@@ -8,6 +8,7 @@ import type { Env } from "../src/worker/env";
 import { applyGoNoGo, contentHashes, recordBrandMail, recordBrandReplyText, runDrip, runTlcDaily, type TlcEventRow } from "../src/worker/services/learningClub";
 import { handOverDroppedClub } from "../src/worker/services/tlcEscalation";
 import { dripHoldReason, replyClubBlock } from "../src/worker/services/tlcSendChecks";
+import { readyCount } from "../src/worker/services/tlcVolume";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { liveStatus } from "../src/shared/work/liveStatus";
 import { sweepOnce } from "../src/worker/services/workSweep";
@@ -89,7 +90,7 @@ describe("a dropped month", () => {
     const written = { first_sent_at: "2026-11-10T00:00:00.000Z", next_send_at: null };
     const talker = await deal("Talker Co", "2027-03", { ...written, stage: "PITCHED", replied_at: "2026-11-12T00:00:00.000Z", stop_reason: "REPLIED" });
     const silent = await deal("Silent Co", "2027-03", { ...written, stage: "PITCHED", next_send_at: "2027-02-20T15:00:00.000Z" });
-    await run("INSERT INTO tlc_prospect (id, event_id, brand, band, category, contact_name, contact_email, contact_source_url, why_fit, firm_scope, added_at) VALUES ('tlp_listed', 'tlc_2027-03', 'Listed Co', 'PARTNER', 'food', 'Pat', 'pat@listed.example', 'https://example.test/team', 'they host', 'west-peek', ?1)", BEFORE.toISOString());
+    await run("INSERT INTO tlc_prospect (id, event_id, brand, band, category, contact_name, contact_email, contact_source_url, why_fit, firm_scope, added_at, found_topic) VALUES ('tlp_listed', 'tlc_2027-03', 'Listed Co', 'PARTNER', 'food', 'Pat', 'pat@listed.example', 'https://example.test/team', 'they host', 'west-peek', ?1, 'Build Your Own AI Agent')", BEFORE.toISOString());
 
     sends.length = 0;
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), DROP_DAY)).toBe(true);
@@ -116,6 +117,7 @@ describe("a dropped month", () => {
     expect((await draft(fresh))!.state).toBe("HELD");
     expect((await one<{ state: string }>("SELECT state FROM approval_card WHERE id = ?1", old.approval_card_id))!.state).toBe("rejected"); // nothing for March is left to approve
     expect((await one<{ event_id: string }>("SELECT event_id FROM tlc_prospect WHERE id = 'tlp_listed'"))!.event_id).toBe("tlc_2027-04");
+    expect(await readyCount(env, "tlc_2027-04")).toBe(1); // found for March's topic, still ready to pitch for April
 
     // Its first email there is the same first email any April brand gets: nothing about a move.
     const native = await deal("Native Co", "2027-04", { next_send_at: AFTER.toISOString() });
