@@ -9,10 +9,12 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   name and address on each deal held `NEEDS_NAME`, using the Worker's own page check, guess rules and person check
   (imported, not copied) and the same update `applyNames` makes. Dry run by default; `--apply` writes. It sends nothing.
 - An address the source page prints is kept as printed (as `applyNames` does): no pattern guess takes its place.
+  A contact an earlier run wrote that differs from the printed one is corrected on `--apply` and read back.
 - The person read is not re-run by a model here: the name in the private input file is taken as the human read; the
   page must still show that name beside a fitting role.
-- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Unproven: a production
-  `--apply` run (it has not happened).
+- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Production: `--apply` ran once
+  from the first version (25 Dec) and wrote a pattern guess where one source page prints another address. The
+  correction has not been run in production. Sending is off.
 
 ## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
 

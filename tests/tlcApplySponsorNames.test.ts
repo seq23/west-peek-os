@@ -17,6 +17,8 @@ const EVENT = "tlc_2027-03";
 const DOMAIN = "quillfield.example.com";
 const PAGE = `https://${DOMAIN}/team`;
 const ON_PAGE = "Our team. Pat Example, Head of Partnerships.";
+/** The page printing this person's address beside their name. */
+const printed = (address: string) => `Pat Example, Head of Partnerships. <a href="mailto:${address}">Email</a>.`;
 const INPUT = path.join(tmpdir(), `sponsor-names-${process.pid}.json`);
 
 let t: TestDb;
@@ -37,7 +39,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   asked = [];
-  for (const table of ["tlc_deal", "tlc_address_check", "tlc_address_guess", "tlc_person_check"]) await t.db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ["tlc_drip_message", "external_effect_request", "approval_card", "tlc_deal", "tlc_address_check", "tlc_address_guess", "tlc_person_check"]) await t.db.prepare(`DELETE FROM ${table}`).run();
 });
 
 const run = async (q: string) => (await t.db.prepare(q).all()).results;
@@ -169,8 +171,6 @@ describe("putting a researched contact on a held sponsor deal", () => {
     expect(out.text).toContain("accepts every address");
   });
 
-  const printed = (address: string) => `Pat Example, Head of Partnerships. <a href="mailto:${address}">Email</a>.`;
-
   it("writes the address the page prints, whatever its pattern, and never a guess in its place", async () => {
     await deal("tld_1", "Quill Field");
     const address = `pjexample@${DOMAIN}`;
@@ -190,18 +190,26 @@ describe("putting a researched contact on a held sponsor deal", () => {
     expect(asked).toEqual([]);
   });
 
-  it("holds the brand, writing no guess, when NeverBounce cannot confirm the printed address", async () => {
+  it.each(["catchall", "unknown"])("writes the printed address on a %s answer, never a guess, and says the send gate will stop it", async (verdict) => {
     await deal("tld_1", "Quill Field");
-    const address = `pexample@${DOMAIN}`;
-    for (const verdict of ["catchall", "unknown"]) {
-      asked = [];
-      await t.db.prepare("DELETE FROM tlc_address_check").run();
-      const out = await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: () => verdict });
-      expect(out.text).toContain("held 1");
+    const address = `pjexample@${DOMAIN}`;
+    const out = await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: () => verdict });
+    expect(out.text).toContain("written 1");
+    expect(out.text).toContain("the send gate stops the deal");
+    expect(asked).toEqual([address]);
+    expect((await stored("tld_1")).contact_email).toBe(address);
+  });
+
+  it("the page's address wins over the researched pattern guess, on the company's domain or not", async () => {
+    for (const address of [`p.example@${DOMAIN}`, `pat.example@other.example.com`]) {
+      await t.db.prepare("DELETE FROM tlc_deal").run();
+      await deal("tld_1", "Quill Field");
+      const researched = address.endsWith(DOMAIN) ? `pexample@${DOMAIN}` : address;
+      const out = await go({ rows: [contact({ guess_email: researched })], page: printed(address) });
+      expect((await stored("tld_1")).contact_email).toBe(address);
       expect(out.text).toContain("the page prints this address");
-      expect(asked).toEqual([address]);
-      expect((await stored("tld_1"))).toMatchObject({ hold_reason: "NEEDS_NAME", contact_email: "held+tld_1@example.com" });
     }
+    expect(asked).not.toContain(`pexample@${DOMAIN}`);
   });
 
   it("writes a printed address on an accept-everything domain when it is the one the app would work out", async () => {
@@ -211,11 +219,15 @@ describe("putting a researched contact on a held sponsor deal", () => {
     expect((await stored("tld_1")).contact_email).toBe(address);
   });
 
-  it("a printed address NeverBounce calls invalid is dropped and the patterns are tried", async () => {
+  it("a printed address NeverBounce calls invalid holds the brand, and no guess is written in its place", async () => {
     await deal("tld_1", "Quill Field");
     const address = `pjexample@${DOMAIN}`;
-    await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: (a) => (a === address ? "invalid" : "valid") });
-    expect((await stored("tld_1")).contact_email).toBe(`pat.example@${DOMAIN}`);
+    const opts = { rows: [contact({ guess_email: address })], page: printed(address), verdict: (a: string) => (a === address ? "invalid" : "valid") };
+    const out = await go(opts);
+    expect(out.text).toContain("held 1");
+    expect(asked).toEqual([address]);
+    expect(await stored("tld_1")).toMatchObject({ hold_reason: "NEEDS_NAME", contact_email: "held+tld_1@example.com" });
+    expect((await go({ ...opts, apply: false })).text).toContain("held 1");
   });
 
   it("NeverBounce not answering about a printed address is unsure, and no guess is tried", async () => {
@@ -297,5 +309,90 @@ describe("putting a researched contact on a held sponsor deal", () => {
     }
     expect(code).toBe(2);
     expect(out).toContain("NAMED STOP [UNKNOWN_FLAG]");
+  });
+});
+
+describe("correcting a contact this run wrote, when the page prints another address", () => {
+  const OLD = `pat.example@${DOMAIN}`;
+  const NEW = `pjexample@${DOMAIN}`;
+  const rows = [contact({ guess_email: NEW })];
+  /** A deal as an earlier run leaves it: the input's name and page, on a name pattern, nothing sent. */
+  const written = (over: Record<string, string | null> = {}) =>
+    deal("tld_1", "Quill Field", { contact_name: "Pat Example", contact_email: OLD, contact_source_url: PAGE, hold_reason: null, ...over });
+  const email = async () => (await stored("tld_1")).contact_email;
+
+  it("replaces the guess an earlier run wrote with the printed address, reads it back, and a rerun does nothing", async () => {
+    await deal("tld_1", "Quill Field");
+    await go();
+    const guess = await email();
+    expect(guess).toBe(`pexample@${DOMAIN}`);
+
+    asked = [];
+    const dry = await go({ apply: false, rows, page: printed(NEW) });
+    expect(dry.text).toContain("would-correct 1");
+    expect(asked).toEqual([]);
+    expect(await email()).toBe(guess);
+
+    const out = await go({ rows, page: printed(NEW) });
+    expect(out.code).toBe(0);
+    expect(out.text).toContain("corrected 1");
+    expect(out.text).toContain(`it replaces ${guess}`);
+    expect(asked).toEqual([NEW]);
+    expect(await email()).toBe(NEW);
+
+    expect((await go({ rows, page: printed(NEW) })).text).toContain("nothing-to-do 1");
+  });
+
+  it("takes the yes back from an unsent email to the old address", async () => {
+    await written();
+    await t.db.prepare("INSERT INTO external_effect_request (id, effect_type, destination, payload_json, state, requested_by_type, requested_by_id) VALUES ('eer_1','email.send',?1,'{}','APPROVED','SYSTEM','test')").bind(OLD).run();
+    await t.db.prepare("INSERT INTO approval_card (id, action_key, object_type, object_id, title, requested_by_type, requested_by_id, required_approver_roles_json, state) VALUES ('apc_1', (SELECT key FROM action_type LIMIT 1), 'tlc_drip_message', 'tdm_1', 't', 'SYSTEM', 'test', '[]', 'approved')").run();
+    await t.db.prepare("INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, effect_request_id, approval_card_id) VALUES ('tdm_1','tld_1',0,'s','b','AWAITING_APPROVAL','eer_1','apc_1')").run();
+    const out = await go({ rows, page: printed(NEW) });
+    expect(out.text).toContain("1 unsent draft to the old address withdrawn");
+    const [drip] = (await run("SELECT state, held_reason FROM tlc_drip_message")) as any[];
+    expect(drip.state).toBe("HELD");
+    expect(drip.held_reason).toMatch(/^WITHDRAWN /);
+    expect(await run("SELECT state FROM external_effect_request")).toEqual([{ state: "DENIED" }]);
+    expect(await run("SELECT state FROM approval_card")).toEqual([{ state: "rejected" }]);
+    expect(await email()).toBe(NEW);
+  });
+
+  it.each([
+    ["another address a person typed", { contact_email: `hello.pat@${DOMAIN}` }],
+    ["another source page", { contact_source_url: `https://${DOMAIN}/about` }],
+    ["another name", { contact_name: "Sam Sample" }],
+    ["a deal already emailed", { first_sent_at: "2026-12-01T00:00:00.000Z" }],
+  ])("never touches a contact it did not write: %s", async (_what, over) => {
+    await written(over);
+    const before = await email();
+    const out = await go({ rows, page: printed(NEW) });
+    expect(out.text).toContain("nothing-to-do 1");
+    expect(asked).toEqual([]);
+    expect(await email()).toBe(before);
+  });
+
+  it("leaves its own earlier address when the page prints that one too", async () => {
+    await written();
+    const out = await go({ rows, page: `${printed(NEW)} or ${OLD}` });
+    expect(out.text).toContain("nothing-to-do 1");
+    expect(await email()).toBe(OLD);
+  });
+
+  it("keeps the old address, saying so, when NeverBounce refuses the printed one, does not answer, or the address is another brand's", async () => {
+    await written();
+    const down = await go({ rows, page: printed(NEW), verdict: () => "down" });
+    expect(down.code).toBe(2);
+    expect(down.text).toContain("unsure 1");
+    const refused = await go({ rows, page: printed(NEW), verdict: () => "invalid" });
+    expect(refused.text).toContain("held 1");
+    expect(refused.text).toContain(`the deal still carries ${OLD}`);
+    expect(await email()).toBe(OLD);
+
+    await t.db.prepare("DELETE FROM tlc_address_check").run();
+    await deal("tld_2", "Other Brand", { hold_reason: null, contact_email: NEW });
+    const taken = await go({ rows, page: printed(NEW) });
+    expect(taken.text).toContain("not written");
+    expect(await email()).toBe(OLD);
   });
 });
