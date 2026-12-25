@@ -97,6 +97,6 @@ describe("nothing of the old plan can go", () => {
     expect(all).toContain("date not set yet (March or later)");
     expect(all).not.toMatch(/of about \d+ brands|a week puts it|Backup topic|Topic switch|March 18/);
     const clubs = (await teamResults(env, NOW)).learningClub.clubs as Array<Record<string, unknown>>;
-    expect(clubs.find((c) => c.month === "2027-03")).toMatchObject({ event_date: null });
+    expect(clubs.find((c) => c.month === "2027-03")).toMatchObject({ event_date: null, planned_date: "2027-03-18", go_no_go_date: "2027-02-15" });
   });
 });
