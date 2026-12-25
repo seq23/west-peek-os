@@ -2,7 +2,7 @@ import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { FIRST_READERS, FIRST_READ_WAIT_MINUTES, UNDERSTOOD_OUTPUT, maskedFreeRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
+import { FIRST_READERS, FIRST_READ_WAIT_MINUTES, UNDERSTOOD_OUTPUT, maskedFreeRead, confidentialSeatRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { jsonSchemaOf } from "../src/worker/ai/structuredOutput";
 import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
 import { claimNextCard } from "../src/worker/services/workSweep";
@@ -480,6 +480,31 @@ describe("the reader ladder, through the real router", () => {
         expect(wire, `${lane} was asked`).toContain("The management fee is 1.75%");
         expect(wire, lane).not.toMatch(/Scooter|Marisol|Vantongeren|@example\.com/i);
       }
+    } finally {
+      vi.stubGlobal("fetch", prev);
+    }
+  });
+
+  it("the asks-at-done read sends a Scooter email with names to the free lanes with every name masked", async () => {
+    const bodies: string[] = [];
+    const ai = { run: vi.fn(async (_model: string, input: unknown) => { bodies.push(JSON.stringify(input)); return { response: "Thanks noted." }; }) };
+    const live = routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true", OPENROUTER_API_KEY: "fixture-key" });
+    const prompt = "From: Scooter <scooter@example.com>\nAsk: thank Marisol Vantongeren <marisol@example.com> for hosting. The hosting fee is 1.75%.\nReport: done.";
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      bodies.push(String(init?.body ?? ""));
+      const usage = { promptTokenCount: 1, candidatesTokenCount: 1 };
+      if (u.includes("generativelanguage.googleapis.com")) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Thanks noted." }] }, finishReason: "STOP" }], usageMetadata: usage }), { status: 200 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Thanks noted." }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 });
+    });
+    try {
+      const out = await confidentialSeatRead(live, { prompt, firmScope: "west-peek", employeeId: null, purpose: "Mark each ask against the done report" });
+      expect(out).toMatchObject({ ok: true });
+      expect(bodies.length, "a free lane was asked").toBeGreaterThan(0);
+      const wire = bodies.join("\n");
+      expect(wire).toContain("The hosting fee is 1.75%");
+      expect(wire).not.toMatch(/Scooter|Marisol|Vantongeren|@example\.com/i);
     } finally {
       vi.stubGlobal("fetch", prev);
     }

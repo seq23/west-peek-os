@@ -360,6 +360,11 @@ export interface RunAiBudgetContext {
    */
   namesMaskedFreeRead?: boolean;
   /**
+   * Server-only too: names beyond the committed-LP list to replace with stand-ins before a free lane reads this run
+   * (a partner's words on the asks-at-done read; owner 25 Dec 2026, "mask names and move on").
+   */
+  extraMaskNames?: readonly string[];
+  /**
    * THE OTHER HALF OF THE SAME QUESTION, and it exists because one column was answering two.
    *
    * "ITS NOT DEAL TERMS OR LP INFORMATION SO IT DOESNT MATTER IF ITS USING THIS DATA TO TRAIN. WHO
@@ -1422,7 +1427,7 @@ export async function runAi(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}
     return skip("work its caller declared private is never masked for a free lane: only LP data the fence found in the text (a committed LP's name, a deal-term marker) can be masked");
   }
   let masked: ReturnType<typeof maskPrivateInputs>;
-  const maskNames = committed.maskNames ?? committed.names;
+  const maskNames = [...(committed.maskNames ?? committed.names), ...(runInput.budgetContext?.extraMaskNames ?? [])];
   try {
     // THE PURPOSE IS MASKED WITH THE BODY, in one pass so its stand-ins match (third review, F1: every adapter sends
     // the purpose as its system prompt). Names only (her ruling 10 Dec 2026, "just mask names only").
@@ -2018,7 +2023,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   // HER BACKUP SWITCH (agy, Codex on her own plans), read once for this call: off unless she turned it on; a failed read is off.
   const backupOn = await backupLanesOn(env);
   // The first_read kind has no free lane, so like the LP row its requests pass the wire door as they are.
-  baseRec = { ...baseRec, wireFence: { lpRow: namesMasked || workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  baseRec = { ...baseRec, wireFence: { lpRow: namesMasked || workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: [...(committed.maskNames ?? committed.names), ...(input.budgetContext?.extraMaskNames ?? [])], surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;
