@@ -35,8 +35,9 @@ export const SAMPLES_FREE_SQL = `COALESCE((SELECT CASE WHEN s.state = 'READY' AN
  * May this request go on the hands-off policy's decision? Only when, read now:
  *   - hands-off mode is on, the brand-send switch is on and no spam pause stands;
  *   - it is an `email.send` on the TLC brand-sales lane;
- *   - it is a drip email 1 (never a follow-up: a partner approves each), or a drafted answer that `replyWaitsForHer` lets through and whose request
- *     carries no words about money or terms and no file, except, on a free samples reply, that samples' own PDF.
+ *   - it is a drafted answer that `replyWaitsForHer` lets through and whose request carries no words about money or
+ *     terms and no file, except, on a free samples reply, that samples' own PDF. Never a drip email: not a first
+ *     email, not a follow-up.
  */
 export async function handsOffCovers(env: Env, requestId: string): Promise<HandsOffCoverage> {
   if (!(await handsOffOn(env))) return { ok: false, reason: "hands_off_mode_off" };
@@ -49,7 +50,8 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
   // An email of the 2027 plan is hers to approve: hands-off mode never does it for her.
   if ("followups" in (JSON.parse(req.payload_json) as object)) return { ok: false, reason: "a_plan_email_waits_for_the_owner" };
   const drip = await env.WP_OS_DB.prepare("SELECT step FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first<{ step: number }>();
-  if (drip) return drip.step === 0 ? { ok: true, reason: "drip_email" } : { ok: false, reason: "a_follow_up_waits_for_a_partner" };
+  // A first email is hers (24 Dec 2026), whatever else is approved; a follow-up goes only on her yes to those words.
+  if (drip) return { ok: false, reason: drip.step === 0 ? "a_first_email_waits_for_the_owner" : "a_follow_up_waits_for_a_partner" };
   const reply = await env.WP_OS_DB.prepare(
     `SELECT r.kind, r.intent, r.draft_body, r.draft_subject, r.samples_id, r.agreed_slot, r.offered_slots_json, r.attachments_json, r.round,
             ${SAMPLES_FREE_SQL} AS samples_free, (SELECT s.pdf_name FROM tlc_samples s WHERE s.id = r.samples_id) AS samples_pdf_name

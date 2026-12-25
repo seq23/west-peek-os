@@ -10,6 +10,12 @@ import { parseDraftReply } from "../src/shared/tlc/draftReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
+// The send guard runs for real; one test steps past it to prove the executor's own owner check holds by itself.
+const sendGuard = vi.hoisted(() => ({ passes: false }));
+vi.mock("../src/worker/services/tlcSendGuard", async (orig) => {
+  const real = await orig<typeof import("../src/worker/services/tlcSendGuard")>();
+  return { ...real, brandMailRefusal: async (...a: Parameters<typeof real.brandMailRefusal>) => (sendGuard.passes ? null : real.brandMailRefusal(...a)) };
+});
 
 /**
  * WYNN ANSWERS A BRAND'S REPLY, SEQUOIA APPROVES IT (owner, 26 Oct 2026). Fake brands and addresses only.
@@ -1002,6 +1008,24 @@ describe("brand colleagues and the approval boundary", () => {
     expect(await env.WP_OS_DB.prepare("SELECT state, send_to FROM tlc_brand_reply WHERE deal_id = 'tld_thread'").first()).toEqual({ state: "NOTIFIED", send_to: "other@agency.example" });
     expect(sends).toHaveLength(1);
     expect(sends[0]!.to).toBe("sequoia@westpeek.ventures");
+  });
+
+  it("a follow-up gets no pass at the executor's owner check: her yes or the hands-off answer rule, nothing else (24 Dec 2026)", async () => {
+    const { executeExternalEffect } = await import("../src/worker/effects/executor");
+    const { requestApproval, decideApproval } = await import("../src/worker/services/approvals");
+    const { actorForFirmUser } = await import("../src/worker/services/authorize");
+    const { approvedFor } = await import("../src/worker/services/learningClub");
+    const actor = { type: "AI" as const, aiEmployeeId: "aie_wynn", roles: [], firmScopes: ["west-peek"] };
+    await deal("tld_door", "Door Co", "jordan@door.example");
+    await env.WP_OS_DB.prepare("INSERT INTO external_effect_request (id,effect_type,destination,payload_json,requested_by_type,requested_by_id,outside_job) VALUES ('eer_door','email.send','jordan@door.example',?1,'AI','aie_wynn','tlc_brand_sales')").bind(JSON.stringify({ subject: "Re: a room", text: "Hi again" })).run();
+    const card = await requestApproval(env, actor, { action_key: "effect.email.send", object_type: "external_effect_request", object_id: "eer_door", title: "Follow-up", summary: "Hi again", payload: {}, submit: true });
+    await decideApproval(env, (await actorForFirmUser(env, "fu_scooter_taylor"))!, card.id, "approved", "Another partner approved");
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id,deal_id,step,subject,body,state,effect_request_id,approval_card_id) VALUES ('tdm_door','tld_door',1,'Follow-up','Hi again','AWAITING_APPROVAL','eer_door',?1)").bind(card.id).run();
+    sendGuard.passes = true;
+    try {
+      await expect(executeExternalEffect(approvedFor(env, card.id, "jordan@door.example"), actor, "eer_door", card.id)).rejects.toThrow("TLC_BRAND_OWNER_APPROVAL_REQUIRED");
+    } finally { sendGuard.passes = false; }
+    expect(sends).toHaveLength(0);
   });
 
   it("refuses an unapproved brand email at the executor (named stop, nothing sent); a follow-up never goes, and an answer goes only on the brand's thread", async () => {

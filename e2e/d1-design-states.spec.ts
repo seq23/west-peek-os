@@ -160,3 +160,38 @@ test("the one orange action, the focus ring, and the hover state all clear WCAG 
   expect(ring!.color).toBe("rgb(240, 90, 26)");
   expect(ring!.transition, "a focus ring must never fade in").not.toContain("outline");
 });
+
+test("on a phone the approval card holds no band of empty space under a field", async ({ page, request }) => {
+  const card = await request.post("/api/approvals", {
+    headers: { "x-wpos-dev-user": "scooter@westpeek.ventures", "content-type": "application/json" },
+    data: {
+      action_key: "effect.email.send",
+      object_type: "external_effect_request",
+      object_id: "fx_design_probe",
+      title: "Design-state probe: an email card on a phone",
+      submit: true,
+    },
+  });
+  expect(card.status()).toBe(201);
+  const cardId = (await card.json()).id as string;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInAs(page, "scooter@westpeek.ventures");
+  await gotoSurface(page, "Approvals");
+  const toggle = page.getByTestId(`approval-toggle-${cardId}`);
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+
+  for (const id of [`decision-note-${cardId}`, `block-waiting-on-${cardId}`]) {
+    const field = page.getByTestId(id);
+    await expect(field).toBeVisible();
+    // The field is the last thing in its label, so anything below it inside the label is empty space.
+    const below = await field.evaluate(
+      (el) => el.parentElement!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+    );
+    expect(below, `empty space under ${id}`).toBeLessThan(8);
+  }
+  await expect(page.getByTestId(`approval-card-${cardId}`)).toContainText(
+    "deliver an email to an outside recipient.",
+  );
+  await expect(page.getByTestId(`approval-card-${cardId}`)).not.toContainText("simulated");
+});

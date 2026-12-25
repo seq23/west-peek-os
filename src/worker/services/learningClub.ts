@@ -790,8 +790,7 @@ export interface DripResult {
   capWaiting?: string[];
   /** Email 1s filed while the samples PDF could not be made yet (never held for it; made again on the next pass). */
   samplesPending?: string[];
-  /** Follow-ups (email 2, with the samples PDF) queued to go on their own, decided by the drip-step-2 policy. */
-  /** Drip emails decided by the hands-off policy this pass (they go on the next pass, through every send check). */
+  /** Follow-ups approved by her yes to email 1 this pass (they go on the next pass, through every send check). */
   followUpsQueued?: number;
   /** Follow-ups that never went: the sequence passed day 14 (owner, 6 Nov 2026). Each has a HELD row saying so and counts in `held`. */
   sequenceEnded?: string[];
@@ -1200,8 +1199,6 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   }
 
   // 2 · Compose what is due.
-  const { approveByHandsOff, handsOffOn } = await import("./tlcHandsOff");
-  const handsOff = await handsOffOn(env);
   const due = (await env.WP_OS_DB.prepare(
     `SELECT d.* FROM tlc_deal d JOIN tlc_event e ON e.id = d.event_id
       WHERE d.firm_scope = ?1 AND d.stop_reason IS NULL AND d.hold_reason IS NULL AND d.stage IN ('PROSPECT','PITCHED')
@@ -1395,19 +1392,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       result.threadHeld = [...(result.threadHeld ?? []), brandDisplayName(deal.brand)];
       continue;
     }
-    /*
-     * HANDS OFF UNTIL MONEY OR BOOKING (owner, 15 Dec 2026; shared/tlc/handsOff.ts). With the partners' hands-off
-     * mode on, email 1 (never a follow-up) is decided by the policy and goes on the next pass, through every
-     * check in step 1. With it off, it is a draft in the Drafts Queue like any other. (The old follow-up policy was
-     * refused by the authorizer since the clean rebuild, so its emails failed and were refiled on every pass.)
-     */
+    // A first email always waits for her in the Drafts Queue: no policy decides it, hands-off mode included.
     // A follow-up of the plan is approved on the strength of her approval of email 1, only if nothing changed since.
     if (plan && deal.drip_step > 0 && !heldBefore && await approveWithEmailOne(env, { dealId: deal.id, step: deal.drip_step, cardId, destination: deal.contact_email, text: toFile.text }, firmScope, now)) {
-      result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
-      later += 1; continue;
-    }
-    if (handsOff && deal.drip_step === 0 && !plan) {
-      await approveByHandsOff(env, cardId, firmScope);
       result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
       later += 1; continue;
     }
