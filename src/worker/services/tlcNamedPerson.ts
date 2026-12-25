@@ -35,7 +35,8 @@ export interface NameDeps { person?: PersonReader; page?: PageReader }
 /** Lower case as SQLite does it (ASCII only), so `namedSql` finds the row this file wrote. */
 const nameKey = (s: string): string => s.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 const key = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
-const plain = (s: string): string => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&nbsp;| /g, " ").replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, " ");
+/** Page text as a reader sees it: scripts, styles and tags dropped, so markup never sits between a name and its title. */
+const plain = (s: string): string => s.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&nbsp;| /g, " ").replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, " ");
 
 /** The rule as SQL on a deal or prospect row, for every list and count. Kept beside `personCleared`, which fills it. */
 export const namedSql = (t: string): string =>
