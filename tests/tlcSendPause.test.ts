@@ -239,3 +239,34 @@ describe("a reply to a retired approval email is answered, through the real inbo
     expect(nothing()[0]!.subject).toContain("TLC-ABC234");
   });
 });
+
+describe("once the 2027 plan's words are loaded, the old pause notice is closed for good", () => {
+  it("no notice, no reminder, no line in the roundup, and a late yes approves nothing and is told it is closed", async () => {
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'on' WHERE key = 'brand_send'").run();
+    await changeAngle("A newer made-up angle.");
+    await runDrip(env, later(1000), "west-peek", DRIP_DEPS);
+    expect(await sendPauseLine(env, later(1001))).not.toBeNull();
+    const notice = await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = ?1").bind(PAUSE_NOTICE_SETTING).first<{ value: string }>();
+    const ref = (JSON.parse(notice!.value) as { ref: string }).ref;
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, stage, firm_scope) VALUES ('tld_planned', 'tlc_2027-03', 'Plannedco', 'Pat Example', 'pat@plannedco.example', 'https://x.example', 'DECLINED', 'west-peek')").run();
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_words (deal_id, slot, subject, body) VALUES ('tld_planned', 'E1', 'A made-up question', 'A made-up note.')").run();
+    sends.length = 0;
+    expect((await runDrip(env, later(1002), "west-peek", DRIP_DEPS)).pause).toMatch(/pause notice closed/);
+    expect(await sendPauseLine(env, later(1003))).toBeNull();
+    await runDrip(env, later(1200), "west-peek", DRIP_DEPS);
+    expect(said()).toEqual([]);
+    const gate = () => env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting ORDER BY key").all<{ key: string; value: string }>();
+    const before = (await gate()).results;
+    const late = await applySendPauseApproval(env, { fromHeader: SEQUOIA, authenticationResults: auth(SEQUOIA), subject: "Re: Brand emails are paused", body: `approve\n\nRef ${ref}` });
+    expect(late).toMatchObject({ handled: false, detail: expect.stringMatching(/is closed/) });
+    const bytes = new TextEncoder().encode(`approve\n\n> Ref ${ref}`);
+    const headers = { from: SEQUOIA, to: INTAKE_MAILBOX, subject: "Re: Brand emails are paused", "authentication-results": auth(SEQUOIA), "message-id": `<${crypto.randomUUID()}@test>` };
+    await handleInboundEmail({ from: SEQUOIA, to: INTAKE_MAILBOX, headers: new Headers(headers), raw: new Blob([bytes]).stream(), rawSize: bytes.byteLength }, env);
+    const answer = sends.filter((m) => /your reply approved nothing/.test(m.subject));
+    expect(answer).toHaveLength(1);
+    expect(answer[0]!.text).toContain("That notice is closed");
+    expect(answer[0]!.text).not.toMatch(/Approve it here|approve or change it/);
+    expect((await gate()).results).toEqual(before);
+  });
+});

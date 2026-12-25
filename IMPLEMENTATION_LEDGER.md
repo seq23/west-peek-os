@@ -8002,3 +8002,21 @@ records one PR on the parent row only, so trigger 0236 refused DONE and the card
   the repo whose PR is missing. A one-repo job given a second PR is refused.
 - `scripts/ops/developer-takeover.mjs hand-back … --also "<pr_url> <merge_sha> <check_green_at>"`, once per extra repo.
 - PROVEN in tests only until the /nye card's hand-back runs on production with this code.
+
+
+### 24 Dec 2026 — TLC 2027 sponsor plan, part 2: one level, the new evening limits, and the old plan held
+
+Why: the owner settled the 2027 plan; nothing of the old one may reach a sponsor.
+
+- One sponsor level for the evening; one sponsor is enough for it to go ahead. The price lives only in the private
+  `sponsor_plan` setting (migration `0348`); with no row, nothing priced is produced and the page says why.
+- Old dates read as "date not set yet (March or later)" until an evening is confirmed.
+- The three follow-ups now show under email 1 in the drafts queue and in the owner's drafts email, as they will be sent.
+- Old words are held, not rewritten: any "series of six" or "quarterly series" wording is refused at send; once any 2027
+  words are loaded, a brand with none of its own, the old you-said-yes pitch and replies drafted before the load are
+  refused, nothing redrafts or replies by itself, and the old pause notice is closed.
+- The old sample sheet PDF (its second page shows a series of six) no longer leaves as an attachment at all. No sponsor
+  gets a sheet until the one-page sheet of part 3 is built.
+- `scripts/ops/tlc-old-plan-withdraw*.sql` and `tlc-old-pause-close*.sql`: dry run, apply, undo. Tested on a test
+  database with made-up rows. Not run on production: the coordinator reads and runs them.
+- Local and CI tests only. No sponsor email was sent, no words were approved, no switch was turned on.

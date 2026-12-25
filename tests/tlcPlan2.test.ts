@@ -2,18 +2,23 @@ import { pauseForSpamComplaint } from "../src/worker/services/tlcSpamPause";
 import { approveWithEmailOne, dealWords, planRefusal } from "../src/worker/services/tlcWords";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
+import { inboundRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
-import { recordBrandMail, runDrip } from "../src/worker/services/learningClub";
+import { contentHashes, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
+import { listDraftsQueue } from "../src/worker/services/tlcOutreach";
+import { applyTlcDraftReply, sendDraftNotice } from "../src/worker/services/tlcDraftNotice";
+import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { decideApproval } from "../src/worker/services/approvals";
 import { actorForFirmUser } from "../src/worker/services/authorize";
 import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { recordBounce } from "../src/worker/services/tlcVolume";
 import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
+import { WHY_OLD_PLAN } from "../src/worker/services/tlcWords";
 import { SPAM_PAUSE_SETTING } from "../src/shared/tlc/learningClub";
 
 /**
@@ -112,12 +117,55 @@ describe("one approval, four emails, and it stops", () => {
     expect(to("quill").map((s) => s.subject)).toEqual(["A made-up question for Quill", ...Array(3).fill("Re: A made-up question for Quill")]);
   });
 
-  it("a brand outside the plan still needs the old pitch and playbook approvals", async () => {
+  it("the drafts list and her drafts email show the three follow-ups under email 1, as they will be sent", async () => {
+    const id = await brandOnPlan("Fern");
+    await pass(0);
+    const row = (await listDraftsQueue(env)).find((d) => d.deal_id === id)!;
+    expect(row.followups).toEqual([[3, 2], [7, 3], [14, 4]].map(([d, n]) => ({ day: d, text: footered(BODY("Fern", n!)) })));
+    await openBrandBatchCard(env, day(0));
+    await sql("UPDATE work_card SET state = 'DONE' WHERE kind = 'TLC_BRAND_BATCH'").run();
+    await sendDraftNotice(env, day(0, 10), "west-peek");
+    const hers = sends.filter((s) => s.to.includes("sequoia@")).map((s) => s.text.replace(/\r\n/g, "\n")).join("\n");
+    for (const [d, n] of [[3, 2], [7, 3], [14, 4]]) expect(hers).toContain(`── Follow-up, day ${d} (approved with email 1) ──\n\n${footered(BODY("Fern", n!))}`);
+    await sql("UPDATE work_card SET state = 'CANCELLED' WHERE kind = 'TLC_BRAND_BATCH'").run();
+
+    // Her "change 1" asks for other words. With the plan loaded there are none to make: nothing is redrafted.
+    const ref = /TLC-[A-Z0-9]{6}/.exec(sends.filter((s) => s.to.includes("sequoia@")).at(-1)!.subject)![0];
+    const her = "sequoia@westpeek.ventures";
+    const before = (await env.WP_OS_DB.prepare("SELECT deal_id, subject, body FROM tlc_drip_message ORDER BY id").all()).results;
+    let redrafts = 0;
+    await applyTlcDraftReply(env, {
+      fromHeader: `Partner <${her}>`,
+      authenticationResults: `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; dmarc=none header.from=westpeek.ventures policy.dmarc=none; spf=pass (${TRUSTED_AUTHSERV_ID}: domain of ${her} designates 2607:f8b0:4864:20::f2e as permitted sender) smtp.mailfrom=${her}; arc=none`,
+      subject: `Re: ${ref}`,
+      body: `change 1: shorter\n\nRef ${ref}`,
+    }, { now: day(0, 20), readers: [{ name: "SEAT", read: async () => ({ ok: true, text: inboundRead({ items: [{ n: 1, action: "change", note: "shorter" }] }), detail: "ok", reader: "CLAUDE" }) }], redraft: async () => { redrafts += 1; return { ok: true, subject: "Other words", body: "Other words.", detail: "ok" }; } });
+    expect(redrafts).toBe(0);
+    expect(sends.filter((s) => s.to.includes("sequoia@")).at(-1)!.text).toContain("not redrafted, the **2027** words are fixed as approved");
+    expect((await env.WP_OS_DB.prepare("SELECT deal_id, subject, body FROM tlc_drip_message ORDER BY id").all()).results).toEqual(before);
+  });
+
+  it("with the plan loaded, a brand outside it is held before any old-plan email is written", async () => {
     const id = await brandOnPlan("Oldco", false);
     await pass(0);
-    expect((await card(id, 0))!).toMatchObject({ state: "HELD" });
-    expect((await card(id, 0))!.held_reason).toMatch(/pitch/i);
+    expect((await card(id, 0))!).toMatchObject({ state: "HELD", held_reason: WHY_OLD_PLAN });
+    expect(await env.WP_OS_DB.prepare("SELECT body FROM tlc_drip_message WHERE deal_id = ?1").bind(id).first()).toEqual({ body: "" });
     expect(to("oldco")).toEqual([]);
+  });
+
+  it("an old 'you said yes' pitch still waiting is never turned into an email", async () => {
+    const id = await brandOnPlan("Yesco");
+    await sql("UPDATE tlc_deal SET stop_reason = 'REPLIED', next_send_at = NULL WHERE id = ?1", id).run();
+    // The old pitch page and playbook were approved before the plan came in, so the old pitch gate is open here.
+    const h = await contentHashes(env);
+    await set("pitch_approved_hash", h.pitch);
+    await set("playbook_approved_hash", h.playbook);
+    await sql("INSERT INTO tlc_pitch_followup (deal_id, subject, body, state, effect_request_id) VALUES (?1, 'The old pitch', 'Old words.', 'HELD', 'eer_old_pitch')", id).run();
+    await pass(0);
+    expect(await env.WP_OS_DB.prepare("SELECT state, approval_card_id, held_reason FROM tlc_pitch_followup WHERE deal_id = ?1").bind(id).first())
+      .toEqual({ state: "HELD", approval_card_id: null, held_reason: expect.stringMatching(/written before the 2027 plan/) });
+    expect(to("yesco")).toEqual([]);
+    await sql("DELETE FROM tlc_setting WHERE key IN ('pitch_approved_hash', 'playbook_approved_hash')");
   });
 
   for (const [why, brand, stop] of [

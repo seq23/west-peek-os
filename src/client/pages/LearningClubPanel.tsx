@@ -133,6 +133,8 @@ interface TlcV2Draft {
   cc: string[];
   subject: string;
   body: string;
+  /** The follow-ups that go out on this email's approval, as they will be sent. */
+  followups?: Array<{ day: number; text: string }>;
   state: string;
   held_reason: string | null;
   approval_card_id: string | null;
@@ -1343,6 +1345,18 @@ function DraftCard({
           {draft.body}
         </pre>
       </div>
+
+      {(draft.followups ?? []).map((f) => (
+        <div key={f.day} style={{ marginTop: "10px" }}>
+          <div className="small muted" style={{ marginBottom: "4px" }}>Follow-up, day {f.day} (approved with this email):</div>
+          <pre
+            data-testid={`tlc-draft-followup-${draft.id}-${f.day}`}
+            style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0, padding: "12px", borderRadius: "6px", border: "1px solid var(--wp-line)", fontFamily: "inherit", fontSize: "0.92rem", lineHeight: 1.5 }}
+          >
+            {f.text}
+          </pre>
+        </div>
+      ))}
 
       {!canApprove && blockReasons.length > 0 && (
         <div className="notice notice-gate small" style={{ marginTop: "10px" }} data-testid={`tlc-draft-blocked-${draft.id}`}>

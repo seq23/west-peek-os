@@ -304,6 +304,14 @@ describe("approvals are of exact content, partners only; the public pitch needs 
     // Stop sending always works.
     expect((await post("sequoia@westpeek.ventures", { what: "brand_send_off" })).status).toBe(200);
   });
+  it("once the plan's words are loaded, sending turns on without approving the old pitch", async () => {
+    expect((await post("sequoia@westpeek.ventures", { what: "brand_send_on" })).status).toBe(409);
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, stage, firm_scope) VALUES ('tld_planned', 'tlc_2027-03', 'Brand planned', 'Pat Example', 'pat@planned.example', 'https://x.example', 'PITCHED', 'west-peek')").run();
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_words (deal_id, slot, subject, body) VALUES ('tld_planned', 'E1', 'A made-up question', 'A made-up note.')").run();
+    expect((await post("sequoia@westpeek.ventures", { what: "brand_send_on" })).status).toBe(200);
+    expect((await post("sequoia@westpeek.ventures", { what: "brand_send_off" })).status).toBe(200);
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_words WHERE deal_id = 'tld_planned'").run();
+  });
   it("is partners only", async () => {
     const res = await post("nobody@example.com", { what: "brand_send_off" });
     expect([401, 403]).toContain(res.status);

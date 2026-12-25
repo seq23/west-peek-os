@@ -25,6 +25,7 @@ import {
 import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeLine } from "../../shared/tlc/wynnDraftEmail";
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
+import { planLoaded } from "./tlcWords";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { partnerByEmail, partnerByFirmUserId } from "../../shared/registry/partners";
@@ -1885,7 +1886,7 @@ async function sendOnThreadHandsOff(
 export const HANDS_OFF_TRIES = 1;
 export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west-peek", deps: BrandReplyDeps = {}): Promise<string> {
   const { handsOffOn, SAMPLES_FREE_SQL } = await import("./tlcHandsOff");
-  if (!(await handsOffOn(env))) return "";
+  if (!(await handsOffOn(env)) || await planLoaded(env)) return "";
   const { brandGateFor } = await import("./learningClub");
   const gate = await brandGateFor(env);
   if (!gate.open) return "";
@@ -2058,6 +2059,7 @@ const PILOT_INVITE_SUFFIX = "#pilot-invite";
 export async function draftPilotInvites(env: Env, now: Date, firmScope: string): Promise<string> {
   const orders = (await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key LIKE ?1").bind(`${PILOT_INVITE_PREFIX}%`).all<{ key: string; value: string | null }>()).results ?? [];
   const said: string[] = [];
+  const plan = await planLoaded(env);
   for (const o of orders) {
     if ((() => { try { return (JSON.parse(o.value ?? "null") as { state?: string } | null)?.state; } catch { return null; } })() !== "ARMED") continue;
     const r = await env.WP_OS_DB.prepare("SELECT * FROM tlc_brand_reply WHERE id = ?1 AND firm_scope = ?2").bind(o.key.slice(PILOT_INVITE_PREFIX.length), firmScope).first<ReplyRow>();
@@ -2068,11 +2070,13 @@ export async function draftPilotInvites(env: Env, now: Date, firmScope: string):
     const stop = !r || !deal || r.state !== "SENT" || !r.sent_at ? "the answer it follows was never sent"
       : ["DECLINED", "STOPPED"].includes(deal.stage) ? "the deal ended"
       : newer ? "the brand wrote back, so the invitation is not needed"
-      : !pilot ? "no free pilot is coming" : null;
+      : !pilot ? "no free pilot is coming" : plan ? "the 2027 plan replaced this invitation" : null;
     if (stop || !r || !deal || !pilot) { await settle("CANCELLED", stop ?? ""); said.push(`pilot invitation cancelled: ${stop}`); continue; }
+    // A date no room has confirmed is never written to a brand: the invitation waits for one.
+    if (!pilot.confirmed_date) continue;
     const { to, cc } = answerRecipients({ ...r, contact_email: deal.contact_email });
     const who = personWords(to, deal).name;
-    const day = new Date(`${pilot.event_date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+    const day = clubDateWords(pilot);
     const body = signedBrandEmail(pilotInvite({ hi: hiLine(who.includes("@") ? null : who), brand: brandDisplayName(deal.brand), topic: pilot.topic!, day }));
     await env.WP_OS_DB.prepare(
       `INSERT OR IGNORE INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope, kind, send_to, send_cc_json)

@@ -21,7 +21,8 @@ import {
 } from "./tlcState";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { withPilotLine } from "../../shared/tlc/pilot";
-import { BRAND_RESUME_SETTING, BRAND_SEND_SETTING, brandRestartHold } from "../../shared/tlc/learningClub";
+import { BRAND_RESUME_SETTING, BRAND_SEND_SETTING, brandRestartHold, TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
+import { followupsOf } from "./tlcWords";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
@@ -426,6 +427,8 @@ export interface DraftQueueItem {
   cc: string[];
   subject: string;
   body: string;
+  /** Approving email 1 approves these too, so they are shown with it. */
+  followups: Array<{ day: number; text: string }>;
   state: string;
   held_reason: string | null;
   approval_card_id: string | null;
@@ -463,7 +466,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
                   e.month AS event_month, e.event_date, e.topic, e.status AS event_status, e.stage AS event_stage,
                   e.pilot, e.confirmed_date, e.venue_name, e.venue_address, e.rsvp_url, e.locked_at,
                   a.state AS approval_state, a.payload_json AS card_payload_json,
-                  r.sender_address,
+                  r.sender_address, r.payload_json AS effect_payload_json,
                   ac.result AS neverbounce_result
              FROM tlc_drip_message m
              JOIN tlc_deal d ON d.id = m.deal_id
@@ -506,6 +509,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
           locked_at: string | null;
           approval_state: string | null;
           card_payload_json: string | null;
+          effect_payload_json: string | null;
           sender_address: string | null;
           neverbounce_result: string | null;
         }>()
@@ -575,6 +579,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
       cc: Array.isArray(parsedPayload.cc) ? parsedPayload.cc : [],
       subject: row.subject,
       body: row.body,
+      followups: followupsOf(row.effect_payload_json).map((f) => ({ day: TLC_DRIP_DAYS[f.step]!, text: withBrandFooter(f.text) })),
       state: row.state,
       held_reason: row.held_reason,
       approval_card_id: row.approval_card_id,

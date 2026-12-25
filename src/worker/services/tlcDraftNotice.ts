@@ -18,6 +18,7 @@ import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { FOLLOW_UPS_OFF, TLC_DRIP_DAYS, BRAND_EMAIL_ROOM_WORDS, BRAND_GUESTS, carriesInternalNote, TLC_OWNER, TLC_OPT_OUT_LINE, TLC_SAMPLES_OFFER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, dripEmail, monthWords, seatsOf, signedBrandEmail } from "../../shared/tlc/learningClub";
 import { actorForFirmUser, type Actor } from "./authorize";
 import type { DripResult } from "./learningClub";
+import { followupsOf, planLoaded } from "./tlcWords";
 
 /**
  * ONE TLC EMAIL A WEEK, APPROVED BY REPLY (owner, 24 Oct 2026).
@@ -41,6 +42,7 @@ interface PendingDraft {
   kind: ItemKind; message_id: string; card_id: string; subject: string; body: string; step: number; redraft_note: string | null; created_at: string;
   brand: string; contact_name: string | null; contact_email: string; why_fit: string | null; month: string; topic: string | null;
   contact_source_url?: string | null; owner_angle?: string | null; nb_result?: string | null;
+  effect_payload?: string | null;
   /** The brand's samples (made ahead when they can be; email 1 never waits for them) and their preview link. */
   samples_id?: string | null; samples_url?: string | null;
 }
@@ -49,6 +51,7 @@ async function pendingDrafts(env: Env, firmScope: string): Promise<PendingDraft[
   const drip = (await env.WP_OS_DB.prepare(
     `SELECT 'drip' AS kind, m.id AS message_id, m.approval_card_id AS card_id, m.subject, m.body, m.step, m.redraft_note, m.created_at,
             d.brand, d.contact_name, d.contact_email, d.why_fit, e.month, e.topic, d.contact_source_url, d.owner_angle,
+            (SELECT r.payload_json FROM external_effect_request r WHERE r.id = m.effect_request_id) AS effect_payload,
             (SELECT c.result FROM tlc_address_check c WHERE c.email = lower(d.contact_email)) AS nb_result,
             (SELECT s.id FROM tlc_samples s WHERE s.deal_id = d.id AND s.state IN ('READY','SENT') AND s.pdf_r2_key IS NOT NULL) AS samples_id
        FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN tlc_event e ON e.id = d.event_id
@@ -148,6 +151,8 @@ function listOf(all: readonly PendingDraft[]): { items: NoticeItem[]; sections: 
     "",
     // Exactly what goes out, the mailing-address footer included (the executor adds it to any older draft too).
     withBrandFooter(d.body),
+    // Approving email 1 approves its follow-ups too, so the owner reads all of them here.
+    ...followupsOf(d.effect_payload).flatMap((f) => ["", `── Follow-up, day ${TLC_DRIP_DAYS[f.step]} (approved with email 1) ──`, "", withBrandFooter(f.text)]),
     ...(d.kind === "drip" && d.step === 0
       && d.samples_url
       ? ["", `THE 3-PAGE SAMPLES PDF, for when they reply (no email in the sequence attaches it): ${d.samples_url}`]
@@ -433,6 +438,8 @@ export async function applyTlcDraftReply(
     const row = (await env.WP_OS_DB.prepare(
       "SELECT m.subject, m.body, m.step, d.id AS deal_id, d.brand, d.contact_email, d.drip_step FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE m.id = ?1",
     ).bind(it.message_id).first<{ subject: string; body: string; deal_id: string; brand: string; contact_email: string; drip_step: number; step: number }>())!;
+    // The 2027 words are stored word for word; a redraft would be other words, or the old plan's.
+    if (await planLoaded(env)) { lines.problems.push(`${label(it)}: not redrafted, the 2027 words are fixed as approved; it is unchanged`); continue; }
     const { brandGateFor, fileDraft } = await import("./learningClub");
     // The same gate as the drip: a redraft is filed only while brand sending is approved and on.
     const gate = await brandGateFor(env);

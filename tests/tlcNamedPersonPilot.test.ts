@@ -398,6 +398,8 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
   beforeEach(async () => {
     await emailed("pine", { brand: "Pinecone", contact_name: "Mo Diaz", contact_email: "mo@pine.example", stop_reason: "REPLIED", next_send_at: null, people_json: JSON.stringify({ "ana@pine.example": { name: "Ana Ruiz", role: "VP Marketing" } }) });
     await insert("tlc_brand_reply", price);
+    // An invitation names a date, so it is written only once a room has confirmed one.
+    await t.db.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE id = 'tlc_2027-02'").run(); // February is the pilot once 0331 runs
   });
   const invite = () => t.db.prepare("SELECT * FROM tlc_brand_reply WHERE kind = ?1").bind(PILOT_INVITE).all<Record<string, string>>().then((r) => r.results);
 
@@ -423,6 +425,8 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
     await run("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
     const { applyBrandReplyApproval } = await import("../src/worker/services/tlcBrandReply");
+    // As drafted it still asks about the quarterly series, which the next test holds back; drop that line here.
+    await run("UPDATE tlc_brand_reply SET draft_body = replace(draft_body, ?1, '') WHERE kind = ?2", "And is the quarterly series still interesting to you? A one-line reply is plenty.", PILOT_INVITE);
     const row = (await invite())[0]!;
     const queries: string[] = [];
     const thread = async (_e: Env, w: { query: string } | { id: string }) => { queries.push(JSON.stringify(w)); return { threadId: "th_1", messageId: "<their-msg@mail.example>", references: [], subject: "Re: hello" } as never; };
@@ -431,6 +435,37 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
     expect(said.handled).toBe(true);
     expect(queries.join()).toContain("rfc822msgid:their-msg@mail.example\"");
     expect(toBrands().map((s) => s.to)).toEqual(["ana@pine.example"]);
+  });
+
+  it("as drafted it does not go even on her yes: it still asks about the old quarterly series", async () => {
+    await migrate0331();
+    await run("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')");
+    await run("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
+    const { applyBrandReplyApproval } = await import("../src/worker/services/tlcBrandReply");
+    const row = (await invite())[0]!;
+    expect(row.draft_body).toContain("quarterly series");
+    const said = await applyBrandReplyApproval(env, { fromHeader: "Her <sequoia@westpeek.ventures>", authenticationResults: `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek.ventures header.s=s1; spf=pass smtp.mailfrom=sequoia@westpeek.ventures; dmarc=pass header.from=westpeek.ventures`, subject: `Re: ${row.notice_ref}`, body: `approved\n\nRef ${row.notice_ref}` }, { now: at(0.1), mailbox: null, thread: async () => ({ threadId: "th_1", messageId: "<their-msg@mail.example>", references: [], subject: "Re: hello" }) as never });
+    expect(said.detail).toContain("old six-evening series");
+    expect(toBrands()).toEqual([]);
+  });
+
+  it("waits, written to nobody, while no room has confirmed the date", async () => {
+    await migrate0331();
+    await run("UPDATE tlc_event SET confirmed_date = NULL WHERE pilot = 1");
+    await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
+    expect(await invite()).toEqual([]);
+    const order = await t.db.prepare("SELECT value FROM tlc_setting WHERE key LIKE 'brand_pilot_invite:%'").first<{ value: string }>();
+    expect(order!.value).toContain("ARMED");
+  });
+
+  it("is cancelled once the 2027 plan's words are loaded", async () => {
+    await migrate0331();
+    await run("INSERT INTO tlc_words (deal_id, slot, subject, body) VALUES ('pine', 'E1', 'A made-up question', 'A made-up note.')");
+    await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
+    expect(await invite()).toEqual([]);
+    const order = await t.db.prepare("SELECT value FROM tlc_setting WHERE key LIKE 'brand_pilot_invite:%'").first<{ value: string }>();
+    expect(order!.value).toContain("the 2027 plan replaced this invitation");
   });
 
   it("is cancelled when they wrote back or no pilot is coming", async () => {

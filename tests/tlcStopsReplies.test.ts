@@ -43,6 +43,10 @@ async function answered(dealId: string, brand: string, email: string, read?: [] 
   ).bind(dealId, brand, email).run();
   await recordBrandMail(env, { from: `Pat <${email}>`, subject: `Re: ${brand} + a small room in New York`, now: SENT_AT });
   await recordBrandReplyText(env, { from: `Pat <${email}>`, subject: `Re: ${brand} + a small room in New York`, text: "Hi,\n\nWhat do you have in mind?", messageId: `<${dealId}@brand.example>`, now: SENT_AT });
+  // The old template's six-evening line is refused at the send door (tlcSendGuard), with its own tests. These tests are
+  // about the switches and the stops, so the draft they approve carries no such line.
+  const draft = (await env.WP_OS_DB.prepare("SELECT draft_body FROM tlc_brand_reply WHERE deal_id = ?1").bind(dealId).first<{ draft_body: string }>())!.draft_body;
+  await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET draft_body = ?2 WHERE deal_id = ?1").bind(dealId, draft.split("\n").filter((l) => !/series/i.test(l)).join("\n")).run();
   const ref = (await row(dealId))!.notice_ref;
   const out = await applyBrandReplyApproval(env, { fromHeader: `Her <${SEQUOIA}>`, authenticationResults: auth(SEQUOIA), subject: `Re: ${brand} Reply · v1 · ready for your OK · ${ref}`, body: "approved" }, { now: SENT_AT, drafter, ...(read ? { read } : {}) });
   return out.detail;

@@ -185,6 +185,9 @@ describe("a brand replied", () => {
     expect((await herReply(`approved\n\nRef ${ref}`, ref, APPROVER, `${TRUSTED_AUTHSERV_ID}; dkim=fail; spf=fail smtp.mailfrom=${APPROVER}; dmarc=fail`)).handled).toBe(false);
     expect(sends).toHaveLength(0);
 
+    // The standing offer still sketches the old series of six, which is held at the send door; this case is about who
+    // may approve and how often it goes, so the offer comes out of the drafts first.
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET draft_body = replace(draft_body, ?1, '')").bind(THREE_THINGS_OFFER).run();
     for (const r of refs) await scooterApproves(r);
     expect(sends.filter((s) => s.to.endsWith(".example"))).toHaveLength(0);
     for (const r of refs) expect((await herReply(`Approved\n\nOn Tue, Wynn wrote:\n> Ref ${r}`, r)).handled).toBe(true);
@@ -437,15 +440,16 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(pageHtml).toContain("Making it remember");
     sends.length = 0;
     const ref = await refOf("tld_samp");
-    expect((await approve(e, ref, { samples: { renderPdf } })).handled).toBe(true);
+    const said = await approve(e, ref, { samples: { renderPdf } });
+    expect(said.handled).toBe(true);
     // ONE PDF, made from exactly what the page showed.
     expect(rendered).toHaveLength(1);
     expect(sheets(rendered[0]!)).toBe(sheets(pageHtml));
-    const toBrand = sends.filter((x) => x.to.includes("sample.example"));
-    expect(toBrand).toHaveLength(1);
-    expect(toBrand[0]!.text).toContain("The Learning Club - Build Your First AI Agent - Sample Co.pdf");
+    // This sheet and its covering words are from the old series plan, so even her yes does not send them.
+    expect(said.detail).toContain("old six-evening series");
+    expect(sends.filter((x) => x.to.includes("sample.example"))).toHaveLength(0);
     const row = (await e.WP_OS_DB.prepare("SELECT state, pdf_r2_key, pdf_name FROM tlc_samples WHERE deal_id = 'tld_samp'").first<{ state: string; pdf_r2_key: string | null; pdf_name: string }>())!;
-    expect(row.state).toBe("SENT");
+    expect(row.state).not.toBe("SENT");
     expect(row.pdf_r2_key).toBeTruthy();
     expect(row.pdf_name).toBe("The Learning Club - Build Your First AI Agent - Sample Co.pdf");
     // A second "approved" sends nothing again and makes no second PDF.

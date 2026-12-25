@@ -28,7 +28,8 @@ const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", pr
 const auth = (address: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${address.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${address}; dmarc=pass header.from=${address.split("@")[1]}`;
 const SENT_AT = new Date("2026-11-10T15:00:00.000Z");
 const days = (n: number) => new Date(SENT_AT.getTime() + n * 86_400_000);
-const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\nThanks for asking about ${i.topic}. ${THREE_THINGS_OFFER}`, detail: "ok" });
+/** No standing offer in the draft: that offer still sketches the old series of six, which is held (tested below). */
+const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\nThanks for asking about ${i.topic}. Happy to walk you through the evening.`, detail: "ok" });
 // What her mailbox holds beyond each brand message itself: nothing, unless a test says so.
 let notInMailbox = new Set<string>();
 let search: (query: string) => FakeMessage | null = () => null;
@@ -157,6 +158,16 @@ describe("the same email again, once, after 7 quiet days, on her word", () => {
     await resendUnanswered(env, days(8), "west-peek", true);
     await resendUnanswered(env, days(30), "west-peek", true);
     expect(toBrand).toHaveLength(1);
+  });
+
+  it("an email that went with the old series wording is never sent again, armed or not", async () => {
+    const a = await armed("tld_series", "Series Co", "pat@seriesco.example");
+    await env.WP_OS_DB.prepare("UPDATE external_effect_request SET payload_json = json_set(payload_json, '$.text', json_extract(payload_json, '$.text') || ?2) WHERE id = (SELECT effect_request_id FROM tlc_brand_reply WHERE id = ?1)")
+      .bind(a.id, "\n\nWe could also run a series of six.").run();
+    expect(await resendUnanswered(env, days(7), "west-peek", true)).toContain("old six-evening series");
+    expect(toBrand).toHaveLength(0);
+    // Parked, so the later cases count only their own order.
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(`${RESEND_SETTING_PREFIX}${a.id}`).run();
   });
 
   it("an answer nobody armed is never sent again, however long the brand is quiet", async () => {

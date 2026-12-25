@@ -44,6 +44,8 @@ export interface TlcClubView {
   angle: string | null;
   month: string;
   eventDate: string;
+  /** What to say instead of `eventDate` while no room has confirmed it. */
+  dateWords?: string | null;
   slot: string;
   whyNow: string | null;
   sources: ReadonlyArray<{ title: string; url: string }>;
@@ -289,6 +291,9 @@ const PHYSICAL = /\b(drinks?|beverages?|spirits?|aperitifs?|wine|beer|zero[- ]pr
 export const brandRuleKey = (brand: string): string => brand.replace(/\s*\([^()]*\)/g, "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "");
 const SERIES_ASK = /\bseries of six\b|\bsix[- ](?:room|club|month) series\b|\bsix rooms\b/i;
 
+/** Our own old words for the six-evening series. The 2027 plan sells at most two evenings ahead, so no email carries them. PURE. */
+export const offersOldSeries = (ownEmail: string): boolean => /\bseries of (?:six|6)\b|\bsix[- ](?:room|club|month|evening) series\b|\bsix rooms\b|\bquarterly series\b/i.test(ownEmail);
+
 /** The sponsor view of a deal, from its own row and Wynn's rules. PURE. */
 export function sponsorOf(
   deal: { brand: string; category?: string | null; why_fit?: string | null; owner_angle?: string | null; large_brand?: number | boolean | null; offer_json?: string | null; series_json?: string | null; sheet_json?: string | null },
@@ -515,7 +520,7 @@ export function clubRisks(v: TlcInternalView): string[] {
   const out = [...safetyLines(v.topic, `${v.angle ?? ""} ${v.handsOn ?? ""} ${v.aiSegment ?? ""}`)];
   const raw = `${v.angle ?? ""} ${v.whyNow ?? ""}`;
   if (/dry january/i.test(raw)) out.push('"Dry January" is a possible trademark: the brand pitch never uses it as our words.');
-  if (/proposed date/i.test(v.angle ?? "")) out.push(`The packet proposed a different date; the club is set for ${clubWhen(v.eventDate, v.slot)}.`);
+  if (/proposed date/i.test(v.angle ?? "")) out.push(`The packet proposed a different date; ${v.dateWords ? `the club's ${v.dateWords}` : `the club is set for ${clubWhen(v.eventDate, v.slot)}`}.`);
   if (/running on their own|working automations|guarantee/i.test(`${v.angle ?? ""} ${v.takeHome ?? ""}`)) out.push("The packet promised a set result; the brand pitch leaves that out.");
   for (const c of competingCategories(v.categories)) out.push(`Sponsors must not compete: ${c}.`);
   for (const p of sponsorMixProblems(v.month, v.categories)) out.push(`Sponsor rule: ${p}.`);
@@ -541,7 +546,7 @@ export function renderInternalOnePager(v: TlcInternalView): string {
     `Internal: ${v.topic}`,
     `${mast("Internal one-pager · for Sequoia · not for brands")}
 <h1>${esc(v.topic)}</h1>
-<p class="when">${esc(clubWhen(v.eventDate, v.slot))} · New York City · where the idea came from: ${esc(origin)}${v.decidedBy ? ` · ${esc(v.decidedBy)}` : ""}</p>
+<p class="when">${esc(v.dateWords ?? clubWhen(v.eventDate, v.slot))} · New York City · where the idea came from: ${esc(origin)}${v.decidedBy ? ` · ${esc(v.decidedBy)}` : ""}</p>
 <p class="lede">${esc(internalSafe(v.angle))}</p>
 <h2>Why now</h2>
 <p>${esc(internalSafe(v.whyNow))}</p>

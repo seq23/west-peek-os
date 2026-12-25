@@ -5,7 +5,7 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText } from "../src/worker/services/learningClub";
 import { applyBrandReplyApproval, approvalWords, changedLines, sendReplyApprovals, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
-import { THREE_THINGS_OFFER, classifyBrandReply } from "../src/shared/tlc/brandReply";
+import { classifyBrandReply } from "../src/shared/tlc/brandReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
@@ -27,7 +27,8 @@ const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", pr
 const auth = (address: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${address.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${address}; dmarc=pass header.from=${address.split("@")[1]}`;
 const AT = new Date("2026-11-10T15:00:00.000Z");
 // Wynn's fake model: a redraft answers every partner's note with a change line, by name (her 7 Nov rule).
-const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\n${i.note ? `Redrafted for ${(i.notes ?? []).length} notes.` : `Thanks for asking about ${i.topic}.`} ${THREE_THINGS_OFFER}`, detail: "ok", changes: (i.notes ?? []).map((n) => ({ who: n.who, note: n.note.slice(0, 40), done: "applied" })) });
+/** No standing offer in the draft: that offer still sketches the old series of six, which is held (tlcBrandResend). */
+const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\n${i.note ? `Redrafted for ${(i.notes ?? []).length} notes.` : `Thanks for asking about ${i.topic}.`} Happy to walk you through the evening.`, detail: "ok", changes: (i.notes ?? []).map((n) => ({ who: n.who, note: n.note.slice(0, 40), done: "applied" })) });
 const PDF = { renderPdf: async () => ({ pdfBase64: btoa("%PDF-1.4 sheet"), reason: null }) } as never;
 const toBrand = () => sends.filter((s) => s.via === "gmail");
 const toUs = () => sends.filter((s) => s.via === "resend");

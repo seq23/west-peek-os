@@ -9,6 +9,7 @@ import { isPilot, PILOT_GUESTS, PILOT_TAKES_SPONSORS, PILOT_WORDS } from "../../
 import { needsNameCount } from "./tlcNamedPerson";
 import { isoWeekOf } from "./jobs";
 import { wallClockIn } from "../../shared/time/zonedClock";
+import { planLoaded } from "./tlcWords";
 
 /**
  * WYNN'S MONDAY ROUNDUP (owner's ask, 31 Oct 2026). One email a week, Monday from ROUNDUP_LOCAL (08:30 Central), to Sequoia only
@@ -97,6 +98,8 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
   const firstSent = (await db.prepare("SELECT MIN(sent_at) AS at FROM tlc_drip_message WHERE state = 'SENT'").first<{ at: string | null }>())?.at ?? null;
   const weeks = firstSent ? Math.floor((now.getTime() - Date.parse(firstSent)) / (7 * 86_400_000)) + 1 : 0;
   const paceDue = Math.min(TLC_EMAILED_TARGET, weeks * TLC_WEEKLY_PACE);
+  // Under the 2027 plan the old per-club target, pace and free pilot are not said.
+  const plan = await planLoaded(env);
 
   const yours: string[] = [];
   if (pending > 0) {
@@ -141,9 +144,9 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
     const people = await needsNameCount(env, ev.id);
     needName += isPilot(ev) && !PILOT_TAKES_SPONSORS ? 0 : people.listed;
     heldForName += people.held;
-    if (isPilot(ev)) {
+    if (isPilot(ev) && !plan) {
       // A free pilot has no sponsor target, so no goal, pace, switch or go/no-go line is said about it.
-      clubSections.push({ label, bullets: [PILOT_TAKES_SPONSORS ? `${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. Wynn pitches brands for it like any club.` : `${dayWords(ev.event_date)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker looks for a free room once a sponsor has agreed in writing; until then it has no room. Nothing is booked.", ...stageLines] });
+      clubSections.push({ label, bullets: [PILOT_TAKES_SPONSORS ? `${clubDateWords(ev)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. Wynn pitches brands for it like any club.` : `${clubDateWords(ev)}. A free pilot: ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. It goes ahead without a sponsor, and Wynn is not pitching brands for it.`, ev.booking_pack_at ? "Parker has sent you the free rooms he found. Nothing is booked." : "Parker looks for a free room once a sponsor has agreed in writing; until then it has no room. Nothing is booked.", ...stageLines] });
       continue;
     }
     const backup = backupOf(ev);
@@ -155,9 +158,9 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
     clubSections.push({
       label,
       bullets: [
-        `${clubDateWords(ev)}. Backup topic: ${backup?.topic ?? "none"}.`,
-        `Topic switch by ${ev.switch_deadline ? dayWords(ev.switch_deadline) : "no date set"}. ${ev.confirmed_date ? `Go/no-go ${dayWords(gng)}.` : "No go/no-go date until a room is booked."}`,
-        `Emailed ${brandsEmailed} of about ${TLC_EMAILED_TARGET} brands; the pace of ${TLC_WEEKLY_PACE} a week puts it at ${paceDue} by now. ${replies} repl${replies === 1 ? "y" : "ies"}.`,
+        plan ? `${clubDateWords(ev)}.` : `${clubDateWords(ev)}. Backup topic: ${backup?.topic ?? "none"}.`,
+        ...(plan ? (ev.confirmed_date ? [`Go/no-go ${dayWords(gng)}.`] : []) : [`Topic switch by ${ev.switch_deadline ? dayWords(ev.switch_deadline) : "no date set"}. ${ev.confirmed_date ? `Go/no-go ${dayWords(gng)}.` : "No go/no-go date until a room is booked."}`]),
+        plan ? `Emailed ${brandsEmailed} brand${brandsEmailed === 1 ? "" : "s"}. ${replies} repl${replies === 1 ? "y" : "ies"}.` : `Emailed ${brandsEmailed} of about ${TLC_EMAILED_TARGET} brands; the pace of ${TLC_WEEKLY_PACE} a week puts it at ${paceDue} by now. ${replies} repl${replies === 1 ? "y" : "ies"}.`,
         `Committed: ${usd(cash)} cash and ${usd(inKind)} in kind. One signed sponsor is enough; at most ${TLC_MAX_SPONSORS_PER_EVENING}.`,
         ...stageLines,
       ],
