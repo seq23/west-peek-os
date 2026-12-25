@@ -17,10 +17,13 @@ import { replyIntent } from "./helpers/aiShapes";
  * ("Option B: brand emails on"). A chief may not ask that, and a partner's email to Wren can still turn them off.
  */
 
-// No model answers anywhere in this file unless a test swaps the reader in: the structure check is what runs then.
+// No model answers anywhere in this file unless a test says what one replies: the structure check is what runs then.
+const model = vi.hoisted(() => ({ says: null as string | null }));
 vi.mock("../src/worker/ai/runAi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/worker/ai/runAi")>()),
-  runAi: async () => ({ run: { id: "run_none", status: "FAILED", output_text: null, failure_reason: "no model in this test" } }),
+  runAi: async () => ({ run: model.says === null
+    ? { id: "run_none", status: "FAILED", output_text: null, failure_reason: "no model in this test" }
+    : { id: "run_model", status: "COMPLETED", output_text: model.says, failure_reason: null } }),
 }));
 
 const SEQUOIA = "sequoia@westpeek.ventures";
@@ -60,7 +63,7 @@ beforeEach(async () => {
   });
   await setSwitch("on");
 });
-afterEach(() => { setBrandAskReader(null); vi.unstubAllGlobals(); });
+afterEach(() => { model.says = null; setBrandAskReader(null); vi.unstubAllGlobals(); });
 
 async function setSwitch(value: "on" | "off", by = "fu_sequoia_taylor") {
   await t.db.prepare(`INSERT INTO tlc_setting (key, value, set_by, set_at) VALUES ('brand_send', ?1, ?2, '2026-12-25T21:03:00.000Z')
@@ -136,6 +139,17 @@ describe("a chief never asks a partner to turn brand emails on", () => {
     setBrandAskReader(async () => true);
     const worded = { words: "Should sponsors start hearing from us again?", why: "March has none", options: ["go ahead", "hold"] };
     expect((await tool(runId, "save_ask", question(worded))).body).toMatchObject({ ok: false, code: REFUSED });
+  });
+
+  it("the live first read is what decides: its answer is used, and a reply that is not the answer falls back", async () => {
+    const { runId } = await emailedWren("Sponsor question for the first read.");
+    model.says = '{"turns_brand_sending_on": false}';
+    expect((await tool(runId, "save_ask", question(THE_ASK))).body).toMatchObject({ ok: true });
+    model.says = '{"turns_brand_sending_on": true}';
+    const worded = { words: "Should sponsors start hearing from us again?", why: "March has none", options: ["go ahead", "hold"] };
+    expect((await tool(runId, "save_ask", question(worded))).body).toMatchObject({ ok: false, code: REFUSED });
+    model.says = "I am not sure.";
+    expect((await tool(runId, "save_ask", question(THE_ASK))).body).toMatchObject({ ok: false, code: REFUSED });
   });
 
   it("with no model, a question about turning brand emails OFF, or about which brand, still goes", async () => {
