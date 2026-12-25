@@ -130,6 +130,14 @@ describe("the finder covers clubs that are not open yet", () => {
     await runBatch(NOW);
     expect(prompts.some((p) => p.includes("June 2027") || p.includes("April 2027: \""))).toBe(false);
   });
+
+  it("searches a club six months out and not one seven months out", async () => {
+    await addEvent("evjune", "2027-06", "2027-06-17", "Six months out topic", "PLANNING");
+    await addEvent("evjuly", "2027-07", "2027-07-15", "Seven months out topic", "PLANNING");
+    await runBatch(NOW);
+    expect(prompts.some((p) => p.includes("Six months out topic"))).toBe(true);
+    expect(prompts.some((p) => p.includes("Seven months out topic"))).toBe(false);
+  });
 });
 
 describe("a brand gets in only with a public fact that it can afford $10,000", () => {
