@@ -7,7 +7,7 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { applyGoNoGo, contentHashes, recordBrandReplyText, runDrip, runTlcDaily, type TlcEventRow } from "../src/worker/services/learningClub";
 import { handOverDroppedClub } from "../src/worker/services/tlcEscalation";
-import { replyClubBlock } from "../src/worker/services/tlcSendChecks";
+import { dripHoldReason, replyClubBlock } from "../src/worker/services/tlcSendChecks";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 
 /**
@@ -131,6 +131,10 @@ describe("a dropped month", () => {
     expect(alike(moved.subject, "Fresh Co")).toBe(alike(plain.subject, "Native Co"));
     expect(alike(moved.body, "Fresh Co")).toBe(alike(plain.body, "Native Co"));
     expect(moved.body).not.toContain("March");
+    // The same note passes the drip check for April and is refused for the dropped March.
+    const to = { contact_email: "pat@freshco.example", contact_source_url: "https://freshco.example/team" };
+    expect(dripHoldReason(await club("tlc_2027-04"), to, `${moved.subject}\n${moved.body}`)).toBeNull();
+    expect(dripHoldReason(await club("tlc_2027-03"), to, `${moved.subject}\n${moved.body}`)).not.toBeNull();
   }, 60_000);
 
   it("a brand that answers is always put in front of someone", async () => {
