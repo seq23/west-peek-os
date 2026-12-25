@@ -110,6 +110,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   sends.length = 0;
+  terms = { money: false, lock_in: false };
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
@@ -129,10 +130,15 @@ async function brand(name: string, words: Record<string, string | null> = {}) {
 }
 
 const rendered: string[] = [];
+/** What the stub model says when asked whether an answer talks money or locks the brand in. */
+let terms = { money: false, lock_in: false };
 const deps = (pageCount = 1, down = false): BrandReplyDeps => ({
   read: [{
     name: "stub",
-    read: async () => (down ? { ok: false, detail: "the model is down", text: "" } : { ok: true, detail: "", text: inboundRead({ we_owe: "an answer", intent: "question" }) }),
+    read: async (_env: unknown, input: { output?: { name: string } }) => {
+      if (down) return { ok: false, detail: "the model is down", text: "" };
+      return { ok: true, detail: "", text: input.output?.name === "sponsor_deal_terms" ? JSON.stringify(terms) : inboundRead({ we_owe: "an answer", intent: "question" }) };
+    },
   }] as BrandReplyDeps["read"],
   mailbox: null,
   samples: {
@@ -155,7 +161,7 @@ const draft = (id: string) => sql("SELECT * FROM tlc_brand_reply WHERE id = ?1",
 const files = (d: Draft) => (JSON.parse(d.attachments_json ?? "[]") as { name?: string }[]);
 const toBrand = (b: { email: string }) => sends.filter((s) => s.to.includes(b.email));
 const toHim = () => sends.filter((s) => s.to.includes("scooter@"));
-const approve = (id: string, who: string) => decideBrandReplyInApp(env, id, who, { decision: "approve" }, deps(1, true));
+const approve = (id: string, who: string, down = false) => decideBrandReplyInApp(env, id, who, { decision: "approve" }, deps(1, down));
 
 const storedFor = async (dealId: string) =>
   new Map((((await sql("SELECT slot, body FROM tlc_words WHERE deal_id = ?1", dealId).all<{ slot: string; body: string }>()).results) ?? []).map((r) => [r.slot, r.body]));
@@ -231,8 +237,8 @@ describe("a reply on the plan is held for Wren with no answer written", () => {
   });
 });
 
-describe("the sheet goes with the first written answer, and Scooter is first asked then", () => {
-  it("her yes moves it to both partners, his yes sends it with the sheet, and only then", async () => {
+describe("the sheet goes with the first written answer, and only money or a lock-in goes to both partners", () => {
+  it("the sheet at the standard price goes on her yes alone, and he hears nothing", async () => {
     const b = await brand("Fullpath");
     rendered.length = 0;
     const d = await withSheet(b);
@@ -244,17 +250,12 @@ describe("the sheet goes with the first written answer, and Scooter is first ask
     await sendReplyApprovals(env, new Date());
     expect(toHim()).toHaveLength(0);
     expect((await approve(d.id, SHE)).ok).toBe(true);
-    expect((await draft(d.id))!.round).toBe("PARTNERS");
-    expect(toHim().length).toBeGreaterThan(0);
-    expect(toBrand(b)).toHaveLength(0);
-    await approve(d.id, SHE);
-    expect(toBrand(b)).toHaveLength(0);
-    await approve(d.id, HE);
     expect((await draft(d.id))!.state).toBe("SENT");
     expect(toBrand(b)).toHaveLength(1);
     expect(toBrand(b)[0]!.raw).toContain("West-Peek-Sponsor-Sheet-Fullpath.pdf");
+    expect(toHim()).toHaveLength(0);
 
-    // The sheet has gone once: the next answer carries no file and no price, so it is her yes alone.
+    // The sheet has gone once: the next answer carries no file, and it is her yes alone again.
     sends.length = 0;
     const next = await written(b, [], "When is it?");
     await sendReplyApprovals(env, new Date());
@@ -263,14 +264,36 @@ describe("the sheet goes with the first written answer, and Scooter is first ask
     expect(toBrand(b)).toHaveLength(1);
   });
 
+  it("a question about a two-evening deal goes to both partners, and nothing reaches the brand until both say yes", async () => {
+    const b = await brand("Twonight");
+    const d = await written(b, [await sheetFor(b)], "What would a two-evening deal cost?");
+    terms = { money: true, lock_in: false };
+    await sendReplyApprovals(env, new Date());
+    expect(toHim()).toHaveLength(0);
+    expect((await approve(d.id, SHE)).ok).toBe(true);
+    expect((await draft(d.id))!.round).toBe("PARTNERS");
+    expect(toHim().length).toBeGreaterThan(0);
+    await approve(d.id, SHE);
+    expect(toBrand(b)).toHaveLength(0);
+    await approve(d.id, HE);
+    expect((await draft(d.id))!.state).toBe("SENT");
+    expect(toBrand(b)).toHaveLength(1);
+  });
+
+  it("with no model to read it, the answer goes to both partners and not to the brand", async () => {
+    const b = await brand("Nomodel");
+    const d = await withSheet(b);
+    await sendReplyApprovals(env, new Date());
+    expect((await approve(d.id, SHE, true)).ok).toBe(true);
+    expect((await draft(d.id))!.round).toBe("PARTNERS");
+    expect(toBrand(b)).toHaveLength(0);
+  });
+
   it("an answer that locks them in, with no figure and no file, goes only after both yeses", async () => {
     const b = await brand("Lockin");
     const first = await withSheet(b);
     await sendReplyApprovals(env, new Date());
-    // Her yes moves it to both partners; the round then needs each of them.
     await approve(first.id, SHE);
-    await approve(first.id, SHE);
-    await approve(first.id, HE);
     expect((await draft(first.id))!.state).toBe("SENT");
     sends.length = 0;
 
@@ -295,8 +318,6 @@ describe("the sheet goes with the first written answer, and Scooter is first ask
     const first = await withSheet(b);
     await sendReplyApprovals(env, new Date());
     await approve(first.id, SHE);
-    await approve(first.id, SHE);
-    await approve(first.id, HE);
     expect((await draft(first.id))!.state).toBe("SENT");
     const d = await written(b, [], "Can we lock it?");
     await sql("UPDATE tlc_brand_reply SET draft_body = ?2, round = 'PARTNERS' WHERE id = ?1", d.id, "Yes. Your date is confirmed.").run();

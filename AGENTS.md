@@ -76,9 +76,12 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   Scooter gets no TLC or Rooms pitch, follow-up or reply traffic; ordinary mail at the standard terms goes once the gates
   pass (the first of each kind still waits for Sequoia's yes); anything negotiating money or locking a brand in needs
   BOTH partners' recorded yes. **Built so far:** on 2027-plan answers the final-word locks
-  (`src/shared/tlc/finalLocks.ts`) let a money or lock-in answer out only with both yeses recorded. **Not built:** taking
-  Scooter off the partner rounds and notices, ordinary mail going without her yes (today every sponsor email still waits
-  for it), and the AI disclosure line. TLC hands-off mode (`src/shared/tlc/handsOff.ts`) stays off.
+  (`src/shared/tlc/finalLocks.ts`) let a money or lock-in answer out only with both yeses recorded, and at her yes a
+  model reads their email and our answer together (`src/worker/services/tlcTermsRead.ts`): money or a lock-in moves it
+  to both, no read means both, and anything else (the sheet at the standard price included) goes on her yes without
+  him. An older deal (no 2027 words) still goes to both on any price. **Not built:** ordinary mail going without her yes
+  (today every sponsor email still waits for it) and the AI disclosure line. TLC hands-off mode
+  (`src/shared/tlc/handsOff.ts`) stays off.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
   nothing for ten days (14 Dec 2026).

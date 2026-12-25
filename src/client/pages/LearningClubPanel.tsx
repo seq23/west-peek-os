@@ -178,6 +178,10 @@ interface TlcV2Reply {
   state: string;
   round: "OWNER" | "PARTNERS";
   pricing: boolean;
+  /** An answer to a brand on the plan: a model reads at her yes whether it talks money or locks them in. */
+  plan: boolean;
+  /** Its words already say it needs both partners. */
+  both: boolean;
   needed: string[];
   answered: string;
   held_reason: string | null;
@@ -1139,11 +1143,13 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
       onChanged();
     } else setMsg({ kind: "bad", text: res.data?.detail ?? res.data?.error ?? "Could not record that." });
   };
-  const approveWords = reply.pricing && reply.round === "OWNER"
+  const approveWords = reply.both && reply.round === "OWNER"
     ? "Approve (then both partners approve)"
-    : reply.books_call
-      ? "Approve, send, and book the call"
-      : "Approve & send";
+    : reply.plan && reply.round === "OWNER"
+      ? "Approve (money talk goes to both partners first)"
+      : reply.books_call
+        ? "Approve, send, and book the call"
+        : "Approve & send";
   return (
     <section className="card" data-testid={`tlc-reply-card-${reply.id}`}>
       <div className="rooms-card-head">
