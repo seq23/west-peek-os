@@ -263,6 +263,54 @@ describe("the sheet goes with the first written answer, and Scooter is first ask
     expect(toBrand(b)).toHaveLength(1);
   });
 
+  it("an answer that locks them in, with no figure and no file, goes only after both yeses", async () => {
+    const b = await brand("Lockin");
+    const first = await withSheet(b);
+    await sendReplyApprovals(env, new Date());
+    // Her yes moves it to both partners; the round then needs each of them.
+    await approve(first.id, SHE);
+    await approve(first.id, SHE);
+    await approve(first.id, HE);
+    expect((await draft(first.id))!.state).toBe("SENT");
+    sends.length = 0;
+
+    const d = await written(b, [], "Can we lock it?");
+    await sql("UPDATE tlc_brand_reply SET draft_body = ?2 WHERE id = ?1", d.id, "Yes. Your date is confirmed.").run();
+    const row = async () => ({ ...(await draft(d.id))!, deal_id: b.id });
+    expect(await planSendRefusal(env, await row())).toEqual(expect.any(String));
+    await sendReplyApprovals(env, new Date());
+    expect((await approve(d.id, SHE)).ok).toBe(true);
+    expect((await draft(d.id))!.round).toBe("PARTNERS");
+    expect(toHim().length).toBeGreaterThan(0);
+    await approve(d.id, SHE);
+    expect(await planSendRefusal(env, await row())).toEqual(expect.any(String));
+    expect(toBrand(b)).toHaveLength(0);
+    await approve(d.id, HE);
+    expect((await draft(d.id))!.state).toBe("SENT");
+    expect(toBrand(b)).toHaveLength(1);
+  });
+
+  it("the lock opens on the recorded yeses of both partners, never on the round alone", async () => {
+    const b = await brand("Forged");
+    const first = await withSheet(b);
+    await sendReplyApprovals(env, new Date());
+    await approve(first.id, SHE);
+    await approve(first.id, SHE);
+    await approve(first.id, HE);
+    expect((await draft(first.id))!.state).toBe("SENT");
+    const d = await written(b, [], "Can we lock it?");
+    await sql("UPDATE tlc_brand_reply SET draft_body = ?2, round = 'PARTNERS' WHERE id = ?1", d.id, "Yes. Your date is confirmed.").run();
+    const refusal = async () => planSendRefusal(env, { ...(await draft(d.id))!, deal_id: b.id });
+    const record = (v: unknown) => sql("UPDATE tlc_brand_reply SET inputs_json = ?2 WHERE id = ?1", d.id, JSON.stringify(v)).run();
+    expect(await refusal()).toEqual(expect.any(String));
+    await record({ [SHE]: { approved: true } });
+    expect(await refusal()).toEqual(expect.any(String));
+    await record({ [SHE]: { approved: true }, [HE]: { approved: false } });
+    expect(await refusal()).toEqual(expect.any(String));
+    await record({ [SHE]: { approved: true }, [HE]: { approved: true } });
+    expect(await refusal()).toBeNull();
+  });
+
   it("no other file goes with it, and the old pack is never made", async () => {
     const b = await brand("Packask");
     const d = await written(b, [await sheetFor(b), { key: "old/pack.pdf", name: "Old-Pack.pdf", contentType: "application/pdf" }], "Can you send your sample pack?");

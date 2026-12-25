@@ -8116,6 +8116,10 @@ The approval screen ran the email into one paragraph and did not show the follow
   reason: an insurance claim, a payment or call ask, a date or room called confirmed, a named day, another brand's
   name, a dollar figure other than the plan price, other community or room figures, more than three sponsors, a
   claimed past evening or invitation, guest data handed over, a Wren signature, a denial that an assistant helped.
+- Her 25 Dec ruling: a lock about money or locking a brand in (invoice or wire, a date or room called confirmed, a
+  named day, "confirmed as sponsor", a figure other than the plan price) opens only once BOTH partners' yeses are
+  recorded on that draft in the partner round; the other locks never open. Such a draft moves to the partner round
+  even without a price in it, and a rewrite or a refreshed price sheet clears the yeses given to the old words.
 - `planSendRefusal` runs it, so it holds at approval, at send and in the send guard. It reads our words only and
   never decides what a brand meant.
 - It covers answers. The first email and follow-ups are the stored approved words and are not run through it.

@@ -4,7 +4,7 @@ import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } f
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText } from "../src/worker/services/learningClub";
-import { applyBrandReplyApproval, approvalWords, changedLines, sendReplyApprovals, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
+import { applyBrandReplyApproval, approvalWords, changedLines, decideBrandReplyInApp, sendReplyApprovals, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
 import { THREE_THINGS_OFFER, classifyBrandReply } from "../src/shared/tlc/brandReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
@@ -216,6 +216,21 @@ describe("round 2: nothing goes until both have approved", () => {
     expect(again.text).toMatch(/- Scooter: "Pitch a quarterly series at a discoun/);
     // Scooter's notes change this one draft; they do not become a standing rule.
     expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_wynn_rule").first<{ n: number }>())!.n).toBeGreaterThanOrEqual(rulesBefore);
+  });
+
+  it("on screen, a yes given before a rewrite does not count for the new words", async () => {
+    await toRoundTwo("tld_oldyes", "Old Yes Co", "pat@oldyes.example");
+    const decide = (who: string, choice: Parameters<typeof decideBrandReplyInApp>[3]) => decideBrandReplyInApp(env, "tbr_tld_oldyes", who, choice);
+    await decide("fu_scooter_taylor", { decision: "approve" });
+    await decide("fu_sequoia_taylor", { decision: "notes", note: "Mention the rooftop." });
+    expect((await row("tld_oldyes"))!.state).toBe("DRAFTED");
+    const kept = await env.WP_OS_DB.prepare("SELECT inputs_json FROM tlc_brand_reply WHERE id = 'tbr_tld_oldyes'").first<{ inputs_json: string | null }>();
+    expect(kept!.inputs_json).toBeNull();
+    // The rewrite's research step has no lane in this test; the words are what matter here.
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET research_due = NULL, held_reason = NULL WHERE id = 'tbr_tld_oldyes'").run();
+    const after = await decide("fu_sequoia_taylor", { decision: "approve" });
+    expect(after).toMatchObject({ ok: true, detail: expect.stringContaining("waiting on") });
+    expect(toBrand()).toHaveLength(0);
   });
 
   it("one approves and the other sends notes: one redraft, with the notes", async () => {

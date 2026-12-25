@@ -8,7 +8,7 @@ import { finalLockRefusal } from "../../shared/tlc/finalLocks";
 import type { Env } from "../env";
 import { renderHtmlPdf } from "../effects/htmlPdf";
 import { appendEvent } from "../events";
-import { brandDisplayName } from "../../shared/tlc/learningClub";
+import { brandDisplayName, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_OWNER } from "../../shared/tlc/learningClub";
 import { isOnePager, ONE_PAGER_PREFIX, sheetFileName, sheetHtml, sheetLockRefusal, sheetRefusal } from "../../shared/tlc/sponsorSheet";
 import { isPlanDeal } from "./tlcWords";
 import { planMoney } from "./tlcSponsorPlan";
@@ -40,11 +40,26 @@ const filesIn = (json: string | null | undefined): StoredFile[] => {
   }
 };
 
+/** Both partners' recorded yes to this answer, read from the stored row each time: never a caller's word for it. */
+export async function bothPartnersSaidYes(env: Env, replyId: string): Promise<boolean> {
+  const row = await env.WP_OS_DB.prepare("SELECT round, inputs_json FROM tlc_brand_reply WHERE id = ?1").bind(replyId).first<{ round: string | null; inputs_json: string | null }>();
+  if (row?.round !== "PARTNERS") return false;
+  let inputs: Record<string, { approved?: unknown } | undefined> = {};
+  try { inputs = JSON.parse(row.inputs_json ?? "{}") ?? {}; } catch { return false; }
+  return [TLC_OWNER.firmUserId, ...TLC_BRAND_REPLY_NOTICE_CC_IDS].every((id) => inputs[id]?.approved === true);
+}
+
+/** `id` names the stored row the yeses are read from; words with no row have none. */
+type PlanReplyWords = { id?: string; deal_id: string; kind?: string | null; draft_body?: string | null; attachments_json?: string | null };
+
 /**
  * Why this reply to a plan brand may not be approved or sent, or null. Asked again at approval, at send and by the send
  * guard, so a draft written before the agreement drifted is held too. A CONFIRM (the agreement itself) has its own gates.
+ *
+ * Money talk and a lock-in pass only with both partners' recorded yes. `beforeTheyAnswer` is the approval screen's
+ * question, "could both yeses open this?", so such a draft reaches them; it never sends anything.
  */
-export async function planSendRefusal(env: Env, r: { deal_id: string; kind?: string | null; draft_body?: string | null; attachments_json?: string | null }): Promise<string | null> {
+export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean } = {}): Promise<string | null> {
   if (r.kind === "CONFIRM" || !(await isPlanDeal(env, r.deal_id))) return null;
   if (!r.draft_body?.trim()) return NOT_WRITTEN;
   const lock = await lockFor(await storedWords(env, r.deal_id));
@@ -58,7 +73,14 @@ export async function planSendRefusal(env: Env, r: { deal_id: string; kind?: str
     priceUsd: (await planMoney(env)).priceUsd,
     otherBrands: await otherPlanBrands(env, r.deal_id, brandDisplayName(brand)),
     brand: brandDisplayName(brand),
+    bothYes: opts.beforeTheyAnswer || (r.id !== undefined && await bothPartnersSaidYes(env, r.id)),
   });
+}
+
+/** These words talk money or lock a brand in, so one yes is not enough: the draft goes to both partners. */
+export async function needsBothYes(env: Env, r: PlanReplyWords): Promise<boolean> {
+  return await planSendRefusal(env, r, { beforeTheyAnswer: true }) === null
+    && await planSendRefusal(env, { ...r, id: undefined }) !== null;
 }
 
 /** Every other brand the plan has words for, by the name a brand would read. */

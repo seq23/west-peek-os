@@ -49,8 +49,40 @@ describe("the final words of an email to a brand", () => {
     expect(finalLockRefusal(text, facts)).toBeNull();
   });
 
+  it.each([
+    "Here is your invoice for the evening.",
+    "The date is confirmed.",
+    "We've booked the room.",
+    "We would see you on March 18th.",
+    "You are confirmed as our sponsor.",
+    "The level is $500 for the evening.",
+  ])("opens money and lock-in words only when both partners said yes: %s", (text) => {
+    expect(finalLockRefusal(text, facts)).toEqual(expect.any(String));
+    expect(finalLockRefusal(text, { ...facts, bothYes: false })).toEqual(expect.any(String));
+    expect(finalLockRefusal(text, { ...facts, bothYes: true })).toBeNull();
+  });
+
+  it.each([
+    "Our events carry insurance.",
+    "You can pay here: https://buy.stripe.com/abc",
+    "Our routing number is on the second page.",
+    "Would you be open to a quick call next week?",
+    "You would be the exclusive sponsor.",
+    "Our last TLC evening was full.",
+    "We have already invited the guests.",
+    "Talk soon,\nWren",
+    "Rest assured, this is not automated.",
+    "We are also speaking with Boardly.",
+    "We have 5,000 members.",
+    "Each evening takes up to five sponsors.",
+    "You get the attendee list afterwards.",
+  ])("stays shut whoever said yes: %s", (text) => {
+    expect(finalLockRefusal(text, { ...facts, bothYes: true })).toEqual(expect.any(String));
+  });
+
   it("allows no figure at all when the price is unread", () => {
     expect(finalLockRefusal("The level is $1,000 for the evening.", { ...facts, priceUsd: null })).toEqual(expect.any(String));
+    expect(finalLockRefusal("The level is $1,000 for the evening.", { ...facts, priceUsd: null, bothYes: true })).toEqual(expect.any(String));
   });
 
   it("does not take the brand's own name, or a longer brand holding it, for another brand", () => {
