@@ -1135,7 +1135,7 @@ export function vetoedMonths(text: string, proposed: ReadonlyArray<{ month: stri
 
 // ── Card kinds ──────────────────────────────────────────────────────────────────────────────────
 
-export const TLC_CARD_KINDS = ["TLC_TOPICS", "TLC_BOOKING_PACK", "TLC_BRAND_BATCH", "TLC_TREND_STORY", "TLC_SPONSOR_DECISION"] as const;
+export const TLC_CARD_KINDS = ["TLC_TOPICS", "TLC_BOOKING_PACK", "TLC_BRAND_BATCH", "TLC_TREND_STORY", "TLC_SPONSOR_DECISION", "TLC_BRAND_TALK"] as const;
 export type TlcCardKind = (typeof TLC_CARD_KINDS)[number];
 export function isTlcKind(kind: string | null | undefined): kind is TlcCardKind {
   return (TLC_CARD_KINDS as readonly string[]).includes(kind ?? "");
