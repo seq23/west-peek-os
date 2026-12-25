@@ -8,6 +8,7 @@ import { applyBrandReplyApproval, processBrandReplies, rulesBlock, takeBrandRepl
 import { THREE_THINGS_OFFER, classifyBrandReply, herNoteOf, noReplyNeeded, standingRulesIn, theirNewText, type ReplyDraftInput } from "../src/shared/tlc/brandReply";
 import { parseDraftReply } from "../src/shared/tlc/draftReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 // The send guard runs for real; one test steps past it to prove the executor's own owner check holds by itself.
@@ -199,6 +200,7 @@ describe("a brand replied", () => {
     for (const s of toBrands) {
       expect(s.from).toBe("Sequoia Taylor <sequoia@westpeek.ventures>");
       expect(s.subject).toMatch(/^Re: /);
+      expect(s.text).not.toContain(AUTONOMOUS_SEND_LINE);
     }
     expect(toBrands.find((s) => s.to === "sam@vector.example")!.inReplyTo).toBe("<q-1@vector.example>");
     expect(toBrands.find((s) => s.to === "lee@bot.example")!.inReplyTo).toBe("<c-1@bot.example>");

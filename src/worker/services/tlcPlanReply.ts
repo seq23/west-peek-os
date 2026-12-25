@@ -12,6 +12,8 @@ import { brandDisplayName, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_OWNER } from "../.
 import { isOnePager, ONE_PAGER_PREFIX, sheetFileName, sheetHtml, sheetLockRefusal, sheetRefusal } from "../../shared/tlc/sponsorSheet";
 import { isPlanDeal } from "./tlcWords";
 import { planMoney } from "./tlcSponsorPlan";
+import { talksMoneyOrLockIn, type TermsWords } from "./tlcTermsRead";
+import type { Reader } from "./partnerUnderstood";
 import { storePdf, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { TlcDealRow } from "./learningClub";
 import type { BrandReplyIntent } from "../../shared/tlc/brandReply";
@@ -81,6 +83,17 @@ export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { befor
 export async function needsBothYes(env: Env, r: PlanReplyWords): Promise<boolean> {
   return await planSendRefusal(env, r, { beforeTheyAnswer: true }) === null
     && await planSendRefusal(env, { ...r, id: undefined }) !== null;
+}
+
+/**
+ * Does her yes on this 2027-plan answer move it to both partners? (owner, 25 Dec 2026: both of them for money and for
+ * locking a brand in, and Scooter sees nothing else.) The agreement, a proposal and the lock words always do; anything
+ * else is a model's read of their email and our answer together, and no read means both.
+ */
+export async function planNeedsBoth(env: Env, r: PlanReplyWords & TermsWords, readers: readonly Reader[]): Promise<boolean> {
+  if (r.kind === "CONFIRM" || r.kind === "PROPOSAL") return true;
+  if (await needsBothYes(env, r)) return true;
+  return talksMoneyOrLockIn(env, r, (await planMoney(env)).priceUsd, readers);
 }
 
 /** Every other brand the plan has words for, by the name a brand would read. */

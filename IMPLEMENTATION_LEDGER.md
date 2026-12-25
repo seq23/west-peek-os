@@ -8152,6 +8152,23 @@ The approval screen ran the email into one paragraph and did not show the follow
   the "that seat is taken" answer, failed-turn handling, reminders, the recorded-reply script for 4 Jan.
 - Sending stays off. No migration, no live data, nothing sent. Tests use made-up brands and a placeholder price.
 
+## Sponsor answers: both partners only for money or a lock-in (25 Dec 2026)
+
+- A 2027-plan answer she approves moves to both partners when it is the agreement or a proposal, when the word locks
+  say money or lock-in, or when a model reads their email and our answer as money or a lock-in
+  (`src/worker/services/tlcTermsRead.ts`). No reader, an unreadable answer or a thread over 20,000 characters counts
+  as yes. The standard sheet at the standard price goes on her yes alone, and nothing about it is sent to Scooter.
+- The read runs on the chiefs' first-read lanes (`FIRST_READERS`); brand mail gets no free or training lane.
+- A deal with no 2027 words is unchanged: any price goes to both.
+- The model is asked where she approves, and again at the send door when a plan answer would carry a priced PDF and has
+  not been through both. A plan send with no priced PDF is held at the door by the word locks only
+  (`planSendRefusal`).
+- Tests use a stub reader and made-up brands. The model read is UNPROVEN against a live model. Sending stays off. No
+  migration, nothing sent.
+- An answer the hands-off switch sends with no partner yes ends with `AUTONOMOUS_SEND_LINE`
+  (`src/shared/tlc/handsOff.ts`), added at the send door; a partner-approved answer is unchanged. No drip email goes
+  without a yes today (`handsOffCovers` refuses every one), so none carries the line.
+
 ## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
 
 - The partner tail can stop because every paid plan is out. That stop writes `NAMED STOP [TAIL_NO_PAID_LANE]` to its

@@ -6,7 +6,8 @@ import { brandSendingHold } from "./tlcSendGuard";
 import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { mailOf, type Mail } from "../effects/mail";
-import { withBrandFooter } from "../../shared/tlc/brandFooter";
+import { withBrandFooter, withoutBrandFooter } from "../../shared/tlc/brandFooter";
+import { AUTONOMOUS_SEND_LINE } from "../../shared/tlc/handsOff";
 import type { EmailAttachment } from "../effects/emailTransport";
 import { listGmailRaw } from "../effects/googleClient";
 import { serviceAccountToken } from "../effects/googleWorkspaceClient";
@@ -26,13 +27,13 @@ import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeL
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
-import { needsBothYes, planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { needsBothYes, planNeedsBoth, planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { partnerByEmail, partnerByFirmUserId } from "../../shared/registry/partners";
 import { NO_MODEL_READER, WORD_LISTS, readerWords } from "../../shared/intake/inboundRead";
-import type { Reader } from "./partnerUnderstood";
+import { FIRST_READERS, type Reader } from "./partnerUnderstood";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { actorForFirmUser, type Actor } from "./authorize";
 import type { TlcDealRow, TlcEventRow } from "./learningClub";
@@ -1263,6 +1264,19 @@ export function answeredWords(needed: readonly string[], inputs: PartnerInputs):
   return needed.map((id) => `${firstNameOf(id)}: ${inputs[id] ? (inputs[id]!.approved ? "approved" : "sent notes") : "not answered yet"}`).join(" · ");
 }
 
+/** What the words alone settle about "does this need both of them?"; a plan answer's meaning is read when she approves. */
+async function bothByWords(env: Env, r: WaitingRow | ReplyRow, plan: boolean): Promise<boolean> {
+  return plan ? r.kind === "CONFIRM" || r.kind === "PROPOSAL" || needsBothYes(env, r) : carriesPricing(r);
+}
+
+/**
+ * Does her yes move this round-1 draft to both partners? A 2027-plan answer: only money or a lock-in, so the sheet with
+ * the standard price goes on her yes alone (owner, 25 Dec 2026). An older deal: any price, as before.
+ */
+async function needsSecondPartner(env: Env, r: WaitingRow | ReplyRow, readers: readonly Reader[] = FIRST_READERS): Promise<boolean> {
+  return (await isPlanDeal(env, r.deal_id)) ? planNeedsBoth(env, r, readers) : carriesPricing(r);
+}
+
 /**
  * ONE EMAIL PER DRAFT, IN THE SHAPE SHE APPROVED (owner, 7 Nov 2026, the Pinecone Pricing Reply v2: "all emails from wynn
  * should be like this"; shared/tlc/wynnDraftEmail.ts). Round 1 goes to her alone; round 2 (a pricing draft she
@@ -1277,6 +1291,8 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
   for (const r of rows) {
     const brand = brandDisplayName(r.brand);
     const pricing = carriesPricing(r);
+    const plan = await isPlanDeal(env, r.deal_id);
+    const both = await bothByWords(env, r, plan);
     const version = r.version ?? 1;
     const changes = (() => { try { return changeLinesOf(JSON.parse(r.changes_json ?? "null")); } catch { return []; } })();
     const notes = notesByName(r.change_note);
@@ -1319,9 +1335,11 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
       ? `${asker.name} at ${brand} replied. Waiting for Wren: no answer is written, so there is nothing to approve and nothing goes to them. Answer them yourself from your mailbox if it cannot wait, or reply "skip" to close this card.`
       : partnerRound
       ? `${what} You both need to reply "approved": nothing goes to ${brand} until both of you do. Or reply with your notes.`
-      : pricing
+      : both
         ? `${what} Reply "approved" and it goes to you and Scooter for both of you to approve; nothing goes to ${brand} yet. Or reply with your notes.`
-        : `${what} Reply "approved" to send it from your mailbox, on their thread, or reply with your notes.`;
+        : plan
+          ? `${what} Reply "approved" to send it from your mailbox, on their thread. If it reads as talking money or locking them in, it goes to you and Scooter first, and nothing goes to ${brand} until you both approve. Or reply with your notes.`
+          : `${what} Reply "approved" to send it from your mailbox, on their thread, or reply with your notes.`;
 
     let sheet = null as ReturnType<typeof sheetMini> | null;
     if (r.kind === "PROPOSAL") {
@@ -1492,7 +1510,7 @@ export async function applyBrandReplyApproval(
     // A held plan answer (the agreement does not match, no sheet, no words) never reaches round 2 or Scooter.
     const held = r.state === "NOTIFIED" && r.notice_ref === ref ? await planSendRefusal(env, r, { beforeTheyAnswer: true }) : null;
     if (held) { lines.push(`${n} · ${brandDisplayName(r.brand)}: not approved: ${held}. Nothing was sent.`); continue; }
-    if (!partnerRound && r.state === "NOTIFIED" && r.notice_ref === ref && (carriesPricing(r) || await needsBothYes(env, r))) {
+    if (!partnerRound && r.state === "NOTIFIED" && r.notice_ref === ref && await needsSecondPartner(env, r, deps.read)) {
       const moved = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2").bind(r.id, ref).run();
       if ((moved.meta?.changes ?? 0) > 0) { toPartners = true; lines.push(`${n} · ${brandDisplayName(r.brand)}: you approved it; it now goes to you and Scooter, and nothing goes to ${brandDisplayName(r.brand)} until you have both approved`); }
       continue;
@@ -1555,7 +1573,7 @@ export async function applyBrandReplyApproval(
 export interface ReplyQueueItem {
   id: string; deal_id: string; event_id: string; event_month: string; brand: string; kind: string | null; intent: string;
   to: string; cc: string[]; subject: string; body: string; their_text: string; state: string; round: "OWNER" | "PARTNERS";
-  pricing: boolean; needed: string[]; answered: string; held_reason: string | null; page_url: string | null; received_at: string;
+  pricing: boolean; plan: boolean; both: boolean; needed: string[]; answered: string; held_reason: string | null; page_url: string | null; received_at: string;
   books_call: boolean;
   /** No answer is written yet: nothing to approve, only to skip. */
   waiting?: boolean;
@@ -1585,10 +1603,12 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
   for (const r of rows) {
     const needed = await approversFor(env, r);
     const { to, cc } = answerRecipients(r);
+    const plan = await isPlanDeal(env, r.deal_id);
     out.push({
       id: r.id, deal_id: r.deal_id, event_id: r.event_id, event_month: r.event_month, brand: brandDisplayName(r.brand), kind: r.kind ?? null, intent: r.intent,
       to, cc, subject: r.draft_subject, body: r.held_reason === WAITING_FOR_WREN ? "" : withBrandFooter(r.draft_body), waiting: r.held_reason === WAITING_FOR_WREN, their_text: theirGist(r.their_text), state: r.state,
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
+      plan, both: await bothByWords(env, r, plan),
       answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: r.held_reason ?? null,
       page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot),
     });
@@ -1652,8 +1672,8 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
   // APPROVE. A held plan answer is refused before anything moves, so Scooter is never asked about a sheet that cannot go.
   const held = await planSendRefusal(env, r, { beforeTheyAnswer: true });
   if (held) return { ok: false, status: 409, detail: `${brand}: not approved: ${held}. Nothing was sent.` };
-  // A priced draft on round 1 goes to round 2 (her and Scooter); nothing reaches the brand yet.
-  if (!partnerRound && (carriesPricing(r) || await needsBothYes(env, r))) {
+  // Money or a lock-in (an older deal: any price) on round 1 goes to round 2, her and Scooter; nothing reaches the brand yet.
+  if (!partnerRound && await needsSecondPartner(env, r, deps.read)) {
     const moved = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE ${same}`).bind(...at).run();
     if ((moved.meta?.changes ?? 0) === 0) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
     await sendReplyApprovals(env, now, r.firm_scope).catch(() => "");
@@ -2177,7 +2197,9 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
    * sheet), so it could reach the brand on her approval alone. Whatever path approved it, a draft that would carry
    * prices in its PDF and has not been through both partners goes back to round 2 here, and nothing is sent.
    */
-  if (!inPartnerRound(r) && (files.some((f) => isSheet(f) || isOnePager(f.name)) || (!samples && files.length === 0 && pitchAllowed))) throw new PricedPdfRoundError();
+  const pricedPdf = files.some((f) => isSheet(f) || isOnePager(f.name)) || (!samples && files.length === 0 && pitchAllowed);
+  // A 2027-plan answer may carry the pinned sheet on her yes alone, unless its words discuss money or a lock-in (owner, 25 Dec 2026). No model read means both.
+  if (!inPartnerRound(r) && pricedPdf && (!(await isPlanDeal(env, deal.id)) || await planNeedsBoth(env, r, deps.read ?? FIRST_READERS))) throw new PricedPdfRoundError();
   for (const f of files) {
     const a = await storedAttachment(env, f);
     if (!a) throw new Error(`the attachment "${f.name}" is missing from the store, so nothing was sent`);
@@ -2185,7 +2207,7 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   }
   const attachments = samples ? [samples] : stored.length ? stored : pitchAllowed && ev?.topic ? await renderPdfFor(env, clubViewOf(ev, (await planMoney(env)).priceUsd), ev.topic).catch(() => []) : [];
   await sendOnThread(env, owner, r, to, cc,
-    { subject: r.draft_subject, text: withBrandFooter(r.draft_body), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
+    { subject: r.draft_subject, text: withBrandFooter(owner ? r.draft_body : `${withoutBrandFooter(r.draft_body)}\n\n${AUTONOMOUS_SEND_LINE}`), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
     `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, approvalWords ?? (owner ? `Approved by email reply (${r.notice_ref}).` : "Sent on its own: hands-off mode (a plain answer, the free samples or times offered for a call; no price and nothing booked)."),
     (requestId, cardId) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?2, approval_card_id = ?3 WHERE id = ?1").bind(r.id, requestId, cardId).run());
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.id, now.toISOString()).run();
