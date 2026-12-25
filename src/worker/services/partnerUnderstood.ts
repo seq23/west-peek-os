@@ -61,28 +61,24 @@ export interface ReadOut { ok: boolean; text: string; detail: string; runId?: st
 export interface Reader { name: string; read: SeatRead }
 
 /**
- * The asks-at-done read: READING work (model plan draft 3). A message naming no committed LP takes the free lanes first,
- * with every known name masked there (namesToMask); real LP data takes the LP row (Claude, Codex, then free lanes on
- * masked text only).
+ * The asks-at-done read. It carries the partner's own words, so it takes her plan seats FIRST (her ruling 25 Dec 2026:
+ * partner mail uses paid lanes first; once those are out it may go to free lanes with names masked). The seats are the
+ * first_read kind's (never the capped API: neverPaid). Only when no seat was there to ask does it go to the chiefs' free
+ * lanes, every known name masked (maskedFreeRead, fails closed). A confidential read never does. Real LP data is moved
+ * to the plan's LP row by the fence in runAi.
  */
 export const confidentialSeatRead: SeatRead = async (env, input) => {
   try {
-    const actor: Actor = { type: "AI", ...(input.employeeId ? { aiEmployeeId: input.employeeId } : {}), roles: [], firmScopes: [input.firmScope] } as Actor;
-    // This read carries the partner's own words and takes free lanes first, so every known name is masked there.
+    const ask = { ...input, expectedOutputTokens: input.expectedOutputTokens ?? 500 };
     const extraMaskNames = await namesToMask(env, await committedLps(env, input.firmScope), input.prompt);
-    const { run } = await runAi(env, {
-      purpose: input.purpose,
-      actor,
-      inputs: [input.prompt],
-      ...(input.output ? { output: input.output } : {}),
-      sensitivity: "INTERNAL" as never,
-      budgetContext: { judgement: true, kind: "READING", neverPaid: true, extraMaskNames, expectedOutputTokens: 500, ...(input.confidential === true ? { confidential: true } : {}) },
-      routing: { category: "OPERATIONS" },
-    });
-    if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id };
-    // Answered, but in no lane in the asked shape: a read with nothing readable in it (as an unparseable reply always was), never a seat outage.
-    if (failedOnShape(run.failure_reason)) return { ok: true, text: "", detail: run.failure_reason ?? "unreadable", runId: run.id };
-    return { ok: false, text: "", detail: run.failure_reason ?? `run ${run.status}`, runId: run.id };
+    const paid = await readThrough(env, ask, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, extraMaskNames } });
+    if (paid.ok || !paid.out || input.confidential === true) return paid;
+    const { chiefDraftLanes } = await import("./partnerSession");
+    for (const lane of chiefDraftLanes()) {
+      const free = await maskedFreeRead(env, ask, lane);
+      if (free.ok) return free;
+    }
+    return paid;
   } catch (err) {
     return { ok: false, text: "", detail: err instanceof Error ? err.message : String(err) };
   }

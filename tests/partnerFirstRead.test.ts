@@ -10,7 +10,7 @@ import { practicesForCard } from "../src/worker/services/partnerConstraints";
 import { handOffUnreadableMail } from "../src/worker/effects/inboundEmail";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { systemIdentity } from "../src/worker/services/dealIntake";
-import { recordHeartbeat } from "../src/worker/ai/subscriptionSeats";
+import { claimRun, recordHeartbeat, reportRun } from "../src/worker/ai/subscriptionSeats";
 import { runAi } from "../src/worker/ai/runAi";
 
 /**
@@ -483,6 +483,43 @@ describe("the reader ladder, through the real router", () => {
     } finally {
       vi.stubGlobal("fetch", prev);
     }
+  });
+
+  it("the asks-at-done read asks her plan seats first: while a seat answers, no free lane sees partner mail", async () => {
+    await t.db.prepare("UPDATE subscription_seat_device SET exhausted_until = NULL, exhausted_reason = NULL").run();
+    for (const seat of ["claude_code", "codex"] as const) await recordHeartbeat(env, { seat, deviceId: "mac-test", hostname: "test-mac", capabilities: [] });
+    const spy = freeSpy();
+    const live = routed({ AI: spy as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true", OPENROUTER_API_KEY: "fixture-key" });
+    const fetched: string[] = [];
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => { fetched.push(String(url instanceof Request ? url.url : url)); return new Response("{}", { status: 500 }); });
+    let waiting = true;
+    const mac = (async () => {
+      while (waiting) {
+        const run = await claimRun(live, "mac-test", ["claude_code", "codex"], new Date(), ["ANSWER"]);
+        if (run) await reportRun(live, { runId: run.id, deviceId: "mac-test", outputText: "the seat answered" });
+        else await new Promise((r) => setTimeout(r, 20));
+      }
+    })();
+    try {
+      const out = await confidentialSeatRead(live, { prompt: "Ask: thank the host. Report: done.", firmScope: "west-peek", employeeId: null, purpose: "Mark each ask against the done report" });
+      expect(out).toMatchObject({ ok: true, text: "the seat answered" });
+      expect(spy.run, "no free lane was asked").not.toHaveBeenCalled();
+      expect(fetched.filter((u) => /googleapis|openrouter/.test(u))).toEqual([]);
+    } finally {
+      waiting = false;
+      await mac;
+      vi.stubGlobal("fetch", prev);
+      await t.db.prepare("UPDATE subscription_seat_device SET exhausted_until = '2999-01-01T00:00:00.000Z', exhausted_reason = 'usage limit reached'").run();
+    }
+  });
+
+  it("a confidential asks-at-done read with the seats out reaches no free lane", async () => {
+    const spy = freeSpy();
+    const live = routed({ AI: spy as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true" });
+    const out = await confidentialSeatRead(live, { prompt: "Ask: send the note. Report: done.", firmScope: "west-peek", employeeId: null, purpose: "Mark each ask against the done report", confidential: true });
+    expect(out.ok).toBe(false);
+    expect(spy.run).not.toHaveBeenCalled();
   });
 
   it("the asks-at-done read sends a Scooter email with names to the free lanes with every name masked", async () => {
