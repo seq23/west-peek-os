@@ -8,6 +8,7 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - `scripts/ops/apply-sponsor-names.mjs` (with `sponsor-names-apply.mjs` and `sponsor-names-run.mjs`) puts a researched
   name and address on each deal held `NEEDS_NAME`, using the Worker's own page check, guess rules and person check
   (imported, not copied) and the same update `applyNames` makes. Dry run by default; `--apply` writes. It sends nothing.
+- An address the source page prints is kept as printed (as `applyNames` does): no pattern guess takes its place.
 - The person read is not re-run by a model here: the name in the private input file is taken as the human read; the
   page must still show that name beside a fitting role.
 - Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Unproven: a production

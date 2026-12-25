@@ -169,6 +169,73 @@ describe("putting a researched contact on a held sponsor deal", () => {
     expect(out.text).toContain("accepts every address");
   });
 
+  const printed = (address: string) => `Pat Example, Head of Partnerships. <a href="mailto:${address}">Email</a>.`;
+
+  it("writes the address the page prints, whatever its pattern, and never a guess in its place", async () => {
+    await deal("tld_1", "Quill Field");
+    const address = `pjexample@${DOMAIN}`;
+    const out = await go({ rows: [contact({ guess_email: address })], page: printed(address) });
+    expect(out.code).toBe(0);
+    expect(asked).toEqual([address]);
+    expect((await stored("tld_1")).contact_email).toBe(address);
+    expect(out.text).toContain("the page prints this address");
+  });
+
+  it("a dry run shows the printed address, not the first pattern", async () => {
+    await deal("tld_1", "Quill Field");
+    const address = `pjexample@${DOMAIN}`;
+    const out = await go({ apply: false, rows: [contact({ guess_email: address })], page: printed(address) });
+    expect(out.text).toContain(address);
+    expect(out.text).not.toContain(`pat.example@${DOMAIN}`);
+    expect(asked).toEqual([]);
+  });
+
+  it("holds the brand, writing no guess, when NeverBounce cannot confirm the printed address", async () => {
+    await deal("tld_1", "Quill Field");
+    const address = `pexample@${DOMAIN}`;
+    for (const verdict of ["catchall", "unknown"]) {
+      asked = [];
+      await t.db.prepare("DELETE FROM tlc_address_check").run();
+      const out = await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: () => verdict });
+      expect(out.text).toContain("held 1");
+      expect(out.text).toContain("the page prints this address");
+      expect(asked).toEqual([address]);
+      expect((await stored("tld_1"))).toMatchObject({ hold_reason: "NEEDS_NAME", contact_email: "held+tld_1@example.com" });
+    }
+  });
+
+  it("writes a printed address on an accept-everything domain when it is the one the app would work out", async () => {
+    await deal("tld_1", "Quill Field");
+    const address = `pat.example@${DOMAIN}`;
+    await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: () => "catchall" });
+    expect((await stored("tld_1")).contact_email).toBe(address);
+  });
+
+  it("a printed address NeverBounce calls invalid is dropped and the patterns are tried", async () => {
+    await deal("tld_1", "Quill Field");
+    const address = `pjexample@${DOMAIN}`;
+    await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: (a) => (a === address ? "invalid" : "valid") });
+    expect((await stored("tld_1")).contact_email).toBe(`pat.example@${DOMAIN}`);
+  });
+
+  it("NeverBounce not answering about a printed address is unsure, and no guess is tried", async () => {
+    await deal("tld_1", "Quill Field");
+    const address = `pjexample@${DOMAIN}`;
+    const out = await go({ rows: [contact({ guess_email: address })], page: printed(address), verdict: (a) => (a === address ? "down" : "valid") });
+    expect(out.code).toBe(2);
+    expect(out.text).toContain("unsure 1");
+    expect(asked).toEqual([address]);
+    expect((await stored("tld_1")).hold_reason).toBe("NEEDS_NAME");
+  });
+
+  it("does not take an address for printed when it is only part of a longer one", async () => {
+    await deal("tld_1", "Quill Field");
+    for (const longer of [`joann.pjexample@${DOMAIN}`, `pjexample@${DOMAIN}.au`]) {
+      const out = await go({ apply: false, rows: [contact({ guess_email: `pjexample@${DOMAIN}` })], page: printed(longer) });
+      expect(out.text).not.toContain("the page prints this address");
+    }
+  });
+
   it("NeverBounce not answering is unsure and writes nothing", async () => {
     await deal("tld_1", "Quill Field");
     const out = await go({ verdict: () => "down" });

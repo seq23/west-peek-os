@@ -6,7 +6,8 @@
 // The one thing that differs from the weekly name search: the app asks a model whether the name is a person,
 // which cannot run outside the Worker. A name listed in the input file is that read (a human listed it).
 import { NEEDS_NAME, personCleared, personOnPage } from "../../src/worker/services/tlcNamedPerson";
-import { brandDomain, guessesFor, pickAddress } from "../../src/worker/services/tlcAddressGuess";
+import { brandDomain, DEFAULT_CATCHALL_PATTERN, domainPattern, guessesFor, pickAddress } from "../../src/worker/services/tlcAddressGuess";
+import { isRoleInbox } from "../../src/shared/tlc/roleInbox";
 import { addressResult } from "../../src/worker/services/tlcVolume";
 import { pageTextOf } from "../../src/worker/effects/urlLiveness";
 
@@ -25,6 +26,10 @@ export function readRows(text) {
   }
   return { ok: true, rows };
 }
+
+/** Is this exact address written on the page? (Not as the tail of a longer one.) */
+const printedOn = (text, email) =>
+  new RegExp(`(?<![a-z0-9._%+-])${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\.?[a-z0-9-])`, "i").test(text);
 
 /** A deal the name can go on: the same conditions the app's own name search works from. */
 const isHeld = (d) => d.hold_reason === NEEDS_NAME && d.stage === "PROSPECT" && d.stop_reason === null && d.first_sent_at === null;
@@ -69,10 +74,12 @@ async function one({ env, deal, r, apply, now, page, fetchImpl }) {
   const researched = String(r.guess_email ?? "").trim().toLowerCase();
   // guessesFor never holds a shared inbox, so a researched address is only ever tried if it is a personal pattern.
   const fits = guesses.some((g) => g.email === researched);
-  const note = researched && !fits ? "the researched address fits none of the app's patterns, so it was not tried" : "";
+  // The app's own rule (applyNames): an address the page prints is the address. A guess never takes its place.
+  const printed = researched.endsWith(`@${domain}`) && !isRoleInbox(researched) && printedOn(text, researched);
+  const note = printed ? "the page prints this address" : researched && !fits ? "the researched address fits none of the app's patterns, so it was not tried" : "";
 
   if (!apply) {
-    const address = fits ? researched : guesses[0].email;
+    const address = fits || printed ? researched : guesses[0].email;
     const stored = await db.prepare("SELECT result FROM tlc_address_check WHERE email = ?1").bind(address).first();
     if (stored && stored.result !== "valid" && stored.result !== "catchall") {
       return { outcome: "would-write", page: "pass", address, nb: stored.result, note: [note, "that address is refused already, the next pattern is tried on --apply"].filter(Boolean).join("; ") };
@@ -82,8 +89,22 @@ async function one({ env, deal, r, apply, now, page, fetchImpl }) {
 
   const check = (email) => addressResult(env, email, now, fetchImpl);
   const person = { name, domain };
+  let pick = null;
+  if (printed) {
+    const result = await check(researched);
+    if (result === null) return { outcome: "unsure", page: "pass", why: "NeverBounce could not be asked yet", note };
+    if (result === "valid") pick = { ok: true, email: researched, kind: "VALID" };
+    else if (result !== "invalid" && result !== "disposable") {
+      // On a domain that accepts everything the app sends a first email only to the address it works out itself.
+      const pattern = (await domainPattern(env, domain)) ?? DEFAULT_CATCHALL_PATTERN;
+      const usual = guesses.find((g) => g.pattern === pattern);
+      if (result !== "catchall" || usual?.email !== researched) {
+        return { outcome: "held", page: "pass", address: researched, nb: result, why: "not written: the page prints this address, NeverBounce cannot confirm it and the app would only send to a different one", note };
+      }
+    }
+  }
   // The researched address first: every other pattern is passed over (unasked, nothing stored) on this first round.
-  let pick = fits ? await pickAddress(env, person, now, async (email) => (email === researched ? check(email) : "invalid")) : null;
+  if (!pick && fits) pick = await pickAddress(env, person, now, async (email) => (email === researched ? check(email) : "invalid"));
   if (!pick || (!pick.ok && !("wait" in pick))) pick = await pickAddress(env, person, now, check);
   if (!pick.ok) return "wait" in pick ? { outcome: "unsure", page: "pass", why: pick.wait, note } : { outcome: "held", page: "pass", why: pick.why, note };
 
