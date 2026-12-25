@@ -585,16 +585,16 @@ describe("an answer goes on its own only once she has approved one of its kind",
     const w = await waiting("Secondread");
     let reads = 0;
     const base = deps(1);
-    const drifting = {
+    const drifting: BrandReplyDeps = {
       ...base,
       read: [{
         name: "drifting",
-        read: async (env_: never, input: { output?: { name: string } }) => {
+        read: async (e, input) => {
           if (input.output?.name === "sponsor_answer_kinds" && reads++ > 0) return { ok: true, detail: "", text: JSON.stringify({ topics: ["WHEN"] }) };
-          return base.read![0]!.read(env_, input as never);
+          return base.read![0]!.read(e, input);
         },
       }],
-    } as BrandReplyDeps;
+    };
     await sendHandsOffReplies(env, new Date(), "west-peek", drifting);
     expect(toBrand(w.b)).toHaveLength(1);
     expect(await approvedKinds()).toEqual(["MORE", "SHEET"]);
