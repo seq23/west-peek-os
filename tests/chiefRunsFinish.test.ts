@@ -3,7 +3,7 @@
 // the card as it finishes (save_ask), so a turn or token limit, a crashed seat or a bad result file loses nothing
 // finished and only the open asks run again; a run that finishes nothing gets ONE retry, then one plain line on
 // Sequoia's desk. Fixture words only; nothing from a brain, real mail or D1.
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
-import { PARTNERS } from "../src/shared/registry/partners";
+import { partnerByName, PARTNERS } from "../src/shared/registry/partners";
 import { askKey, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { centralDay, centralDayBounds } from "../src/shared/centralDay";
 import { resurfaceStaleBlocks } from "../src/worker/services/blocks";
@@ -434,6 +434,45 @@ it("on the Mac: a seat that stops after saving asks ends the run for the Worker 
     expect(result).toMatchObject({ status: "failed", reason: expect.stringContaining("stopped part way") });
     expect(codexStarted).toBe(false);
     expect(calls).toContain("save_ask");
+  } finally {
+    await rm(jobDir, { recursive: true, force: true });
+  }
+});
+
+it("on the Mac: Wren's session carries NOT TAILING and her tell_partner goes to the developer once; Walker's turn carries neither", async () => {
+  const jobDir = await mkdtemp(join(tmpdir(), "chief-tail-"));
+  const watchDir = join(jobDir, "scooter-watch");
+  await mkdir(join(watchDir, "state"), { recursive: true });
+  await writeFile(join(watchDir, "state", "report.log"), "2026-12-25T07:00:01Z NAMED STOP [TAIL_NO_PAID_LANE] events re-queued; out: claude CLAUDE_LIMIT\n");
+  const developer = partnerByName("Sequoia")!.email;
+  const run = async (name: string, dir: string) => {
+    const answers: Record<string, unknown>[] = [];
+    let prompt = "";
+    await mkdir(join(jobDir, dir), { recursive: true });
+    await runDuty({ phase: "SESSION", employee: { name }, card: { id: "wc_fixture" }, attachments: [] }, {
+      jobDir: join(jobDir, dir),
+      workspace: async (tool: string) => tool === "browser_sites" ? { ok: true, sites: [], may_change: true } : { ok: true, to: [developer] },
+    }, {
+      scooterWatchDir: watchDir,
+      codexUsable: () => ({ ok: false, why: "fixture" }),
+      runClaude: async (o: { socket?: string; prompt: string }) => {
+        prompt = o.prompt;
+        const message = { to: [developer], what: "The tail is not tailing: TAIL_NO_PAID_LANE", summary: "Lanes are out.", points: [] };
+        // A failed session is started again; only its first try calls the tool here.
+        for (let i = answers.length; i < 2; i++) answers.push(await callChiefTool(o.socket!, "tell_partner", message));
+        return { code: 1, out: "", err: "fixture" };
+      },
+    });
+    return { prompt, answers };
+  };
+  try {
+    const walker = await run("Walker", "walker");
+    expect(walker.prompt).not.toContain("NOT TAILING");
+    expect(walker.answers.map((a) => a.ok)).toEqual([true, true]);
+    const wren = await run("Wren", "wren");
+    expect(wren.prompt).toContain("never report the tail as fine then");
+    expect(wren.prompt).toContain("NOT TAILING: TAIL_NO_PAID_LANE since 2026-12-25T07:00:01Z. Lanes out: claude CLAUDE_LIMIT.");
+    expect(wren.answers.map((a) => a.code ?? "sent")).toEqual(["sent", "ALREADY_TOLD"]);
   } finally {
     await rm(jobDir, { recursive: true, force: true });
   }
