@@ -4,7 +4,7 @@ import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { ringChiefs, stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
-import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
+import { DEVELOPER_ALARM_TO, HAND_REVIEW_REFUSAL, STUCK_SUBJECT_PREFIX, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
 
 /**
  * Owner, 14 Dec 2026: "if something is stuck we should get an email (well me the developer should get an emaiL)" …
@@ -20,6 +20,9 @@ describe("fixed refusals are named", () => {
     expect(fixedRefusal("the model timed out")).toBeNull();
     expect(fixedRefusal("")).toBeNull();
     expect(fixedRefusal(null)).toBeNull();
+  });
+  it("a land that waits on the developer's hand review is fixed: no retry can clear it", () => {
+    expect(fixedRefusal("NAMED STOP [LAND_NEEDS_REVIEWER] PR #12 is in a review class")).toBe(HAND_REVIEW_REFUSAL);
   });
 });
 

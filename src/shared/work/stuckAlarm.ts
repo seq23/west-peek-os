@@ -12,11 +12,16 @@
  */
 import { partnerByName } from "../registry/partners";
 
+/** The one refusal that is the developer's to clear from the first minute: her own hand review of the PR. */
+export const HAND_REVIEW_REFUSAL = "waits on the developer's hand review";
+
 /** Refusals a rebuild with the same input cannot clear. Each was a real repeat in the 30-day read. */
 export const FIXED_REFUSALS: readonly { name: string; re: RegExp }[] = [
   { name: "wrong target repo", re: /WRONG_TARGET_REPO|Wrong target repo on the card/i },
   { name: "repo not checked out", re: /is not checked out and the registry names no GitHub repo/i },
   { name: "waits on the partner before deploy", re: /NAMED STOP \[PRE_LAND_CHECK\]/i },
+  // Only the developer's hand review clears it (25 Dec 2026): a rebuild opens the same PR and meets the same wall.
+  { name: HAND_REVIEW_REFUSAL, re: /NAMED STOP \[LAND_NEEDS_REVIEWER\]/i },
 ];
 
 /** The fixed refusal this failure is, or null when another try may clear it. Pure. */
