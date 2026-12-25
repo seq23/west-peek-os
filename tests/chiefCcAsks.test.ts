@@ -24,7 +24,7 @@ const BODY = "Scooter, the protection plan is attached. Please read it and get s
 
 let t: TestDb;
 let env: Env;
-let sent: Array<{ to: string; subject: string; text: string }> = [];
+let sent: Array<{ to: string; subject: string; text: string; headers?: Record<string, string> }> = [];
 
 const genuineFrom = (address: string): string =>
   `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; ` +
@@ -97,8 +97,8 @@ beforeEach(async () => {
   sent = [];
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (!String(url).includes("api.resend.com")) throw new Error(`unexpected fetch in test: ${String(url)}`);
-    const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
-    sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
+    const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string; headers?: Record<string, string> };
+    sent.push({ to: body.to[0]!, subject: body.subject, text: body.text, headers: body.headers });
     return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
   });
 });
@@ -153,6 +153,19 @@ describe("a chief copied or tagged", () => {
     await deliver({ subject: "Re: Top Barz protection plan", cc: WALKER, references: first, body: "One more note: the second name too." });
     expect(await cards()).toHaveLength(before);
     expect(await asks()).toHaveLength(1);
+    expect(await events("work_card.duplicate_joined")).toBe(0);
+    expect(await events("inbound_email.unrouted"), "the reply is filed, not read as a new ask").toBe(1);
+  });
+
+  it("a reply to the reminder itself, sent to the OS address, stops the reminders", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
+    await remind(morning(MONDAY, 3));
+    const [reminder] = remindersTo(SCOOTER);
+    const os = "os@joinwestpeek.com";
+    await deliver({ from: SCOOTER, to: os, envelope: os, subject: `Re: ${reminder!.subject}`, body: "done, signed", references: reminder!.headers!.References });
+    expect((await asks())[0]!.replied_at).not.toBeNull();
+    await remind(morning(MONDAY, 7));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
   });
 
   it("the owner's reply-all stops the reminders", async () => {
@@ -188,8 +201,13 @@ describe("reminders", () => {
   it("sends at most one reminder per ask a day, then again at day 7", async () => {
     await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     await remind(morning(MONDAY, 3));
+    // Two guards, each proven alone: the same day with the step forgotten (one a day), the next day (step already sent).
+    await env.WP_OS_DB.prepare("UPDATE chief_asks SET nudged_day = -1").run();
     await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
-    expect(remindersTo(SCOOTER)).toHaveLength(1);
+    expect(remindersTo(SCOOTER), "one a day").toHaveLength(1);
+    await env.WP_OS_DB.prepare("UPDATE chief_asks SET nudged_day = 3").run();
+    await remind(morning(MONDAY, 4));
+    expect(remindersTo(SCOOTER), "day 3 is already sent").toHaveLength(1);
     await remind(morning(MONDAY, 7));
     expect(remindersTo(SCOOTER)).toHaveLength(2);
   });
@@ -212,6 +230,8 @@ describe("reminders", () => {
     expect(remindersTo(SCOOTER)).toHaveLength(0);
     expect((await asks())[0]!.nudged_day).toBe(-1);
     expect(await events("chief.ask_reminder_not_sent")).toBe(1);
+    const [why] = await all<{ payload_json: string }>("SELECT payload_json FROM event_record WHERE event_type = 'chief.ask_reminder_not_sent'");
+    expect(JSON.parse(why!.payload_json), "refused for having no model, not by a crash further on").toEqual({ why: "NO_MODEL" });
     await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
     expect(remindersTo(SCOOTER)).toHaveLength(1);
   });
