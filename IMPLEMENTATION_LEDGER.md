@@ -8074,3 +8074,15 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Local tests with a fake NeverBounce, and one count-only run on the local database. It has not been run against
   production and no credit has been spent.
 
+
+## A pull request already merged is finished, never retried; the Mac's land call carries --reads (25 Dec 2026)
+
+- A Porter landing ran `~/bin/land` with no `--reads`, which land now requires, so it stopped before merging.
+- The change was then landed by hand, and Porter retried the landing twice and sent "STUCK — NEEDS YOU" twice.
+- The Worker now reads the pull request on GitHub before a land step, on a failed land report and in the work
+  sweep. When every part is merged, the card is finished as done and the partner gets the "What went live" email.
+  A card already blocked over it is released. An unread answer is never "merged".
+- This path records no live check of its own: it names the merged pull request and claims no curl proof. A deploy
+  that failed after a hand merge is not seen by it.
+- The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
+- Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
