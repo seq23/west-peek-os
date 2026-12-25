@@ -104,6 +104,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   listed sites; mail, Drive, GitHub, approvals and cards refused). Its verdict is the last line of that
   chief’s log. No page read is `NAMED STOP [NO_PAGE_READ]` and no action is `NAMED STOP [NO_ACTION_DONE]`,
   both exit 3.
+- **A chief never asks a partner to turn brand emails on** (owner, 25 Dec 2026; `services/brandSendAsk.ts`). A
+  `QUESTION` ask and a `tell_partner` note are read by a model first; with no model answering, a structure check on the
+  switch's name stands in. A refused ask is dropped with `BRAND_EMAILS_ARE_ON_BY_DEFAULT` and, when the switch is off,
+  replaced by one line saying who switched it off. Free text in a session's reply is not filtered.
 - **Wren’s team evidence.** With the chief tool broker enabled, Wren can read her West Peek OS
   reports’ aims, latest scorecards, recent AI and scheduled job receipts and active jobs without
   an employee assigned. Public output excerpts appear for completed, accepted runs outside
@@ -175,7 +179,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
   `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the
   club is still on, a first approach or follow-up is not to a shared inbox, and the words do not repeat our research
-  note (`why_fit`, which is never put in a brand email). `tlc_setting` refuses a key that is not in `TLC_SETTING_KEYS` /
+  note (`why_fit`, which is never put in a brand email). Brand emails are ON by default (owner, 25 Dec 2026): a partner
+  who wants them off emails Wren, whose session turns the switch off with `brand_emails` (`{op:"off"}`, a partner's own
+  email only; there is no "on"). That is a rule about what a chief asks, not a second way for mail to leave: the
+  switch, the restart date and every other check here are as before. `tlc_setting` refuses a key that is not in `TLC_SETTING_KEYS` /
   `TLC_SETTING_PREFIXES` (`NAMED STOP [TLC_UNKNOWN_SETTING]`, migration 0344): a new key needs both the list and a
   migration.
 - **A free pilot club is `tlc_event.pilot = 1`:** no topic switch, go/no-go, swap, pace check, booking pack or brand
