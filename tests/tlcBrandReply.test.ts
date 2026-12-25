@@ -764,7 +764,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(await refreshStaleSheets(e, MON, "west-peek", { samples: render })).toBe("");
     // The same draft as it stood before this design: its sheet carries no stamp.
     const oldFiles = JSON.parse(first.attachments_json).map((f: { key: string; name: string }) => ({ key: f.key, name: f.name }));
-    await e.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET attachments_json = ?2 WHERE id = ?1").bind(first.id, JSON.stringify(oldFiles)).run();
+    await e.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET attachments_json = ?2, inputs_json = ?3 WHERE id = ?1").bind(first.id, JSON.stringify(oldFiles), JSON.stringify({ fu_scooter_taylor: { approved: true, note: null } })).run();
     await scooterApproves(first.notice_ref!, MON, { samples: render });
     // The browser is busy: the draft stays exactly as it was, and says so for the next pass.
     expect(await refreshStaleSheets(e, MON, "west-peek", { samples: { renderPdf: async () => ({ pdfBase64: null, reason: "fixture browser busy" }) } })).toMatch(/^sheet not made yet \(tried next pass\): Old Co: /);
@@ -772,6 +772,8 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(await refreshStaleSheets(e, MON, "west-peek", { samples: render })).toBe("sheet made again for Old Co");
     const redone = (await row())!;
     expect(redone).toMatchObject({ state: "DRAFTED", notice_ref: null, approved_by_json: null });
+    // A yes given on the old sheet never counts for the new one.
+    expect(await e.WP_OS_DB.prepare("SELECT inputs_json FROM tlc_brand_reply WHERE id = ?1").bind(first.id).first()).toEqual({ inputs_json: null });
     expect(JSON.parse(redone.attachments_json)).toEqual([expect.objectContaining({ name: "The Learning Club - Build Your Own AI Agent - partner levels - Old Co.pdf", sheet: SHEET_VERSION })]);
     expect(JSON.parse(redone.attachments_json)[0].key).not.toBe(oldFiles[0].key);
     sends.length = 0;

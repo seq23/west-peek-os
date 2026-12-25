@@ -1,14 +1,14 @@
 import { sendUnderstoodReplies } from "../src/worker/services/partnerUnderstood";
 import { firstRead } from "./helpers/aiShapes";
 import { LOCAL_JOB_KINDS, type LocalJobPayload } from "../src/shared/work/localJobs";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
-import { keywordIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { keywordIntent, readReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { opensWithApproval } from "../src/shared/work/approvalReply";
 import type { QuestionAnswerer } from "../src/worker/services/questionRouting";
 import { claimRun, parkRun, progressRun, reapSeatRuns, readRun, reportRun, JOB_SILENCE_MS, MAX_JOB_NAPS, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
@@ -96,8 +96,17 @@ function nextTickTime(): Date {
  * model, and once — without a live call.
  */
 const intentCalls: string[] = [];
+/** Who wrote and where, for every read the runner asked for: a read without them goes to the wrong chief, with no context. */
+const intentAsked: { from?: string | null; where?: string; text: string }[] = [];
+afterEach(() => {
+  for (const asked of intentAsked.splice(0)) {
+    expect(asked.from, `who wrote "${asked.text.slice(0, 60)}"`).toMatch(/@/);
+    expect(asked.where, `where "${asked.text.slice(0, 60)}" was written`).toBe("a reply on Porter's website job");
+  }
+});
 const fakeIntentReader: ReplyIntentReader = async (_env, input) => {
   intentCalls.push(input.text);
+  intentAsked.push({ from: input.from, where: input.where, text: input.text });
   const t = input.text;
   // The fake stands in for the model, which reads the one-word replies ("approved", "hold off") as the word lists do.
   const words = keywordIntent(t);
@@ -1705,5 +1714,20 @@ describe("a reply while a job is on the Mac is built in, never sent past (27 Nov
     expect((await tickFor(p.id)).outcome).toBe("BLOCKED");
     expect(await previews(p.id)).toBe(before + 1);
     expect(String((await card(p.id)).block_needed)).toMatch(/network list/);
+  });
+});
+
+describe("one read per reply is one per writer (25 Dec 2026)", () => {
+  it("the same words from another partner are read again, by their own chief", async () => {
+    const froms: (string | undefined)[] = [];
+    const counting: ReplyIntentReader = async (e, input) => {
+      froms.push(input.from ?? undefined);
+      return fakeIntentReader(e, input);
+    };
+    const ask = (from: string) => readReplyIntent(env, { cardId: "wc_memo_writer", firmScope: "west_peek_ventures", text: "approved", from, where: "a reply on Porter's website job" }, counting);
+    await ask(SCOOTER);
+    await ask(SCOOTER);
+    await ask(SEQUOIA);
+    expect(froms).toEqual([SCOOTER, SEQUOIA]);
   });
 });

@@ -15,6 +15,9 @@ describe("the page shows the person with a fitting role", () => {
     expect(personOnPage(TEAM_PAGE, "Lee Ortiz")).toBe(true);
     expect(personOnPage("Speakers: Dana Wu (Developer Relations, Acme)", "Dana Wu")).toBe(true);
     expect(personOnPage("PRESS RELEASE. “We love tea,” said José Álvarez, VP Marketing.", "Jose Alvarez")).toBe(true);
+    // 25 Dec 2026: at a small brand the founder or owner decides.
+    expect(personOnPage("Meet Kim Park, Founder and CEO of a small studio.", "Kim Park")).toBe(true);
+    expect(personOnPage("Ravi Shah, Co-founder", "Ravi Shah")).toBe(true);
   });
 
   it("a name with no fitting role near it, a name not on the page, or no name does not", () => {
