@@ -8170,3 +8170,20 @@ The approval screen ran the email into one paragraph and did not show the follow
   `tlc_event.switch_deadline` (the values January to March carry are in the database only). Not fixed here.
 - Not in this pass: what a drop does with each brand (change 4) and the send-check test (change 5).
 - Tests: `tests/tlcPipelineRepairs.test.ts`, `tests/tlcOldPlanOut.test.ts`.
+
+## A dropped TLC month writes to no brand (25 Dec 2026)
+
+- Change 4 of the expert review, as she revised it. Her words: "if they replied we should have escalated them and they
+  shouldnt keep getting emails abou t the event moving".
+- A drop sends no brand anything. A brand that replied, has a call set or waits on the partners keeps its drip stopped
+  and gets one line on its escalation card: "<month> dropped; this conversation continues — offer them <next month>".
+  It moves only when a partner or Wren moves it inside that conversation.
+- Every brand reply now opens or keeps that card (`TLC_BRAND_TALK`, owner Wren); the daily run opens any that is
+  missing.
+- A brand written to that never answered stops. A brand never written to moves to the next open month when that month
+  is under its cap, else back to the list; its first email there is the ordinary one. A draft not yet sent for the
+  dropped month is withdrawn. No "we moved this" wording exists.
+- Change 5: a moved brand passes the send check and one left on the dropped month is refused.
+  `tlcSendChecks.ts` is unchanged.
+- The swap offered 42 days out is switched off (`SWAP_CHECK_ON`), not removed.
+- Tests: `tests/tlcDropHandOver.test.ts`.

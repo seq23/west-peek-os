@@ -1643,7 +1643,7 @@ export async function recordBrandReplyText(env: Env, input: { from: string; subj
     } finally {
       await escalateReply(env, d.id); // A reply always reaches a person, whatever happened to the drafting.
     }
-    stop =out === "NO" ? ((await env.WP_OS_DB.prepare("SELECT stop_reason FROM tlc_deal WHERE id = ?1").bind(d.id).first<{ stop_reason: string | null }>())?.stop_reason ?? "DECLINED") : out === "AUTO_REPLY" || out === "STOPPED" ? out : "REPLIED";
+    stop = out === "NO" ? ((await env.WP_OS_DB.prepare("SELECT stop_reason FROM tlc_deal WHERE id = ?1").bind(d.id).first<{ stop_reason: string | null }>())?.stop_reason ?? "DECLINED") : out === "AUTO_REPLY" || out === "STOPPED" ? out : "REPLIED";
     if (out === "DRAFTED") drafted.add(d.firm_scope);
   }
   // Her approval email goes AT ONCE (owner, 26 Oct 2026: "Why 4pm?"); a failure here is retried by the next drip pass.
