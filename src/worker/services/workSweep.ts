@@ -1220,7 +1220,20 @@ export async function sweepTick(
   const sweep = { leaseRenewMs: options.leaseRenewMs };
   const results: SweepResult[] = [await sweepOnce(env, now, runners, sweep)];
   await ringChiefs(env, now).catch(() => 0);
-  await sendHeldStuckAlarms(env, now).catch(() => 0);
+  // A failed send of the held developer alarms is recorded, never swallowed: the nine-hour ceiling runs through it.
+  await sendHeldStuckAlarms(env, now).catch(async (error: unknown) => {
+    console.error("work_sweep: held stuck alarms failed", error);
+    await appendEvent(env, {
+      eventType: "work_sweep.stuck_alarms_failed",
+      actorType: "system",
+      actorId: "work_sweep",
+      objectType: "work_sweep",
+      objectId: "held_stuck_alarms",
+      firmScope: "west-peek",
+      payload: { at: now.toISOString(), error: String((error as Error)?.message ?? error).slice(0, 300) },
+    }).catch(() => undefined);
+    return 0;
+  });
   const seen = new Set(results[0]!.card ? [results[0]!.card.id] : []);
   while (results.length < SWEEP_CARDS_PER_TICK && results[results.length - 1]!.card && clock() - started < SWEEP_TICK_BUDGET_MS) {
     const next = await sweepOnce(env, new Date(now.getTime() + (clock() - started)), runners, { ...sweep, housekeeping: false });
