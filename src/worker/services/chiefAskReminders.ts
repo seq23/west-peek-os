@@ -179,8 +179,8 @@ async function remindOne(env: Env, ask: AskRow, step: number, now: Date, read: S
       to: [ask.partner.toLowerCase()],
       what: `Reminder: ${ask.subject}`.slice(0, 120),
       summary: `${name}, "${ask.subject.slice(0, 200)}" is still open. I have done the first step and can help you get it started.`,
-      points: [
-        `First step, done for you: ${firstStep}`.slice(0, 400),
+      points: [`First step, done for you: ${firstStep}`.slice(0, 400)],
+      yourCall: [
         "Want me to take it further? Reply Help me start and say what you need.",
         "Reply Done or Drop it and I stop reminding you. Any reply stops these reminders.",
       ],
@@ -216,8 +216,9 @@ async function sendDigests(env: Env, asks: AskRow[], now: Date): Promise<number>
     const told = await tellPartner(env, seat, first.work_card_id, {
       to: [first.partner.toLowerCase()],
       what: `Your open asks: ${theirs.length}`,
-      summary: `${theirs.length} still open with me. Reply to any of them and I will take it from there.`,
+      summary: `${theirs.length} still open with me.`,
       points: lines.slice(0, 6).map((l) => l.slice(0, 400)),
+      yourCall: ["Reply to any of them and I will take it from there."],
       details: lines.length > 6 ? lines.join("\n").slice(0, 12000) : undefined,
     });
     if (told.ok) sent += 1;

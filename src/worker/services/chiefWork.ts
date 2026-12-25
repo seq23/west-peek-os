@@ -57,6 +57,7 @@ export const tellArgs = z.object({
   summary: z.string().trim().min(3).max(400),
   points: z.array(z.string().trim().min(1).max(400)).min(1).max(6),
   details: z.string().max(12_000).optional(),
+  yourCall: z.array(z.string().trim().min(1).max(400)).min(1).max(6).optional(),
 }).strict();
 
 type Job = { id: string; job_key: string; status: string; schedule_kind: ScheduledJobRow["schedule_kind"]; interval_minutes: number | null; daily_at_utc: string | null;
@@ -270,7 +271,9 @@ export async function tellPartner(env: Env, chief: string, cardId: string, raw: 
     workCardId: cardId, cardKind: card?.kind ?? null, cardAsked: card?.preview_first == null ? null : card.preview_first === 1,
     requestedByEmail: chiefSessionFor(chief)?.principal.email ?? null,
     to: to[0]!, ...(to.length > 1 ? { cc: to.slice(1) } : {}),
-    email: { employee: name, what: parsed.data.what, tldr: parsed.data.summary, sections: [{ label: "What to know", bullets: parsed.data.points }],
+    email: { employee: name, what: parsed.data.what, tldr: parsed.data.summary, // Two labelled sections always: the format check refuses an email with one, and then nothing is sent.
+      sections: [{ label: "What to know", bullets: parsed.data.points },
+        { label: "Your call", bullets: parsed.data.yourCall ?? ["Reply to this email if you want anything done with it."] }],
       details: parsed.data.details ?? null },
     objectType: "work_card", objectId: cardId, firmScope: HOME_FIRM_SCOPE, actorId: chief,
     events: { sent: "chief.told_partner", notSent: "chief.tell_partner_not_sent" },

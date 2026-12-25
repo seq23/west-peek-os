@@ -66,7 +66,7 @@ const all = async <T>(sql: string): Promise<T[]> => (await env.WP_OS_DB.prepare(
 type Ask = { id: string; chief: string; partner: string; status: string; asked_by: string; work_card_id: string; replied_at: string | null; nudged_day: number | null };
 const asks = () => all<Ask>("SELECT * FROM chief_asks ORDER BY created_at");
 const cards = () => all<{ id: string; owner_id: string }>("SELECT id, owner_id FROM work_card");
-const events = async (type: string) => (await all<{ n: number }>(`SELECT COUNT(*) AS n FROM event_log WHERE event_type = '${type}'`))[0]!.n;
+const events = async (type: string) => (await all<{ n: number }>(`SELECT COUNT(*) AS n FROM event_record WHERE event_type = '${type}'`))[0]!.n;
 
 /** The morning (09:00 Central or later) `days` calendar days after `from`, moved off a weekend when asked. */
 function morning(from: Date, days: number): Date {
@@ -160,7 +160,7 @@ describe("a chief copied or tagged", () => {
 
 describe("reminders", () => {
   const switchOff = () =>
-    env.WP_OS_DB.prepare("INSERT OR REPLACE INTO chief_setting (chief_id, key, value, updated_at) VALUES ('aie_walker', 'reminders_off', '1', ?1)").bind(MONDAY.toISOString()).run();
+    env.WP_OS_DB.prepare("INSERT OR REPLACE INTO chief_setting (chief_id, key, value, updated_by, updated_at) VALUES ('aie_walker', 'reminders_off', '1', 'test', ?1)").bind(MONDAY.toISOString()).run();
 
   it("a copied ask is reminded on day 3 with the first step done, even with reminders switched off; an unprompted item is not", async () => {
     await switchOff();
@@ -175,7 +175,7 @@ describe("reminders", () => {
     await remind(morning(MONDAY, 3));
     expect(remindersTo(SCOOTER)).toHaveLength(1);
     expect(remindersTo(SCOOTER)[0]!.text).toContain("trademark checklist");
-    expect((await asks()).find((a) => a.id === "ca_unprompted")!.nudged_day).toBeNull();
+    expect((await asks()).find((a) => a.id === "ca_unprompted")!.nudged_day, "never marked as reminded").toBe(-1);
     expect(sent.filter((m) => m.to === SCOOTER && m.text.includes("Something Walker noticed"))).toHaveLength(0);
   });
 
@@ -204,10 +204,23 @@ describe("reminders", () => {
     const out = await remind(morning(MONDAY, 3), down);
     expect(out).toMatchObject({ sent: 0, failed: 1 });
     expect(remindersTo(SCOOTER)).toHaveLength(0);
-    expect((await asks())[0]!.nudged_day).toBeNull();
+    expect((await asks())[0]!.nudged_day).toBe(-1);
     expect(await events("chief.ask_reminder_not_sent")).toBe(1);
     await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
     expect(remindersTo(SCOOTER)).toHaveLength(1);
+  });
+
+  it("sends one open list a day, to the partner it is about only, and the off switch stops it", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
+    const lists = (address: string) => sent.filter((m) => m.to === address && m.text.includes("still open with me"));
+    await remind(morning(MONDAY, 1));
+    await remind(new Date(morning(MONDAY, 1).getTime() + 3600_000));
+    expect(lists(SCOOTER)).toHaveLength(1);
+    expect(lists(SCOOTER)[0]!.text).toContain("Top Barz protection plan");
+    expect(sent.filter((m) => m.to !== SCOOTER)).toHaveLength(0);
+    await switchOff();
+    await remind(morning(MONDAY, 2));
+    expect(lists(SCOOTER)).toHaveLength(1);
   });
 
   it("a seeded ask held until 4 January sends nothing before 09:00 Central that day, then day 3 counts from it", async () => {
