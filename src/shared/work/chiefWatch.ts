@@ -65,7 +65,7 @@ export function judgeSponsor(f: SponsorFacts, now: number): SponsorVerdict {
     cause = f.contentPause ?? `The send gate is closed: ${f.gate.reasons.join("; ")}.`;
     if (f.contentPause) recommendation = `Approve the new words. Your yes is one click on the Learning Club page (${SPONSOR_PAGE}).`;
     else if (f.spamPause) recommendation = `Keep sending off until the complaint has been read, then turn brand sending on (${SPONSOR_PAGE}).`;
-    else if (!f.switchOn) recommendation = `Turn brand sending back on, one switch on the Learning Club page (${SPONSOR_PAGE}). Nobody is on record as having switched it off.`;
+    else if (!f.switchOn) recommendation = `Sponsor emails are OFF and no partner is on record as having switched them off. Brand emails are on by default (Sequoia, 25 Dec 2026): report this as a fault in one line, do not ask whether to turn them on. The switch is on the Learning Club page (${SPONSOR_PAGE}).`;
     else recommendation = `Clear what the gate names (${SPONSOR_PAGE}).`;
   } else {
     // Open gate: stopped only when nothing has gone for two working days AND something has sat due for one. An email

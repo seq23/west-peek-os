@@ -29,6 +29,7 @@ import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
+import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED } from "./brandSendAsk";
 import { passStuckCard } from "./workSweep";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
@@ -650,6 +651,10 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const asked = card ? await (await import("./webPropertyChange")).partnerAlreadyAsked(ctx.env, card) : null;
       const to: unknown = input.args.to;
       if (asked && Array.isArray(to) && to.some((address) => String(address).trim().toLowerCase() === asked)) return refused("PARTNER_ALREADY_ASKED", 409);
+      // A note that asks to turn brand emails on is an ask too (owner ruling, 25 Dec 2026: on by default).
+      const note = input.args as { what?: unknown; summary?: unknown; points?: unknown; details?: unknown };
+      const said = [note.what, note.summary, ...(Array.isArray(note.points) ? note.points : []), note.details].filter((t): t is string => typeof t === "string" && !!t.trim());
+      if (said.length && await asksToTurnBrandSendingOn(ctx.env, { words: said.join("\n") })) return refused(BRAND_ASK_REFUSED, 409);
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);
     }

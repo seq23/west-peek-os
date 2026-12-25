@@ -53,6 +53,7 @@ import { fileWorkCard, WorkCardError } from "./workCards";
 import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
+import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine } from "./brandSendAsk";
 import { chiefDailySpendSummary } from "./execEmail";
 
 /** A session is parked again at most this many times before it reports what it has (a loop is not work). */
@@ -154,6 +155,8 @@ export async function saveSessionAsk(env: Env, runId: string, input: { words: st
   const options = (input.options ?? []).map((o) => o.trim().slice(0, 300)).filter(Boolean).slice(0, 3);
   if (!words || !status) return { ok: false, code: "NAME_THE_ASK" };
   if (status === "QUESTION" && options.length < 2) return { ok: false, code: "QUESTION_NEEDS_TWO_OPTIONS" };
+  // Brand emails are on by default (brandSendAsk.ts): a question whose yes would turn them on is never saved.
+  if (status === "QUESTION" && await asksToTurnBrandSendingOn(env, { words, why: input.why, options })) return { ok: false, code: BRAND_ASK_REFUSED };
   const row = await env.WP_OS_DB.prepare("SELECT work_card_id, report_json FROM partner_session WHERE current_run_id = ?1")
     .bind(runId).first<{ work_card_id: string; report_json: string | null }>();
   if (!row) return { ok: false, code: "CHIEF_LEASE_ENDED" };
@@ -789,13 +792,27 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       if (!gap.startsWith("NO_MAIL_ACCOUNT")) report.email_partner = true;
     }
   }
-  const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
-  // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
+    // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
   // request, so a question here is closed unsent and no closing note goes to them either.
   const alreadyAsked = row.source === "SCHEDULE" ? await (await import("./webPropertyChange")).partnerAlreadyAsked(env, card.id) : null;
   const quiet = alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase();
   const unsent = quiet && report.asks.some((a) => a.status === "QUESTION");
   if (unsent) report.asks = report.asks.map((a) => a.status === "QUESTION" ? { ...a, status: "NOT_DONE" as const, why: "not asked: the preview email already asked, and the card waits on that answer" } : a);
+  // NO QUESTION TO TURN BRAND EMAILS ON (owner ruling, 25 Dec 2026): the question is dropped unsent and the other work
+  // carries on. Its words and options are replaced, so no email shows them again. Off: said in one line, never asked.
+  let ruled = false;
+  const brandAsks = new Set<SessionAsk>();
+  for (const a of report.asks) if (a.status === "QUESTION" && await asksToTurnBrandSendingOn(env, a)) brandAsks.add(a);
+  if (brandAsks.size) {
+    const off = await brandOffLine(env);
+    report.asks = report.asks.map((a) => brandAsks.has(a)
+      ? { words: "Brand emails", status: off ? "NOT_DONE" as const : "DONE" as const, why: off ?? "they are on by default, so there was nothing to ask", options: [] }
+      : a);
+    if (off && !report.reply?.includes(off)) report.reply = [report.reply?.trim(), off].filter(Boolean).join("\n\n");
+    // Nothing but the ruled question: a finished turn, not a run that got nothing done.
+    ruled = brandAsks.size === report.asks.length;
+  }
+  const zero = !ruled && !report.asks.some((a) => a.status !== "NOT_DONE");
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
   // sweep stops here and the card is not done.
@@ -864,7 +881,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2 WHERE id = ?1").bind(card.id, `Waiting for his answer on: ${questions.map((q) => `"${q.words.slice(0, 60)}"`).join(", ")}`.slice(0, 900)).run();
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
-  if (!unsent && !report.asks.some((ask) => ask.status === "DONE")) {
+  if (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE")) {
     return stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", (await readSession(env, card.id)) ?? row);
   }
   // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
