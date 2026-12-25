@@ -539,8 +539,10 @@ export function stuckNotice(input: { title: string; blockedBy: string; next: str
 }
 
 /** DONE — it is live; where, and anything still missing. Proof stays on the card. Pure. */
-export function doneNotice(input: { title: string; liveUrls: readonly string[]; forced?: string | null; missing: readonly string[]; previewLine?: string | null; cardId: string }): NoticeEmail {
-  const sections: NoticeEmail["sections"] = [...listSections("Live now", input.liveUrls.length ? input.liveUrls : ["Merged and deployed; the live check is on the card."])];
+export function doneNotice(input: { title: string; liveUrls: readonly string[]; merged?: readonly string[]; forced?: string | null; missing: readonly string[]; previewLine?: string | null; cardId: string }): NoticeEmail {
+  const sections: NoticeEmail["sections"] = [...(input.merged?.length
+      ? listSections("What went live", input.merged)
+      : listSections("Live now", input.liveUrls.length ? input.liveUrls : ["Merged and deployed; the live check is on the card."]))];
   if (input.previewLine) sections.push({ label: "Last preview", bullets: [input.previewLine] });
   if (input.forced) sections.push({ label: "Published with placeholders", bullets: [input.forced] });
   if (input.missing.length) sections.push(...listSections(STILL_MISSING, input.missing, ["Add them to Drive or attach them to a reply any time and I'll fill them in."]));

@@ -1924,8 +1924,22 @@ async function prStateOf(url, opts = {}) {
   }
 }
 
+/**
+ * The three lines ~/bin/land now asks for (`--reads`, 25 Dec 2026: without it every landing here stopped). Land posts
+ * them on a public PR, so they carry the site, the card and the PR number only: no partner's name or words.
+ */
+export function landReads(job, pr) {
+  const clean = (v) => String(v ?? "").replace(/[|\s]+/g, " ").trim();
+  const host = clean(job?.property_host) || "the property";
+  return [
+    `expert: release engineer: PR ${clean(pr.number)} lands only after ~/bin/land reads its checks green`,
+    `buyer: the partner who asked for this ${host} change gets it live (card ${clean(job?.card?.id) || "unknown"})`,
+    "lawyer: n/a — a requested website change, no legal terms decided by this landing",
+  ].join(" | ");
+}
+
 /** ~/bin/land on one PR, with the yes asked for again right before the merge (merge-gate.mjs). */
-export function landOne({ land, pr, cwd, jobDir, ctx }) {
+export function landOne({ land, pr, cwd, jobDir, ctx, job }) {
   const gated = landEnv(process.env, jobDir, ctx.land ?? {});
   // On the claimer's log: the one line that shows the question was really put at the merge, and what came back.
   const said = (a) => {
@@ -1938,7 +1952,7 @@ export function landOne({ land, pr, cwd, jobDir, ctx }) {
     gate: () => said(gated.answer()),
     run: async () => {
       try {
-        const { stdout, stderr } = await sh(land, [String(pr.number)], { cwd, env: gated.env, timeout: 30 * 60_000, signal: ctx.signal });
+        const { stdout, stderr } = await sh(land, [String(pr.number), `--reads=${landReads(job, pr)}`], { cwd, env: gated.env, timeout: 30 * 60_000, signal: ctx.signal });
         return { ok: true, output: `${stdout}\n${stderr}` };
       } catch (err) {
         const output = `${err?.stdout ?? ""}\n${err?.stderr ?? ""}`;
@@ -2033,7 +2047,7 @@ async function runPhase(job, ctx) {
     const lined = await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });
     if (!lined.ok) return { phase, status: "failed", reason: lined.reason };
     progress(`landing #${job.pr.number}`);
-    const landedPr = await landOne({ land, pr: job.pr, cwd: names.worktree, jobDir, ctx });
+    const landedPr = await landOne({ land, pr: job.pr, cwd: names.worktree, jobDir, ctx, job });
     if (!landedPr.ok) return { phase, status: "failed", reason: landedPr.reason };
     landOutput = landedPr.output;
     mergeSha = landedPr.merge_sha;
@@ -3010,7 +3024,7 @@ async function runSeveral(job, ctx) {
     let mergeSha = p.merge_sha ?? null;
     if (!mergeSha) {
       progress(`landing ${p.repo}#${p.pr.number}`);
-      const one = await landOne({ land, pr: p.pr, cwd: p.names.worktree, jobDir, ctx });
+      const one = await landOne({ land, pr: p.pr, cwd: p.names.worktree, jobDir, ctx, job });
       if (!one.ok) return { phase, status: "failed", reason: `${p.repo}${landed.length ? `, after ${landed.map((l) => l.repo).join(", ")} landed` : ""}: ${one.reason}`, parts: landed };
       outputs.push(`── ${p.repo} ──\n${one.output}`);
       mergeSha = one.merge_sha;

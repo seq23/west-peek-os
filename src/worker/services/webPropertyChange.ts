@@ -242,7 +242,7 @@ import type { ActionAsk } from "../../shared/email/execEmail";
 import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import type { MissingMaterial } from "../../shared/work/missingMaterials";
-import { pullState } from "../effects/githubPullState";
+import { pullRead, pullState } from "../effects/githubPullState";
 
 /** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
 const LANDING_UNCLEAR_CONTEXT = JSON.stringify({ wait: "LANDING_UNCLEAR" });
@@ -466,7 +466,7 @@ export async function tellLandedByHand(env: Env, cardId: string, landed: { prUrl
   const email = card ? await porterNoticeEmail(env, cardId, "DONE") : null;
   if (!card || !email) return { sent: false, reason: "the job's record could not be read, so there was nothing to send" };
   // With no curl proof on the record there is no live link to name, and the email never claims a check nobody ran.
-  const sections = email.sections.filter((s) => !s.label.startsWith("Live now") || s.bullets.some((b) => b.includes("http")));
+  const sections = email.sections.filter((s) => s.label !== "What went live" && (!s.label.startsWith("Live now") || s.bullets.some((b) => b.includes("http"))));
   sections.unshift({ label: "What went live", bullets: [`${landed.prUrl}, merged as ${landed.mergeSha.slice(0, 7)}`, `Approved by ${landed.approvedBy}.`] });
   return tellRequester(env, card, { kind: "DONE", cause: `${LANDED_BY_HAND}${landed.mergeSha}` }, { what: email.what, tldr: email.tldr, tldrBullets: email.tldrBullets, sections, ask: email.ask ?? null });
 }
@@ -1506,7 +1506,10 @@ export async function porterNoticeEmail(env: Env, cardId: string, kind: NoticeKi
     // Every site that went live, from the LAND's own curl proof — each repo's, for a job over several.
     const parts = await readParts(env, cardId);
     const proof = [row.live_proof ?? "", ...parts.map((p) => p.live_proof ?? "")].join("\n");
-    return doneNotice({ title: ctx.title, liveUrls: liveUrlsFrom(proof), forced: forcedLine(row), missing: missing.map((m) => m.item), previewLine: ctx.previewLine, cardId });
+    const merged = proof.trim()
+      ? []
+      : (parts.length ? parts : [row]).flatMap((p) => (p.merge_sha && p.pr_url ? [`${p.pr_url}, merged as ${p.merge_sha.slice(0, 7)}`] : []));
+    return doneNotice({ title: ctx.title, liveUrls: liveUrlsFrom(proof), merged, forced: forcedLine(row), missing: missing.map((m) => m.item), previewLine: ctx.previewLine, cardId });
   }
   return null;
 }
@@ -1894,7 +1897,9 @@ export async function applyReport(
     const why = run.error ?? run.resolution ?? `the run ended ${run.status}`;
     await recordHistory(env, row, { run_id: run.id, phase: row.phase, status: run.status, reason: why.slice(0, 300) });
     await appendFinding(env, card.id, `${row.phase} did not finish on the Mac: ${why}`);
-    const stopped = row.phase === "LAND" ? await settleStop(env, card, { ...row, current_run_id: null }, null) : null;
+    const stopped = row.phase === "LAND"
+      ? (await settleIfAlreadyMerged(env, card, { ...row, current_run_id: null })) ?? (await settleStop(env, card, { ...row, current_run_id: null }, null))
+      : null;
     if (stopped) return stopped;
     if (run.status === "ABANDONED" && stoppedOnPurpose(run.resolution)) {
       /*
@@ -1949,6 +1954,11 @@ export async function applyReport(
 
   const { report, problem } = readLocalJobReport(run.output_text);
   // A partner's stop met this landing on the Mac: what GitHub shows decides who won, before anything else is said.
+  // A landing that did not bring back its merge may already be on GitHub (landed by hand): ask before counting it.
+  const landedElsewhere = row.phase === "LAND" && !(report?.status === "ok" && (report.merge_sha || report.parts?.length))
+    ? await settleIfAlreadyMerged(env, card, { ...row, current_run_id: null })
+    : null;
+  if (landedElsewhere) return landedElsewhere;
   const stopped = row.phase === "LAND" ? await settleStop(env, card, { ...row, current_run_id: null }, report) : null;
   if (stopped) return stopped;
   if (!report) {
@@ -2695,6 +2705,37 @@ export async function releaseMacAsleepBlocks(env: Env, now: Date = new Date()): 
       payload: { reason: "mac_back", run: newest.id, seen: seen.at },
     });
     released.push(r.id);
+  }
+  return released;
+}
+
+/**
+ * A BLOCKED LANDING THAT HAPPENED ANYWAY is re-opened for the sweep, which finishes it (settleIfAlreadyMerged).
+ * BLOCKED cards are not swept, so nothing else would ever look at GitHub for them.
+ */
+export async function releaseMergedLandings(env: Env, now: Date = new Date()): Promise<string[]> {
+  const { results } = await env.WP_OS_DB.prepare(
+    `SELECT c.id, c.firm_scope FROM work_card c JOIN web_property_change w ON w.work_card_id = c.id
+      WHERE c.kind = ?1 AND c.state = 'BLOCKED' AND c.held_at IS NULL AND w.phase = 'LAND' AND w.pr_url IS NOT NULL AND w.check_state = 'GREEN' LIMIT 50`,
+  )
+    .bind(WEB_PROPERTY_CHANGE_KIND)
+    .all<{ id: string; firm_scope: string }>();
+  const released: string[] = [];
+  for (const card of results ?? []) {
+    const row = await readWebPropertyChange(env, card.id);
+    if (!row || !(await mergedOnGitHub(env, row, await readParts(env, card.id)))) continue;
+    const changed = await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, work_last_failure = NULL, work_last_failure_at = NULL,
+              next_action = 'Already merged on GitHub: finishing it.', block_answer = 'AUTO-RETRY: the PR is merged on GitHub', block_answered_by = 'work_sweep',
+              block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), block_nag_at = NULL, updated_at = ?2
+        WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL`,
+    )
+      .bind(card.id, now.toISOString())
+      .run();
+    if (!changed.meta.changes) continue;
+    await appendFinding(env, card.id, "The PR is merged on GitHub, so this is no longer blocked.");
+    await appendEvent(env, { eventType: "work_card.auto_released", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { why: "pr_already_merged" } });
+    released.push(card.id);
   }
   return released;
 }
@@ -3769,6 +3810,50 @@ async function applyLand(env: Env, card: WebPropertyChangeCard, row: WebProperty
   return { finished: true, blocked: false, progressed: false, detail: finding };
 }
 
+/**
+ * THE PR AS GITHUB HAS IT, when every unmerged one of this card's is already MERGED; else null. An unread answer is
+ * never "merged".
+ */
+async function mergedOnGitHub(env: Env, row: WebPropertyChangeRow, parts: readonly WebPropertyChangePart[]): Promise<{ repo: string; merge_sha: string }[] | null> {
+  if (row.phase !== "LAND" || row.check_state !== "GREEN" || !row.check_green_at) return null;
+  if (parts.some((p) => !p.merge_sha && !(p.pr_url && p.check_state === "GREEN"))) return null;
+  const open = parts.length ? parts.filter((p) => !p.merge_sha) : [{ repo: "", pr_url: row.pr_url }];
+  const out: { repo: string; merge_sha: string }[] = [];
+  for (const p of open) {
+    const pr = p.pr_url ? await pullRead(env.WP_OS_RUNNER_DISPATCH_TOKEN, p.pr_url) : null;
+    if (pr?.state !== "MERGED" || !pr.mergeSha) return null;
+    out.push({ repo: p.repo, merge_sha: pr.mergeSha });
+  }
+  return out;
+}
+
+/**
+ * ALREADY LANDED IS DONE (25 Dec 2026). A PR landed by hand was retried until the attempts ran out: two
+ * "STUCK — NEEDS YOU" emails for a change that was live, and the partner who asked heard nothing. GitHub is read
+ * before a landing is tried or a failure is counted, and a merged PR finishes the card the way a Mac landing does.
+ */
+async function settleIfAlreadyMerged(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow): Promise<RunOutcome | null> {
+  const parts = await readParts(env, card.id);
+  const merged = await mergedOnGitHub(env, row, parts);
+  if (!merged) return null;
+  const sha = parts.length ? null : (merged[0]?.merge_sha ?? null);
+  // A partner's "stop" that arrived too late is still answered.
+  const stopped = await settleStop(env, card, row, { merge_sha: sha, parts: parts.length ? merged : undefined } as unknown as LocalJobReport);
+  if (stopped) return stopped;
+  const now = new Date().toISOString();
+  try {
+    const mergeSha = parts.length ? aggregateParts(await recordPartReports(env, card.id, merged as LocalJobPartReport[], "LAND")).merge_sha : sha;
+    await update(env, card.id, { current_run_id: null, merge_sha: mergeSha, landed_at: now, live_proof: null });
+    await appendFinding(env, card.id, "GitHub says this is already merged, so it was not landed again.");
+    const finding = await finishCard(env, card, { ...row, merge_sha: mergeSha, landed_at: now, live_proof: null });
+    return { finished: true, blocked: false, progressed: true, detail: finding };
+  } catch (error) {
+    // The database's own gates (approvals, green checks) refused the record: say so and carry on as before.
+    await appendFinding(env, card.id, `Merged on GitHub, but the record refused it: ${String(error).slice(0, 300)}`);
+    return null;
+  }
+}
+
 // ── Catching banter and plain questions before they reach the Mac (Addendum 10, 22 Sep 2026) ────
 
 /**
@@ -4303,6 +4388,10 @@ export async function runWebPropertyChangeCard(
   }
 
   // 2 · No live run. Decide the next phase from the row.
+  if (row.phase === "LAND") {
+    const landedElsewhere = await settleIfAlreadyMerged(env, card, row);
+    if (landedElsewhere) return landedElsewhere;
+  }
   if (row.phase === "PLAN") {
     if (!row.plan_filed_at) {
       /*

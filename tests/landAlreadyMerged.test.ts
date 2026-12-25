@@ -1,0 +1,221 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import type { Env } from "../src/worker/env";
+import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
+import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
+import { landOne } from "../scripts/duties/web-property-change.mjs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+/**
+ * 25 Dec 2026, join-west-peek-main#83: the PR was landed by hand at 06:51 and was live; Porter tried to land
+ * it again at 07:34 and 07:37, sent "STUCK — NEEDS YOU" twice, and Scooter was never told it was live.
+ * GitHub is now read before a landing is tried or a failure is counted.
+ */
+const SCOOTER = "scooter@westpeek.ventures";
+const SHA = "abc1234def5678abc1234def5678abc1234def56";
+
+let t: TestDb;
+let env: Env;
+let github: "OPEN" | "MERGED" | "UNREAD" = "OPEN";
+let n = 0;
+let clock = Date.now();
+const sent: Array<{ to: string[]; subject: string; text: string }> = [];
+
+beforeAll(async () => {
+  t = await createTestDb();
+  env = makeTestEnv(t.db, {
+    WP_OS_AI_EMAIL_PARTNERS: "enabled",
+    WP_OS_EMAIL_SEND: "enabled",
+    RESEND_API_KEY: "re_test_not_a_real_key",
+    WP_OS_EMAIL_FROM: "os@westpeek.ventures",
+  } as Partial<Env>);
+  vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).includes("api.resend.com")) {
+      sent.push(JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string });
+      return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
+    }
+    if (String(url).startsWith("https://api.github.com/repos/")) {
+      if (github === "UNREAD") return new Response("no", { status: 500 });
+      const merged = github === "MERGED";
+      return new Response(JSON.stringify({ state: merged ? "closed" : "open", merged, merge_commit_sha: SHA }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  });
+  await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren')").run();
+});
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await disposeTestDb(t);
+});
+beforeEach(async () => {
+  sent.length = 0;
+  github = "OPEN";
+  // Each case has one card: an earlier one must not be worked in its place.
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state NOT IN ('DONE', 'CANCELLED')").run();
+});
+
+/** An approved change whose check is green and whose PR is waiting to be landed. */
+async function landCard(state: "OPEN" | "BLOCKED"): Promise<string> {
+  const id = `wc_landmerged-${++n}`;
+  const at = "2026-12-25T12:00:00.000Z";
+  await env.WP_OS_DB.prepare(
+    `INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, created_by, kind, requested_by_email, request_json, created_at)
+     VALUES (?1, 'Change joinwestpeek.com: replace the How this works copy', 'x', 'AI', 'aie_porter', 'OPEN', 'NORMAL', 'INTERNAL', 'west-peek', 'test', 'WEB_PROPERTY_CHANGE', ?2, ?3, ?4)`,
+  )
+    .bind(id, SCOOTER,JSON.stringify({ property_host: "joinwestpeek.com", ask: "replace the How this works copy" }), at)
+    .run();
+  if (state === "BLOCKED") {
+    await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'BLOCKED', block_who = 'SEQUOIA', block_needed = 'the landing', block_reason = 'a_question_for_you',
+              block_stopped = '~/bin/land stopped: no --reads', block_trying = 'land PR 83', block_actions_json = '[{"key":"ANSWER","label":"Answer"}]', blocked_at = ?2
+        WHERE id = ?1`,
+    )
+      .bind(id, at)
+      .run();
+  }
+  await env.WP_OS_DB.prepare(
+    `INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, plan_filed_at, plan_approved_at, plan_approved_by, land_approved_at, land_approved_by,
+                                      pr_url, branch, check_state, check_green_at, publish_ready)
+     VALUES (?1, 'join-west-peek-main', 'joinwestpeek.com', 'replace the How this works copy', 'LAND', ?2, ?2, 'fu_scooter_taylor', ?2, 'fu_scooter_taylor',
+             'https://github.com/seq23/join-west-peek-main/pull/83', 'work/x', 'GREEN', ?2, 1)`,
+  )
+    .bind(id, at)
+    .run();
+  return id;
+}
+
+const card = async (id: string) =>
+  (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(id).first<Record<string, unknown>>())!;
+const change = async (id: string) =>
+  (await env.WP_OS_DB.prepare("SELECT * FROM web_property_change WHERE work_card_id = ?1").bind(id).first<Record<string, unknown>>())!;
+const jobs = async (id: string) =>
+  (await env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE work_card_id = ?1 AND run_kind = 'LOCAL_JOB' ORDER BY created_at").bind(id).all<SeatRunRow>()).results ?? [];
+const stuck = () => sent.filter((m) => m.subject.includes("STUCK"));
+
+async function tick() {
+  clock += 31 * 60_000;
+  return sweepOnce(env, new Date(clock), { webPropertyChange: (e: Env, c: SweepCard) => runWebPropertyChangeCard(e, c) });
+}
+
+async function macFails(id: string): Promise<void> {
+  const run = (await jobs(id)).find((r) => r.status === "QUEUED")!;
+  expect(run, "a land job was queued for the Mac").toBeTruthy();
+  await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = attempt_count + 1 WHERE id = ?1")
+    .bind(run.id, new Date().toISOString())
+    .run();
+  const out = await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify({ phase: "LAND", status: "failed", error: "~/bin/land stopped: no --reads" }) });
+  expect(out.accepted).toBe(true);
+}
+
+describe("a PR already merged on GitHub", () => {
+  it("is finished as live: no land job, no STUCK, and the partner is told", async () => {
+    const id = await landCard("OPEN");
+    github = "MERGED";
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect((await change(id)).merge_sha).toBe(SHA);
+    expect(await jobs(id)).toHaveLength(0);
+    expect(stuck()).toHaveLength(0);
+    const toPartner = sent.filter((m) => m.to.includes(SCOOTER) && m.text.includes("What went live"));
+    expect(toPartner, "the partner who asked hears it is live, once").toHaveLength(1);
+    expect(toPartner[0]!.text).toContain(SHA.slice(0, 7));
+    expect(toPartner[0]!.text.split("What went live")).toHaveLength(2);
+  });
+
+  it("releases a card already blocked over it, then finishes it", async () => {
+    const id = await landCard("BLOCKED");
+    github = "MERGED";
+    expect(await releaseMergedLandings(env)).toEqual([id]);
+    expect((await card(id)).state).toBe("OPEN");
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect(await jobs(id)).toHaveLength(0);
+    expect(stuck()).toHaveLength(0);
+  });
+
+  it("the sweep itself releases the blocked card", async () => {
+    const id = await landCard("BLOCKED");
+    github = "MERGED";
+    await tick();
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+  });
+
+  it("merged while the Mac was landing: its failed report finishes the card, not an alarm", async () => {
+    const id = await landCard("OPEN");
+    await tick();
+    github = "MERGED";
+    await macFails(id);
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect(await jobs(id), "no retry was queued").toHaveLength(1);
+    expect(stuck()).toHaveLength(0);
+  });
+});
+
+describe("a land job the Mac never picked up, on a PR already merged", () => {
+  it("is finished as live, never blocked over a sleeping Mac", async () => {
+    const id = await landCard("OPEN");
+    await tick();
+    github = "MERGED";
+    const run = (await jobs(id)).find((r) => r.status === "QUEUED")!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'queue ceiling' WHERE id = ?1").bind(run.id).run();
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect(stuck()).toHaveLength(0);
+  });
+});
+
+describe("a PR that is not known to be merged", () => {
+  it("unread is not merged: a blocked card stays blocked and nothing is called live", async () => {
+    const id = await landCard("BLOCKED");
+    github = "UNREAD";
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect((await card(id)).state).toBe("BLOCKED");
+    expect((await change(id)).merge_sha).toBeNull();
+  });
+
+  it("a real landing failure still blocks and alarms once", async () => {
+    const id = await landCard("OPEN");
+    for (let i = 0; i < 12 && (await card(id)).state !== "BLOCKED"; i++) {
+      await tick();
+      if ((await jobs(id)).some((r) => r.status === "QUEUED")) await macFails(id);
+    }
+    await tick();
+    await tick();
+    expect((await card(id)).state).toBe("BLOCKED");
+    expect((await change(id)).merge_sha).toBeNull();
+    expect(stuck().length, "the developer is told once").toBe(1);
+  });
+});
+
+describe("the Mac's call to ~/bin/land", () => {
+  it("passes the --reads land requires: expert, buyer and lawyer", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "land-reads-"));
+    const argv = path.join(dir, "argv.txt");
+    const stub = (name: string, body: string) => {
+      writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(path.join(dir, name), 0o755);
+      return path.join(dir, name);
+    };
+    stub("gh", `echo '{"state":"MERGED","mergeCommit":{"oid":"${SHA}"}}'`);
+    const land = stub("land", `printf '%s\\n' "$@" > '${argv}'`);
+    const before = process.env.PATH;
+    process.env.PATH = `${dir}:${before}`;
+    try {
+      const job = { card: { id: "wc_1" }, property_host: "joinwestpeek.com" };
+      const out = await landOne({ land, pr: { number: 83, url: "https://github.com/seq23/join-west-peek-main/pull/83" }, cwd: dir, jobDir: dir, ctx: { land: {} }, job });
+      expect(out.ok).toBe(true);
+      const [number, reads, ...rest] = readFileSync(argv, "utf8").trim().split("\n");
+      expect(number).toBe("83");
+      expect(rest).toHaveLength(0);
+      expect(reads).toMatch(/^--reads=expert: .+ \| buyer: .+ \| lawyer: n\/a — .+$/);
+    } finally {
+      process.env.PATH = before;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
