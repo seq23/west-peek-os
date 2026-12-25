@@ -128,6 +128,18 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   guess is tried. Never several guesses at once. No answer yet means waiting. An unnamed deal has `tlc_deal.hold_reason = 'NEEDS_NAME'` and a HELD row saying
   why; an unnamed prospect stays listed and goes back to research. Contacts she gives, and addresses a brand's own reply
   sends us to, need no name.
+- **Loading the sponsor plan (25 Dec 2026):** `npx vite-node scripts/ops/load-sponsor-plan.mjs --event <evening id>
+  --list <list.md> --evening <1-4> --contacts <contacts.json> --apart <apart.json>` (or `--plan <plan.md>` instead of
+  `--list` and `--evening`; `node` works too). A dry run unless `--apply`; `--local` uses the local database. `--apart`
+  is required: `{"keep_apart": [["Brand A","Brand B"]]}`, no two brands of one group on the same evening, `[]` if there
+  are none. It reads no prose out of the list or plan, so a new "keep apart" sentence there must be added to that file.
+  It stops and writes nothing on a cancelled or past evening (the day is the Central one), on a pair kept apart (brands
+  already on the evening count) and, in list mode, on a kept-apart name that is neither on the list nor seated on any evening (a real
+  brand not loaded yet goes in the same file under `"elsewhere": ["Brand C"]`). In both modes an address
+  without a stored NeverBounce "valid" answer is left out. A run that finds nothing to load and nothing already loaded
+  exits 2. `compare-sponsor-plan.mjs` compares what is stored with the plan or list, reads only. The two files of those
+  names are the commands and always run (a "run directly?" guard printed nothing under vite-node); the logic is in
+  `sponsor-plan-load.mjs` and `sponsor-plan-compare.mjs`.
 - **Checking the sponsor addresses before the plan is loaded (25 Dec 2026):** `load-sponsor-plan.mjs` loads only an
   address with a stored NeverBounce "valid" answer, and the send pass (the other place one is bought) is off. From the
   repository root: `npm run vault:run -- npx vite-node scripts/ops/check-sponsor-addresses.mjs --contacts <contacts.json>

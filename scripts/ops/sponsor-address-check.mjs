@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { addressResult } from "../../src/worker/services/tlcVolume.ts";
 import { isRoleInbox } from "../../src/shared/tlc/roleInbox.ts";
 import { ADDRESS_RESULTS } from "../../src/shared/tlc/volume.ts";
-import { listEmails } from "./load-sponsor-plan.mjs";
+import { listEmails } from "./sponsor-plan-load.mjs";
 import { readContacts, sqlText } from "./sponsor-plan-source.mjs";
 
 /** This many addresses in a row with no answer (a bad key, no credits, no network) and it stops asking. */
