@@ -70,6 +70,22 @@ describe("nothing of the old plan can go", () => {
     expect((await refusal("planned", "A made-up answer.", fresh))?.reason ?? "").not.toMatch(/drafted before|2027 plan/);
   });
 
+  it("holds, never sends, when the words or the sample sheet cannot be read", async () => {
+    const broken = (table: string): Env => ({
+      ...env,
+      WP_OS_DB: new Proxy(env.WP_OS_DB, {
+        get(db, key) {
+          if (key !== "prepare") return Reflect.get(db, key).bind(db);
+          return (q: string) => { if (q.includes(`FROM ${table}`)) throw new Error("made-up outage"); return db.prepare(q); };
+        },
+      }),
+    });
+    const request = (filename: string) => ({ id: "eer_outage", destination: "pat@planned.example", payload_json: JSON.stringify({ subject: "Hello", text: "A made-up note.", attachments: [{ filename }] }) });
+    for (const table of ["tlc_words", "tlc_samples"]) {
+      expect(await brandMailRefusal(broken(table), request("Old sheet.pdf"), NOW)).toMatchObject({ code: "tlc_sending_held", reason: expect.stringMatching(/cannot be read/) });
+    }
+  });
+
   it("nothing replies by itself once the words are loaded", async () => {
     await sql("INSERT INTO tlc_setting (key, value) VALUES (?1, 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value", HANDS_OFF_SETTING).run();
     expect(await sendHandsOffReplies(env, NOW, "west-peek")).toBe("");
