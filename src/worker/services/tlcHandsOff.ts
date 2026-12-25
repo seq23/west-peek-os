@@ -3,8 +3,10 @@ import { appendEvent } from "../events";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { withoutBrandFooter } from "../../shared/tlc/brandFooter";
-import { HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, TLC_HANDS_OFF_RULE, mentionsMoneyOrCommitment, replyWaitsForHer } from "../../shared/tlc/handsOff";
+import { AUTONOMOUS_SEND_LINE, HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, TLC_HANDS_OFF_RULE, mentionsMoneyOrCommitment, replyWaitsForHer } from "../../shared/tlc/handsOff";
 import { isPlanDeal } from "./tlcWords";
+import { planAnswerStillWaits } from "./tlcPlanReply";
+import { isOnePager } from "../../shared/tlc/sponsorSheet";
 
 /**
  * HANDS-OFF MODE ON THE WORKER (shared/tlc/handsOff.ts says what it is and why).
@@ -54,16 +56,32 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
   if (drip && (await isPlanDeal(env, drip.deal_id))) return { ok: false, reason: "a_plan_email_waits_for_the_owner" };
   if (drip) return { ok: false, reason: drip.step === 0 ? "a_first_email_waits_for_the_owner" : "a_follow_up_waits_for_a_partner" };
   const reply = await env.WP_OS_DB.prepare(
-    `SELECT r.kind, r.intent, r.draft_body, r.draft_subject, r.samples_id, r.agreed_slot, r.offered_slots_json, r.attachments_json, r.round,
+    `SELECT r.id, r.deal_id, r.firm_scope, r.answer_kinds, r.change_note, r.kind, r.intent, r.draft_body, r.draft_subject, r.samples_id, r.agreed_slot, r.offered_slots_json, r.attachments_json, r.round,
             ${SAMPLES_FREE_SQL} AS samples_free, (SELECT s.pdf_name FROM tlc_samples s WHERE s.id = r.samples_id) AS samples_pdf_name
        FROM tlc_brand_reply r WHERE r.effect_request_id = ?1`,
-  ).bind(requestId).first<Parameters<typeof replyWaitsForHer>[0] & { samples_pdf_name: string | null }>();
+  ).bind(requestId).first<Parameters<typeof replyWaitsForHer>[0] & {
+    id: string; deal_id: string; firm_scope: string; answer_kinds: string | null; change_note: string | null;
+    draft_body: string; draft_subject: string; samples_pdf_name: string | null;
+  }>();
   if (!reply) return { ok: false, reason: "not_a_drip_email_or_answer" };
-  const waits = replyWaitsForHer(reply);
+  // An answer of the 2027 plan has its own rules (first of each kind, money to both): the older ones never clear it.
+  const plan = await isPlanDeal(env, reply.deal_id);
+  const waits = plan ? await planAnswerStillWaits(env, reply) : replyWaitsForHer(reply);
   if (waits) return { ok: false, reason: `answer_waits_for_her: ${waits}` };
   let payload: { subject?: unknown; text?: unknown; attachments?: unknown };
   try { payload = JSON.parse(req.payload_json) as typeof payload; } catch { return { ok: false, reason: "payload_unreadable" }; }
   const files = Array.isArray(payload.attachments) ? (payload.attachments as Array<{ filename?: unknown; contentType?: unknown }>) : [];
+  if (plan) {
+    // Only the words the checks above read may leave: her draft, the AI line under it, and nothing but the sheet.
+    const words = (t: unknown) => (typeof t === "string" ? withoutBrandFooter(t).trim() : "");
+    if (payload.subject !== reply.draft_subject || words(payload.text) !== `${words(reply.draft_body)}\n\n${AUTONOMOUS_SEND_LINE}`) {
+      return { ok: false, reason: "answer_waits_for_her: the email is not the answer that was checked" };
+    }
+    if (files.some((f) => typeof f.filename !== "string" || !isOnePager(f.filename) || f.contentType !== "application/pdf")) {
+      return { ok: false, reason: "answer_waits_for_her: it carries another file" };
+    }
+    return { ok: true, reason: "plain_answer" };
+  }
   // The one file hands-off mode sends: the free samples' own 3-page PDF, by its recorded name, on a samples reply.
   const samplesPdfOnly = reply.kind === "SAMPLES" && files.length === 1 && typeof reply.samples_pdf_name === "string" && reply.samples_pdf_name.length > 0
     && files[0]!.filename === reply.samples_pdf_name && files[0]!.contentType === "application/pdf";

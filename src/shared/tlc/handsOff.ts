@@ -108,3 +108,13 @@ export function replyWaitsForHer(r: HandsOffReplyFacts): string | null {
   if (mentionsMoneyOrCommitment(r.draft_body) || mentionsMoneyOrCommitment(r.draft_subject)) return "an answer about money or terms waits for you";
   return null;
 }
+
+/**
+ * The 2027 plan's answers (owner, 25 Dec 2026). The same allowlist as a plain answer, except that the one-page sheet may
+ * ride with it and money is not judged here by a word list: the send door's locks and a model's read of both messages do
+ * that, with the first-of-kind record (services/tlcPlanReply.ts `planAnswerWaits`).
+ */
+export function planAnswerWaitsForHer(r: HandsOffReplyFacts): string | null {
+  if (r.kind !== "ANSWER") return "a proposal, confirmation or invitation waits for you";
+  return replyWaitsForHer({ ...r, attachments_json: null, draft_body: "", draft_subject: "" });
+}

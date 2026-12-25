@@ -27,7 +27,7 @@ import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeL
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
-import { needsBothYes, planNeedsBoth, planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { needsBothYes, planAnswerWaits, planNeedsBoth, planReply, planSendRefusal, recordApprovedKinds, WAITING_FOR_WREN } from "./tlcPlanReply";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
@@ -1942,7 +1942,9 @@ async function sendOnThreadHandsOff(
 export const HANDS_OFF_TRIES = 1;
 export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west-peek", deps: BrandReplyDeps = {}): Promise<string> {
   const { handsOffOn, SAMPLES_FREE_SQL } = await import("./tlcHandsOff");
-  if (!(await handsOffOn(env)) || await planLoaded(env)) return "";
+  if (!(await handsOffOn(env))) return "";
+  // With the 2027 words loaded, an answer to an older deal stays hers; a plan answer may go once one of its kind has her yes.
+  const plan = await planLoaded(env);
   const { brandGateFor } = await import("./learningClub");
   const gate = await brandGateFor(env);
   if (!gate.open) return "";
@@ -1959,8 +1961,10 @@ export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west
   const sent: string[] = [];
   const back: string[] = [];
   for (const r of rows) {
-    if (replyWaitsForHer(r)) continue;
+    const planDeal = await isPlanDeal(env, r.deal_id);
+    if (plan && !planDeal) continue;
     if (await brandStopped(env, r.brand, r.contact_email)) continue;
+    if (planDeal ? await planAnswerWaits(env, r, deps.read ?? FIRST_READERS) : replyWaitsForHer(r)) continue;
     const claim = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENDING' WHERE id = ?1 AND state = 'DRAFTED' AND research_due IS NULL")
       .bind(r.id).run();
     if ((claim.meta?.changes ?? 0) === 0) continue;
@@ -2212,6 +2216,11 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
     (requestId, cardId) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?2, approval_card_id = ?3 WHERE id = ?1").bind(r.id, requestId, cardId).run());
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.id, now.toISOString()).run();
   if (r.samples_id) await env.WP_OS_DB.prepare("UPDATE tlc_samples SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.samples_id, now.toISOString()).run();
+  // HER yes is the first of its kind (25 Dec 2026): `owner` is her on every approved send and null on one that went
+  // on its own. An answer both partners agreed (money, a lock-in) clears nothing either.
+  if (owner && r.kind === "ANSWER" && !inPartnerRound(r) && await isPlanDeal(env, deal.id)) {
+    await recordApprovedKinds(env, r, deps.read ?? FIRST_READERS, now).catch(() => undefined);
+  }
   // Step 5 approved: the deal is agreed at the level they picked (payment arrives against the invoice, never taken here).
   if (r.kind === "CONFIRM" && r.tier) {
     await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'AGREED', tier = ?2, cash_offer_usd = ?3, decision = 'YES', updated_at = ?4 WHERE id = ?1").bind(deal.id, r.tier, price, now.toISOString()).run();
