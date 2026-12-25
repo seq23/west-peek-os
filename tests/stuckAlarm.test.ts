@@ -367,4 +367,99 @@ describe("the developer alarm waits for the chiefs", () => {
     expect(alarms()[0]!.text).toContain("land the pull request by hand");
     expect(alarms()[0]!.text).toContain("The pull request: https://github.com/seq23/join-west-peek-main/pull/83");
   });
+
+  /* Wren the backstop: a block Walker did not clear, and quiet cards of Scooter's. */
+  const handed = async (cardId: string) =>
+    (await env.WP_OS_DB.prepare(
+      `SELECT json_extract(payload_json, '$.to') AS chief, json_extract(payload_json, '$.chief_card') AS turn
+         FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed' ORDER BY json_extract(payload_json, '$.at')`,
+    ).bind(cardId).all<{ chief: string; turn: string | null }>()).results;
+  const chiefs = async (cardId: string) => (await handed(cardId)).map((h) => h.chief);
+  const words = async (turn: string) =>
+    (await env.WP_OS_DB.prepare("SELECT request_text FROM partner_session WHERE work_card_id = ?1").bind(turn).first<string>("request_text"))!;
+  const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
+
+  it("Walker has three hours, then Wren is rung once as the backstop, then the developer hears both names", async () => {
+    const c = await blocked("Top Barz menu page");
+    const tick = (ms: number) => sweepTick(env, at(ms), { general: general(REFUSED), partnerSession: waiting });
+    await tick(60_000);
+    await tick(2 * HOUR);
+    expect(await chiefs(c.id)).toEqual(["aie_walker"]);
+    await tick(3 * HOUR + 120_000);
+    expect(await chiefs(c.id)).toEqual(["aie_walker", "aie_wren"]);
+    const turn = await words((await handed(c.id))[1]!.turn!);
+    expect(turn).toContain("Walker was handed it");
+    expect(turn).toContain("The card is still blocked, so it is yours too: you are the backstop.");
+    expect(turn).toContain("Do not email Scooter about it");
+    await tick(3 * HOUR + 600_000);
+    expect(await chiefs(c.id)).toEqual(["aie_walker", "aie_wren"]);
+    expect(alarms()).toHaveLength(0);
+    await tick(6 * HOUR + 300_000);
+    await tick(6 * HOUR + 600_000);
+    expect(alarms()).toHaveLength(1);
+    expect(alarms()[0]!.text).toContain("Walker was handed it");
+    expect(alarms()[0]!.text).toContain("Wren was handed it");
+  });
+
+  it("when Walker cannot be rung, Wren gets the block at once", async () => {
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'PAUSED' WHERE id = 'aie_walker'").run();
+    const c = await blocked("Top Barz menu page");
+    await ringChiefs(env, at(60_000), 10);
+    expect(await chiefs(c.id)).toEqual(["aie_walker", "aie_wren"]);
+    expect(await words((await handed(c.id))[1]!.turn!)).toContain("Walker could not be rung");
+  });
+
+  it("a block that only waits on a partner's answer is not passed to Wren", async () => {
+    const c = await blocked("Top Barz menu page");
+    const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    await handStuckToChief(env, { ...card, requested_by_email: scooter }, { employee: "Wyatt", why: "preview sent", detail: "", refusal: null, partnerWait: "Scooter" }, at(30_000));
+    await ringChiefs(env, at(4 * HOUR), 10);
+    expect(await chiefs(c.id)).toEqual(["aie_walker"]);
+  });
+
+  async function scootersOpenCard(title: string) {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title, description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(c.id, scooter).run();
+    return c;
+  }
+
+  it("an open card of Scooter's with nothing moving for a day is tailed by Walker once a day, then by Wren", async () => {
+    const c = await scootersOpenCard("Agency calendar page");
+    const later = (ms: number) => new Date(Date.now() + 25 * HOUR + ms);
+    await ringChiefs(env, later(0), 10);
+    expect(await chiefs(c.id)).toEqual(["aie_walker"]);
+    const turn = await words((await handed(c.id))[0]!.turn!);
+    expect(turn).toContain("QUIET CARD");
+    expect(turn).toContain("is open and nothing has moved on it since");
+    expect(turn).not.toContain("is blocked");
+    await ringChiefs(env, later(HOUR), 10);
+    expect(await chiefs(c.id)).toEqual(["aie_walker"]);
+    await ringChiefs(env, later(3 * HOUR + 60_000), 10);
+    expect(await chiefs(c.id)).toEqual(["aie_walker", "aie_wren"]);
+    expect(await words((await handed(c.id))[1]!.turn!)).toContain("The card is still not moving");
+    await sendHeldStuckAlarms(env, later(12 * HOUR));
+    expect(alarms(), "a quiet card is not a block: the developer is not emailed").toHaveLength(0);
+  });
+
+  it("a held, waiting, leased, running or freshly touched card is not quiet", async () => {
+    const later = new Date(Date.now() + 25 * HOUR);
+    const soon = new Date(later.getTime() + HOUR).toISOString();
+    const set = async (title: string, column: "held_at" | "waiting_until" | "lease_until" | "updated_at", value: string) => {
+      const c = await scootersOpenCard(title);
+      const reason = column === "held_at" ? ", held_reason = 'parked by the partner'" : "";
+      await env.WP_OS_DB.prepare(`UPDATE work_card SET ${column} = ?2${reason} WHERE id = ?1`).bind(c.id, value).run();
+      return c;
+    };
+    const cards = [
+      await set("Held page", "held_at", soon),
+      await set("Waiting page", "waiting_until", soon),
+      await set("Leased page", "lease_until", soon),
+      await set("Fresh page", "updated_at", new Date(later.getTime() - HOUR).toISOString()),
+    ];
+    const running = await scootersOpenCard("Running page");
+    await env.WP_OS_DB.prepare("INSERT INTO subscription_seat_run (id, seat, purpose, prompt, work_card_id, run_kind, status) VALUES ('ssr_quiet', 'CLAUDE_CODE', 'build', 'x', ?1, 'LOCAL_JOB', 'QUEUED')")
+      .bind(running.id).run();
+    await ringChiefs(env, later, 10);
+    for (const c of [...cards, running]) expect(await chiefs(c.id), c.title).toEqual([]);
+  });
 });

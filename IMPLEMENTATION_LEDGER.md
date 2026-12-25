@@ -8109,3 +8109,18 @@ The approval screen ran the email into one paragraph and did not show the follow
   that failed after a hand merge is not seen by it.
 - The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
 - Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
+
+## Walker first, Wren the backstop, then the developer (25 Dec 2026)
+
+- A stopped card is read by a model for whose work it is (Walker or Wren); with no model, the partner who asked or a
+  productions card goes to Walker and the rest to Wren. A block for a new reason opens a new chief turn.
+- A card Walker was handed three hours ago and that is still blocked goes to Wren once. If Walker cannot be rung, Wren
+  gets it at once. A block that only waits on a partner's answer is not passed on.
+- Walker's quiet cards (an AI-owned card of Scooter's or a productions card, open or in progress, with nothing moving
+  for 24 hours, not held, waiting, leased or running on a seat) are handed to Walker once a day, then to Wren.
+- The developer's STUCK email is held until both windows lapse (nine hours at most) and names what each chief was
+  handed. Land refusals that wait for the hand review are fixed refusals, not retries.
+- A reply that waits on a partner is read with who wrote and where, never read without a partner; the check for asks
+  when a card finishes tries the paid lanes first.
+- Tests with fakes for mail and models (`tests/stuckAlarm.test.ts`, `tests/partnerFirstRead.test.ts`). No library or
+  API was added. Not yet run in production. No migration.
