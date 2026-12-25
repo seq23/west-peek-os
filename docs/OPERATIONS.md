@@ -80,6 +80,12 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   property), and a follow-up answers any block. A closed-lid Mac is a wait, never "Blocked". A
   CHANGES rebuild must move the branch head (`changed: true`) or it counts as a failed attempt, so
   the same preview is never sent twice.
+- **A branch already checked out is moved, never added again (25 Dec 2026; `claimHeldBranch` in
+  `scripts/duties/web-property-change.mjs`).** A card re-planned onto more repos asks for new folder names while the
+  old folder still holds the branch, and git refuses a second checkout. The Mac script now prunes deleted folders,
+  commits unsaved work as `WIP:` on the branch (never `node_modules`, `.env*` or `.dev.vars`) and `git worktree
+  move`s the folder to the new name. A folder that holds the branch outside `~/GitHub/wpos-jobs` is left untouched
+  and the run fails with `WORKTREE_BRANCH_HELD`.
 - **A partner's email is one session** (14 Nov 2026, `services/partnerSession.ts`). An email no fixed
   door claims (not a relay, a named site or repo, a build, a named employee, blog help or "nothing to
   do") becomes a `PARTNER_SESSION` card on the chief's desk: one `claude -p` session on the Mac
