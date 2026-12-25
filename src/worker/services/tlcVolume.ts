@@ -203,13 +203,52 @@ export async function refuseAddress(env: Env, deal: { id: string; contact_email:
   return why;
 }
 
+/**
+ * A brand Wynn found carries the topic it was found for (`found_topic`; empty on Parker's own rows). If the club's topic
+ * changes, the row is kept but is not counted or pitched until a new search finds the brand fits the new topic.
+ */
+const currentTopicSql = (t: string) => `(${t}.found_topic IS NULL OR ${t}.found_topic = (SELECT topic FROM tlc_event WHERE tlc_event.id = ${t}.event_id))`;
+const waitingSql = (t: string) => `${t}.event_id = ?1 AND ${t}.promoted_at IS NULL AND ${t}.dropped_reason IS NULL AND ${currentTopicSql(t)}`;
+
 async function prospectsReady(env: Env, eventId: string): Promise<ProspectRow[]> {
-  return (await env.WP_OS_DB.prepare("SELECT * FROM tlc_prospect WHERE event_id = ?1 AND promoted_at IS NULL AND dropped_reason IS NULL").bind(eventId).all<ProspectRow>()).results ?? [];
+  return (await env.WP_OS_DB.prepare(`SELECT * FROM tlc_prospect p WHERE ${waitingSql("p")}`).bind(eventId).all<ProspectRow>()).results ?? [];
 }
 
 /** How many listed brands a club still has ready to pitch: only those with a named person (13 Dec 2026), so a list of unnamed inboxes never stops Wynn searching. */
 export async function readyCount(env: Env, eventId: string): Promise<number> {
-  return (await env.WP_OS_DB.prepare(`SELECT COUNT(*) AS n FROM tlc_prospect p WHERE p.event_id = ?1 AND p.promoted_at IS NULL AND p.dropped_reason IS NULL AND ${namedSql("p")}`).bind(eventId).first<{ n: number }>())?.n ?? 0;
+  return (await env.WP_OS_DB.prepare(`SELECT COUNT(*) AS n FROM tlc_prospect p WHERE ${waitingSql("p")} AND ${namedSql("p")}`).bind(eventId).first<{ n: number }>())?.n ?? 0;
+}
+
+/** Everything waiting on a club's list, named or not: what a club that is not open for selling yet already holds. */
+export async function listedCount(env: Env, eventId: string): Promise<number> {
+  return (await env.WP_OS_DB.prepare(`SELECT COUNT(*) AS n FROM tlc_prospect p WHERE ${waitingSql("p")}`).bind(eventId).first<{ n: number }>())?.n ?? 0;
+}
+
+/**
+ * A brand Wynn found for a club that is not open for selling yet (25 Dec 2026): it waits on Parker's list and
+ * `promoteProspects` moves it into the drip once the club opens. Nothing is drafted or sent from here. The same
+ * refusals as `queueDeal`. A brand already waiting is rewritten only when it was found for an older topic.
+ */
+export async function addProspect(
+  env: Env,
+  d: { eventId: string; brand: string; category: string | null; contactName: string | null; contactEmail: string; contactSourceUrl: string; whyFit: string | null; firmScope: string; topic: string },
+  now: Date,
+): Promise<boolean> {
+  if (await brandStopped(env, d.brand, d.contactEmail)) return false;
+  const { addressClosed } = await import("./tlcMustPitch");
+  if (await addressClosed(env, d.contactEmail)) return false;
+  const have = await env.WP_OS_DB.prepare("SELECT id, promoted_at, dropped_reason, found_topic FROM tlc_prospect WHERE event_id = ?1 AND lower(brand) = lower(?2) LIMIT 1")
+    .bind(d.eventId, d.brand).first<{ id: string; promoted_at: string | null; dropped_reason: string | null; found_topic: string | null }>();
+  if (have) {
+    if (have.promoted_at || have.dropped_reason || !have.found_topic || have.found_topic === d.topic) return false;
+    await env.WP_OS_DB.prepare("UPDATE tlc_prospect SET category = ?2, contact_name = ?3, contact_email = ?4, contact_source_url = ?5, why_fit = ?6, found_topic = ?7, name_checked_at = NULL WHERE id = ?1")
+      .bind(have.id, d.category, d.contactName, d.contactEmail.toLowerCase(), d.contactSourceUrl, d.whyFit, d.topic).run();
+    return true;
+  }
+  const res = await env.WP_OS_DB.prepare(
+    "INSERT OR IGNORE INTO tlc_prospect (id, event_id, brand, band, category, contact_name, contact_email, contact_source_url, why_fit, added_by, added_at, firm_scope, found_topic) VALUES (?1, ?2, ?3, 'PARTNER', ?4, ?5, ?6, ?7, ?8, 'aie_wynn', ?9, ?10, ?11)",
+  ).bind(`tlp_${crypto.randomUUID()}`, d.eventId, d.brand, d.category, d.contactName, d.contactEmail.toLowerCase(), d.contactSourceUrl, d.whyFit, now.toISOString(), d.firmScope, d.topic).run();
+  return (res.meta?.changes ?? 0) > 0;
 }
 
 /** New brands started for a club this ISO week, from any source. One held before its first email took nobody's place. */

@@ -21,6 +21,7 @@ let t: TestDb;
 let lastPrompt = "";
 let env: Env;
 const SEQUOIA = "sequoia@westpeek.ventures";
+const AFFORDS = { size: "BIG", afford_evidence: "Runs a national campaign this year", afford_evidence_url: "https://proof.example/campaign" };
 const live = async (url: string): Promise<boolean> => !url.includes("dead.example");
 const call = (path: string, body?: unknown) =>
   handleRequest(
@@ -43,7 +44,7 @@ async function batch(now: Date, answer: unknown, pages: Record<string, string> =
   const read: string[] = [];
   // ONE CLUB PER TICK (24 Oct 2026): the card is worked until it is done or blocked — one search per open club,
   // never more — and the prompt returned is every tick's prompt, in order.
-  for (let i = 0; i < 12; i += 1) {
+  for (let i = 0; i < 24; i += 1) {
     const state = (await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(opened.cardId).first<{ state: string }>())!.state;
     if (state === "DONE" || state === "BLOCKED") break;
     await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(opened.cardId).run();
@@ -63,8 +64,8 @@ async function batch(now: Date, answer: unknown, pages: Record<string, string> =
         }),
     });
   }
-  // At most three searches per open club: its must-pitch brands, then Wynn's own picks in two (3, then 2).
-  expect(prompts.length).toBeLessThanOrEqual(9);
+  // At most five searches per club: its must-pitch brands, then Wynn's own picks in four (3, 3, 3, 1; 25 Dec 2026).
+  expect(prompts.length).toBeLessThanOrEqual(15);
   return { prompt: prompts.join("\n\n"), read };
 }
 
@@ -110,8 +111,8 @@ describe("the owner's seeds", () => {
 });
 
 describe("must-pitch brands come first", () => {
-  it("are named in the prompt before the model's own search, and are queued first and outside the five-per-club cap", async () => {
-    const six = ["One", "Two", "Three", "Four", "Five", "Six"].map((n) => ({ month: "2027-01", brand: `${n} Co`, category: "Wellness", contact_name: `${n} Person`, contact_email: `${n.toLowerCase()}@${n.toLowerCase()}.example`, contact_source_url: `https://${n.toLowerCase()}.example/team` }));
+  it("are named in the prompt before the model's own search, and are queued first and outside the ten-per-club cap", async () => {
+    const six = ["One", "Two", "Three", "Four", "Five", "Six"].map((n) => ({ ...AFFORDS, month: "2027-01", brand: `${n} Co`, category: "Wellness", contact_name: `${n} Person`, contact_email: `${n.toLowerCase()}@${n.toLowerCase()}.example`, contact_source_url: `https://${n.toLowerCase()}.example/team` }));
     const pages: Record<string, string> = Object.fromEntries(six.map((b) => [b.contact_source_url, `Partnerships: ${b.contact_name}, ${b.contact_email}`]));
     pages["https://anthropic.example/events"] = "Events and community: Dev Rel <devrel@anthropic.example>";
     const { prompt } = await batch(
@@ -122,7 +123,7 @@ describe("must-pitch brands come first", () => {
           { brand: "Google", contact_name: "", contact_email: "", contact_source_url: "", pages_checked: ["https://startup.google.example/programs", "https://cloud.google.example/startup"] },
         ],
         // The model also offers Anthropic as one of its own picks: it is never a second, capped pick.
-        brands: [{ month: "2027-01", brand: "Anthropic", contact_email: "devrel@anthropic.example", contact_source_url: "https://anthropic.example/events" }, ...six],
+        brands: [{ ...AFFORDS, month: "2027-01", brand: "Anthropic", contact_email: "devrel@anthropic.example", contact_source_url: "https://anthropic.example/events" }, ...six],
       },
       pages,
     );
@@ -139,7 +140,7 @@ describe("must-pitch brands come first", () => {
     expect(prompt).toMatch(/startup program or developer relations/);
     expect(prompt).toMatch(/Up to 3 brands per club/);
     const deals = (await env.WP_OS_DB.prepare("SELECT brand, event_id, contact_email, contact_source_url FROM tlc_deal ORDER BY rowid").all<{ brand: string; event_id: string; contact_email: string; contact_source_url: string }>()).results!;
-    // Her brands first; then the model's own for January: three, then two more (five a club). Six Co is over the second search's cap.
+    // Her brands first; then the model's own for January, three a search (ten a club a week since 25 Dec 2026): all six fit.
     expect(deals.map((d) => [d.brand, d.event_id])).toEqual([
       ["Anthropic", "tlc_2027-01"],
       ["Anthropic", "tlc_2027-03"],
@@ -148,12 +149,14 @@ describe("must-pitch brands come first", () => {
       ["Three Co", "tlc_2027-01"],
       ["Four Co", "tlc_2027-01"],
       ["Five Co", "tlc_2027-01"],
+      ["Six Co", "tlc_2027-01"],
     ]);
     expect(deals[0]!.contact_source_url).toBe("https://anthropic.example/events");
     const card = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE kind = 'TLC_BRAND_BATCH' ORDER BY created_at DESC LIMIT 1").first<{ description: string }>();
     expect(card!.description).toContain("Brands we must pitch, queued first: Anthropic (2027-01, 2027-03).");
     expect(card!.description).toContain("Four Co: over the 3-a-search limit");
-    expect(card!.description).toContain("Six Co: over the 2-a-search limit");
+    // The second search takes Six Co too: the weekly cap of ten is proven with twelve offered in tlcBrandFinder.test.ts.
+    expect(card!.description).toContain("Six Co: over the 3-a-search limit");
   });
 
   it("the prompt carries no must-pitch section when her list has nothing open", () => {

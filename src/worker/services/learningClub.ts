@@ -113,6 +113,9 @@ import {
   nextDripAt,
   TLC_BRANDS_PER_CLUB,
   TLC_BRANDS_PER_SEARCH,
+  TLC_SEARCH_MONTHS_AHEAD,
+  addMonths,
+  monthOf,
   parseDecisionReply,
   quarterOf,
   rollingTopicMonths,
@@ -456,16 +459,16 @@ export async function openTopicsCard(env: Env, now: Date, firmScope = "west-peek
 }
 
 export async function openBrandBatchCard(env: Env, now: Date, firmScope = "west-peek"): Promise<{ opened: boolean; cardId: string | null; title: string; detail: string }> {
-  const open = await sellableEvents(env, now, firmScope);
-  if (open.length === 0) {
-    return { opened: false, cardId: null, title: "", detail: "no club has an agreed topic yet, so there is nothing to sell this week (named stop: waits for Parker's picks to clear their veto window)" };
+  const clubs = await researchEvents(env, now, firmScope);
+  if (clubs.length === 0) {
+    return { opened: false, cardId: null, title: "", detail: `no club in the next ${TLC_SEARCH_MONTHS_AHEAD} months has a topic yet, so there is nothing to find brands for this week (named stop: waits for Parker's picks)` };
   }
   const out = await openCard(env, {
     title: `Wynn: TLC brand batch ${isoWeekOf(now)}`,
     kind: "TLC_BRAND_BATCH",
     owner: WYNN,
-    description: `This week's new brands for the open clubs: ${open.map((e) => `${monthWords(e.month)} (${e.topic})`).join("; ")}. A named person shown with their role on a live page, at their own address (never a shared inbox), for each, or the brand is left out.`,
-    nextAction: "Search, keep only brands with a live source page carrying the address, queue each for the four-email sequence.",
+    description: `This week's new brands for the clubs ahead: ${clubs.map((e) => `${monthWords(e.month)} (${e.topic})`).join("; ")}. A named person shown with their role on a live page, at their own address (never a shared inbox), for each, or the brand is left out.`,
+    nextAction: "Search each club, nearest first: brands for an open club are queued for the four-email sequence, brands for a later club go to Parker's list and wait for it to open.",
     firmScope,
   });
   return { ...out, detail: out.opened ? `opened "${out.title}"` : `"${out.title}" is already open` };
@@ -511,6 +514,18 @@ export async function openTrendStoryCard(env: Env, now: Date, firmScope = "west-
 /** The clubs Wynn pitches brands for: the open ones (a free pilot too since 16 Dec 2026, shared/tlc/pilot.ts PILOT_TAKES_SPONSORS). */
 export async function sellableEvents(env: Env, now: Date, firmScope: string): Promise<TlcEventRow[]> {
   return (await openClubs(env, now, firmScope)).filter((e) => !pilotHeldBack(e)).slice(0, 3);
+}
+
+/**
+ * THE CLUBS WYNN FINDS BRANDS FOR (owner, 25 Dec 2026: "make sure wynn also finds brands for april and beyond"): every
+ * future club with a topic, TLC_SEARCH_MONTHS_AHEAD months out, nearest first, whether or not it is open for selling yet.
+ * Finding is not selling: a brand found for a club that is not in sellableEvents goes to Parker's list and nothing is
+ * drafted or sent for it until promoteProspects moves it in. A swapped-out or cancelled club is not searched.
+ */
+export async function researchEvents(env: Env, now: Date, firmScope: string): Promise<TlcEventRow[]> {
+  const rows = await eventsFrom(env, "SELECT * FROM tlc_event WHERE firm_scope = ?1 AND status IN ('TOPIC_PROPOSED','PLANNING','TOPIC_READY','GO','ESCALATED') ORDER BY month", firmScope);
+  const last = addMonths(monthOf(now), TLC_SEARCH_MONTHS_AHEAD);
+  return rows.filter((e) => Boolean((e.topic ?? "").trim()) && e.month <= last && daysUntil(e.event_date, now) > 0 && !pilotHeldBack(e));
 }
 
 /** Open clubs, nearest three: a topic past its veto window (or further along) and still in the future. */
@@ -1996,6 +2011,8 @@ export function buildBrandBatchPrompt(
   mustPitch: ReadonlyArray<{ brand: string; months: readonly string[]; reasons: readonly string[] }> = [],
   /** How many of Wynn's own brands this one search asks for; 0 means the must-pitch brands alone. */
   picks: number = TLC_BRANDS_PER_CLUB,
+  /** Brands on Parker's list that were found for an earlier topic of the club: listed again only if they still fit. */
+  stale: readonly string[] = [],
 ): string {
   if (picks <= 0 && mustPitch.length) {
     return [
@@ -2019,7 +2036,7 @@ export function buildBrandBatchPrompt(
     // BRANDS WE MUST PITCH (owner, 23 Oct 2026) come first, outside the five-per-club limit.
     ...(mustPitch.length
       ? [
-          "FIRST, before choosing any brand of your own: the owner says these brands MUST be pitched. They do not count toward the 5 per club.",
+          `FIRST, before choosing any brand of your own: the owner says these brands MUST be pitched. They do not count toward the ${TLC_BRANDS_PER_CLUB} per club, and the size and afford rules below do not apply to them.`,
           ...mustPitch.map((m) => `- ${m.brand}, for ${m.months.map(monthWords).join(" and ")}. Why: ${m.reasons.join(" ")}`),
           `For each, find ${NAMES_ASK} (a startup program or developer relations lead counts too). Still return the brand when they are empty, and list every page you checked in pages_checked.`,
           "",
@@ -2034,12 +2051,17 @@ export function buildBrandBatchPrompt(
     }),
     "Sponsors in a club are complementary, never competitors: never offer a brand that competes with a featured or agreed partner, and skip any category already filled.",
     "Never a peptide seller. No betting brands (sportsbooks such as DraftKings or FanDuel, casinos) before April 2027, and never a betting brand beside a trading or investing brand. Prediction markets (Kalshi, Polymarket) and Robinhood are not betting brands: pitch them in any month, Q1 included, for investing or money topics such as Money Reset.",
-    exclude.length ? `Already contacted for that club (do not repeat): ${exclude.join("; ")}.` : "",
+    exclude.length ? `Already contacted or already listed for that club (do not repeat): ${exclude.join("; ")}.` : "",
+    stale.length ? `Found for an earlier topic of that club: ${stale.join("; ")}. List one again only if it fits the topic above, with a new why_fit.` : "",
     "",
-    `Up to ${Math.min(picks, TLC_BRANDS_PER_CLUB)} brands per club (the must-pitch brands above are extra). For each, find ${NAMES_ASK}, and leave the brand out.`,
+    // BRANDS THAT CAN AFFORD IT (owner, 25 Dec 2026: "big ones and medium ones ... all who can afford $10K"). The code
+    // drops SMALL, a missing claim and a page that does not answer (affordRefusal).
+    "Only brands that can afford a $10,000 sponsorship: big ones and medium ones. For each brand of your own give size: BIG (a large or public company, or a national brand), MID (about 50 or more staff, a funding round of $10M or more, or a national campaign) or SMALL (anything less: leave it out). Give afford_evidence, one sentence naming the public fact (a paid event or community sponsorship in the last 24 months, a national campaign, a funding round of $10M or more, or about 50 or more staff), and afford_evidence_url, the live public page that states it. Prefer a page showing they have paid to sponsor events. A brand with no such page is left out.",
+    "",
+    `Up to ${Math.min(picks, TLC_BRANDS_PER_CLUB)} ${Math.min(picks, TLC_BRANDS_PER_CLUB) === 1 ? "brand" : "brands"} per club (the must-pitch brands above are extra). For each, find ${NAMES_ASK}, and leave the brand out.`,
     mustPitch.length
-      ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}'
-      : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}',
+      ? 'Return ONLY JSON: {"must_pitch":[{"brand":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","pages_checked":[""]}],"brands":[{"month":"YYYY-MM","brand":"","category":"","size":"BIG|MID","afford_evidence":"","afford_evidence_url":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}'
+      : 'Return ONLY JSON: {"brands":[{"month":"YYYY-MM","brand":"","category":"","size":"BIG|MID","afford_evidence":"","afford_evidence_url":"","contact_name":"","contact_email":"","email_domain":"","contact_source_url":"","why_fit":""}]}',
   ].filter(Boolean).join("\n");
 }
 
@@ -2530,8 +2552,11 @@ async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcS
  * records what it did on the event spine (`tlc.batch_club_done`), and hands the card back. The last club's
  * tick writes the card's summary from those records.
  */
-type BatchPart = "must" | "names" | "picks" | "picks2";
-interface BatchClubRecord { event_id: string; month: string; part?: BatchPart; named?: string[]; added: string[]; dropped: string[]; queued: string[]; wayIn: string[]; changed: number }
+/** Wynn's own picks, a few per search (the seat's 230 s window), until a club has TLC_BRANDS_PER_CLUB of them. */
+const PICK_PARTS = (["picks", "picks2", "picks3", "picks4"] as const).slice(0, Math.ceil(TLC_BRANDS_PER_CLUB / TLC_BRANDS_PER_SEARCH));
+type BatchPart = "must" | "names" | "picks" | "picks2" | "picks3" | "picks4";
+/** `added` is queued for the sequence; `listed` went to Parker's list because the club is not open for selling yet. */
+interface BatchClubRecord { event_id: string; month: string; part?: BatchPart; named?: string[]; added: string[]; listed?: string[]; dropped: string[]; queued: string[]; wayIn: string[]; changed: number }
 
 async function batchRecords(env: Env, cardId: string): Promise<BatchClubRecord[]> {
   const rows = (await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE object_id = ?1 AND event_type = 'tlc.batch_club_done' ORDER BY created_at").bind(cardId).all<{ payload_json: string }>()).results ?? [];
@@ -2539,11 +2564,14 @@ async function batchRecords(env: Env, cardId: string): Promise<BatchClubRecord[]
 }
 
 async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSearch, check: (u: string) => Promise<boolean>, pageText: (u: string) => Promise<string | null>): Promise<TlcRunResult> {
-  const events = await sellableEvents(env, now, card.firm_scope);
+  // Every future club with a topic, months ahead: a brand needs weeks to decide, so April is searched in December.
+  const events = await researchEvents(env, now, card.firm_scope);
   if (events.length === 0) {
-    await finish(env, card.id, "• No club is open for selling this week.");
-    return { finished: true, blocked: false, progressed: false, detail: "no open club" };
+    await finish(env, card.id, "• No coming club has a topic yet, so there is nothing to search for.");
+    return { finished: true, blocked: false, progressed: false, detail: "no club with a topic" };
   }
+  const sellable = await sellableEvents(env, now, card.firm_scope);
+  const open = new Set(sellable.map((e) => e.id));
   const done = await batchRecords(env, card.id);
   const next = await nextBatchStep(env, card, events, done, now);
   if (next) {
@@ -2552,17 +2580,20 @@ async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSe
     await appendEvent(env, { eventType: "tlc.batch_club_done", actorType: "ai_employee", actorId: WYNN, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: rec as unknown as Record<string, unknown> });
     done.push(rec);
     if (await nextBatchStep(env, card, events, done, now)) {
-      return { finished: false, blocked: false, progressed: true, detail: `${monthWords(next.ev.month)} (${next.part === "must" ? "brands we must pitch" : next.part === "names" ? "named people for listed brands" : next.part === "picks" ? "Wynn's own picks" : "Wynn's own picks, second search"}): ${next.part === "names" ? `${rec.named?.length ?? 0} named` : `${rec.added.length + rec.queued.length} brand(s) queued`}; the next search follows on the next tick` };
+      const what = next.part === "must" ? "brands we must pitch" : next.part === "names" ? "named people for listed brands" : next.part === "picks" ? "Wynn's own picks" : `Wynn's own picks, search ${next.part.slice(5)}`;
+      const got = next.part === "names" ? `${rec.named?.length ?? 0} named` : open.has(next.ev.id) ? `${rec.added.length + rec.queued.length} brand(s) queued` : `${rec.listed?.length ?? 0} brand(s) added to Parker's list`;
+      return { finished: false, blocked: false, progressed: true, detail: `${monthWords(next.ev.month)} (${what}): ${got}; the next search follows on the next tick` };
     }
   }
   const added = done.flatMap((d) => d.added);
+  const listed = done.flatMap((d) => d.listed ?? []);
   const dropped = done.flatMap((d) => d.dropped);
   const queued = done.flatMap((d) => d.queued);
   const wayIn = done.flatMap((d) => d.wayIn);
   const named = done.flatMap((d) => d.named ?? []);
   const changed = done.reduce((n, d) => n + d.changed, 0);
   const mustLines = [queued.length ? `• Brands we must pitch, queued first: ${queued.join("; ")}.` : "", ...wayIn.map((w) => `• Needs a way in: ${w}`), named.length ? `• A named person found for ${named.join(", ")}.` : ""].filter(Boolean);
-  await recordFloor(env, { deliverable: "tlc_brand_batch", ok: true, headline: added.length, measures: { added: added.length, dropped: dropped.length, must_pitch_queued: queued.length, needs_a_way_in: wayIn.length }, sample: added.join("\n") });
+  await recordFloor(env, { deliverable: "tlc_brand_batch", ok: true, headline: added.length + listed.length, measures: { added: added.length, listed: listed.length, dropped: dropped.length, must_pitch_queued: queued.length, needs_a_way_in: wayIn.length }, sample: [...added, ...listed].join("\n") });
   if (card.title.startsWith(NAMES_CARD_PREFIX)) {
     await finish(env, card.id, named.length ? mustLines.join("\n") : "• No page named a person for these brands. They stay on the list and are looked for again next week.");
     return { finished: true, blocked: false, progressed: false, detail: `${named.length} brand(s) now have a named person` };
@@ -2570,21 +2601,31 @@ async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSe
   // NEVER A NAG: a week whose only news is a new or changed "Needs a way in" item finishes, and the item
   // itself is the stop she sees (TLC panel and Approvals). An unchanged week with nothing queued blocks as before.
   // A week where every club was covered by Parker's list (or its goal) is a finished week, never a nag.
+  // ONE LINE PER MONTH THE BATCH COVERS, April and beyond included, so a month nobody searched is visible.
   const coveredLines: string[] = [];
+  const monthLines: string[] = [];
   for (const ev of events) {
-    const c = await clubCovered(env, ev);
-    if (c) coveredLines.push(c === "full" ? `• ${monthWords(ev.month)}: it has all the sponsors it takes, so its outreach has stopped.` : `• ${monthWords(ev.month)}: Parker's list still has brands ready, so Wynn pitches from it this week (about ${TLC_NEW_BRANDS_PER_EVENT_WEEK} new brands).`);
+    const c = await clubCovered(env, ev, open.has(ev.id));
+    if (c === "full") coveredLines.push(`• ${monthWords(ev.month)}: it has all the sponsors it takes, so its outreach has stopped.`);
+    else if (c === "list") coveredLines.push(open.has(ev.id) ? `• ${monthWords(ev.month)}: Parker's list still has brands ready, so Wynn pitches from it this week (about ${TLC_NEW_BRANDS_PER_EVENT_WEEK} new brands).` : `• ${monthWords(ev.month)}: Parker's list already holds enough brands for it. They go out once the club opens.`);
+    else {
+      const mine = done.filter((d) => d.event_id === ev.id);
+      const count = mine.reduce((n, d) => n + d.added.length + d.queued.length + (d.listed?.length ?? 0), 0);
+      monthLines.push(`• ${monthWords(ev.month)}: ${count ? `${count} brand(s) ${open.has(ev.id) ? "queued" : "added to Parker's list, held until the club opens"}` : "no new brand this week"}.`);
+    }
   }
-  if (added.length === 0 && queued.length === 0 && changed === 0 && coveredLines.length === events.length) {
+  const lines = [...coveredLines, ...monthLines];
+  const nothingNew = added.length === 0 && listed.length === 0 && queued.length === 0 && changed === 0;
+  if (nothingNew && coveredLines.length === events.length) {
     await finish(env, card.id, [...coveredLines, ...mustLines].join("\n"));
     return { finished: true, blocked: false, progressed: false, detail: `${coveredLines.length} club(s) covered by Parker's list or their goal` };
   }
-  if (added.length === 0 && queued.length === 0 && changed === 0 && named.length === 0) {
-    return nothingGood(env, card, "Wynn", [`No brand came with an address that is really on its page (${dropped.slice(0, 6).join("; ") || "nothing returned"}). Name brands or a category to try and Wynn runs it again.`, ...mustLines].join("\n"));
+  if (nothingNew && named.length === 0) {
+    return nothingGood(env, card, "Wynn", [`No brand passed the checks (${dropped.slice(0, 6).join("; ") || "nothing returned"}). Name brands or a category to try and Wynn runs it again.`, ...mustLines].join("\n"));
   }
   const gate = await brandGateFor(env);
-  await finish(env, card.id, [...coveredLines, ...mustLines, added.length ? `• ${added.length} brand(s) queued for the four-email sequence: ${added.join("; ")}.` : "", gate.open ? "• Sending is on: each email waits for a partner's approval on Approvals." : `• NOTHING SENT: ${gate.reasons.join("; ")}. The emails are composed and held.`, dropped.length ? `• Left out: ${dropped.join("; ")}.` : ""].filter(Boolean).join("\n"));
-  return { finished: true, blocked: false, progressed: false, detail: `${added.length + queued.length} brand(s) queued${wayIn.length ? `, ${wayIn.length} need a way in` : ""}` };
+  await finish(env, card.id, [...lines, ...mustLines, added.length ? `• ${added.length} brand(s) queued for the four-email sequence: ${added.join("; ")}.` : "", listed.length ? `• ${listed.length} brand(s) on Parker's list for clubs not open yet: ${listed.join("; ")}.` : "", gate.open ? "• Sending is on: each email waits for a partner's approval on Approvals." : `• NOTHING SENT: ${gate.reasons.join("; ")}. The emails are composed and held.`, dropped.length ? `• Left out: ${dropped.join("; ")}.` : ""].filter(Boolean).join("\n"));
+  return { finished: true, blocked: false, progressed: false, detail: `${added.length + queued.length} brand(s) queued, ${listed.length} listed for later${wayIn.length ? `, ${wayIn.length} need a way in` : ""}` };
 }
 
 /*
@@ -2605,8 +2646,11 @@ async function batchDeals(env: Env, events: readonly TlcEventRow[]): Promise<Arr
 /** Names searches one card runs per club: with NAMES_PER_SEARCH, about a week's ten new brands. */
 const NAMES_SEARCHES = 4;
 
-/** Wynn's own brands one search asks for: none in the must-pitch search, then 3, then the rest of the club's 5. */
-const picksIn = (part: BatchPart): number => (part === "must" || part === "names" ? 0 : part === "picks" ? TLC_BRANDS_PER_SEARCH : TLC_BRANDS_PER_CLUB - TLC_BRANDS_PER_SEARCH);
+/** Wynn's own brands one search asks for: none in the must-pitch or names search, else up to 3 of the club's share. */
+const picksIn = (part: BatchPart): number => {
+  const i = (PICK_PARTS as readonly BatchPart[]).indexOf(part);
+  return i < 0 ? 0 : Math.min(TLC_BRANDS_PER_SEARCH, TLC_BRANDS_PER_CLUB - TLC_BRANDS_PER_SEARCH * i);
+};
 
 async function nextBatchStep(env: Env, card: SweepCard, events: readonly TlcEventRow[], done: readonly BatchClubRecord[], now: Date): Promise<{ ev: TlcEventRow; part: BatchPart } | null> {
   // A record written before the two-search split (no `part`, 24 Oct 2026 18:10Z) that queued and dropped
@@ -2614,28 +2658,34 @@ async function nextBatchStep(env: Env, card: SweepCard, events: readonly TlcEven
   const partOf = (d: BatchClubRecord): BatchPart => d.part ?? (d.added.length + d.dropped.length > 0 ? "picks" : "must");
   const has = (ev: TlcEventRow, part: BatchPart) => done.some((d) => d.event_id === ev.id && partOf(d) === part);
   const existing = await batchDeals(env, events);
+  const sellable = await sellableEvents(env, now, card.firm_scope);
   for (const ev of events) {
     // MORE VOLUME (owner, 26 Oct 2026): a club that reached its goal gets no search; a club whose list from Parker still
     // holds a week's worth of brands needs no search of Wynn's own picks this week.
-    const covered = await clubCovered(env, ev);
+    const isOpen = sellable.some((e) => e.id === ev.id);
+    const covered = await clubCovered(env, ev, isOpen);
     if (covered === "full") continue;
     const namesOnly = card.title.startsWith(NAMES_CARD_PREFIX);
-    if (!namesOnly && !has(ev, "must") && !has(ev, "picks") && (await mustFor(env, card, ev, events, existing)).length > 0) return { ev, part: "must" };
+    // Her must-pitch brands go into the sequence, so only a club that is open for selling is searched for them.
+    if (isOpen && !namesOnly && !has(ev, "must") && !has(ev, "picks") && (await mustFor(env, card, ev, sellable, existing)).length > 0) return { ev, part: "must" };
     // THE LISTED BRANDS WITH NOBODY NAMED COME BEFORE ANY NEW BRAND (owner, 13 Dec 2026), a few per search.
     if (!has(ev, "picks") && done.filter((d) => d.event_id === ev.id && partOf(d) === "names").length < NAMES_SEARCHES && (await namesWanted(env, ev.id, now, 1)).length > 0) return { ev, part: "names" };
     if (namesOnly || covered === "list") continue;
-    if (!has(ev, "picks")) return { ev, part: "picks" };
-    // OWNER, 24 Oct 2026: about five new brands per club per week, in two searches small enough for the seat.
-    if (!has(ev, "picks2")) return { ev, part: "picks2" };
+    // MORE VOLUME (owner, 25 Dec 2026): TLC_BRANDS_PER_CLUB new brands per club per week, in searches small enough for the seat.
+    const part = PICK_PARTS.find((p) => !has(ev, p));
+    if (part) return { ev, part };
   }
   return null;
 }
 
-/** Why a club needs no search of Wynn's own this week: it is full, or Parker's list still holds a week's worth. */
-async function clubCovered(env: Env, ev: TlcEventRow): Promise<"full" | "list" | null> {
-  const { outreachStopped, readyCount } = await import("./tlcVolume");
+/**
+ * Why a club needs no search of Wynn's own this week: it is full, or Parker's list still holds a week's worth.
+ * A club that is not open yet counts everything waiting on its list under its current topic.
+ */
+async function clubCovered(env: Env, ev: TlcEventRow, isOpen: boolean): Promise<"full" | "list" | null> {
+  const { outreachStopped, readyCount, listedCount } = await import("./tlcVolume");
   if (await outreachStopped(env, ev)) return "full";
-  return (await readyCount(env, ev.id)) >= TLC_BENCH_LOW ? "list" : null;
+  return (await (isOpen ? readyCount(env, ev.id) : listedCount(env, ev.id))) >= TLC_BENCH_LOW ? "list" : null;
 }
 
 /** One search for one club: either its must-pitch brands alone, or up to TLC_BRANDS_PER_SEARCH of Wynn's own picks. */
@@ -2651,12 +2701,21 @@ async function brandBatchForClub(
     const got = await applyNames(env, wanted, (contacts as Array<Record<string, unknown>>).map((c) => ({ brand: str(c.brand), name: str(c.contact_name), email: str(c.contact_email), source: str(c.contact_source_url), domain: str(c.email_domain) })), now, pageText, (i) => pickAddress(env, i, now));
     return { event_id: ev.id, month: ev.month, part, named: got.named, added: [], dropped: [], queued: [], wayIn: [], changed: 0 };
   }
+  // A club that is not open for selling yet (still planning) is researched all the same: its brands go to
+  // Parker's list and wait there, so no deal, no draft and nothing to approve exists before the club opens.
+  const sellable = await sellableEvents(env, now, card.firm_scope);
+  const open = sellable.some((e) => e.id === ev.id);
   const existing = await batchDeals(env, events);
-  // BRANDS WE MUST PITCH FIRST (owner, 23 Oct 2026), outside the five-per-club cap, in their own search.
-  const must = part === "must" ? await mustFor(env, card, ev, events, existing) : [];
+  // BRANDS WE MUST PITCH FIRST (owner, 23 Oct 2026), outside the per-club cap, in their own search.
+  const must = part === "must" ? await mustFor(env, card, ev, sellable, existing) : [];
   const ownerContacted = await ownerContactedBrands(env, card.firm_scope);
   const mustNames = [...(await liveMustPitch(env, card.firm_scope)).map((r) => r.brand)];
-  const found = await search(env, actorFor(WYNN, card.firm_scope), buildBrandBatchPrompt([ev], [...existing.map((d) => d.brand), ...mustNames], await storedPlaybook(env), part === "must" ? [] : await researchLibrary(env, card.firm_scope), must, picksIn(part)));
+  // Already on this club's list: not asked for again. One found under an EARLIER topic may be offered again
+  // (and is then re-listed under the new one), so it is named to the search instead of excluded.
+  const onList = (await env.WP_OS_DB.prepare("SELECT brand, found_topic, promoted_at, dropped_reason FROM tlc_prospect WHERE event_id = ?1").bind(ev.id).all<{ brand: string; found_topic: string | null; promoted_at: string | null; dropped_reason: string | null }>()).results ?? [];
+  const isStale = (r: (typeof onList)[number]): boolean => r.promoted_at === null && r.dropped_reason === null && r.found_topic !== null && r.found_topic !== ev.topic;
+  const listedNames = onList.filter((r) => !isStale(r)).map((r) => r.brand);
+  const found = await search(env, actorFor(WYNN, card.firm_scope), buildBrandBatchPrompt([ev], [...existing.map((d) => d.brand), ...mustNames, ...listedNames], await storedPlaybook(env), part === "must" ? [] : await researchLibrary(env, card.firm_scope), must, picksIn(part), part === "must" ? [] : onList.filter(isStale).map((r) => r.brand)));
   if (!found.ok) return { failed: await searchFailed(env, card, "Wynn", found, now) };
   const parsed = jsonIn(found.text);
   const findings: MustPitchFinding[] = ((parsed?.must_pitch as Array<Record<string, unknown>> | undefined) ?? []).map((m) => ({
@@ -2667,11 +2726,13 @@ async function brandBatchForClub(
     email_domain: str(m.email_domain),
     pages_checked: Array.isArray(m.pages_checked) ? m.pages_checked.map(str).filter(Boolean) : [],
   }));
-  const mp = await handleMustPitch(env, { events, existing, findings, firmScope: card.firm_scope, now, onlyBrands: new Set(must.map((m) => brandKey(m.brand))) }, check, pageText);
+  const mp = await handleMustPitch(env, { events: sellable, existing, findings, firmScope: card.firm_scope, now, onlyBrands: new Set(must.map((m) => brandKey(m.brand))) }, check, pageText);
   const brands = part === "must" ? [] : ((parsed?.brands as Array<Record<string, unknown>> | undefined) ?? []);
   const added: string[] = [];
+  const listed: string[] = [];
   const dropped: string[] = [];
   let count = 0;
+  const { addProspect } = await import("./tlcVolume");
   const mustKeys = new Set((await liveMustPitch(env, card.firm_scope)).map((r) => `${r.month}|${brandKey(r.brand)}`));
   for (const b of brands) {
     if (str(b.month) && str(b.month) !== ev.month) continue;
@@ -2691,6 +2752,9 @@ async function brandBatchForClub(
     const mix = sponsorMixProblems(ev.month, [...list<{ category: string; bench?: boolean }>(ev.sponsor_categories_json), { category: cat }]);
     if (mix.length) { dropped.push(`${brand}: ${mix.join("; ")}`); continue; }
     if (existing.some((d) => d.event_id === ev.id && d.brand.toLowerCase() === brand.toLowerCase())) continue;
+    // IT CAN AFFORD $10,000, AND WE CAN SHOW WHY (owner, 25 Dec 2026). Checked before anything is paid for.
+    const afford = await affordEvidence(b, check);
+    if ("why" in afford) { dropped.push(`${brand}: ${afford.why}`); continue; }
     // THE PERSON AND THEIR ROLE ARE READ OFF THE PAGE, not taken on the model's word — the one check, shared with
     // must-pitch. The address may come from elsewhere (owner, 15 Dec 2026); NeverBounce checks it before email 1.
     const notOk = str(b.contact_name).trim() ? await contactReadOffPage(str(b.contact_name), email, source, check, pageText) : "no named person on the page";
@@ -2701,12 +2765,30 @@ async function brandBatchForClub(
       if (!pick.ok) { dropped.push(`${brand}: ${"why" in pick ? pick.why : `the address is not worked out yet (${pick.wait})`}`); continue; }
       email = pick.email;
     }
-    if (await queueDeal(env, { eventId: ev.id, brand, category: cat || null, contactName: str(b.contact_name) || null, contactEmail: email, contactSourceUrl: source, whyFit: str(b.why_fit) || null, firmScope: card.firm_scope }, now)) {
-      added.push(`${brand} (${monthWords(ev.month)})`);
+    const lead = { eventId: ev.id, brand, category: cat || null, contactName: str(b.contact_name) || null, contactEmail: email, contactSourceUrl: source, whyFit: [str(b.why_fit), afford.line].filter(Boolean).join(" "), firmScope: card.firm_scope };
+    if (await (open ? queueDeal(env, lead, now) : addProspect(env, { ...lead, topic: ev.topic as string }, now))) {
+      (open ? added : listed).push(`${brand} (${monthWords(ev.month)})`);
       count += 1;
     }
   }
-  return { event_id: ev.id, month: ev.month, part, added, dropped, queued: mp.queued, wayIn: mp.wayIn, changed: mp.changed };
+  return { event_id: ev.id, month: ev.month, part, added, listed, dropped, queued: mp.queued, wayIn: mp.wayIn, changed: mp.changed };
+}
+
+/**
+ * The public reason this brand can pay a $10,000 sponsorship: a size of BIG or MID, one fact, and a page that
+ * says it and answers. Anything less is left out by name. The line is our own note (why_fit): it is never put
+ * in an email to a brand.
+ */
+async function affordEvidence(b: Record<string, unknown>, check: (u: string) => Promise<boolean>): Promise<{ why: string } | { line: string }> {
+  const size = str(b.size).toUpperCase();
+  if (size === "SMALL") return { why: "too small for a $10,000 sponsorship" };
+  if (size !== "BIG" && size !== "MID") return { why: "not sized as a big or medium company" };
+  const claim = str(b.afford_evidence);
+  if (!claim) return { why: "no public fact shows it can afford $10K" };
+  const url = str(b.afford_evidence_url);
+  if (!isUrl(url)) return { why: "no page for the claim that it can afford $10K" };
+  if (!(await check(url))) return { why: "the page for the claim that it can afford $10K does not answer" };
+  return { line: `Can afford $10K: ${claim} (${url})` };
 }
 
 // ── Wynn: the trend story ───────────────────────────────────────────────────────────────────────
