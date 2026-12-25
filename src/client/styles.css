@@ -3203,6 +3203,11 @@ details.card > summary,
    same place regardless of how many badges the card happens to carry. */
 .work-card-meta > .work-card-chevron { margin-left: auto; }
 
+/* The header is a button, and `.surface-body button` says `white-space: nowrap` with a higher
+   specificity than `.work-card-summary`: the title inside could never wrap and pushed a phone sideways
+   (147px at 390, measured 24 Dec 2026). Same fix as `.posture-pick`. */
+.surface-body .work-card-summary { white-space: normal; }
+
 /* THE TITLE, INSIDE THE CARD.
    This used `-webkit-box` with `-webkit-line-clamp`, which changes the box model
    and sizes to content — so a long title rendered at its natural width and spilled
