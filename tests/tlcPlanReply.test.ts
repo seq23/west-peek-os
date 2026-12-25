@@ -293,6 +293,17 @@ describe("the sheet is locked until the agreement says what it says", () => {
     expect(toBrand(b)).toHaveLength(0);
   };
 
+  it("words that break a fixed fact are refused at the send, and name the lock", async () => {
+    const b = await brand("Factlock");
+    await brand("Otherlock");
+    const d = await withSheet(b);
+    const words = (draft_body: string) => planSendRefusal(env, { ...d, draft_body, deal_id: b.id });
+    expect(await words("Factlock gets a table for $1,000.")).toBeNull();
+    expect(await words("The level is $500 for the evening.")).toContain("not the plan price");
+    expect(await words("Otherlock is asking too.")).toContain("Otherlock");
+    expect(await words("Shall we hop on a call?")).toContain("call");
+  });
+
   it("an agreement that differs locks it, and matching it again lifts the lock", async () => {
     const b = await brand("Lockprice");
     const d = await withSheet(b);

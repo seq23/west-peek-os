@@ -8109,3 +8109,16 @@ The approval screen ran the email into one paragraph and did not show the follow
   that failed after a hand merge is not seen by it.
 - The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
 - Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
+
+## Sponsor answers: code locks on the final words (25 Dec 2026)
+
+- `src/shared/tlc/finalLocks.ts` reads the outgoing words of an answer to a 2027-plan brand and holds it with the
+  reason: an insurance claim, a payment or call ask, a date or room called confirmed, a named day, another brand's
+  name, a dollar figure other than the plan price, other community or room figures, more than three sponsors, a
+  claimed past evening or invitation, guest data handed over, a Wren signature, a denial that an assistant helped.
+- `planSendRefusal` runs it, so it holds at approval, at send and in the send guard. It reads our words only and
+  never decides what a brand meant.
+- It covers answers. The first email and follow-ups are the stored approved words and are not run through it.
+- Built from the sponsor reply panel. Not built yet: Wren writing each reply and follow-up, the category holds,
+  the "that seat is taken" answer, failed-turn handling, reminders, the recorded-reply script for 4 Jan.
+- Sending stays off. No migration, no live data, nothing sent. Tests use made-up brands and a placeholder price.

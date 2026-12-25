@@ -4,6 +4,7 @@
  * answer is pasted onto it, and it waits for Wren or for her own reply. What stays: the safety holds at the send door,
  * the sheet and its lock on the agreement (shared/tlc/sponsorSheet.ts).
  */
+import { finalLockRefusal } from "../../shared/tlc/finalLocks";
 import type { Env } from "../env";
 import { renderHtmlPdf } from "../effects/htmlPdf";
 import { appendEvent } from "../events";
@@ -51,7 +52,20 @@ export async function planSendRefusal(env: Env, r: { deal_id: string; kind?: str
   const files = filesIn(r.attachments_json);
   if (files.some((f) => !isOnePager(f.name))) return "only the one-page sheet goes to this brand, and this answer carries another file";
   if (files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
-  return null;
+  // The words themselves, as they would leave.
+  const brand = (await env.WP_OS_DB.prepare("SELECT brand FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<string>("brand")) ?? "";
+  return finalLockRefusal(r.draft_body, {
+    priceUsd: (await planMoney(env)).priceUsd,
+    otherBrands: await otherPlanBrands(env, r.deal_id, brandDisplayName(brand)),
+    brand: brandDisplayName(brand),
+  });
+}
+
+/** Every other brand the plan has words for, by the name a brand would read. */
+async function otherPlanBrands(env: Env, dealId: string, brand: string): Promise<string[]> {
+  const rows = (await env.WP_OS_DB.prepare("SELECT DISTINCT brand FROM tlc_deal d WHERE d.id != ?1 AND EXISTS (SELECT 1 FROM tlc_words w WHERE w.deal_id = d.id)")
+    .bind(dealId).all<{ brand: string }>()).results ?? [];
+  return rows.map((o) => brandDisplayName(o.brand)).filter((b) => b !== brand);
 }
 
 /** This brand's sheet as a stored one-page PDF, or why there is none. It is never a sample, so never in tlc_samples. */
@@ -59,12 +73,10 @@ export async function makeSheet(env: Env, deal: TlcDealRow, stored: Map<string, 
   const text = stored.get("SHEET");
   if (!text) return "no sheet words are stored for this brand";
   const brand = brandDisplayName(deal.brand);
-  const others = (await env.WP_OS_DB.prepare("SELECT DISTINCT brand FROM tlc_deal d WHERE d.id != ?1 AND EXISTS (SELECT 1 FROM tlc_words w WHERE w.deal_id = d.id)")
-    .bind(deal.id).all<{ brand: string }>()).results ?? [];
   const refusal = sheetRefusal(text, {
     brand,
     priceUsd: (await planMoney(env)).priceUsd,
-    otherBrands: others.map((o) => brandDisplayName(o.brand)).filter((b) => b !== brand),
+    otherBrands: await otherPlanBrands(env, deal.id, brand),
     doneBeforeAnswer: stored.get("ANS_DONE_BEFORE") ?? null,
   });
   if (refusal) return refusal;
