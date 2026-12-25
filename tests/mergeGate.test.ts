@@ -95,6 +95,26 @@ describe("landWithTheYes: refused, landed, or already merged", () => {
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("YES_TAKEN_BACK") });
   });
 
+  it("says nothing was merged only when GitHub shows it: an unreadable PR is not known", async () => {
+    const no = async () => ({ may: false, taken: true, why: "Scooter said stop" });
+    const gate = () => ({ may: false, taken: true, why: "Scooter said stop" });
+    const stopped = async () => ({ ok: false, output: "", tail: "merge failed" });
+    const open = { state: "OPEN", sha: null };
+    for (const state of ["OPEN", "CLOSED"]) {
+      expect(await landWithTheYes(base({ ask: no, state: async () => ({ state, sha: null }) }) as never)).toMatchObject({ reason: expect.stringContaining("nothing was merged") });
+    }
+    // Refused before land runs, then refused at the merge with GitHub unreadable afterwards.
+    let reads = 0;
+    for (const out of [
+      await landWithTheYes(base({ ask: no, state: async () => null }) as never),
+      await landWithTheYes(base({ run: stopped, gate, state: async () => (reads++ ? null : open) }) as never),
+    ]) {
+      expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("YES_TAKEN_BACK") });
+      expect((out as { reason: string }).reason).toContain("whether it merged is not known");
+      expect((out as { reason: string }).reason).not.toContain("nothing was merged");
+    }
+  });
+
   it("already merged by an earlier try: land finishes main and the deploy, stop or no stop", async () => {
     const out = await landWithTheYes(base({ state: async () => ({ state: "MERGED", sha: "abc" }), ask: async () => ({ may: false, taken: true, why: "stop" }) }) as never);
     expect(out).toMatchObject({ ok: true, merge_sha: "abc" });

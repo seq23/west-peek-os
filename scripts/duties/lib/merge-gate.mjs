@@ -95,22 +95,26 @@ function readAnswer(file) {
   }
 }
 
+/** What may be said about the merge after a refusal, from the PR as GitHub showed it. */
+export const mergeFact = (pr) => (pr?.state === "OPEN" || pr?.state === "CLOSED" ? "nothing was merged" : "whether it merged is not known (GitHub could not be read)");
+
 /**
  * LAND ONE PR. The yes is asked for before anything is spent and again at the merge. Already merged (an earlier try)
- * means nothing to ask: `land` finishes main and the deploy.
+ * means nothing to ask: `land` finishes main and the deploy. "Nothing was merged" is said only when GitHub shows the PR
+ * open or closed: an unreadable state is not a no.
  */
 export async function landWithTheYes({ run, state, ask, gate, stopLine = "NAMED STOP [YES_TAKEN_BACK]" }) {
   const before = await state();
   if (before?.state !== "MERGED") {
     const a = await ask();
-    if (!a.may) return { ok: false, reason: `${a.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} nothing was merged: ${a.why}` };
+    if (!a.may) return { ok: false, reason: `${a.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} ${mergeFact(before)}: ${a.why}` };
   }
   const out = await run();
   const after = await state();
   const said = gate();
   if (out.ok && after?.state === "MERGED" && after.sha) return { ok: true, output: out.output, merge_sha: after.sha };
   const refused = said && said.may === false && after?.state !== "MERGED";
-  const why = refused ? `${said.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} nothing was merged: ${said.why}` : out.ok ? `after land, GitHub says the PR is ${after?.state ?? "unreadable"} with no merge commit` : `~/bin/land stopped: ${out.tail}`;
+  const why = refused ? `${said.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} ${mergeFact(after)}: ${said.why}` : out.ok ? `after land, GitHub says the PR is ${after?.state ?? "unreadable"} with no merge commit` : `~/bin/land stopped: ${out.tail}`;
   return { ok: false, reason: why };
 }
 

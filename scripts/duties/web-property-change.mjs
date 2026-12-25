@@ -66,7 +66,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
+import { askNow, landEnv, landWithTheYes, mergeFact, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
 import { plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
@@ -2039,9 +2039,10 @@ async function runPhase(job, ctx) {
     const land = path.join(homedir(), "bin", "land");
     if (!existsSync(land)) return { phase, status: "failed", reason: `${land} is not on this Mac` };
     // A partner may have said stop since this was queued: asked before the model's turn is spent on it.
-    if ((await prStateOf(job.pr.url))?.state !== "MERGED") {
+    const seen = await prStateOf(job.pr.url);
+    if (seen?.state !== "MERGED") {
       const may = await askNow(process.env, ctx.land);
-      if (!may.may) return { phase, status: "failed", reason: `NAMED STOP [${may.taken ? "YES_TAKEN_BACK" : "YES_NOT_CONFIRMED"}] nothing was merged: ${may.why}` };
+      if (!may.may) return { phase, status: "failed", reason: `NAMED STOP [${may.taken ? "YES_TAKEN_BACK" : "YES_NOT_CONFIRMED"}] ${mergeFact(seen)}: ${may.why}` };
     }
     // 28 Nov 2026 (wc_59ef2d40): THE LINES land READS ARE WRITTEN BEFORE IT RUNS, never discovered by its stop.
     const lined = await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });

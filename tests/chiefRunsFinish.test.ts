@@ -343,6 +343,12 @@ it("only a proven limit stops the card: another ask that failed for its own reas
   await macReports(unproven.runId, notDone(["Renew the parking pass", "I think there is a daily limit"]));
   expect((await sweep(unproven.id)).detail).toMatch(/Retrying once/);
   expect((await cardRow(unproven.id))?.block_reason).not.toBe("daily_limit_reached");
+  // One ask that failed for its own reason, with a limit refusal from something tried on the side.
+  const side = await wrenTurn("Renew the parking permit");
+  await toolRefused(side.runId, "briefing", "DAILY_LIMIT");
+  await macReports(side.runId, notDone(["Renew the parking permit", "the site did not load"]));
+  expect((await sweep(side.id)).detail).toMatch(/Retrying once/);
+  expect((await cardRow(side.id))?.block_reason).not.toBe("daily_limit_reached");
   const outage = await wrenTurn("Brief me on funds");
   await toolRefused(outage.runId, "briefing", "DAILY_LIMIT");
   await macReports(outage.runId, notDone(["Brief me on funds", BRIEFING_LINE]));

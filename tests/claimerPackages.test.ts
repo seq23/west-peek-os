@@ -79,8 +79,12 @@ describe("packages follow the lockfile", () => {
   it("a lockfile that moves while npm runs is not ready, and the next look installs the newer one at once", () => {
     const npm = fakeNpm();
     const tries = {};
-    expect(packagesReady(co, { install: (dir: string) => { lock("2"); return npm.install(dir); }, log: quiet, tries })).toEqual({ ok: false, stuck: null });
-    expect(packagesReady(co, { install: npm.install, log: quiet, tries })).toEqual({ ok: true, stuck: null });
+    const lines: string[] = [];
+    const log = (l: string) => lines.push(l);
+    expect(packagesReady(co, { install: (dir: string) => { lock("2"); return npm.install(dir); }, log, tries })).toEqual({ ok: false, stuck: null });
+    expect(lines.join("\n"), "no ready record for a runner that will not claim").not.toContain("installed the packages");
+    expect(packagesReady(co, { install: npm.install, log, tries })).toEqual({ ok: true, stuck: null });
+    expect(lines.at(-1)).toContain("installed the packages");
     expect(have()).toBe("2");
   });
 
