@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The Learning Club: the weekly finder covers April and beyond (2026-12-25)
+
+- The Monday brand search covers every club with a topic up to six months ahead, not only clubs open for selling.
+  Brands for a club not yet open go to `tlc_prospect` (Parker's list), with no deal and nothing sent.
+- Every pick of Wynn's own needs a big or medium size and a public fact, with a page that answers, that it can afford
+  $10,000; code drops the rest with the reason. Must-pitch brands are exempt. Ten picks per club per week (was five),
+  by more searches of the same size. The send pace is unchanged.
+- Migration 0352 adds `tlc_prospect.found_topic`; a brand found for a topic that has since changed is not counted or
+  promoted until found again.
+- Proven in `tests/tlcBrandFinder.test.ts` on a local D1 with stand-in search and page checks. No live search has run
+  with the new prompt: whether real searches return evidence that passes is UNPROVEN until the next Monday batch.
+
 ## A chief on cc is an assignment, and the chief follows it through (2026-12-25)
 
 - Her words: "maybe the solution is to always cc our repsective chiefs of staff"; "his chief of staff neesd to stay on top

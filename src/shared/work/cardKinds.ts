@@ -154,7 +154,7 @@ export const CARD_KINDS: readonly CardKind[] = [
   {
     key: "TLC_BRAND_BATCH",
     label: "Learning Club — brand batch",
-    oneLine: "Opened every Monday: Wynn finds brands for the open clubs and queues each for the four-email sequence; a hand-made one would be joined to that job's card.",
+    oneLine: "Opened every Monday: Wynn finds brands for every club with a topic, queues the open clubs' brands for the four-email sequence and lists the rest for later; a hand-made one would be joined to that job's card.",
     startableByHand: false,
     requires: ["the week it covers"],
     door: "JOB",
