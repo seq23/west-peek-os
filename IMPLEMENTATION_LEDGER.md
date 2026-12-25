@@ -8229,3 +8229,18 @@ The approval screen ran the email into one paragraph and did not show the follow
 - The Worker's named-person check then held 8 of those 12 (`NEEDS_NAME`: the contact's source page does not show
   the person with a fitting role), so 4 are ready to pitch, all on `tlc_2027-05`, and none on `tlc_2027-06`. The
   loader never releases that hold.
+
+## The roundup warns before a TLC month is dropped, and results show both dates (25 Dec 2026)
+
+- From the expert review of the TLC date logic, changes 2 and 3. Her ask: "this is bc we had code that dropped things
+  based on date, we need to update that code and pov exper t review a fix totally".
+- The Monday roundup now says, for a non-pilot club with no committed sponsor whose go/no-go date is 0 to 21 days
+  away, that the month, its go/no-go date and the days left, and that with none by then the club is dropped. Every
+  dated club line shows its go/no-go date.
+- `teamResults` always returns each club's `go_no_go_date` (none for a pilot) and `planned_date`, beside the
+  room-confirmed date.
+- Live D1, read only, 25 Dec 2026: February's one brand still marked PITCHED has no reply recorded, so none is
+  waiting. April and later have no topic-switch deadline (April has a topic ready): no code writes
+  `tlc_event.switch_deadline` (the values January to March carry are in the database only). Not fixed here.
+- Not in this pass: what a drop does with each brand (change 4) and the send-check test (change 5).
+- Tests: `tests/tlcPipelineRepairs.test.ts`, `tests/tlcOldPlanOut.test.ts`.
