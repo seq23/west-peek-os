@@ -36,7 +36,8 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Migration `0349_chief_cc_asks.sql` (additive). The two open asks are added by hand after the deploy with
   `scripts/ops/seed-chief-asks.mjs`; the Top Barz IP plan's first reminder is Monday 4 January 2027, 9 am Central.
 - Not built: chiefs cannot read Open Loops, which lives in Boss OS. Not proven: mail that only copies a chief reaches the
-  Worker (joinwestpeek.com has MX and DKIM, no SPF record was found; no DNS change was made).
+  Worker: no test mail was sent. A read-only DNS lookup later on 25 Dec showed the Cloudflare MX and SPF records on
+  joinwestpeek.com; this work changed no DNS record and did not read the Email Routing status.
 - Proven in `tests/chiefCcAsks.test.ts`, `tests/chiefAskSeed.test.ts`, `tests/chiefJobDuties.test.ts` and
   `tests/chiefTasks.test.ts` on a local D1 with synthetic partners; no live email was sent or received.
 
