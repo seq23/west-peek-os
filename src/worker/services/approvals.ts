@@ -5,6 +5,7 @@ import type { RouteContext } from "../router";
 import { json } from "../router";
 import { appendEvent } from "../events";
 import { notifyPartners } from "./notifications";
+import { brandApprovalEmail, brandApprovalHold } from "./tlcApprovalView";
 import {
   actorFromIdentity,
   authorize,
@@ -821,7 +822,9 @@ export async function handleGetApproval(ctx: RouteContext): Promise<Response> {
   // Blocks travel with the card for the same reason decisions do: a released block is part of how
   // the decision was reached, and a standing one is the answer to "why has nothing happened".
   const blocks = await blocksFor(ctx.env, card.id);
-  return json({ ...card, decisions: decisions.results ?? [], blocks });
+  // A sponsor email is shown as it will be sent: the yes is for those exact words.
+  const email = await brandApprovalEmail(ctx.env, card);
+  return json({ ...card, decisions: decisions.results ?? [], blocks, ...(email ? { email } : {}) });
 }
 
 export async function handleSubmitApproval(ctx: RouteContext): Promise<Response> {
@@ -838,6 +841,12 @@ export async function handleDecideApproval(ctx: RouteContext): Promise<Response>
   const parsed = decideSchema.safeParse(body);
   if (!parsed.success) return json({ error: "invalid_input", issues: parsed.error.issues }, { status: 400 });
   try {
+    // A yes given while sponsor sending is held would not count, so this screen does not take one. No and redraft still work.
+    if (parsed.data.decision === "approved") {
+      const card = await getApprovalCard(ctx.env, ctx.params.id!);
+      const held = card ? await brandApprovalHold(ctx.env, card) : null;
+      if (held) return json({ error: "tlc_sending_held", detail: `Not approved: sponsor emails are held (${held}). Give your yes once they can go.` }, { status: 409 });
+    }
     const card = await decideApproval(ctx.env, actorFromIdentity(ctx.identity!), ctx.params.id!, parsed.data.decision, parsed.data.note);
     return json(card);
   } catch (err) {

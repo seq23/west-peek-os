@@ -23,6 +23,7 @@ import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { withPilotLine } from "../../shared/tlc/pilot";
 import { BRAND_RESUME_SETTING, BRAND_SEND_SETTING, brandRestartHold, TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
 import { followupsOf } from "./tlcWords";
+import { dripHoldReason } from "./tlcSendChecks";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
@@ -466,7 +467,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
                   e.month AS event_month, e.event_date, e.topic, e.status AS event_status, e.stage AS event_stage,
                   e.pilot, e.confirmed_date, e.venue_name, e.venue_address, e.rsvp_url, e.locked_at,
                   a.state AS approval_state, a.payload_json AS card_payload_json,
-                  r.sender_address, r.payload_json AS effect_payload_json,
+                  r.sender_address, r.outside_job, r.payload_json AS effect_payload_json,
                   ac.result AS neverbounce_result
              FROM tlc_drip_message m
              JOIN tlc_deal d ON d.id = m.deal_id
@@ -511,6 +512,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
           card_payload_json: string | null;
           effect_payload_json: string | null;
           sender_address: string | null;
+          outside_job: string | null;
           neverbounce_result: string | null;
         }>()
     ).results ?? [];
@@ -545,24 +547,27 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
     });
     if (!contactCheck.ok) reasons.push(contactCheck.reason ?? "Contact blocked");
 
-    try {
-      assertStageAllowsOutbound(
-        {
-          id: row.event_id,
-          stage: row.event_stage,
-          status: row.event_status,
-          pilot: row.pilot,
-          venue_name: row.venue_name,
-          venue_address: row.venue_address,
-          confirmed_date: row.confirmed_date,
-          rsvp_url: row.rsvp_url,
-          locked_at: row.locked_at,
-        },
-        kind,
-        `${row.subject}\n${row.body}`,
-      );
-    } catch (err) {
-      reasons.push(err instanceof Error ? err.message : String(err));
+    const club = {
+      id: row.event_id,
+      stage: row.event_stage,
+      status: row.event_status,
+      pilot: row.pilot,
+      venue_name: row.venue_name,
+      venue_address: row.venue_address,
+      confirmed_date: row.confirmed_date,
+      rsvp_url: row.rsvp_url,
+      locked_at: row.locked_at,
+    };
+    if (kind === "sponsor_pitch") {
+      // The very check the send step runs, so this queue never blocks, or allows, what the send would not.
+      const rule = dripHoldReason(club, row, `${row.subject}\n${row.body}`);
+      if (rule) reasons.push(rule);
+    } else {
+      try {
+        assertStageAllowsOutbound({ ...club, stage: club.stage as Parameters<typeof assertStageAllowsOutbound>[0]["stage"] }, kind, `${row.subject}\n${row.body}`);
+      } catch (err) {
+        reasons.push(err instanceof Error ? err.message : String(err));
+      }
     }
 
     out.push({
@@ -574,7 +579,8 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
       brand: row.brand,
       kind,
       step: row.step,
-      from: parsedPayload.from || row.sender_address || employeeSenderHeader("Wynn"),
+      // Brand mail leaves from the owner's own address (effects/executor.ts), so that is what an unsent one shows.
+      from: row.outside_job === TLC_BRAND_SALES_JOB ? `${TLC_OWNER.name} <${TLC_OWNER.email}>` : parsedPayload.from || row.sender_address || employeeSenderHeader("Wynn"),
       to: row.contact_email,
       cc: Array.isArray(parsedPayload.cc) ? parsedPayload.cc : [],
       subject: row.subject,

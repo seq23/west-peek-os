@@ -209,7 +209,7 @@ describe("the drip asks the rules where it writes and where it sends", () => {
     // Both pass the cap when drafted: nine are in play and neither has gone yet.
     const drafted = await drip();
     expect(drafted.newDrafts.map((d) => d.brand).sort()).toEqual(["first", "second"]);
-    for (const d of drafted.newDrafts) await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1", d.cardId);
+    for (const d of drafted.newDrafts) await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1", d.cardId);
     const sent = await drip();
     expect(sent.sent).toBe(1);
     expect(sent.waitingForAllowance).toBeGreaterThanOrEqual(1);

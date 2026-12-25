@@ -634,7 +634,7 @@ export function LearningClubPage(): JSX.Element {
               >
                 {sendGate.open
                   ? "Brand emails can go out now."
-                  : `Brand emails are not going out: ${sendGate.reasons.join(" · ") || "the send gate is closed"}.`}
+                  : `Brand emails are not going out: ${sendGate.reasons.map((r) => r.replace(/\.$/, "")).join(" · ") || "the send gate is closed"}.`}
               </p>
             )}
           </section>
