@@ -198,7 +198,7 @@ describe("the rules, pure", () => {
       photographers: [o("p1", 450), o("p2", 500)],
     };
     expect(bookingPackProblems(pack)).toEqual([]);
-    const t = bookingPackTotals(pack, 15_000, 10_000);
+    const t = bookingPackTotals(pack, 15_000, 9_000);
     expect(t.costUsd).toBe(400 + 1200 + 800 + 1100 + 450 + 320);
     expect(t.underCap).toBe(true);
     expect(t.bestCaseCostUsd).toBe(t.costUsd - 1200);
