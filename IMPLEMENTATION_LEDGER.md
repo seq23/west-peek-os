@@ -8066,3 +8066,11 @@ The approval screen ran the email into one paragraph and did not show the follow
   "(simulated locally)".
 - Local and CI tests only. No live row was changed, no sponsor email was sent, no switch was turned on.
 
+## One-shot NeverBounce check of the sponsor addresses (25 Dec 2026)
+
+- `scripts/ops/check-sponsor-addresses.mjs` runs the send pass's own check (`tlcVolume.addressResult`, table
+  `tlc_address_check`) for the addresses in the private sponsor files. Without `--apply` it only counts.
+- It sends nothing, makes no deal and touches no follow-up. No migration and no Worker code changed.
+- Local tests with a fake NeverBounce, and one count-only run on the local database. It has not been run against
+  production and no credit has been spent.
+
