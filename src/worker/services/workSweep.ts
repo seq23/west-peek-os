@@ -301,6 +301,13 @@ export const STUCK_CHIEF = "aie_wren";
 export function stuckChiefFor(card: Pick<SweepCard, "kind" | "requested_by_email">): "aie_wren" | "aie_walker" {
   return isProductionsKind(card.kind) || partnerByEmail(card.requested_by_email)?.firstName === "Scooter" ? "aie_walker" : "aie_wren";
 }
+/**
+ * What a block is ABOUT, so the same block reuses the open turn and a different one does not. A named fixed refusal is
+ * its own name; otherwise the card's sentence with numbers and spacing flattened (a try count is not a new reason).
+ */
+export function blockReasonKey(a: { why: string; refusal: string | null }): string {
+  return a.refusal ?? a.why.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim().slice(0, 200);
+}
 export async function handStuckToChief(
   env: Env,
   card: SweepCard,
@@ -323,12 +330,15 @@ export async function handStuckToChief(
   ].filter(Boolean).join("\n\n");
   // A FULL TURN, NOT A HAND-OFF NOTE (14 Dec 2026): a chief.handoff turn has no change power (it may only answer), so
   // the tail opens an ordinary scheduled turn of the chief's own: take_over, hand_back and every tool of the seat.
-  // One open turn per stuck card: a card already being tailed is not filed twice.
+  // One open turn per stuck card AND REASON AND CHIEF: a card already being tailed for this block is not filed twice,
+  // but a block for a new reason (or a new chief) opens a fresh turn, so an old open turn never swallows it.
+  const reason = blockReasonKey(a);
   const openTurn = await env.WP_OS_DB.prepare(
     `SELECT json_extract(e.payload_json, '$.chief_card') AS id FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
       WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
-        AND t.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`,
-  ).bind(card.id).first<{ id: string }>();
+        AND json_extract(e.payload_json, '$.to') = ?2 AND json_extract(e.payload_json, '$.reason') = ?3
+        AND t.state NOT IN ('DONE', 'CANCELLED') ORDER BY e.created_at DESC LIMIT 1`,
+  ).bind(card.id, chief, reason).first<{ id: string }>();
   let out: { ok: true; card: string; already?: true } | { ok: false; code: string };
   if (openTurn?.id) out = { ok: true, card: openTurn.id, already: true };
   else {
@@ -341,7 +351,7 @@ export async function handStuckToChief(
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { to: chief, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
+    payload: { to: chief, at: now.toISOString(), reason, ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
   }).catch(() => undefined);
   return out.ok;
 }

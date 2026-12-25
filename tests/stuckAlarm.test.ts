@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { ringChiefs, stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
+import { handStuckToChief, ringChiefs, stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DEVELOPER_ALARM_TO, HAND_REVIEW_REFUSAL, STUCK_SUBJECT_PREFIX, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
 
@@ -120,6 +120,22 @@ describe("the sweep on a fixed refusal", () => {
     await ringChiefs(env, new Date(NOW.getTime() + 300_000), 10);
     const n = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = 'jr_t1' AND event_type = 'job_run.chief_rung' AND json_extract(payload_json, '$.ok') = 1").first<{ n: number }>();
     expect(n?.n).toBe(1);
+  });
+
+  it("the same block joins the open turn; a block for a new reason opens a new one", async () => {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Two reasons", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    const hand = (why: string, at: number) => handStuckToChief(env, card, { employee: "Wyatt", why, detail: why, refusal: null }, new Date(NOW.getTime() + at));
+    await hand("the preview never answered after 3 tries", 400_000);
+    await hand("the preview never answered after 4 tries", 500_000);
+    await hand("the merge was refused by the branch rules", 600_000);
+    const { results } = await env.WP_OS_DB.prepare(
+      "SELECT json_extract(payload_json, '$.chief_card') AS turn FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed' ORDER BY json_extract(payload_json, '$.at')",
+    ).bind(c.id).all<{ turn: string }>();
+    const [first, again, other] = results.map((r) => r.turn);
+    expect(first).toBeTruthy();
+    expect(again, "a try count is not a new reason").toBe(first);
+    expect(other, "a new reason is never swallowed by the old open turn").not.toBe(first);
   });
 
   it("Scooter's own work goes to Walker, his chief of staff; the rest to Wren", () => {
