@@ -27,7 +27,7 @@ import { ASKS, gradeAsk, mark, preflight, readRecord, tagFor, WREN_PRINCIPAL } f
 import { MAX_UPLOAD_BYTES, readWorkingFile, uploadFromWorkingFolder } from "../scripts/chiefs/upload.mjs";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote, watchFor } from "../scripts/duties/partner-session.mjs";
+import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote, tailOutage, watchFor } from "../scripts/duties/partner-session.mjs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 /** The owner's own words for ask n, shared with the live run (scripts/chiefs/live-asks.mjs). */
@@ -571,6 +571,130 @@ it("the Scooter watch: Wren reads its last day, and a watch that produced nothin
     expect(note).toContain("Fixture tail report");
     writeFileSync(join(dir, "state", "check-failures"), "5");
     expect(scooterWatchNote(dir, now)).toContain("NOT RUNNING CLEANLY: 5 failed check(s)");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/** A watcher state folder in seq-bin's line format (scooter-watch-run-fix.sh, seq-bin#457). */
+function tailFixture(lines: string[], wait?: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "tail-fixture-"));
+  mkdirSync(join(dir, "state"));
+  writeFileSync(join(dir, "state", "report.log"), lines.map((l) => `${l}\n`).join(""));
+  if (wait !== undefined) writeFileSync(join(dir, "state", "codex-wait"), wait);
+  return dir;
+}
+const NOON = Date.UTC(2026, 11, 25, 12, 0, 0);
+const GOOD = "2026-12-25T05:00:00Z agent exited rc=0 log=/x/20261225T050000Z.log";
+const NO_LANE = "NAMED STOP [TAIL_NO_PAID_LANE] events re-queued; out: claude CLAUDE_LIMIT,codex CODEX_LIMIT";
+const developerEmail = async () => (await import("../src/shared/registry/partners")).partnerByName("Sequoia")!.email;
+
+it("the tail: a TAIL_NO_PAID_LANE stop reads as NOT TAILING with the lanes out, until a later good run", () => {
+  const dir = tailFixture([GOOD, "2026-12-25T07:00:00Z agent exited rc=69 log=/x/a.log", `2026-12-25T07:00:01Z ${NO_LANE}`,
+    "2026-12-25T08:00:00Z agent exited rc=69 log=/x/b.log", `2026-12-25T08:00:01Z ${NO_LANE}`], "NAMED STOP [TAIL_NO_PAID_LANE]\n");
+  try {
+    const note = scooterWatchNote(dir, NOON);
+    expect(note.split("\n")[0]).toBe("NOT TAILING: TAIL_NO_PAID_LANE since 2026-12-25T07:00:01Z. Lanes out: claude CLAUDE_LIMIT, codex CODEX_LIMIT.");
+    expect(note).toContain("Developer told: no.");
+    expect(note).not.toContain("Running: last check"); // never "tail fine"
+    // The good run clears it; an older stop followed by a good run is no alarm.
+    rmSync(join(dir, "state", "codex-wait"));
+    writeFileSync(join(dir, "state", "report.log"), `2026-12-25T07:00:01Z ${NO_LANE}\n2026-12-25T09:00:00Z agent exited rc=0 log=/x/c.log\n`);
+    expect(tailOutage(dir)).toBeNull();
+    expect(scooterWatchNote(dir, NOON)).not.toContain("NOT TAILING: ");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("the tail: a stop older than a day still stands, a failed run does not clear it, and other stop names count", () => {
+  const dir = tailFixture(["2026-12-20T07:00:01Z NAMED STOP [TAIL_NO_PAID_LANE] events re-queued; out: claude CLAUDE_LIMIT",
+    "2026-12-20T08:00:00Z agent exited rc=1 log=/x/a.log"]);
+  try {
+    expect(scooterWatchNote(dir, NOON)).toContain("NOT TAILING: TAIL_NO_PAID_LANE since 2026-12-20T07:00:01Z.");
+    writeFileSync(join(dir, "state", "report.log"), "2026-12-25T07:00:00Z NAMED STOP [CODEX_LIMIT] resets 9am — events re-queued; dispatch waits\n");
+    expect(tailOutage(dir)).toMatchObject({ name: "CODEX_LIMIT", lanes: [] });
+    // Any TAIL_ stop counts, with or without the re-queued words.
+    writeFileSync(join(dir, "state", "report.log"), "2026-12-25T07:00:00Z NAMED STOP [TAIL_UNAVAILABLE] ai-run exited 1\n");
+    expect(tailOutage(dir)).toMatchObject({ name: "TAIL_UNAVAILABLE", lanes: [] });
+    writeFileSync(join(dir, "state", "report.log"), "2026-12-25T07:00:00Z NAMED STOP [OTHER_JOB] nothing to do with the tail\n");
+    expect(tailOutage(dir)).toBeNull();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("the tail: a codex-wait file alone is NOT TAILING, a missing log adds nothing, an unreadable one is unknown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tail-fixture-"));
+  try {
+    expect(tailOutage(dir)).toBeNull();
+    const before = scooterWatchNote(dir, NOON);
+    expect(before).toContain("NOT RUNNING: the Scooter watch has no run log since ever");
+    expect(before).not.toContain("NOT TAILING");
+    mkdirSync(join(dir, "state"));
+    writeFileSync(join(dir, "state", "codex-wait"), "");
+    expect(scooterWatchNote(dir, NOON)).toContain("NOT TAILING: TAIL_UNAVAILABLE since an unknown time. Lanes out: not listed.");
+    rmSync(join(dir, "state", "codex-wait"));
+    mkdirSync(join(dir, "state", "report.log")); // a folder where the file should be: the read fails, not ENOENT
+    const note = scooterWatchNote(dir, NOON);
+    expect(note).toContain("TAIL STATE UNKNOWN");
+    expect(note).toContain("- unknown: report.log could not be read.");
+    expect(note).not.toContain("- none: no email was tailed");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("the tail: the alarm carries stop and lane names only, and the watcher's own email counts as told", () => {
+  const dir = tailFixture(["2026-12-25T07:00:01Z NAMED STOP [TAIL_NO_PAID_LANE] events re-queued; out: claude CLAUDE_LIMIT,Re: fixture subject from someone"]);
+  try {
+    expect(tailOutage(dir)).toMatchObject({ lanes: ["claude CLAUDE_LIMIT"], told: null });
+    writeFileSync(join(dir, "state", "report.log"), [
+      "2026-12-25T06:00:00Z sent id=old to=x@example.com subject=\"fixture waiting: TAIL_UNAVAILABLE\"",
+      "2026-12-25T07:00:01Z NAMED STOP [TAIL_UNAVAILABLE] ai-run exited 75 — events re-queued; dispatch waits",
+    ].join("\n"));
+    expect(tailOutage(dir)?.told).toBeNull(); // a line before the stop is not about it
+    writeFileSync(join(dir, "state", "report.log"), [
+      "2026-12-25T07:00:01Z NAMED STOP [TAIL_UNAVAILABLE] ai-run exited 75 — events re-queued; dispatch waits",
+      "2026-12-25T07:00:05Z sent id=abc to=x@example.com subject=\"Partner tail waiting: TAIL_UNAVAILABLE\"",
+    ].join("\n"));
+    expect(scooterWatchNote(dir, NOON)).toContain("Developer told: yes (the watcher emailed its waiting notice).");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("the tail: Wren tells the developer once per stop; a failed send is still owed; a new stop alarms again", async () => {
+  const dir = tailFixture([GOOD, `2026-12-25T07:00:01Z ${NO_LANE}`]);
+  try {
+    const developer = await developerEmail();
+    const sent: unknown[] = [];
+    let answer: Record<string, unknown> = { ok: false, code: "NOT_SENT", reason: "fixture", to: [developer] };
+    const workspace = vi.fn(async (_name: string, args: unknown) => { sent.push(args); return answer; });
+    const call = chiefToolCall(workspace, { card: { id: "wc_fixture" }, employee: { name: "Wren" }, model: "opus" }, {}, new AbortController().signal,
+      undefined, undefined, undefined, undefined, { watchDir: dir });
+    const message = { to: [developer], what: "The tail is not tailing: TAIL_NO_PAID_LANE", summary: "Every paid lane is out.", points: [] };
+    expect(await call("tell_partner", message)).toMatchObject({ ok: false, code: "NOT_SENT" });
+    expect(tailOutage(dir)?.told).toBeNull();
+    answer = { ok: true, to: [developer], previewed: false };
+    expect(await call("tell_partner", message)).toMatchObject({ ok: true });
+    expect(tailOutage(dir)?.told).toMatch(/^told 2/);
+    expect(await call("tell_partner", message)).toMatchObject({ ok: false, code: "ALREADY_TOLD" });
+    expect(sent).toHaveLength(2);
+    // Another subject to the developer still goes.
+    expect(await call("tell_partner", { ...message, what: "A card is finished", summary: "Done." })).toMatchObject({ ok: true });
+    expect(scooterWatchNote(dir, NOON)).toContain("Developer told: yes (told ");
+    // Recovered, then stopped again: a new stop, not told yet.
+    writeFileSync(join(dir, "state", "report.log"), `${GOOD}\n2026-12-25T07:00:01Z ${NO_LANE}\n2026-12-25T09:00:00Z agent exited rc=0 log=/x/c.log\n2026-12-25T10:00:01Z ${NO_LANE}\n`);
+    expect(tailOutage(dir)?.told).toBeNull();
+    answer = { ok: true, to: [developer], previewed: true };
+    expect(await call("tell_partner", message)).toMatchObject({ ok: true });
+    expect(tailOutage(dir)?.told).toMatch(/^a message is waiting for approval since 2/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("the tail: a message that does not name the stop, or does not reach the developer, is not counted as told", async () => {
+  const dir = tailFixture([`2026-12-25T07:00:01Z ${NO_LANE}`]);
+  try {
+    const developer = await developerEmail();
+    let to = [developer];
+    const call = chiefToolCall(async () => ({ ok: true, to }), { card: { id: "wc_fixture" }, employee: { name: "Wren" }, model: "opus" }, {},
+      new AbortController().signal, undefined, undefined, undefined, undefined, { watchDir: dir });
+    await call("tell_partner", { to, what: "A card is finished", summary: "Done." });
+    expect(tailOutage(dir)?.told).toBeNull();
+    to = ["someone.else@example.com"];
+    await call("tell_partner", { to, what: "TAIL_NO_PAID_LANE", summary: "The tail is out." });
+    expect(tailOutage(dir)?.told).toBeNull();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
