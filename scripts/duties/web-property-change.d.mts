@@ -110,3 +110,12 @@ export function splitMaterial(m: unknown): unknown;
 export declare const PUSH_REFUSED_STOP: string;
 /** D7: the given PR when it is OPEN, else a new one made by `create` and re-read; throws when no open one can be made. */
 export function openPrOnly<T extends { number: number; state: string }>(pr: T, create: (old: T) => Promise<unknown>, view: () => Promise<T>): Promise<T>;
+export function landReads(job: { property_host?: string | null; card?: { id?: string | null } | null } | null | undefined, pr: { number?: number | string | null }): string;
+export function landOne(input: {
+  land: string;
+  pr: { number: number; url: string };
+  cwd: string;
+  jobDir: string;
+  ctx: { land?: Record<string, unknown>; progress?: (line: string) => void; signal?: AbortSignal };
+  job: { property_host?: string | null; card?: { id?: string | null } | null };
+}): Promise<{ ok: boolean; output?: string; merge_sha?: string; reason?: string }>;
