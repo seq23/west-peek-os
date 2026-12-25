@@ -531,7 +531,7 @@ describe("the Learning Club in the database", () => {
     expect(after).toMatchObject({ stage: "CALL", decision: "COUNTER", counter_usd: 6500 });
   });
 
-  it("checks only a confirmed date two weeks out: costs with no budget loaded ask her once, an unconfirmed date is never checked or dropped", async () => {
+  it("checks only a confirmed date two weeks out: costs with no budget loaded ask her once, an unconfirmed date gets no two-week check but still drops at its go/no-go", async () => {
     // January has a confirmed room and one signed sponsor, and costs booked that no loaded plan row approves.
     await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, stage, tier, cash_offer_usd, firm_scope) VALUES ('tld_small', 'tlc_2027-01', 'Small Co', 'pat@small.example', 'https://small.example/team', 'AGREED', 'TITLE', 1000, 'west-peek')").run();
     await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date, committed_costs_usd = 500 WHERE month = '2027-01'").run();
@@ -541,13 +541,16 @@ describe("the Learning Club in the database", () => {
     expect((await runTlcDaily(env, new Date("2027-01-07T13:30:00.000Z"))).goChecks).toEqual([]);
     const jan = await env.WP_OS_DB.prepare("SELECT status FROM tlc_event WHERE month = '2027-01'").first<{ status: string }>();
     expect(jan!.status).toBe("ESCALATED");
-    // February has no confirmed room and no sponsor: 14 days before its pencilled date nothing is checked or dropped.
+    // February has no confirmed room and no sponsor: 14 days before its pencilled date it gets no two-week check.
+    // March, also unconfirmed, is past its 28 Jan go/no-go with nothing committed, so it is dropped on the planned
+    // date (owner, 25 Dec 2026: "if they a certain date no brands have replied yes ... that potential month is dropped").
     const later = await runTlcDaily(env, new Date("2027-02-04T13:30:00.000Z"));
     expect(later.goChecks.filter((c) => c.month === "2027-02")).toEqual([]);
-    expect(later.dropped ?? []).toEqual([]);
+    expect(later.dropped ?? []).toEqual(["2027-03"]);
     const feb = await env.WP_OS_DB.prepare("SELECT status, dropped_at FROM tlc_event WHERE month = '2027-02'").first<{ status: string; dropped_at: string | null }>();
-    expect(feb!.status).not.toBe("CANCELLED");
-    expect(feb!.dropped_at).toBeNull();
+    // February is unconfirmed too and also past its own go/no-go with nothing committed, so it was dropped as well.
+    expect(feb!.status).toBe("CANCELLED");
+    expect(feb!.dropped_at).not.toBeNull();
   });
 });
 

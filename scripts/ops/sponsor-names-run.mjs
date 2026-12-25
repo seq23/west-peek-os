@@ -22,6 +22,10 @@ export function database(run, { apply }) {
       };
       return { bind: bound };
     },
+    // takeBack writes its three rows together; here they go one after another, and a rerun repeats what is missing.
+    batch: async (statements) => {
+      for (const statement of statements) await statement.run();
+    },
   };
 }
 
@@ -47,7 +51,7 @@ export async function runSponsorNames({ run, inputPath, apply = false, local = f
   const lines = [
     apply ? "APPLY: writing to production. Nothing is sent." : "DRY RUN: nothing written, NeverBounce not asked. Nothing is sent.",
     ...results.map(lineFor),
-    `${input.rows.length} brands in the file: ${["written", "would-write", "held", "unsure", "nothing-to-do", "no-such-brand"].map((o) => `${o} ${count(o)}`).join(", ")}`,
+    `${input.rows.length} brands in the file: ${["written", "would-write", "corrected", "would-correct", "held", "unsure", "nothing-to-do", "no-such-brand"].map((o) => `${o} ${count(o)}`).join(", ")}`,
   ];
   const bad = count("unsure") + count("no-such-brand");
   if (bad) lines.push(`NAMED STOP [NOT_ALL_SETTLED] ${bad} could not be settled; fix what the lines say and run it again`);

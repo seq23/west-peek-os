@@ -35,7 +35,8 @@ export interface NameDeps { person?: PersonReader; page?: PageReader }
 /** Lower case as SQLite does it (ASCII only), so `namedSql` finds the row this file wrote. */
 const nameKey = (s: string): string => s.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 const key = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
-const plain = (s: string): string => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&nbsp;| /g, " ").replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, " ");
+/** Page text as a reader sees it: scripts, styles and tags dropped, so markup never sits between a name and its title. */
+const plain = (s: string): string => s.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&nbsp;| /g, " ").replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, " ");
 
 /** The rule as SQL on a deal or prospect row, for every list and count. Kept beside `personCleared`, which fills it. */
 export const namedSql = (t: string): string =>
@@ -43,9 +44,11 @@ export const namedSql = (t: string): string =>
 
 /**
  * WORDS THAT MAKE A ROLE WORTH WRITING TO: the people who decide on a sponsorship. A title such as "Head of Brand
- * Partnerships", "VP Marketing", "Community Lead" or "Developer Relations" carries one of these.
+ * Partnerships", "VP Marketing", "Community Lead" or "Developer Relations" carries one of these. At a small brand the
+ * founder or owner decides, so "Founder", "Co-founder", "Owner", "CEO" or "President" counts too (25 Dec 2026: "find the
+ * contact and guess at their email worst case its fine").
  */
-export const ROLE_WORDS = /\b(?:partner(?:ship)?s?|alliances?|sponsor(?:ship)?s?|brand|marketing|cmo|community|events?|experiential|growth|communications|comms|public relations|social media|creators?|influencers?|developer relations|devrel|developer advocate|ecosystem|startups? program|business development)\b/;
+export const ROLE_WORDS = /\b(?:partner(?:ship)?s?|alliances?|sponsor(?:ship)?s?|brand|marketing|cmo|community|events?|experiential|growth|communications|comms|public relations|social media|creators?|influencers?|developer relations|devrel|developer advocate|ecosystem|startups? program|business development|founders?|co-?founders?|owner|ceo|chief executive|president)\b/;
 /** How near the role must sit to the name, in characters either way: one line of a team page or a byline. */
 const ROLE_REACH = 160;
 

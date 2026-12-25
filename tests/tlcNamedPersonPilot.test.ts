@@ -150,7 +150,7 @@ describe("1 · only a named person is written to", () => {
     // ...but never a shared inbox, even with her name on it, and never a name shown with no fitting role.
     expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "press@brand.example" }, true, NOW, yes)).toEqual({ ok: false, needsName: "press@brand.example is a shared inbox, not Maya Chen's own address" });
     expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "hello@brand.example" }, false, NOW, yes)).toHaveProperty("needsName");
-    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "mc@brand.example" }, true, NOW, { ...yes, page: async () => "Our founders. Maya Chen started the company in her kitchen." })).toHaveProperty("needsName");
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "mc@brand.example" }, true, NOW, { ...yes, page: async () => "Thanks to everyone who came. Maya Chen was at table four with friends." })).toHaveProperty("needsName");
     // Read once, then kept.
     people.length = 0;
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, modelDown)).toEqual({ ok: true });
@@ -327,9 +327,10 @@ describe("3 · February is a free pilot", () => {
   it("without the pilot mark the same days switch and then drop it, and March keeps that rule", async () => {
     await runTlcDaily(env, NOW);
     expect((await event("2027-02")).topic).toBe("Find Your Voice: AI for creators");
-    expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(false); // no confirmed date yet
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date").run();
+    // No room-confirmed date is needed: the planned date's go/no-go drops it (owner, 25 Dec 2026).
+    expect((await event("2027-02")).confirmed_date ?? null).toBeNull();
     expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(true);
+    expect(await event("2027-02")).toMatchObject({ status: "CANCELLED" });
     await migrate0331();
     expect(await applyGoNoGo(env, await event("2027-03"), new Date("2027-01-28T13:30:00Z"))).toBe(true);
   });

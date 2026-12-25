@@ -47,10 +47,13 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - `scripts/ops/apply-sponsor-names.mjs` (with `sponsor-names-apply.mjs` and `sponsor-names-run.mjs`) puts a researched
   name and address on each deal held `NEEDS_NAME`, using the Worker's own page check, guess rules and person check
   (imported, not copied) and the same update `applyNames` makes. Dry run by default; `--apply` writes. It sends nothing.
+- An address the source page prints is kept as printed (as `applyNames` does): no pattern guess takes its place.
+  A contact an earlier run wrote that differs from the printed one is corrected on `--apply` and read back.
 - The person read is not re-run by a model here: the name in the private input file is taken as the human read; the
   page must still show that name beside a fitting role.
-- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Unproven: a production
-  `--apply` run (it has not happened).
+- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Production: `--apply` ran once
+  from the first version (25 Dec) and wrote a pattern guess where one source page prints another address. The
+  correction has not been run in production. Sending is off.
 
 ## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
 
@@ -8191,6 +8194,23 @@ The approval screen ran the email into one paragraph and did not show the follow
   the "that seat is taken" answer, failed-turn handling, reminders, the recorded-reply script for 4 Jan.
 - Sending stays off. No migration, no live data, nothing sent. Tests use made-up brands and a placeholder price.
 
+## Sponsor answers: both partners only for money or a lock-in (25 Dec 2026)
+
+- A 2027-plan answer she approves moves to both partners when it is the agreement or a proposal, when the word locks
+  say money or lock-in, or when a model reads their email and our answer as money or a lock-in
+  (`src/worker/services/tlcTermsRead.ts`). No reader, an unreadable answer or a thread over 20,000 characters counts
+  as yes. The standard sheet at the standard price goes on her yes alone, and nothing about it is sent to Scooter.
+- The read runs on the chiefs' first-read lanes (`FIRST_READERS`); brand mail gets no free or training lane.
+- A deal with no 2027 words is unchanged: any price goes to both.
+- The model is asked where she approves, and again at the send door when a plan answer would carry a priced PDF and has
+  not been through both. A plan send with no priced PDF is held at the door by the word locks only
+  (`planSendRefusal`).
+- Tests use a stub reader and made-up brands. The model read is UNPROVEN against a live model. Sending stays off. No
+  migration, nothing sent.
+- An answer the hands-off switch sends with no partner yes ends with `AUTONOMOUS_SEND_LINE`
+  (`src/shared/tlc/handsOff.ts`), added at the send door; a partner-approved answer is unchanged. No drip email goes
+  without a yes today (`handsOffCovers` refuses every one), so none carries the line.
+
 ## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
 
 - The partner tail can stop because every paid plan is out. That stop writes `NAMED STOP [TAIL_NO_PAID_LANE]` to its
@@ -8206,6 +8226,16 @@ The approval screen ran the email into one paragraph and did not show the follow
   alarms again.
 - Tests: `tests/chiefTasks.test.ts` and `tests/chiefRunsFinish.test.ts`, with a made-up log folder and a fake Worker.
   Not yet run in production.
+
+## TLC go/no-go drop runs on the planned date again (25 Dec 2026)
+
+- Since #818 (24 Dec) `applyGoNoGo` returned early when a club had no room-confirmed date. Rooms are booked only after a
+  sponsor commits (16 Dec), so no club could ever reach its drop: March (28 Jan), April (25 Feb), May (1 Apr) and June
+  (29 Apr) would all have run past their go/no-go untouched.
+- The drop now uses the planned date's go/no-go (`goNoGoOf`), as it did before #818. "No date until confirmed" still
+  governs what brands are told and what is booked; it no longer holds the drop.
+- Test: `tests/tlcNamedPersonPilot.test.ts` (an unconfirmed club past its go/no-go with nothing committed is dropped).
+  Not yet run in production: the first live go/no-go is 28 Jan 2027.
 
 ## Sponsor loader: four refusals (25 Dec 2026)
 
@@ -8226,3 +8256,18 @@ The approval screen ran the email into one paragraph and did not show the follow
 - The Worker's named-person check then held 8 of those 12 (`NEEDS_NAME`: the contact's source page does not show
   the person with a fitting role), so 4 are ready to pitch, all on `tlc_2027-05`, and none on `tlc_2027-06`. The
   loader never releases that hold.
+
+## The roundup warns before a TLC month is dropped, and results show both dates (25 Dec 2026)
+
+- From the expert review of the TLC date logic, changes 2 and 3. Her ask: "this is bc we had code that dropped things
+  based on date, we need to update that code and pov exper t review a fix totally".
+- The Monday roundup now says, for a non-pilot club with no committed sponsor whose go/no-go date is 0 to 21 days
+  away, that the month, its go/no-go date and the days left, and that with none by then the club is dropped. Every
+  dated club line shows its go/no-go date.
+- `teamResults` always returns each club's `go_no_go_date` (none for a pilot) and `planned_date`, beside the
+  room-confirmed date.
+- Live D1, read only, 25 Dec 2026: February's one brand still marked PITCHED has no reply recorded, so none is
+  waiting. April and later have no topic-switch deadline (April has a topic ready): no code writes
+  `tlc_event.switch_deadline` (the values January to March carry are in the database only). Not fixed here.
+- Not in this pass: what a drop does with each brand (change 4) and the send-check test (change 5).
+- Tests: `tests/tlcPipelineRepairs.test.ts`, `tests/tlcOldPlanOut.test.ts`.

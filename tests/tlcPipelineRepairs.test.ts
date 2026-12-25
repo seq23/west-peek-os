@@ -170,8 +170,9 @@ describe("E · Wynn's Monday roundup", () => {
     expect(text).toContain("Waiting on you");
     expect(text).toMatch(/brand emails are waiting for your approval/);
     expect(text).toContain("January 2027: The Longevity Reset");
-    expect(text).toContain("No go/no-go date until a room is booked.");
-    expect(text).not.toContain("4 Dec 2026");
+    // The go/no-go date follows the planned date, so it shows before any room is booked.
+    expect(text).toContain("Go/no-go Fri 4 Dec 2026.");
+    expect(text).not.toContain("No go/no-go date until a room is booked.");
     expect(text).toContain("Topic switch by Sun 15 Nov 2026");
     expect(text).toMatch(/Emailed \d+ of about 35 brands; the pace of 5 a week/);
     expect(text).toContain("Vector Co: asked for the teaser, PDF sent 6 Nov");
@@ -202,10 +203,17 @@ describe("E2 · the roundup is on her clock, all year (schedule rebalance, 1 Nov
 
 describe("F · the go/no-go rule", () => {
   const club = async (id: string) => (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(id).first<TlcEventRow>())!;
+  it("warns in the roundup from 21 days before an unbooked club's go/no-go date, and not before", async () => {
+    const lines = async (at: string) => JSON.stringify((await buildRoundup(env, new Date(at))).sections);
+    const warning = "March 2027: no sponsor has committed yet, and its go/no-go date is Thu 28 Jan 2027";
+    expect(await lines("2027-01-06T14:30:00.000Z")).not.toContain(warning); // 22 days out
+    expect(await lines("2027-01-07T14:30:00.000Z")).toContain(`${warning} (21 days). With none by then, the club is dropped.`);
+    expect(await lines("2027-01-28T14:30:00.000Z")).toContain(`${warning} (0 days)`);
+  });
+
   it("before the date nothing moves; on it, a club with only a teaser request is dropped (status, not deleted), its drafts held, its topic back on the ideas list", async () => {
-    // No room booked, so no confirmed date: the day passes and nothing is dropped (owner, 24 Dec 2026).
-    expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(false);
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE id = 'tlc_2027-03'").run();
+    // The go/no-go keys on the planned date: no room booked (no confirmed date) still drops on the cut-off
+    // (owner, 25 Dec 2026: "we had code that dropped things based on date, we need to update that code").
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-27T12:00:00.000Z"))).toBe(false);
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(true);
     const ev = await club("tlc_2027-03");
