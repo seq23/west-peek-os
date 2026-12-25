@@ -203,9 +203,8 @@ describe("E2 · the roundup is on her clock, all year (schedule rebalance, 1 Nov
 describe("F · the go/no-go rule", () => {
   const club = async (id: string) => (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(id).first<TlcEventRow>())!;
   it("before the date nothing moves; on it, a club with only a teaser request is dropped (status, not deleted), its drafts held, its topic back on the ideas list", async () => {
-    // No room booked, so no confirmed date: the day passes and nothing is dropped (owner, 24 Dec 2026).
-    expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(false);
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE id = 'tlc_2027-03'").run();
+    // The go/no-go keys on the planned date: no room booked (no confirmed date) still drops on the cut-off
+    // (owner, 25 Dec 2026: "we had code that dropped things based on date, we need to update that code").
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-27T12:00:00.000Z"))).toBe(false);
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(true);
     const ev = await club("tlc_2027-03");
