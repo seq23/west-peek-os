@@ -142,9 +142,8 @@ describe("a club opens for sponsors once its topic is ready, not at Lock", () =>
   });
 
   it("a club dropped at go/no-go is stage CANCELLED too", async () => {
-    // With no confirmed date there is nothing to drop (owner, 24 Dec 2026): the day in the row is only the calendar's.
-    expect(await applyGoNoGo(env, await event("2027-02"), at(4))).toBe(false);
-    await run("UPDATE tlc_event SET confirmed_date = event_date WHERE month = '2027-02'");
+    // No room is booked and it drops all the same: the go/no-go keys on the planned date (owner, 25 Dec 2026).
+    expect((await event("2027-02")).confirmed_date).toBeNull();
     expect(await applyGoNoGo(env, await event("2027-02"), at(4))).toBe(true);
     expect(await event("2027-02")).toMatchObject({ status: "CANCELLED", stage: "CANCELLED", locked_at: null });
   });
