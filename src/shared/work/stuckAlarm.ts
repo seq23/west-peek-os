@@ -8,7 +8,9 @@
  * fresh build cannot change: the card names the wrong repo, the repo is not checked out, a private passage is in the
  * diff, `land` refused the PR, the deploy waits on the partner. The sweep then rebuilt from scratch, met the same refusal,
  * and spent all its tries (one card 14, two 11) before anyone was told. A refusal like that now blocks on the FIRST try
- * and rings the developer at once; a passing fault (a seat out of usage, a review file not written) keeps its retries.
+ * and rings the chiefs at once; a passing fault (a seat out of usage, a review file not written) keeps its retries.
+ * The developer's email waits for Walker and Wren to have had their time (25 Dec 2026), except where no chief is rung
+ * or the pull request waits on a hand landing only she can do.
  */
 import { partnerByName } from "../registry/partners";
 
@@ -45,6 +47,10 @@ export interface StuckAlarmInput {
   /** The fixed refusal it stopped on, when it was one. */
   refusal: string | null;
   cardUrl: string;
+  /** What Walker and Wren tried before this reached her; absent when it was sent at once. */
+  tried?: string[];
+  /** The pull request waiting on a hand landing, when the card records one. */
+  prUrl?: string | null;
 }
 
 function esc(s: string): string {
@@ -60,7 +66,9 @@ export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: st
   // A PR waiting on its review is finished work: the alarm says that, and never repeats the card's "could not get this done".
   const review = a.refusal === WAITS_ON_REVIEW;
   const headline = review ? `The work on "${title}" is finished and its pull request waits on a review.` : `${a.employee} cannot finish "${title}".`;
-  const why = review ? "The pull request needs a fresh reviewer's PASS. Once that is on it, release the card and the landing runs again." : a.why;
+  const why = review ? "Nothing clears this by itself. Read the diff and land the pull request by hand; the card finishes itself once it is merged, or release it if it stays blocked." : a.why;
+  const prUrl = review ? (a.prUrl ?? null) : null;
+  const tried = a.tried ?? [];
   const whyLabel = review ? "What it needs:" : "What the card says:";
   const stopLine = a.refusal
     ? `Stopped after ${tries}: "${a.refusal}" is a refusal another try cannot clear, so it was not retried.`
@@ -71,6 +79,8 @@ export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: st
     "",
     stopLine,
     `${whyLabel} ${why}`,
+    ...(prUrl ? [`The pull request: ${prUrl}`] : []),
+    ...(tried.length ? ["", "What was tried first:", ...tried.map((line) => `- ${line}`)] : []),
     "",
     "What the last try reported:",
     last || "(nothing was reported)",
@@ -83,7 +93,7 @@ export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: st
 <p style="font-size:17px;margin:0 0 12px;color:#b71c1c"><strong>${esc(headline)}</strong> It is waiting on you, the developer.</p>
 <p style="margin:0 0 8px">${esc(stopLine)}</p>
 <p style="margin:0 0 8px"><strong>${whyLabel}</strong> ${esc(why)}</p>
-<p style="margin:12px 0 4px"><strong>What the last try reported:</strong></p>
+${prUrl ? `<p style="margin:0 0 8px">The pull request: <a href="${esc(prUrl)}">${esc(prUrl)}</a></p>\n` : ""}${tried.length ? `<p style="margin:12px 0 4px"><strong>What was tried first:</strong></p>\n<ul style="margin:0 0 8px;padding-left:20px">${tried.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>\n` : ""}<p style="margin:12px 0 4px"><strong>What the last try reported:</strong></p>
 <pre style="white-space:pre-wrap;background:#fff5f5;border-left:4px solid #c62828;padding:10px;font-size:13px;margin:0 0 14px">${esc(last || "(nothing was reported)")}</pre>
 <a href="${esc(a.cardUrl)}" style="display:inline-block;background:#c62828;color:#ffffff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:4px">Open the card</a>
 </div></div>`;

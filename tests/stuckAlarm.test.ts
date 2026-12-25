@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { handStuckToChief, ringChiefs, stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
+import { handStuckToChief, ringChiefs, sendHeldStuckAlarms, stuckChiefFor, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
 
@@ -87,7 +87,7 @@ describe("the sweep on a fixed refusal", () => {
     expect(row).toEqual({ state: "BLOCKED", work_attempts: 1 });
   });
 
-  it("blocks on the first try and records the developer alarm once", async () => {
+  it("blocks on the first try and holds the developer alarm for the chiefs, then records it once", async () => {
     const c = await createWorkCardInternal(env, sweepIdentity(), {
       title: "Fixed refusal card",
       description: "test",
@@ -102,10 +102,10 @@ describe("the sweep on a fixed refusal", () => {
     const row = await env.WP_OS_DB.prepare("SELECT state, work_attempts FROM work_card WHERE id = ?1").bind(c.id).first<{ state: string; work_attempts: number }>();
     expect(row?.state).toBe("BLOCKED");
     expect(row?.work_attempts).toBe(1);
-    const alarms = await env.WP_OS_DB.prepare(
-      "SELECT event_type FROM event_record WHERE object_id = ?1 AND event_type LIKE 'work_card.stuck_developer_email%'",
-    ).bind(c.id).all<{ event_type: string }>();
-    expect(alarms.results.length, "one alarm attempt, sent or failed, is on the card's record").toBe(1);
+    const events = async (like: string) =>
+      (await env.WP_OS_DB.prepare("SELECT event_type FROM event_record WHERE object_id = ?1 AND event_type LIKE ?2").bind(c.id, like).all()).results.length;
+    expect(await events("work_card.stuck_developer_email%"), "nothing to the developer while a chief can still clear it").toBe(0);
+    expect(await events("work_card.stuck_developer_held")).toBe(1);
     // The whole OS rings the chief: the tick's scan hands every blocked card over, once.
     await ringChiefs(env, new Date(NOW.getTime() + 60_000));
     await ringChiefs(env, new Date(NOW.getTime() + 120_000));
@@ -122,6 +122,12 @@ describe("the sweep on a fixed refusal", () => {
       "SELECT COUNT(*) AS n FROM event_record e JOIN event_record h ON h.object_id = json_extract(e.payload_json, '$.chief_card') AND h.event_type = 'chief.handoff' WHERE e.object_id = ?1",
     ).bind(c.id).first<{ n: number }>();
     expect(handoffMark?.n, "a full turn, never a no-power hand-off note").toBe(0);
+    // Inside Wren's window she is still not told; after it, one alarm attempt (no mail here, so it records as failed).
+    await sendHeldStuckAlarms(env, new Date(NOW.getTime() + 2 * 3600_000));
+    expect(await events("work_card.stuck_developer_email%")).toBe(0);
+    await sendHeldStuckAlarms(env, new Date(NOW.getTime() + 3 * 3600_000 + 120_000));
+    await sendHeldStuckAlarms(env, new Date(NOW.getTime() + 3 * 3600_000 + 180_000));
+    expect(await events("work_card.stuck_developer_email%"), "one alarm attempt, sent or failed, is on the card's record").toBe(1);
   });
 
   it("a block from anywhere, not only the sweep, rings the chief; a chief's own turn never rings herself", async () => {
@@ -268,5 +274,97 @@ describe("Walker first: a model read says whose stopped work it is", () => {
     ).first<{ chief: string; owner_id: string }>();
     expect(rung).toEqual({ chief: "aie_walker", owner_id: "aie_walker" });
     expect(m.bodies[0]).toContain("agency calendar sync");
+  });
+});
+
+/** Owner, 25 Dec 2026: the developer is emailed only for a block the chiefs had their time on and did not clear. */
+describe("the developer alarm waits for the chiefs", () => {
+  let t: TestDb;
+  let env: Env;
+  let sent: Array<{ to: string[]; subject: string; text: string }>;
+  const NOW = new Date("2026-12-14T15:00:00.000Z");
+  const HOUR = 3600_000;
+  const at = (ms: number) => new Date(NOW.getTime() + ms);
+  const REFUSED = "WRONG_TARGET_REPO: the card names another repo";
+  const general = (detail: string) => async () => ({ finished: false, blocked: false, detail, steps: [] });
+  const waiting = async () => ({ finished: false, blocked: false, progressed: true, held: true, detail: "waiting" });
+  const alarms = () => sent.filter((m) => m.subject.startsWith(STUCK_SUBJECT_PREFIX));
+
+  beforeEach(async () => {
+    t = await createTestDb();
+    env = makeTestEnv(t.db, {
+      WP_OS_AI_EMAIL_PARTNERS: "enabled",
+      WP_OS_EMAIL_SEND: "enabled",
+      RESEND_API_KEY: "re_test_not_a_real_key",
+      WP_OS_EMAIL_FROM: "os@westpeek.ventures",
+    } as Partial<Env>);
+    sent = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) {
+        sent.push(JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string });
+        return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren')").run();
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await disposeTestDb(t);
+  });
+
+  async function blocked(title: string, detail = REFUSED) {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title, description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    const out = await sweepOnce(env, NOW, { general: general(detail) });
+    expect(out.card?.id).toBe(c.id);
+    expect(out.outcome, out.summary).toBe("BLOCKED");
+    return c;
+  }
+
+  it("the tick rings Wren, waits her three hours, then emails once and names what was tried", async () => {
+    await blocked("Refused card");
+    expect(alarms(), "blocking alone does not wake her").toHaveLength(0);
+    const tick = (ms: number) => sweepTick(env, at(ms), { general: general(REFUSED), partnerSession: waiting });
+    await tick(60_000);
+    await tick(2 * HOUR);
+    expect(alarms()).toHaveLength(0);
+    await tick(3 * HOUR + 120_000);
+    await tick(3 * HOUR + 600_000);
+    expect(alarms()).toHaveLength(1);
+    expect(alarms()[0]!.text).toContain("What was tried first:");
+    expect(alarms()[0]!.text).toContain("Wren was handed it");
+  });
+
+  it("nine hours is the most a block waits, even when no chief was ever rung", async () => {
+    await blocked("Never rung");
+    await sendHeldStuckAlarms(env, at(9 * HOUR - 60_000));
+    expect(alarms()).toHaveLength(0);
+    await sendHeldStuckAlarms(env, at(9 * HOUR));
+    expect(alarms()).toHaveLength(1);
+    expect(alarms()[0]!.text).toContain("Neither Walker nor Wren was rung about it.");
+  });
+
+  it("releasing a card into the same refusal does not restart the nine hours", async () => {
+    const c = await blocked("Released and refused again");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', blocked_at = NULL, work_attempts = 0 WHERE id = ?1").bind(c.id).run();
+    const again = await sweepOnce(env, at(5 * HOUR), { general: general(REFUSED) });
+    expect(again.card?.id).toBe(c.id);
+    expect(again.outcome, again.summary).toBe("BLOCKED");
+    await sendHeldStuckAlarms(env, at(8 * HOUR));
+    expect(alarms()).toHaveLength(0);
+    await sendHeldStuckAlarms(env, at(9 * HOUR));
+    expect(alarms()).toHaveLength(1);
+  });
+
+  it("a landing only a person can clear is not held: she is told at once, with the pull request", async () => {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Waits on a hand land", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, pr_url)
+       VALUES (?1, 'join-west-peek-main', 'joinwestpeek.com', 'replace the copy', 'LAND', 'https://github.com/seq23/join-west-peek-main/pull/83')`,
+    ).bind(c.id).run();
+    await sweepOnce(env, NOW, { general: general(NEEDS_REVIEWER) });
+    expect(alarms()).toHaveLength(1);
+    expect(alarms()[0]!.text).toContain("land the pull request by hand");
+    expect(alarms()[0]!.text).toContain("The pull request: https://github.com/seq23/join-west-peek-main/pull/83");
   });
 });
