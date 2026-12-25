@@ -116,8 +116,9 @@ export async function handOverDroppedClub(env: Env, ev: TlcEventRow, next: TlcEv
     out.pooled += 1;
   }
   // Brands listed for the month but not yet queued follow it, or they would sit on a club that never sells.
+  // found_topic is cleared: it named the dropped club's topic, and the pitch takes the next club's topic when it is written.
   if (next) {
-    const res = await env.WP_OS_DB.prepare("UPDATE OR IGNORE tlc_prospect SET event_id = ?2 WHERE event_id = ?1 AND promoted_at IS NULL AND dropped_reason IS NULL").bind(ev.id, next.id).run();
+    const res = await env.WP_OS_DB.prepare("UPDATE OR IGNORE tlc_prospect SET event_id = ?2, found_topic = NULL WHERE event_id = ?1 AND promoted_at IS NULL AND dropped_reason IS NULL").bind(ev.id, next.id).run();
     out.pooled += res.meta?.changes ?? 0;
   }
   return out;

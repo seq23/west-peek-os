@@ -35,6 +35,7 @@ import {
 import { spendBudgetUsd } from "../src/shared/tlc/sponsorPlan";
 import {
   openBrandBatchCard,
+  sellableEvents,
   openDecisionCard,
   openTopicsCard,
   recordBrandMail,
@@ -307,6 +308,8 @@ describe("the rules, pure", () => {
 let t: TestDb;
 let env: Env;
 const NOV1 = new Date("2026-11-01T14:00:00.000Z");
+// Every brand a search offers carries the public evidence that it can afford the sponsorship (owner, 25 Dec 2026).
+const AFFORDS = { size: "MID", afford_evidence: "Paid sponsor of a 2026 community run series", afford_evidence_url: "https://proof.example/sponsor" };
 const live = async (url: string): Promise<boolean> => !url.includes("dead.example");
 
 const picksJson = (months: string[], topics: string[]) => JSON.stringify({
@@ -352,8 +355,9 @@ describe("the Learning Club in the database", () => {
     expect(evs[0]!.veto_until).toBe("2026-11-04T14:00:00.000Z");
     const card = await env.WP_OS_DB.prepare("SELECT lease_until FROM work_card WHERE id = ?1").bind(opened.cardId).first<{ lease_until: string }>();
     expect(card!.lease_until).toBe("2026-11-04T14:00:00.000Z");
-    // Nothing sells while a pick can still be vetoed.
-    expect((await openBrandBatchCard(env, NOV1)).opened).toBe(false);
+    // Nothing sells while a pick can still be vetoed. (25 Dec 2026: Wynn may already research a proposed club; its brands only
+    // reach Parker's list, proven in "a club not open for selling yet is searched" below.)
+    expect(await sellableEvents(env, NOV1, "west-peek")).toEqual([]);
   });
 
   it("Sequoia's no swaps that month (only her reply counts); silence lets the rest proceed", async () => {
@@ -397,13 +401,13 @@ describe("the Learning Club in the database", () => {
     expect(opened.opened).toBe(false);
     expect(opened.cardId).toBe((await env.WP_OS_DB.prepare("SELECT id FROM work_card WHERE kind = 'TLC_BRAND_BATCH'").first<{ id: string }>())!.id);
     const brands = JSON.stringify({ brands: [
-      { month: "2027-01", brand: "Leaf Co", category: "Tea brands", contact_name: "Ana Lee", contact_email: "ana@leaf.example", contact_source_url: "https://leaf.example/team", why_fit: "they run tastings" },
-      { month: "2027-01", brand: "Guess Co", contact_email: "guess@guess.example", contact_source_url: "https://guess.example/about" },
-      { month: "2027-01", brand: "Nameless Co", contact_name: "", contact_email: "hello@leafless.example", contact_source_url: "https://leafless.example/contact" },
-      { month: "2027-01", brand: "Dead Co", contact_email: "a@dead.example", contact_source_url: "https://dead.example/x" },
+      { ...AFFORDS, month: "2027-01", brand: "Leaf Co", category: "Tea brands", contact_name: "Ana Lee", contact_email: "ana@leaf.example", contact_source_url: "https://leaf.example/team", why_fit: "they run tastings" },
+      { ...AFFORDS, month: "2027-01", brand: "Guess Co", contact_email: "guess@guess.example", contact_source_url: "https://guess.example/about" },
+      { ...AFFORDS, month: "2027-01", brand: "Nameless Co", contact_name: "", contact_email: "hello@leafless.example", contact_source_url: "https://leafless.example/contact" },
+      { ...AFFORDS, month: "2027-01", brand: "Dead Co", contact_email: "a@dead.example", contact_source_url: "https://dead.example/x" },
     ] });
-    // ONE CLUB PER TICK (24 Oct 2026): three open clubs take three ticks, nearest month first, and each
-    // search names only its own club. The card is done only after the last club.
+    // ONE CLUB PER TICK (24 Oct 2026): nearest month first, and each
+    // search names only its own club. The card is done only after the last club's last search.
     const prompts: string[] = [];
     const tick = async (at: Date) => {
       await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(opened.cardId).run();
@@ -411,19 +415,20 @@ describe("the Learning Club in the database", () => {
         tlc: (e, c) => runTlcCard(e, c, { search: async (_e, _a, prompt) => { prompts.push(prompt); return { ok: true, text: brands, detail: "ok" }; }, urlCheck: live, pageText: async (u) => (u.includes("leafless") ? "Write to hello@leafless.example" : u.includes("leaf") ? "Partnerships: Ana Lee, ana@leaf.example" : "no address here"), now: at }),
       });
     };
-    // TWO SMALLER SEARCHES PER CLUB (24 Oct 2026): a club's must-pitch brands alone, then three of Wynn's own.
+    // SEVERAL SMALL SEARCHES PER CLUB (24 Oct 2026, more of them 25 Dec 2026): must-pitch brands alone, then 3+3+3+1 of Wynn's own.
     expect((await tick(monday)).outcome).toBe("PROGRESSED");
     expect((await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(opened.cardId).first<{ state: string }>())!.state).not.toBe("DONE");
-    for (let i = 1; i < 12; i += 1) {
+    for (let i = 1; i < 20; i += 1) {
       if ((await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(opened.cardId).first<{ state: string }>())!.state === "DONE") break;
       await tick(new Date(monday.getTime() + i * 5 * 60_000));
     }
-    // Owner, 24 Oct 2026: about five new brands per club per week, in two small searches (3, then 2).
-    // Jan: must + picks + picks2; Feb: the same; Mar: Google must + both picks (Anthropic's March goes with its January).
-    expect(prompts).toHaveLength(9);
-    expect(prompts[2]).toContain("Up to 2 brands per club");
+    // Owner, 25 Dec 2026: ten new brands per club per week, in small searches (3, 3, 3, 1).
+    // Jan: must + four picks; Feb: the same; Mar: Google must + four (Anthropic's March goes with its January).
+    expect(prompts).toHaveLength(15);
+    expect(prompts[2]).toContain("Up to 3 brands per club");
+    expect(prompts[4]).toContain("Up to 1 brand per club");
     expect(prompts[2]).toContain('- January 2027: "');
-    expect(prompts[3]).toContain("February 2027");
+    expect(prompts[5]).toContain("February 2027");
     expect(prompts[0]).toContain("MUST be pitched");
     expect(prompts[0]).toContain("Anthropic, for January 2027 and March 2027");
     expect(prompts[0]).not.toContain("Find brands to sponsor");

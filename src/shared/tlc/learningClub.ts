@@ -474,14 +474,22 @@ export const SPAM_COMPLAINT_WORDS = /\b(?:this is spam|(?:reported|marked|flagge
  * squeeze the rest together.
  */
 /** The model's own picks per club, per batch. Brands we must pitch (tlc_must_pitch) are outside it. */
-export const TLC_BRANDS_PER_CLUB = 5;
+export const TLC_BRANDS_PER_CLUB = 10;
 
 /**
  * Wynn's own picks asked for in ONE search (24 Oct 2026). Five plus the must-pitch brands ran past the seat's
- * 230 s search window (272 s measured in the claimer's directory), so each search asks for three, and a second search
- * the next tick asks for the rest of TLC_BRANDS_PER_CLUB (owner, 24 Oct 2026: about five new brands per club per week).
+ * 230 s search window (272 s measured in the claimer's directory), so each search asks for three, and
+ * each later tick asks for more, until TLC_BRANDS_PER_CLUB is asked for (25 Dec 2026: ten per club per week, by
+ * more searches, never a longer one).
  */
 export const TLC_BRANDS_PER_SEARCH = 3;
+
+/**
+ * How far ahead Wynn finds brands (25 Dec 2026, "make sure wynn also finds brands for april and beyond"): every
+ * coming club with a topic, this many months out. A club not yet open for selling has its brands kept on Parker's
+ * list; nothing goes to them until it opens.
+ */
+export const TLC_SEARCH_MONTHS_AHEAD = 6;
 
 export function nextDripAt(step: number, firstSentAt: string | null, now: Date, stopped: DripStop | null, lastSentAt: string | null = null): string | null {
   if (stopped) return null;

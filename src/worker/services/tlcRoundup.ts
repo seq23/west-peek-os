@@ -36,7 +36,7 @@ export function roundupDue(now: Date): boolean {
 }
 /** The brief's target: about 35 brands emailed per club over its selling window. */
 export const TLC_EMAILED_TARGET = 35;
-/** Her pace: five new brands per club per week (24 Oct 2026). */
+/** The roundup's catch-up yardstick: five emailed brands per club per week (24 Oct 2026). Wynn may start more. */
 export const TLC_WEEKLY_PACE = 5;
 
 interface DealRow {
