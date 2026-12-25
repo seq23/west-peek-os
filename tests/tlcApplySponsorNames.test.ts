@@ -204,13 +204,14 @@ describe("putting a researched contact on a held sponsor deal", () => {
 
   it("stops by name, writing nothing, without a key, against local data, or on a bad input file", async () => {
     await deal("tld_1", "Quill Field");
-    for (const [opts, stop] of [
+    const cases: [Parameters<typeof go>[0], string][] = [
       [{ apiKey: "" }, "NO_NEVERBOUNCE_KEY"],
       [{ local: true }, "LOCAL_APPLY"],
       [{ raw: "not json" }, "CONTACTS_UNREAD"],
-      [{ rows: [] as unknown[] }, "CONTACTS_UNREAD"],
+      [{ rows: [] }, "CONTACTS_UNREAD"],
       [{ rows: [{ brand: "Quill Field" }] }, "CONTACTS_UNREAD"],
-    ] as const) {
+    ];
+    for (const [opts, stop] of cases) {
       const out = await go(opts);
       expect(out.code).toBe(2);
       expect(out.text).toContain(`NAMED STOP [${stop}]`);
