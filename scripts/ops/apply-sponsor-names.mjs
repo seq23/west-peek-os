@@ -8,7 +8,8 @@
  * The input is a private file kept outside this repository: a list of {brand, name, source_url, domain, guess_email}.
  * Default: ~/Work/tasks/sponsor-named-contacts-10held.json. Without --apply it reads the live deals and each source
  * page, writes nothing and asks NeverBounce nothing. --apply asks NeverBounce one address at a time, writes the
- * contact and reads it back. It sends nothing. --local reads the local database. Exit 0 done, 2 stopped or unsure.
+ * contact and reads it back; a contact an earlier run wrote is corrected where the page prints another address.
+ * It sends nothing. --local reads the local database. Exit 0 done, 2 stopped or unsure.
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
