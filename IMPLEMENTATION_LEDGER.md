@@ -15,7 +15,10 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   address is kept and acted on by nobody (`src/shared/intake/chiefCc.ts`, `src/worker/services/chiefCcAsks.ts`).
 - The chief reminds its OWN partner on day 3, 7, 14, then weekly, with the first step done
   (`src/worker/services/chiefAskReminders.ts`). One per ask per Central day, none before 9 am, none at a weekend unless
-  urgent, none after the partner replies. A model that cannot answer sends nothing. One open list per chief per weekday.
+  urgent, none after the partner replies. A model that cannot answer sends nothing. A chief whose reminders switch is on
+  also sends its partner one open list per weekday; Walker's switch for Scooter ships off (`0340`), Wren's ships on.
+- A run that already emailed the partner about a card does not send that partner a second report on it
+  (`src/worker/services/partnerSession.ts`); a `daily session` card still sends its daily note.
 - THE OFF SWITCH CHANGED MEANING for assigned asks: a partner's reminders-off switch still stops the chief's own unprompted
   reminders and the daily list, not an ask a partner gave the chief. No partner's switch setting was changed here.
 - The daily mail read also reads Sent mail, last 14 days, threads with no chief on them (inbox stays 2 days).
