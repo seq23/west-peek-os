@@ -11,12 +11,14 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import { runChiefAskReminders } from "../src/worker/services/chiefAskReminders";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
-import { CHIEF_ADDRESSES } from "../src/shared/intake/chiefCc";
+import { employeeSenderAddress } from "../src/shared/registry/employeeMail";
 import { PARTNERS } from "../src/shared/registry/partners";
 import type { Env } from "../src/worker/env";
 
-const SEQUOIA = PARTNERS.find((p) => p.firstName === "Sequoia")!.email;
-const SCOOTER = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
+const SEQUOIA = PARTNERS.find((p) => p.firstName === "Sequoia")!.email!;
+const SCOOTER = PARTNERS.find((p) => p.firstName === "Scooter")!.email!;
+const WALKER = employeeSenderAddress("Walker");
+const WREN = employeeSenderAddress("Wren");
 const BODY = "Scooter, the protection plan is attached. Please read it and get started after the new year.";
 
 let t: TestDb;
@@ -54,7 +56,7 @@ async function deliver(m: Mail): Promise<string> {
   const head = [...headers].map(([k, v]) => `${k}: ${v}`).join("\r\n");
   const bytes = new TextEncoder().encode(`${head}\r\ncontent-type: text/plain\r\n\r\n${m.body ?? BODY}`);
   await handleInboundEmail(
-    { from, to: m.envelope ?? CHIEF_ADDRESSES.Walker, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length },
+    { from, to: m.envelope ?? WALKER, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length },
     env,
   );
   return id;
@@ -108,7 +110,7 @@ afterEach(async () => {
 
 describe("a chief copied or tagged", () => {
   it("cc'ing Walker opens one card he owns and one open ask for Scooter, and only the sender gets the acknowledgement", async () => {
-    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const [ask, ...more] = await asks();
     expect(more).toHaveLength(0);
     expect(ask).toMatchObject({ chief: "walker", partner: SCOOTER, asked_by: SEQUOIA, status: "OPEN", replied_at: null });
@@ -126,7 +128,7 @@ describe("a chief copied or tagged", () => {
   });
 
   it("mail a chief sent is skipped, so nothing loops", async () => {
-    await deliver({ from: CHIEF_ADDRESSES.Walker, subject: "Reminder: Top Barz", cc: CHIEF_ADDRESSES.Wren });
+    await deliver({ from: WALKER, subject: "Reminder: Top Barz", cc: WREN });
     expect(await asks()).toHaveLength(0);
     expect(await cards()).toHaveLength(0);
     expect(await events("inbound_email.chief_sender")).toBe(1);
@@ -134,22 +136,22 @@ describe("a chief copied or tagged", () => {
 
   it("an unauthenticated copy of a partner's address opens nothing", async () => {
     const bytes = new TextEncoder().encode(BODY);
-    const headers = new Headers({ from: SEQUOIA, subject: "Top Barz protection plan", to: SCOOTER, cc: CHIEF_ADDRESSES.Walker, "message-id": "<forged@mail.test>" });
-    await handleInboundEmail({ from: SEQUOIA, to: CHIEF_ADDRESSES.Walker, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length }, env);
+    const headers = new Headers({ from: SEQUOIA, subject: "Top Barz protection plan", to: SCOOTER, cc: WALKER, "message-id": "<forged@mail.test>" });
+    await handleInboundEmail({ from: SEQUOIA, to: WALKER, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length }, env);
     expect(await asks()).toHaveLength(0);
   });
 
   it("a reply-all on the same thread opens no second card, ask or acknowledgement", async () => {
-    const first = await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    const first = await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const before = (await cards()).length;
-    await deliver({ subject: "Re: Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker, references: first, body: "One more note: the second name too." });
+    await deliver({ subject: "Re: Top Barz protection plan", cc: WALKER, references: first, body: "One more note: the second name too." });
     expect(await cards()).toHaveLength(before);
     expect(await asks()).toHaveLength(1);
   });
 
   it("the owner's reply-all stops the reminders", async () => {
-    const first = await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
-    await deliver({ from: SCOOTER, to: SEQUOIA, subject: "Re: Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker, references: first, body: "On it, thank you." });
+    const first = await deliver({ subject: "Top Barz protection plan", cc: WALKER });
+    await deliver({ from: SCOOTER, to: SEQUOIA, subject: "Re: Top Barz protection plan", cc: WALKER, references: first, body: "On it, thank you." });
     expect((await asks())[0]!.replied_at).not.toBeNull();
     await remind(morning(MONDAY, 3));
     expect(remindersTo(SCOOTER)).toHaveLength(0);
@@ -162,7 +164,7 @@ describe("reminders", () => {
 
   it("a copied ask is reminded on day 3 with the first step done, even with reminders switched off; an unprompted item is not", async () => {
     await switchOff();
-    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     await env.WP_OS_DB.prepare(
       "INSERT INTO chief_asks (id, chief, partner, subject, summary, status, created_at) VALUES ('ca_unprompted', 'walker', ?1, 'Something Walker noticed', 'noticed', 'OPEN', ?2)",
     )
@@ -178,7 +180,7 @@ describe("reminders", () => {
   });
 
   it("sends at most one reminder per ask a day, then again at day 7", async () => {
-    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     await remind(morning(MONDAY, 3));
     await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
     expect(remindersTo(SCOOTER)).toHaveLength(1);
@@ -187,7 +189,7 @@ describe("reminders", () => {
   });
 
   it("holds a weekend reminder unless the ask is urgent", async () => {
-    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const saturday = morning(MONDAY, 5);
     await remind(saturday);
     expect(remindersTo(SCOOTER)).toHaveLength(0);
@@ -197,7 +199,7 @@ describe("reminders", () => {
   });
 
   it("with no model to write the first step, sends nothing and tries again later", async () => {
-    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const down = (async () => ({ ok: false as const, detail: "no model", text: "" })) as never;
     const out = await remind(morning(MONDAY, 3), down);
     expect(out).toMatchObject({ sent: 0, failed: 1 });
