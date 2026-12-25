@@ -147,6 +147,22 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   only about people the loader could load (never a shared inbox, never a row with no published source), never about an
   address already stored, sends nothing, makes no deal, and prints counts only. Exit 2 means something is not stored
   yet; run it again.
+- **Putting researched contacts on deals held for no named person (25 Dec 2026):** from the repository root,
+  `npm run vault:run -- npx vite-node scripts/ops/apply-sponsor-names.mjs [<contacts.json>]` is a dry run: it opens each
+  source page, checks it shows the name with a fitting role, and prints per brand the address it would try; NeverBounce
+  is not asked and nothing is written. Add `--apply` to check the addresses (one at a time, the app's guess rules) and
+  write. An address the source page prints for the person (the input's own, or one that fits a name pattern; never a
+  shared inbox) is the address: no guess takes its place. It is written when NeverBounce answers valid, catch-all or
+  unknown; refused, the brand stays held. The send gate (`sendable` in `services/tlcVolume.ts`) still stops an
+  unknown, and a catch-all off the domain's usual pattern, at send. The input file is private (real people): it lives
+  outside the repo, each entry
+  `{brand, name, source_url, domain, guess_email, pattern}`. It fills deals held `NEEDS_NAME` that have no stop reason
+  and were never emailed, and it sends nothing. It also corrects its own earlier write when the page prints another
+  address (the one the input file carries, or one that fits a name pattern): only on a deal still at `PROSPECT`, never
+  emailed, whose name, source page and name-pattern address match what it would have written (no column records who
+  wrote a contact, so a hand entry or the weekly search with the same three is read as its own). The old address's
+  unsent emails lose their yes and are filed again with the new one. Exit 2 means a brand is not settled (a page or
+  NeverBounce could not be reached, or no deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
   is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
   `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the

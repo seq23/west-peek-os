@@ -67,11 +67,12 @@ export async function urlStatus(url: string, fetchImpl: typeof fetch = fetch): P
 }
 
 /**
- * THE FIRST 150 KB OF A PAGE, AS TEXT — enough to read an address off an author page, a masthead
- * or a contact page (15 Sep 2026: the address hunt in services/productions.ts). Same guard and
+ * THE FIRST 600 KB OF A PAGE, AS TEXT — enough to read an address off an author page, a masthead
+ * or a contact page (15 Sep 2026: the address hunt in services/productions.ts), and a press release's media
+ * contacts at the foot of a long page (25 Dec 2026: 150 KB stopped short of them). Same guard and
  * timeout as the liveness check; the body is read only up to the cap, never parsed here.
  */
-export const PAGE_TEXT_BYTES = 150_000;
+export const PAGE_TEXT_BYTES = 600_000;
 
 export async function pageTextOf(url: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
   const guard = guardFeedUrl(url);

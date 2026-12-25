@@ -18,6 +18,11 @@
 export const TLC_HANDS_OFF_POLICY = "policy:tlc_hands_off";
 export const TLC_HANDS_OFF_RULE =
   "Owner, 15 Dec 2026: hands off until money or booking. With hands-off mode on, Wynn's plain answers that name no price, carry no file and book nothing go once every send check passes; prices, the one-pager, the agreement, the invoice and anything that books wait for her. First emails always wait for her (24 Dec 2026).";
+/**
+ * The one line on a brand email that goes without a partner approving that email (the standing outreach rule: autonomous
+ * agent email adds one disclosure line, and no bot poses as a person). An email a partner approved goes as she read it.
+ */
+export const AUTONOMOUS_SEND_LINE = "Sent by an AI assistant for Sequoia Taylor.";
 /** The partner's switch. Anything but exactly 'on' is off, and no row is off. */
 export const HANDS_OFF_SETTING = "hands_off";
 

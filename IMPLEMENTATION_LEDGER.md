@@ -3,6 +3,19 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A one-off loader for researched sponsor contacts on held deals (2026-12-25)
+
+- `scripts/ops/apply-sponsor-names.mjs` (with `sponsor-names-apply.mjs` and `sponsor-names-run.mjs`) puts a researched
+  name and address on each deal held `NEEDS_NAME`, using the Worker's own page check, guess rules and person check
+  (imported, not copied) and the same update `applyNames` makes. Dry run by default; `--apply` writes. It sends nothing.
+- An address the source page prints is kept as printed (as `applyNames` does): no pattern guess takes its place.
+  A contact an earlier run wrote that differs from the printed one is corrected on `--apply` and read back.
+- The person read is not re-run by a model here: the name in the private input file is taken as the human read; the
+  page must still show that name beside a fitting role.
+- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Production: `--apply` ran once
+  from the first version (25 Dec) and wrote a pattern guess where one source page prints another address. The
+  correction has not been run in production. Sending is off.
+
 ## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
 
 - A landing stopped on `LAND_NEEDS_REVIEWER` blocks on the first try (`FIXED_REFUSALS`), and the developer alarm says the
@@ -8109,6 +8122,55 @@ The approval screen ran the email into one paragraph and did not show the follow
   that failed after a hand merge is not seen by it.
 - The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
 - Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
+
+## Walker first, Wren the backstop, then the developer (25 Dec 2026)
+
+- A stopped card is read by a model for whose work it is (Walker or Wren); with no model, the partner who asked or a
+  productions card goes to Walker and the rest to Wren. A block for a new reason opens a new chief turn.
+- A card Walker was handed three hours ago and that is still blocked goes to Wren once. If Walker cannot be rung, Wren
+  gets it at once. A block that only waits on a partner's answer is not passed on.
+- Walker's quiet cards (an AI-owned card of Scooter's or a productions card, open or in progress, with nothing moving
+  for 24 hours, not held, waiting, leased or running on a seat) are handed to Walker once a day, then to Wren.
+- The developer's STUCK email is held until both windows lapse (nine hours at most) and names what each chief was
+  handed. Land refusals that wait for the hand review are fixed refusals, not retries.
+- A reply that waits on a partner is read with who wrote and where, never read without a partner; the check for asks
+  when a card finishes tries the paid lanes first.
+- Tests with fakes for mail and models (`tests/stuckAlarm.test.ts`, `tests/partnerFirstRead.test.ts`). No library or
+  API was added. Not yet run in production. No migration.
+
+## Sponsor answers: code locks on the final words (25 Dec 2026)
+
+- `src/shared/tlc/finalLocks.ts` reads the outgoing words of an answer to a 2027-plan brand and holds it with the
+  reason: an insurance claim, a payment or call ask, a date or room called confirmed, a named day, another brand's
+  name, a dollar figure other than the plan price, other community or room figures, more than three sponsors, a
+  claimed past evening or invitation, guest data handed over, a Wren signature, a denial that an assistant helped.
+- Her 25 Dec ruling: a lock about money or locking a brand in (invoice or wire, a date or room called confirmed, a
+  named day, "confirmed as sponsor", a figure other than the plan price) opens only once BOTH partners' yeses are
+  recorded on that draft in the partner round; the other locks never open. Such a draft moves to the partner round
+  even without a price in it, and a rewrite or a refreshed price sheet clears the yeses given to the old words.
+- `planSendRefusal` runs it, so it holds at approval, at send and in the send guard. It reads our words only and
+  never decides what a brand meant.
+- It covers answers. The first email and follow-ups are the stored approved words and are not run through it.
+- Built from the sponsor reply panel. Not built yet: Wren writing each reply and follow-up, the category holds,
+  the "that seat is taken" answer, failed-turn handling, reminders, the recorded-reply script for 4 Jan.
+- Sending stays off. No migration, no live data, nothing sent. Tests use made-up brands and a placeholder price.
+
+## Sponsor answers: both partners only for money or a lock-in (25 Dec 2026)
+
+- A 2027-plan answer she approves moves to both partners when it is the agreement or a proposal, when the word locks
+  say money or lock-in, or when a model reads their email and our answer as money or a lock-in
+  (`src/worker/services/tlcTermsRead.ts`). No reader, an unreadable answer or a thread over 20,000 characters counts
+  as yes. The standard sheet at the standard price goes on her yes alone, and nothing about it is sent to Scooter.
+- The read runs on the chiefs' first-read lanes (`FIRST_READERS`); brand mail gets no free or training lane.
+- A deal with no 2027 words is unchanged: any price goes to both.
+- The model is asked where she approves, and again at the send door when a plan answer would carry a priced PDF and has
+  not been through both. A plan send with no priced PDF is held at the door by the word locks only
+  (`planSendRefusal`).
+- Tests use a stub reader and made-up brands. The model read is UNPROVEN against a live model. Sending stays off. No
+  migration, nothing sent.
+- An answer the hands-off switch sends with no partner yes ends with `AUTONOMOUS_SEND_LINE`
+  (`src/shared/tlc/handsOff.ts`), added at the send door; a partner-approved answer is unchanged. No drip email goes
+  without a yes today (`handsOffCovers` refuses every one), so none carries the line.
 
 ## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
 
