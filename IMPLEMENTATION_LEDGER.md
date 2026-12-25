@@ -3,6 +3,30 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A chief on cc is an assignment, and the chief follows it through (2026-12-25)
+
+- Her words: "maybe the solution is to always cc our repsective chiefs of staff"; "his chief of staff neesd to stay on top
+  of him about completing it and offering to help get suff started"; "these are types of things we shouldnt have to ask
+  ....tehy should just do"; "walker still needs to email s cooter on important things and remind him"; "the legal stuff we
+  sent to scooter for top barz needs to be owned by walker and he needs to nudge scooter to get started on that after the
+  new year if he hasnt asked for help"; "update their job desc".
+- wren@ or walker@ on To or Cc (or the envelope), or `#wren` / `#walker`, from an authenticated partner, opens one card and
+  one owned open ask per thread. The partner who sent it gets the existing private acknowledgement. Mail from a chief
+  address is kept and acted on by nobody (`src/shared/intake/chiefCc.ts`, `src/worker/services/chiefCcAsks.ts`).
+- The chief reminds its OWN partner on day 3, 7, 14, then weekly, with the first step done
+  (`src/worker/services/chiefAskReminders.ts`). One per ask per Central day, none before 9 am, none at a weekend unless
+  urgent, none after the partner replies. A model that cannot answer sends nothing. One open list per chief per weekday.
+- THE OFF SWITCH CHANGED MEANING for assigned asks: a partner's reminders-off switch still stops the chief's own unprompted
+  reminders and the daily list, not an ask a partner gave the chief. No partner's switch setting was changed here.
+- The daily mail read also reads Sent mail, last 14 days, threads with no chief on them (inbox stays 2 days).
+- Found and fixed: a chief's own message to a partner carried one labelled section, and the email check asks for two, so
+  `tell_partner`, the reminder and the list were all refused and never sent (`src/worker/services/chiefWork.ts`).
+- Both chiefs' job descriptions are rewritten (`src/shared/registry/aiEmployeePersonas.ts`).
+- Migration `0349_chief_cc_asks.sql` (additive). The two open asks are added by hand after the deploy with
+  `scripts/ops/seed-chief-asks.mjs`; the Top Barz IP plan's first reminder is Monday 4 January 2027, 9 am Central.
+- Proven in `tests/chiefCcAsks.test.ts`, `tests/chiefAskSeed.test.ts`, `tests/chiefJobDuties.test.ts` and
+  `tests/chiefTasks.test.ts` on a local D1 with synthetic partners; no live email was sent or received.
+
 ## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
 
 - A landing stopped on `LAND_NEEDS_REVIEWER` blocks on the first try (`FIXED_REFUSALS`), and the developer alarm says the
