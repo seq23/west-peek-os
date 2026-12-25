@@ -176,6 +176,14 @@ export const CARD_KINDS: readonly CardKind[] = [
     door: "JOB",
   },
   {
+    key: "TLC_BRAND_TALK",
+    label: "Learning Club — brand conversation",
+    oneLine: "Opened when a brand answers and has no sponsor card yet: a partner or Wren carries that conversation on; a hand-made one would have no brand behind it, so the job alone opens it.",
+    startableByHand: false,
+    requires: ["the deal in conversation"],
+    door: "JOB",
+  },
+  {
     key: "PRODUCTIONS_HIRE_SEARCH",
     label: "Productions — hire search",
     oneLine: "Opened by the weekly hire-search job Walker runs for Scooter; a hand-made one would be joined to that job's card and never worked.",

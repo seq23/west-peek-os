@@ -168,6 +168,8 @@ import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 export const BRAND_REPLY_TO: readonly string[] = [TLC_OWNER.email, INTAKE_MAILBOX];
 
 const PARKER = "aie_parker";
+/** The six-weeks-out topic swap is off (25 Dec 2026), see runTlcDaily. */
+const SWAP_CHECK_ON = false as boolean;
 const WYNN = "aie_wynn";
 const actorFor = (id: string, firmScope: string): Actor => ({ type: "AI", aiEmployeeId: id, roles: [], firmScopes: [firmScope] });
 
@@ -371,7 +373,7 @@ export async function emailOwner(
 
 // ── Cards the jobs open ─────────────────────────────────────────────────────────────────────────
 
-async function openCard(
+export async function openCard(
   env: Env,
   input: { title: string; kind: string; owner: string; description: string; nextAction: string; firmScope: string },
 ): Promise<{ opened: boolean; cardId: string; title: string }> {
@@ -642,15 +644,25 @@ export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScop
   if (await sponsorCommitted(env, ev.id)) return false;
   const at = now.toISOString();
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
-  await env.WP_OS_DB.prepare(
-    "UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'the club was dropped at its go/no-go date' WHERE state = 'AWAITING_APPROVAL' AND deal_id IN (SELECT id FROM tlc_deal WHERE event_id = ?1)",
-  ).bind(ev.id).run();
   await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL, updated_at = ?2 WHERE event_id = ?1 AND stage IN ('PROSPECT','PITCHED')").bind(ev.id, at).run();
+  // THE BRANDS HEAR NOTHING FROM A DROP (owner, 25 Dec 2026): an email still waiting for a yes loses its card and its
+  // request, so nothing naming the dropped month can go later; a brand that moves on gets a fresh first email.
+  const unsent = (await env.WP_OS_DB.prepare(
+    `SELECT 'drip' AS kind, m.id, m.effect_request_id, m.approval_card_id FROM tlc_drip_message m
+       JOIN tlc_deal d ON d.id = m.deal_id WHERE d.event_id = ?1 AND m.state IN ('AWAITING_APPROVAL','FAILED')
+     UNION ALL
+     SELECT 'pitch', f.deal_id, f.effect_request_id, f.approval_card_id FROM tlc_pitch_followup f
+       JOIN tlc_deal d ON d.id = f.deal_id WHERE d.event_id = ?1 AND f.state IN ('AWAITING_APPROVAL','FAILED')`,
+  ).bind(ev.id).all<{ kind: "drip" | "pitch"; id: string; effect_request_id: string; approval_card_id: string | null }>()).results ?? [];
+  for (const r of unsent) await takeBack(env, r.kind === "drip" ? { drip: r.id } : { pitch: r.id }, r, "the club was dropped at its go/no-go date", now);
+  const next = (await sellableEvents(env, now, firmScope)).find((e) => e.id !== ev.id && e.month > ev.month && !goNoGoReached(e, now)) ?? null;
+  const { handOverDroppedClub } = await import("./tlcEscalation");
+  const handOver = await handOverDroppedClub(env, ev, next, now);
   if (ev.topic) {
     await env.WP_OS_DB.prepare("UPDATE tlc_idea SET status = 'LATER', status_month = NULL, updated_at = ?2 WHERE firm_scope = ?3 AND topic_key = ?1 AND status IN ('PICKED','ALTERNATIVE')").bind(topicKey(ev.topic), at, firmScope).run();
     await upsertIdea(env, { topic: ev.topic, origin: "SUGGESTED_LIST", suggestedBy: `Dropped club, ${monthWords(ev.month)}`, suggestedAt: at, status: "LATER", month: null, firmScope });
   }
-  await appendEvent(env, { eventType: "tlc.club_dropped", actorType: "system", actorId: "tlc_daily", objectType: "tlc_event", objectId: ev.id, firmScope, payload: { month: ev.month, topic: ev.topic, go_no_go_date: goNoGoOf(ev), reason: DROPPED_NO_SPONSOR } });
+  await appendEvent(env, { eventType: "tlc.club_dropped", actorType: "system", actorId: "tlc_daily", objectType: "tlc_event", objectId: ev.id, firmScope, payload: { month: ev.month, topic: ev.topic, go_no_go_date: goNoGoOf(ev), reason: DROPPED_NO_SPONSOR, next_month: next?.month ?? null, ...handOver } });
   return true;
 }
 
@@ -669,6 +681,9 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
       if (days <= 0) continue;
       // GO / NO-GO (31 Oct 2026): seven weeks out with no sponsor committed in writing, the club is dropped.
       if (await applyGoNoGo(env, ev, now, firmScope)) { out.dropped = [...(out.dropped ?? []), ev.month]; continue; }
+      // Every brand that answered has a card a person can see (25 Dec 2026); one without gets it here.
+      const { inConversation, ensureEscalationCard } = await import("./tlcEscalation");
+      for (const d of await dealsFor(env, ev.id)) if (inConversation(d)) await ensureEscalationCard(env, d, ev);
       const hasTopic = Boolean(ev.topic) && ["TOPIC_READY", "GO", "ESCALATED"].includes(ev.status);
       // A FREE PILOT (13 Dec 2026) has no sponsor target, so none of the money and topic rules below are for it. It needs
       // one thing: a free room. Parker looks for one, once, and books nothing. Since 16 Dec 2026 that search waits, like
@@ -701,8 +716,9 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
         });
         if (c.opened) out.bookingPacksOpened.push(ev.month);
       }
-      // SIX WEEKS OUT WITH NOBODY INTERESTED: swap the topic.
-      if (hasTopic && !ev.swap_flagged_at && needsSwap(days, await dealsFor(env, ev.id))) {
+      // SIX WEEKS OUT WITH NOBODY INTERESTED: swap the topic. SWITCHED OFF (25 Dec 2026), not deleted: it could only
+      // fire 42 days or less before a club, and go/no-go drops a club with no sponsor 49 days out, one line above.
+      if (SWAP_CHECK_ON && hasTopic && !ev.swap_flagged_at && needsSwap(days, await dealsFor(env, ev.id))) {
         const vetoed = [...list<string>(ev.vetoed_topics_json), ev.topic!];
         await env.WP_OS_DB.prepare(
           "UPDATE tlc_event SET status = 'SWAP_FLAGGED', swap_flagged_at = ?2, vetoed_topics_json = ?3, updated_at = ?2 WHERE id = ?1",
@@ -1452,7 +1468,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       }
       const f = { ...held, body: withBrandFooter(held.body) };
       const ev = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(f.event_id).first<TlcEventRow>();
-      if (!ev?.topic) continue;
+      if (!ev?.topic || ev.dropped_at) continue; // A dropped club's follow-up never comes back for a yes.
       const attachments = await renderPdfFor(env, clubViewOf(ev, (await planMoney(env)).priceUsd), ev.topic);
       const requestId = `eer_${crypto.randomUUID()}`;
       await env.WP_OS_DB.prepare(
@@ -1571,9 +1587,14 @@ export async function recordBrandMail(env: Env, input: { from: string; subject: 
   // header-only call (no text yet) this waits for the body: recordBrandReplyText decides, or the drip after 15 minutes.
   if (kind === "REPLIED" && input.text !== undefined) {
     const { takeBrandReply } = await import("./tlcBrandReply");
+    const { escalateReply } = await import("./tlcEscalation");
     for (const d of deals) {
       const fresh = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(d.id).first<TlcDealRow>())!;
-      await takeBrandReply(env, fresh, { messageId: input.messageId ?? "", subject: input.subject, text: input.text, receivedAt: now, from: input.from }, { now: new Date(now) });
+      try {
+        await takeBrandReply(env, fresh, { messageId: input.messageId ?? "", subject: input.subject, text: input.text, receivedAt: now, from: input.from }, { now: new Date(now) });
+      } finally {
+        await escalateReply(env, d.id); // A reply always reaches a person, whatever happened to the drafting.
+      }
     }
   }
   await appendEvent(env, { eventType: "tlc.brand_mail", actorType: "system", actorId: "inbound_email", objectType: "tlc_deal", objectId: deals[0]!.id, payload: { kind, deals: deals.length } });
@@ -1614,9 +1635,15 @@ export async function recordBrandReplyText(env: Env, input: { from: string; subj
   if (deals.length === 0) return { matched: 0, stop: null };
   let stop: string | null = null;
   const drafted = new Set<string>();
+  const { escalateReply } = await import("./tlcEscalation");
   for (const d of deals) {
-    const out = await takeBrandReply(env, d, { messageId: input.messageId ?? "", subject: input.subject, text: input.text, mail: input.mail, receivedAt: now.toISOString(), from: input.from }, { now });
-    stop = out === "NO" ? ((await env.WP_OS_DB.prepare("SELECT stop_reason FROM tlc_deal WHERE id = ?1").bind(d.id).first<{ stop_reason: string | null }>())?.stop_reason ?? "DECLINED") : out === "AUTO_REPLY" || out === "STOPPED" ? out : "REPLIED";
+    let out: Awaited<ReturnType<typeof takeBrandReply>>;
+    try {
+      out = await takeBrandReply(env, d, { messageId: input.messageId ?? "", subject: input.subject, text: input.text, mail: input.mail, receivedAt: now.toISOString(), from: input.from }, { now });
+    } finally {
+      await escalateReply(env, d.id); // A reply always reaches a person, whatever happened to the drafting.
+    }
+    stop =out === "NO" ? ((await env.WP_OS_DB.prepare("SELECT stop_reason FROM tlc_deal WHERE id = ?1").bind(d.id).first<{ stop_reason: string | null }>())?.stop_reason ?? "DECLINED") : out === "AUTO_REPLY" || out === "STOPPED" ? out : "REPLIED";
     if (out === "DRAFTED") drafted.add(d.firm_scope);
   }
   // Her approval email goes AT ONCE (owner, 26 Oct 2026: "Why 4pm?"); a failure here is retried by the next drip pass.
@@ -2140,6 +2167,8 @@ async function runKind(env: Env, card: SweepCard, now: Date, search: TlcSearch, 
       return runTrendStory(env, card, now, search, check);
     case "TLC_SPONSOR_DECISION":
       return runDecision(env, card, now);
+    case "TLC_BRAND_TALK": // Held for a person: the sweep has nothing to do in a live conversation.
+      return { finished: false, blocked: false, progressed: false, held: true, waitUntil: new Date(now.getTime() + 7 * 86_400_000).toISOString(), detail: "waits on a partner or Wren in the conversation" };
     default:
       return { finished: false, blocked: false, progressed: false, detail: `not a Learning Club card (${card.kind})` };
   }

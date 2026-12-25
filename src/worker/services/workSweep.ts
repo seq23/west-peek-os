@@ -486,7 +486,7 @@ export async function announceOutcome(
   if (card.kind === "ROOM_PACKET" && outcome === "DONE") return { emailed: null };
   // THE LEARNING CLUB EMAILS ITSELF: every finished TLC card already emailed both partners, and a
   // sponsor decision's block IS the email both partners answer. A second notice would ring twice.
-  if (isTlcKind(card.kind) && (outcome === "DONE" || card.kind === "TLC_SPONSOR_DECISION")) return { emailed: null };
+  if (isTlcKind(card.kind) && (outcome === "DONE" || card.kind === "TLC_SPONSOR_DECISION" || card.kind === "TLC_BRAND_TALK")) return { emailed: null };
   // BLOG HELP EMAILS ITSELF: the runner files the deliverable, emails the partner who asked in the
   // busy-executive format, and posts its own notice to them (services/blogHelp.ts). A second
   // "finished the card" email would be the same thing twice. A BLOCKED one still tells both below.
