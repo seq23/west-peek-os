@@ -236,16 +236,24 @@ describe("only her approval, only the words she saw", () => {
     await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E2'", id, "Hello Pat,\n\nA changed follow-up.").run();
     await pass(3);
     expect(to("offco"), "the changed words do not go").toHaveLength(1);
-    const waiting = (await card(id, 1))!;
-    expect(waiting).toMatchObject({ card_state: "pending_review", decided_by: null });
-    // Even with the policy's own yes forged onto the card, nothing goes.
+    // No card is filed for it at all, so there is nothing for the policy to say yes to.
+    expect((await card(id, 1))!).toMatchObject({ state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null });
+  });
+
+  it("the policy's own yes forged onto a follow-up's card sends nothing", async () => {
+    const id = await brandOnPlan("Forgeco");
+    await set(HANDS_OFF_SETTING, "on");
+    await pass(0);
+    // A follow-up with a card can only be a forgery now: email 1's filed request, restamped as step 1.
+    const waiting = (await card(id, 0))!;
+    await sql("UPDATE tlc_drip_message SET step = 1 WHERE deal_id = ?1 AND step = 0", id).run();
     await approveByHandsOff(env, waiting.card, "west-peek");
     await pass(3);
     const request = (await sql("SELECT r.id, r.destination, r.payload_json FROM external_effect_request r JOIN tlc_drip_message m ON m.effect_request_id = r.id WHERE m.deal_id = ?1 AND m.step = 1", id)
       .first<{ id: string; destination: string; payload_json: string }>())!;
     expect(await handsOffCovers(env, request.id)).toMatchObject({ ok: false });
-    expect(await planRefusal(env, request, id, 1)).toMatch(/owner's own approval/);
-    expect(to("offco")).toHaveLength(1);
+    expect(await planRefusal(env, request, id, 1)).toBe(WHY_FOLLOW_UP_WAITS);
+    expect(to("forgeco")).toEqual([]);
   });
 
   it("words changed after her approval of email 1 go to nobody; the new words wait for her", async () => {

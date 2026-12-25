@@ -276,7 +276,7 @@ describe("the loader, with the long list", () => {
 
     const cards = await fileCards();
     expect(cards.map((c) => [c.brand, c.step, c.state])).toEqual([["Fern", 0, "pending_review"], ["Quill", 0, "pending_review"]]);
-    expect(cards[1]!.summary).toBe(`A made-up question for Quill\n\nHi Pat,\n\nA made-up first line about Quill.\n\nSam Sender\nMade-up Company\n\nNot for you? Reply "no thanks" and we stop.\n\n(${FOLLOW_UPS_WAIT})`);
+    expect(cards[1]!.summary).toBe(`A made-up question for Quill\n\nHi Pat,\n\nA made-up first line about Quill.\n\nSam Sender\nMade-up Company\n\nNot for you? Reply "no thanks" and we stop.\n\n${BRAND_MAILING_ADDRESS}\n\n(${FOLLOW_UPS_WAIT})`);
     expect(sends.filter((u) => u.includes("messages/send"))).toEqual([]);
   });
 
