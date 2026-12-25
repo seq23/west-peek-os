@@ -790,6 +790,12 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     }
   }
   const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
+  // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
+  // request, so a question here is closed unsent and no closing note goes to them either.
+  const alreadyAsked = row.source === "SCHEDULE" ? await (await import("./webPropertyChange")).partnerAlreadyAsked(env, card.id) : null;
+  const quiet = alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase();
+  const unsent = quiet && report.asks.some((a) => a.status === "QUESTION");
+  if (unsent) report.asks = report.asks.map((a) => a.status === "QUESTION" ? { ...a, status: "NOT_DONE" as const, why: "not asked: the preview email already asked, and the card waits on that answer" } : a);
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
   // sweep stops here and the card is not done.
@@ -858,13 +864,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2 WHERE id = ?1").bind(card.id, `Waiting for his answer on: ${questions.map((q) => `"${q.words.slice(0, 60)}"`).join(", ")}`.slice(0, 900)).run();
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
-  if (!report.asks.some((ask) => ask.status === "DONE")) {
+  if (!unsent && !report.asks.some((ask) => ask.status === "DONE")) {
     return stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", (await readSession(env, card.id)) ?? row);
   }
   // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
   // only to the chief's own partner, once per run, through the same partner-only reply path.
   const scheduledChief = row.source === "SCHEDULE" ? chiefSessionFor(card.owner_id) : null;
   const reportAllowed = async () => {
+    if (quiet) return false;
     if (!scheduledChief || !card.owner_id) return true;
     const { isWatchTurn, WATCH_TITLE } = await import("./chiefReplies");
     if (card.title !== `${scheduledChief.employee.name} ${WATCH_TITLE}`) return true;
