@@ -506,6 +506,21 @@ describe("an answer goes on its own only once she has approved one of its kind",
     expect((await covers()).reason).toContain("not the answer that was checked");
     await sql("UPDATE tlc_brand_reply SET draft_body = ?2, answer_kinds = '[\"WHEN\"]' WHERE id = ?1", w.d.id, "Here is a made-up answer.").run();
     expect((await covers()).reason).toContain("first answer of its kind");
+    await sql("UPDATE tlc_brand_reply SET answer_kinds = ?2, change_note = 'Made-up note.' WHERE id = ?1", w.d.id, after.answer_kinds).run();
+    expect((await covers()).reason).toContain("you asked for a change");
+    await sql("UPDATE tlc_brand_reply SET change_note = NULL WHERE id = ?1", w.d.id).run();
+    const row = (await sql("SELECT payload_json FROM external_effect_request WHERE id = ?1", after.effect_request_id).first()) as { payload_json: string };
+    const extra = { ...JSON.parse(row.payload_json), attachments: [{ filename: "made-up.pdf", contentType: "application/pdf", content: "x" }] };
+    await sql("UPDATE external_effect_request SET payload_json = ?2 WHERE id = ?1", after.effect_request_id, JSON.stringify(extra)).run();
+    expect((await covers()).reason).toContain("carries another file");
+  });
+
+  it("one she asked a change to waits", async () => {
+    await sheApproves("Changer");
+    const w = await waiting("Changed");
+    await sql("UPDATE tlc_brand_reply SET change_note = 'Made-up note.' WHERE id = ?1", w.d.id).run();
+    await run();
+    await stillWaits(w);
   });
 
   it("a kind she has not approved waits", async () => {
