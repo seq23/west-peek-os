@@ -1,0 +1,234 @@
+/**
+ * COPYING A CHIEF OF STAFF IS AN ASSIGNMENT (25 Dec 2026). Her words: "maybe the solution is to always cc our
+ * repsective chiefs of staff"; "walker still needs to email s cooter on important things and remind him"; "these are
+ * types of things we shouldnt have to ask ....tehy should just do". Mail goes through the real inbound door and the
+ * real acknowledgement and reminder passes; only the mail provider and the model reply are stand-ins.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { firstRead } from "./helpers/aiShapes";
+import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
+import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { runChiefAskReminders } from "../src/worker/services/chiefAskReminders";
+import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { CHIEF_ADDRESSES } from "../src/shared/intake/chiefCc";
+import { PARTNERS } from "../src/shared/registry/partners";
+import type { Env } from "../src/worker/env";
+
+const SEQUOIA = PARTNERS.find((p) => p.firstName === "Sequoia")!.email;
+const SCOOTER = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
+const BODY = "Scooter, the protection plan is attached. Please read it and get started after the new year.";
+
+let t: TestDb;
+let env: Env;
+let sent: Array<{ to: string; subject: string; text: string }> = [];
+
+const genuineFrom = (address: string): string =>
+  `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; ` +
+  `dmarc=none header.from=westpeek.ventures policy.dmarc=none; ` +
+  `spf=pass (${TRUSTED_AUTHSERV_ID}: domain of ${address} designates 2607:f8b0:4864:20::f2e as permitted sender) smtp.mailfrom=${address}; arc=none`;
+
+interface Mail {
+  from?: string;
+  to?: string;
+  cc?: string;
+  envelope?: string;
+  subject: string;
+  body?: string;
+  id?: string;
+  references?: string;
+}
+
+async function deliver(m: Mail): Promise<string> {
+  const from = m.from ?? SEQUOIA;
+  const id = m.id ?? `<${crypto.randomUUID()}@mail.test>`;
+  const headers = new Headers({
+    from,
+    subject: m.subject,
+    "authentication-results": genuineFrom(from),
+    "message-id": id,
+    to: m.to ?? SCOOTER,
+    ...(m.cc ? { cc: m.cc } : {}),
+    ...(m.references ? { references: m.references, "in-reply-to": m.references } : {}),
+  });
+  const head = [...headers].map(([k, v]) => `${k}: ${v}`).join("\r\n");
+  const bytes = new TextEncoder().encode(`${head}\r\ncontent-type: text/plain\r\n\r\n${m.body ?? BODY}`);
+  await handleInboundEmail(
+    { from, to: m.envelope ?? CHIEF_ADDRESSES.Walker, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length },
+    env,
+  );
+  return id;
+}
+
+const all = async <T>(sql: string): Promise<T[]> => (await env.WP_OS_DB.prepare(sql).all<T>()).results;
+type Ask = { id: string; chief: string; partner: string; status: string; asked_by: string; work_card_id: string; replied_at: string | null; nudged_day: number | null };
+const asks = () => all<Ask>("SELECT * FROM chief_asks ORDER BY created_at");
+const cards = () => all<{ id: string; owner_id: string }>("SELECT id, owner_id FROM work_card");
+const events = async (type: string) => (await all<{ n: number }>(`SELECT COUNT(*) AS n FROM event_log WHERE event_type = '${type}'`))[0]!.n;
+
+/** The morning (09:00 Central or later) `days` calendar days after `from`, moved off a weekend when asked. */
+function morning(from: Date, days: number): Date {
+  const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + days, 17, 0, 0));
+  return d;
+}
+/** A Monday at midday Central, so day 3, 7 and 14 land on a Thursday, a Monday and a Monday. */
+const MONDAY = new Date("2027-01-04T18:00:00.000Z");
+
+const reminderRead = async () => ({ ok: true as const, detail: "ok", text: JSON.stringify({ stop: false, why: "", first_step: "I drafted the trademark checklist for you; reply go and I start it." }) });
+const remind = (now: Date, read: Parameters<typeof runChiefAskReminders>[1] extends infer O ? (O extends { read?: infer R } ? R : never) : never = reminderRead as never) =>
+  runChiefAskReminders(env, { now, read });
+const remindersTo = (address: string) => sent.filter((m) => m.to === address && m.subject.includes("Reminder"));
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(MONDAY);
+  t = await createTestDb();
+  env = makeTestEnv(t.db, {
+    WP_OS_DOCUMENTS: t.docs,
+    WP_OS_AI_EMAIL_PARTNERS: "enabled",
+    WP_OS_EMAIL_SEND: "enabled",
+    RESEND_API_KEY: "re_test_not_a_real_key",
+    WP_OS_EMAIL_FROM: "os@westpeek.ventures",
+  } as Partial<Env>);
+  await env.WP_OS_DB.prepare("UPDATE ai_employee SET status='ACTIVE' WHERE id IN ('aie_porter','aie_walker','aie_wren')").run();
+  sent = [];
+  vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).includes("api.resend.com")) throw new Error(`unexpected fetch in test: ${String(url)}`);
+    const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+    sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
+    return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
+  });
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  await disposeTestDb(t);
+});
+
+describe("a chief copied or tagged", () => {
+  it("cc'ing Walker opens one card he owns and one open ask for Scooter, and only the sender gets the acknowledgement", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    const [ask, ...more] = await asks();
+    expect(more).toHaveLength(0);
+    expect(ask).toMatchObject({ chief: "walker", partner: SCOOTER, asked_by: SEQUOIA, status: "OPEN", replied_at: null });
+    expect((await cards()).find((c) => c.id === ask!.work_card_id)?.owner_id).toBe("aie_walker");
+    expect(sent, "nothing goes out from the door itself").toHaveLength(0);
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", text: firstRead({ asks: ["Please read it and get started after the new year."], next: "Walker takes it." }) });
+    await sendUnderstoodReplies(env, new Date(), read);
+    expect(sent.map((m) => m.to)).toEqual([SEQUOIA]);
+    expect(sent[0]!.text).toContain("Walker");
+  });
+
+  it("a #walker tag does the same with nothing on cc", async () => {
+    await deliver({ subject: "Top Barz protection plan #walker", envelope: "os@joinwestpeek.com", to: "os@joinwestpeek.com" });
+    expect(await asks()).toMatchObject([{ chief: "walker", partner: SCOOTER }]);
+  });
+
+  it("mail a chief sent is skipped, so nothing loops", async () => {
+    await deliver({ from: CHIEF_ADDRESSES.Walker, subject: "Reminder: Top Barz", cc: CHIEF_ADDRESSES.Wren });
+    expect(await asks()).toHaveLength(0);
+    expect(await cards()).toHaveLength(0);
+    expect(await events("inbound_email.chief_sender")).toBe(1);
+  });
+
+  it("an unauthenticated copy of a partner's address opens nothing", async () => {
+    const bytes = new TextEncoder().encode(BODY);
+    const headers = new Headers({ from: SEQUOIA, subject: "Top Barz protection plan", to: SCOOTER, cc: CHIEF_ADDRESSES.Walker, "message-id": "<forged@mail.test>" });
+    await handleInboundEmail({ from: SEQUOIA, to: CHIEF_ADDRESSES.Walker, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length }, env);
+    expect(await asks()).toHaveLength(0);
+  });
+
+  it("a reply-all on the same thread opens no second card, ask or acknowledgement", async () => {
+    const first = await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    const before = (await cards()).length;
+    await deliver({ subject: "Re: Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker, references: first, body: "One more note: the second name too." });
+    expect(await cards()).toHaveLength(before);
+    expect(await asks()).toHaveLength(1);
+  });
+
+  it("the owner's reply-all stops the reminders", async () => {
+    const first = await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await deliver({ from: SCOOTER, to: SEQUOIA, subject: "Re: Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker, references: first, body: "On it, thank you." });
+    expect((await asks())[0]!.replied_at).not.toBeNull();
+    await remind(morning(MONDAY, 3));
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+  });
+});
+
+describe("reminders", () => {
+  const switchOff = () =>
+    env.WP_OS_DB.prepare("INSERT OR REPLACE INTO chief_setting (chief_id, key, value, updated_at) VALUES ('aie_walker', 'reminders_off', '1', ?1)").bind(MONDAY.toISOString()).run();
+
+  it("a copied ask is reminded on day 3 with the first step done, even with reminders switched off; an unprompted item is not", async () => {
+    await switchOff();
+    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO chief_asks (id, chief, partner, subject, summary, status, created_at) VALUES ('ca_unprompted', 'walker', ?1, 'Something Walker noticed', 'noticed', 'OPEN', ?2)",
+    )
+      .bind(SCOOTER, MONDAY.toISOString())
+      .run();
+    await remind(morning(MONDAY, 2));
+    expect(remindersTo(SCOOTER), "not before day 3").toHaveLength(0);
+    await remind(morning(MONDAY, 3));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+    expect(remindersTo(SCOOTER)[0]!.text).toContain("trademark checklist");
+    expect((await asks()).find((a) => a.id === "ca_unprompted")!.nudged_day).toBeNull();
+    expect(sent.filter((m) => m.to === SCOOTER && m.text.includes("Something Walker noticed"))).toHaveLength(0);
+  });
+
+  it("sends at most one reminder per ask a day, then again at day 7", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    await remind(morning(MONDAY, 3));
+    await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+    await remind(morning(MONDAY, 7));
+    expect(remindersTo(SCOOTER)).toHaveLength(2);
+  });
+
+  it("holds a weekend reminder unless the ask is urgent", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    const saturday = morning(MONDAY, 5);
+    await remind(saturday);
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+    await env.WP_OS_DB.prepare("UPDATE chief_asks SET urgent = 1").run();
+    await remind(saturday);
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+  });
+
+  it("with no model to write the first step, sends nothing and tries again later", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: CHIEF_ADDRESSES.Walker });
+    const down = (async () => ({ ok: false as const, detail: "no model", text: "" })) as never;
+    const out = await remind(morning(MONDAY, 3), down);
+    expect(out).toMatchObject({ sent: 0, failed: 1 });
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+    expect((await asks())[0]!.nudged_day).toBeNull();
+    expect(await events("chief.ask_reminder_not_sent")).toBe(1);
+    await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+  });
+
+  it("a seeded ask held until 4 January sends nothing before 09:00 Central that day, then day 3 counts from it", async () => {
+    const seededOn = new Date("2026-12-28T18:00:00.000Z");
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO chief_asks (id, chief, partner, subject, summary, status, created_at, asked_by, nudge_from) VALUES ('ca_seed', 'walker', ?1, 'Top Barz protection plan', 'read and start', 'OPEN', ?2, ?3, '2027-01-04T15:00:00.000Z')",
+    )
+      .bind(SCOOTER, seededOn.toISOString(), SEQUOIA)
+      .run();
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO work_card (id, firm_scope, title, state, owner_type, owner_id, created_by, created_at, updated_at) VALUES ('wc_seed', 'west-peek', 'Top Barz protection plan', 'OPEN', 'AI', 'aie_walker', 'test', ?1, ?1)",
+    )
+      .bind(seededOn.toISOString())
+      .run();
+    await env.WP_OS_DB.prepare("UPDATE chief_asks SET work_card_id = 'wc_seed' WHERE id = 'ca_seed'").run();
+    await remind(new Date("2026-12-31T18:00:00.000Z"));
+    await remind(new Date("2027-01-04T14:59:00.000Z"));
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+    await remind(new Date("2027-01-04T15:00:00.000Z"));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+    await remind(new Date("2027-01-06T17:00:00.000Z"));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+    await remind(new Date("2027-01-07T17:00:00.000Z"));
+    expect(remindersTo(SCOOTER)).toHaveLength(2);
+  });
+});
