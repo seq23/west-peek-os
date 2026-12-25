@@ -4624,7 +4624,7 @@ export async function runWebPropertyChangeCard(
         }
       }
       // His reply, read once by the reply reader (the model ladder; the word lists only when no reader answered).
-      const replyRead = answer && by ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: by.email, where: JOB_REPLY }, readIntent) : null;
+      const replyRead = answer && fromPartner ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: by.email, where: JOB_REPLY }, readIntent) : null;
       const landReading = replyRead?.reading ?? null;
       /*
        * THE FIRST READ DECIDES HIS REPLY TO THE PREVIEW (owner ruling, 19 Nov 2026). Land, rebuild, hold or wait is the

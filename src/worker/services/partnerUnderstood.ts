@@ -72,6 +72,9 @@ export const confidentialSeatRead: SeatRead = async (env, input) => {
     const ask = { ...input, expectedOutputTokens: input.expectedOutputTokens ?? 500 };
     const extraMaskNames = await namesToMask(env, await committedLps(env, input.firmScope), input.prompt);
     const paid = await readThrough(env, ask, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, extraMaskNames } });
+    // The offline stand-in is not a seat outage: waiting brings no model. A read with nothing readable, so the card goes
+    // back to work with the missing asks named.
+    if (paid.detail === OFFLINE_READER) return { ok: true, text: "", detail: paid.detail, runId: paid.runId ?? null };
     if (paid.ok || !paid.out || input.confidential === true) return paid;
     const { chiefDraftLanes } = await import("./partnerSession");
     for (const lane of chiefDraftLanes()) {
@@ -88,6 +91,7 @@ export const confidentialSeatRead: SeatRead = async (env, input) => {
 const OUT_REASON = /seat_wait|subscription_seat_unavailable|no_active_priced_model|provider_disabled|kill_switched|binding_absent|has_no_lane|free_only_|not configured|usage|quota|allocation|exhaust|rate.?limit|\b429\b/i;
 const OUT_STATUSES = new Set(["PREFLIGHT_BLOCKED", "BUDGET_BLOCKED", "EGRESS_BLOCKED", "KILL_SWITCHED", "PROVIDER_DISABLED"]);
 const READER_OF: Record<string, string> = { claude_code: "CLAUDE", codex: "CODEX", workers_ai: "WORKERS_AI", google_free: "GEMINI" };
+const OFFLINE_READER = "no model reader in this privacy mode";
 
 /** One first-read call through the one AI boundary, reported as a reader's answer. Never throws. */
 async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sensitivity: string; budgetContext: Record<string, unknown>; aiEmployeeId?: string }): Promise<ReadOut> {
@@ -106,7 +110,7 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
     // The lane that answered, read back from the run row (a chain that moved on rewrote it there).
     const key = (await env.WP_OS_DB.prepare("SELECT p.provider_key FROM ai_run r JOIN provider_registry p ON p.id = r.provider_id WHERE r.id = ?1").bind(run.id).first<{ provider_key: string }>().catch(() => null))?.provider_key ?? null;
     // The offline stand-in (a firm in LOCAL or LOCKDOWN privacy) is no reader at all.
-    if (run.model === "mock-local") return { ok: false, text: "", detail: "no model reader in this privacy mode", runId: run.id, out: true };
+    if (run.model === "mock-local") return { ok: false, text: "", detail: OFFLINE_READER, runId: run.id, out: true };
     if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id, reader: key ? (READER_OF[key] ?? key.toUpperCase()) : null };
     const why = run.failure_reason ?? `run ${run.status}`;
     if (failedOnShape(why)) return { ok: true, text: "", detail: why, runId: run.id, reader: key ? (READER_OF[key] ?? key.toUpperCase()) : null };
