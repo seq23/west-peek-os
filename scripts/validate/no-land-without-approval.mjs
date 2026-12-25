@@ -199,7 +199,7 @@ export function checkWorker(src) {
     // 27 Sep 2026: the reply is read for its INTENT (keywords first — "no"/"stop"/"hold off" read REFUSED and
     // map to STOP without a model; free text through the reader) and only STOP holds. The STOP branch must
     // still block the card and return before plan_approved_at is written.
-    const intentAt = runner.indexOf("const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, readIntent);");
+    const intentAt = runner.indexOf("const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: approver.email, where: JOB_REPLY }, readIntent);");
     if (intentAt < 0 || (approveAt >= 0 && intentAt > approveAt)) violations.push("the runner approves a plan without reading the reply's intent first — a stop said in more words than \"no\" would build");
     // 19 Nov 2026 (the first read decides): the stop is the first read's, or the keywords' when there is none. The
     // keyword reading must still feed it, and the branch must still block and return.
@@ -736,7 +736,7 @@ async function selfTest() {
   say(checkWorker(noRefusal).violations.some((v) => /no STOP branch/.test(v)), "a runner whose STOP branch is gone is caught");
   const keywordStopIgnored = worker.replace('const keywordPlan = intent.kind === "STOP" ? "stop"', 'const keywordPlan = false ? "stop"');
   say(checkWorker(keywordStopIgnored).violations.some((v) => /no STOP branch/.test(v)), "a runner whose stop no longer reads the keywords when there is no first read is caught");
-  const noIntent = worker.replace("const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, readIntent);", "const intent: ReplyIntent = { kind: \"CONTINUE\", changes: null, question: null, reading: { kind: \"APPROVED\" }, source: \"KEYWORD\", reason: \"\", aiRunId: null };");
+  const noIntent = worker.replace("const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: approver.email, where: JOB_REPLY }, readIntent);", "const intent: ReplyIntent = { kind: \"CONTINUE\", changes: null, question: null, reading: { kind: \"APPROVED\" }, source: \"KEYWORD\", reason: \"\", aiRunId: null };");
   say(checkWorker(noIntent).violations.some((v) => /without reading the reply's intent/.test(v)), "a runner that approves without reading the reply's intent is caught");
   const anybody = worker.replace("    if (!approver) {", "    if (false) {");
   say(checkWorker(anybody).violations.some((v) => /one of the two partners before/.test(v)), "a runner that lets anybody approve the plan is caught");

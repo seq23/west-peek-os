@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
+import { sendHeldStuckAlarms, sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
 import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
 import { landOne } from "../scripts/duties/web-property-change.mjs";
@@ -188,6 +188,9 @@ describe("a PR that is not known to be merged", () => {
     await tick();
     expect((await card(id)).state).toBe("BLOCKED");
     expect((await change(id)).merge_sha).toBeNull();
+    expect(stuck(), "the chiefs get their time before she is told").toHaveLength(0);
+    await sendHeldStuckAlarms(env, new Date(clock + 10 * 3600_000));
+    await sendHeldStuckAlarms(env, new Date(clock + 11 * 3600_000));
     expect(stuck().length, "the developer is told once").toBe(1);
   });
 });
