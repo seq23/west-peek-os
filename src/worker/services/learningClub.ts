@@ -634,8 +634,11 @@ export async function sponsorCommitted(env: Env, eventId: string): Promise<boole
 
 export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<boolean> {
   if (isPilot(ev) || ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
-  // A date no room has confirmed is no date (24 Dec 2026): nothing is dropped, checked or booked against it.
-  if (!ev.confirmed_date || !goNoGoReached(ev, now)) return false;
+  // THE DROP RUNS ON THE PLANNED DATE (owner, 25 Dec 2026: "if they a certain date no brands have replied yes and
+  // nothing is set up that potential month is dropped and we move forward"). Rooms wait for a sponsor (16 Dec), so a
+  // room-confirmed date cannot exist before one signs: waiting for it meant no club was ever dropped. "No date until
+  // confirmed" (24 Dec) still governs what brands are told and what is booked; it never holds the go/no-go drop.
+  if (!goNoGoReached(ev, now)) return false;
   if (await sponsorCommitted(env, ev.id)) return false;
   const at = now.toISOString();
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
