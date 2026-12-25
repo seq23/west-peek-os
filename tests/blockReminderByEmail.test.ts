@@ -309,6 +309,18 @@ describe("a card waiting on a partner's preview approval is a normal wait: one r
     const report = { phase: "SESSION", status: "ok", email_partner: true, reply: "The preview is ready and its email did not go.", asks: [{ words: "Find the cause", status: "DONE", why: "found" }] };
     expect((await reportRun(env, { runId: turn.runId, deviceId: device, outputText: JSON.stringify(report) })).accepted).toBe(true);
     expect((await work(turn.id)).finished).toBe(true);
-    expect(sent.filter((m) => m.to === SCOOTER)).toHaveLength(1);
+    expect(sent.filter((m) => m.to === SCOOTER), "what the chief told him does not go a second time as its report").toHaveLength(1);
+  });
+
+  it("a daily session still sends its daily note after writing to the partner: the note carries what that email does not", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    await previewNotice(false);
+    const turn = await chiefTurn();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET title = 'Scooter daily session' WHERE id = ?1").bind(turn.id).run();
+    expect((await tellScooter(turn.runId)).ok).toBe(true);
+    const report = { phase: "SESSION", status: "ok", email_partner: true, reply: "Today's note.", asks: [{ words: "Find the cause", status: "DONE", why: "found" }] };
+    expect((await reportRun(env, { runId: turn.runId, deviceId: device, outputText: JSON.stringify(report) })).accepted).toBe(true);
+    await work(turn.id);
+    expect(sent.filter((m) => m.to === SCOOTER)).toHaveLength(2);
   });
 });

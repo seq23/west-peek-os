@@ -1379,6 +1379,7 @@ export async function runDueJobs(
   // The partner waits ride every tick, a scheduled job due or not: "every 15 minutes" is a promise (22 Nov 2026).
   await sweepWaitsOnTick(env, now, results);
   await sweepChiefDailyChaserOnTick(env, now, results);
+  await sweepChiefAskRemindersOnTick(env, now, results);
   for (const job of dueFirst) {
     try {
       const { run } = await runJob(env, systemActor, job.id, { trigger: "SCHEDULED", now });
@@ -1469,6 +1470,7 @@ export async function runDueJobsAll(env: Env, now: Date): Promise<Array<{ job_ke
   await serveArtifactsOnTickSafely(env, now, results);
   await sweepWaitsOnTick(env, now, results);
   await sweepChiefDailyChaserOnTick(env, now, results);
+  await sweepChiefAskRemindersOnTick(env, now, results);
 
   const due = (
     await env.WP_OS_DB.prepare(
@@ -1591,6 +1593,31 @@ async function sweepChiefDailyChaserOnTick(
   } catch (err) {
     results.push({
       job_key: "_chief_daily_chaser",
+      status: "ERROR",
+      summary: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/** Reminders on the asks a partner gave a chief by copying or tagging them. Reports only when it did something. */
+async function sweepChiefAskRemindersOnTick(
+  env: Env,
+  now: Date,
+  results: Array<{ job_key: string; status: string; summary: string }>,
+): Promise<void> {
+  try {
+    const { runChiefAskReminders } = await import("./chiefAskReminders");
+    const out = await runChiefAskReminders(env, { now });
+    if (out.sent + out.stopped + out.failed > 0) {
+      results.push({
+        job_key: "_chief_ask_reminders",
+        status: out.failed > 0 ? "ERROR" : "SWEPT",
+        summary: `${out.sent} reminder(s), ${out.stopped} stopped, ${out.failed} not sent`,
+      });
+    }
+  } catch (err) {
+    results.push({
+      job_key: "_chief_ask_reminders",
       status: "ERROR",
       summary: err instanceof Error ? err.message : String(err),
     });

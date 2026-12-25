@@ -1053,7 +1053,7 @@ export async function openAssignmentCard(
     title: `From ${input.partnerAddress}: ${strippedSubject(input.subject) || "(no subject)"}`,
     description: [
       `${input.partnerAddress} emailed ${INTAKE_MAILBOX} and the message authenticated — SPF, DKIM and DMARC all passed and the signature is aligned with their domain.`,
-      `That makes it an assignment rather than a capture, and it is yours because you are their chief of staff.`,
+      `That makes it an assignment rather than a capture, and it is yours because you are their chief of staff, or because they copied or tagged you.`,
       "",
       "WHAT WAS ASKED, in their own words:",
       statedCut(written, PARTNER_WORDS_ON_CARD, "the stored message below"),
