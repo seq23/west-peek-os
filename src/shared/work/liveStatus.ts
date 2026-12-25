@@ -304,6 +304,11 @@ export function liveStatus(card: LiveStatusInput, meId: string, now: Date = new 
     };
   }
 
+  // A live brand conversation is never picked up by the sweep, so it is never said to be queued or being worked.
+  if (card.kind === "TLC_BRAND_TALK") {
+    return { ...base, kind: "WAITING", section: "worked", pill: "In conversation", line: "Waits on a partner or Wren in the conversation with the brand." };
+  }
+
   // An employee carries it. What is actually happening, in order of how sure we can be.
   const run = card.current_run ?? null;
   if (run && run.status === "CLAIMED") {

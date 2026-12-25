@@ -207,6 +207,10 @@ export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | nu
         -- hold is silent on purpose: she put it down herself, and nothing should pick it back up
         -- until she says so through releaseHeldCard.
         AND held_at IS NULL
+        -- A LIVE BRAND CONVERSATION (TLC_BRAND_TALK) waits on a person: there is nothing to run, so it never takes a tick
+        -- or spends an attempt. It is claimed only when a partner has written on it, as a held Mac card is below.
+        AND (COALESCE(work_card.kind, '') <> 'TLC_BRAND_TALK'
+             OR EXISTS (SELECT 1 FROM work_card_note n WHERE n.work_card_id = work_card.id AND n.acknowledged_at IS NULL))
         AND (lease_until IS NULL OR lease_until < ?1)
         AND COALESCE(work_attempts, 0) < ?2
         -- A CARD THE MAC HOLDS IS NOT WAITING (21 Sep 2026). Its LOCAL_JOB is queued or running;
@@ -722,7 +726,7 @@ export async function announceOutcome(
   if (card.kind === "ROOM_PACKET" && outcome === "DONE") return { emailed: null };
   // THE LEARNING CLUB EMAILS ITSELF: every finished TLC card already emailed both partners, and a
   // sponsor decision's block IS the email both partners answer. A second notice would ring twice.
-  if (isTlcKind(card.kind) && (outcome === "DONE" || card.kind === "TLC_SPONSOR_DECISION")) return { emailed: null };
+  if (isTlcKind(card.kind) && (outcome === "DONE" || card.kind === "TLC_SPONSOR_DECISION" || card.kind === "TLC_BRAND_TALK")) return { emailed: null };
   // BLOG HELP EMAILS ITSELF: the runner files the deliverable, emails the partner who asked in the
   // busy-executive format, and posts its own notice to them (services/blogHelp.ts). A second
   // "finished the card" email would be the same thing twice. A BLOCKED one still tells both below.

@@ -214,6 +214,7 @@ describe("F · the go/no-go rule", () => {
   it("before the date nothing moves; on it, a club with only a teaser request is dropped (status, not deleted), its drafts held, its topic back on the ideas list", async () => {
     // The go/no-go keys on the planned date: no room booked (no confirmed date) still drops on the cut-off
     // (owner, 25 Dec 2026: "we had code that dropped things based on date, we need to update that code").
+    expect((await club("tlc_2027-03")).confirmed_date).toBeNull();
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-27T12:00:00.000Z"))).toBe(false);
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(true);
     const ev = await club("tlc_2027-03");
