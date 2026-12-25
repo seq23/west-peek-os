@@ -9,7 +9,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import { firstRead } from "./helpers/aiShapes";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
-import { runChiefAskReminders } from "../src/worker/services/chiefAskReminders";
+import { reminderStep, runChiefAskReminders } from "../src/worker/services/chiefAskReminders";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { employeeSenderAddress } from "../src/shared/registry/employeeMail";
 import { PARTNERS } from "../src/shared/registry/partners";
@@ -127,6 +127,11 @@ describe("a chief copied or tagged", () => {
     expect(await asks()).toMatchObject([{ chief: "walker", partner: SCOOTER }]);
   });
 
+  it("a chief seen only on the Cc line, on mail delivered to the intake address, is still assigned", async () => {
+    await deliver({ subject: "Top Barz protection plan", envelope: "os@joinwestpeek.com", cc: WALKER });
+    expect(await asks()).toMatchObject([{ chief: "walker", partner: SCOOTER }]);
+  });
+
   it("mail a chief sent is skipped, so nothing loops", async () => {
     await deliver({ from: WALKER, subject: "Reminder: Top Barz", cc: WREN });
     expect(await asks()).toHaveLength(0);
@@ -225,6 +230,12 @@ describe("reminders", () => {
     await switchOff();
     await remind(morning(MONDAY, 2));
     expect(lists(SCOOTER)).toHaveLength(1);
+  });
+
+  it("a held ask is not due one minute before its start, and is due from it", () => {
+    const held = { created_at: "2026-12-25T18:00:00.000Z", nudge_from: "2027-01-04T15:00:00.000Z" };
+    expect(reminderStep(held, new Date("2027-01-04T14:59:00.000Z"))).toBeNull();
+    expect(reminderStep(held, new Date("2027-01-04T15:00:00.000Z"))).toBe(0);
   });
 
   it("a seeded ask held until 4 January sends nothing before 09:00 Central that day, then day 3 counts from it", async () => {
