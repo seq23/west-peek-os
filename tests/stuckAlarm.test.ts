@@ -138,6 +138,17 @@ describe("the sweep on a fixed refusal", () => {
     expect(other, "a new reason is never swallowed by the old open turn").not.toBe(first);
   });
 
+  it("tells Walker a pull request waiting for the developer's hand review is hers, never a question for Scooter", async () => {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Waits on a hand review", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
+    await handStuckToChief(env, { ...card, requested_by_email: scooter }, { employee: "Wyatt", why: "stopped at the land step", detail: "stopped", refusal: HAND_REVIEW_REFUSAL }, new Date(NOW.getTime() + 700_000));
+    const turn = await env.WP_OS_DB.prepare(
+      "SELECT s.request_text AS words FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'",
+    ).bind(c.id).first<{ words: string }>();
+    expect(turn?.words).toContain("hand review is Sequoia's to read: tell her, never ask Scooter");
+  });
+
   it("Scooter's own work goes to Walker, his chief of staff; the rest to Wren", () => {
     const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
     expect(stuckChiefFor({ kind: null, requested_by_email: scooter })).toBe("aie_walker");

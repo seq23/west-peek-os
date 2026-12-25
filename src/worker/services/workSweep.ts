@@ -325,7 +325,7 @@ export async function handStuckToChief(
       : `Do this: find the cause; route the fix to Porter (systems and site work) or do it yourself (take_over, then hand_back with the fix in your note);`,
     `clear any friction in the way (a gate, a missing line, a wrong repo, a seat out of usage); check the card again until it is DONE.`,
     chief === "aie_walker"
-      ? `Email Scooter only when the fix truly needs him (his accounts, his yes). You are the tail now.`
+      ? `A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. Email Scooter only when the fix truly needs him (his accounts, his yes). You are the tail now.`
       : `Email Sequoia only when the fix truly needs her (money, her accounts, a legal call). You are the tail now.`,
   ].filter(Boolean).join("\n\n");
   // A FULL TURN, NOT A HAND-OFF NOTE (14 Dec 2026): a chief.handoff turn has no change power (it may only answer), so
