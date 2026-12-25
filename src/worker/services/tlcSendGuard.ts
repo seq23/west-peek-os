@@ -18,6 +18,7 @@ import {
 import type { Env } from "../env";
 import { oldFollowUpRefusal } from "./tlcFollowUpWords";
 import { isPlanDeal, planLoaded, planRefusal, WHY_OLD_PLAN } from "./tlcWords";
+import { planSendRefusal } from "./tlcPlanReply";
 import { offersOldSeries } from "../../shared/tlc/pitch";
 import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
@@ -94,6 +95,13 @@ export async function brandMailRefusal(
         "SELECT 1 AS x FROM external_effect_request WHERE id = ?1 AND created_at < (SELECT MIN(loaded_at) FROM tlc_words WHERE deal_id = ?2)",
       ).bind(request.id, link.deal_id).first()) {
         return { code: "tlc_not_approved_text", reason: "this reply was drafted before the 2027 words were loaded, so it does not go; it needs writing again" };
+      }
+      // A new-plan answer meets the same lock at the door as on its approval screen.
+      if (link?.kind === "REPLY") {
+        const row = await env.WP_OS_DB.prepare("SELECT deal_id, kind, draft_body, attachments_json FROM tlc_brand_reply WHERE effect_request_id = ?1")
+          .bind(request.id).first<{ deal_id: string; kind: string | null; draft_body: string | null; attachments_json: string | null }>();
+        const held = row ? await planSendRefusal(env, row) : null;
+        if (held) return { code: "tlc_not_approved_text", reason: held };
       }
     }
     for (const d of deals) {

@@ -998,7 +998,7 @@ export const COMMUNITY_ENTITY_BLANK = "[legal name of the entity that runs the W
 
 /** R-EVT-01 (commercial-contracts counsel, 12 Dec 2026; personal counsel last): signed by the community's operating entity by title,
  * never by the fund and never by her personally; liability capped at the cash paid; #ad; photos; New York law. */
-export function sponsorshipAgreement(input: { brand: string; topic: string; eventDate: string; cashUsd: number; inKind: string | null; deliverables: string | null; dueDate: string; operatorEntity?: string | null }): string {
+export function sponsorshipAgreement(input: { brand: string; topic: string; eventDate: string; cashUsd: number; inKind: string | null; deliverables: string | null; operatorEntity?: string | null }): string {
   const entity = input.operatorEntity?.trim() || COMMUNITY_ENTITY_BLANK;
   return [
     AGREEMENT_DISCLAIMER,
@@ -1008,10 +1008,10 @@ export function sponsorshipAgreement(input: { brand: string; topic: string; even
     `1. Parties. ${entity} ("West Peek"), which runs the West Peek community and The Learning Club, and ${input.brand} ("Sponsor"). This agreement does not bind West Peek Ventures, any fund, or any person individually.`,
     `2. Event. The Learning Club: ${input.topic}, New York City, on ${input.eventDate} (or a date West Peek gives at least 14 days' notice of).`,
     `3. Sponsorship. Sponsor pays ${usd(input.cashUsd)} in cash${input.inKind ? ` and provides in kind: ${input.inKind}` : ""}.`,
-    `4. Payment. Due by ${input.dueDate} against West Peek's invoice. The sponsorship is confirmed when payment is received.`,
+    "4. Payment. After both parties sign, West Peek sends an invoice and a W-9. Sponsor's place is confirmed when payment is received.",
     `5. What Sponsor receives. ${input.deliverables ?? "Its product in attendees' hands during the hands-on session where it fits the topic, five minutes during the food break, photographs from the day for its own channels, opt-in lead capture (only attendees who choose to share their details), a mention in the invitation and on the day, and a recap with attendance numbers afterwards."}`,
-    "6. Attendee privacy. West Peek does not share attendee names, emails or any list of attendees with Sponsor.",
-    "7. Cancellation. If West Peek cancels and does not offer a new date, West Peek refunds the cash paid. If Sponsor withdraws within 14 days of the event, the payment is not refundable.",
+    "6. Attendee privacy. West Peek does not share attendee names, emails or any list of attendees with Sponsor, except attendees who choose to share their details (clause 5).",
+    "7. Refunds. West Peek refunds all cash paid within 14 days if (a) West Peek cancels the event, (b) the event has not taken place within six months of payment, or (c) Sponsor withdraws before both parties confirm the event date in writing. Before the date is confirmed, Sponsor may also withdraw for a full refund if it objects in writing to another sponsor West Peek names for the same event. After the date is confirmed, the cash is refundable only if West Peek cancels or moves the event.",
     "8. Brand use. Each party may use the other's name and logo only to describe this sponsorship, and only as the other approves.",
     "9. No other promises. This is the whole agreement. Neither party promises any particular attendance, outcome or result.",
     "10. Limit of liability. Each party's total liability under this agreement is capped at the cash Sponsor paid. Neither party is liable for lost profits or indirect damages.",

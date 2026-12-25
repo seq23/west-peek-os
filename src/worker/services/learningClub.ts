@@ -2789,7 +2789,7 @@ async function runDecision(env: Env, card: SweepCard, now: Date): Promise<TlcRun
         return { finished: false, blocked: true, progressed: false, detail: why };
       }
       const due = new Date(Math.min(Date.parse(`${ev.event_date}T00:00:00Z`) - 14 * 86_400_000, now.getTime() + 14 * 86_400_000)).toISOString().slice(0, 10);
-      const agreement = sponsorshipAgreement({ brand: deal.brand, topic: ev.topic ?? "", eventDate: clubDateWords(ev), cashUsd: offer.cashUsd, inKind: deal.in_kind_offer, deliverables: deal.wants, dueDate: due });
+      const agreement = sponsorshipAgreement({ brand: deal.brand, topic: ev.topic ?? "", eventDate: clubDateWords(ev), cashUsd: offer.cashUsd, inKind: deal.in_kind_offer, deliverables: deal.wants });
       const invoice = invoiceNote({ brand: deal.brand, topic: ev.topic ?? "", month: ev.month, cashUsd: offer.cashUsd, dueDate: due, paymentUrl: ev.sponsor_payment_url });
       await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'AGREED', decision = 'YES', decision_by = ?2, updated_at = ?3 WHERE id = ?1").bind(deal.id, by, now.toISOString()).run();
       await finish(env, card.id, `• ${by} said yes. Deal AGREED.\n\n${invoice}\n\n${agreement}`);
