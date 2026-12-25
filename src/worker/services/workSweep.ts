@@ -29,6 +29,8 @@ function isProductionsKind(kind: string | null | undefined): boolean {
 import { handArgs } from "./chiefWork";
 import { replyToRequester } from "./requestReply";
 import { PRODUCTIONS_PARTNER } from "../../shared/registry/partners";
+import { confidentialSeatRead } from "./partnerUnderstood";
+import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { isTechnicalBlock } from "../../shared/work/blocks";
@@ -296,11 +298,44 @@ export async function emailDeveloperStuck(
  * turn is open a repeat joins it; every tick `ringChiefs` hands her any blocked card not yet handed, and again a day later
  * while it stays blocked, so she watches it until it is done.
  */
-export const STUCK_CHIEF = "aie_wren";
 /** Scooter's own work is tailed by HIS chief of staff (owner, 14 Dec 2026: "what about Walker?! scooter's own"). Pure. */
 export function stuckChiefFor(card: Pick<SweepCard, "kind" | "requested_by_email">): "aie_wren" | "aie_walker" {
   return isProductionsKind(card.kind) || partnerByEmail(card.requested_by_email)?.firstName === "Scooter" ? "aie_walker" : "aie_wren";
 }
+/**
+ * WALKER FIRST (25 Dec 2026): anything stuck that is Scooter's goes to Walker first, by what it is ABOUT, not only by its
+ * kind or who asked. Structure answers first (his agency's kind, his own request); otherwise a model reads the card or
+ * the failed job, paid lanes before free ones. The brain's business words decide only when no model answers.
+ */
+export async function stuckChiefByMeaning(env: Env, about: { text: string; firmScope: string }): Promise<"aie_wren" | "aie_walker"> {
+  const read = await confidentialSeatRead(env, {
+    prompt: [
+      "West Peek has two partners. Scooter's own work is West Peek Productions (his agency), Top Barz, his own week and blog, and anything he asked for himself. Everything else is Sequoia's: the fund, the community, The Learning Club, West Peek OS and its systems, and every other site.",
+      "Read the stopped work item below and say whose work it is about. A passing mention of Scooter does not make it his. Answer with one word, SCOOTER or OTHER.",
+      `ITEM:\n${about.text.slice(0, 2000)}`,
+    ].join("\n\n"),
+    firmScope: about.firmScope,
+    employeeId: null,
+    purpose: "stuck_whose_work",
+    expectedOutputTokens: 10,
+  });
+  const word = read.ok ? /^\W*(SCOOTER|OTHER)\b/i.exec(read.text.trim())?.[1]?.toUpperCase() : undefined;
+  if (word) return word === "SCOOTER" ? "aie_walker" : "aie_wren";
+  return businessesFor(about.text, "").some((h) => h === "Top Barz" || h === "West Peek Productions") ? "aie_walker" : "aie_wren";
+}
+
+/** The chief a stuck card goes to: structure, then the chief already chosen for this same block, then the read. */
+async function chiefForStuckCard(env: Env, card: SweepCard, a: { why: string; detail: string; reason: string }): Promise<"aie_wren" | "aie_walker"> {
+  if (stuckChiefFor(card) === "aie_walker") return "aie_walker";
+  const before = await env.WP_OS_DB.prepare(
+    `SELECT json_extract(payload_json, '$.to') AS chief FROM event_record WHERE object_type = 'work_card' AND object_id = ?1
+      AND event_type = 'work_card.stuck_chief_handed' AND json_extract(payload_json, '$.reason') = ?2 ORDER BY created_at DESC LIMIT 1`,
+  ).bind(card.id, a.reason).first<{ chief: string }>();
+  if (before?.chief === "aie_wren" || before?.chief === "aie_walker") return before.chief;
+  const row = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = ?1").bind(card.id).first<{ description: string | null }>();
+  return stuckChiefByMeaning(env, { text: [card.title, row?.description?.slice(0, 1200), a.why, a.detail.slice(0, 500)].filter(Boolean).join("\n"), firmScope: card.firm_scope });
+}
+
 /**
  * What a block is ABOUT, so the same block reuses the open turn and a different one does not. A named fixed refusal is
  * its own name; otherwise the card's sentence with numbers and spacing flattened (a try count is not a new reason).
@@ -330,7 +365,9 @@ export async function handStuckToChief(
   a: { employee: string; why: string; detail: string; refusal: string | null; partnerWait?: string | null },
   now: Date,
 ): Promise<boolean> {
-  const chief = stuckChiefFor(card);
+  const reason = blockReasonKey(a);
+  // A preview wait is a quiet watch, never read as stuck work (#823); anything stuck is read for whose it is.
+  const chief = a.partnerWait ? stuckChiefFor(card) : await chiefForStuckCard(env, card, { why: a.why, detail: a.detail, reason });
   const words = a.partnerWait ? partnerWaitWords(card, a.employee, a.partnerWait) : [
     `STUCK CARD — yours to tail until it is DONE. "${card.title}" (${card.id}, owner ${a.employee}) is blocked after ${card.work_attempts} tr${card.work_attempts === 1 ? "y" : "ies"}.`,
     `What the card says: ${a.why}`,
@@ -348,7 +385,6 @@ export async function handStuckToChief(
   // the tail opens an ordinary scheduled turn of the chief's own: take_over, hand_back and every tool of the seat.
   // One open turn per stuck card AND REASON AND CHIEF: a card already being tailed for this block is not filed twice,
   // but a block for a new reason (or a new chief) opens a fresh turn, so an old open turn never swallows it.
-  const reason = blockReasonKey(a);
   const openTurn = await env.WP_OS_DB.prepare(
     `SELECT json_extract(e.payload_json, '$.chief_card') AS id FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
       WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
@@ -439,15 +475,18 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
       ORDER BY r.started_at DESC LIMIT ?2`,
   ).bind(dayAgo, limit).all<{ id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
   for (const run of jobs.results ?? []) {
+    const chief = await stuckChiefByMeaning(env, { text: `${run.name}\n${(run.error ?? run.outcome_summary ?? "").slice(0, 1000)}`, firmScope: run.firm_scope });
     const words = [
       `A SCHEDULED JOB STOPPED — yours to tail until it runs clean. "${run.name}" (run ${run.id}) ended ${run.status}.`,
       `What it reported:\n${(run.error ?? run.outcome_summary ?? "").slice(0, 3000)}`,
-      `Do this: find the cause; route the fix to Porter (systems work) or fix it yourself; check its next run until it succeeds. Email Sequoia only when the fix truly needs her.`,
+      chief === "aie_walker"
+        ? `Do this: it is Scooter's work, so you tail it. Find the cause; hand the fix to Wren for Porter (hand_to_chief), or fix it yourself where it needs nothing of Scooter's accounts; check its next run until it succeeds. A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. Email Scooter only when the fix truly needs him.`
+        : `Do this: find the cause; route the fix to Porter (systems work) or fix it yourself; check its next run until it succeeds. Email Sequoia only when the fix truly needs her.`,
     ].join("\n\n");
-    const out = await fileChiefTurnOnce(env, STUCK_CHIEF, `Job stopped: ${run.name}`, words, run.firm_scope).catch(() => ({ ok: false as const, code: "ERROR" }));
+    const out = await fileChiefTurnOnce(env, chief, `Job stopped: ${run.name}`, words, run.firm_scope).catch(() => ({ ok: false as const, code: "ERROR" }));
     await appendEvent(env, {
       eventType: "job_run.chief_rung", actorType: "system", actorId: "work_sweep", objectType: "job_run", objectId: run.id, firmScope: run.firm_scope,
-      payload: { to: STUCK_CHIEF, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card } : { code: out.code }) },
+      payload: { to: chief, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card } : { code: out.code }) },
     }).catch(() => undefined);
     if (out.ok) n++;
   }

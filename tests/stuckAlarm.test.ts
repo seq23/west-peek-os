@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
@@ -178,5 +178,95 @@ describe("the sweep on a fixed refusal", () => {
     const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
     expect(stuckChiefFor({ kind: null, requested_by_email: scooter })).toBe("aie_walker");
     expect(stuckChiefFor({ kind: "WEB_PROPERTY_CHANGE", requested_by_email: null })).toBe("aie_wren");
+  });
+});
+
+/** Owner, 25 Dec 2026: "Walker first": anything stuck that is Scooter's goes to Walker, and a model reads whose it is. */
+describe("Walker first: a model read says whose stopped work it is", () => {
+  let t: TestDb;
+  const NOW = new Date("2026-12-14T15:00:00.000Z");
+  beforeAll(async () => {
+    t = await createTestDb();
+    // Production's lever is FREE_ONLY, where no paid step runs; this is the paid read.
+    await t.db.prepare(
+      `INSERT INTO budget_policy (id, firm_scope, cost_mode, privacy_mode, daily_cap_usd, per_run_cap_usd, honours_pins, prefers_frontier, spend_lever, defer_non_critical, set_by)
+       VALUES ('bp_stuck', 'west-peek', 'NORMAL', 'FRONTIER', 500, 500, 1, 0, 'MODERATE', 0, 'fu_sequoia_taylor')`,
+    ).run();
+  });
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    await disposeTestDb(t);
+  });
+
+  /** Claude answers `said`; every body it was sent is kept. */
+  const claude = (said: string) => {
+    vi.unstubAllGlobals();
+    const bodies: string[] = [];
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (!String(url instanceof Request ? url.url : url).includes("api.anthropic.com")) return prev(url, init);
+      bodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ model: "claude-sonnet-5", content: [{ type: "text", text: said }], usage: { input_tokens: 10, output_tokens: 10 }, stop_reason: "end_turn" }), { status: 200 });
+    });
+    return { bodies, env: makeTestEnv(t.db, { WP_ANTHROPIC_API_KEY: "ant-key" } as Partial<Env>) };
+  };
+  const card = async (env: Env, title: string, description: string) => {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title, description, owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    return (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+  };
+  const hand = (env: Env, c: Parameters<typeof handStuckToChief>[1], at = 0) =>
+    handStuckToChief(env, c, { employee: "Wyatt", why: "the preview never answered", detail: "the preview never answered", refusal: null }, new Date(NOW.getTime() + at));
+  const handedTo = async (id: string) => (await t.db.prepare(
+    "SELECT json_extract(payload_json, '$.to') AS chief FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed' AND json_extract(payload_json, '$.ok') = 1 ORDER BY json_extract(payload_json, '$.at')",
+  ).bind(id).all<{ chief: string }>()).results.map((r) => r.chief);
+
+  it("a card nothing structural places goes to Walker when the model says it is Scooter's, read from its description", async () => {
+    const m = claude("SCOOTER");
+    const c = await card(m.env, "Holiday page copy", "the agency's seasonal landing copy, asked in the hallway");
+    await hand(m.env, c);
+    expect(await handedTo(c.id)).toEqual(["aie_walker"]);
+    expect(m.bodies.length).toBe(1);
+    expect(m.bodies[0], "the model reads what the card is about").toContain("seasonal landing copy");
+  });
+
+  it("the model's answer beats a business name in the text", async () => {
+    const m = claude("OTHER");
+    const c = await card(m.env, "Fund deck typo", "Top Barz is mentioned once in a footnote");
+    await hand(m.env, c);
+    expect(await handedTo(c.id)).toEqual(["aie_wren"]);
+  });
+
+  it("with no model to ask, the business named in the text decides", async () => {
+    vi.unstubAllGlobals();
+    const env = makeTestEnv(t.db);
+    const his = await card(env, "Top Barz menu page", "the menu page is stale");
+    const other = await card(env, "Data room link", "the link is stale");
+    await hand(env, his);
+    await hand(env, other);
+    expect(await handedTo(his.id)).toEqual(["aie_walker"]);
+    expect(await handedTo(other.id)).toEqual(["aie_wren"]);
+  });
+
+  it("the same block is read once and stays with the chief it was given", async () => {
+    const first = claude("SCOOTER");
+    const c = await card(first.env, "Booking form", "the form drops the date");
+    await hand(first.env, c, 0);
+    const again = claude("OTHER");
+    await hand(again.env, c, 60_000);
+    expect(again.bodies.length).toBe(0);
+    expect(await handedTo(c.id)).toEqual(["aie_walker", "aie_walker"]);
+  });
+
+  it("a failed job about Scooter's work is filed to Walker", async () => {
+    const m = claude("SCOOTER");
+    const job = await t.db.prepare("SELECT id FROM scheduled_job LIMIT 1").first<{ id: string }>();
+    await t.db.prepare("INSERT INTO job_run (id, job_id, idempotency_key, trigger_kind, status, started_at, error, requested_by) VALUES ('jr_w1', ?1, 'k_w1', 'SCHEDULED', 'FAILED', ?2, 'the agency calendar sync failed', 'system')")
+      .bind(job!.id, NOW.toISOString()).run();
+    await ringChiefs(m.env, new Date(NOW.getTime() + 60_000), 10);
+    const rung = await t.db.prepare(
+      "SELECT json_extract(e.payload_json, '$.to') AS chief, c.owner_id FROM event_record e JOIN work_card c ON c.id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = 'jr_w1' AND e.event_type = 'job_run.chief_rung'",
+    ).first<{ chief: string; owner_id: string }>();
+    expect(rung).toEqual({ chief: "aie_walker", owner_id: "aie_walker" });
+    expect(m.bodies[0]).toContain("agency calendar sync");
   });
 });
