@@ -133,7 +133,7 @@ describe("step 3 · no stopwatch", () => {
     expect(await runPartnerSessionCard(env, await card(id))).toMatchObject({ finished: false, blocked: true });
     expect(await runs(id)).toHaveLength(0);
     const blocked = await env.WP_OS_DB.prepare("SELECT state, block_reason FROM work_card WHERE id = ?1").bind(id).first();
-    expect(blocked).toEqual({ state: "BLOCKED", block_reason: "the_brief_is_missing" });
+    expect(blocked).toEqual({ state: "BLOCKED", block_reason: "a_question_for_you" });
   });
 
   it("accepts the partner's page message with default firm scope and refuses the other partner", async () => {

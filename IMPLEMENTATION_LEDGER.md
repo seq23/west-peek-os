@@ -8,9 +8,11 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Stuck cards, D2: `tried_and_could_not_finish`, `stopped_part_way`, `nothing_good_enough_to_send` and
   `the_brief_is_missing` block `who=ENGINEER`, offer a plain retry only and send no partner email, whatever the caller
   says. The diagnosis is kept in `block_raw` for the Work page.
-- Some callers of these four ask the requester for missing content (partner session, partner message, artifacts, blog
-  help, productions, The Learning Club, room packet, deck): those stops now go to the engineer too, as ruled.
-- Rows already blocked keep what they stored.
+- Callers that asked a partner a real question under one of these reasons (blog help, partner message, artifacts,
+  partner session) now block `a_question_for_you`, which keeps Answer, Change and Drop. Other stops under the four go
+  to the engineer, including a few whose text asks for a source or a pointer: that text is kept for Porter.
+- Rows already blocked keep what they stored. A deploy re-runs one only when it is blocked on the engineer. One still
+  naming a partner is no longer re-asked by email; its buttons stay on the card.
 - Proven in `tests/stuckOurSideReasons.test.ts` on a local D1 with a stand-in for mail. UNPROVEN in production.
 - Not in this pass: no retries for deterministic errors (D3) and release only when the failing side changed (D4).
 

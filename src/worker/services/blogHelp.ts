@@ -643,7 +643,7 @@ export async function runBlogHelpCard(
   const ask = readBlogAsk(request);
   if (!ask) {
     const why = await blockCard(env, card, {
-      reason: "the_brief_is_missing",
+      reason: "a_question_for_you",
       trying: card.title,
       employee: "Your chief of staff",
       detail: "Say what you wanted written, on what, and roughly how long.",
@@ -653,7 +653,7 @@ export async function runBlogHelpCard(
   const partner = await partnerFor(env, card);
   if (!partner) {
     const why = await blockCard(env, card, {
-      reason: "the_brief_is_missing",
+      reason: "a_question_for_you",
       trying: card.title,
       employee: "Your chief of staff",
       detail: "Say who this is for — whose voice it should be written in and who it goes to.",

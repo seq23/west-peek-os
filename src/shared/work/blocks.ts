@@ -168,7 +168,7 @@ const RETRY: BlockAction = {
  * cause was a setting she had since fixed. A stopped card must always be retryable by the person who owns it.
  *
  * Every reason EXCEPT the ones that exist to ask her something. A question wants an answer, not a retry; a
- * missing brief, a request that is gone, a daily limit that is used up, or a job these steps cannot do will fail the same way however often
+ * request that is gone, a daily limit that is used up, or a job these steps cannot do will fail the same way however often
  * it is sent back, so offering a retry there would be a button that wastes an attempt and teaches her to
  * stop pressing buttons.
  */
@@ -176,7 +176,6 @@ export const RETRYABLE_BLOCK_REASONS: ReadonlyArray<BlockReason> = BLOCK_REASONS
   (r) =>
     r !== "a_question_for_you" &&
     r !== "permission_to_open_a_page" &&
-    r !== "the_brief_is_missing" &&
     r !== "the_request_is_gone" &&
     r !== "daily_limit_reached" &&
     r !== "asked_for_something_this_work_cannot_do",

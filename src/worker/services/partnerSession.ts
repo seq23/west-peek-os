@@ -519,7 +519,7 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     row = (await readSession(env, card.id))!;
   }
   if (chiefSessionFor(card.owner_id)?.principal.email !== row.requested_by) {
-    return stopSession(env, card, "the_brief_is_missing", "Open the session from the chief’s employee page or from their partner’s verified email.");
+    return stopSession(env, card, "a_question_for_you", "Open the session from the chief’s employee page or from their partner’s verified email.");
   }
   const held = (detail: string, minutes = 6): SessionOutcome => ({ finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + minutes * 60_000).toISOString(), detail });
 

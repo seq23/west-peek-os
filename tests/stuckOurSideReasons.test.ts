@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { blockCard } from "../src/worker/services/blocks";
+import { blockCard, retryFaultBlocksAfterDeploy } from "../src/worker/services/blocks";
 import { MAX_WORK_ATTEMPTS, announceOutcome, sweepIdentity, sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
 import { OUR_SIDE_REASONS } from "../src/shared/work/blocks";
 
@@ -76,5 +76,24 @@ describe("a fault on our side is never the requester's to clear", () => {
     expect(doors(row.block_actions_json)).toEqual(["RETRY"]);
     expect(row.next_action).not.toMatch(/differently/);
     expect(sent.slice(before).filter((m) => m.to === "scooter@westpeek.ventures")).toHaveLength(0);
+  });
+
+  it("a real question to a partner still offers Answer", async () => {
+    const card = await scootersCard("Which date?");
+    await blockCard(env, card, { reason: "a_question_for_you", trying: card.title, employee: "Wyatt", who: "SCOOTER", detail: "Which date do you want?" });
+    const row = await stored(card.id);
+    expect(row.block_who).toBe("SCOOTER");
+    expect(row.block_needed).toContain("Which date do you want?");
+    expect(doors(row.block_actions_json)).toContain("ANSWER");
+  });
+
+  it("a deploy re-runs our own stop, never an older one that still asks a partner", async () => {
+    const ours = await scootersCard("Our stop");
+    const asked = await scootersCard("An older question");
+    for (const card of [ours, asked]) await blockCard(env, card, { reason: "the_brief_is_missing", trying: card.title, employee: "Wyatt", detail: "x" });
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_who = 'SCOOTER' WHERE id = ?1").bind(asked.id).run();
+    const released = await retryFaultBlocksAfterDeploy({ ...env, WP_OS_VERSION_METADATA: { id: "v", tag: "", timestamp: "2099-01-01T00:00:00.000Z" } });
+    expect(released).toContain(ours.id);
+    expect(released).not.toContain(asked.id);
   });
 });
