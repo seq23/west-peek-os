@@ -147,6 +147,14 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   only about people the loader could load (never a shared inbox, never a row with no published source), never about an
   address already stored, sends nothing, makes no deal, and prints counts only. Exit 2 means something is not stored
   yet; run it again.
+- **Putting researched contacts on deals held for no named person (25 Dec 2026):** from the repository root,
+  `npm run vault:run -- npx vite-node scripts/ops/apply-sponsor-names.mjs [<contacts.json>]` is a dry run: it opens each
+  source page, checks it shows the name with a fitting role, and prints per brand the address it would try; NeverBounce
+  is not asked and nothing is written. Add `--apply` to check the addresses (one at a time, the app's guess rules) and
+  write. The input file is private (real people): it lives outside the repo, each entry `{brand, name, source_url,
+  domain, guess_email, pattern}`. It only touches deals held `NEEDS_NAME` that have no stop reason and were never
+  emailed, and it sends nothing. Exit 2 means a brand is not settled (a page or NeverBounce could not be reached, or no
+  deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
   is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
   `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the

@@ -3,6 +3,16 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A one-off loader for researched sponsor contacts on held deals (2026-12-25)
+
+- `scripts/ops/apply-sponsor-names.mjs` (with `sponsor-names-apply.mjs` and `sponsor-names-run.mjs`) puts a researched
+  name and address on each deal held `NEEDS_NAME`, using the Worker's own page check, guess rules and person check
+  (imported, not copied) and the same update `applyNames` makes. Dry run by default; `--apply` writes. It sends nothing.
+- The person read is not re-run by a model here: the name in the private input file is taken as the human read; the
+  page must still show that name beside a fitting role.
+- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Unproven: a production
+  `--apply` run (it has not happened).
+
 ## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
 
 - A landing stopped on `LAND_NEEDS_REVIEWER` blocks on the first try (`FIXED_REFUSALS`), and the developer alarm says the
