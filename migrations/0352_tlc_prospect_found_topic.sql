@@ -3,4 +3,4 @@
 -- until the finder lists that brand again for the new topic. NULL = Parker's own rows, always pitched.
 ALTER TABLE tlc_prospect ADD COLUMN found_topic TEXT;
 
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0350_tlc_prospect_found_topic');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0352_tlc_prospect_found_topic');

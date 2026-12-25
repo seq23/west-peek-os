@@ -116,7 +116,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   on Parker's list (`tlc_prospect`), never a deal; `promoteProspects` pitches them once it opens. Each pick needs a
   size (big or medium) and a public fact with a live page that it can afford $10,000; the fact is kept in `why_fit`
   for partners and is never put in a brand email. Must-pitch brands need neither. A listed brand remembers the topic
-  it was found for (`found_topic`, migration 0350): after a topic change it is not counted or pitched until a search
+  it was found for (`found_topic`, migration 0352): after a topic change it is not counted or pitched until a search
   finds it again.
 - **Wynn never drops a brand's thread** (13 Nov 2026; `services/tlcBrandThread.ts`). Every brand
   email after the first is a reply on that brand's conversation in her mailbox: an answer on the

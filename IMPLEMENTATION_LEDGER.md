@@ -10,7 +10,7 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Every pick of Wynn's own needs a big or medium size and a public fact, with a page that answers, that it can afford
   $10,000; code drops the rest with the reason. Must-pitch brands are exempt. Ten picks per club per week (was five),
   by more searches of the same size. The send pace is unchanged.
-- Migration 0350 adds `tlc_prospect.found_topic`; a brand found for a topic that has since changed is not counted or
+- Migration 0352 adds `tlc_prospect.found_topic`; a brand found for a topic that has since changed is not counted or
   promoted until found again.
 - Proven in `tests/tlcBrandFinder.test.ts` on a local D1 with stand-in search and page checks. No live search has run
   with the new prompt: whether real searches return evidence that passes is UNPROVEN until the next Monday batch.
