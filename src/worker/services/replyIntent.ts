@@ -392,7 +392,7 @@ export async function readReplyIntent(env: Env, input: PartnerWordsInput, reader
   let recent = recentBy.get(reader);
   if (!recent) recentBy.set(reader, (recent = new Map()));
   // The sites list and its hints are part of what was asked: a changed profile or open job is a new question.
-  const key = `${input.cardId}\u0000${input.where ?? ""}\u0000${input.sites ? `${input.sites.list}\u0000${input.sites.hints}\u0000${input.sites.openJobs ?? ""}` : ""}\u0000${input.text}`;
+  const key = `${input.cardId}\u0000${input.from ?? ""}\u0000${input.where ?? ""}\u0000${input.sites ? `${input.sites.list}\u0000${input.sites.hints}\u0000${input.sites.openJobs ?? ""}` : ""}\u0000${input.text}`;
   const now = Date.now();
   const hit = recent.get(key);
   if (hit && now - hit.at < READ_KEEP_MS) return hit.read;

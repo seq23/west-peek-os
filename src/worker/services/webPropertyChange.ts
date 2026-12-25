@@ -3329,11 +3329,12 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
     return { atPreview, runCurrent: buildOnMac || (atPreview && !!r.current_run_id) };
   };
   let { atPreview, runCurrent } = await where(row);
-  const answerRead = answer ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, deps.readIntent) : null;
+  const answeredByPartner = answerer(card);
+  // Only a person's words are read: a retry note the sweep wrote in the answer slot is not a partner reply.
+  const answerRead = answer && answeredByPartner ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: answeredByPartner.email, where: JOB_REPLY }, deps.readIntent) : null;
   const reading = answerRead?.reading ?? null;
   let rebuildWith: string | null = null;
   let rebuildBy: Partner | null = null;
-  const answeredByPartner = answerer(card);
   if (answer && answeredByPartner && reading?.kind === "REFUSED") {
     return { held: answer, heldBy: answeredByPartner, rebuildWith, rebuildBy };
   }
@@ -3397,7 +3398,7 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
      */
     const late = stripLateThreadPrefix(n.body);
     const body = late.text;
-    const read = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: body }, deps.readIntent);
+    const read = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: body, from: writer.email, where: JOB_REPLY }, deps.readIntent);
     const keyword = read.reading;
     if (!held && keyword.kind === "REFUSED") {
       await ack(row.phase === "LAND" ? STOP_AT_LANDING : "Held: nothing is built or landed until you say otherwise.");
@@ -4192,6 +4193,8 @@ async function sendQuestionAnswer(
  * it: their words approve, publish, force and stop nothing.
  */
 const answerer = (card: Pick<WebPropertyChangeCard, "block_answered_by">): Partner | null => approvingPartner(card.block_answered_by);
+/** What the reply reader is told a partner's words here arrive on; with `from`, their own chief reads them. */
+const JOB_REPLY = "a reply on Porter's website job";
 
 /**
  * AN ANSWER COUNTS FOR THE PREVIEW HE WAS LAST SHOWN, NEVER FOR ONE FROM BEFORE HIS LAST REBUILD WAS ASKED FOR (13 Dec
@@ -4491,7 +4494,7 @@ export async function runWebPropertyChangeCard(
      * model first: CONTINUE (with or without instructions) approves, a QUESTION approves on the recommendations and is
      * answered by email, only STOP holds.
      */
-    const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, readIntent);
+    const intent: ReplyIntent = await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: approver.email, where: JOB_REPLY }, readIntent);
     const reading = intent.reading;
     const planSaid = planRead.state === "READ" ? planRead.decision : null;
     const keywordPlan = intent.kind === "STOP" ? "stop" : "plan approved";
@@ -4621,7 +4624,7 @@ export async function runWebPropertyChangeCard(
         }
       }
       // His reply, read once by the reply reader (the model ladder; the word lists only when no reader answered).
-      const replyRead = answer && fromPartner ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer }, readIntent) : null;
+      const replyRead = answer && by ? await readReplyIntent(env, { cardId: card.id, firmScope: card.firm_scope, text: answer, from: by.email, where: JOB_REPLY }, readIntent) : null;
       const landReading = replyRead?.reading ?? null;
       /*
        * THE FIRST READ DECIDES HIS REPLY TO THE PREVIEW (owner ruling, 19 Nov 2026). Land, rebuild, hold or wait is the
