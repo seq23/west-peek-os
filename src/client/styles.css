@@ -3203,6 +3203,11 @@ details.card > summary,
    same place regardless of how many badges the card happens to carry. */
 .work-card-meta > .work-card-chevron { margin-left: auto; }
 
+/* The header is a button, and `.surface-body button` says `white-space: nowrap` with a higher
+   specificity than `.work-card-summary`: the title inside could never wrap and pushed a phone sideways
+   (147px at 390, measured 24 Dec 2026). Same fix as `.posture-pick`. */
+.surface-body .work-card-summary { white-space: normal; }
+
 /* THE TITLE, INSIDE THE CARD.
    This used `-webkit-box` with `-webkit-line-clamp`, which changes the box model
    and sizes to content — so a long title rendered at its natural width and spilled
@@ -3215,10 +3220,8 @@ details.card > summary,
   min-width: 0;
   font-size: var(--text-md);
   line-height: var(--lh-snug);
-  /* Three lines of the title, and no more — a card whose heading runs to six
-     breaks the rhythm that makes a board scannable. */
-  max-height: 3.9em;
-  overflow: hidden;
+  /* The whole title, on as many lines as it needs (24 Dec 2026): these are the cards a partner
+     decides, and a heading cut off on a phone hid what the decision was about. */
   /* A URL or an unspaced string has no break opportunity; without this it is a
      single unbreakable word as wide as it is long. */
   overflow-wrap: anywhere;
@@ -5179,6 +5182,16 @@ body {
 
 .work-card-lean .work-card-summary { padding: var(--space-sm) 0; gap: var(--space-2xs); }
 .work-card-lean .work-card-title { font-weight: 600; }
+
+/* What is being approved, with its own line breaks: the words are read here exactly as they will go. */
+.approval-words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-email { min-width: 0; }
+.approval-email-head { overflow-wrap: anywhere; }
+.approval-followup {
+  border-top: 1px solid var(--wp-line);
+  padding-top: var(--space-sm);
+  margin-top: var(--space-sm);
+}
 .work-card-lean.is-open { background: var(--wp-surface-2); }
 
 /* The lean, in-flight row gets the same "just arrived" edge as the card grid above. */

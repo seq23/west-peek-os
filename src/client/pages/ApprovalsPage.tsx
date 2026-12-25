@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api, mutationError, useApi, type MeResponse } from "../lib/api";
+import type { ApprovalEmail } from "@shared/tlc/approvalEmail";
 import { actionDescription, actionName, actorName, approvalStateWords, roleWords } from "@shared/help/actionNames";
 import { readableDate, shortDate } from "../lib/dates";
 import { ApprovalContextPanel } from "./ApprovalContextPanel";
@@ -89,6 +90,8 @@ export interface ApprovalCardRow {
   blocked_waiting_on?: string | null;
   decisions?: DecisionRow[];
   blocks?: BlockRow[];
+  /** Only on the one-card read, and only for a sponsor email. */
+  email?: ApprovalEmail;
 }
 
 /** Approval state is the product's core fact: it gets a tone, not just a word. */
@@ -310,6 +313,36 @@ function ReopenForm({ card, onChanged }: { card: ApprovalCardRow; onChanged: () 
   );
 }
 
+/** A sponsor email exactly as it will be sent, each follow-up under its day, as the Drafts Queue shows it. */
+function ApprovalEmailView({ id, email }: { id: string; email: ApprovalEmail }): JSX.Element {
+  return (
+    <div className="approval-email" data-testid={`approval-email-${id}`}>
+      <p className="small approval-email-head">
+        <strong>From:</strong> {email.from}
+        <br />
+        <strong>To:</strong> {email.to}
+        <br />
+        <strong>Cc:</strong> {email.cc.length ? email.cc.join(", ") : "nobody"}
+        <br />
+        <strong>Subject:</strong> {email.subject}
+        {email.attachments.length > 0 && (
+          <>
+            <br />
+            <strong>Attached:</strong> {email.attachments.join(", ")}
+          </>
+        )}
+      </p>
+      <p className="small approval-words">{email.text}</p>
+      {email.followups.map((f) => (
+        <div key={f.day} className="approval-followup">
+          <p className="small muted">Follow-up, day {f.day} (approved with this email):</p>
+          <p className="small approval-words">{f.text}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ApprovalCard({
   card,
   me,
@@ -338,6 +371,10 @@ function ApprovalCard({
   const requiredRoles = rolesOn(card);
   const holdsRole = requiredRoles.some((r) => me.roles.includes(r));
   const canDecide = card.state === "pending_review" && holdsRole;
+  const email = detail.data?.email ?? null;
+  // For an email, until the card is read it is not known what would go or whether a yes would count, so none is taken.
+  const unread = card.action_key === "effect.email.send" && detail.data === null;
+  const canApprove = canDecide && !unread && !email?.hold;
   const canReopen = ["approved", "rejected", "revise_requested"].includes(card.state) && holdsRole;
   const canBlock = ["drafted", "pending_review", "revise_requested", "approved"].includes(card.state) && holdsRole;
 
@@ -466,7 +503,7 @@ function ApprovalCard({
             <strong>{actionName(card.action_key)}</strong>
             {actionDescription(card.action_key) ? ` — ${actionDescription(card.action_key)}` : ""}
           </p>
-          {card.summary && <p className="small">{card.summary}</p>}
+          {email ? <ApprovalEmailView id={card.id} email={email} /> : card.summary && <p className="small approval-words">{card.summary}</p>}
           <p className="muted small">
             Asked for by {card.requested_by_type === "AI" ? card.requested_by_id : whoRequested}
             {" · "}
@@ -526,11 +563,19 @@ function ApprovalCard({
                 type="button"
                 className="btn-primary"
                 data-testid={`approve-${card.id}`}
-                disabled={!canDecide}
+                disabled={!canApprove}
                 onClick={() => decide("approved")}
               >
                 Approve
               </button>
+              {unread && !detail.loading && (
+                <p className="notice notice-gate small">Approve is off: the email could not be read. Reload the page.</p>
+              )}
+              {email?.hold && (
+                <p className="notice notice-gate small" data-testid={`approve-held-${card.id}`}>
+                  Approve is off while sponsor emails are held: {email.hold}. Give your yes once they can go.
+                </p>
+              )}
 
               {/*
                 APPROVE, AND STOP BEING ASKED — within bounds (ADR-018).

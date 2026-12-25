@@ -30,7 +30,8 @@ const dripRules = async (env: Env, firmScope: string): Promise<Array<{ code: str
   (await env.WP_OS_DB.prepare("SELECT code FROM tlc_wynn_rule WHERE active = 1 AND firm_scope = ?1").bind(firmScope).all<{ code: string | null }>().catch(() => ({ results: [] as Array<{ code: string | null }> }))).results ?? [];
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
-import { approveWithEmailOne, companyQuiet, dealWords, firstEmailWait, followUpWithoutFirst, isPlanDeal, planLoaded, WHY_OLD_PLAN, withdrawChangedWords } from "./tlcWords";
+import { approveWithEmailOne, companyQuiet, dealWords, firstEmailWait, followUpWithoutFirst, isPlanDeal, planLoaded, WHY_OLD_PLAN, takeBack, withdrawChangedWords } from "./tlcWords";
+import { brandYesFloor, WHY_YES_TOO_OLD, yesTooOld } from "./tlcSendGuard";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
 import { brandDomain, pickAddress } from "./tlcAddressGuess";
@@ -1063,12 +1064,14 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   // 1 · Execute what a partner has approved (gate re-checked: a switch turned off stops it here).
   if (gate.open || planGate.open) {
     const approved = (await env.WP_OS_DB.prepare(
-      `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id, m.subject, m.body FROM tlc_drip_message m
+      `SELECT m.id, m.deal_id, m.step, m.effect_request_id, m.approval_card_id, m.subject, m.body, a.decided_at FROM tlc_drip_message m
          JOIN approval_card a ON a.id = m.approval_card_id
          LEFT JOIN tlc_deal d ON d.id = m.deal_id LEFT JOIN tlc_event e ON e.id = d.event_id
         WHERE m.state = 'AWAITING_APPROVAL' AND a.state = 'approved'
         ORDER BY e.month, m.created_at`,
-    ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string; subject: string; body: string }>()).results ?? [];
+    ).all<{ id: string; deal_id: string; step: number; effect_request_id: string; approval_card_id: string; subject: string; body: string; decided_at: string | null }>()).results ?? [];
+    // A yes counts only for the sending state it was given in (24 Dec 2026; services/tlcSendGuard.ts).
+    const floor = await brandYesFloor(env, now);
     const { EffectError, executeExternalEffect } = await import("../effects/executor");
     const { dripHoldReason, prospectCapWait } = await import("./tlcSendChecks");
     /*
@@ -1087,7 +1090,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       const plan = await isPlanDeal(env, m.deal_id);
       if (!(plan ? planGate : gate).open) continue;
       if (names.waiting.has(m.deal_id)) continue;
-      if (sendRoom <= 0) { result.waitingForAllowance += 1; later += 1; continue; }
+      const old = floor !== null && yesTooOld(m.decided_at, floor);
+      // An old yes is taken back even on a day with no send room: it is owed a new yes, not a place in the queue.
+      if (sendRoom <= 0 && !old) { result.waitingForAllowance += 1; later += 1; continue; }
       const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(m.deal_id).first<TlcDealRow>();
       // She wrote email 1 herself: Wynn never sends a first email for that brand. Her approved follow-up to her own email goes.
       if (deal && !deal.stop_reason && m.step === 0 && (await ownerContactedBrands(env, firmScope)).has(brandKey(deal.brand))) {
@@ -1127,6 +1132,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         result.sequenceEnded = [...(result.sequenceEnded ?? []), brandDisplayName(deal.brand)];
         notOwed += 1; continue;
       }
+      // A YES GIVEN WHILE SENDING WAS OFF, OR BEFORE IT RESTARTED, IS ASKED AGAIN (24 Dec 2026): the old card is taken
+      // back, the email is held with why, and step 2 files one new card for it.
+      if (old) { await takeBack(env, { drip: m.id }, m, WHY_YES_TOO_OLD, now); notOwed += 1; continue; }
       // Approved together with a rival in its category: the first pitch waits (still approved) until that one is done.
       if (m.step === 0 && (await categoryRival(env, deal, now, true))) { later += 1; continue; }
       // THE TEN-BRAND CAP, AGAIN AT THE SEND: drafts filed together all passed it while none had gone; each first email
@@ -1175,7 +1183,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       } catch (err) {
         // A hold (switch, restart date) leaves the approved email waiting; a refusal of the email itself holds it.
         const code = err instanceof EffectError ? err.code : "";
-        if (code === "tlc_sending_held") {
+        if (code === "tlc_sending_held" || code === "tlc_yes_too_old") {
           await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET send_claimed_at = NULL WHERE id = ?1").bind(m.id).run();
           continue;
         }
@@ -1369,6 +1377,9 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     if (deal.drip_step === 0 && !(await samplesPdfFor(env, deal, ev, replyDeps.samples ?? {})).ok) {
       result.samplesPending = [...(result.samplesPending ?? []), brandDisplayName(deal.brand)];
     }
+    // A follow-up that was once held or failed is asked for again, never approved on email 1's yes.
+    const heldBefore = plan && deal.drip_step > 0
+      && !!(await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_drip_message WHERE deal_id = ?1 AND step = ?2").bind(deal.id, deal.drip_step).first());
     let cardId: string;
     try {
       cardId = await fileDraft(env, deal, toFile, firmScope, null, [], replyDeps.thread);
@@ -1391,7 +1402,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
      * refused by the authorizer since the clean rebuild, so its emails failed and were refiled on every pass.)
      */
     // A follow-up of the plan is approved on the strength of her approval of email 1, only if nothing changed since.
-    if (plan && deal.drip_step > 0 && await approveWithEmailOne(env, { dealId: deal.id, step: deal.drip_step, cardId, destination: deal.contact_email, text: toFile.text }, firmScope)) {
+    if (plan && deal.drip_step > 0 && !heldBefore && await approveWithEmailOne(env, { dealId: deal.id, step: deal.drip_step, cardId, destination: deal.contact_email, text: toFile.text }, firmScope, now)) {
       result.followUpsQueued = (result.followUpsQueued ?? 0) + 1;
       later += 1; continue;
     }
@@ -1423,16 +1434,20 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
   if (gate.open) {
     const { executeExternalEffect } = await import("../effects/executor");
     const approvedPitch = (await env.WP_OS_DB.prepare(
-      "SELECT f.deal_id, f.effect_request_id, f.approval_card_id, d.contact_email FROM tlc_pitch_followup f JOIN approval_card a ON a.id = f.approval_card_id JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'AWAITING_APPROVAL' AND a.state = 'approved'",
-    ).all<{ deal_id: string; effect_request_id: string; approval_card_id: string; contact_email: string }>()).results ?? [];
+      "SELECT f.deal_id, f.effect_request_id, f.approval_card_id, d.contact_email, a.decided_at FROM tlc_pitch_followup f JOIN approval_card a ON a.id = f.approval_card_id JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'AWAITING_APPROVAL' AND a.state = 'approved'",
+    ).all<{ deal_id: string; effect_request_id: string; approval_card_id: string; contact_email: string; decided_at: string | null }>()).results ?? [];
+    const pitchFloor = await brandYesFloor(env, now);
     for (const f of approvedPitch) {
+      // The same rule as the sequence: an old yes is taken back here, and the loop below files a new card.
+      if (pitchFloor !== null && yesTooOld(f.decided_at, pitchFloor)) { await takeBack(env, { pitch: f.deal_id }, f, WHY_YES_TOO_OLD, now); continue; }
       try {
         await executeExternalEffect(approvedFor(env, f.approval_card_id, f.contact_email), wynn, f.effect_request_id, f.approval_card_id);
         await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'SENT', sent_at = ?2 WHERE deal_id = ?1").bind(f.deal_id, now.toISOString()).run();
         await env.WP_OS_DB.prepare("UPDATE tlc_deal SET yes_at = COALESCE(yes_at, ?2), updated_at = ?2 WHERE id = ?1").bind(f.deal_id, now.toISOString()).run();
         result.sent += 1;
       } catch (err) {
-        if ((err as { code?: string }).code === "tlc_sending_held") continue;
+        const code = (err as { code?: string }).code;
+        if (code === "tlc_sending_held" || code === "tlc_yes_too_old") continue;
         await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'FAILED', held_reason = ?2 WHERE deal_id = ?1").bind(f.deal_id, err instanceof Error ? err.message.slice(0, 300) : "failed").run();
       }
     }

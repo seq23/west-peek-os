@@ -78,19 +78,37 @@ export async function dealWords(env: Env, dealId: string): Promise<DealWords | n
   return { subject: first.subject, text: withBrandFooter(first.body), followups: rest.map((r, i) => ({ step: i + 1, text: withBrandFooter(r.body) })) };
 }
 
+/**
+ * AN UNSENT BRAND EMAIL LOSES ITS YES: the card and the request are closed and the row is held with why, so the pass
+ * files it once more for a new one. What has gone is never touched.
+ */
+export async function takeBack(
+  env: Env, row: { drip: string } | { pitch: string },
+  filed: { effect_request_id: string; approval_card_id: string | null }, why: string, now: Date,
+): Promise<void> {
+  const reason = `WITHDRAWN ${now.toISOString().slice(0, 10)}: ${why}`;
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'rejected' WHERE id = ?1 AND state <> 'executed'").bind(filed.approval_card_id),
+    env.WP_OS_DB.prepare("UPDATE external_effect_request SET state = 'DENIED' WHERE id = ?1 AND state IN ('REQUESTED','APPROVED') AND executed_at IS NULL").bind(filed.effect_request_id),
+    "drip" in row
+      ? env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2, send_claimed_at = NULL WHERE id = ?1 AND state <> 'SENT'").bind(row.drip, reason)
+      : env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'HELD', held_reason = ?2 WHERE deal_id = ?1 AND state <> 'SENT'").bind(row.pitch, reason),
+  ]);
+}
+
 interface Payload { subject?: string; text?: string; followups?: DealWords["followups"] }
 
 /** What she approved when email 1 went: null unless it was SENT on the owner's own approval. */
-async function approvedSequence(env: Env, dealId: string): Promise<{ destination: string; subject: string; followups: DealWords["followups"] } | null> {
+async function approvedSequence(env: Env, dealId: string): Promise<{ destination: string; subject: string; followups: DealWords["followups"]; yesAt: string | null } | null> {
   const row = await env.WP_OS_DB.prepare(
-    `SELECT a.destination, a.payload_json FROM tlc_drip_message m
+    `SELECT a.destination, a.payload_json, c.decided_at FROM tlc_drip_message m
        JOIN tlc_approved_email a ON a.request_id = m.effect_request_id
        JOIN approval_card c ON c.id = a.card_id
       WHERE m.deal_id = ?1 AND m.step = 0 AND m.state = 'SENT' AND c.decided_by = ?2`,
-  ).bind(dealId, TLC_OWNER.firmUserId).first<{ destination: string; payload_json: string }>();
+  ).bind(dealId, TLC_OWNER.firmUserId).first<{ destination: string; payload_json: string; decided_at: string | null }>();
   if (!row) return null;
   const p = JSON.parse(row.payload_json) as Payload;
-  return p.subject && p.followups?.length === 3 ? { destination: row.destination, subject: p.subject, followups: p.followups } : null;
+  return p.subject && p.followups?.length === 3 ? { destination: row.destination, subject: p.subject, followups: p.followups, yesAt: row.decided_at } : null;
 }
 
 const bare = (subject: string): string => subject.replace(/^(?:Re:\s*)+/i, "");
@@ -125,15 +143,18 @@ export async function followUpWithoutFirst(env: Env, dealId: string, email: stri
  * A DUE FOLLOW-UP IS APPROVED ON THE STRENGTH OF EMAIL 1, only when its words and address are exactly those she
  * approved then. Anything else stays on her approval list: she is asked again.
  */
-export async function approveWithEmailOne(env: Env, m: { dealId: string; step: number; cardId: string; destination: string; text: string }, firmScope: string): Promise<boolean> {
+export async function approveWithEmailOne(env: Env, m: { dealId: string; step: number; cardId: string; destination: string; text: string }, firmScope: string, now: Date): Promise<boolean> {
   const sequence = await approvedSequence(env, m.dealId);
   if (!sequence || sequence.destination !== m.destination || sequence.followups[m.step - 1]?.text !== m.text) return false;
+  // The follow-up's yes is email 1's yes, with its date: one given before sending was last switched on asks again.
+  const { brandYesFloor, yesTooOld } = await import("./tlcSendGuard");
+  if (yesTooOld(sequence.yesAt, await brandYesFloor(env, now))) return false;
   const note = "Approved with email 1 of this sequence, which showed these exact words";
   await env.WP_OS_DB.batch([
     env.WP_OS_DB.prepare("INSERT INTO approval_decision (id, approval_card_id, decision, decided_by, note) VALUES (?1, ?2, 'approved', ?3, ?4)")
       .bind(`apd_${crypto.randomUUID()}`, m.cardId, TLC_OWNER.firmUserId, note),
     env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = ?2, decided_at = ?3, decision_note = ?4 WHERE id = ?1 AND state IN ('drafted','pending_review')")
-      .bind(m.cardId, TLC_OWNER.firmUserId, new Date().toISOString(), note),
+      .bind(m.cardId, TLC_OWNER.firmUserId, sequence.yesAt, note),
   ]);
   await appendEvent(env, { eventType: "approval.decided_with_first_email", actorType: "system", actorId: "tlc_drip", objectType: "approval_card", objectId: m.cardId, firmScope, payload: { deal_id: m.dealId, step: m.step } });
   return true;
@@ -159,12 +180,7 @@ export async function withdrawChangedWords(env: Env, firmScope: string, now: Dat
       ? p.subject === words.subject && p.text === words.text && JSON.stringify(p.followups) === JSON.stringify(words.followups)
       : p.text === words.followups[r.step - 1]?.text);
     if (same) continue;
-    await env.WP_OS_DB.batch([
-      env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'rejected' WHERE id = ?1 AND state <> 'executed'").bind(r.approval_card_id),
-      env.WP_OS_DB.prepare("UPDATE external_effect_request SET state = 'DENIED' WHERE id = ?1 AND state IN ('REQUESTED','APPROVED') AND executed_at IS NULL").bind(r.effect_request_id),
-      env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = ?2, send_claimed_at = NULL WHERE id = ?1 AND state <> 'SENT'")
-        .bind(r.id, `WITHDRAWN ${now.toISOString().slice(0, 10)}: ${WHY_CHANGED}`),
-    ]);
+    await takeBack(env, { drip: r.id }, r, WHY_CHANGED, now);
     withdrawn += 1;
   }
   return withdrawn;

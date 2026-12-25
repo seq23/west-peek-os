@@ -54,7 +54,7 @@ async function file(d: Awaited<ReturnType<typeof deal>>, subject: string, finder
 
 async function approveAndSend(filed: { card: string; request: string }, email: string) {
   // Local receipt fixture only. No approval API or live transport is called.
-  await t.db.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1").bind(filed.card).run();
+  await t.db.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1").bind(filed.card).run();
   const result = await executeExternalEffect(approvedFor(env, filed.card, email), actor, filed.request, filed.card);
   await t.db.prepare("UPDATE tlc_drip_message SET state = 'SENT' WHERE effect_request_id = ?1").bind(filed.request).run();
   return result;

@@ -79,7 +79,7 @@ export const TLC_SEND_SWITCH_URL = "https://os.joinwestpeek.com/#/learning-club"
 /** Brand sending is off: what she is told, in the email that asks for (or answers) her approvals. */
 export function sendingOffLine(gate: { open: boolean; reasons: readonly string[] }): string | null {
   if (gate.open) return null;
-  return `Brand sending is off: ${gate.reasons.join("; ")}. Nothing you approve goes to a brand until then; your approvals are kept and go on the first pass after. Tap to look and approve: ${TLC_SEND_SWITCH_URL}`;
+  return `Brand sending is off: ${gate.reasons.join("; ")}. Nothing goes to a brand until then, and a yes given before then does not carry over: each email comes back to you for a new yes once it can go. Tap to look: ${TLC_SEND_SWITCH_URL}`;
 }
 
 /*

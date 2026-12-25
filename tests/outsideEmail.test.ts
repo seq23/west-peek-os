@@ -150,6 +150,8 @@ describe("her list in D1: Allow and Stop, with audit", () => {
     await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('brand_send', 'on', 'test', '2026-12-14T00:00:00Z')").run();
     // Past the list, a brand email still needs an approval of its exact words, and then the receipt still decides.
     expect(await refusal("eer_out_1")).toBe("tlc_not_approved_text");
+    // The yes is dated after sending was switched on: an older or undated yes no longer sends.
+    await env.WP_OS_DB.prepare("INSERT INTO approval_card (id, action_key, object_type, object_id, title, requested_by_type, requested_by_id, required_approver_roles_json, state, decided_at) VALUES ('apc_other', 'effect.email.send', 'work_card', 'x', 't', 'AI', 'aie_wynn', '[]', 'approved', strftime('%Y-%m-%dT%H:%M:%fZ','now'))").run();
     await env.WP_OS_DB.prepare("INSERT INTO tlc_approved_email (request_id, card_id, destination, payload_json) VALUES ('eer_out_1', 'apc_other', 'ana@brand.example', '{}')").run();
     expect(await refusal("eer_out_1")).toBe("authorization_required");
     // A different job, or none, is still refused.

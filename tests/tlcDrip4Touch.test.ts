@@ -185,7 +185,7 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
     expect(back.spamPauseCleared).toMatch(/cleared/);
     expect(await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).first()).toBeNull();
     // Hands-off mode is off here: her approval releases the waiting first email.
-    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id IN (SELECT approval_card_id FROM tlc_drip_message WHERE state = 'AWAITING_APPROVAL')").run();
+    await env.WP_OS_DB.prepare("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT approval_card_id FROM tlc_drip_message WHERE state = 'AWAITING_APPROVAL')").run();
     await runDrip(env, day(4, 5), "west-peek", DRIP_DEPS);
     expect(to("calmco")).toHaveLength(1);
     expect(to("spamco")).toHaveLength(0);

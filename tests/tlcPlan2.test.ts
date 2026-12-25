@@ -40,7 +40,8 @@ const footered = (text: string) => `${text}\n\n${BRAND_MAILING_ADDRESS}`;
 const BODY = (brand: string, n: number) => `Hello Pat,\n\nMade-up note ${n} for ${brand}.`;
 const sql = (q: string, ...args: unknown[]) => env.WP_OS_DB.prepare(q).bind(...args);
 const set = (key: string, value: string) => sql("INSERT INTO tlc_setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value).run();
-const pass = async (n: number) => { await runDrip(env, day(n), "west-peek", DRIP_DEPS); await runDrip(env, day(n, 3), "west-peek", DRIP_DEPS); };
+let passedAt = day(0);
+const pass = async (n: number) => { await runDrip(env, day(n), "west-peek", DRIP_DEPS); await runDrip(env, day(n, 3), "west-peek", DRIP_DEPS); passedAt = day(n, 3); };
 
 async function brandOnPlan(brand: string, plan = true): Promise<string> {
   const id = `tld_${brand}`;
@@ -52,7 +53,12 @@ async function brandOnPlan(brand: string, plan = true): Promise<string> {
 }
 const card = (dealId: string, step: number) => sql("SELECT m.state, m.held_reason, m.approval_card_id AS card, c.state AS card_state, c.summary, c.decided_by FROM tlc_drip_message m LEFT JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = ?1 AND m.step = ?2", dealId, step)
   .first<{ state: string; held_reason: string | null; card: string; card_state: string; summary: string; decided_by: string | null }>();
-const approve = async (dealId: string, step: number, who = SHE) => { await decideApproval(env, (await actorForFirmUser(env, who))!, (await card(dealId, step))!.card, "approved", "test"); };
+const approve = async (dealId: string, step: number, who = SHE) => {
+  const id = (await card(dealId, step))!.card;
+  await decideApproval(env, (await actorForFirmUser(env, who))!, id, "approved", "test");
+  // The database stamps today; the passes here run in 2027, so the yes is dated when she would have given it.
+  await sql("UPDATE approval_card SET decided_at = ?2 WHERE id = ?1", id, passedAt.toISOString()).run();
+};
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -276,9 +282,9 @@ describe("only her approval, only the words she saw", () => {
     const decisions = async () => (await sql("SELECT COUNT(*) AS n FROM approval_decision WHERE approval_card_id = ?1", cardId).first<{ n: number }>())!.n;
     const followup = { dealId: id, step: 1, cardId, destination: "sam@coverco.example", text: (await dealWords(env, id))!.followups[0]!.text };
     const before = await decisions();
-    expect(await approveWithEmailOne(env, followup, "west-peek")).toBe(false);
+    expect(await approveWithEmailOne(env, followup, "west-peek", passedAt)).toBe(false);
     expect(await decisions()).toBe(before);
-    expect(await approveWithEmailOne(env, { ...followup, destination: "pat@coverco.example" }, "west-peek"), "the same words to the same address are covered").toBe(true);
+    expect(await approveWithEmailOne(env, { ...followup, destination: "pat@coverco.example" }, "west-peek", passedAt), "the same words to the same address are covered").toBe(true);
   });
 
   it("a follow-up she approved does not go to the old address after the brand's address changes", async () => {
