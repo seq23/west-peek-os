@@ -8230,6 +8230,20 @@ The approval screen ran the email into one paragraph and did not show the follow
   the person with a fitting role), so 4 are ready to pitch, all on `tlc_2027-05`, and none on `tlc_2027-06`. The
   loader never releases that hold.
 
+## Sponsor answers: the first of each kind waits for her (25 Dec 2026)
+
+- A kind is what an answer speaks to. When she approves a 2027-plan answer and it goes, a model names its topics and
+  they are recorded (`tlc_answer_kind_approved`, migration 0350, additive). An answer both partners agreed, an answer
+  to an older deal and one that went on its own record nothing.
+- A later plan answer may go without her only when hands-off mode and brand sending are both on, every topic a model
+  names is already recorded, it needs no second partner and it passes the other send gates. A yes-or-go-ahead or
+  "anything else" topic always waits, as does an answer she was asked to approve or asked to change. No model
+  reading means it waits (`src/worker/services/tlcPlanReply.ts`).
+- The send door asks again from the stored row (`handsOffCovers`): the email that leaves must be the checked draft
+  plus `AUTONOMOUS_SEND_LINE`, with no file but the sponsor sheet.
+- Nothing fires in production yet: plan answers are written by Wren, which is not built, and both switches are off.
+- Tests use a stub reader and made-up brands. The topic read is UNPROVEN against a live model. Nothing sent.
+
 ## The roundup warns before a TLC month is dropped, and results show both dates (25 Dec 2026)
 
 - From the expert review of the TLC date logic, changes 2 and 3. Her ask: "this is bc we had code that dropped things

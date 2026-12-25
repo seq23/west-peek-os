@@ -569,7 +569,7 @@ export function LearningClubPage(): JSX.Element {
     });
     setSwitchBusy(false);
     if (res.status === 200) {
-      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. First emails and answers wait in the Drafts Queue, and no follow-up is sent on the yes to a first email." : "Hands-off mode turned ON. First emails still wait for the owner. A plain answer may go on its own once every check passes; prices, the one-pager, the agreement and anything that books wait.");
+      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. First emails and answers wait in the Drafts Queue, and no follow-up is sent on the yes to a first email." : "Hands-off mode turned ON. First emails still wait for the owner. A plain answer may go on its own once every check passes; prices, the one-pager, the agreement and anything that books wait. A 2027 brand's answer goes on its own only when the owner has approved one of its kind before and nothing in it negotiates money or locks the brand in.");
       overview.reload();
     } else {
       setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update hands-off mode.");
@@ -614,7 +614,7 @@ export function LearningClubPage(): JSX.Element {
               <div>
                 <h3>Hands-off mode</h3>
                 <p className="muted small" style={{ margin: "4px 0 0" }}>
-                  First emails always wait for the owner&apos;s yes, with this on or off. A follow-up goes by itself only if that yes showed its exact words. Default OFF. When ON, some answers also go on their own once every check passes: a plain answer, the free sample pages, or times for a call. Prices, the one-pager, the agreement, the invoice and anything that books still wait. Once the 2027 emails are loaded, answers wait too.
+                  First emails always wait for the owner&apos;s yes, with this on or off. A follow-up goes by itself only if that yes showed its exact words. Default OFF. When ON, some answers also go on their own once every check passes: a plain answer, the free sample pages, or times for a call. Prices, the one-pager, the agreement, the invoice and anything that books still wait. For a 2027 brand, an answer goes on its own only once the owner has approved one of its kind, and never one that negotiates money or locks the brand in; the standard-price sheet may go with it.
                 </p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
