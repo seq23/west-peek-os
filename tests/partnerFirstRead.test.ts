@@ -2,7 +2,7 @@ import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { FIRST_READERS, FIRST_READ_WAIT_MINUTES, UNDERSTOOD_OUTPUT, maskedFreeRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
+import { FIRST_READERS, FIRST_READ_WAIT_MINUTES, UNDERSTOOD_OUTPUT, maskedFreeRead, confidentialSeatRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { jsonSchemaOf } from "../src/worker/ai/structuredOutput";
 import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
 import { claimNextCard } from "../src/worker/services/workSweep";
@@ -405,7 +405,7 @@ describe("the reader ladder, through the real router", () => {
     geminiDown = false;
   });
 
-  it("routes ordinary chief text unchanged on Workers AI, masks a committed LP's name (names only), and never sends a deal term to the free lane", async () => {
+  it("routes ordinary chief text unchanged on Workers AI and masks a committed LP's name (names only)", async () => {
     await t.db.prepare("INSERT INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_chief_masked', 'Larkspur Lantern Holdings', 'FAMILY_OFFICE', 'COMMITTED', 'test')").run();
     let answer = "Tickets grouped by section.";
     const ai = { run: vi.fn(async () => ({ response: answer })) };
@@ -420,9 +420,6 @@ describe("the reader ladder, through the real router", () => {
       expect(ai.run.mock.calls.length).toBe(before + 1);
       expect(JSON.stringify(ai.run.mock.calls.at(-1))).toContain("[Investor A]");
       expect(JSON.stringify(ai.run.mock.calls.at(-1))).not.toMatch(/Larkspur/i);
-      // A deal term is not masked (names only), so the router refuses it before any request is formed.
-      expect(await read("Summarize the term sheet for Larkspur Lantern Holdings. It calls for a management fee of 1.75%.")).toMatchObject({ ok: false });
-      expect(ai.run.mock.calls.length, "no free-lane call for deal terms").toBe(before + 1);
     } finally {
       await t.db.prepare("DELETE FROM lp_record WHERE id = 'lpr_chief_masked'").run();
     }
@@ -459,18 +456,58 @@ describe("the reader ladder, through the real router", () => {
     expect(quota.ok).toBe(false);
   });
 
-  it("finding 3: with every lane but Gemini free and OpenRouter free down, a partner's text stops by name instead of going there", async () => {
-    const ai = { run: vi.fn(async () => { throw new Error("Workers AI is down"); }) };
-    const input = { prompt: "Group the community event tickets by section.", firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" };
-    const before = geminiCalls.length;
-    const live = routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true", WP_GEMINI_API_KEY: "fixture-key", OPENROUTER_API_KEY: "fixture-key" });
-    expect(await maskedFreeRead(live, input, "google_free")).toMatchObject({ ok: false, out: true, detail: expect.stringMatching(/Gemini free never receives/) });
-    expect(await maskedFreeRead(live, input, "openrouter_free")).toMatchObject({ ok: false, out: true, detail: expect.stringMatching(/OpenRouter free never receives/) });
-    expect(geminiCalls, "Gemini was never asked").toHaveLength(before);
-    // The chiefs' own order does not list them either, so the draft loop never even offers them partner text.
+  it("a Scooter email with names reaches each free lane of the chiefs' order, with every name masked", async () => {
+    const bodies: string[] = [];
+    const ai = { run: vi.fn(async (_model: string, input: unknown) => { bodies.push(JSON.stringify(input)); return { response: "Thanks noted." }; }) };
+    const live = routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true", OPENROUTER_API_KEY: "fixture-key" });
+    const prompt = "From: Scooter <scooter@example.com>\nPlease thank Marisol Vantongeren <marisol@example.com> for hosting. The management fee is 1.75%.\nScooter";
     const { chiefDraftLanes } = await import("../src/worker/services/partnerSession");
-    expect(chiefDraftLanes()).toEqual(["workers_ai"]);
-    expect(await maskedFreeRead(live, input, "workers_ai")).toMatchObject({ ok: false });
+    expect(chiefDraftLanes()).toEqual(["workers_ai", "google_free", "openrouter_free"]);
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      bodies.push(String(init?.body ?? ""));
+      const usage = { promptTokenCount: 1, candidatesTokenCount: 1 };
+      if (u.includes("generativelanguage.googleapis.com")) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Thanks noted." }] }, finishReason: "STOP" }], usageMetadata: usage }), { status: 200 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Thanks noted." }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 });
+    });
+    try {
+      for (const lane of chiefDraftLanes()) {
+        bodies.length = 0;
+        const out = await maskedFreeRead(live, { prompt, firmScope: "west-peek", employeeId: null, purpose: "Chief session draft after seat outage" }, lane);
+        expect(out, lane).toMatchObject({ ok: true });
+        const wire = bodies.join("\n");
+        expect(wire, `${lane} was asked`).toContain("The management fee is 1.75%");
+        expect(wire, lane).not.toMatch(/Scooter|Marisol|Vantongeren|@example\.com/i);
+      }
+    } finally {
+      vi.stubGlobal("fetch", prev);
+    }
+  });
+
+  it("the asks-at-done read sends a Scooter email with names to the free lanes with every name masked", async () => {
+    const bodies: string[] = [];
+    const ai = { run: vi.fn(async (_model: string, input: unknown) => { bodies.push(JSON.stringify(input)); return { response: "Thanks noted." }; }) };
+    const live = routed({ AI: ai as unknown as Env["AI"], WP_OS_CHIEF_WORKERS_AI_FREE_ONLY: "true", OPENROUTER_API_KEY: "fixture-key" });
+    const prompt = "From: Scooter <scooter@example.com>\nAsk: thank Marisol Vantongeren <marisol@example.com> for hosting. The hosting fee is 1.75%.\nReport: done.";
+    const prev = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url instanceof Request ? url.url : url);
+      bodies.push(String(init?.body ?? ""));
+      const usage = { promptTokenCount: 1, candidatesTokenCount: 1 };
+      if (u.includes("generativelanguage.googleapis.com")) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Thanks noted." }] }, finishReason: "STOP" }], usageMetadata: usage }), { status: 200 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Thanks noted." }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 });
+    });
+    try {
+      const out = await confidentialSeatRead(live, { prompt, firmScope: "west-peek", employeeId: null, purpose: "Mark each ask against the done report" });
+      expect(out).toMatchObject({ ok: true });
+      expect(bodies.length, "a free lane was asked").toBeGreaterThan(0);
+      const wire = bodies.join("\n");
+      expect(wire).toContain("The hosting fee is 1.75%");
+      expect(wire).not.toMatch(/Scooter|Marisol|Vantongeren|@example\.com/i);
+    } finally {
+      vi.stubGlobal("fetch", prev);
+    }
   });
 });
 

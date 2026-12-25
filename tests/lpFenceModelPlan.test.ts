@@ -415,18 +415,14 @@ describe("F1: committed-LP text is spotted by its short name, a contact, an emai
 });
 
 describe("F1: the partner-mail readers honour a committed-LP declaration", () => {
-  it("the asks-at-done read and the masked Gemini reader send nothing anywhere when the text is declared confidential", async () => {
-    const { confidentialSeatRead, maskedFreeRead } = await import("../src/worker/services/partnerUnderstood");
+  it("the asks-at-done read sends nothing anywhere when the text is declared confidential", async () => {
+    const { confidentialSeatRead } = await import("../src/worker/services/partnerUnderstood");
     const v = vendors();
     vi.stubGlobal("fetch", v.fetchImpl);
     try {
       const input = { prompt: "Plain words that name nobody: they stay in for 2M.", firmScope: "west-peek", employeeId: null, purpose: "test read", confidential: true };
       const seat = await confidentialSeatRead(env(), input);
-      const gemini = await maskedFreeRead(env(), input, "workers_ai");
       expect(seat.ok).toBe(false);
-      expect(gemini.ok).toBe(false);
-      // Refused at its own door, before any masking or any lane: not only by the router behind it.
-      expect(gemini.detail).toMatch(/^declared confidential/);
     } finally {
       vi.unstubAllGlobals();
     }

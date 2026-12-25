@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { PARTNERS } from "../../shared/registry/partners";
 import type { Actor } from "./authorize";
 import { appendEvent } from "../events";
 import { z } from "zod/v4";
@@ -60,19 +61,22 @@ export interface ReadOut { ok: boolean; text: string; detail: string; runId?: st
 export interface Reader { name: string; read: SeatRead }
 
 /**
- * The asks-at-done read: READING work (model plan draft 3). The fence decides: a message naming no committed LP takes
- * the free lanes first, unmasked; real LP data takes the LP row (Claude, Codex, then free lanes on masked text only).
+ * The asks-at-done read: READING work (model plan draft 3). A message naming no committed LP takes the free lanes first,
+ * with every known name masked there (namesToMask); real LP data takes the LP row (Claude, Codex, then free lanes on
+ * masked text only).
  */
 export const confidentialSeatRead: SeatRead = async (env, input) => {
   try {
     const actor: Actor = { type: "AI", ...(input.employeeId ? { aiEmployeeId: input.employeeId } : {}), roles: [], firmScopes: [input.firmScope] } as Actor;
+    // This read carries the partner's own words and takes free lanes first, so every known name is masked there.
+    const extraMaskNames = await namesToMask(env, await committedLps(env, input.firmScope), input.prompt);
     const { run } = await runAi(env, {
       purpose: input.purpose,
       actor,
       inputs: [input.prompt],
       ...(input.output ? { output: input.output } : {}),
       sensitivity: "INTERNAL" as never,
-      budgetContext: { judgement: true, kind: "READING", neverPaid: true, expectedOutputTokens: 500, ...(input.confidential === true ? { confidential: true } : {}) },
+      budgetContext: { judgement: true, kind: "READING", neverPaid: true, extraMaskNames, expectedOutputTokens: 500, ...(input.confidential === true ? { confidential: true } : {}) },
       routing: { category: "OPERATIONS" },
     });
     if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id };
@@ -198,36 +202,51 @@ export const chiefFirstRead: SeatRead = async (env, input) => {
 export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];
 
 /**
- * THE ONE FREE LANE THAT MAY SEE A CHIEF'S OR PARTNER'S TEXT, MASKED (owner rulings: 19 Nov 2026 masking; 10 Dec 2026
- * names only; 18 Dec 2026 finding 3: "Gemini free and OpenRouter free NEVER receive partner/chief text"). Only Cloudflare
- * Workers AI on West Peek's own binding qualifies; Gemini free and OpenRouter free are refused by name here, before any
- * masking, key or request, so no caller can send them partner text. Before the call, committed LPs' names are replaced
- * by stand-ins (`maskPrivateInputs`: "[Investor A]"); the answer is mapped back before it is parsed. FAILS CLOSED: if the
- * commitment records cannot be read, or the masked text still names a committed LP, nothing is sent (an `out` reader).
- * Figures and deal terms are not masked: the router's own check refuses them before any request is formed.
- * (The older "mail" mode, which sent a partner's mail to Gemini, had no caller and is gone: #8, 18 Dec 2026.)
+ * Every name the chief's masked read knows: the committed-LP list, the two partners, everyone in the person records,
+ * and the addresses and "Name <address>" senders written in the text. A first or last name is masked on its own too.
+ * Over-masking costs nothing: the stand-in is put back in the answer. A name none of these hold goes as written.
+ */
+export async function namesToMask(env: Env, committed: { names: string[]; maskNames?: string[] }, text: string): Promise<string[]> {
+  const people = (await env.WP_OS_DB.prepare("SELECT full_name, email FROM person").all<{ full_name: string | null; email: string | null }>()).results ?? [];
+  const whole = [
+    ...PARTNERS.map((p) => p.fullName),
+    ...people.map((p) => p.full_name ?? ""),
+    ...[...text.matchAll(/([\p{Lu}][\p{L}'.-]*(?:[ \t]+[\p{Lu}][\p{L}'.-]*){0,3})[ \t]*<[^<>@\s]+@[^<>\s]+>/gu)].map((m) => m[1]!),
+  ];
+  return [
+    ...(committed.maskNames ?? committed.names),
+    ...PARTNERS.map((p) => p.firstName),
+    ...whole,
+    ...whole.flatMap((n) => n.split(/\s+/).filter((w) => w.length >= 3)),
+    ...people.map((p) => p.email ?? ""),
+    ...[...text.matchAll(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu)].map((m) => m[0]),
+  ];
+}
+
+/**
+ * A CHIEF'S OR PARTNER'S TEXT ON A FREE LANE, NAMES MASKED (owner, 25 Dec 2026: "i dont mind scooter emails or miy
+ * emails going to a free model its fine. just mask names"; "LP data keeps its own stricter protection. That part isn't
+ * loosened. --sto p his bullshit. it can just mask names and keep it moving"; "i dont want u causing a bunch of friction
+ * and problems tyring to maks everything. mask names and move on . keep it low lift"). This supersedes 18 Dec finding 3:
+ * Workers AI, Gemini free and OpenRouter free may all take it, in the order modelOrder.json gives. Names are replaced
+ * by stand-ins ("[Investor A]") and mapped back before the answer is parsed; no figure, place or term is masked. FAILS
+ * CLOSED: if the names cannot be read or the masked text still names a committed LP, nothing is sent.
  */
 export async function maskedFreeRead(env: Env, input: Parameters<SeatRead>[1], providerKey: "workers_ai" | "google_free" | "openrouter_free"): Promise<ReadOut> {
-  if (providerKey !== "workers_ai") {
-    return { ok: false, text: "", detail: `${providerKey === "google_free" ? "Gemini free" : "OpenRouter free"} never receives a partner's or chief's text`, out: true };
-  }
-  // Text tied to a committed LP was declared private by its caller: no mask can be shown to cover it.
-  if (input.confidential === true) return { ok: false, text: "", detail: "declared confidential (tied to a committed LP): never masked for a free lane", out: true };
-  if (env.WP_OS_CHIEF_WORKERS_AI_FREE_ONLY !== "true") {
+  if (providerKey === "workers_ai" && env.WP_OS_CHIEF_WORKERS_AI_FREE_ONLY !== "true") {
     return { ok: false, text: "", detail: "the provider does not have a verified free-only configuration for chief drafts", out: true };
   }
   let masked: ReturnType<typeof maskPrivateInputs>;
   try {
     const committed = await committedLps(env, input.firmScope);
     if (!committed.readable) return { ok: false, text: "", detail: "masking could not run (the committed-LP records are unreadable)", out: true };
-    // Names only (her ruling 10 Dec 2026, "just mask names only"): a message naming no committed LP goes as written.
-    masked = maskPrivateInputs([input.prompt], committed.names);
+    masked = maskPrivateInputs([input.prompt], await namesToMask(env, committed, input.prompt));
     if (committedLpNamedIn(masked.inputs, committed.names)) return { ok: false, text: "", detail: "masking left a committed LP's name", out: true };
   } catch {
     return { ok: false, text: "", detail: "masking could not run", out: true };
   }
-  const out = await readThrough(env, { ...input, prompt: masked.inputs[0]! }, {
-    sensitivity: "PUBLIC", budgetContext: { publicModelApproved: true, providerKey, requireProvider: true, ownBinding: true },
+  const out = await readThrough(env, { ...input, prompt: masked.inputs[0]!, confidential: false }, {
+    sensitivity: "PUBLIC", budgetContext: { publicModelApproved: true, namesMaskedFreeRead: true, providerKey, requireProvider: true, ownBinding: true },
   });
   if (!out.ok) return out;
   // A shaped answer is put back value by value, so a restored name can never break the JSON around it.

@@ -57,9 +57,9 @@ describe("her agy and Codex lanes sit behind her switch", () => {
   it("the chiefs' session follows her 18 Dec 2026 order: Claude seat, Claude API credit, Codex, agy, Cloudflare only; never Gemini or OpenRouter free", () => {
     const table = loadRoles().table;
     expect(table.chief_session.lanes.map((s: { lane: string }) => s.lane)).toEqual(
-      ["claude_seat", "claude_api", "codex_seat", "agy_claude", "agy_gemini", "workers_ai_main"]);
+      ["claude_seat", "claude_api", "codex_seat", "agy_claude", "agy_gemini", "workers_ai_main", "gemini_free", "openrouter_free"]);
     expect(chiefSeats(table, true)).toEqual(["claude_code", "claude_api", "codex", "agy:claude-opus-5-5-high", "agy:gemini-4-neon-high"]);
-    expect(chiefDraftLanes()).toEqual(["workers_ai"]);
+    expect(chiefDraftLanes()).toEqual(["workers_ai", "google_free", "openrouter_free"]);
   });
 
   it("the switch's default in the one list is on until she flips it (her ruling 18 Dec 2026)", () => {
