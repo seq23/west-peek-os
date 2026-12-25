@@ -314,7 +314,7 @@ describe("THE GUARD (owner, 7 Nov 2026): pricing goes to the brand only on both 
   });
   it("a redraft that leaves a note without a change line is held and named, never sent to them", async () => {
     const ref = await toRoundTwo("tld_deaf", "Deaf Co", "pat@deaf.example");
-    const deaf: ReplyDrafter = async () => ({ ok: true, body: `Hi,\n\nSame as before. ${THREE_THINGS_OFFER}`, detail: "ok", changes: [] });
+    const deaf: ReplyDrafter = async () => ({ ok: true, body: "Hi,\n\nSame as before. Happy to walk you through the evening.", detail: "ok", changes: [] });
     await answer(SEQUOIA, "approved", ref, auth(SEQUOIA), { drafter: deaf });
     sends.length = 0;
     await answer(SCOOTER, "Drop the last line.", ref, auth(SCOOTER), { drafter: deaf });
