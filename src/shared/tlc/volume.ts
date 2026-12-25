@@ -6,7 +6,9 @@
  *       a live page) and is checked with NeverBounce before its first email. The list lives in `tlc_prospect`
  *       (migration 0277), written only to the production database — never to this public repo.
  *   2 · WYNN'S PACE. About 10 NEW brands per club per week, nearest club first, until that evening has
- *       three signed sponsors, the most it takes; then its outreach stops by itself.
+ *       three signed sponsors, the most it takes; then its outreach stops by itself. His own search asks for up to
+ *       10 brands per club per week for every club with a topic up to six months ahead; a club not yet open has
+ *       them added to the list below, for later (25 Dec 2026).
  *   3 · EVERY EARLIER RULE STAYS: one brand per category per club at a time, a featured partner's competitors
  *       never approached, one follow-up, never a follow-up to a bounce, one weekly approval email, the warm-up
  *       daily send cap (`warmupDailyCap`), no call asks, 25–40 guests.

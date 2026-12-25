@@ -152,7 +152,9 @@ import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
  *                                          both partners the packets; picks PROCEED after 3 days
  *                                          unless either partner replies no.
  *   tlc_trend_story  (1st, quarterly)    → Wynn's trend story, every claim on a live, stored page.
- *   tlc_brand_batch  (Mondays)           → Wynn finds brands for the open clubs; each is a deal.
+ *   tlc_brand_batch  (Mondays)           → Wynn finds brands for every future club with a topic, nearest
+ *                                          first: open clubs' brands are deals, later clubs' wait on
+ *                                          Parker's list.
  *   tlc_daily        (every day)         → booking packs at 6 weeks, swap flags, the go-ahead at
  *                                          21 and 14 days, and the drip (held while the switch is off).
  *   tlc_drip         (every 30 minutes)  → the drip alone, plus the first batch for a club with no brand.
@@ -2085,7 +2087,7 @@ export function buildTrendPrompt(playbook: string | null = null, library: Parame
 const TLC_STEPS: Record<string, string[]> = {
   TLC_TOPICS: ["read the owner's seed list and the four criteria", "search live pages for each month's topic", "check every source page", "write the packet and the sponsor categories", "email both partners", "wait 3 days for a no"],
   TLC_BOOKING_PACK: ["search NYC hosts, venues, teachers, food, materials and photographers", "check every page", "price each with a book-by date", "total it against the cap and the sponsor cash", "email both partners"],
-  TLC_BRAND_BATCH: ["pitch the brands we must pitch first", "search brands in the club's categories", "check each contact page carries the address", "queue each for the four emails"],
+  TLC_BRAND_BATCH: ["pitch the brands we must pitch first", "search brands in the club's categories", "check each contact page carries the address", "queue the open clubs' brands for the four emails, list the rest for later"],
   TLC_TREND_STORY: ["search live sources on in-person learning clubs", "keep only claims whose page answers", "store the sources", "write the story", "email both partners"],
 };
 
@@ -2604,13 +2606,13 @@ async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSe
   // ONE LINE PER MONTH THE BATCH COVERS, April and beyond included, so a month nobody searched is visible.
   const coveredLines: string[] = [];
   const monthLines: string[] = [];
+  const addedFor = (ev: TlcEventRow) => done.filter((d) => d.event_id === ev.id).reduce((n, d) => n + d.added.length + d.queued.length + (d.listed?.length ?? 0), 0);
   for (const ev of events) {
     const c = await clubCovered(env, ev, open.has(ev.id));
     if (c === "full") coveredLines.push(`• ${monthWords(ev.month)}: it has all the sponsors it takes, so its outreach has stopped.`);
-    else if (c === "list") coveredLines.push(open.has(ev.id) ? `• ${monthWords(ev.month)}: Parker's list still has brands ready, so Wynn pitches from it this week (about ${TLC_NEW_BRANDS_PER_EVENT_WEEK} new brands).` : `• ${monthWords(ev.month)}: Parker's list already holds enough brands for it. They go out once the club opens.`);
+    else if (c === "list" && !addedFor(ev)) coveredLines.push(open.has(ev.id) ? `• ${monthWords(ev.month)}: Parker's list still has brands ready, so Wynn pitches from it this week (about ${TLC_NEW_BRANDS_PER_EVENT_WEEK} new brands).` : `• ${monthWords(ev.month)}: Parker's list already holds enough brands for it. They go out once the club opens.`);
     else {
-      const mine = done.filter((d) => d.event_id === ev.id);
-      const count = mine.reduce((n, d) => n + d.added.length + d.queued.length + (d.listed?.length ?? 0), 0);
+      const count = addedFor(ev);
       monthLines.push(`• ${monthWords(ev.month)}: ${count ? `${count} brand(s) ${open.has(ev.id) ? "queued" : "added to Parker's list, held until the club opens"}` : "no new brand this week"}.`);
     }
   }
