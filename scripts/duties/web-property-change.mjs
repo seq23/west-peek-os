@@ -2038,25 +2038,19 @@ async function runPhase(job, ctx) {
     // deploys where the repo needs it, and refuses rather than guesses.
     const land = path.join(homedir(), "bin", "land");
     if (!existsSync(land)) return { phase, status: "failed", reason: `${land} is not on this Mac` };
-    const before = await prStateOf(job.pr.url);
-    if (before?.state === "MERGED" && before.sha) {
-      // Already landed (by hand): nothing to merge, so no lines to write and no ~/bin/land. The live proof still runs.
-      progress(`#${job.pr.number} is already merged: not landing it again`);
-      landOutput = `GitHub shows PR #${job.pr.number} already merged as ${before.sha}; ~/bin/land was not run.`;
-      mergeSha = before.sha;
-    } else {
-      // A partner may have said stop since this was queued: asked before the model's turn is spent on it.
+    // A partner may have said stop since this was queued: asked before the model's turn is spent on it.
+    if ((await prStateOf(job.pr.url))?.state !== "MERGED") {
       const may = await askNow(process.env, ctx.land);
       if (!may.may) return { phase, status: "failed", reason: `NAMED STOP [${may.taken ? "YES_TAKEN_BACK" : "YES_NOT_CONFIRMED"}] nothing was merged: ${may.why}` };
-      // 28 Nov 2026 (wc_59ef2d40): THE LINES land READS ARE WRITTEN BEFORE IT RUNS, never discovered by its stop.
-      const lined = await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });
-      if (!lined.ok) return { phase, status: "failed", reason: lined.reason };
-      progress(`landing #${job.pr.number}`);
-      const landedPr = await landOne({ land, pr: job.pr, cwd: names.worktree, jobDir, ctx, job });
-      if (!landedPr.ok) return { phase, status: "failed", reason: landedPr.reason };
-      landOutput = landedPr.output;
-      mergeSha = landedPr.merge_sha;
     }
+    // 28 Nov 2026 (wc_59ef2d40): THE LINES land READS ARE WRITTEN BEFORE IT RUNS, never discovered by its stop.
+    const lined = await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });
+    if (!lined.ok) return { phase, status: "failed", reason: lined.reason };
+    progress(`landing #${job.pr.number}`);
+    const landedPr = await landOne({ land, pr: job.pr, cwd: names.worktree, jobDir, ctx, job });
+    if (!landedPr.ok) return { phase, status: "failed", reason: landedPr.reason };
+    landOutput = landedPr.output;
+    mergeSha = landedPr.merge_sha;
     writeFileSync(path.join(jobDir, "land.log"), landOutput);
   }
 
@@ -3028,10 +3022,6 @@ async function runSeveral(job, ctx) {
   const outputs = [];
   for (const p of parts) {
     let mergeSha = p.merge_sha ?? null;
-    if (!mergeSha) {
-      const seen = await prStateOf(p.pr.url, { cwd: p.names.worktree });
-      if (seen?.state === "MERGED") mergeSha = seen.sha;
-    }
     if (!mergeSha) {
       progress(`landing ${p.repo}#${p.pr.number}`);
       const one = await landOne({ land, pr: p.pr, cwd: p.names.worktree, jobDir, ctx, job });

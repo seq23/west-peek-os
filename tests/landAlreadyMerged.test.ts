@@ -156,6 +156,19 @@ describe("a PR already merged on GitHub", () => {
   });
 });
 
+describe("a land job the Mac never picked up, on a PR already merged", () => {
+  it("is finished as live, never blocked over a sleeping Mac", async () => {
+    const id = await landCard("OPEN");
+    await tick();
+    github = "MERGED";
+    const run = (await jobs(id)).find((r) => r.status === "QUEUED")!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'queue ceiling' WHERE id = ?1").bind(run.id).run();
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect(stuck()).toHaveLength(0);
+  });
+});
+
 describe("a PR that is not known to be merged", () => {
   it("unread is not merged: a blocked card stays blocked and nothing is called live", async () => {
     const id = await landCard("BLOCKED");
