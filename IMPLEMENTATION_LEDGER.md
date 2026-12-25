@@ -8015,6 +8015,8 @@ Why: the owner settled the 2027 plan; nothing of the old one may reach a sponsor
 - Old words are held, not rewritten: any "series of six" or "quarterly series" wording is refused at send; once any 2027
   words are loaded, a brand with none of its own, the old you-said-yes pitch and replies drafted before the load are
   refused, nothing redrafts or replies by itself, and the old pause notice is closed.
+- An answer she already approved, waiting on a busy PDF renderer, can now be refused on its retry for these words; she
+  gets the "approved answers, NOT sent" email naming the brand, so it is never dropped quietly.
 - The old sample sheet PDF (its second page shows a series of six) no longer leaves as an attachment at all. No sponsor
   gets a sheet until the one-page sheet of part 3 is built.
 - `scripts/ops/tlc-old-plan-withdraw*.sql` and `tlc-old-pause-close*.sql`: dry run, apply, undo. Tested on a test

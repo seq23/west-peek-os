@@ -1777,6 +1777,7 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
   const owner = await actorForFirmUser(env, TLC_OWNER.firmUserId);
   if (!owner) return [];
   const lines: string[] = [];
+  const held: string[] = []; // refused for its words or sheet: it will never go, so she is told (24 Dec 2026)
   for (const r of due) {
     const claim = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENDING', send_retry_due = NULL WHERE id = ?1 AND state = 'FAILED' AND send_retry_due IS NOT NULL").bind(r.id).run();
     if ((claim.meta?.changes ?? 0) === 0) continue;
@@ -1785,14 +1786,16 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
       await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET held_reason = NULL WHERE id = ?1").bind(r.id).run();
       lines.push(`${brandDisplayName(r.brand)}: sent (you approved it; the PDF is made now)`);
     } catch (err) {
-      lines.push(`${brandDisplayName(r.brand)}: ${await sendFailed(env, r, err, now)}`);
+      const line = `${brandDisplayName(r.brand)}: ${await sendFailed(env, r, err, now)}`;
+      lines.push(line);
+      if ((err as { code?: string }).code === "tlc_not_approved_text") held.push(line);
     }
   }
   // Only a send is news: a try that failed again is not an email (she would get one an hour), and the one that gives
   // up after 24 hours reaches her as the draft back in her approval email (sendFailed).
   // A send that stopped for good because its conversation cannot be found is news too: she is the one who can act.
   const sent = lines.filter((l) => /: sent /.test(l));
-  const stopped = lines.filter((l) => /: NOT sent \(NAMED STOP/.test(l));
+  const stopped = lines.filter((l) => held.includes(l) || /: NOT sent \(NAMED STOP/.test(l));
   if (sent.length || stopped.length) {
     await emailHer(env, firmScope, `retry:${due.map((r) => r.id).join(",")}`.slice(0, 120), {
       what: sent.length ? "approved answers, sent on their own" : "approved answers, NOT sent",

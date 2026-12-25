@@ -655,15 +655,17 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(rendered).toHaveLength(1);
     expect(sheets(rendered[0]!)).toBe(sheets(draftPage));
     expect(sheets(draftPage)).not.toBe("");
-    const toBrand = sends.filter((x) => x.to.includes("harbor.example"));
-    expect(toBrand).toHaveLength(1);
+    // The PDF is made, but its words and sheet are from the old series plan, so the retry holds it: nothing to the
+    // brand, no further try, and she is told (an approved answer is never dropped quietly).
+    expect(sends.filter((x) => x.to.includes("harbor.example"))).toHaveLength(0);
+    expect(sends.filter((x) => /Harbor Tools: NOT sent \(it (offers the old six-evening series|attaches the old sample sheet)/.test(x.text))).toHaveLength(1);
+    const refused = (await e.WP_OS_DB.prepare("SELECT state, send_retry_due FROM tlc_brand_reply WHERE deal_id = 'tld_final' ORDER BY created_at DESC LIMIT 1").first<{ state: string; send_retry_due: string | null }>())!;
+    expect(refused).toMatchObject({ state: "FAILED", send_retry_due: null });
     // Named from the CURRENT title, never the old one.
-    expect(toBrand[0]!.text).toContain("The Learning Club - Agents at Work - Harbor Tools.pdf");
-    expect(toBrand[0]!.text).not.toContain("Build Your Own AI Agent - Harbor Tools.pdf");
+    expect((await samplesForDeal(e, "tld_final"))!.pdf_name).toBe("The Learning Club - Agents at Work - Harbor Tools.pdf");
+    // A sheet that went before the change (set by hand here) is still shown and never touched.
+    await e.WP_OS_DB.prepare("UPDATE tlc_samples SET state = 'SENT', sent_at = '2026-10-30T15:00:00.000Z' WHERE deal_id = 'tld_final'").run();
     const done = (await samplesForDeal(e, "tld_final"))!;
-    expect(done.state).toBe("SENT");
-    expect(done.pdf_name).toBe("The Learning Club - Agents at Work - Harbor Tools.pdf");
-    expect((await e.WP_OS_DB.prepare("SELECT state FROM tlc_brand_reply WHERE deal_id = 'tld_final' ORDER BY created_at DESC LIMIT 1").first<{ state: string }>())!.state).toBe("SENT");
     // The sent link shows exactly what the brand received: the stored PDF, byte for byte, never the template re-rendered.
     const sentPage = await openPreview(e, url);
     expect(sentPage.headers.get("content-type")).toBe("application/pdf");
