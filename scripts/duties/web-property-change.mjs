@@ -2992,7 +2992,7 @@ async function runSeveral(job, ctx) {
     const reports = [];
     const joined = { items: [], answers: [], review_holds: [], missing_materials: [], filled_materials: [], visible_placeholders: [], carried_jobs: [], missing_secrets: [], runs: [], deliverables: [] };
     let anyRebuilt = false;
-    const names = new Set();
+    const changeNames = new Set();
     const notes = [];
     // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
