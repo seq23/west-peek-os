@@ -10,7 +10,10 @@ import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { handleRequest } from "../src/worker/index";
 import { brandOffLine, setBrandAskReader } from "../src/worker/services/brandSendAsk";
-import { replyIntent } from "./helpers/aiShapes";
+import { firstRead, replyIntent } from "./helpers/aiShapes";
+import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
+import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { employeeSenderAddress } from "../src/shared/registry/employeeMail";
 
 /**
  * BRAND EMAILS ARE ON BY DEFAULT (owner ruling, 25 Dec 2026). Wren asked her to switch on what she had already ruled on
@@ -78,6 +81,25 @@ async function card(id: string) {
 async function emailedWren(body: string): Promise<{ id: string; runId: string }> {
   cards += 1;
   const id = await openAssignmentCard(env, { subject: `Note ${cards}`, partnerAddress: SEQUOIA, chiefOfStaff: "Wren", raw: `${body} (note ${cards})`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: unclear });
+  await runPartnerSessionCard(env, await card(id));
+  const runId = (await t.db.prepare("SELECT current_run_id FROM partner_session WHERE work_card_id = ?1").bind(id).first<string>("current_run_id"))!;
+  await t.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1")
+    .bind(runId, MAC, new Date().toISOString()).run();
+  return { id, runId };
+}
+/** Her mail through the real inbound door, DKIM-signed as hers, addressed to Wren; then the session it opens. */
+async function deliveredToWren(body: string): Promise<{ id: string; runId: string }> {
+  const to = employeeSenderAddress("Wren");
+  const headers = new Headers({
+    from: SEQUOIA, to, subject: "drip campaigns", "message-id": `<${crypto.randomUUID()}@mail.test>`,
+    "authentication-results": `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; ` +
+      `dmarc=none header.from=westpeek.ventures policy.dmarc=none; ` +
+      `spf=pass (${TRUSTED_AUTHSERV_ID}: domain of ${SEQUOIA} designates 2607:f8b0:4864:20::f2e as permitted sender) smtp.mailfrom=${SEQUOIA}; arc=none`,
+  });
+  const head = [...headers].map(([k, v]) => `${k}: ${v}`).join("\r\n");
+  const bytes = new TextEncoder().encode(`${head}\r\ncontent-type: text/plain\r\n\r\n${body}`);
+  await handleInboundEmail({ from: SEQUOIA, to, headers, raw: new Blob([bytes as unknown as BlobPart]).stream() as never, rawSize: bytes.length }, env);
+  const id = (await t.db.prepare("SELECT id FROM work_card WHERE title LIKE '%drip campaigns%' ORDER BY rowid DESC LIMIT 1").first<string>("id"))!;
   await runPartnerSessionCard(env, await card(id));
   const runId = (await t.db.prepare("SELECT current_run_id FROM partner_session WHERE work_card_id = ?1").bind(id).first<string>("current_run_id"))!;
   await t.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1")
@@ -188,6 +210,15 @@ describe("a partner's email to Wren turns the drip campaigns off", () => {
     const events = await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'tlc.setting' AND object_id = 'brand_send_off'").first<number>("n");
     expect(events).toBeGreaterThan(0);
     expect((await tool(runId, "brand_emails", { op: "status" })).body).toMatchObject({ brand_emails: "off" });
+  });
+
+  it("her email to Wren, through the inbound door, opens a session that can turn them off", async () => {
+    model.says = firstRead({ asks: ["Turn the drip campaigns off."] });
+    const { id, runId } = await deliveredToWren("Turn the drip campaigns off.");
+    expect(await card(id)).toMatchObject({ requested_by_email: SEQUOIA, owner_id: "aie_wren" });
+    model.says = null;
+    expect((await tool(runId, "brand_emails", { op: "off" })).body).toMatchObject({ ok: true, brand_emails: "off" });
+    expect(await brandSend()).toMatchObject({ value: "off", set_by: "fu_sequoia_taylor" });
   });
 
   it("a scheduled turn, or a card a partner did not ask for, cannot turn them off", async () => {
