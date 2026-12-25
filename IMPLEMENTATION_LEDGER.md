@@ -8140,4 +8140,8 @@ The approval screen ran the email into one paragraph and did not show the follow
   change's own testing only read production, by a dry run.
 - Afterwards, the same day, on the added ask and with this branch's loader: two tentative evenings were added
   (`tlc_2027-05`, `tlc_2027-06`) and 12 listed sponsors with a stored "valid" check were loaded into them as
-  prospects. The compare found 0 that differ. `brand_send` stayed off and nothing was sent.
+  prospects. The compare found 0 that differ (it checks words and contacts, not holds). `brand_send` stayed off
+  and nothing was sent.
+- The Worker's named-person check then held 8 of those 12 (`NEEDS_NAME`: the contact's source page does not show
+  the person with a fitting role), so 4 are ready to pitch, all on `tlc_2027-05`, and none on `tlc_2027-06`. The
+  loader never releases that hold.
