@@ -61,7 +61,8 @@ describe("blockCard addresses an unnamed stop to the partner who asked", () => {
         .bind(made.id, c.requested_by_email, c.created_by)
         .run();
       await blockCard(env, { id: made.id, title: made.title, firm_scope: "west-peek" }, {
-        reason: "the_brief_is_missing",
+        // A stop a partner can answer: the four faults on our side are Porter's whoever asked.
+        reason: "the_request_is_gone",
         trying: made.title,
         employee: "Wyatt",
         ...(c.who ? { who: c.who } : {}),

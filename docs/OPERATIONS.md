@@ -37,6 +37,9 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **The sweep.** `employee_work_sweep` (every 5 minutes, `src/worker/services/workSweep.ts`) claims
   the oldest waiting AI-owned card (the lease is the lock) and ends it DONE or BLOCKED; three failed
   attempts end it BLOCKED. The cron runs one due job per tick (`runDueJobs`, `limit` 1).
+- **Stops on our side** (`OUR_SIDE_REASONS`, `src/shared/work/blocks.ts`): `tried_and_could_not_finish`,
+  `stopped_part_way`, `nothing_good_enough_to_send`, `the_brief_is_missing` block `who=ENGINEER` whatever the caller
+  says, offer a plain retry only and send no partner email. The diagnosis stays in `block_raw` on the Work page.
 - **A scheduled duty** is a `scheduled_job` row of kind `EMPLOYEE_TASK` targeting an employee, plus a
   `job.job_key === "…"` branch in `services/jobs.ts` that opens the period's card (title-unique per
   week or month); the sweep works the card. Seed it with `INSERT … SELECT … WHERE NOT EXISTS`

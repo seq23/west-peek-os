@@ -36,7 +36,7 @@ import { confidentialSeatRead } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { isTechnicalBlock } from "../../shared/work/blocks";
+import { isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
 
 /**
  * The sweep that works the cards employees own (14 Sep 2026).
@@ -842,7 +842,8 @@ export async function announceOutcome(
   const addressee = blockRow?.block_who && blockRow.block_who !== "ENGINEER" ? PARTNERS.find((p) => p.firstName.toUpperCase() === blockRow.block_who) : null;
   // 7 Oct 2026: an ENGINEER stop (an employee's ask the owner-ask gate refused at its last step) is a
   // gap on our side. It shows on the Work page and in the health board; it is never a partner's email.
-  if (outcome === "BLOCKED" && blockRow?.block_who === "ENGINEER" && blockRow.block_reason === "asked_for_something_this_work_cannot_do") {
+  // 25 Dec 2026: nor are the four OUR_SIDE_REASONS — Porter repairs them; Scooter has nothing to tell him.
+  if (outcome === "BLOCKED" && blockRow?.block_who === "ENGINEER" && (blockRow.block_reason === "asked_for_something_this_work_cannot_do" || isOurSideReason(blockRow.block_reason))) {
     return { emailed: null };
   }
   if (outcome === "BLOCKED" && addressee) {

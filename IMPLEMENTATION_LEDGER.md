@@ -3,6 +3,17 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A stop on our side asks a partner for nothing (2026-12-25)
+
+- Stuck cards, D2: `tried_and_could_not_finish`, `stopped_part_way`, `nothing_good_enough_to_send` and
+  `the_brief_is_missing` block `who=ENGINEER`, offer a plain retry only and send no partner email, whatever the caller
+  says. The diagnosis is kept in `block_raw` for the Work page.
+- Some callers of these four ask the requester for missing content (partner session, partner message, artifacts, blog
+  help, productions, The Learning Club, room packet, deck): those stops now go to the engineer too, as ruled.
+- Rows already blocked keep what they stored.
+- Proven in `tests/stuckOurSideReasons.test.ts` on a local D1 with a stand-in for mail. UNPROVEN in production.
+- Not in this pass: no retries for deterministic errors (D3) and release only when the failing side changed (D4).
+
 ## A job folder that holds the branch is moved, not added again (2026-12-25)
 
 - Stuck cards, D6: a re-planned Porter card failed on `git worktree add` because its old folder held the branch.

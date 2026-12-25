@@ -29,7 +29,7 @@ import {
   type BlockProvider,
   type BlockReason,
 } from "../../shared/work/blocks";
-import { blockWaitDetail, isFaultOnOurSide, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
+import { blockWaitDetail, isFaultOnOurSide, isOurSideReason, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
 import { ASKS_HIM_NOTHING, type PorterWaitKind } from "../../shared/work/porterWaits";
 export { PARTNER_ANSWER_MAX };
 
@@ -168,7 +168,7 @@ export async function blockCard(env: Env, card: BlockedCard, input: BlockCardInp
       block.reason, block.trying.slice(0, 400), block.stopped, block.needed.slice(0, 900),
       block.who, JSON.stringify(block.actions),
       now.toISOString(), nagAt(now, block.reason),
-      input.laneKey ?? null, input.lane ?? null, (input.raw ?? "").slice(0, 900) || null,
+      input.laneKey ?? null, input.lane ?? null, (input.raw ?? (isOurSideReason(input.reason) ? input.detail ?? "" : "")).slice(0, 900) || null,
       input.context?.slice(0, 400) ?? null,
     )
     .run();

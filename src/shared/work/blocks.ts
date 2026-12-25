@@ -126,6 +126,24 @@ export function isTechnicalBlock(reason: string | null | undefined): boolean {
   return TECHNICAL_BLOCK_REASONS.includes((reason ?? "") as BlockReason);
 }
 
+/**
+ * WORK THAT FAILED ON OUR SIDE (25 Dec 2026). Scooter was asked to "tell Porter what to do differently" after a
+ * `git worktree add` on the Mac failed: there was nothing he could tell it. These four stop on an engineer, with
+ * Porter repairing: no answer, change or drop door, and no partner email.
+ */
+export const OUR_SIDE_REASONS: ReadonlyArray<BlockReason> = [
+  "tried_and_could_not_finish",
+  "stopped_part_way",
+  "nothing_good_enough_to_send",
+  "the_brief_is_missing",
+];
+
+export function isOurSideReason(reason: string | null | undefined): boolean {
+  return OUR_SIDE_REASONS.includes((reason ?? "") as BlockReason);
+}
+
+const OUR_SIDE_NEEDED = "Porter is repairing this on our side. Nothing is needed from you.";
+
 const ANSWER = (label: string, hint: string, choices?: BlockAction["choices"]): BlockAction => ({ key: "ANSWER", label, hint, ...(choices ? { choices } : {}) });
 const CHANGE: BlockAction = { key: "CHANGE", label: "Change what you asked for", hint: "Rewrite the job. They start again from your new words." };
 const DROP: BlockAction = { key: "DROP", label: "Drop it", hint: "Decide it is not worth doing. Kept on the record with your reason, and they stop asking." };
@@ -275,38 +293,20 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
     ],
   }),
 
+  // The four OUR_SIDE_REASONS. The caller's `detail` is the diagnosis: it is stored on the card (`block_raw`) for
+  // whoever repairs it, and is never put to a partner as a question.
   tried_and_could_not_finish: (f) => ({
     stopped: `${f.employee} ${f.attempts ? `tried ${timesInWords(f.attempts)} and ` : ""}could not get this done.`,
-    needed: f.detail?.trim() || `Tell ${f.employee} what to do differently, change what you asked for, or drop it.`,
-    who: f.who ?? "SEQUOIA",
-    actions: [
-      ANSWER("Answer it", `Type what to try instead. ${f.employee} starts again with your answer in front of them.`),
-      CHANGE,
-      DROP,
-      ESCALATE,
-    ],
+    needed: OUR_SIDE_NEEDED,
+    who: "ENGINEER",
+    actions: [RETRY],
   }),
 
-  /*
-   * EVERY ATTEMPT SPENT, AND NOTHING SAID (18 Sep 2026).
-   *
-   * `needed` now leads with what the LAST attempt actually said, when the card kept it.
-   * `work_last_failure` has been written on every failed attempt since PR #94 — "Attempt 3 of 3
-   * was refused by the Anthropic lane — the account behind it has run out of credit." — and it is
-   * already written for a partner rather than for a log, which is why it can be put in front of
-   * her verbatim instead of a fresh generic sentence being invented beside it.
-   *
-   * IT GOES IN `needed`, NOT IN `stopped`. `stopped` is held to ONE plain sentence by
-   * `plainLanguageProblems`, and appending a second would fail the standard the sentence exists to
-   * meet. `needed` is where an employee's own words already land.
-   */
   stopped_part_way: (f) => ({
     stopped: `${f.employee} used every attempt on this and it stopped without reporting.`,
-    needed: f.detail?.trim()
-      ? `${f.detail.trim()} Say whether ${f.employee} should try again now, or drop it.`
-      : `Say whether ${f.employee} should try again, or drop it.`,
-    who: f.who ?? "SEQUOIA",
-    actions: [ANSWER("Answer it", `Type anything you want them to do differently, and ${f.employee} picks this up again.`), DROP, ESCALATE],
+    needed: OUR_SIDE_NEEDED,
+    who: "ENGINEER",
+    actions: [RETRY],
   }),
 
   // `detail` names the limit in his words ("briefings", "outside email"). Nothing is asked of him: the shape is kept whole
@@ -327,9 +327,9 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
 
   nothing_good_enough_to_send: (f) => ({
     stopped: `${f.employee} looked and found nothing solid enough to put in front of you.`,
-    needed: f.detail?.trim() || `Point ${f.employee} at somewhere better to look, or drop it for this round.`,
-    who: f.who ?? "SEQUOIA",
-    actions: [ANSWER("Answer it", `Type where to look or what would count. ${f.employee} runs it again with that.`), CHANGE, DROP],
+    needed: OUR_SIDE_NEEDED,
+    who: "ENGINEER",
+    actions: [RETRY],
   }),
 
   nothing_new_since_last_time: (f) => ({
@@ -341,9 +341,9 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
 
   the_brief_is_missing: (f) => ({
     stopped: `${f.employee} cannot tell what was actually being asked for here.`,
-    needed: f.detail?.trim() || "Say in your own words what you wanted, and who it is for.",
-    who: f.who ?? "SEQUOIA",
-    actions: [ANSWER("Answer it", `Type what you wanted. ${f.employee} treats that as the brief and starts.`), CHANGE, DROP],
+    needed: OUR_SIDE_NEEDED,
+    who: "ENGINEER",
+    actions: [RETRY],
   }),
 
   /*
@@ -602,9 +602,9 @@ export const PARTNER_ANSWER_MAX = 8000;
 
 // ── The re-ask, for every employee (her ruling 21 Nov 2026) ──────────────────────────────────────
 
-/** A fault on our side (a lane refused, attempts spent, stopped part way): the reader has nothing to answer. */
+/** A fault on our side (a lane refused, or one of OUR_SIDE_REASONS): the reader has nothing to answer. */
 export function isFaultOnOurSide(reason: string | null | undefined): boolean {
-  return isTechnicalBlock(reason) || reason === "tried_and_could_not_finish" || reason === "stopped_part_way";
+  return isTechnicalBlock(reason) || isOurSideReason(reason);
 }
 
 /** The day a partner is told to expect it: two working days on, named in Central time. Pure. */
