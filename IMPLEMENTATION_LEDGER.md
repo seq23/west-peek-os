@@ -8125,6 +8125,23 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Tests with fakes for mail and models (`tests/stuckAlarm.test.ts`, `tests/partnerFirstRead.test.ts`). No library or
   API was added. Not yet run in production. No migration.
 
+## Sponsor answers: code locks on the final words (25 Dec 2026)
+
+- `src/shared/tlc/finalLocks.ts` reads the outgoing words of an answer to a 2027-plan brand and holds it with the
+  reason: an insurance claim, a payment or call ask, a date or room called confirmed, a named day, another brand's
+  name, a dollar figure other than the plan price, other community or room figures, more than three sponsors, a
+  claimed past evening or invitation, guest data handed over, a Wren signature, a denial that an assistant helped.
+- Her 25 Dec ruling: a lock about money or locking a brand in (invoice or wire, a date or room called confirmed, a
+  named day, "confirmed as sponsor", a figure other than the plan price) opens only once BOTH partners' yeses are
+  recorded on that draft in the partner round; the other locks never open. Such a draft moves to the partner round
+  even without a price in it, and a rewrite or a refreshed price sheet clears the yeses given to the old words.
+- `planSendRefusal` runs it, so it holds at approval, at send and in the send guard. It reads our words only and
+  never decides what a brand meant.
+- It covers answers. The first email and follow-ups are the stored approved words and are not run through it.
+- Built from the sponsor reply panel. Not built yet: Wren writing each reply and follow-up, the category holds,
+  the "that seat is taken" answer, failed-turn handling, reminders, the recorded-reply script for 4 Jan.
+- Sending stays off. No migration, no live data, nothing sent. Tests use made-up brands and a placeholder price.
+
 ## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
 
 - The partner tail can stop because every paid plan is out. That stop writes `NAMED STOP [TAIL_NO_PAID_LANE]` to its

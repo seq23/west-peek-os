@@ -34,7 +34,7 @@ export async function sheetLockRefusal(words: { sheet?: string | null; refundAns
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const namesIt = (text: string, name: string): boolean => new RegExp(`(^|[^A-Za-z0-9])${escapeRe(name)}($|[^A-Za-z0-9])`).test(text);
+export const namesIt = (text: string, name: string): boolean => new RegExp(`(^|[^A-Za-z0-9])${escapeRe(name)}($|[^A-Za-z0-9])`).test(text);
 
 /** Every dollar figure on the page, in dollars. */
 export function dollarFigures(text: string): number[] {
