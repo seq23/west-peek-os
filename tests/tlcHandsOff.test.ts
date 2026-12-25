@@ -195,16 +195,26 @@ describe("the authorizer re-checks every hands-off decision when the email would
   }
   const verify = (id: string, requestId: string) => verifyAuthorizationReceipt(env, `apc_${id}`, "effect.email.send", { objectType: "external_effect_request", objectId: requestId });
 
-  it("a drip email: taken while the mode and the switch are on, refused once either is off", async () => {
-    const id = await draft("drip", "unused");
-    const requestId = await filed("drip", { subject: "x", text: "y" }, (rq) => env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, effect_request_id, approval_card_id) VALUES ('tdm_drip', 'tld_drip', 0, 'x', 'y', 'AWAITING_APPROVAL', ?1, 'apc_drip')").bind(rq).run());
-    void id;
-    expect(await verify("drip", requestId)).toMatchObject({ ok: false, reason: expect.stringContaining("hands_off_mode_off") });
+  it("an answer: taken while the mode and the switch are on, refused once either is off", async () => {
+    await draft("onoff", "Hi Pat,\n\nThanks.");
+    const requestId = await filed("onoff", { subject: "Re: x", text: "Thanks for writing back." }, (rq) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?1 WHERE id = 'tbr_onoff'").bind(rq).run());
+    expect(await verify("onoff", requestId)).toMatchObject({ ok: false, reason: expect.stringContaining("hands_off_mode_off") });
     await set(HANDS_OFF_SETTING, "on");
-    expect(await verify("drip", requestId)).toMatchObject({ ok: true });
+    expect(await verify("onoff", requestId)).toMatchObject({ ok: true });
     await set("brand_send", "off");
-    expect(await verify("drip", requestId)).toMatchObject({ ok: false, reason: expect.stringContaining("brand_send_off") });
+    expect(await verify("onoff", requestId)).toMatchObject({ ok: false, reason: expect.stringContaining("brand_send_off") });
     await set("brand_send", "on");
+  });
+
+  it("a drip email is never the policy's: a first email and a follow-up are refused with everything on (24 Dec 2026)", async () => {
+    await set(HANDS_OFF_SETTING, "on");
+    for (const [step, why] of [[0, "a_first_email_waits_for_the_owner"], [1, "a_follow_up_waits_for_a_partner"], [3, "a_follow_up_waits_for_a_partner"]] as const) {
+      const id = `drip${step}`;
+      await draft(id, "unused");
+      const requestId = await filed(id, { subject: "x", text: "y" }, (rq) => env.WP_OS_DB.prepare("INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, effect_request_id, approval_card_id) VALUES (?1, ?2, ?3, 'x', 'y', 'AWAITING_APPROVAL', ?4, ?5)").bind(`tdm_${id}`, `tld_${id}`, step, rq, `apc_${id}`).run());
+      expect(await handsOffCovers(env, requestId)).toEqual({ ok: false, reason: why });
+      expect(await verify(id, requestId)).toMatchObject({ ok: false, reason: expect.stringContaining(why) });
+    }
   });
 
   it("an answer: refused when it carries a file or names money, even if its row looks plain", async () => {

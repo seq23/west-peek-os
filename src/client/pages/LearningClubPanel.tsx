@@ -547,7 +547,7 @@ export function LearningClubPage(): JSX.Element {
     });
     setSwitchBusy(false);
     if (res.status === 200) {
-      setSwitchMsg(globalSendingOn ? "Global Sending turned OFF. No external TLC email can send." : handsOffOn ? "Global Sending turned ON. Hands-off mode is on: plain emails go on their own; money and booking wait for you in the Drafts Queue." : "Global Sending turned ON. Every outbound email still requires explicit approval in Drafts Queue.");
+      setSwitchMsg(globalSendingOn ? "Global Sending turned OFF. No external TLC email can send." : handsOffOn ? "Global Sending turned ON. First emails still wait for the owner. Hands-off mode is on, so a plain answer may go on its own; money and booking wait in the Drafts Queue." : "Global Sending turned ON. Every outbound email still requires explicit approval in Drafts Queue.");
       overview.reload();
     } else {
       setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update Global Sending switch.");
@@ -563,7 +563,7 @@ export function LearningClubPage(): JSX.Element {
     });
     setSwitchBusy(false);
     if (res.status === 200) {
-      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. Every brand email waits for approval in the Drafts Queue." : "Hands-off mode turned ON. First emails, follow-ups and plain answers go on their own once every check passes; prices, the one-pager, the agreement and anything that books wait for you.");
+      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. First emails and answers wait in the Drafts Queue. Follow-ups already approved with a first email still go." : "Hands-off mode turned ON. First emails still wait for the owner. A plain answer may go on its own once every check passes; prices, the one-pager, the agreement and anything that books wait.");
       overview.reload();
     } else {
       setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update hands-off mode.");
@@ -608,7 +608,7 @@ export function LearningClubPage(): JSX.Element {
               <div>
                 <h3>Hands-off mode</h3>
                 <p className="muted small" style={{ margin: "4px 0 0" }}>
-                  Default OFF. When ON, first emails, follow-ups and plain answers with no price, file or time go on their own once every check passes. Prices, the one-pager, the agreement, the invoice and anything that books still wait for you.
+                  First emails always wait for the owner&apos;s yes, with this on or off. A follow-up goes by itself only if that yes showed its exact words. Default OFF. When ON, some answers also go on their own once every check passes: a plain answer, the free sample pages, or times for a call. Prices, the one-pager, the agreement, the invoice and anything that books still wait. Once the 2027 emails are loaded, answers wait too.
                 </p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>

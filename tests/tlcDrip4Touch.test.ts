@@ -99,7 +99,8 @@ describe("the four emails, day 0/3/7/14, then never again", () => {
   it("a due follow-up always ends in one visible outcome: a draft on its thread, or a HELD row that says why; never neither", async () => {
     // 13 Nov 2026: a follow-up came due past day 14, lost its date and left no row ("1 due, 0 sent, 0 awaiting approval, 0 HELD").
     // Earlier tests' brands leave the schedule, so this pass counts only the three below.
-    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL").run();
+    // Ten brands in play per club at most, so the earlier ones are closed or this one would only wait for a slot.
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL, stage = 'DECLINED'").run();
     const step2 = { drip_step: 2, last_sent_at: day(3, 2).toISOString(), next_send_at: day(7, 0).toISOString() };
     const threaded = await pitched("Threadco", step2);
     const lost = await pitched("Lostco", step2);
@@ -205,5 +206,22 @@ describe("a spam complaint pauses ALL brand sending, and she is told", () => {
     await recordBrandMail(env, { from: "Pat <pat@selfsignco.example>", subject: "Re: this is spam", now: day(2), authenticationResults: "mx.selfsignco.example; dkim=pass; spf=pass; dmarc=pass" });
     expect(await dealRow(second)).toMatchObject({ stop_reason: "UNSUBSCRIBED" });
     expect((await env.WP_OS_DB.prepare("SELECT value FROM tlc_setting WHERE key = 'brand_send'").first<{ value: string }>())!.value).toBe("on");
+  });
+});
+
+describe("hands-off never decides a first email (24 Dec 2026)", () => {
+  it("with hands-off on, sending on and every check passed, a first email waits for her and nothing goes", async () => {
+    // Ten brands in play per club at most, so the earlier ones are closed or this one would only wait for a slot.
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL, stage = 'DECLINED'").run();
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(SPAM_PAUSE_SETTING).run();
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on'), (?1, 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(HANDS_OFF_SETTING).run();
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope) VALUES ('tld_Firstco', 'tlc_2027-03', 'Firstco', 'Pat Example', 'pat@firstco.example', 'https://firstco.example/team', 'fit', 'PROSPECT', 0, ?1, 'west-peek')")
+      .bind(day(0, -5).toISOString()).run();
+    await runDrip(env, day(0), "west-peek", DRIP_DEPS);
+    await runDrip(env, day(0, 3), "west-peek", DRIP_DEPS);
+    const row = await env.WP_OS_DB.prepare("SELECT c.state AS card_state, c.decided_by FROM tlc_drip_message m JOIN approval_card c ON c.id = m.approval_card_id WHERE m.deal_id = 'tld_Firstco' AND m.step = 0").first<{ card_state: string; decided_by: string | null }>();
+    expect(row, "a first email is drafted and waits").toEqual({ card_state: "pending_review", decided_by: null });
+    expect(to("firstco")).toEqual([]);
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'off' WHERE key = ?1").bind(HANDS_OFF_SETTING).run();
   });
 });

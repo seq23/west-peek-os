@@ -25,7 +25,7 @@ for (const a of EXTERNAL_EFFECT_ACTION_TYPES) NAMES.set(a.key, a.name);
 
 const DESCRIPTIONS = new Map<string, string>();
 for (const a of ORDINARY_ACTION_TYPES) DESCRIPTIONS.set(a.key, a.description);
-for (const a of EXTERNAL_EFFECT_ACTION_TYPES) DESCRIPTIONS.set(a.key, a.description);
+for (const a of EXTERNAL_EFFECT_ACTION_TYPES) DESCRIPTIONS.set(a.key, a.shown ?? a.description);
 for (const a of HUMAN_RESERVED_ACTIONS) DESCRIPTIONS.set(a.key, a.description);
 
 /**

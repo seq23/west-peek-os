@@ -14,7 +14,7 @@ import { applyTlcDraftReply, sendDraftNotice } from "../src/worker/services/tlcD
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { decideApproval } from "../src/worker/services/approvals";
 import { actorForFirmUser } from "../src/worker/services/authorize";
-import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
+import { approveByHandsOff, handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { recordBounce } from "../src/worker/services/tlcVolume";
 import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
@@ -216,6 +216,28 @@ describe("only her approval, only the words she saw", () => {
     expect(await handsOffCovers(env, req!.id)).toMatchObject({ ok: false, reason: "a_plan_email_waits_for_the_owner" });
     await set(HANDS_OFF_SETTING, "off");
     expect(to("handsco")).toEqual([]);
+  });
+
+  it("hands-off cannot send a follow-up whose words her yes never showed", async () => {
+    const id = await brandOnPlan("Offco");
+    await set(HANDS_OFF_SETTING, "on");
+    await pass(0);
+    await approve(id, 0);
+    await pass(0);
+    expect(to("offco"), "email 1 goes on her yes").toHaveLength(1);
+    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E2'", id, "Hello Pat,\n\nA changed follow-up.").run();
+    await pass(3);
+    expect(to("offco"), "the changed words do not go").toHaveLength(1);
+    const waiting = (await card(id, 1))!;
+    expect(waiting).toMatchObject({ card_state: "pending_review", decided_by: null });
+    // Even with the policy's own yes forged onto the card, nothing goes.
+    await approveByHandsOff(env, waiting.card, "west-peek");
+    await pass(3);
+    const request = (await sql("SELECT r.id, r.destination, r.payload_json FROM external_effect_request r JOIN tlc_drip_message m ON m.effect_request_id = r.id WHERE m.deal_id = ?1 AND m.step = 1", id)
+      .first<{ id: string; destination: string; payload_json: string }>())!;
+    expect(await handsOffCovers(env, request.id)).toMatchObject({ ok: false });
+    expect(await planRefusal(env, request, id, 1)).toMatch(/owner's own approval/);
+    expect(to("offco")).toHaveLength(1);
   });
 
   it("words changed after her approval of email 1 go to nobody; the new words wait for her", async () => {

@@ -8039,3 +8039,15 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Found, unchanged: the old "you said yes" pitch carries no thread, so the send step's thread rule refuses it. The 2027
   words retire that pitch.
 - Local and CI tests only. No sponsor email was sent, no words were approved, no switch was turned on.
+
+## Hands-off never decides a first email, and two approval card fixes (24 Dec 2026)
+
+- Hands-off mode refuses every drip email by name: a first email and a follow-up. The drip files no hands-off yes, and
+  the send step's owner guard has no follow-up pass: a brand email needs her yes, or hands-off on an answer.
+- A follow-up still goes only on her yes to email 1, when that yes showed its exact words and address.
+- Answers to a brand's reply are unchanged.
+- The Learning Club page's hands-off switch says that first emails always wait for the owner's yes.
+- On a phone the approval card holds no band of empty space under a field, and the Send email card no longer says
+  "(simulated locally)".
+- Local and CI tests only. No live row was changed, no sponsor email was sent, no switch was turned on.
+
