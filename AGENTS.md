@@ -13,7 +13,8 @@ remains OUT of scope and unbuilt. Sponsorship is the exception, built and in sco
 community event sponsors under the sponsor boundary (`src/shared/community/sponsorPolicy.ts`:
 sponsors support experiences and never buy access to members), and The Learning Club, which finds
 and pitches sponsors itself and comes to the owner when a priced ask is ready to send and when a
-brand says yes. TLC brand sending and hands-off mode stay off until the owner switches them on.
+brand says yes. TLC brand emails are on by default, and a partner turns them off by emailing Wren; hands-off mode
+stays off until the owner switches it on.
 
 Parent authorities (frozen — never rewrite; a correction is an ADR in `ARCHITECTURAL_DECISIONS.md`, D11). The
 working copies are in `docs/plans/` (its `README.md` says why); the frozen originals stay in the Repo Operator package:
@@ -86,7 +87,8 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   an answer on each, and only when it needs no second partner and passes every other send gate. A yes-or-go-ahead or
   "anything else" topic always waits; no model reading means it waits. **Not built:** Wren writing the answers (a plan
   reply is held with nothing to send, so none of this fires until she does), and pitches or follow-ups without her yes.
-  TLC hands-off mode (`src/shared/tlc/handsOff.ts`) and brand sending stay off until the owner switches them on.
+  TLC brand emails are ON by default (owner, 25 Dec 2026): a partner turns them off by emailing Wren. TLC hands-off
+  mode (`src/shared/tlc/handsOff.ts`) stays off until the owner switches it on.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
   nothing for ten days (14 Dec 2026).

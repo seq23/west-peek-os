@@ -3,6 +3,16 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A job folder that holds the branch is moved, not added again (2026-12-25)
+
+- Stuck cards, D6: a re-planned Porter card failed on `git worktree add` because its old folder held the branch.
+- `claimHeldBranch` moves that folder to the new name, saving unsaved work as a `WIP:` commit first; local-only
+  files are never committed. A local branch ahead of its remote is reused, not reset.
+- Proven in `tests/stuckCardsWorktree.test.ts` on real local git repositories. UNPROVEN on the Mac's real job
+  folders until the next re-planned card.
+- Not in this pass: blocking our own faults on an engineer (D2), no retries for deterministic errors (D3), and
+  release only when the failing side changed (D4).
+
 ## The Learning Club: the weekly finder covers April and beyond (2026-12-25)
 
 - The Monday brand search covers every club with a topic up to six months ahead, not only clubs open for selling.

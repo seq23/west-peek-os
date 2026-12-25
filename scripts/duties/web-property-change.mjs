@@ -60,7 +60,7 @@
  */
 
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -1289,6 +1289,34 @@ async function fetchAttachment(routePath, target, env) {
   return buf.length;
 }
 
+/*
+ * THE BRANCH IS ALREADY CHECKED OUT (25 Dec 2026). A card re-planned from one repo to two changes its folder name
+ * (wt-x to wt-x-repo), and `git worktree add` refuses a branch another folder holds. A folder of this job folder is
+ * moved to the new name, its unsaved work committed to the branch first; nothing is ever thrown away. A branch held
+ * anywhere else (a person's checkout) is a named stop, untouched.
+ */
+async function claimHeldBranch(repoPath, names, progress) {
+  if (existsSync(names.worktree)) return;
+  await git(repoPath, "worktree", "prune"); // a deleted folder holds nothing
+  const list = (await git(repoPath, "worktree", "list", "--porcelain")).stdout;
+  const held = list.split("\n\n").find((block) => block.split("\n").includes(`branch refs/heads/${names.branch}`));
+  if (!held) return;
+  const at = held.split("\n")[0].replace(/^worktree /, "");
+  mkdirSync(path.dirname(names.worktree), { recursive: true });
+  if (realpathSync(path.dirname(at)) !== realpathSync(path.dirname(names.worktree))) {
+    throw new Error(`WORKTREE_BRANCH_HELD: ${names.branch} is checked out at ${at}, which is not a job folder; nothing was changed`);
+  }
+  await git(at, "add", "-A");
+  // Never into a commit: the linked node_modules (a `node_modules/` ignore line misses a symlink) and local secrets.
+  // They are not lost: the folder move takes every file with it.
+  await git(at, "reset", "-q", "--", ...["node_modules", ".env", ".env.*", ".dev.vars"].map((name) => `:(glob)**/${name}`));
+  if ((await git(at, "diff", "--cached", "--name-only")).stdout.trim()) {
+    await git(at, "-c", "user.name=Porter", "-c", "user.email=porter@joinwestpeek.com", "commit", "-q", "-m", "WIP: saved before this job's folder moved");
+  }
+  await git(repoPath, "worktree", "move", at, names.worktree);
+  progress(`moved ${at} to ${names.worktree}: it held ${names.branch}`);
+}
+
 export async function ensureWorktree(repoPath, names, phase, progress) {
   await git(repoPath, "fetch", "origin", "--prune", "-q");
   /*
@@ -1309,11 +1337,17 @@ export async function ensureWorktree(repoPath, names, phase, progress) {
       progress(`removed ${names.worktree}: a clean checkout of ${theirs.stdout.trim()}, not this job's repo`);
     }
   }
+  await claimHeldBranch(repoPath, names, progress);
   if (phase === "BUILD" && !names.stagedFrom) await restartSpentBranch(repoPath, names, progress);
   if (!existsSync(names.worktree)) {
     mkdirSync(path.dirname(names.worktree), { recursive: true });
     const remote = await git(repoPath, "ls-remote", "--heads", "origin", names.branch);
-    if (remote.stdout.trim()) {
+    const local = await git(repoPath, "rev-parse", "--verify", "-q", `refs/heads/${names.branch}`).then(() => true, () => false);
+    // A local branch ahead of origin (a saved WIP commit) is checked out as it is: `-B` would reset it away.
+    const ahead = local && (!remote.stdout.trim() || (await git(repoPath, "rev-list", "--count", `origin/${names.branch}..${names.branch}`)).stdout.trim() !== "0");
+    if (ahead) {
+      await git(repoPath, "worktree", "add", names.worktree, names.branch);
+    } else if (remote.stdout.trim()) {
       await git(repoPath, "worktree", "add", names.worktree, "-B", names.branch, `origin/${names.branch}`);
     } else {
       await git(repoPath, "worktree", "add", names.worktree, "-b", names.branch, names.stagedFrom ? `origin/${names.stagedFrom}` : "origin/main");
