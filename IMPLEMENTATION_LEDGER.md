@@ -8150,6 +8150,9 @@ The approval screen ran the email into one paragraph and did not show the follow
   (`planSendRefusal`).
 - Tests use a stub reader and made-up brands. The model read is UNPROVEN against a live model. Sending stays off. No
   migration, nothing sent.
+- An answer the hands-off switch sends with no partner yes ends with `AUTONOMOUS_SEND_LINE`
+  (`src/shared/tlc/handsOff.ts`), added at the send door; a partner-approved answer is unchanged. No drip email goes
+  without a yes today (`handsOffCovers` refuses every one), so none carries the line.
 
 ## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
 

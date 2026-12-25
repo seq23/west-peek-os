@@ -6,7 +6,8 @@ import { brandSendingHold } from "./tlcSendGuard";
 import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { mailOf, type Mail } from "../effects/mail";
-import { withBrandFooter } from "../../shared/tlc/brandFooter";
+import { withBrandFooter, withoutBrandFooter } from "../../shared/tlc/brandFooter";
+import { AUTONOMOUS_SEND_LINE } from "../../shared/tlc/handsOff";
 import type { EmailAttachment } from "../effects/emailTransport";
 import { listGmailRaw } from "../effects/googleClient";
 import { serviceAccountToken } from "../effects/googleWorkspaceClient";
@@ -2206,7 +2207,7 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   }
   const attachments = samples ? [samples] : stored.length ? stored : pitchAllowed && ev?.topic ? await renderPdfFor(env, clubViewOf(ev, (await planMoney(env)).priceUsd), ev.topic).catch(() => []) : [];
   await sendOnThread(env, owner, r, to, cc,
-    { subject: r.draft_subject, text: withBrandFooter(r.draft_body), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
+    { subject: r.draft_subject, text: withBrandFooter(owner ? r.draft_body : `${withoutBrandFooter(r.draft_body)}\n\n${AUTONOMOUS_SEND_LINE}`), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
     `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, approvalWords ?? (owner ? `Approved by email reply (${r.notice_ref}).` : "Sent on its own: hands-off mode (a plain answer, the free samples or times offered for a call; no price and nothing booked)."),
     (requestId, cardId) => env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET effect_request_id = ?2, approval_card_id = ?3 WHERE id = ?1").bind(r.id, requestId, cardId).run());
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.id, now.toISOString()).run();

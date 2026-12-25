@@ -79,8 +79,9 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   (`src/shared/tlc/finalLocks.ts`) let a money or lock-in answer out only with both yeses recorded, and at her yes a
   model reads their email and our answer together (`src/worker/services/tlcTermsRead.ts`): money or a lock-in moves it
   to both, no read means both, and anything else (the sheet at the standard price included) goes on her yes without
-  him. An older deal (no 2027 words) still goes to both on any price. **Not built:** ordinary mail going without her yes
-  (today every sponsor email still waits for it) and the AI disclosure line. TLC hands-off mode
+  him. An older deal (no 2027 words) still goes to both on any price. An answer the hands-off switch sends with no partner yes ends with one line saying an AI
+  assistant sent it for Sequoia (`AUTONOMOUS_SEND_LINE`); one a partner approved carries none. **Not built:** ordinary
+  mail going without her yes (today every sponsor email still waits for it). TLC hands-off mode
   (`src/shared/tlc/handsOff.ts`) stays off.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
