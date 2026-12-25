@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, useApi } from "../lib/api";
 import { HowThisWorksFold, RoomsLinks, dayWords, monthWords } from "./RoomsLinks";
+import { joinReasons } from "@shared/tlc/approvalEmail";
 import type { RoomChoice } from "@shared/tlc/roomChoices";
 import { IDEA_FILTERS, backupMonthFor, dedupeIdeas, isSetAside, matchesFilter, matchesSearch, orderIdeas, previewIdeas, type IdeaEntry, type IdeaFilter } from "@shared/tlc/ideasView";
 
@@ -634,7 +635,7 @@ export function LearningClubPage(): JSX.Element {
               >
                 {sendGate.open
                   ? "Brand emails can go out now."
-                  : `Brand emails are not going out: ${sendGate.reasons.map((r) => r.replace(/\.$/, "")).join(" · ") || "the send gate is closed"}.`}
+                  : `Brand emails are not going out: ${joinReasons(sendGate.reasons) || "the send gate is closed"}.`}
               </p>
             )}
           </section>

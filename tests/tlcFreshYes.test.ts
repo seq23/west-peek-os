@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { joinReasons } from "../src/shared/tlc/approvalEmail";
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
@@ -276,5 +277,11 @@ describe("the pitch to a brand that said yes", () => {
     const second = await pitch();
     expect(second.card).not.toBe(first.card);
     expect(second).toMatchObject({ state: "AWAITING_APPROVAL", card_state: "pending_review" });
+  });
+});
+
+describe("the held banner", () => {
+  it("ends once: a reason that has its own full stop loses it", () => {
+    expect(`${joinReasons(["sending is off.", "restarts Monday, set by a partner."])}.`).toBe("sending is off · restarts Monday, set by a partner.");
   });
 });

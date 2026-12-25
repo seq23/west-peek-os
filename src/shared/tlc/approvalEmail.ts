@@ -10,3 +10,6 @@ export interface ApprovalEmail {
   /** Why nothing can be sent or approved at this moment, or null. */
   hold: string | null;
 }
+
+/** Why brand mail is held, as one sentence: each reason without its own full stop, so the sentence ends once. */
+export const joinReasons = (reasons: string[]): string => reasons.map((r) => r.replace(/\.$/, "")).join(" · ");
