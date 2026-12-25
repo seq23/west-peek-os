@@ -5,8 +5,9 @@
  * stay on top of him about completing it and offering to help get suff started".
  *
  * So an ASSIGNED ask (it came from a partner's mail, `asked_by` or `thread_key` set) is reminded on day 3, 7 and 14,
- * then weekly, to the chief's own partner only, even while that partner's general reminders are off. The off switch
- * still covers what nobody asked the chief for: an unassigned row is never mailed here, and the daily digest stops.
+ * then weekly, to the chief's own partner only, even while that partner's general reminders are off. An unassigned
+ * row (nobody asked the chief for it) is never mailed here. There is no daily list of open asks: the days above are
+ * the only unprompted mail this file sends.
  *
  * Caps: one reminder per ask per Central day, none before 9 am, none at a weekend unless the ask is marked urgent, none
  * once the partner has replied.
@@ -25,7 +26,6 @@ import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { sinceTheAsk } from "./chiefAskReplies";
 import { operatingStopped } from "./chiefControls";
-import { chiefSwitches } from "./chiefReplies";
 import { tellPartner } from "./chiefWork";
 import { chiefFirstRead, type SeatRead } from "./partnerUnderstood";
 
@@ -210,37 +210,9 @@ async function remindOne(env: Env, ask: AskRow, step: number, now: Date, read: S
   }
 }
 
-/** One list a day per chief of what is still open and when the next reminder is. Unprompted, so the off switch stops it. */
-async function sendDigests(env: Env, asks: AskRow[], now: Date): Promise<number> {
-  const today = centralDay(now);
-  if (isWeekend(today)) return 0;
-  let sent = 0;
-  for (const chief of ["wren", "walker"] as const) {
-    const mine = asks.filter((a) => a.chief === chief);
-    const first = mine[0];
-    if (!first) continue;
-    const seat = seatId(CHIEF_NAME[chief]);
-    if ((await chiefSwitches(env, seat)).reminders_off) continue;
-    const claim = await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO chief_ask_digest (chief, day) VALUES (?1, ?2)").bind(chief, today).run();
-    if (claim.meta.changes !== 1) continue;
-    const theirs = mine.filter((a) => a.partner === first.partner);
-    const lines = theirs.map((a) => `${a.subject.slice(0, 150)} (open since ${centralDay(new Date(a.created_at))})`);
-    const told = await tellPartner(env, seat, first.work_card_id, {
-      to: [first.partner.toLowerCase()],
-      what: `Your open asks: ${theirs.length}`,
-      summary: `${theirs.length} still open with me.`,
-      points: lines.slice(0, 6).map((l) => l.slice(0, 400)),
-      yourCall: ["Reply to any of them and I will take it from there."],
-      details: lines.length > 6 ? lines.join("\n").slice(0, 12000) : undefined,
-    });
-    if (told.ok) sent += 1;
-  }
-  return sent;
-}
-
 export async function runChiefAskReminders(env: Env, opts: { now?: Date; read?: SeatRead } = {}) {
   const now = opts.now ?? new Date();
-  const counts = { sent: 0, stopped: 0, failed: 0, digests: 0 };
+  const counts = { sent: 0, stopped: 0, failed: 0 };
   if (await operatingStopped(env)) return counts;
   if (centralHour(now) < SEND_FROM_HOUR) return counts;
 
@@ -260,15 +232,12 @@ export async function runChiefAskReminders(env: Env, opts: { now?: Date; read?: 
   const asks = results ?? [];
 
   const today = centralDay(now);
-  const stopped = new Set<string>();
   for (const ask of asks) {
     if (isWeekend(today) && ask.urgent !== 1) continue;
     const step = reminderStep(ask, now);
     if (step === null || ask.nudged_day >= step) continue;
     const out = await remindOne(env, ask, step, now, opts.read ?? chiefFirstRead);
     if (out !== "busy") counts[out] += 1;
-    if (out === "stopped") stopped.add(ask.id);
   }
-  counts.digests = await sendDigests(env, asks.filter((a) => !stopped.has(a.id)), now);
   return counts;
 }

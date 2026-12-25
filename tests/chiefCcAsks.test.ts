@@ -199,7 +199,7 @@ describe("reminders", () => {
     expect(sent.filter((m) => m.to === SCOOTER && m.text.includes("Something Walker noticed"))).toHaveLength(0);
   });
 
-  it("a partner marking the card Done in the app stops the reminders and the list", async () => {
+  it("a partner marking the card Done in the app stops the reminders", async () => {
     await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const card = (await cards())[0]!.id;
     const done = await handleRequest(
@@ -254,23 +254,6 @@ describe("reminders", () => {
     expect(JSON.parse(why!.payload_json), "refused for having no model, not by a crash further on").toEqual({ why: "NO_MODEL" });
     await remind(new Date(morning(MONDAY, 3).getTime() + 2 * 3600_000));
     expect(remindersTo(SCOOTER)).toHaveLength(1);
-  });
-
-  it("sends one open list a day, to the partner it is about only, and the off switch stops it", async () => {
-    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
-    const lists = (address: string) => sent.filter((m) => m.to === address && m.text.includes("still open with me"));
-    // As shipped, Walker's reminders switch is already off for Scooter (0340): no list.
-    await remind(morning(MONDAY, 1));
-    expect(lists(SCOOTER)).toHaveLength(0);
-    await env.WP_OS_DB.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
-    await remind(morning(MONDAY, 1));
-    await remind(new Date(morning(MONDAY, 1).getTime() + 3600_000));
-    expect(lists(SCOOTER)).toHaveLength(1);
-    expect(lists(SCOOTER)[0]!.text).toContain("Top Barz protection plan");
-    expect(sent.filter((m) => m.to !== SCOOTER)).toHaveLength(0);
-    await switchOff();
-    await remind(morning(MONDAY, 2));
-    expect(lists(SCOOTER)).toHaveLength(1);
   });
 
   it("a held ask is not due one minute before its start, and is due from it", () => {
@@ -375,14 +358,12 @@ describe("a seeded ask and the partner's reply on some other thread", () => {
     await seedAsk();
   });
 
-  it("a reply that is only in his Sent mail stops it, with a line on the card saying why, and no list names it", async () => {
+  it("a reply that is only in his Sent mail stops it, with a line on the card saying why", async () => {
     gmail([{ subject: "Paperwork", snippet: "done, signed" }]);
-    await env.WP_OS_DB.prepare("UPDATE chief_setting SET value='0' WHERE chief_id='aie_walker' AND key='reminders_off'").run();
     await remind(DAY0, matching);
     expect(remindersTo(SCOOTER)).toHaveLength(0);
     expect((await seeded()).replied_at).not.toBeNull();
     expect(await lines("askstop")).toEqual([expect.stringContaining("He wrote that it is signed.")]);
-    expect(sent.filter((m) => m.subject.includes("open asks"))).toHaveLength(0);
     expect(queries[0]).toBe(`in:sent after:${SEEDED.getTime() / 1000}`);
   });
 

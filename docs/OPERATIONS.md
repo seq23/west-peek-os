@@ -190,8 +190,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   thread counts (`services/chiefAskReplies.ts`): before each reminder the chief's model reads the partner's mail, the
   cards they asked for and their Sent folder since the ask was opened, and a stop is written on the ask's card. A
   source or model that cannot be read leaves the reminders on, and the email and card say so. These reminders go even
-  with that partner's reminders off; the switch still stops the daily open list and anything nobody assigned. To add an
-  ask by hand: `node scripts/ops/seed-chief-asks.mjs --partner <address> --asked-by <address>` shows what it would
+  with that partner's reminders off; the switch still stops anything nobody assigned. There is no daily list of open
+  asks. To add an ask by hand: `node scripts/ops/seed-chief-asks.mjs --partner <address> --asked-by <address>` shows what it would
   write; `--apply` writes it.
 - **The chiefs' daily check (`prepareChiefWatch`, `src/worker/services/chiefWatch.ts`).** Before Wren's and Walker's daily session, code reads the records and puts them in the session input: sponsor emails owed and unsent with the true cause (`judgeSponsor`, `src/shared/work/chiefWatch.ts`), every paused job with its reason, who and since when (none on record is a fault to fix that day), whether Walker ran on the last working day, the partners' open asks, and on the first session of the month the hostile review of every running plan. A read that fails is a named stop (`[SPONSOR_STATE_UNREAD]`, `[ASKS_UNREAD]`), never "fine".
 - **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.

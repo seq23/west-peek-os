@@ -1608,11 +1608,11 @@ async function sweepChiefAskRemindersOnTick(
   try {
     const { runChiefAskReminders } = await import("./chiefAskReminders");
     const out = await runChiefAskReminders(env, { now });
-    if (out.sent + out.stopped + out.failed + out.digests > 0) {
+    if (out.sent + out.stopped + out.failed > 0) {
       results.push({
         job_key: "_chief_ask_reminders",
         status: out.failed > 0 ? "ERROR" : "SWEPT",
-        summary: `${out.sent} reminder(s), ${out.digests} open list(s), ${out.stopped} stopped, ${out.failed} not sent`,
+        summary: `${out.sent} reminder(s), ${out.stopped} stopped, ${out.failed} not sent`,
       });
     }
   } catch (err) {
