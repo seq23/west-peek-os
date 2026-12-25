@@ -42,6 +42,18 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Proven in `tests/chiefCcAsks.test.ts`, `tests/chiefAskSeed.test.ts`, `tests/chiefJobDuties.test.ts` and
   `tests/chiefTasks.test.ts` on a local D1 with synthetic partners; no live email was sent or received.
 
+## Brand emails are on by default: a chief reports, never asks (2026-12-25)
+
+- Her ruling: "turn the stuff on and it will be on by default unless i email wren to turn these drip campaigns off".
+- `services/brandSendAsk.ts` refuses a chief ask whose yes would turn brand sending on (`saveSessionAsk`, the session's
+  closing report, `tell_partner`). A model reads the ask; with no model answering, a structure check on the switch name.
+  The ruling is quoted in the partner session prompt. Free text in a session's reply is not filtered.
+- Found: no email path or chief tool turned `brand_send` off (`tlc_send_pause` is only a content-change notice). Added
+  the chief tool `brand_emails` (`off` on a partner's own email or page message, `status`; no `on`).
+- Proven in `tests/brandSendDefault.test.ts` on a local D1 with a stand-in model reader. No real model read, no real
+  email to Wren and no production behavior was exercised. No change to the send gate, sending or reply code. No
+  migration.
+
 ## A one-off loader for researched sponsor contacts on held deals (2026-12-25)
 
 - `scripts/ops/apply-sponsor-names.mjs` (with `sponsor-names-apply.mjs` and `sponsor-names-run.mjs`) puts a researched
