@@ -792,7 +792,9 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       if (!gap.startsWith("NO_MAIL_ACCOUNT")) report.email_partner = true;
     }
   }
-    // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
+  // Read before any question below is closed unsent: a run that only had a question is not a run that did nothing.
+  const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
+  // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
   // request, so a question here is closed unsent and no closing note goes to them either.
   const alreadyAsked = row.source === "SCHEDULE" ? await (await import("./webPropertyChange")).partnerAlreadyAsked(env, card.id) : null;
   const quiet = alreadyAsked !== null && alreadyAsked === sessionAsker(card, row).trim().toLowerCase();
@@ -809,10 +811,9 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       ? { words: "Brand emails", status: off ? "NOT_DONE" as const : "DONE" as const, why: off ?? "they are on by default, so there was nothing to ask", options: [] }
       : a);
     if (off && !report.reply?.includes(off)) report.reply = [report.reply?.trim(), off].filter(Boolean).join("\n\n");
-    // Nothing but the ruled question: a finished turn, not a run that got nothing done.
+    // Nothing but the ruled question: a finished turn, so the card is not stopped for having no ask marked done.
     ruled = brandAsks.size === report.asks.length;
   }
-  const zero = !ruled && !report.asks.some((a) => a.status !== "NOT_DONE");
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
   // sweep stops here and the card is not done.
