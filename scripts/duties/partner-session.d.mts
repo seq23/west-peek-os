@@ -31,6 +31,8 @@ export function run(
     agyUsable?: (group: string) => { ok: boolean; why?: string };
     runAgy?: SeatAttempt;
     toolServerMissing?: () => string;
+    /** Where the partner tail watcher keeps its state on this Mac. */
+    scooterWatchDir?: string;
     worker?: Record<string, unknown>;
   },
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
@@ -54,6 +56,7 @@ export function buildSessionPrompt(
   promptText: string,
   paths: { workDir: string; resultPath: string },
 ): string;
+export function tailOutage(dir: string): { name: string | null; unknown: boolean; lanes?: string[]; key?: string; told?: string | null; since?: string } | null;
 export function scooterWatchNote(dir: string, now?: number): string;
 export function watchFor(job: { employee?: { name?: string }; other_partner?: boolean } | null | undefined, read: () => string | null): string | null;
 

@@ -8124,3 +8124,39 @@ The approval screen ran the email into one paragraph and did not show the follow
   when a card finishes tries the paid lanes first.
 - Tests with fakes for mail and models (`tests/stuckAlarm.test.ts`, `tests/partnerFirstRead.test.ts`). No library or
   API was added. Not yet run in production. No migration.
+
+## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
+
+- The partner tail can stop because every paid plan is out. That stop writes `NAMED STOP [TAIL_NO_PAID_LANE]` to its
+  log and emails nobody, and Wren's note could read as fine.
+- `tailOutage` (in `scripts/duties/partner-session.mjs`) reads the tail's log with no 24 hour limit. A named stop that
+  is a `TAIL_` one, or that re-queued events, newer than the last clean run (`agent exited rc=0`) means not tailing.
+  The codex-wait file alone also means not tailing. A log that cannot be read is "state unknown", never "fine".
+- The note leads with NOT TAILING, the stop name, since when, and the lanes that are out (names and stop codes only).
+  The older "last 24 hours" list of tail outcomes is unchanged and still carries the watcher's own log lines.
+- Wren is told to tell the developer once per stop. `tell_partner` from her session refuses a second one for the same
+  stop (`ALREADY_TOLD`), kept in `state/wren-told.json`; a message that fails, does not reach the developer or does not
+  name the stop is not counted. The watcher's own "waiting: <STOP>" email counts as told. A new stop after a clean run
+  alarms again.
+- Tests: `tests/chiefTasks.test.ts` and `tests/chiefRunsFinish.test.ts`, with a made-up log folder and a fake Worker.
+  Not yet run in production.
+
+## Sponsor loader: four refusals (25 Dec 2026)
+
+- Under vite-node the loader and compare scripts printed nothing and exited 0 (the "run directly?" guard answered no).
+  The commands now always run; the logic moved to `scripts/ops/sponsor-plan-load.mjs` and `sponsor-plan-compare.mjs`.
+  A load with nothing to load and nothing already there exits 2 (`NOTHING_LOADED`).
+- `--plan` mode now applies the same stored NeverBounce "valid" rule as `--list` mode.
+- A cancelled or past evening is refused (`EVENING_CANCELLED`, `EVENING_PAST`, Central day).
+- `--apart <file>` is required and enforced (`KEEP_APART_MISSING`, `KEPT_APART`, `KEEP_APART_UNKNOWN_BRAND`, with
+  `"elsewhere"` in the same file for real brands not loaded yet); two
+  emails for one brand are refused.
+- Tests in `tests/tlcPlanLoad.test.ts`, on the local database. No migration and no Worker code changed. The
+  change's own testing only read production, by a dry run.
+- Afterwards, the same day, on the added ask and with this branch's loader: two tentative evenings were added
+  (`tlc_2027-05`, `tlc_2027-06`) and 12 listed sponsors with a stored "valid" check were loaded into them as
+  prospects. The compare found 0 that differ (it checks words and contacts, not holds). `brand_send` stayed off
+  and nothing was sent.
+- The Worker's named-person check then held 8 of those 12 (`NEEDS_NAME`: the contact's source page does not show
+  the person with a fitting role), so 4 are ready to pitch, all on `tlc_2027-05`, and none on `tlc_2027-06`. The
+  loader never releases that hold.
