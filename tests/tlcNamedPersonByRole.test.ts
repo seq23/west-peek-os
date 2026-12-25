@@ -18,6 +18,9 @@ describe("the page shows the person with a fitting role", () => {
     // 25 Dec 2026: at a small brand the founder or owner decides.
     expect(personOnPage("Meet Kim Park, Founder and CEO of a small studio.", "Kim Park")).toBe(true);
     expect(personOnPage("Ravi Shah, Co-founder", "Ravi Shah")).toBe(true);
+    // 25 Dec 2026: markup between the name and the title does not count as distance.
+    expect(personOnPage(`<div class="wp-block-flex-item"><div class="font-reader font-medium tracking-wider text-lg" style="color:"><div><strong>Anna Lin</strong></div></div></div>\n\n<div class="wp-block-flex-item"><div class="font-reader font-light tracking-wider text-base" style="color:"><div><strong>Senior Director, Enterprise Communications</strong></div></div></div>`, "Anna Lin")).toBe(true);
+    expect(personOnPage("<script>var x = 'Anna Lin marketing';</script><p>Anna Lin</p>", "Anna Lin")).toBe(false);
   });
 
   it("a name with no fitting role near it, a name not on the page, or no name does not", () => {
