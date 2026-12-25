@@ -5,7 +5,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
-import { applyGoNoGo, contentHashes, recordBrandReplyText, runDrip, runTlcDaily, type TlcEventRow } from "../src/worker/services/learningClub";
+import { applyGoNoGo, contentHashes, recordBrandMail, recordBrandReplyText, runDrip, runTlcDaily, type TlcEventRow } from "../src/worker/services/learningClub";
 import { handOverDroppedClub } from "../src/worker/services/tlcEscalation";
 import { dripHoldReason, replyClubBlock } from "../src/worker/services/tlcSendChecks";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
@@ -143,6 +143,18 @@ describe("a dropped month", () => {
     const after = (await dealRow(id))!;
     const talk = await cardsNaming("Answer Co");
     expect(after.decision_card_id ?? talk[0]?.id).toBeTruthy();
+  });
+
+  it("a brand that answers still reaches someone when drafting the answer fails", async () => {
+    const id = await deal("Crash Co", "2027-04", { stage: "PITCHED", first_sent_at: "2026-11-10T00:00:00.000Z", next_send_at: null });
+    const drafting = vi.spyOn(await import("../src/worker/services/tlcBrandReply"), "takeBrandReply").mockRejectedValueOnce(new Error("drafting failed"));
+    // The inbound path as production runs it: the headers first (which stamp the reply), then the words.
+    await recordBrandMail(env, { from: "pat@crashco.example", subject: "Re: Learning Club" });
+    expect(await cardsNaming("Crash Co")).toEqual([]);
+    await expect(recordBrandReplyText(env, { from: "pat@crashco.example", subject: "Re: Learning Club", text: "Yes, tell me more.", now: AFTER })).rejects.toThrow("drafting failed");
+    drafting.mockRestore();
+    expect((await dealRow(id))!.replied_at).not.toBeNull();
+    expect(await cardsNaming("Crash Co")).toHaveLength(1);
   });
 
   it("a brand that answered with no card is given one by the daily run", async () => {
