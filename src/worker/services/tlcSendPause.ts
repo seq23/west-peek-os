@@ -12,6 +12,7 @@ import { BRAND_SEND_SETTING, PITCH_APPROVAL_HASH_SETTING, PLAYBOOK_APPROVAL_HASH
 import { REMIND_EVERY_HOURS, inReminderWindow } from "./tlcApprovalReminder";
 import { TLC_SEND_SWITCH_URL } from "./tlcDraftNotice";
 import { NOTICE_REF_RE } from "../../shared/tlc/draftReply";
+import { planLoaded } from "./tlcWords";
 
 /**
  * BRAND EMAILS NEVER STOP SILENTLY (owner, 4 Nov 2026). Approved drafts sat unsent for three days: a sales-playbook
@@ -42,12 +43,12 @@ const OPEN_LOOPS_REPO = "seq23/west-peek-os";
 const OPEN_LOOPS_BUSINESS = "west-peek-ventures";
 
 /** The stop on Boss OS Open Loops: raised with plain words for her page, or (stop = null) posted cleared. */
-async function reportStop(env: Env, stop: { why: string } | null): Promise<string> {
+async function reportStop(env: Env, stop: { why: string } | null, finish = "Learning Club brand emails are approved again"): Promise<string> {
   const { reportToOpenLoops } = await import("./openLoops");
   const out = await reportToOpenLoops({
     repo: OPEN_LOOPS_REPO,
     business: OPEN_LOOPS_BUSINESS,
-    finish: "Learning Club brand emails are approved again",
+    finish,
     known: ["TLC_SEND_PAUSED"],
     stops: stop ? [{ code: "TLC_SEND_PAUSED", why: stop.why }] : [],
     words: { TLC_SEND_PAUSED: { title: "Learning Club brand emails are paused", next_step: "Approve the new words on the Learning Club page", owner: "sequoia" } },
@@ -98,6 +99,7 @@ const nothingCanGo = (settings: Record<string, string | null | undefined>, now: 
 export async function sendPauseLine(env: Env, now: Date): Promise<string | null> {
   const { contentHashes, tlcSettings } = await import("./learningClub");
   const settings = await tlcSettings(env);
+  if (await planLoaded(env)) return null;
   const held = changedContent(settings, await contentHashes(env));
   if (!held || nothingCanGo(settings, now)) return null;
   const notice = settings[PAUSE_RAISED_SETTING] ? readNotice(settings[PAUSE_NOTICE_SETTING]) : null;
@@ -128,13 +130,14 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
   const hashes = await contentHashes(env);
   // A PARTNER WHO TURNED SENDING OFF IS NOT EMAILED THAT IT IS PAUSED (24 Dec 2026).
   const chosen = partnerSwitchedOff(settings);
-  const held = gate.open || chosen ? null : changedContent(settings, hashes);
+  const plan = await planLoaded(env);
+  const held = gate.open || chosen || plan ? null : changedContent(settings, hashes);
   if (!held) {
-    if (!raised) return gate.open ? "sending is on" : chosen ? "a partner turned sending off: no pause notice" : "sending is off for another reason (no content change to tell her about)";
+    if (!raised) return plan ? "the 2027 plan is loaded: no pause notice" : gate.open ? "sending is on" : chosen ? "a partner turned sending off: no pause notice" : "sending is off for another reason (no content change to tell her about)";
     await putSetting(env, PAUSE_RAISED_SETTING, null, "tlc_drip");
-    const reported = await reportStop(env, null);
+    const reported = await reportStop(env, null, plan ? "Old Learning Club words closed: the 2027 plan replaced them" : undefined);
     await appendEvent(env, { eventType: "tlc.send_paused", actorType: "system", actorId: "tlc_drip", objectType: "open_loop", objectId: SEND_PAUSE_LOOP, firmScope, payload: { loop: SEND_PAUSE_LOOP, cleared: true, ref: raised, open_loops: reported } });
-    return `brand ${gate.open ? "sending reopened" : chosen ? "sending turned off by a partner" : "words approved"}; ${SEND_PAUSE_LOOP} cleared (${reported})`;
+    return `brand ${plan ? "pause notice closed, the 2027 plan replaced those words" : gate.open ? "sending reopened" : chosen ? "sending turned off by a partner" : "words approved"}; ${SEND_PAUSE_LOOP} cleared (${reported})`;
   }
   // No notice, no reminder, and nothing written: the stop stays as it is until sending can go.
   if (nothingCanGo(settings, now)) return "paused; nobody is asked while nothing can go (brand sending is off, or it waits for its restart date)";
@@ -208,6 +211,8 @@ export async function applySendPauseApproval(
   const body = (await mailOf(message.body, message.mail)).text;
   const ref = SEND_PAUSE_REF_RE.exec(body)?.[0] ?? SEND_PAUSE_REF_RE.exec(message.subject)?.[0] ?? null;
   if (!ref) return { handled: false, ref: null, detail: "no send-pause reference" };
+  // Closed for good once the plan is loaded: a late reply to an old notice approves no old words.
+  if (await planLoaded(env)) return { handled: false, ref, detail: `${ref} is closed: the 2027 plan replaced those words; nothing approved` };
   const last = await getSetting(env, PAUSE_NOTICE_SETTING).then((v) => { try { return JSON.parse(v ?? "null") as PauseNotice | null; } catch { return null; } });
   if (!last || last.ref !== ref) return { handled: false, ref, detail: "not the current send-pause notice" };
   const from = (addressIn(message.fromHeader) ?? "").toLowerCase();
@@ -271,15 +276,24 @@ export async function answerRetiredApproveReply(
   const told = await env.WP_OS_DB.prepare("SELECT 1 FROM event_record WHERE event_type = 'tlc.reply_nothing_sent' AND object_id = ?1").bind(objectId).first();
   if (told) return `${ref}: already told today`;
   const { emailOwner } = await import("./learningClub");
+  // A pause notice asked her to approve words the 2027 plan has replaced: she is never asked for those again.
+  const closed = pauseRef !== null && await planLoaded(env);
   const sent = await emailOwner(env, {
     employee: "Wynn",
     email: {
       what: `TLC: your reply approved nothing \u00b7 ${ref}`,
-      tldr: `Your reply approved nothing and sent nothing to a brand. Approve it here: ${TLC_SEND_SWITCH_URL}`,
-      sections: [
-        { label: "Why", bullets: ["Replies to this kind of TLC email stopped approving anything on 14 December 2026", "The Learning Club page is the one place that approves"] },
-        { label: "What to do", bullets: [`Open ${TLC_SEND_SWITCH_URL} and approve or change it there`] },
-      ],
+      tldr: closed
+        ? "That notice is closed: the 2027 sponsor plan replaced those words. Your reply approved nothing and sent nothing to a brand."
+        : `Your reply approved nothing and sent nothing to a brand. Approve it here: ${TLC_SEND_SWITCH_URL}`,
+      sections: closed
+        ? [
+          { label: "Why", bullets: ["The 2027 sponsor plan replaced the words that notice asked about", "Each 2027 email is approved on the Learning Club page"] },
+          { label: "What to do", bullets: ["Nothing for that notice: those words will not be sent"] },
+        ]
+        : [
+          { label: "Why", bullets: ["Replies to this kind of TLC email stopped approving anything on 14 December 2026", "The Learning Club page is the one place that approves"] },
+          { label: "What to do", bullets: [`Open ${TLC_SEND_SWITCH_URL} and approve or change it there`] },
+        ],
       details: [`Ref ${ref}`, TLC_SEND_SWITCH_URL].join("\n"),
     },
     objectType: "tlc_drip",

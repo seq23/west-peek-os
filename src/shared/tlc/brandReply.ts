@@ -10,7 +10,7 @@
  *                                       a day, with their message and the draft word for word.
  * Pure: the worker stores, drafts and sends.
  */
-import { TLC_SAMPLES_OFFER, TLC_TIERS, TLC_TIER_KEYS, replyLooksLikeNo } from "./learningClub";
+import { TLC_SAMPLES_OFFER, TLC_TIERS, replyLooksLikeNo } from "./learningClub";
 import { namesAnAddress } from "./ownerInstruction";
 import { WORD_LISTS, type InboundRead } from "../intake/inboundRead";
 
@@ -317,15 +317,12 @@ export function stageAfterReply(intent: BrandReplyIntent, from: string): string 
 }
 
 /**
- * The levels and prices as a brand reads them: that brand's own levels when given (the sheet's, per event, lowest
- * first), else the cash levels any brand may see. Never Title or in-kind unless the brand's levels carry them.
+ * The one level as a brand reads it: the sheet's own words and price when given, else the level with no price.
  */
 export function tierLines(levels?: ReadonlyArray<{ label: string; priceUsd: number | null; head: string; adds: readonly string[] }>): string[] {
-  if (levels) return levels.map((l) => `${l.label}, ${l.priceUsd ? `$${l.priceUsd.toLocaleString("en-US")} per event` : "in kind"}: ${l.head ? `${l.head} ` : ""}${l.adds.join("; ")}`);
-  return TLC_TIER_KEYS.filter((k) => k !== "TITLE" && k !== "PRODUCT").map((k) => {
-    const t = TLC_TIERS[k];
-    return `${t.label}, $${t.priceUsd!.toLocaleString("en-US")} per event: ${t.gets}`;
-  });
+  if (levels) return levels.map((l) => `${l.label}, ${l.priceUsd ? `$${l.priceUsd.toLocaleString("en-US")} per event` : "price on request"}: ${l.head ? `${l.head} ` : ""}${l.adds.join("; ")}`);
+  // Without the private plan row there is no price to print, and none is invented.
+  return [`${TLC_TIERS.TITLE.label}, price on request: ${TLC_TIERS.TITLE.gets}`];
 }
 
 export interface ReplyDraftInput {
@@ -462,7 +459,7 @@ export function fallbackReplyBody(i: ReplyDraftInput, monthWords: (m: string) =>
     "",
     `Thank you for coming back to me. The Learning Club is a small, hands-on room in New York: in ${monthWords(i.month)} the club is ${i.topic}, and guests spend the evening making something with their own hands.`,
     "",
-    "What I have in mind is a partnership at one of these levels, shaped around what your team wants from the room:",
+    "What I have in mind is the Title sponsor place for the evening, shaped around what your team wants from the room:",
     ...tierLines().map((l) => `- ${l}`),
     "",
     call,

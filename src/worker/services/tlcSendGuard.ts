@@ -17,7 +17,8 @@ import {
 } from "../../shared/tlc/learningClub";
 import type { Env } from "../env";
 import { oldFollowUpRefusal } from "./tlcFollowUpWords";
-import { isPlanDeal, planRefusal } from "./tlcWords";
+import { isPlanDeal, planLoaded, planRefusal, WHY_OLD_PLAN } from "./tlcWords";
+import { offersOldSeries } from "../../shared/tlc/pitch";
 import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
 
@@ -73,8 +74,28 @@ export async function brandMailRefusal(
     if (link?.kind === "DRIP" && deals[0] && isRoleInbox(deals[0].contact_email) && !isExemptContactSource(deals[0].contact_source_url)) {
       return { code: "tlc_shared_inbox", reason: `"${request.destination.trim().toLowerCase()}" is a shared inbox, not a named person; a first approach goes only to a person's own address` };
     }
-    const payload = JSON.parse(request.payload_json) as { subject?: string; text?: string; body?: string };
+    const payload = JSON.parse(request.payload_json) as { subject?: string; text?: string; body?: string; attachments?: Array<{ filename?: string }> };
     const words = `${payload.subject ?? ""}\n${payload.text ?? payload.body ?? ""}`;
+    // NOTHING OF THE OLD PLAN GOES, by any route: a redraft, a repair, or an approval given before the plan.
+    if (offersOldSeries(words)) return { code: "tlc_not_approved_text", reason: "it offers the old six-evening series, which is not in the 2027 plan, so it does not go" };
+    // The old sample sheet prints a series of six on page 2, so it does not leave as an attachment either.
+    const files = (Array.isArray(payload.attachments) ? payload.attachments : []).map((a) => String(a?.filename ?? ""));
+    for (const d of files.length ? deals : []) {
+      const sheet = await env.WP_OS_DB.prepare("SELECT pdf_name FROM tlc_samples WHERE deal_id = ?1 AND pdf_name IS NOT NULL").bind(d.id).all<{ pdf_name: string }>();
+      if ((sheet.results ?? []).some((r) => files.includes(r.pdf_name))) return { code: "tlc_not_approved_text", reason: "it attaches the old sample sheet, which shows a series of six, so it does not go" };
+    }
+    let loaded = false;
+    for (const d of deals) loaded ||= await isPlanDeal(env, d.id);
+    if (deals.length > 0 && await planLoaded(env)) {
+      // No words of its own, or the old "you said yes" pitch: the old plan either way.
+      if (!loaded || link?.kind === "PITCH") return { code: "tlc_not_approved_text", reason: WHY_OLD_PLAN };
+      // A reply drafted before this brand's words were stored was written under the old plan.
+      if (link?.kind === "REPLY" && await env.WP_OS_DB.prepare(
+        "SELECT 1 AS x FROM external_effect_request WHERE id = ?1 AND created_at < (SELECT MIN(loaded_at) FROM tlc_words WHERE deal_id = ?2)",
+      ).bind(request.id, link.deal_id).first()) {
+        return { code: "tlc_not_approved_text", reason: "this reply was drafted before the 2027 words were loaded, so it does not go; it needs writing again" };
+      }
+    }
     for (const d of deals) {
       // The template's own words are not a leak, even where the research note happens to use them too.
       const own = dripEmail({ step: 0, brand: d.brand, contactName: d.contact_name, topic: d.topic ?? "", month: d.month, eventDate: d.event_date, seats: seatsOf(d) }).text;

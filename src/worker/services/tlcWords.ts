@@ -51,9 +51,23 @@ const WHY_CHANGED = "the words changed after this was approved, so neither versi
 const WHY_NO_FIRST = "email 1 did not go to this address on her approval, so no follow-up goes to it";
 const WHY_ADDRESS_CHANGED = "the brand's email address changed after this was written, so it does not go to the old one";
 
+/** The follow-ups an email-1 request carries, exactly as approving it approves them. PURE. */
+export function followupsOf(payloadJson: string | null | undefined): Array<{ step: number; text: string }> {
+  try {
+    const list = (JSON.parse(payloadJson ?? "{}") as { followups?: unknown }).followups;
+    return Array.isArray(list) ? list.filter((f): f is { step: number; text: string } => typeof f?.step === "number" && typeof f?.text === "string") : [];
+  } catch { return []; }
+}
+
 export async function isPlanDeal(env: Env, dealId: string): Promise<boolean> {
   return (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_words WHERE deal_id = ?1 LIMIT 1").bind(dealId).first()) !== null;
 }
+
+/** The 2027 plan is in force once any brand's words are stored: from then on nothing of the old pitch is written or sent. */
+export async function planLoaded(env: Env): Promise<boolean> {
+  return (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_words LIMIT 1").first()) !== null;
+}
+export const WHY_OLD_PLAN = "the 2027 plan's words are loaded and this brand has none, so nothing of the old plan is written or sent to it";
 
 /** All four emails, or null: a sequence with a missing email is never started. Each ends with the mailing address. */
 export async function dealWords(env: Env, dealId: string): Promise<DealWords | null> {

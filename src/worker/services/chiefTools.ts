@@ -277,8 +277,8 @@ const refused = (code: string, status: number) => reply({ ok: false, code }, sta
  */
 export async function teamResults(env: Env, now: Date = new Date()) {
   const { results } = await env.WP_OS_DB.prepare(
-    `SELECT e.month, e.topic, e.event_date, CASE WHEN e.pilot = 1 AND e.status NOT IN ('DONE', 'CANCELLED') THEN 'PILOT' ELSE e.status END AS status,
-            CASE WHEN e.pilot = 1 THEN NULL ELSE e.go_no_go_date END AS go_no_go_date, e.dropped_reason,
+    `SELECT e.month, e.topic, CASE WHEN e.confirmed_date IS NULL THEN NULL ELSE e.event_date END AS event_date, CASE WHEN e.pilot = 1 AND e.status NOT IN ('DONE', 'CANCELLED') THEN 'PILOT' ELSE e.status END AS status,
+            CASE WHEN e.pilot = 1 OR e.confirmed_date IS NULL THEN NULL ELSE e.go_no_go_date END AS go_no_go_date, e.dropped_reason,
             COALESCE(SUM(d.hold_reason = 'NEEDS_NAME' AND d.stop_reason IS NULL), 0) AS held_until_someone_is_named,
             COUNT(d.first_sent_at) AS brands_emailed,
             COALESCE(SUM(d.first_sent_at IS NOT NULL AND TRIM(COALESCE(d.contact_name, '')) = ''), 0) AS emailed_with_no_named_person,

@@ -2,7 +2,7 @@ import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createTestDb, disposeTestDb, makeTestEnv, splitSqlStatements, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, splitSqlStatements, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import type { Env } from "../src/worker/env";
@@ -67,6 +67,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await setPlanMoney(env);
   await run("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES ('fu_sequoia_taylor', 'sequoia@westpeek.ventures', 'Sequoia Taylor', 'ACTIVE')");
   await run("UPDATE tlc_must_pitch SET removed_at = '2026-12-01' WHERE removed_at IS NULL");
   const backup = JSON.stringify({ topic: "Find Your Voice: AI for creators", angle: "Guests make a short piece with AI tools.", packet: { hands_on: "Each guest makes a short piece." }, categories: [{ category: "Voice AI", why: "fits", example_brands: [] }], seats_min: 30, seats_max: 40 });
@@ -326,6 +327,8 @@ describe("3 · February is a free pilot", () => {
   it("without the pilot mark the same days switch and then drop it, and March keeps that rule", async () => {
     await runTlcDaily(env, NOW);
     expect((await event("2027-02")).topic).toBe("Find Your Voice: AI for creators");
+    expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(false); // no confirmed date yet
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date").run();
     expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(true);
     await migrate0331();
     expect(await applyGoNoGo(env, await event("2027-03"), new Date("2027-01-28T13:30:00Z"))).toBe(true);
@@ -335,7 +338,7 @@ describe("3 · February is a free pilot", () => {
     await migrate0331();
     await prospect("febbrand", { ...MAYA, event_id: "tlc_2027-02" });
     expect((await promoteProspects(env, NOW, "west-peek", fetch, yes)).promoted).toEqual([expect.stringMatching(/^febbrand/)]);
-    const view = (pilot: boolean) => ({ topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
+    const view = (pilot: boolean) => ({ priceUsd: 4321, topic: "Find Your Voice", angle: "x", month: "2027-02", eventDate: "2027-02-11", slot: "EVENING", whyNow: null, sources: [], categories: [], handsOn: null, takeHome: null, recap: null, ...(pilot ? { pilot } : {}) });
     expect(renderBrandPitch(view(true))).toContain(PILOT_WORDS);
     expect(renderBrandPitch(view(true))).not.toMatch(/\$\d/);
     expect(renderBrandPitch(view(true))).not.toMatch(/25\+|your goals|your product/);
@@ -395,6 +398,8 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
   beforeEach(async () => {
     await emailed("pine", { brand: "Pinecone", contact_name: "Mo Diaz", contact_email: "mo@pine.example", stop_reason: "REPLIED", next_send_at: null, people_json: JSON.stringify({ "ana@pine.example": { name: "Ana Ruiz", role: "VP Marketing" } }) });
     await insert("tlc_brand_reply", price);
+    // An invitation names a date, so it is written only once a room has confirmed one.
+    await t.db.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE id = 'tlc_2027-02'").run(); // February is the pilot once 0331 runs
   });
   const invite = () => t.db.prepare("SELECT * FROM tlc_brand_reply WHERE kind = ?1").bind(PILOT_INVITE).all<Record<string, string>>().then((r) => r.results);
 
@@ -420,6 +425,8 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
     await run("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
     const { applyBrandReplyApproval } = await import("../src/worker/services/tlcBrandReply");
+    // As drafted it still asks about the quarterly series, which the next test holds back; drop that line here.
+    await run("UPDATE tlc_brand_reply SET draft_body = replace(draft_body, ?1, '') WHERE kind = ?2", "And is the quarterly series still interesting to you? A one-line reply is plenty.", PILOT_INVITE);
     const row = (await invite())[0]!;
     const queries: string[] = [];
     const thread = async (_e: Env, w: { query: string } | { id: string }) => { queries.push(JSON.stringify(w)); return { threadId: "th_1", messageId: "<their-msg@mail.example>", references: [], subject: "Re: hello" } as never; };
@@ -428,6 +435,37 @@ describe("4 · Pinecone gets one invitation, drafted for her", () => {
     expect(said.handled).toBe(true);
     expect(queries.join()).toContain("rfc822msgid:their-msg@mail.example\"");
     expect(toBrands().map((s) => s.to)).toEqual(["ana@pine.example"]);
+  });
+
+  it("as drafted it does not go even on her yes: it still asks about the old quarterly series", async () => {
+    await migrate0331();
+    await run("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')");
+    await run("INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
+    const { applyBrandReplyApproval } = await import("../src/worker/services/tlcBrandReply");
+    const row = (await invite())[0]!;
+    expect(row.draft_body).toContain("quarterly series");
+    const said = await applyBrandReplyApproval(env, { fromHeader: "Her <sequoia@westpeek.ventures>", authenticationResults: `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek.ventures header.s=s1; spf=pass smtp.mailfrom=sequoia@westpeek.ventures; dmarc=pass header.from=westpeek.ventures`, subject: `Re: ${row.notice_ref}`, body: `approved\n\nRef ${row.notice_ref}` }, { now: at(0.1), mailbox: null, thread: async () => ({ threadId: "th_1", messageId: "<their-msg@mail.example>", references: [], subject: "Re: hello" }) as never });
+    expect(said.detail).toContain("old six-evening series");
+    expect(toBrands()).toEqual([]);
+  });
+
+  it("waits, written to nobody, while no room has confirmed the date", async () => {
+    await migrate0331();
+    await run("UPDATE tlc_event SET confirmed_date = NULL WHERE pilot = 1");
+    await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
+    expect(await invite()).toEqual([]);
+    const order = await t.db.prepare("SELECT value FROM tlc_setting WHERE key LIKE 'brand_pilot_invite:%'").first<{ value: string }>();
+    expect(order!.value).toContain("ARMED");
+  });
+
+  it("is cancelled once the 2027 plan's words are loaded", async () => {
+    await migrate0331();
+    await run("INSERT INTO tlc_words (deal_id, slot, subject, body) VALUES ('pine', 'E1', 'A made-up question', 'A made-up note.')");
+    await processBrandReplies(env, NOW, "west-peek", { mailbox: null });
+    expect(await invite()).toEqual([]);
+    const order = await t.db.prepare("SELECT value FROM tlc_setting WHERE key LIKE 'brand_pilot_invite:%'").first<{ value: string }>();
+    expect(order!.value).toContain("the 2027 plan replaced this invitation");
   });
 
   it("is cancelled when they wrote back or no pilot is coming", async () => {
@@ -450,6 +488,7 @@ describe("5 · the roundup and the team's results tell the truth", () => {
     await prospect("b");
     await emailed("inbox");
     await drip();
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE month = '2027-03'").run(); // March has its room
     const r = await buildRoundup(env, NOW);
     const all = r.sections.flatMap((s) => s.bullets).join("\n");
     expect(all).toMatch(/2 listed brands wait for a named person, and the emails to 1 more are held/);

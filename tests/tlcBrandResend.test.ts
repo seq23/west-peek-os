@@ -159,6 +159,16 @@ describe("the same email again, once, after 7 quiet days, on her word", () => {
     expect(toBrand).toHaveLength(1);
   });
 
+  it("an email that went with the old series wording is never sent again, armed or not", async () => {
+    const a = await armed("tld_series", "Series Co", "pat@seriesco.example");
+    await env.WP_OS_DB.prepare("UPDATE external_effect_request SET payload_json = json_set(payload_json, '$.text', json_extract(payload_json, '$.text') || ?2) WHERE id = (SELECT effect_request_id FROM tlc_brand_reply WHERE id = ?1)")
+      .bind(a.id, "\n\nWe could also run a series of six.").run();
+    expect(await resendUnanswered(env, days(7), "west-peek", true)).toContain("old six-evening series");
+    expect(toBrand).toHaveLength(0);
+    // Parked, so the later cases count only their own order.
+    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(`${RESEND_SETTING_PREFIX}${a.id}`).run();
+  });
+
   it("an answer nobody armed is never sent again, however long the brand is quiet", async () => {
     expect(await answered("tld_unarmed", "Unarmed Co", "pat@unarmedco.example")).toContain("sent from");
     toBrand.length = 0;

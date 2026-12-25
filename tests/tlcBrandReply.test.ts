@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
-import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText, runDrip } from "../src/worker/services/learningClub";
@@ -68,6 +68,7 @@ const mailbox = gmailReadStub();
 beforeAll(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled" } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT } as Env;
+  await setPlanMoney(env);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const b = JSON.parse(String(init?.body)) as { to: string | string[]; from: string; subject: string; text: string; reply_to?: string | string[]; attachments?: Array<{ filename: string }> };
@@ -436,15 +437,16 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(pageHtml).toContain("Making it remember");
     sends.length = 0;
     const ref = await refOf("tld_samp");
-    expect((await approve(e, ref, { samples: { renderPdf } })).handled).toBe(true);
+    const said = await approve(e, ref, { samples: { renderPdf } });
+    expect(said.handled).toBe(true);
     // ONE PDF, made from exactly what the page showed.
     expect(rendered).toHaveLength(1);
     expect(sheets(rendered[0]!)).toBe(sheets(pageHtml));
-    const toBrand = sends.filter((x) => x.to.includes("sample.example"));
-    expect(toBrand).toHaveLength(1);
-    expect(toBrand[0]!.text).toContain("The Learning Club - Build Your First AI Agent - Sample Co.pdf");
+    // This sheet and its covering words are from the old series plan, so even her yes does not send them.
+    expect(said.detail).toContain("old six-evening series");
+    expect(sends.filter((x) => x.to.includes("sample.example"))).toHaveLength(0);
     const row = (await e.WP_OS_DB.prepare("SELECT state, pdf_r2_key, pdf_name FROM tlc_samples WHERE deal_id = 'tld_samp'").first<{ state: string; pdf_r2_key: string | null; pdf_name: string }>())!;
-    expect(row.state).toBe("SENT");
+    expect(row.state).not.toBe("SENT");
     expect(row.pdf_r2_key).toBeTruthy();
     expect(row.pdf_name).toBe("The Learning Club - Build Your First AI Agent - Sample Co.pdf");
     // A second "approved" sends nothing again and makes no second PDF.
@@ -650,15 +652,17 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(rendered).toHaveLength(1);
     expect(sheets(rendered[0]!)).toBe(sheets(draftPage));
     expect(sheets(draftPage)).not.toBe("");
-    const toBrand = sends.filter((x) => x.to.includes("harbor.example"));
-    expect(toBrand).toHaveLength(1);
+    // The PDF is made, but its words and sheet are from the old series plan, so the retry holds it: nothing to the
+    // brand, no further try, and she is told (an approved answer is never dropped quietly).
+    expect(sends.filter((x) => x.to.includes("harbor.example"))).toHaveLength(0);
+    expect(sends.filter((x) => /Harbor Tools: NOT sent \(it (offers the old six-evening series|attaches the old sample sheet)/.test(x.text))).toHaveLength(1);
+    const refused = (await e.WP_OS_DB.prepare("SELECT state, send_retry_due FROM tlc_brand_reply WHERE deal_id = 'tld_final' ORDER BY created_at DESC LIMIT 1").first<{ state: string; send_retry_due: string | null }>())!;
+    expect(refused).toMatchObject({ state: "FAILED", send_retry_due: null });
     // Named from the CURRENT title, never the old one.
-    expect(toBrand[0]!.text).toContain("The Learning Club - Agents at Work - Harbor Tools.pdf");
-    expect(toBrand[0]!.text).not.toContain("Build Your Own AI Agent - Harbor Tools.pdf");
+    expect((await samplesForDeal(e, "tld_final"))!.pdf_name).toBe("The Learning Club - Agents at Work - Harbor Tools.pdf");
+    // A sheet that went before the change (set by hand here) is still shown and never touched.
+    await e.WP_OS_DB.prepare("UPDATE tlc_samples SET state = 'SENT', sent_at = '2026-10-30T15:00:00.000Z' WHERE deal_id = 'tld_final'").run();
     const done = (await samplesForDeal(e, "tld_final"))!;
-    expect(done.state).toBe("SENT");
-    expect(done.pdf_name).toBe("The Learning Club - Agents at Work - Harbor Tools.pdf");
-    expect((await e.WP_OS_DB.prepare("SELECT state FROM tlc_brand_reply WHERE deal_id = 'tld_final' ORDER BY created_at DESC LIMIT 1").first<{ state: string }>())!.state).toBe("SENT");
     // The sent link shows exactly what the brand received: the stored PDF, byte for byte, never the template re-rendered.
     const sentPage = await openPreview(e, url);
     expect(sentPage.headers.get("content-type")).toBe("application/pdf");
@@ -807,10 +811,10 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(sends.filter((x) => x.to.includes("flow.example"))).toHaveLength(1);
     // They pick a level: the confirmation, with a one-page agreement and the invoice, for her approval.
     sends.length = 0;
-    await take(e, "tld_flow", "Let's go with Presenting partner.", "f-2@flow.example", { samples: render });
+    await take(e, "tld_flow", "Let's go with the Title sponsor.", "f-2@flow.example", { samples: render });
     const c = (await e.WP_OS_DB.prepare("SELECT kind, tier, draft_body, attachments_json FROM tlc_brand_reply WHERE deal_id = 'tld_flow' AND kind = 'CONFIRM'").first<{ kind: string; tier: string; draft_body: string; attachments_json: string }>())!;
-    expect(c.tier).toBe("PRESENTING");
-    expect(c.draft_body).toContain("we're thrilled to have Flow Co as Presenting partner. Attached are a one-page agreement and the invoice.");
+    expect(c.tier).toBe("TITLE");
+    expect(c.draft_body).toContain("we're thrilled to have Flow Co as Title sponsor. Attached are a one-page agreement and the invoice.");
     expect((JSON.parse(c.attachments_json) as Array<{ name: string }>).map((f) => f.name)).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
     await sendReplyApprovals(e, MON);
     expect(sends.find((x) => x.subject.startsWith("Flow Co Agreement"))!.files).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
@@ -821,7 +825,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     const toBrand = sends.filter((x) => x.to.includes("flow.example"));
     expect(toBrand).toHaveLength(1);
     expect(toBrand[0]!.text).toContain("Flow Co - agreement.pdf");
-    expect(await e.WP_OS_DB.prepare("SELECT stage, tier, cash_offer_usd FROM tlc_deal WHERE id = 'tld_flow'").first()).toEqual({ stage: "AGREED", tier: "PRESENTING", cash_offer_usd: 15000 });
+    expect(await e.WP_OS_DB.prepare("SELECT stage, tier, cash_offer_usd FROM tlc_deal WHERE id = 'tld_flow'").first()).toEqual({ stage: "AGREED", tier: "TITLE", cash_offer_usd: 4321 });
     sends.length = 0;
     await approve(e, ref);
     expect(sends.filter((x) => x.to.includes("flow.example"))).toHaveLength(0);

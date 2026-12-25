@@ -7,9 +7,8 @@ import { HANDS_OFF_SETTING, namesAPrice } from "./handsOff";
  * WEST PEEK ROOMS — THE LEARNING CLUB (TLC) EDITION. Owner-approved 22 Oct 2026.
  *
  * In-person learning clubs: 25 to 100+ people deep-diving ONE topic, in New York City only, one event a
- * month, the first in January 2027, selling from early November 2026. Paid for by brand sponsors;
- * every attendee buys a $10 ticket (owner, 22 Oct 2026: "proof to sponsors of real intent and
- * spending"). This file is the whole rulebook as code — the money rule, the go-ahead rule, the
+ * month, the first in 2027. Paid for by one level of brand sponsor (Title sponsor); guests come free
+ * (the 2027 plan, owner, 24 Dec 2026: shared/tlc/sponsorPlan.ts). This file is the whole rulebook as code — the money rule, the go-ahead rule, the
  * drip, the deal stages, the booking pack, the escalation email, the one-pager — so a test can read
  * every rule and no prose document governs anything on its own.
  *
@@ -22,7 +21,7 @@ import { HANDS_OFF_SETTING, namesAPrice } from "./handsOff";
  *
  * THE HARD RULES (each one is enforced below or in the worker, and `validate:tlc` reads them):
  *   1. AGENTS NEVER SPEND MONEY. Hosts, venues, food, materials and photographers are OPTIONS sent
- *      to the partners, who book and pay. Money IN (tickets, sponsor invoices) is fine.
+ *      to the partners, who book and pay. Money IN (sponsor invoices) is fine.
  *   2. NOTHING SENDS TO A BRAND until the owner has approved the one-pager mock AND the sales
  *      playbook, and the brand-send switch (`tlc_setting.brand_send`, default 'off') is on, and the
  *      platform's external-email switch is on. Every send is still an approved external effect.
@@ -37,7 +36,7 @@ export const TLC_SEATS = { min: 25, max: 40 } as const;
 /**
  * WHAT A BRAND IS TOLD ABOUT THE ROOM (owner, 30 Oct 2026, the approved samples template): 25 to 100+ guests, sized to
  * the brand's goals. The samples PDF and the brand pitch PDF say this (an email says 25+, below); TLC_SEATS above stays the
- * internal planning default (tickets, food, the go-check), never a number a brand is told.
+ * internal planning default (food, the go-check), never a number a brand is told.
  */
 export const BRAND_ROOM = { min: 25, top: "100+" } as const;
 /** Owner, 6 Nov 2026: never promise more than 25; imply 25+ ("rooms of 25+, sized to your goals"). Materials say it too. */
@@ -52,7 +51,7 @@ export const BRAND_EMAIL_ROOM_WORDS = `${BRAND_ROOM.min}+`;
 /**
  * THE ROOM IS SIZED TO THE SPONSORS (owner, 22 Oct 2026). 25–40 is the DEFAULT; the partners set
  * each club's own size on the event (60, 100, 150…), and everything that speaks of the room reads
- * the event's value: the drip, both one-pagers, the booking pack, the ticket cap and the go-check.
+ * the event's value: the drip, both one-pagers, the booking pack and the go-check.
  */
 export type Seats = { min: number; max: number };
 export function seatsOf(ev: { seats_min?: number | null; seats_max?: number | null } | null | undefined): Seats {
@@ -61,28 +60,6 @@ export function seatsOf(ev: { seats_min?: number | null; seats_max?: number | nu
   return { min, max };
 }
 export const seatsWords = (s: Seats): string => (s.min === s.max ? `${s.min}` : `${s.min}–${s.max}`);
-/** Every attendee pays to be there. $10, never more (owner, 22 Oct 2026). */
-export const TLC_TICKET_PRICE_USD = 10;
-export const TLC_TICKET_PRICE_MAX_USD = 10;
-/**
- * The processing fee assumed on each ticket until the payment tool reports the real one: the
- * common card rate (2.9% + $0.30). A ticket row carries its own fee when the payment tool gives
- * one, and that number wins.
- */
-export const TLC_TICKET_FEE = { percent: 0.029, fixedUsd: 0.3 } as const;
-/**
- * THE MONEY PER CLUB (owner's ruling, 22 Oct 2026, replacing the $5,000 cost cap): raise $25,000
- * from sponsors, spend up to $15,000 (venue, food, decor, materials), net $10,000. An in-kind venue
- * or product lowers cost; it is never part of the $25,000. Sponsor amounts and counts are never
- * capped. The $7,500 floor stays as the ESCALATION line: under it at a go-check, Sequoia hears.
- */
-export const TLC_NET_TARGET_USD = 10_000;
-/** The escalation line: sponsor net under $7,500 at a go-check escalates. */
-export const TLC_NET_FLOOR_USD = 7_500;
-export const TLC_SPONSOR_GOAL_USD = 25_000;
-export const TLC_COST_BUDGET_USD = 15_000;
-/** @deprecated name kept for readers; it is the $15,000 cost budget now. */
-export const TLC_COST_CAP_USD = TLC_COST_BUDGET_USD;
 export const TLC_FIRST_MONTH = "2027-01";
 export const TLC_TOPICS_AHEAD = 3;
 /** Days before the event the go-ahead is checked. */
@@ -105,76 +82,19 @@ export const TLC_DRIP_GRACE_DAYS = 1;
 export const TLC_SPONSOR_CATEGORIES = { min: 5, max: 10 } as const;
 
 /**
- * WHAT A BRAND PAYS (owner's rulings, 22 Oct 2026). Partner $5,000; Lead partner $10,000; Presenting
- * partner $15,000 ("Presented by" billing and top placement); Product partner, in kind: product for
- * the night instead of cash (its value is cost relief, NEVER counted toward the $25,000). A deal may
- * also carry any custom amount; neither the size nor the number of partners is capped. There is NO
- * category exclusivity: no copy, prompt or agreement may promise one.
+ * ONE LEVEL (owner, 24 Dec 2026): Title sponsor. One signed sponsor is enough for an evening to go ahead; the limits
+ * on who may sign are in sponsorPlan.ts. The price is in the private plan row, never here. Guests come free.
  */
 export const TLC_TIERS = {
-  TITLE: { label: "Title partner", priceUsd: 25_000 as number | null, gets: 'The whole room is yours: "The Learning Club: <topic>, with <Brand>". The only cash partner that night, and first say on the format.' },
-  PARTNER: { label: "Partner", priceUsd: 5_000 as number | null, gets: "Named on the invitation and on the day, your product in guests' hands during the hands-on hour where it fits, photographs for your channels, opt-in leads, and a recap with the numbers." },
-  LEAD: { label: "Lead partner", priceUsd: 10_000 as number | null, gets: "Everything in Partner, plus the hands-on segment built around your product, five minutes to the room, and first placement among partners." },
-  PRESENTING: { label: "Presenting partner", priceUsd: 15_000 as number | null, gets: 'Everything in Lead, plus "Presented by <Brand>" on the invitation, signage and recap.' },
-  PRODUCT: { label: "Product partner (in kind)", priceUsd: null as number | null, gets: "Your product in guests' hands during the hands-on hour; named on the invitation." },
+  TITLE: { label: "Title sponsor", priceUsd: null as number | null, gets: "Title sponsor on the invitation, on the night and in the recap, your product in what guests make, photographs and a recap." },
 } as const;
 export type TlcTier = keyof typeof TLC_TIERS;
-/** Listed in price order everywhere (owner, 4 Nov 2026): lowest first; the in-kind level, where a brand may see it, after the cash ones. */
-export const TLC_TIER_KEYS: readonly TlcTier[] = ["PARTNER", "LEAD", "PRESENTING", "TITLE", "PRODUCT"];
-/** Tiers that bring cash toward the goal. */
-export const TLC_CASH_TIERS: readonly TlcTier[] = ["TITLE", "PARTNER", "LEAD", "PRESENTING"];
-/**
- * THE TITLE PARTNER IS THE ONLY CASH SPONSOR THAT NIGHT (owner, 22 Oct 2026). Not a general
- * exclusivity policy: it follows only from one brand buying the whole room. In-kind product partners
- * only with the title partner's OK. Returns why a deal may not be agreed, or null.
- */
-export function titleConflict(agreed: ReadonlyArray<{ id: string; tier: string | null }>, candidate: { id: string; tier: string | null }): string | null {
-  const others = agreed.filter((d) => d.id !== candidate.id);
-  const otherCash = others.filter((d) => d.tier !== "PRODUCT");
-  if (candidate.tier === "TITLE" && otherCash.length) return "a Title partner is the only cash partner that night, and another cash partner is already agreed";
-  if (candidate.tier !== "PRODUCT" && others.some((d) => d.tier === "TITLE")) return "this club has a Title partner, the only cash partner that night";
-  return null;
-}
+export const TLC_TIER_KEYS: readonly TlcTier[] = ["TITLE"];
+/** Levels that bring cash. */
+export const TLC_CASH_TIERS: readonly TlcTier[] = ["TITLE"];
 export function isTlcTier(v: unknown): v is TlcTier {
   return typeof v === "string" && (TLC_TIER_KEYS as readonly string[]).includes(v);
 }
-/** Cash a tier brings toward the $25,000 goal; a product partner brings none (cost relief only). */
-export function tierCashUsd(tier: TlcTier | null | undefined): number {
-  return tier ? TLC_TIERS[tier].priceUsd ?? 0 : TLC_TIERS.PARTNER.priceUsd!;
-}
-/** The cash a club needs from sponsors: $25,000 (= $15,000 cost budget + $10,000 net). */
-export const TLC_SPONSOR_CASH_TARGET_USD = TLC_SPONSOR_GOAL_USD;
-export const TLC_PARTNERS_TO_TARGET = Math.ceil(TLC_SPONSOR_GOAL_USD / TLC_TIERS.PARTNER.priceUsd!);
-const k = (n: number): string => `$${n.toLocaleString("en-US")}`;
-export const TLC_TARGET_PATH = `Raise ${k(TLC_SPONSOR_GOAL_USD)} from sponsors, spend up to ${k(TLC_COST_BUDGET_USD)}, net ${k(TLC_NET_TARGET_USD)}. Two routes: one Title partner at ${k(TLC_TIERS.TITLE.priceUsd!)}; or a mix: at least ${TLC_PARTNERS_TO_TARGET} partners at ${k(TLC_TIERS.PARTNER.priceUsd!)}, or larger sponsors at ${k(TLC_TIERS.LEAD.priceUsd!)}–${k(TLC_TIERS.PRESENTING.priceUsd!)}, or any mix that reaches ${k(TLC_SPONSOR_GOAL_USD)}. In-kind venue or product lowers cost and never counts toward it.`;
-/** The season option (internal recommendation only): the same brand on all three months of a quarter. */
-export function seasonOption(): string {
-  const t = (x: TlcTier) => `${TLC_TIERS[x].label} ${k(3 * TLC_TIERS[x].priceUsd!)}`;
-  return `Season (recommendation, never in the brand pitch): offer a brand that says yes to one month all three months of the quarter: ${t("PARTNER")}, ${t("LEAD")}, ${t("PRESENTING")}, or ${t("TITLE")} for the season.`;
-}
-
-/**
- * PACE (owner, 22 Oct 2026: escalate if committed dollars are behind pace). Before the 21- and
- * 14-day go-checks, two pace checks: by 60 days out at least 40% of the $25,000 goal is agreed
- * ($10,000), by 42 days out at least 60% ($15,000). Behind pace, Sequoia is told; nothing else moves.
- */
-export const TLC_PACE_CHECKS: ReadonlyArray<{ daysOut: number; share: number }> = [
-  { daysOut: 60, share: 0.4 },
-  { daysOut: 42, share: 0.6 },
-];
-export function paceCheck(daysOut: number, committedCashUsd: number, goalUsd: number = TLC_SPONSOR_GOAL_USD): { checkpoint: number; neededUsd: number; behind: boolean } | null {
-  const c = TLC_PACE_CHECKS.find((p) => p.daysOut === daysOut);
-  if (!c) return null;
-  const neededUsd = Math.round(goalUsd * c.share);
-  return { checkpoint: c.daysOut, neededUsd, behind: committedCashUsd < neededUsd };
-}
-
-/** A club's own sponsor goal (the partners may change it on the event); its cost budget is that goal less the $10,000 net. */
-export function goalOf(ev: { sponsor_goal_usd?: number | null } | null | undefined): { goalUsd: number; costBudgetUsd: number } {
-  const goalUsd = ev?.sponsor_goal_usd && ev.sponsor_goal_usd > TLC_NET_TARGET_USD ? ev.sponsor_goal_usd : TLC_SPONSOR_GOAL_USD;
-  return { goalUsd, costBudgetUsd: goalUsd - TLC_NET_TARGET_USD };
-}
-
 /**
  * SPONSORS IN A CLUB ARE COMPLEMENTARY, NEVER COMPETITORS (owner, 22 Oct 2026). A month's categories
  * are one of each kind of product that would compete; two categories in the same family (two drink
@@ -282,13 +202,13 @@ export function frontierConflict(yesDeals: ReadonlyArray<{ id: string; frontier:
 }
 
 /**
- * WHEN AN IDEA MAY BE A PRIMARY (owner, 22 Oct 2026). Every club must raise $25,000, so:
+ * WHEN AN IDEA MAY BE A PRIMARY (owner, 22 Oct 2026). Every club needs a signed sponsor, so:
  *  - an idea with an `earliest_month` waits for that month (hands-on ideas with a designed AI
  *    angle: from April 2027, chosen on their merits like any alternative);
  *  - a topic that is NOT about AI and carries NO designed AI angle may be a primary only after at
- *    least 6 TLC clubs have each raised $25,000 in cash. Even then its slate must reach $25,000.
+ *    least 6 TLC evenings have each had a signed sponsor.
  */
-/** Owner correction, 22 Oct 2026: six clubs, each with $25,000 raised in cash, before a no-AI-angle topic may be a primary. */
+/** Six evenings, each with a signed sponsor, before a no-AI-angle topic may be a primary. */
 export const TLC_FUNDED_EVENTS_BEFORE_NON_AI = 6;
 export function hasAiAngle(packet: { ai_angle?: unknown; ai_segment?: unknown } | null | undefined): boolean {
   return [packet?.ai_angle, packet?.ai_segment].some((x) => typeof x === "string" && x.trim().length > 0);
@@ -300,7 +220,7 @@ export function ideaEligibility(
 ): { eligible: boolean; why: string | null } {
   if (idea.earliest_month && month < idea.earliest_month) return { eligible: false, why: `not before ${idea.earliest_month}` };
   if (!isAiTopic(idea.topic) && !hasAiAngle(idea.packet) && fundedEvents < TLC_FUNDED_EVENTS_BEFORE_NON_AI) {
-    return { eligible: false, why: `no AI angle: waits until ${TLC_FUNDED_EVENTS_BEFORE_NON_AI} clubs have each raised $${TLC_SPONSOR_GOAL_USD.toLocaleString("en-US")} (${fundedEvents} so far)` };
+    return { eligible: false, why: `no AI angle: waits until ${TLC_FUNDED_EVENTS_BEFORE_NON_AI} evenings have each had a signed sponsor (${fundedEvents} so far)` };
   }
   return { eligible: true, why: null };
 }
@@ -314,7 +234,7 @@ export function ideaEligibility(
  * first; the brand pitch shows only the primary. The backup names sponsors, so it lives only in the
  * database.
  */
-export const TLC_SWITCH_MIN_CASH_YES = 2;
+export const TLC_SWITCH_MIN_CASH_YES = 1;
 export interface TlcBackup {
   topic: string;
   angle: string;
@@ -430,52 +350,37 @@ export function defaultEventDate(yyyyMm: string): string {
 
 // ── Money ───────────────────────────────────────────────────────────────────────────────────────
 
-export function ticketFeeUsd(priceUsd: number = TLC_TICKET_PRICE_USD): number {
-  return Math.round((priceUsd * TLC_TICKET_FEE.percent + TLC_TICKET_FEE.fixedUsd) * 100) / 100;
-}
 
-export interface TicketLine {
-  amount_usd: number;
-  fee_usd: number | null;
-}
 
 export interface EventMoney {
   /** Sponsor cash that is AGREED, PAID or DELIVERED. In-kind is never cash. */
   sponsorCashUsd: number;
+  signedSponsors: number;
   /** Costs the partners have committed (booked). Options not yet booked are not costs. */
   committedCostsUsd: number;
-  tickets: readonly TicketLine[];
-  /** This club's cost budget: its sponsor goal less the $10,000 net. Default $15,000. */
-  costBudgetUsd?: number;
+  /** What may be spent (sponsorPlan.ts spendBudgetUsd). Null: the plan's money row is not loaded. */
+  budgetUsd: number | null;
   /** What donated space and product would have cost. Lowers cost; never counted as net. */
   inKindValueUsd?: number;
 }
 
 export interface EventEconomics {
-  sponsorNetUsd: number;
-  paidTickets: number;
-  ticketNetUsd: number;
-  /** Sponsor cash − committed costs + ticket revenue after fees. */
+  sponsorCashUsd: number;
+  signedSponsors: number;
+  /** Sponsor cash − committed costs. */
   netUsd: number;
-  /** The target and the floor are judged on SPONSOR net alone: the $10K never depends on tickets. */
-  hitsTarget: boolean;
-  hitsFloor: boolean;
+  budgetUsd: number | null;
   overCostCap: boolean;
   inKindValueUsd: number;
 }
 
 export function eventEconomics(m: EventMoney): EventEconomics {
-  const sponsorNetUsd = m.sponsorCashUsd - m.committedCostsUsd;
-  const paid = m.tickets.filter((t) => t.amount_usd > 0);
-  const ticketNetUsd = Math.round(paid.reduce((s, t) => s + t.amount_usd - (t.fee_usd ?? ticketFeeUsd(t.amount_usd)), 0) * 100) / 100;
   return {
-    sponsorNetUsd,
-    paidTickets: paid.length,
-    ticketNetUsd,
-    netUsd: Math.round((sponsorNetUsd + ticketNetUsd) * 100) / 100,
-    hitsTarget: sponsorNetUsd >= TLC_NET_TARGET_USD,
-    hitsFloor: sponsorNetUsd >= TLC_NET_FLOOR_USD,
-    overCostCap: m.committedCostsUsd > (m.costBudgetUsd ?? TLC_COST_BUDGET_USD),
+    sponsorCashUsd: m.sponsorCashUsd,
+    signedSponsors: m.signedSponsors,
+    netUsd: m.sponsorCashUsd - m.committedCostsUsd,
+    budgetUsd: m.budgetUsd,
+    overCostCap: m.committedCostsUsd > (m.budgetUsd ?? 0),
     inKindValueUsd: m.inKindValueUsd ?? 0,
   };
 }
@@ -500,20 +405,18 @@ export const ESCALATION_OPTIONS = [
 ] as const;
 
 /**
- * GO when sponsor cash minus committed costs is at least $7,500 and booked costs are inside the budget.
- * Checked at 21 and 14 days out; anything short escalates to both partners with the three ways out.
- * Between checkpoints the verdict is NOT_YET. TICKETS ARE NOT COUNTED (owner, 15 Dec 2026): paid
- * tickets are never entered in West Peek OS, so a ticket count here could only ever read short.
+ * GO when one sponsor or more has signed and booked costs are inside the budget. Checked at 21 and 14 days out;
+ * anything short escalates to both partners with the three ways out. Between checkpoints the verdict is NOT_YET.
  */
-export function goAheadCheck(input: { daysOut: number; economics: EventEconomics; costBudgetUsd?: number }): GoCheck {
+export function goAheadCheck(input: { daysOut: number; economics: EventEconomics }): GoCheck {
   const checkpoint = (TLC_GO_CHECK_DAYS as readonly number[]).includes(input.daysOut) ? input.daysOut : null;
   if (checkpoint === null) return { verdict: "NOT_YET", checkpoint, reasons: [], options: [] };
   const e = input.economics;
   const reasons: string[] = [];
-  if (!e.hitsFloor) {
-    reasons.push(`Sponsor cash minus committed costs is $${e.sponsorNetUsd.toLocaleString("en-US")}, under the $${TLC_NET_FLOOR_USD.toLocaleString("en-US")} floor.`);
+  if (e.signedSponsors < 1) reasons.push("No sponsor has signed.");
+  if (e.overCostCap) {
+    reasons.push(e.budgetUsd === null ? "Costs are booked but the plan's money row is not loaded, so none of them is approved." : `Committed costs are over the $${e.budgetUsd.toLocaleString("en-US")} budget.`);
   }
-  if (e.overCostCap) reasons.push(`Committed costs are over the $${(input.costBudgetUsd ?? TLC_COST_BUDGET_USD).toLocaleString("en-US")} budget.`);
   return reasons.length
     ? { verdict: "ESCALATE", checkpoint, reasons, options: [...ESCALATION_OPTIONS] }
     : { verdict: "GO", checkpoint, reasons: [], options: [] };
@@ -523,15 +426,9 @@ export function goAheadCheck(input: { daysOut: number; economics: EventEconomics
 
 export type TicketVerdict = "OPEN" | "FULL";
 
-/** 40 seats. A ticket past 40 is refused before payment is taken. Tickets are not part of the go-ahead. */
+/** The room's size. Guests come free; seats are not part of the go-ahead. */
 export function ticketVerdict(paid: number, seats: Seats = TLC_SEATS): { verdict: TicketVerdict; seatsLeft: number; meetsFloor: boolean } {
   return { verdict: paid >= seats.max ? "FULL" : "OPEN", seatsLeft: Math.max(0, seats.max - paid), meetsFloor: paid >= seats.min };
-}
-
-export function ticketPriceProblem(amountUsd: number): string | null {
-  if (!(amountUsd > 0)) return "a ticket is paid; a free seat is not a ticket";
-  if (amountUsd > TLC_TICKET_PRICE_MAX_USD) return `a ticket is at most $${TLC_TICKET_PRICE_MAX_USD}`;
-  return null;
 }
 
 // ── Deal stages ─────────────────────────────────────────────────────────────────────────────────
@@ -650,12 +547,12 @@ export const TLC_DRIP_ASK = "Would you be open to exploring a partnership?";
 /** Every brand email says rooms of 25+ guests, sized to the brand's goals (owner, 1 Nov 2026), whatever the club's planned size. */
 export const BRAND_GUESTS = `rooms of ${BRAND_EMAIL_ROOM_WORDS} guests (sized to your goals)`;
 /**
- * THE NEXT STEP IS THREE SAMPLES, NEVER A CALL (owner, 26 Oct 2026). Wynn never suggests or asks for a call; deals
- * close over email. Every answer Wynn drafts offers
- * these three things instead, with no price.
+ * THE NEXT STEP IS SAMPLES, NEVER A CALL (owner, 26 Oct 2026). Wynn never suggests or asks for a call; deals
+ * close over email. Every answer Wynn drafts offers these instead, with no price. There were three until the series
+ * of six was retired (owner, 24 Dec 2026): the send door holds any email that still offers it, this one included.
  */
 export const TLC_SAMPLES_OFFER =
-  "If it would help, I can send you three things: a sample run of show for the evening, a sketch of what a series of six could look like, and a breakdown of the kind of people in the room.";
+  "If it would help, I can send you two things: a sample run of show for the evening and a breakdown of the kind of people in the room.";
 /*
  * THE OPT-OUT IS A SOFT, HUMAN P.S. (owner, 24 Oct 2026) on email 1, and it still works: a reply that says it is not
  * a fit (replyLooksLikeNo) stops the sequence for good. Under it, the mailing-address footer (shared/tlc/brandFooter.ts,
@@ -773,7 +670,7 @@ export const TLC_SETTING_KEYS = [
   "brand_send", "brand_send_spam_pause", "brand_send_resume_at", "brand_reply_approver_email", "call_link", "community_mix_json",
   "drip_timed_for_days", "hands_off", "onepager_mock_approved_at", "pitch_approved_hash", "pitch_approved_text",
   "pitch_template_approved_hash", "pitch_template_approved_text", "playbook_approved_at", "playbook_approved_hash",
-  "playbook_approved_text", "playbook_document_id", "send_pause_notice", "send_pause_raised",
+  "playbook_approved_text", "playbook_document_id", "send_pause_notice", "send_pause_raised", "sponsor_plan",
 ] as const;
 /** Keys that carry an id after the colon. */
 export const TLC_SETTING_PREFIXES = ["brand_reply_resend:", "brand_pilot_invite:", "topics_draft:"] as const;
@@ -959,22 +856,14 @@ export interface DealOffer {
 }
 
 /** What the club nets if the partners say yes to this one, given what is already agreed and booked. */
-export function netIfYes(offer: Pick<DealOffer, "cashUsd">, current: EventEconomics): { netUsd: number; sponsorNetUsd: number; vsTarget: number; vsFloor: number } {
-  const sponsorNetUsd = current.sponsorNetUsd + offer.cashUsd;
-  return {
-    sponsorNetUsd,
-    netUsd: Math.round((current.netUsd + offer.cashUsd) * 100) / 100,
-    vsTarget: sponsorNetUsd - TLC_NET_TARGET_USD,
-    vsFloor: sponsorNetUsd - TLC_NET_FLOOR_USD,
-  };
+export function netIfYes(offer: Pick<DealOffer, "cashUsd">, current: EventEconomics): { netUsd: number } {
+  return { netUsd: current.netUsd + offer.cashUsd };
 }
 
 export function recommendation(offer: DealOffer, current: EventEconomics): string {
-  const after = netIfYes(offer, current);
   if (offer.cashUsd <= 0) return "Say no unless the in-kind removes a cost we would otherwise pay: it adds no cash.";
-  if (after.vsTarget >= 0) return "Say yes: with this one the club reaches the $10,000 target.";
-  if (after.vsFloor >= 0) return "Say yes: with this one the club clears the $7,500 floor.";
-  return "Say yes and keep selling: it moves us toward the floor, and the next brand in the queue is already being written to.";
+  if (current.signedSponsors < 1) return "Say yes: one signed sponsor is enough for this evening to go ahead.";
+  return "Say yes if their product does not compete with the sponsor already signed.";
 }
 
 const usd = (n: number): string => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -984,7 +873,7 @@ export function decisionEmail(offer: DealOffer, current: EventEconomics): { what
   const after = netIfYes(offer, current);
   return {
     what: `${ACTION_REQUIRED}TLC sponsor ${offer.brand.slice(0, 28)}: yes, no or counter?`,
-    tldr: `${offer.brand} offers ${usd(offer.cashUsd)} cash${offer.inKind ? ` plus ${offer.inKind}` : ""}. If we say yes the club nets ${usd(after.netUsd)}.`,
+    tldr: `${offer.brand} offers ${usd(offer.cashUsd)} cash${offer.inKind ? ` plus ${offer.inKind}` : ""}. If we say yes the evening holds ${usd(after.netUsd)} after booked costs.`,
     tldrBullets: ['Reply "yes" to agree', 'Reply "no" to pass', 'Reply "counter $X" to ask for a different amount'],
     sections: [
       {
@@ -996,11 +885,10 @@ export function decisionEmail(offer: DealOffer, current: EventEconomics): { what
         ],
       },
       {
-        label: "Net if we say yes",
+        label: "If we say yes",
         bullets: [
-          `Club net: ${usd(after.netUsd)} (sponsor net ${usd(after.sponsorNetUsd)} plus ticket revenue after fees)`,
-          `Against the $10,000 target: ${after.vsTarget >= 0 ? "met" : `${usd(-after.vsTarget)} short`}`,
-          `Against the $7,500 floor: ${after.vsFloor >= 0 ? "met" : `${usd(-after.vsFloor)} short`}`,
+          `Sponsor cash less booked costs: ${usd(after.netUsd)}`,
+          `Sponsors signed so far: ${current.signedSponsors}`,
         ],
       },
       { label: "Recommendation", bullets: [recommendation(offer, current)] },
@@ -1073,14 +961,12 @@ const cheapest = (list: readonly BookingOption[]): BookingOption | null => (list
  * a lead, is assumed at $0 only as the BEST case; the paid venue is the plan the totals use, because
  * a lead is not a yes.
  */
-export function bookingPackTotals(pack: BookingPack, sponsorCashUsd: number): {
+export function bookingPackTotals(pack: BookingPack, sponsorCashUsd: number, budgetUsd: number | null): {
   lines: Array<{ what: string; name: string; priceUsd: number }>;
   costUsd: number;
   bestCaseCostUsd: number;
   sponsorCashUsd: number;
   netUsd: number;
-  vsTarget: number;
-  vsFloor: number;
   underCap: boolean;
 } {
   const lines: Array<{ what: string; name: string; priceUsd: number }> = [];
@@ -1098,7 +984,7 @@ export function bookingPackTotals(pack: BookingPack, sponsorCashUsd: number): {
   const venue = cheapest(pack.paidVenues)?.priceUsd ?? 0;
   const bestCaseCostUsd = pack.donatedVenueLeads.length ? Math.round((costUsd - venue) * 100) / 100 : costUsd;
   const netUsd = sponsorCashUsd - costUsd;
-  return { lines, costUsd, bestCaseCostUsd, sponsorCashUsd, netUsd, vsTarget: netUsd - TLC_NET_TARGET_USD, vsFloor: netUsd - TLC_NET_FLOOR_USD, underCap: costUsd <= TLC_COST_BUDGET_USD };
+  return { lines, costUsd, bestCaseCostUsd, sponsorCashUsd, netUsd, underCap: costUsd <= (budgetUsd ?? 0) };
 }
 
 // ── The sponsorship agreement (a template; NOT legal advice) ───────────────────────────────────
@@ -1168,17 +1054,17 @@ const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"
  * instruction the model is given — never a document beside it.
  */
 export const TLC_PLAYBOOK: readonly string[] = [
-  "Who we sell to: brands whose customers are the people a club on this topic draws, in categories Parker named for it. A few partners can share a club, each in its own role; with a Title partner, it is the only cash partner.",
+  "Who we sell to: brands whose customers are the people a club on this topic draws, in categories Parker named for it. One level, Title sponsor for the evening. Up to three sponsors can share an evening when their products do not compete.",
   "What we sell: real hands-on time with the product, in a room sized to the partners' goals (an email to a brand says rooms of 25+ guests; set per club), each guest there by choice, for a 3 to 4 hour deep dive on one topic in New York (one afternoon or one evening). Product in hands during the 60-minute hands-on session where it fits, five minutes during the food break, photo and content rights, opt-in lead capture, a mention in the invitation and on the day, and a recap with numbers.",
-  "Price, every one PER EVENT, offered lowest first, each level adding to the one below: Partner $5,000; Lead partner $10,000 (the level brands like this one would benefit most from); Presenting partner $15,000, the only level sold with \"Presented by <Brand>\"; Title partner $25,000, \"The Learning Club: <topic>, with <Brand>\", the only cash partner that night, shown only to a brand research marks as large enough to fund a whole room, or one that asks to own the room. Product partner, in kind, only for a brand with a physical product guests can hold; never for software or a service. A series of six is the same per-event price for each club, as a founding partner; no discount is invented. Never a level below $5,000.",
-  "Goal per club: $25,000 raised from sponsors, costs up to $15,000, $10,000 net; under $7,500 net at a go-check escalates. At least 5 partners at $5,000, or larger sponsors at $10,000 to $15,000, or any mix. In-kind venue or product lowers cost and never counts toward the $25,000. Tickets add to the net but the goal never depends on them.",
+  "Price: one level, Title sponsor, per evening; the figure is the one in the private plan and is never typed from memory, discounted or put in email 1. One signed sponsor is enough for an evening to go ahead. At most three sponsors an evening. At most two evenings are sold before the first has happened.",
+  "No money goal and no head count to reach: one signed sponsor is enough. An evening spends only what its signed money covers after what is kept back. Guests come free. A date, a room or a sponsor is never called confirmed until it is.",
   "Sponsors in a club are complementary, never competitors: one brand per kind of product that would compete (one drink base, then mixers, glassware, wellness, food). Never approach a brand that competes with an agreed or featured partner. This is how we put a room together, not a promise to a brand: we never offer or claim category exclusivity.",
   "Who we write to: a named person at the brand whose job is partnerships, events, community or brand marketing, shown with that role on a live page, at their own address, which NeverBounce must call valid. Never a shared inbox, never a made-up address, never a contact without an email.",
-  "How we write: signed by Sequoia Taylor, West Peek Ventures; replies go to her. Short, plain, warm, professional. Lead with the brand's own reason. One ask: \"Would you be open to exploring a partnership?\" No pitch, price or attachment until they reply. No inflated claims, no numbers we cannot show, no invented case studies. The first Learning Club is in 2027: describe it in the future tense; never imply past clubs, past partners, past guests or a track record, and never say outright that it has not run. Never mention charging guests or a ticket price to a brand. Never offer or mention a venue, the brand's office or their space: these are our own branded events.",
+  "How we write: signed by Sequoia Taylor, West Peek Ventures; replies go to her. Short, plain, warm, professional. Lead with the brand's own reason. One ask: \"Would you be open to exploring a partnership?\" No pitch, price or attachment until they reply. No inflated claims, no numbers we cannot show, no invented case studies. The first Learning Club is in 2027: describe it in the future tense; never imply past clubs, past partners, past guests or a track record, and never say outright that it has not run. Guests come free: never mention charging guests. Never offer or mention a venue, the brand's office or their space: these are our own branded events.",
   "Cadence: the first email and up to three follow-ups, at day 0, 3, 7 and 14 from the first send, then never again. Sequoia approves email 1, which carries no attachment.",
   "Follow-ups (days 3, 7 and 14) are off: the old ones are retired and no new wording is approved, so none is written or sent. Stop that brand the moment they reply, bounce or ask us to stop.",
   "A spam complaint pauses all brand sending until she turns it back on. Warm up slowly: 5 a day the first week, then 10, 20, 30.",
-  "A brand that asks the price goes straight to the proposal with its own partner-levels sheet, as a draft for her approval. When a brand replies yes: send them the brand pitch PDF, and tell Sequoia. Never suggest or ask for a call: deals close by email; if they ask for one, say yes and schedule it from her calendar. Once they have said what they want (by email, or on a call they asked for), write up their cash, their in-kind and what they want, and send Sequoia one email with a recommendation and the club's net if we say yes. Her reply decides: yes, no, or counter with an amount.",
+  "A brand that asks the price goes straight to the proposal with its own one-page sheet, as a draft for her approval. When a brand replies yes: send them the brand pitch PDF, and tell Sequoia. Never suggest or ask for a call: deals close by email; if they ask for one, say yes and schedule it from her calendar. Once they have said what they want (by email, or on a call they asked for), write up their cash, their in-kind and what they want, and send Sequoia one email with a recommendation and what it covers if we say yes. Her reply decides: yes, no, or counter with an amount.",
   "Money: we invoice and send West Peek's own payment link. We never book, buy or pay for anything; hosts, venues, food, materials and photographers go to the partners as options with prices and book-by dates.",
   "Privacy: no attendee name, email or list ever goes to a sponsor.",
 ];
@@ -1213,7 +1099,7 @@ export const TLC_TOPIC_CRITERIA: readonly string[] = [
   "A sponsor's product is actually used in the session (the hands-on hour runs on it).",
   "The category already spends on in-person events.",
   "Two or three NON-competing sponsors fit the same club.",
-  "People would happily pay $10 to spend 3–4 hours on it.",
+  "People would happily give an evening to spend 3–4 hours on it.",
 ];
 
 /** Parker's picks proceed unless either partner says no within this window. Nothing waits on the owners. */

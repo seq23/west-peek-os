@@ -30,7 +30,7 @@ const dripRules = async (env: Env, firmScope: string): Promise<Array<{ code: str
   (await env.WP_OS_DB.prepare("SELECT code FROM tlc_wynn_rule WHERE active = 1 AND firm_scope = ?1").bind(firmScope).all<{ code: string | null }>().catch(() => ({ results: [] as Array<{ code: string | null }> }))).results ?? [];
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
-import { approveWithEmailOne, companyQuiet, dealWords, firstEmailWait, followUpWithoutFirst, isPlanDeal, withdrawChangedWords } from "./tlcWords";
+import { approveWithEmailOne, companyQuiet, dealWords, firstEmailWait, followUpWithoutFirst, isPlanDeal, planLoaded, WHY_OLD_PLAN, withdrawChangedWords } from "./tlcWords";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
 import { brandDomain, pickAddress } from "./tlcAddressGuess";
@@ -55,26 +55,20 @@ import {
   TLC_OWNER,
   TLC_RECIPIENTS,
   TLC_SIGNATURE,
-  TLC_SPONSOR_CASH_TARGET_USD,
   TLC_TIERS,
   approvalState,
   brandDisplayName,
   competingCategories,
   creditForQuote,
-  goalOf,
   isTlcTier,
-  paceCheck,
   seatsOf,
   seatsWords,
-  titleConflict,
   ideaEligibility,
-  TLC_SPONSOR_GOAL_USD,
   aiRuleProblems,
   frontierConflict,
   isAiTopic,
   doNotRun,
   switchVerdict,
-  TLC_SWITCH_MIN_CASH_YES,
   isBettingCategory,
   sponsorMixProblems,
   TLC_NO_BETTING_THROUGH,
@@ -83,16 +77,12 @@ import {
   TLC_BOOKING_HOURS,
   TLC_BOOKING_PACK_DAYS,
   TLC_CITY,
-  TLC_COST_CAP_USD,
   TLC_DRIP_DAYS,
-  TLC_NET_FLOOR_USD,
-  TLC_NET_TARGET_USD,
   TLC_PLAYBOOK,
   TLC_PRE_LAUNCH_PROOF,
   TLC_SEATS,
   BRAND_ROOM_WORDS,
   TLC_SPONSOR_CATEGORIES,
-  TLC_TICKET_PRICE_USD,
   PLAYBOOK_DOCUMENT_SETTING,
   TLC_ALTERNATIVES,
   TLC_IDEA_ORIGIN_LABEL,
@@ -136,7 +126,6 @@ import {
   type TlcIdeaOrigin,
   type TlcIdeaStatus,
   type TopicsEmailAlternative,
-  ticketPriceProblem,
   ticketVerdict,
   vetoUntil,
   vetoedMonths,
@@ -146,6 +135,8 @@ import {
   type DealStage,
   type EventEconomics,
 } from "../../shared/tlc/learningClub";
+import { clubDateWords, isSigned, spendBudgetUsd } from "../../shared/tlc/sponsorPlan";
+import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 
 /**
  * THE LEARNING CLUB, worker half (owner-approved 22 Oct 2026). The rules are in
@@ -181,6 +172,8 @@ const actorFor = (id: string, firmScope: string): Actor => ({ type: "AI", aiEmpl
 // ── Rows ────────────────────────────────────────────────────────────────────────────────────────
 
 export interface TlcEventRow {
+  /** Set only once a room is booked (migration lockEvent); until then the club has no date. */
+  confirmed_date?: string | null;
   id: string;
   month: string;
   event_date: string;
@@ -279,12 +272,10 @@ async function dealsFor(env: Env, eventId: string): Promise<TlcDealRow[]> {
 
 /** The club's money, from the books: sponsor cash agreed or better, booked costs, paid tickets. */
 export async function economicsFor(env: Env, ev: TlcEventRow): Promise<EventEconomics> {
-  const deals = await dealsFor(env, ev.id);
-  // A product partner's value is cost relief, never cash toward the goal (owner, 22 Oct 2026).
-  const cash = deals.filter((d) => ["AGREED", "PAID", "DELIVERED"].includes(d.stage) && d.tier !== "PRODUCT").reduce((s, d) => s + (d.cash_offer_usd ?? 0), 0);
-  const inKind = deals.filter((d) => ["AGREED", "PAID", "DELIVERED"].includes(d.stage)).reduce((s, d) => s + (d.in_kind_value_usd ?? 0), 0);
-  const tickets = (await env.WP_OS_DB.prepare("SELECT amount_usd, fee_usd FROM tlc_ticket WHERE event_id = ?1 AND refunded_at IS NULL").bind(ev.id).all<{ amount_usd: number; fee_usd: number | null }>()).results ?? [];
-  return eventEconomics({ sponsorCashUsd: cash, committedCostsUsd: ev.committed_costs_usd ?? 0, tickets, inKindValueUsd: inKind, costBudgetUsd: goalOf(ev).costBudgetUsd });
+  const signed = (await dealsFor(env, ev.id)).filter((d) => isSigned(d.stage));
+  const cash = signed.reduce((s, d) => s + (d.cash_offer_usd ?? 0), 0);
+  const inKind = signed.reduce((s, d) => s + (d.in_kind_value_usd ?? 0), 0);
+  return eventEconomics({ sponsorCashUsd: cash, signedSponsors: signed.length, committedCostsUsd: ev.committed_costs_usd ?? 0, budgetUsd: spendBudgetUsd(cash, await planMoney(env)), inKindValueUsd: inKind });
 }
 
 /** The month as it would be if its backup took over (for the backup's own documents). */
@@ -326,10 +317,10 @@ export async function applyBackupSwitch(env: Env, ev: TlcEventRow, now: Date, fi
     employee: "Wynn",
     email: {
       what: `TLC ${monthWords(ev.month)}: switched to the backup`,
-      tldr: `${monthWords(ev.month)} switched from ${was} to ${backup.topic}: by ${deadline}, ${said.cashYes} cash sponsor${said.cashYes === 1 ? "" : "s"} had said yes and no Title partner; it needed ${TLC_SWITCH_MIN_CASH_YES} or a Title partner.`,
+      tldr: `${monthWords(ev.month)} switched from ${was} to ${backup.topic}: by ${deadline}, no sponsor had said yes; one is enough to keep the topic.`,
       sections: [
         { label: "What switched", bullets: [`From: ${was}`, `To: ${backup.topic}`, `Same date: ${ev.event_date}`] },
-        { label: "Why", bullets: [`Your rule: fewer than ${TLC_SWITCH_MIN_CASH_YES} cash sponsors and no Title partner by the deadline (${deadline}) switches the month to its backup.`, `Cash yeses by then: ${said.cashYes}. Title partner: none.`] },
+        { label: "Why", bullets: [`Your rule: no sponsor has said yes by the deadline (${deadline}), so the month switches to its backup.`] },
         { label: "What happens next", bullets: ["Wynn starts on the backup slate this week. Its brand pitch needs your approval before any brand sees it."] },
       ],
     },
@@ -641,7 +632,8 @@ export async function sponsorCommitted(env: Env, eventId: string): Promise<boole
 
 export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScope = "west-peek"): Promise<boolean> {
   if (isPilot(ev) || ev.dropped_at || ["DONE", "CANCELLED"].includes(ev.status)) return false;
-  if (!goNoGoReached(ev, now)) return false;
+  // A date no room has confirmed is no date (24 Dec 2026): nothing is dropped, checked or booked against it.
+  if (!ev.confirmed_date || !goNoGoReached(ev, now)) return false;
   if (await sponsorCommitted(env, ev.id)) return false;
   const at = now.toISOString();
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
@@ -682,7 +674,7 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
             title: `Parker: free room for the pilot, ${monthWords(ev.month)}`,
             kind: "TLC_BOOKING_PACK",
             owner: PARKER,
-            description: `Find a free or donated room in ${TLC_CITY} for about ${PILOT_GUESTS} people on ${dayWords(ev.event_date)}: "${ev.topic}", ${PILOT_WORDS}. List what is free and what is not. Parker books nothing.`,
+            description: `Find a free or donated room in ${TLC_CITY} for about ${PILOT_GUESTS} people, ${clubDateWords(ev)}: "${ev.topic}", ${PILOT_WORDS}. List what is free and what is not. Parker books nothing.`,
             nextAction: "Search rooms that are free to use, check each page, and say for each what is free and what is not.",
             firmScope,
           });
@@ -698,7 +690,7 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
           title: `Parker: TLC booking pack ${monthWords(ev.month)}`,
           kind: "TLC_BOOKING_PACK",
           owner: PARKER,
-          description: `Options for the partners to book and pay for the ${ev.topic} club on ${ev.event_date}. Parker never books anything.`,
+          description: `Options for the partners to book and pay for the ${ev.topic} club, ${clubDateWords(ev)}. Parker never books anything.`,
           nextAction: "Search NYC hosts, venues, teachers, food, materials and photographers for a 4-hour club; price each, give a book-by date, total it against the sponsor cash.",
           firmScope,
         });
@@ -718,39 +710,9 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
         if (r) out.goChecks.push({ month: ev.month, checkpoint: 0, verdict: r });
       }
       // 21 AND 14 DAYS OUT: go, or escalate to Sequoia.
-      if (hasTopic) {
-        // PACE (60 and 42 days out): behind pace, Sequoia is told; nothing else moves.
+      if (hasTopic && ev.confirmed_date) {
         const econNow = await economicsFor(env, ev);
-        const pace = paceCheck(days, econNow.sponsorNetUsd + (ev.committed_costs_usd ?? 0), goalOf(ev).goalUsd);
-        const paceDone = list<{ checkpoint: number }>(ev.go_checks_json);
-        if (pace && !paceDone.some((d) => d.checkpoint === pace.checkpoint)) {
-          await env.WP_OS_DB.prepare("UPDATE tlc_event SET go_checks_json = ?2, updated_at = ?3 WHERE id = ?1")
-            .bind(ev.id, JSON.stringify([...paceDone, { checkpoint: pace.checkpoint, verdict: pace.behind ? "BEHIND_PACE" : "ON_PACE", at: now.toISOString() }]), now.toISOString()).run();
-          ev.go_checks_json = JSON.stringify([...paceDone, { checkpoint: pace.checkpoint }]);
-          // QUIET UNDER HANDS-OFF (16 Dec 2026): "behind pace" asks nothing of her, so with hands-off mode on it is not
-          // emailed; the Monday roundup shows each club's agreed cash against its goal.
-          if (pace.behind && !(await quietForHer(env))) {
-            const committed = econNow.sponsorNetUsd + (ev.committed_costs_usd ?? 0);
-            await emailOwner(env, {
-              employee: "Wynn",
-              email: {
-                what: `TLC ${monthWords(ev.month)}: behind pace, ${pace.checkpoint} days out`,
-                tldr: `The ${ev.topic} club has $${committed.toLocaleString("en-US")} agreed ${pace.checkpoint} days out; the pace is $${pace.neededUsd.toLocaleString("en-US")} of the $${goalOf(ev).goalUsd.toLocaleString("en-US")} goal.`,
-                sections: [
-                  { label: "Where it stands", bullets: [`Agreed sponsor cash: $${committed.toLocaleString("en-US")}`, `Pace for today: $${pace.neededUsd.toLocaleString("en-US")}`, `Goal: $${goalOf(ev).goalUsd.toLocaleString("en-US")}; the go-checks come at 21 and 14 days out`] },
-                  { label: "What I am doing", bullets: ["Taking the next brands in the queue to a call this week.", "Nothing is needed from you unless you want to add a sponsor yourself."] },
-                ],
-              },
-              objectType: "tlc_event",
-              objectId: ev.id,
-              cardId: null,
-              cardKind: null,
-              firmScope,
-            });
-          }
-          out.goChecks.push({ month: ev.month, checkpoint: pace.checkpoint, verdict: pace.behind ? "BEHIND_PACE" : "ON_PACE" });
-        }
-        const check = goAheadCheck({ daysOut: days, economics: econNow, costBudgetUsd: goalOf(ev).costBudgetUsd });
+        const check = goAheadCheck({ daysOut: days, economics: econNow });
         const done = list<{ checkpoint: number }>(ev.go_checks_json);
         if (check.checkpoint !== null && !done.some((d) => d.checkpoint === check.checkpoint)) {
           const econ = await economicsFor(env, ev);
@@ -765,11 +727,11 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
               what: `${check.verdict === "GO" ? "" : ACTION_REQUIRED}TLC ${monthWords(ev.month)}: ${check.verdict === "GO" ? "go-ahead" : "short of the go-ahead"}, ${check.checkpoint} days out`,
               tldr:
                 check.verdict === "GO"
-                  ? `The ${ev.topic} club clears the go-ahead ${check.checkpoint} days out: sponsor net $${econ.sponsorNetUsd.toLocaleString("en-US")}.`
+                  ? `The ${ev.topic} club clears the go-ahead ${check.checkpoint} days out: ${econ.signedSponsors} sponsor${econ.signedSponsors === 1 ? "" : "s"} signed and costs inside the budget.`
                   : `The ${ev.topic} club is short ${check.checkpoint} days out. ${check.reasons.join(" ")}`,
               tldrBullets: check.verdict === "GO" ? undefined : ['Reply "add sponsor", "cut cost" or "move date"'],
               sections: [
-                { label: "Where it stands", bullets: [`Sponsor net: $${econ.sponsorNetUsd.toLocaleString("en-US")} (floor $${TLC_NET_FLOOR_USD.toLocaleString("en-US")}, target $${TLC_NET_TARGET_USD.toLocaleString("en-US")})`, `Booked costs: $${(ev.committed_costs_usd ?? 0).toLocaleString("en-US")} (cap $${TLC_COST_CAP_USD.toLocaleString("en-US")})`] },
+                { label: "Where it stands", bullets: [`Sponsors signed: ${econ.signedSponsors}`, `Booked costs: $${(ev.committed_costs_usd ?? 0).toLocaleString("en-US")}${econ.budgetUsd === null ? " (no budget is loaded)" : ` of a $${econ.budgetUsd.toLocaleString("en-US")} budget`}`] },
                 check.options.length ? { label: "The three ways out", bullets: check.options } : { label: "What happens next", bullets: ["Nothing needed from you. Wynn keeps working the sponsors and the club goes ahead."] },
               ],
             },
@@ -877,7 +839,8 @@ export const TLC_APPROVALS_URL = "https://os.joinwestpeek.com/#/approvals";
  */
 /** The brand-send gate's answer, for a path outside the drip that files a draft (a "change N: …" redraft). */
 export async function brandGateFor(env: Env): Promise<{ open: boolean; reasons: string[] }> {
-  return brandSendGate(await tlcSettings(env), await tlcOutside(env), await contentHashes(env));
+  // Once the plan is loaded the old pitch and playbook approvals gate nothing that can still be sent.
+  return brandSendGate(await tlcSettings(env), await tlcOutside(env), await contentHashes(env), new Date(), await planLoaded(env));
 }
 
 export async function fileDraft(env: Env, deal: Pick<TlcDealRow, "id" | "brand" | "contact_email" | "drip_step">, mail: { subject: string; text: string }, firmScope = "west-peek", redraftNote: string | null = null, attachments: readonly EmailAttachment[] = [], finder?: ThreadFinder): Promise<string> {
@@ -1170,10 +1133,10 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       // counts the brands already written to now, so an approved eleventh waits (still approved) for a slot.
       // The plan has its own pace (15 new people a week) and holds a company written to in the last 60 days.
       if (m.step === 0 && (plan ? await firstEmailWait(env, deal, now) : await prospectCapWait(env, deal))) { result.waitingForAllowance += 1; later += 1; continue; }
-      // THE CLUB REACHED ITS GOAL (26 Oct 2026): its outreach stops; the approved email is held, never sent.
-      const club = await env.WP_OS_DB.prepare("SELECT id, month, sponsor_goal_usd FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<{ id: string; month: string; sponsor_goal_usd: number | null }>();
+      // THE EVENING IS FULL: its outreach stops; the approved email is held, never sent.
+      const club = await env.WP_OS_DB.prepare("SELECT id, month FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<{ id: string; month: string }>();
       if (club && (await outreachStopped(env, club))) {
-        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'the club reached its sponsor goal, so its outreach stopped' WHERE id = ?1").bind(m.id).run();
+        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = 'HELD', held_reason = 'this evening has all the sponsors it takes, so its outreach stopped' WHERE id = ?1").bind(m.id).run();
         result.goalStopped = [...new Set([...(result.goalStopped ?? []), monthWords(club.month)])];
         notOwed += 1; continue;
       }
@@ -1308,11 +1271,12 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
     // A brand of the 2027 plan is written to only in its stored words (services/tlcWords.ts).
     const plan = await isPlanDeal(env, deal.id);
     const words = plan ? await dealWords(env, deal.id) : null;
-    if (plan && !words) {
+    const oldPlan = !plan && await planLoaded(env);
+    if (oldPlan || (plan && !words)) {
       await env.WP_OS_DB.prepare(
         `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, '', 'HELD', ?5)
          ON CONFLICT (deal_id, step) DO UPDATE SET held_reason = excluded.held_reason WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
-      ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, `email ${deal.drip_step + 1} to ${brandDisplayName(deal.brand)}`, "the approved words for this brand are not all loaded").run();
+      ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, `email ${deal.drip_step + 1} to ${brandDisplayName(deal.brand)}`, oldPlan ? WHY_OLD_PLAN : "the approved words for this brand are not all loaded").run();
       result.held += 1;
       continue;
     }
@@ -1473,12 +1437,17 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       }
     }
     const heldPitch = (await env.WP_OS_DB.prepare("SELECT f.*, d.contact_email, d.brand, d.event_id FROM tlc_pitch_followup f JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'HELD' AND d.stop_reason = 'REPLIED'").all<{ deal_id: string; subject: string; body: string; contact_email: string; brand: string; event_id: string }>()).results ?? [];
+    // The old "you said yes" pitch is the old plan's, for every brand, once the 2027 words are in.
+    const pitchRetired = await planLoaded(env);
     for (const held of heldPitch) {
+      if (pitchRetired) {
+        await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET held_reason = ?2 WHERE deal_id = ?1").bind(held.deal_id, "written before the 2027 plan, so it does not go; the plan's reply answers replace it").run();
+        continue;
+      }
       const f = { ...held, body: withBrandFooter(held.body) };
       const ev = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(f.event_id).first<TlcEventRow>();
       if (!ev?.topic) continue;
-      const pdf = await renderHtmlPdf(env, renderBrandPitch(clubViewOf(ev)), { onePage: true });
-      const attachments = pdf.pdfBase64 ? [{ filename: `The Learning Club - ${ev.topic.replace(/[^\w &-]+/g, "").trim()}.pdf`, content: pdf.pdfBase64, contentType: "application/pdf" }] : [];
+      const attachments = await renderPdfFor(env, clubViewOf(ev, (await planMoney(env)).priceUsd), ev.topic);
       const requestId = `eer_${crypto.randomUUID()}`;
       await env.WP_OS_DB.prepare(
         "INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id, outside_job) VALUES (?1, 'email.send', ?2, ?3, 'AI', ?4, ?5)",
@@ -1800,10 +1769,7 @@ function ideaPacket(i: { packet_json?: string | null }): { ai_angle?: unknown; a
 
 /** How many clubs have each raised the full $25,000 (or their own goal) in agreed cash, from tlc_deal. */
 export async function fundedEventCount(env: Env): Promise<number> {
-  const rows = (await env.WP_OS_DB.prepare(
-    "SELECT e.id, COALESCE(e.sponsor_goal_usd, ?1) AS goal, COALESCE(SUM(CASE WHEN d.stage IN ('AGREED','PAID','DELIVERED') AND COALESCE(d.tier,'') != 'PRODUCT' THEN d.cash_offer_usd ELSE 0 END), 0) AS cash FROM tlc_event e LEFT JOIN tlc_deal d ON d.event_id = e.id GROUP BY e.id",
-  ).bind(TLC_SPONSOR_GOAL_USD).all<{ id: string; goal: number; cash: number }>()).results ?? [];
-  return rows.filter((r) => r.cash >= r.goal).length;
+  return (await env.WP_OS_DB.prepare("SELECT COUNT(DISTINCT event_id) AS n FROM tlc_deal WHERE stage IN ('AGREED','PAID','DELIVERED')").first<{ n: number }>())?.n ?? 0;
 }
 
 export async function ideasFor(env: Env, firmScope = "west-peek"): Promise<TlcIdeaRow[]> {
@@ -1965,7 +1931,7 @@ export function buildTopicsPrompt(
     "- TREND: what people are searching for and curious about right now.",
     "Favour topics where meeting in person is the point — the connection in the room is part of what people pay for.",
     "",
-    `You are choosing topics for The Learning Club: in-person, ${TLC_CITY} only, ${BRAND_ROOM_WORDS} people (the partners size each room to its sponsors), one topic, a 3–4 hour deep dive on one afternoon (Sat 1–5 pm) or one evening (Thu 6–10 pm). Every attendee pays a $${TLC_TICKET_PRICE_USD} ticket. Everyone leaves with something they made or learned.`,
+    `You are choosing topics for The Learning Club: in-person, ${TLC_CITY} only, ${BRAND_ROOM_WORDS} people (the partners size each room to its sponsors), one topic, a 3–4 hour deep dive on one afternoon (Sat 1–5 pm) or one evening (Thu 6–10 pm). Guests come free. Everyone leaves with something they made or learned.`,
     `Run of show: ${runOfShowLines().join("; ")}.`,
     picksPart ? `Pick ONE topic for each of these months: ${months.map(monthWords).join(", ")}. No two months the same topic. Every month must have a pick.` : "",
     !picksPart && opts.picked?.length ? `The picks are already made: ${opts.picked.join("; ")}. Do not repeat them.` : "",
@@ -1995,7 +1961,7 @@ export function buildTopicsPrompt(
   ].filter(Boolean).join("\n");
 }
 
-export function buildBookingPackPrompt(ev: Pick<TlcEventRow, "topic" | "event_date" | "slot" | "seats_min" | "seats_max" | "sponsor_goal_usd">, playbook: string | null = null, library: Parameters<typeof libraryBlock>[0] = []): string {
+export function buildBookingPackPrompt(ev: Pick<TlcEventRow, "topic" | "event_date" | "slot" | "seats_min" | "seats_max"> & Partial<Pick<TlcEventRow, "month" | "confirmed_date">>, playbook: string | null = null, library: Parameters<typeof libraryBlock>[0] = [], budgetUsd: number | null = null): string {
   return [
     personaPrompt("Parker", "Event Marketing Coordinator"),
     "",
@@ -2003,10 +1969,10 @@ export function buildBookingPackPrompt(ev: Pick<TlcEventRow, "topic" | "event_da
     "",
     libraryBlock(library),
     "",
-    `Build the booking pack for The Learning Club: "${ev.topic}", ${TLC_CITY}, on ${ev.event_date} (${ev.slot === "AFTERNOON" ? "Saturday 1–5 pm" : "Thursday 6–10 pm"}), ${seatsWords(seatsOf(ev))} people, ${TLC_BOOKING_HOURS} hours.`,
+    `Build the booking pack for The Learning Club: "${ev.topic}", ${TLC_CITY}, ${clubDateWords({ ...ev, month: ev.month ?? ev.event_date.slice(0, 7) })} (${ev.slot === "AFTERNOON" ? "Saturday 1–5 pm" : "Thursday 6–10 pm"}), ${seatsWords(seatsOf(ev))} people, ${TLC_BOOKING_HOURS} hours.`,
     `Run of show: ${runOfShowLines().join("; ")}.`,
     "These are OPTIONS for the partners, who book and pay. You never book, reserve or pay for anything.",
-    `Everything together must fit inside $${goalOf(ev).costBudgetUsd.toLocaleString("en-US")}. An in-kind venue or product is preferred: it lowers cost.`,
+    budgetUsd ? `Everything together must fit inside $${budgetUsd.toLocaleString("en-US")}. An in-kind venue or product is preferred: it lowers cost.` : "No budget is set yet: nothing may be booked. Find the cheapest good options and their prices; an in-kind venue or product is preferred.",
     "",
     `Give: ${Object.values(BOOKING_PACK_SHAPE).map((s) => `${s.min === s.max ? s.min : `${s.min}–${s.max}`} ${s.label}`).join("; ")}; a materials list with links, quantities and unit prices for ${seatsOf(ev).max} people.`,
     "Donated-venue leads first (law firms, coworking spaces like WeWork, brand showrooms that host community events), then paid venues. A real meal, not snacks. Host and venue priced for 4 hours; the expert paid for the whole session.",
@@ -2386,7 +2352,7 @@ export async function onePagerAttachments(env: Env, eventIds: readonly string[],
     if (!ev?.topic) continue;
     const base = `TLC ${monthWords(ev.month)} - ${ev.topic.replace(/[^\w &-]+/g, "").trim()}`;
     for (const doc of [
-      { name: `${base} - brand pitch.pdf`, html: renderBrandPitch(clubViewOf(ev)) },
+      { name: `${base} - brand pitch.pdf`, html: renderBrandPitch(clubViewOf(ev, (await planMoney(env)).priceUsd)) },
       { name: `${base} - internal one-pager.pdf`, html: renderInternalOnePager(await internalViewOf(env, ev)) },
     ]) {
       const out = await renderPdf(doc.html);
@@ -2407,6 +2373,8 @@ export const CALL_LINK_SETTING = "call_link";
 export const pitchPublicUrl = (token: string): string => `https://os.joinwestpeek.com/api/tlc-pitch/${token}`;
 /** The club's one-page brand pitch as a PDF attachment, or none when it cannot be rendered (the link still carries it). */
 export async function renderPdfFor(env: Env, view: TlcClubView, topic: string): Promise<EmailAttachment[]> {
+  // Every sheet a brand gets carries the price (owner, 24 Dec 2026). With no price on the plan row, no sheet goes.
+  if (!view.priceUsd) return [];
   const pdf = await renderHtmlPdf(env, renderBrandPitch(view), { onePage: true });
   return pdf.pdfBase64 ? [{ filename: `The Learning Club - ${topic.replace(/[^\w &-]+/g, "").trim()}.pdf`, content: pdf.pdfBase64, contentType: "application/pdf" }] : [];
 }
@@ -2451,7 +2419,7 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
   const found = await search(env, actorFor(PARKER, card.firm_scope), [
     personaPrompt("Parker", "Event Marketing Coordinator"),
     "",
-    `Find rooms in ${TLC_CITY} that can be used FREE (a library or community room, a coworking space or brand showroom that hosts community events, a donated office) for about ${PILOT_GUESTS} people on ${ev.event_date}, 6 to 9:30 pm: "${ev.topic}". Guests bring their own laptops and phones, so it needs wifi, power and a screen.`,
+    `Find rooms in ${TLC_CITY} that can be used FREE (a library or community room, a coworking space or brand showroom that hosts community events, a donated office) for about ${PILOT_GUESTS} people, ${clubDateWords(ev)}, 6 to 9:30 pm: "${ev.topic}". Guests bring their own laptops and phones, so it needs wifi, power and a screen.`,
     "You never book, reserve, apply or pay for anything. Leave out any room whose page shows a rental fee for this use.",
     "For each: its name, its street address, the live page that says so, how a person asks for it, exactly what is free, and exactly what is not (cleaning, security, insurance, a deposit, food rules, closing time). Write \"not stated\" when the page does not say; leave the address empty when it does not give one.",
     "",
@@ -2464,12 +2432,12 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
     const room = { name: str(r.name), address: str(r.address) || null, url: str(r.url), ask: str(r.how_to_ask), free: str(r.free), not: str(r.not_free) || "not stated" };
     if (room.name && room.free && isUrl(room.url) && (await check(room.url))) rooms.push(room);
   }
-  if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room for ${dayWords(ev.event_date)} with a live page. Name a place or a person to ask and Parker looks again.`);
+  if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room with a live page, ${clubDateWords(ev)}. Name a place or a person to ask and Parker looks again.`);
   const sent = await emailOwner(env, {
     employee: "Parker",
     email: {
       what: `Free rooms for the ${monthWords(ev.month)} pilot`,
-      tldr: `${rooms.length} room${rooms.length === 1 ? "" : "s"} that could be free on ${dayWords(ev.event_date)} for about ${PILOT_GUESTS} people. This club is ${PILOT_WORDS}. I have booked nothing and asked nobody.`,
+      tldr: `${rooms.length} room${rooms.length === 1 ? "" : "s"} that could be free (${clubDateWords(ev)}) for about ${PILOT_GUESTS} people. This club is ${PILOT_WORDS}. I have booked nothing and asked nobody.`,
       sections: rooms.map((r) => ({ label: r.name, bullets: [...(r.address ? [r.address] : []), `Free: ${r.free}`, `Not free: ${r.not}`, ...(r.ask ? [`How to ask: ${r.ask}`] : []), r.url] })).concat([{ label: "Your call", bullets: ["Pick one and ask for it the way its page says. Parker books nothing. Once it is yours, pick it on the club's card and Lock fills in its name and address."] }]),
     },
     objectType: "tlc_event", objectId: ev.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope,
@@ -2486,7 +2454,7 @@ async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcS
   const ev = (await eventsFrom(env, "SELECT * FROM tlc_event WHERE firm_scope = ?1", card.firm_scope)).find((e) => monthWords(e.month) === month);
   if (!ev?.topic) return nothingGood(env, card, "Parker", "The club this pack is for has no agreed topic any more. Drop this card; a new one opens when the topic is set.");
   if (isPilot(ev)) return runPilotRoom(env, card, ev, now, search, check);
-  const found = await search(env, actorFor(PARKER, card.firm_scope), buildBookingPackPrompt(ev, await storedPlaybook(env), await researchLibrary(env, card.firm_scope)));
+  const found = await search(env, actorFor(PARKER, card.firm_scope), buildBookingPackPrompt(ev, await storedPlaybook(env), await researchLibrary(env, card.firm_scope), (await economicsFor(env, ev)).budgetUsd));
   if (!found.ok) return searchFailed(env, card, "Parker", found, now);
   const raw = jsonIn(found.text) ?? {};
   const keepLive = async (xs: BookingPack["hosts"]): Promise<BookingPack["hosts"]> => {
@@ -2511,7 +2479,8 @@ async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcS
     return nothingGood(env, card, "Parker", `The pack is missing whole sections (${problems.join("; ")}). Tell Parker where to look, or reply "send what you have".`);
   }
   const econ = await economicsFor(env, ev);
-  const totals = bookingPackTotals(pack, econ.sponsorNetUsd + (ev.committed_costs_usd ?? 0));
+  const totals = bookingPackTotals(pack, econ.sponsorCashUsd, econ.budgetUsd);
+  const budgetWords = econ.budgetUsd === null ? "no budget is loaded" : `budget $${econ.budgetUsd.toLocaleString("en-US")}`;
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET booking_pack_json = ?2, booking_pack_at = ?3, updated_at = ?3 WHERE id = ?1").bind(ev.id, JSON.stringify({ pack, totals, problems }), now.toISOString()).run();
   const line = (label: string, xs: BookingPack["hosts"]): { label: string; bullets: string[] } => ({
     label: label,
@@ -2521,9 +2490,9 @@ async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcS
     employee: "Parker",
     email: {
       what: `${ACTION_REQUIRED}TLC booking pack, ${monthWords(ev.month)}`,
-      tldr: `Options for you to book and pay; I have booked nothing. The cheapest full plan costs $${totals.costUsd.toLocaleString("en-US")} (budget $${goalOf(ev).costBudgetUsd.toLocaleString("en-US")}) and nets $${totals.netUsd.toLocaleString("en-US")} against agreed sponsor cash of $${totals.sponsorCashUsd.toLocaleString("en-US")}.`,
+      tldr: `Options for you to book and pay; I have booked nothing. The cheapest full plan costs $${totals.costUsd.toLocaleString("en-US")} (${budgetWords}) and leaves $${totals.netUsd.toLocaleString("en-US")} of agreed sponsor cash of $${totals.sponsorCashUsd.toLocaleString("en-US")}.`,
       sections: [
-        { label: "Totals", bullets: [...totals.lines.map((l) => `${l.what}: ${l.name}, $${l.priceUsd.toLocaleString("en-US")}`), `Cost $${totals.costUsd.toLocaleString("en-US")} (best case with a donated venue $${totals.bestCaseCostUsd.toLocaleString("en-US")}) — ${totals.costUsd <= goalOf(ev).costBudgetUsd ? "inside" : "OVER"} the $${goalOf(ev).costBudgetUsd.toLocaleString("en-US")} budget`, `Net vs $10,000 target: ${totals.vsTarget >= 0 ? "met" : `$${(-totals.vsTarget).toLocaleString("en-US")} short`}; vs $7,500 floor: ${totals.vsFloor >= 0 ? "met" : `$${(-totals.vsFloor).toLocaleString("en-US")} short`}`] },
+        { label: "Totals", bullets: [...totals.lines.map((l) => `${l.what}: ${l.name}, $${l.priceUsd.toLocaleString("en-US")}`), `Cost $${totals.costUsd.toLocaleString("en-US")} (best case with a donated venue $${totals.bestCaseCostUsd.toLocaleString("en-US")}) — ${totals.underCap ? "inside" : "OVER"} the budget (${budgetWords})`] },
         line("Donated-venue leads (ask first)", pack.donatedVenueLeads),
         line("Paid venues (4 hours)", pack.paidVenues),
         line("Hosts (4 hours)", pack.hosts),
@@ -2598,7 +2567,7 @@ async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSe
   const coveredLines: string[] = [];
   for (const ev of events) {
     const c = await clubCovered(env, ev);
-    if (c) coveredLines.push(c === "goal" ? `• ${monthWords(ev.month)}: its sponsor goal is reached, so its outreach has stopped.` : `• ${monthWords(ev.month)}: Parker's list still has brands ready, so Wynn pitches from it this week (about ${TLC_NEW_BRANDS_PER_EVENT_WEEK} new brands).`);
+    if (c) coveredLines.push(c === "full" ? `• ${monthWords(ev.month)}: it has all the sponsors it takes, so its outreach has stopped.` : `• ${monthWords(ev.month)}: Parker's list still has brands ready, so Wynn pitches from it this week (about ${TLC_NEW_BRANDS_PER_EVENT_WEEK} new brands).`);
   }
   if (added.length === 0 && queued.length === 0 && changed === 0 && coveredLines.length === events.length) {
     await finish(env, card.id, [...coveredLines, ...mustLines].join("\n"));
@@ -2607,7 +2576,7 @@ async function runBrandBatch(env: Env, card: SweepCard, now: Date, search: TlcSe
   if (added.length === 0 && queued.length === 0 && changed === 0 && named.length === 0) {
     return nothingGood(env, card, "Wynn", [`No brand came with an address that is really on its page (${dropped.slice(0, 6).join("; ") || "nothing returned"}). Name brands or a category to try and Wynn runs it again.`, ...mustLines].join("\n"));
   }
-  const gate = brandSendGate(await tlcSettings(env), await tlcOutside(env), await contentHashes(env));
+  const gate = await brandGateFor(env);
   await finish(env, card.id, [...coveredLines, ...mustLines, added.length ? `• ${added.length} brand(s) queued for the four-email sequence: ${added.join("; ")}.` : "", gate.open ? "• Sending is on: each email waits for a partner's approval on Approvals." : `• NOTHING SENT: ${gate.reasons.join("; ")}. The emails are composed and held.`, dropped.length ? `• Left out: ${dropped.join("; ")}.` : ""].filter(Boolean).join("\n"));
   return { finished: true, blocked: false, progressed: false, detail: `${added.length + queued.length} brand(s) queued${wayIn.length ? `, ${wayIn.length} need a way in` : ""}` };
 }
@@ -2643,7 +2612,7 @@ async function nextBatchStep(env: Env, card: SweepCard, events: readonly TlcEven
     // MORE VOLUME (owner, 26 Oct 2026): a club that reached its goal gets no search; a club whose list from Parker still
     // holds a week's worth of brands needs no search of Wynn's own picks this week.
     const covered = await clubCovered(env, ev);
-    if (covered === "goal") continue;
+    if (covered === "full") continue;
     const namesOnly = card.title.startsWith(NAMES_CARD_PREFIX);
     if (!namesOnly && !has(ev, "must") && !has(ev, "picks") && (await mustFor(env, card, ev, events, existing)).length > 0) return { ev, part: "must" };
     // THE LISTED BRANDS WITH NOBODY NAMED COME BEFORE ANY NEW BRAND (owner, 13 Dec 2026), a few per search.
@@ -2656,10 +2625,10 @@ async function nextBatchStep(env: Env, card: SweepCard, events: readonly TlcEven
   return null;
 }
 
-/** Why a club needs no search of Wynn's own this week: its goal is reached, or Parker's list still holds a week's worth. */
-async function clubCovered(env: Env, ev: TlcEventRow): Promise<"goal" | "list" | null> {
+/** Why a club needs no search of Wynn's own this week: it is full, or Parker's list still holds a week's worth. */
+async function clubCovered(env: Env, ev: TlcEventRow): Promise<"full" | "list" | null> {
   const { outreachStopped, readyCount } = await import("./tlcVolume");
-  if (await outreachStopped(env, ev)) return "goal";
+  if (await outreachStopped(env, ev)) return "full";
   return (await readyCount(env, ev.id)) >= TLC_BENCH_LOW ? "list" : null;
 }
 
@@ -2814,8 +2783,13 @@ async function runDecision(env: Env, card: SweepCard, now: Date): Promise<TlcRun
     }
     const by = row.block_answered_by ?? "a partner";
     if (d.kind === "YES") {
+      const refusal = await signingRefusalFor(env, deal.id);
+      if (refusal) {
+        const why = await blockCard(env, card, { reason: "a_question_for_you", trying: card.title, employee: "Wynn", detail: `I did not record that yes: ${refusal}. Reply "no", or change the other sponsor first.` });
+        return { finished: false, blocked: true, progressed: false, detail: why };
+      }
       const due = new Date(Math.min(Date.parse(`${ev.event_date}T00:00:00Z`) - 14 * 86_400_000, now.getTime() + 14 * 86_400_000)).toISOString().slice(0, 10);
-      const agreement = sponsorshipAgreement({ brand: deal.brand, topic: ev.topic ?? "", eventDate: ev.event_date, cashUsd: offer.cashUsd, inKind: deal.in_kind_offer, deliverables: deal.wants, dueDate: due });
+      const agreement = sponsorshipAgreement({ brand: deal.brand, topic: ev.topic ?? "", eventDate: clubDateWords(ev), cashUsd: offer.cashUsd, inKind: deal.in_kind_offer, deliverables: deal.wants, dueDate: due });
       const invoice = invoiceNote({ brand: deal.brand, topic: ev.topic ?? "", month: ev.month, cashUsd: offer.cashUsd, dueDate: due, paymentUrl: ev.sponsor_payment_url });
       await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'AGREED', decision = 'YES', decision_by = ?2, updated_at = ?3 WHERE id = ?1").bind(deal.id, by, now.toISOString()).run();
       await finish(env, card.id, `• ${by} said yes. Deal AGREED.\n\n${invoice}\n\n${agreement}`);
@@ -2861,13 +2835,13 @@ export async function handleTlcOverview(ctx: RouteContext): Promise<Response> {
   const out = [];
   for (const ev of events) {
     const econ = await economicsFor(ctx.env, ev);
-    out.push({ ...ev, days_out: daysUntil(ev.event_date, now), economics: econ, tickets: ticketVerdict(econ.paidTickets, seatsOf(ev)), seats: seatsOf(ev), goal: goalOf(ev), deals: await dealsFor(ctx.env, ev.id) });
+    out.push({ ...ev, days_out: daysUntil(ev.event_date, now), economics: econ, seats: seatsOf(ev), deals: await dealsFor(ctx.env, ev.id) });
   }
   const settings = await tlcSettings(ctx.env);
   const held = (await ctx.env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_drip_message WHERE state = 'HELD'").first<{ n: number }>())?.n ?? 0;
   return json({
     events: out.map((e) => ({ ...e, one_pager_url: e.topic ? onePagerUrl(e.id) : null })),
-    send_gate: brandSendGate(settings, await tlcOutside(ctx.env), await contentHashes(ctx.env)),
+    send_gate: await brandGateFor(ctx.env),
     approvals: await approvalsView(ctx.env, settings),
     settings,
     held_emails: held,
@@ -3018,14 +2992,15 @@ export async function handleTlcApprove(ctx: RouteContext): Promise<Response> {
   }
   if (w === "brand_send_on") {
     const s = await tlcSettings(ctx.env);
-    if (pitchApprovalState(s, hashes) !== "APPROVED" || approvalState(s, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) !== "APPROVED") {
+    // Turning sending on must not ask her to approve the old words: the plan's emails are approved one by one.
+    if (!(await planLoaded(ctx.env)) && (pitchApprovalState(s, hashes) !== "APPROVED" || approvalState(s, PLAYBOOK_APPROVAL_HASH_SETTING, hashes.playbook, hashes.playbookWords) !== "APPROVED")) {
       return json({ error: "not_approved", detail: "approve the current brand pitch and playbook first" }, { status: 409 });
     }
     await set(BRAND_SEND_SETTING, "on");
   }
   await appendEvent(ctx.env, { eventType: "tlc.setting", actorType: "firm_user", actorId: ctx.identity!.id, objectType: "tlc_setting", objectId: w, payload: { what: w, hash: parsed.data.hash ?? null } });
   const settings = await tlcSettings(ctx.env);
-  return json({ ok: true, send_gate: brandSendGate(settings, await tlcOutside(ctx.env), hashes), approvals: await approvalsView(ctx.env, settings) });
+  return json({ ok: true, send_gate: await brandGateFor(ctx.env), approvals: await approvalsView(ctx.env, settings) });
 }
 
 const dealPatch = z.object({
@@ -3052,6 +3027,11 @@ export async function handleTlcDeal(ctx: RouteContext): Promise<Response> {
   if (p.stage) {
     const problem = stageMoveProblem(deal.stage, p.stage);
     if (problem) return json({ error: "bad_stage", detail: problem }, { status: 409 });
+    // Before anything is written: a signing the plan refuses stops no other sponsor either.
+    if (isSigned(p.stage)) {
+      const refusal = await signingRefusalFor(ctx.env, deal.id);
+      if (refusal) return json({ error: "sponsor_limit", detail: refusal }, { status: 409 });
+    }
     // ONE FRONTIER-MODEL COMPANY PER CLUB: the first to say yes is seated; the others stop.
     if (["CALL", "WAITING_ON_OWNERS", "AGREED", "PAID", "DELIVERED"].includes(p.stage)) {
       const ev = await ctx.env.WP_OS_DB.prepare("SELECT sponsor_categories_json FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<{ sponsor_categories_json: string | null }>();
@@ -3064,11 +3044,6 @@ export async function handleTlcDeal(ctx: RouteContext): Promise<Response> {
         await ctx.env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'STOPPED', next_send_at = NULL, updated_at = ?3 WHERE event_id = ?1 AND id != ?2 AND lower(category) IN (SELECT value FROM json_each(?4)) AND yes_at IS NULL AND stage IN ('PROSPECT','PITCHED')")
           .bind(deal.event_id, deal.id, new Date().toISOString(), JSON.stringify(frontierCats)).run();
       }
-    }
-    if (["AGREED", "PAID", "DELIVERED"].includes(p.stage)) {
-      const agreed = ((await ctx.env.WP_OS_DB.prepare("SELECT id, tier FROM tlc_deal WHERE event_id = ?1 AND stage IN ('AGREED','PAID','DELIVERED')").bind(deal.event_id).all<{ id: string; tier: string | null }>()).results ?? []);
-      const conflict = titleConflict(agreed, { id: deal.id, tier: p.tier ?? deal.tier ?? null });
-      if (conflict) return json({ error: "title_partner", detail: conflict }, { status: 409 });
     }
     if (p.stage === "WAITING_ON_OWNERS" && !(p.cash_offer_usd ?? deal.cash_offer_usd) && !(p.in_kind_offer ?? deal.in_kind_offer)) {
       return json({ error: "no_offer", detail: "record what they offer before asking the partners" }, { status: 409 });
@@ -3102,23 +3077,11 @@ const ticketSchema = z.object({
 export async function handleTlcTicket(ctx: RouteContext): Promise<Response> {
   const a = await requireManage(ctx);
   if (a instanceof Response) return a;
-  const parsed = ticketSchema.safeParse(await ctx.request.json().catch(() => null));
-  if (!parsed.success) return json({ error: "invalid_input", issues: parsed.error.issues }, { status: 400 });
-  const t = parsed.data;
-  const priceProblem = ticketPriceProblem(t.amount_usd);
-  if (priceProblem) return json({ error: "bad_price", detail: priceProblem }, { status: 409 });
-  const ev = await ctx.env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(ctx.params.id).first<TlcEventRow>();
-  if (!ev) return json({ error: "not_found" }, { status: 404 });
-  const paid = (await ctx.env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_ticket WHERE event_id = ?1 AND refunded_at IS NULL").bind(ev.id).first<{ n: number }>())?.n ?? 0;
-  if (ticketVerdict(paid, seatsOf(ev)).verdict === "FULL") return json({ error: "full", detail: `all ${seatsOf(ev).max} seats are sold` }, { status: 409 });
-  await ctx.env.WP_OS_DB.prepare(
-    "INSERT OR IGNORE INTO tlc_ticket (id, event_id, buyer_name, buyer_email, amount_usd, fee_usd, payment_ref, source, paid_at, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-  ).bind(`tlt_${crypto.randomUUID()}`, ev.id, t.buyer_name ?? null, t.buyer_email.toLowerCase(), t.amount_usd, t.fee_usd ?? null, t.payment_ref, t.source, t.paid_at ?? new Date().toISOString(), ev.firm_scope).run();
-  return json({ ok: true, ...ticketVerdict(paid + 1, seatsOf(ev)) });
+  return json({ error: "guests_come_free", detail: "guests come free, so there is no ticket to record" }, { status: 409 });
 }
 
 /** The month as a brand would see it: the packet's own why-now and sources, never the quarterly trend story. */
-export function clubViewOf(ev: TlcEventRow): TlcClubView {
+export function clubViewOf(ev: TlcEventRow, priceUsd: number | null = null): TlcClubView {
   const packet = (() => { try { return JSON.parse(ev.packet_json ?? "{}") as Record<string, unknown>; } catch { return {}; } })();
   const s = (k: string): string | null => (typeof packet[k] === "string" && (packet[k] as string).trim() ? (packet[k] as string) : null);
   const sources = (Array.isArray(packet.sources) ? (packet.sources as Array<{ title?: unknown; url?: unknown }>) : [])
@@ -3129,6 +3092,7 @@ export function clubViewOf(ev: TlcEventRow): TlcClubView {
     angle: ev.angle,
     month: ev.month,
     eventDate: ev.event_date,
+    dateWords: ev.confirmed_date ? null : clubDateWords(ev),
     slot: ev.slot,
     whyNow: s("why_now"),
     sources,
@@ -3143,6 +3107,7 @@ export function clubViewOf(ev: TlcEventRow): TlcClubView {
     handsOn: s("hands_on"),
     takeHome: s("take_home"),
     recap: ev.recap,
+    priceUsd,
     ...(isPilot(ev) ? { pilot: true } : {}),
   };
 }
@@ -3152,16 +3117,17 @@ export async function internalViewOf(env: Env, ev: TlcEventRow): Promise<TlcInte
   const agreed = deals.filter((d) => ["AGREED", "PAID", "DELIVERED"].includes(d.stage) && d.tier !== "PRODUCT");
   const inKind = deals.filter((d) => d.tier === "PRODUCT" && !["DECLINED", "STOPPED"].includes(d.stage) && (d.yes_at || ["CALL", "WAITING_ON_OWNERS", "AGREED", "PAID", "DELIVERED"].includes(d.stage)));
   const idea = await env.WP_OS_DB.prepare("SELECT origin FROM tlc_idea WHERE status = 'PICKED' AND status_month = ?1 ORDER BY updated_at DESC LIMIT 1").bind(ev.month).first<{ origin: string }>().catch(() => null);
+  const money = await planMoney(env);
+  const committedUsd = agreed.reduce((n, d) => n + (d.cash_offer_usd ?? 0), 0);
   return {
-    ...clubViewOf(ev),
+    ...clubViewOf(ev, money.priceUsd),
+    budgetUsd: spendBudgetUsd(committedUsd, money),
     origin: idea?.origin ?? null,
     status: ev.status,
     vetoUntil: ev.veto_until,
-    committedUsd: agreed.reduce((n, d) => n + (d.cash_offer_usd ?? 0), 0),
+    committedUsd,
     committedPartners: agreed.length,
     pitchUrl: ev.pitch_token ? pitchPublicUrl(ev.pitch_token) : null,
-    goalUsd: goalOf(ev).goalUsd,
-    costBudgetUsd: goalOf(ev).costBudgetUsd,
     inKind: inKind.map((d) => ({ brand: d.brand, what: d.in_kind_offer })),
     backup: (() => { const b = backupOf(ev); return b && ev.switch_deadline && !b.applied_at ? { topic: b.topic, angle: b.angle, deadline: ev.switch_deadline } : null; })(),
     decidedBy: (() => { try { const d = (JSON.parse(ev.packet_json ?? "{}") as { decided_by?: string; decided_on?: string }); return d.decided_by ? `chosen by ${d.decided_by}${d.decided_on ? `, ${d.decided_on}` : ""}` : null; } catch { return null; } })(),
@@ -3178,8 +3144,9 @@ const sha256 = async (text: string): Promise<string> =>
 export async function contentHashes(env: Env): Promise<ContentHashes> {
   const evs = await eventsFrom(env, "SELECT * FROM tlc_event WHERE topic IS NOT NULL AND status NOT IN ('DONE','CANCELLED') ORDER BY month");
   const words = await contentTexts(env);
+  const { priceUsd } = await planMoney(env);
   return {
-    pitch: await sha256(evs.map((e) => `${e.month}\n${renderBrandPitch(clubViewOf(e))}`).join("\n\n")),
+    pitch: await sha256(evs.map((e) => `${e.month}\n${renderBrandPitch(clubViewOf(e, priceUsd))}`).join("\n\n")),
     playbook: await sha256(TLC_PLAYBOOK.join("\n")),
     pitchWords: words.pitch,
     playbookWords: words.playbook,
@@ -3241,11 +3208,12 @@ export async function approvePitchTemplate(env: Env, by: string, now: Date = new
 
 /** What an approval is of, as the plain lines a person reads: what the "what changed" list is made from. */
 export async function contentTexts(env: Env): Promise<{ pitch: string; playbook: string; pitchTemplate: string }> {
+  const { priceUsd } = await planMoney(env);
   const evs = await eventsFrom(env, "SELECT * FROM tlc_event WHERE topic IS NOT NULL AND status NOT IN ('DONE','CANCELLED') ORDER BY month");
   const plain = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<(?:\/?(?:li|p|h1|h2|div|section|footer|ol|ul)\b)[^>]*>/g, "\n").replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
   return {
-    pitch: evs.map((e) => `${monthWords(e.month)}\n${plain(renderBrandPitch(clubViewOf(e)))}`).join("\n"),
+    pitch: evs.map((e) => `${monthWords(e.month)}\n${plain(renderBrandPitch(clubViewOf(e, priceUsd)))}`).join("\n"),
     playbook: TLC_PLAYBOOK.join("\n"),
     pitchTemplate: PITCH_TEMPLATE_VIEWS.map((v) => plain(renderBrandPitch(v))).join("\n"),
   };
@@ -3274,7 +3242,6 @@ export async function approvalsView(env: Env, settings: Record<string, string | 
 const planSchema = z.object({
   seats_min: z.number().int().min(2).max(2000).optional(),
   seats_max: z.number().int().min(2).max(2000).optional(),
-  sponsor_goal_usd: z.number().min(TLC_NET_TARGET_USD + 1).finite().optional(),
 });
 
 /**
@@ -3285,17 +3252,17 @@ export async function handleTlcPlan(ctx: RouteContext): Promise<Response> {
   const partner = partnerOf(ctx);
   if (!partner) return json({ error: "forbidden", detail: "only a partner sizes a club" }, { status: 403 });
   const parsed = planSchema.safeParse(await ctx.request.json().catch(() => null));
-  if (!parsed.success) return json({ error: "invalid_input", detail: "a room size is a whole number of people; a goal is above $10,000" }, { status: 400 });
+  if (!parsed.success) return json({ error: "invalid_input", detail: "a room size is a whole number of people" }, { status: 400 });
   const ev = await ctx.env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(ctx.params.id).first<TlcEventRow>();
   if (!ev) return json({ error: "not_found" }, { status: 404 });
   const min = parsed.data.seats_min ?? seatsOf(ev).min;
   const max = parsed.data.seats_max ?? Math.max(min, seatsOf(ev).max);
   if (max < min) return json({ error: "invalid_input", detail: "the most people cannot be fewer than the fewest" }, { status: 400 });
   const now = new Date().toISOString();
-  await ctx.env.WP_OS_DB.prepare("UPDATE tlc_event SET seats_min = ?2, seats_max = ?3, sponsor_goal_usd = COALESCE(?4, sponsor_goal_usd), updated_at = ?5 WHERE id = ?1")
-    .bind(ev.id, min, max, parsed.data.sponsor_goal_usd ?? null, now).run();
-  await appendEvent(ctx.env, { eventType: "tlc.plan", actorType: "firm_user", actorId: ctx.identity!.id, objectType: "tlc_event", objectId: ev.id, payload: { seats_min: min, seats_max: max, sponsor_goal_usd: parsed.data.sponsor_goal_usd ?? null } });
-  return json({ ok: true, seats: { min, max }, goal: goalOf({ sponsor_goal_usd: parsed.data.sponsor_goal_usd ?? ev.sponsor_goal_usd }) });
+  await ctx.env.WP_OS_DB.prepare("UPDATE tlc_event SET seats_min = ?2, seats_max = ?3, updated_at = ?4 WHERE id = ?1")
+    .bind(ev.id, min, max, now).run();
+  await appendEvent(ctx.env, { eventType: "tlc.plan", actorType: "firm_user", actorId: ctx.identity!.id, objectType: "tlc_event", objectId: ev.id, payload: { seats_min: min, seats_max: max } });
+  return json({ ok: true, seats: { min, max } });
 }
 
 /** GET /api/tlc/events/:id/onepager — the internal one-pager; `?doc=pitch` shows the brand pitch. */
@@ -3309,7 +3276,7 @@ export async function handleTlcOnePager(ctx: RouteContext): Promise<Response> {
   const b = backupOf(ev);
   const target = doc.startsWith("backup") ? (b ? backupRow(ev, b) : null) : ev;
   if (!target) return json({ error: "not_found", detail: "this month has no backup topic" }, { status: 404 });
-  const html = doc.endsWith("pitch") ? renderBrandPitch(clubViewOf(target)) : renderInternalOnePager({ ...(await internalViewOf(ctx.env, target)), ...(doc.startsWith("backup") ? { backup: null, decidedBy: `the backup for ${ev.topic}` } : {}) });
+  const html = doc.endsWith("pitch") ? renderBrandPitch(clubViewOf(target, (await planMoney(ctx.env)).priceUsd)) : renderInternalOnePager({ ...(await internalViewOf(ctx.env, target)), ...(doc.startsWith("backup") ? { backup: null, decidedBy: `the backup for ${ev.topic}` } : {}) });
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
@@ -3323,7 +3290,7 @@ export async function handleTlcPitchPublic(ctx: RouteContext): Promise<Response>
   if (!/^[0-9a-f]{32}$/.test(token)) return new Response("Not found", { status: 404 });
   const ev = await ctx.env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE pitch_token = ?1 AND topic IS NOT NULL AND status NOT IN ('CANCELLED')").bind(token).first<TlcEventRow>();
   if (!ev) return new Response("Not found", { status: 404 });
-  const html = renderBrandPitch(clubViewOf(ev));
+  const html = renderBrandPitch(clubViewOf(ev, (await planMoney(ctx.env)).priceUsd));
   const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow", "referrer-policy": "no-referrer" };
   if (new URL(ctx.request.url).pathname.endsWith("/pdf")) {
     const out = await renderHtmlPdf(ctx.env, html, { onePage: true });

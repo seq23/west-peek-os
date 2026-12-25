@@ -3,7 +3,7 @@ import { contactsAreChecked } from "./helpers/namedContacts";
 import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
-import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { createTestDb, setPlanMoney, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { applyGoNoGo, armOwnerFollowUps, contentHashes, openBrandBatchCard, runDrip, type TlcEventRow } from "../src/worker/services/learningClub";
@@ -43,6 +43,7 @@ const sentMailbox = gmailReadStub({ sentMail: true });
 beforeAll(async () => {
   t = await createTestDb();
   env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT, WP_OS_NEVERBOUNCE_API_KEY: "nb_test" } as Env;
+  await setPlanMoney(env);
   await contactsAreChecked(t.db);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     // Her mailbox, for reads: a follow-up goes only as a reply on its first email's conversation (tlcBrandThread.ts).
@@ -151,7 +152,7 @@ describe("D · a brand that asked for the teaser has not said yes to the event",
     const r = await buildRoundup(env, MONDAY);
     const march = r.sections.find((s) => s.label.startsWith("March 2027"))!;
     expect(march.bullets).toContain("Vector Co: asked for the teaser, PDF sent 6 Nov");
-    expect(march.bullets).toContain("Committed: $0 cash and $0 in kind, of the $25,000 goal.");
+    expect(march.bullets).toContain("Committed: $0 cash and $0 in kind. One signed sponsor is enough; at most 3.");
     expect(JSON.stringify(r)).not.toMatch(/said yes/i);
   });
 });
@@ -169,7 +170,8 @@ describe("E · Wynn's Monday roundup", () => {
     expect(text).toContain("Waiting on you");
     expect(text).toMatch(/brand emails are waiting for your approval/);
     expect(text).toContain("January 2027: The Longevity Reset");
-    expect(text).toContain("Go/no-go Fri 4 Dec 2026");
+    expect(text).toContain("No go/no-go date until a room is booked.");
+    expect(text).not.toContain("4 Dec 2026");
     expect(text).toContain("Topic switch by Sun 15 Nov 2026");
     expect(text).toMatch(/Emailed \d+ of about 35 brands; the pace of 5 a week/);
     expect(text).toContain("Vector Co: asked for the teaser, PDF sent 6 Nov");
@@ -201,6 +203,9 @@ describe("E2 · the roundup is on her clock, all year (schedule rebalance, 1 Nov
 describe("F · the go/no-go rule", () => {
   const club = async (id: string) => (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(id).first<TlcEventRow>())!;
   it("before the date nothing moves; on it, a club with only a teaser request is dropped (status, not deleted), its drafts held, its topic back on the ideas list", async () => {
+    // No room booked, so no confirmed date: the day passes and nothing is dropped (owner, 24 Dec 2026).
+    expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(false);
+    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date WHERE id = 'tlc_2027-03'").run();
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-27T12:00:00.000Z"))).toBe(false);
     expect(await applyGoNoGo(env, await club("tlc_2027-03"), new Date("2027-01-28T12:00:00.000Z"))).toBe(true);
     const ev = await club("tlc_2027-03");

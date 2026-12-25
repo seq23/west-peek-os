@@ -1,30 +1,26 @@
 import { BRAND_COMMUNITY_SHORT, COMMUNITY_ABOUT } from "../community/size";
 import { PILOT_GUESTS, PILOT_WORDS } from "./pilot";
-import { SERIES_LEVELS, seriesCounts, seriesOf, usd as seriesUsd, type SeriesPricing } from "./series";
+import { seriesOf, type SeriesPricing } from "./series";
 import { MAAX_BOLD_WOFF2, MAAX_REGULAR_WOFF2, WP_MONOGRAM_PNG } from "./brandAssets";
 import { TLC_ABOUT_COMMUNITY, TLC_ABOUT_WEST_PEEK } from "./aboutWestPeek";
 import {
   TLC_IDEA_ORIGIN_LABEL,
-  TLC_NET_FLOOR_USD,
-  TLC_NET_TARGET_USD,
   TLC_OWNER,
   TLC_SEATS,
   BRAND_ROOM_WORDS,
-  TLC_TARGET_PATH,
-  TLC_TICKET_PRICE_USD,
   TLC_TIERS,
-  TLC_TIER_KEYS,
   type TlcTier,
   competingCategories,
   sponsorMixProblems,
   aiRuleProblems,
-  seasonOption,
   seatsWords,
   type Seats,
   type TlcSponsorCategory,
   isIdeaOrigin,
+  isTlcTier,
   monthWords,
 } from "./learningClub";
+import { TLC_MAX_SPONSORS_PER_EVENING } from "./sponsorPlan";
 
 /**
  * TWO DOCUMENTS PER CLUB MONTH (owner, 22 Oct 2026, after a hostile review of the one-sheets).
@@ -48,6 +44,8 @@ export interface TlcClubView {
   angle: string | null;
   month: string;
   eventDate: string;
+  /** What to say instead of `eventDate` while no room has confirmed it. */
+  dateWords?: string | null;
   slot: string;
   whyNow: string | null;
   sources: ReadonlyArray<{ title: string; url: string }>;
@@ -59,8 +57,10 @@ export interface TlcClubView {
   aiSegment?: string | null;
   /** The club's own planned room size (the partners set it; internal, never what a brand is told). */
   seats?: Seats;
-  /** A free pilot club (shared/tlc/pilot.ts): said plainly, and no partner levels. */
+  /** A free pilot club (shared/tlc/pilot.ts): said plainly, and no price. */
   pilot?: boolean;
+  /** The Title price, from the private plan row. Unknown renders "price on request", and such a sheet is never sent. */
+  priceUsd?: number | null;
 }
 export interface TlcInternalView extends TlcClubView {
   origin: string | null;
@@ -69,10 +69,9 @@ export interface TlcInternalView extends TlcClubView {
   committedUsd: number;
   committedPartners: number;
   pitchUrl: string | null;
-  /** This club's sponsor goal and cost budget ($25,000 and $15,000 unless the partners changed it). */
-  goalUsd?: number;
-  costBudgetUsd?: number;
-  /** Product partners and other in-kind help: cost relief, never counted toward the goal. */
+  /** What the signed sponsors leave to spend on the evening; null while the plan row does not say. */
+  budgetUsd?: number | null;
+  /** Product partners and other in-kind help: cost relief, never counted as sponsor money. */
   inKind?: ReadonlyArray<{ brand: string; what: string | null }>;
   /** The month's backup club and its switch deadline (internal only; the brand pitch shows the primary alone). */
   backup?: { topic: string; angle: string | null; deadline: string } | null;
@@ -240,18 +239,9 @@ export interface TlcSponsorView {
   largeBrand: boolean;
   /** The brand asked about owning the room (a reply draft may then add Title). */
   askedToOwnRoom?: boolean;
-  /** The deal (her angle or Wynn's rule) leads with the series of six. */
+  /** Saved on an old deal. The 2027 plan has one level at one price (24 Dec 2026): no series or quarterly price is printed. */
   series: boolean;
-  /**
-   * A QUARTERLY SERIES OFFERED TO THIS BRAND (partners, 6 Nov 2026, Pinecone: "a quarterly event series at $10K per
-   * event as a discount"): one evening a quarter, a per-event price and a discounted total. Set per deal by the
-   * partners (tlc_deal.offer_json); when present it replaces the series-of-six line.
-   */
   quarterly?: QuarterlyOffer | null;
-  /**
-   * SERIES PRICES SET FOR THIS BRAND (owner, 7 Nov 2026; tlc_deal.series_json, shared/tlc/series.ts): per-event prices
-   * for 1, 4 and 6 evenings and the named evenings. When present it replaces the quarterly and series-of-six lines.
-   */
   seriesPricing?: SeriesPricing | null;
   /**
    * THIS BRAND'S OWN LINES ON ITS ONE-PAGER (16 Nov 2026, Notion: "what attendees would build with Notion"; tlc_deal.sheet_json).
@@ -262,7 +252,7 @@ export interface TlcSponsorView {
   asks?: readonly string[] | null;
   /**
    * THE BRAND SAID IT CAN'T COMMIT YET (16 Nov 2026, Notion's Kyle: "I can't commit to sponsorship or staffing at this
-   * stage"). Only then does the one-pager leave out the "to say yes … payment due within 14 days" step; every other
+   * stage"). Only then does the one-pager leave out the "to say yes … agreement, invoice and payment" step; every other
    * brand keeps it (owner, 4 Nov 2026: the sheet "ends with how to say yes"). Set per deal from the brand's own reply.
    */
   cantCommitYet?: boolean;
@@ -293,11 +283,6 @@ export function quarterlyOf(json: string | null | undefined): QuarterlyOffer | n
     return ok ? { year: v!.year!, events: v!.events!, perEventUsd: v!.perEventUsd!, totalUsd: v!.totalUsd! } : null;
   } catch { return null; }
 }
-/** "A quarterly series in 2027: 4 evenings, one a quarter, $10,000 per event; $35,000 for all four (you save $5,000)." */
-export function quarterlyWords(q: QuarterlyOffer, brand: string): string {
-  const save = q.perEventUsd * q.events - q.totalUsd;
-  return `A quarterly series in ${q.year}: ${q.events} evenings, one a quarter, each built hackathon-style around ${brand}, at ${usd(q.perEventUsd)} per event; ${usd(q.totalUsd)} for all ${q.events === 4 ? "four" : q.events}${save > 0 ? ` (you save ${usd(save)})` : ""}.`;
-}
 
 const SOFTWARE = /\b(software|saa?s|api|apis|platform|database|vector|cloud|developer|dev tools?|workspace|productivity|ai (?:lab|model|assistant|agents?)|llm|frontier model|model provider|app|apps|analytics|infrastructure|search engine|no[- ]code|automation|hosting|data (?:platform|warehouse)|service)\b/i;
 const PHYSICAL = /\b(drinks?|beverages?|spirits?|aperitifs?|wine|beer|zero[- ]proof|mocktails?|mixers?|glassware|coffee|tea|snacks?|food|chocolate|candy|skincare|beauty|cosmetics?|fragrance|perfume|candles?|apparel|clothing|footwear|shoes?|jewel(?:le)?ry|supplements?|vitamins?|wearables?|devices?|hardware|headphones?|speakers?|cameras?|kitchen|cookware|stationery|notebooks?|furniture|home goods|consumer goods|pet food)\b/i;
@@ -305,6 +290,9 @@ const PHYSICAL = /\b(drinks?|beverages?|spirits?|aperitifs?|wine|beer|zero[- ]pr
 /** "Pinecone (vector database)" -> its key for Wynn's rules: "PINECONE". */
 export const brandRuleKey = (brand: string): string => brand.replace(/\s*\([^()]*\)/g, "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "");
 const SERIES_ASK = /\bseries of six\b|\bsix[- ](?:room|club|month) series\b|\bsix rooms\b/i;
+
+/** Our own old words for the six-evening series. The 2027 plan sells at most two evenings ahead, so no email carries them. PURE. */
+export const offersOldSeries = (ownEmail: string): boolean => /\bseries of (?:six|6)\b|\bsix[- ](?:room|club|month|evening) series\b|\bsix rooms\b|\bquarterly series\b/i.test(ownEmail);
 
 /** The sponsor view of a deal, from its own row and Wynn's rules. PURE. */
 export function sponsorOf(
@@ -328,47 +316,23 @@ export function sponsorOf(
   };
 }
 
-export interface BrandLevel { key: TlcTier; label: string; priceUsd: number | null; head: string; adds: string[]; marked: string | null }
+export interface BrandLevel { key: TlcTier; label: string; priceUsd: number | null; head: string; adds: string[] }
 
 /**
- * THE LEVELS ONE BRAND SEES, lowest price first, each saying what it adds over the one below (owner, 4 Nov 2026).
- * Title only for a large brand (or one that asked to own the room); in-kind only for a physical product; never a
- * cash level below $5,000. "Presented by" is sold only at Presenting; Title is "with <Brand>".
+ * THE ONE LEVEL (owner, 24 Dec 2026: one "Title sponsor for the evening", the same price and billing for every
+ * sponsor). The price is never written in code: the caller passes it from the private plan row.
  */
-export function brandLevels(sponsor: TlcSponsorView | null, topic: string): BrandLevel[] {
-  const b = sponsor?.brand ?? "your brand";
+export function brandLevels(sponsor: TlcSponsorView | null, priceUsd: number | null): BrandLevel[] {
   const B = sponsor?.brand ?? "Your brand";
   const product = sponsor?.software && sponsor.role
     ? `${B} is the ${sponsor.role} every guest uses in the hands-on hour, with a starter account set up in the room`
-    : "your product in guests' hands during the hands-on hour, where it fits";
-  const out: BrandLevel[] = [
-    { key: "PARTNER", label: "Partner", priceUsd: TLC_TIERS.PARTNER.priceUsd, head: "", marked: null,
-      adds: ["named on the invitation and on the day", product, "photographs for your channels", "opt-in leads", "a recap with the numbers"] },
-    { key: "LEAD", label: "Lead partner", priceUsd: TLC_TIERS.LEAD.priceUsd, head: "Everything in Partner, plus:",
-      // A sheet made for one brand carries no "most brands like <Brand>" line (Scooter, 6 Nov 2026: it "reads like AI
-      // produced a proposal"; when their notes conflict Scooter's wins, her ruling 7 Nov 2026). The club's generic
-      // sheet, which she approved word for word, keeps its line.
-      marked: sponsor ? null : "Most brands would benefit most from this",
-      adds: ["the hands-on segment built around your product", "five minutes to the room", "first placement among partners"] },
-    { key: "PRESENTING", label: "Presenting partner", priceUsd: TLC_TIERS.PRESENTING.priceUsd, head: "Everything in Lead, plus:", marked: null,
-      adds: [`"Presented by ${B}" on the invitation, signage and recap`] },
-  ];
-  if (sponsor && (sponsor.largeBrand || sponsor.askedToOwnRoom)) {
-    out.push({ key: "TITLE", label: "Title partner", priceUsd: TLC_TIERS.TITLE.priceUsd, head: "Everything in Presenting, plus:", marked: null,
-      adds: [`the whole room is yours: "The Learning Club: ${topic}, with ${B}"`, "the only cash partner that night", "first say on the format"] });
-  }
-  if (sponsor?.physicalProduct) {
-    out.push({ key: "PRODUCT", label: "Product partner", priceUsd: null, head: "In kind, instead of cash:", marked: null,
-      adds: ["your product in guests' hands during the hands-on hour", "named on the invitation"] });
-  }
-  return out;
+    : "your product as part of what every guest makes";
+  return [{ key: "TITLE", label: TLC_TIERS.TITLE.label, priceUsd, head: "",
+    adds: ["Title sponsor on the invitation, on the night and in the recap", product, "five minutes to the room", "photographs for your channels", "the details of every guest who says they want to hear from you", "a recap with the numbers"] }];
 }
 
-/** "Partner · $5,000 per event" / "Product partner · in kind". */
-/** "$5,000 per event" / "in kind". */
-export const priceWords = (l: Pick<BrandLevel, "priceUsd">): string => (l.priceUsd ? `${usd(l.priceUsd)} per event` : "in kind");
+export const priceWords = (l: Pick<BrandLevel, "priceUsd">): string => (l.priceUsd ? `${usd(l.priceUsd)} per event` : "price on request");
 export const levelPriceWords = (l: Pick<BrandLevel, "label" | "priceUsd">): string => `${l.label} · ${priceWords(l)}`;
-export const SERIES_PRICE_WORDS = "A series of six: the same per-event price for each club, as a founding partner.";
 
 /**
  * Words no brand-facing copy may carry (owner, 4 Nov 2026): no charge to guests, no venue or "your space", no implied
@@ -407,30 +371,13 @@ export const SHEET_CHANGE_WORDS = "The attached partner-levels sheet is rebuilt 
 /** The confidentiality line on a sheet made for one brand (brand-pitch skill: every sponsor PDF carries one). */
 export const confidentialFor = (brand: string): string => `Prepared for ${brand}. Confidential, for your team only.`;
 
-/** The series line under the title: one evening, four quarterly hackathons or six monthly happy hours. */
-export function seriesLede(s: SeriesPricing, brand: string): string {
-  const parts = [s.quarterly ? `${s.quarterly.evenings.length} quarterly hackathons` : "", s.monthly ? `a monthly series of ${s.monthly.evenings.length} happy hours` : ""].filter(Boolean);
-  return `One evening, or a series in ${s.year}: ${parts.join(" or ")}, with ${brand} in every room. Each series costs less per event.`;
-}
-
-/** The price table (per event, for 1, 4 and 6 evenings) and the named evenings of each series. HTML, the sheet's own classes. */
-export function seriesSheetHtml(s: SeriesPricing, levels: ReadonlyArray<{ key: string; label: string }>): string {
-  const shown = SERIES_LEVELS.filter((l) => levels.some((x) => x.key === l));
-  const label = (k: string) => levels.find((x) => x.key === k)?.label ?? k;
-  const block = (b: SeriesPricing["quarterly"]) => (b ? `<section class="box series"><h2>${esc(b.name)}</h2><p>${esc(b.style)}</p><ol>${b.evenings.map((e) => `<li><b>${esc(e.when)}</b> · ${esc(e.title)}</li>`).join("")}</ol></section>` : "");
-  return `<h2>Series prices, per event</h2>
-<table class="series-prices"><thead><tr><th>Per event</th>${seriesCounts(s).map((n) => `<th>${n === 1 ? "One evening" : n === 4 ? "4 quarterly" : "6 monthly"}</th>`).join("")}</tr></thead>
-<tbody>${shown.map((l) => `<tr><td>${esc(label(l))}</td>${seriesCounts(s).map((n) => `<td>${seriesUsd(s.prices[l][n])}</td>`).join("")}</tr>`).join("")}</tbody></table>
-<div class="two">${block(s.quarterly)}${block(s.monthly)}</div>`;
-}
-
 export function renderBrandPitch(v: TlcClubView, sponsor: TlcSponsorView | null = null): string {
   if (sponsor) return renderPartnerOnePager(v, sponsor);
   // The club's generic sheet (the public page and the send-gate hash), approved word for word: no brand, no Title, no in-kind.
   const hook = sentences(brandSafe(v.angle)).slice(0, 2).join(" ");
   const takeHome = brandSafe(v.takeHome);
   const safety = safetyLines(v.topic, `${v.angle ?? ""} ${v.handsOn ?? ""} ${v.aiSegment ?? ""}`);
-  const levels = brandLevels(null, v.topic);
+  const levels = brandLevels(null, v.priceUsd ?? null);
   // A free pilot is there to be seen, not sold: nothing about the brand's product, its goals or a room sized to them.
   const why = v.pilot ? ["See a Learning Club for yourself, as our guest.", "Nothing to prepare and nothing to staff: we host every segment. Bring a laptop or a phone."] : [
     "Every guest will work hands-on with your product in the hands-on hour, where it fits the topic.",
@@ -457,13 +404,12 @@ ${takeHome ? `<li>They will leave with: ${esc(takeHome)}</li>` : ""}</ul>
 ${safety.length ? `<p class="note">${safety.map(esc).join(" ")}</p>` : ""}
 ${v.pilot ? `<h2>Our first one, free</h2>
 <p>This evening is ${PILOT_WORDS}, for about ${PILOT_GUESTS} guests. There is nothing to pay and nothing to prepare: come and see it.</p>
-<div class="two"><div class="yes"><h2>To come</h2><p>Reply with who would like to join us.</p>` : `<h2>Partner levels, per event</h2>
-<div class="tiers">${levels.map((l) => `<div class="tier" data-level="${l.key}"><b><span class="name">${esc(l.label)}</span><span class="dot"> · </span><span class="price">${esc(priceWords(l))}</span></b>${l.marked ? `<em class="mark">${esc(l.marked)}</em>` : ""}<span class="adds">${l.head ? `${esc(l.head)} ` : ""}${esc(l.adds.join("; "))}.</span></div>`).join("")}</div>
-<p>${esc(SERIES_PRICE_WORDS)}</p>
-<p>A few brands can partner on each club.</p>
+<div class="two"><div class="yes"><h2>To come</h2><p>Reply with who would like to join us.</p>` : `<h2>Title sponsor, per event</h2>
+<div class="tiers">${levels.map((l) => `<div class="tier" data-level="${l.key}"><b><span class="name">${esc(l.label)}</span><span class="dot"> · </span><span class="price">${esc(priceWords(l))}</span></b><span class="adds">${l.head ? `${esc(l.head)} ` : ""}${esc(l.adds.join("; "))}.</span></div>`).join("")}</div>
+<p>At most ${TLC_MAX_SPONSORS_PER_EVENING} sponsors share an evening, with products that do not compete.</p>
 <div class="two"><div class="yes">
 <h2>To say yes</h2>
-<ol><li>Reply with the level.</li><li>We send a one-page agreement and an invoice; payment is due within 14 days.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>
+<ol><li>Reply yes.</li><li>You and West Peek Productions LLC sign a short agreement, and we send an invoice and a W-9. Your place is confirmed when the payment arrives.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>
 `}</div><section class="box"><h2>About West Peek</h2><p>${esc(TLC_ABOUT_COMMUNITY)}</p></section></div>
 <footer><span><strong>${esc(TLC_OWNER.name)}</strong> · ${esc(TLC_OWNER.firm)} · <a href="mailto:${TLC_OWNER.email}">${TLC_OWNER.email}</a></span></footer>`,
   );
@@ -513,23 +459,18 @@ function askLines(s: TlcSponsorView, part = "evening"): string[] {
  * to an email and the email body needs to say here is a 1 pager that lays out a sample event we are planning"). The
  * Pinecone partner-levels sheet (approved 4 and 6 Nov) remixed so it stands on its own for a reader who does not
  * remember our first email: what The Learning Club is; the sample event (when, where, who, the run of show); what
- * guests build with the brand; the levels, every price per event, and the series; what we would ask beyond the fee;
- * how to say yes (the level, then a one-page agreement and an invoice, payment due within 14 days: her 4 Nov ruling),
+ * guests build with the brand; the one level and its price per event; what we would ask beyond the fee;
+ * how to say yes (the level, then the agreement, invoice and W-9; the 2027 plan, 24 Dec 2026),
  * or, only for a brand that said it can't commit yet, a next step with no payment terms; the confidentiality line. No implied
  * track record: everything is said as what it will be.
  */
 function renderPartnerOnePager(v: TlcClubView, s: TlcSponsorView): string {
   const B = s.brand;
-  const levels = brandLevels(s, v.topic);
-  const hasTitle = levels.some((l) => l.key === "TITLE");
+  const levels = brandLevels(s, v.priceUsd ?? null);
   // The title already names the topic: an angle that opens with it ("Build Your Own AI Agent: a hackathon-style…") starts after it.
   const told = sentences(brandSafe(v.angle)).slice(0, 2).join(" ").replace(new RegExp(`^${v.topic.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:\\s*`, "i"), "");
   const hook = told ? `${told.charAt(0).toUpperCase()}${told.slice(1)}` : "";
   const safety = safetyLines(v.topic, `${v.angle ?? ""} ${v.handsOn ?? ""} ${v.aiSegment ?? ""}`);
-  const seriesP = s.seriesPricing ?? null;
-  const quarterly = !seriesP && s.quarterly ? quarterlyWords(s.quarterly, B) : null;
-  const series = seriesP ? seriesLede(seriesP, B) : quarterly ?? (s.series ? `A series of six rooms, one a month for six months, with ${B} in every room. A single evening is the option.` : null);
-  const howMany = seriesP ? (seriesCounts(seriesP).length > 2 ? ", and whether it's one evening, four or six" : seriesCounts(seriesP).includes(6) ? ", and whether it's one evening or the series of six" : seriesCounts(seriesP).includes(4) ? ", and whether it's one evening or the four" : "") : "";
   const list = (xs: readonly string[]) => `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
   return page(
     `${v.topic}, with ${B}`,
@@ -554,11 +495,9 @@ ${v.aiSegment ? `<li>The AI segment: ${esc(brandSafe(v.aiSegment))}</li>` : ""}<
 </div></div>
 ${safety.length ? `<p class="note">${safety.map(esc).join(" ")}</p>` : ""}
 ${s.sampleOnly ? `<h2>Where we post</h2>
-${list(WHERE_WE_POST)}` : `<h2>Partner levels, per event</h2>
-${series ? `<p class="lede">${esc(series)}</p>` : ""}
-<div class="tiers">${levels.map((l) => `<div class="tier" data-level="${l.key}"><b><span class="name">${esc(l.label)}</span><span class="dot"> · </span><span class="price">${esc(priceWords(l))}</span></b>${l.marked ? `<em class="mark">${esc(l.marked)}</em>` : ""}<span class="adds">${l.head ? `${esc(l.head)} ` : ""}${esc(l.adds.join("; "))}.</span></div>`).join("")}</div>
-${seriesP ? seriesSheetHtml(seriesP, levels) : `<p>${esc(quarterly ?? SERIES_PRICE_WORDS)}</p>`}
-<p>${hasTitle ? "Except with a Title partner, a few brands can partner on each club." : "A few brands can partner on each club."}</p>`}
+${list(WHERE_WE_POST)}` : `<h2>Title sponsor, per event</h2>
+<div class="tiers">${levels.map((l) => `<div class="tier" data-level="${l.key}"><b><span class="name">${esc(l.label)}</span><span class="dot"> · </span><span class="price">${esc(priceWords(l))}</span></b><span class="adds">${l.head ? `${esc(l.head)} ` : ""}${esc(l.adds.join("; "))}.</span></div>`).join("")}</div>
+<p>At most ${TLC_MAX_SPONSORS_PER_EVENING} sponsors share an evening, with products that do not compete.</p>`}
 <div class="two"><div>
 <h2>${s.sampleOnly ? `What we'd ask of ${esc(B)}` : `What we'd ask of ${esc(B)}, beyond the fee`}</h2>
 ${list(askLines(s, v.slot === "AFTERNOON" ? "afternoon" : "evening"))}
@@ -568,9 +507,9 @@ ${s.sampleOnly
 <ol><li>Reply with any questions, or with what you would most like guests to try.</li><li>Then we shape the date and the guest list around your audience.</li></ol>`
     : s.cantCommitYet
     ? `<h2>Next step</h2>
-<ol><li>${esc(`Reply with any questions, or with the level that fits${howMany}.`)}</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`
+<ol><li>Reply with any questions, or with a yes.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`
     : `<h2>To say yes</h2>
-<ol><li>${esc(`Reply with the level that fits${howMany}.`)}</li><li>We send a one-page agreement and an invoice; payment is due within 14 days.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`}
+<ol><li>Reply yes.</li><li>You and West Peek Productions LLC sign a short agreement, and we send an invoice and a W-9. Your place is confirmed when the payment arrives.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`}
 </div></div>
 <footer><span><strong>${esc(TLC_OWNER.name)}</strong> · ${esc(TLC_OWNER.firm)} · <a href="mailto:${TLC_OWNER.email}">${TLC_OWNER.email}</a></span><p class="conf">${esc(confidentialFor(B))}</p></footer>`,
   );
@@ -581,7 +520,7 @@ export function clubRisks(v: TlcInternalView): string[] {
   const out = [...safetyLines(v.topic, `${v.angle ?? ""} ${v.handsOn ?? ""} ${v.aiSegment ?? ""}`)];
   const raw = `${v.angle ?? ""} ${v.whyNow ?? ""}`;
   if (/dry january/i.test(raw)) out.push('"Dry January" is a possible trademark: the brand pitch never uses it as our words.');
-  if (/proposed date/i.test(v.angle ?? "")) out.push(`The packet proposed a different date; the club is set for ${clubWhen(v.eventDate, v.slot)}.`);
+  if (/proposed date/i.test(v.angle ?? "")) out.push(`The packet proposed a different date; ${v.dateWords ? `the club's ${v.dateWords}` : `the club is set for ${clubWhen(v.eventDate, v.slot)}`}.`);
   if (/running on their own|working automations|guarantee/i.test(`${v.angle ?? ""} ${v.takeHome ?? ""}`)) out.push("The packet promised a set result; the brand pitch leaves that out.");
   for (const c of competingCategories(v.categories)) out.push(`Sponsors must not compete: ${c}.`);
   for (const p of sponsorMixProblems(v.month, v.categories)) out.push(`Sponsor rule: ${p}.`);
@@ -593,12 +532,9 @@ export function clubRisks(v: TlcInternalView): string[] {
 /** THE INTERNAL ONE-PAGER, for Sequoia. Never sent to a brand. */
 export function renderInternalOnePager(v: TlcInternalView): string {
   const origin = v.origin && isIdeaOrigin(v.origin) ? TLC_IDEA_ORIGIN_LABEL[v.origin] : v.origin ?? "not recorded";
-  const goal = v.goalUsd ?? 25_000;
-  const budget = v.costBudgetUsd ?? goal - TLC_NET_TARGET_USD;
-  const pct = Math.min(100, Math.round((v.committedUsd / goal) * 100));
   const seats = v.seats ?? TLC_SEATS;
   const rows = v.categories
-    .map((c) => `<tr><td><strong>${esc(internalSafe(c.category) || c.category)}</strong>${c.tier ? `<br><span class="muted">${esc(TLC_TIERS[c.tier].label)}</span>` : ""}${c.bench ? `<br><span class="muted">Bench: only if the lead agrees</span>` : ""}</td><td>${esc(internalSafe(c.why))}${c.featured ? ` Featured: ${esc(c.featured)}.` : ""}${c.excluded_brands?.length ? ` Never approach: ${esc(c.excluded_brands.join(", "))}.` : ""}</td><td>${esc(c.example_brands.join(", "))}</td></tr>`)
+    .map((c) => `<tr><td><strong>${esc(internalSafe(c.category) || c.category)}</strong>${isTlcTier(c.tier) ? `<br><span class="muted">${esc(TLC_TIERS[c.tier].label)}</span>` : ""}${c.bench ? `<br><span class="muted">Bench: only if the lead agrees</span>` : ""}</td><td>${esc(internalSafe(c.why))}${c.featured ? ` Featured: ${esc(c.featured)}.` : ""}${c.excluded_brands?.length ? ` Never approach: ${esc(c.excluded_brands.join(", "))}.` : ""}</td><td>${esc(c.example_brands.join(", "))}</td></tr>`)
     .join("");
   const decide = [
     v.vetoUntil ? `Keep or swap this topic. It goes ahead on ${v.vetoUntil.slice(0, 10)} unless you say no.` : "Keep or swap this topic.",
@@ -610,20 +546,19 @@ export function renderInternalOnePager(v: TlcInternalView): string {
     `Internal: ${v.topic}`,
     `${mast("Internal one-pager · for Sequoia · not for brands")}
 <h1>${esc(v.topic)}</h1>
-<p class="when">${esc(clubWhen(v.eventDate, v.slot))} · New York City · where the idea came from: ${esc(origin)}${v.decidedBy ? ` · ${esc(v.decidedBy)}` : ""}</p>
+<p class="when">${esc(v.dateWords ?? clubWhen(v.eventDate, v.slot))} · New York City · where the idea came from: ${esc(origin)}${v.decidedBy ? ` · ${esc(v.decidedBy)}` : ""}</p>
 <p class="lede">${esc(internalSafe(v.angle))}</p>
 <h2>Why now</h2>
 <p>${esc(internalSafe(v.whyNow))}</p>
 ${sourcesList(v.sources)}
 ${v.aiSegment ? `<p><strong>AI segment:</strong> ${esc(v.aiSegment)}</p>` : ""}
-${v.categories.some((c) => c.ai_partner) ? `<p><strong>AI partner:</strong> ${v.categories.filter((c) => c.ai_partner).map((c) => `${esc(c.category)}${c.example_brands.length ? ` (targets: ${esc(c.example_brands.join(", then "))})` : ""}`).join("; ")}. Cash at any tier, or in kind (credits, an expert); in kind never counts toward the goal. One frontier-model company per club: first yes is seated.</p>` : ""}
+${v.categories.some((c) => c.ai_partner) ? `<p><strong>AI partner:</strong> ${v.categories.filter((c) => c.ai_partner).map((c) => `${esc(c.category)}${c.example_brands.length ? ` (targets: ${esc(c.example_brands.join(", then "))})` : ""}`).join("; ")}. Cash as Title sponsor, or in kind (credits, an expert); in kind never counts as a sponsor. One frontier-model company per club: first yes is seated.</p>` : ""}
 <h2>The economics</h2>
-<ul>${v.pilot ? `<li>A free pilot: ${PILOT_WORDS}. It costs $0 (a free or donated room, no paid host, no tickets) and has no sponsor goal, so it is never switched or dropped for want of one.</li><li>Room: about ${PILOT_GUESTS} people.</li>` : `<li>Goal: ${usd(goal)} raised from sponsors; costs up to ${usd(budget)} (venue, food, decor, materials); ${usd(TLC_NET_TARGET_USD)} net. Under ${usd(TLC_NET_FLOOR_USD)} net at a go-check escalates to you.${goal === 25_000 ? ` ${esc(TLC_TARGET_PATH)}` : ""}</li>
-<li>Tiers: ${TLC_TIER_KEYS.map((t) => `${esc(TLC_TIERS[t].label)}${TLC_TIERS[t].priceUsd ? ` ${usd(TLC_TIERS[t].priceUsd!)}` : ""}`).join("; ")}. Custom amounts are fine; neither size nor count is capped. No category exclusivity.</li>
-<li>Agreed so far: ${usd(v.committedUsd)} of ${usd(goal)} (${pct}%) · ${v.committedPartners} partner${v.committedPartners === 1 ? "" : "s"}.</li>
-${v.inKind?.length ? `<li>In kind (cost relief, not counted toward the goal): ${v.inKind.map((x) => `${esc(x.brand)}${x.what ? ` (${esc(x.what)})` : ""}`).join("; ")}.</li>` : ""}
-<li>Room: planned for ${seatsWords(seats)} people. Tickets $${TLC_TICKET_PRICE_USD} each; they add to the net, the goal never depends on them.</li>
-<li>${esc(seasonOption())}</li>`}</ul>
+<ul>${v.pilot ? `<li>A free pilot: ${PILOT_WORDS}. It costs $0 (a free or donated room, no paid host) and needs no sponsor, so it is never switched or dropped for want of one.</li><li>Room: about ${PILOT_GUESTS} people.</li>` : `<li>One level, ${TLC_TIERS.TITLE.label}${v.priceUsd ? ` at ${usd(v.priceUsd)}` : ""}. One signed sponsor is enough for the evening to go ahead; at most ${TLC_MAX_SPONSORS_PER_EVENING} an evening, with products that do not compete.</li>
+<li>Signed so far: ${usd(v.committedUsd)} · ${v.committedPartners} sponsor${v.committedPartners === 1 ? "" : "s"}.</li>
+<li>Costs: ${v.budgetUsd != null ? `up to ${usd(v.budgetUsd)} with what is signed` : "no budget until the plan row says what we keep"}.</li>
+${v.inKind?.length ? `<li>In kind (cost relief, not sponsor money): ${v.inKind.map((x) => `${esc(x.brand)}${x.what ? ` (${esc(x.what)})` : ""}`).join("; ")}.</li>` : ""}
+<li>Room: planned for ${seatsWords(seats)} people. Guests come free.</li>`}</ul>
 <h2>Sponsor categories</h2>
 <table><thead><tr><th>Category</th><th>Why it fits</th><th>Example brands</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="two"><div><h2>Risks</h2>
@@ -654,8 +589,8 @@ export function brandPitchProblems(html: string): string[] {
     [/\bcult\b/i, "\"cult\" language"],
   ];
   for (const [r, what] of checks) if (r.test(body)) out.push(what);
-  if (!/\$5,000/.test(body) || !/\$10,000/.test(body) || !/\$15,000/.test(body)) out.push("no price");
-  // The $25,000 the brand reads is the Title partner's price, never our goal; our costs never show.
+  if (!/\$\d[\d,]* per event/.test(body)) out.push("no price");
+  // Our goal and our costs never show.
   if (/\bgoal\b|to raise|our costs|cost budget|\bnet\b|\$15,000 (in )?costs/i.test(body)) out.push("our goal or costs");
   if (/\bseason\b/i.test(body)) out.push("a season offer (internal only)");
   if (!body.includes(TLC_OWNER.email)) out.push("no contact");

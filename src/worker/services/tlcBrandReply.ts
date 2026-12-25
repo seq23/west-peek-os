@@ -23,7 +23,9 @@ import {
   type BrandReplyIntent, type ReplyDraftInput, type WynnRule,
 } from "../../shared/tlc/brandReply";
 import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeLine } from "../../shared/tlc/wynnDraftEmail";
-import { seriesPriceWords } from "../../shared/tlc/series";
+import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
+import { clubDateWords } from "../../shared/tlc/sponsorPlan";
+import { planLoaded } from "./tlcWords";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { partnerByEmail, partnerByFirmUserId } from "../../shared/registry/partners";
@@ -194,7 +196,7 @@ const defaultDrafter: ReplyDrafter = async (env, actor, i) => {
     `The club: The Learning Club, ${i.topic}, in ${monthWords(i.month)}, New York.`,
     ...(i.noMoney
       ? ["No money yet: do NOT mention any price, fee, budget, amount or partnership level; that waits until the samples have gone. Never suggest a call to get there."]
-      : ["Partnership levels for this brand, every price per event, lowest first (no category exclusivity; never promise any; never offer a level not listed here):", ...tierLines(i.levels).map((l) => `- ${l}`)]),
+      : ["The one sponsor level, price per event (at most three sponsors share an evening, with products that do not compete; never offer another level, price or discount):", ...tierLines(i.levels).map((l) => `- ${l}`)]),
     ...(i.research ? ["", "What Wynn found researching them (use it; invent nothing beyond it):", i.research] : []),
     i.intent === "YES" && i.pitchUrl && !i.noMoney ? `They said yes: say the one-page pitch PDF is attached and also at ${i.pitchUrl}.` : "",
     ...(i.samplesAttached ? ["The brand already requested the materials. The current samples PDF is attached. Say it is attached; never offer to send it later."] : []),
@@ -307,7 +309,7 @@ async function draftWithChanges(env: Env, deal: TlcDealRow, ev: TlcEventRow, int
   // Money first appears at step 4 of her flow: once the samples went, prices may be discussed.
   const noMoney = noMoneyNow(rules, deal.stage) && !(await flowStep(env, deal.id)).samplesSent;
   const weHost = rules.some((r) => r.code === WE_HOST);
-  const levels = brandLevels(await sponsorFor(env, deal, theirText), ev.topic ?? "");
+  const levels = brandLevels(await sponsorFor(env, deal, theirText), (await planMoney(env)).priceUsd);
   const notes = redo ? notesByName(redo.note) : [];
   const out: { ok: boolean; body: string; detail: string; changes?: ChangeLine[] } = await (deps.drafter ?? defaultDrafter)(env, wynnActor(deal.firm_scope), { ...input, note: redo?.note ?? null, previous: redo?.previous ?? null, rules, noMoney, research: redo?.research ?? null, callPlan, samplesAttached: redo?.samplesAttached, levels, notes })
     .catch((err) => ({ ok: false, body: "", detail: String(err) }));
@@ -552,7 +554,7 @@ async function sampleEventToContact(
   const brand = brandDisplayName(deal.brand);
   const safe = (x: string) => x.replace(/[^\w &-]+/g, "").trim();
   const sponsor: TlcSponsorView = { ...(await sponsorFor(env, deal, words)), sampleOnly: true };
-  const pdf = await storePdf(env, `tlc-flow/${deal.id}/sample-event-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(ev.topic)} - sample event - ${safe(brand)}.pdf`, renderBrandPitch(clubViewOf(ev), sponsor), deps.samples ?? {});
+  const pdf = await storePdf(env, `tlc-flow/${deal.id}/sample-event-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(ev.topic)} - sample event - ${safe(brand)}.pdf`, renderBrandPitch(clubViewOf(ev, (await planMoney(env)).priceUsd), sponsor), deps.samples ?? {});
   if (typeof pdf === "string") return "WAITING";
   const first = await env.WP_OS_DB.prepare("SELECT subject FROM tlc_drip_message WHERE deal_id = ?1 AND state = 'SENT' ORDER BY step LIMIT 1").bind(deal.id).first<{ subject: string }>();
   const subject = `Re: ${(first?.subject ?? `${brand} + a small room in New York`).replace(/^(?:\s*re\s*:\s*)+/i, "")}`;
@@ -798,17 +800,20 @@ export async function takeBrandReply(env: Env, deal: TlcDealRow, msg: BrandMessa
       kind = "CONFIRM";
       tier = levelPicked(words);
       const { TLC_TIERS, sponsorshipAgreement, invoiceNote } = await import("../../shared/tlc/learningClub");
-      const t = TLC_TIERS[tier as keyof typeof TLC_TIERS];
-      const cash = t.priceUsd ?? 0;
-      const due = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
-      const picked = brandLevelsFor(await sponsorFor(env, deal, words), ev.topic ?? "").find((l) => l.key === tier);
-      keep(await storePdf(env, `tlc-flow/${deal.id}/agreement-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(brandName)} - agreement.pdf`,
-        textPage("Partnership agreement", sponsorshipAgreement({ brand: brandName, topic: ev.topic ?? "", eventDate: `${ev.event_date} (tentative)`, cashUsd: cash, inKind: tier === "PRODUCT" ? "product for the night, as agreed" : null, deliverables: `${t.label}, per event: ${picked ? `${picked.head ? `${picked.head} ` : ""}${picked.adds.join("; ")}` : t.gets.replace(/<Brand>/g, brandName).replace(/<topic>/g, ev.topic ?? "")}`, dueDate: due })), deps.samples ?? {}));
-      if (cash > 0) {
+      const cash = (await planMoney(env)).priceUsd ?? 0;
+      const level = TLC_TIERS.TITLE.label;
+      // NEVER "CONFIRMED" WHAT THE PLAN CANNOT SIGN: no price, a full evening, a rival product or a third evening holds the draft.
+      const refused = cash ? await signingRefusalFor(env, deal.id) : "the plan row has no price";
+      if (refused) fail.push(`NAMED STOP [TLC_NOT_SIGNABLE]: ${refused}`);
+      else {
+        const due = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
+        const picked = brandLevels(await sponsorFor(env, deal, words), cash)[0]!;
+        keep(await storePdf(env, `tlc-flow/${deal.id}/agreement-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(brandName)} - agreement.pdf`,
+          textPage("Partnership agreement", sponsorshipAgreement({ brand: brandName, topic: ev.topic ?? "", eventDate: clubDateWords(ev), cashUsd: cash, inKind: null, deliverables: `${level}, per event: ${picked.adds.join("; ")}`, dueDate: due })), deps.samples ?? {}));
         keep(await storePdf(env, `tlc-flow/${deal.id}/invoice-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(brandName)} - invoice.pdf`,
           textPage("Invoice", invoiceNote({ brand: brandName, topic: ev.topic ?? "", month: ev.month, cashUsd: cash, dueDate: due, paymentUrl: (ev as { sponsor_payment_url?: string | null }).sponsor_payment_url ?? null })), deps.samples ?? {}));
       }
-      body = fillTemplate("confirm", { hi: greetingFor({ name: deal.contact_name, email: deal.contact_email }, recipients, msg.text), brand: brandName, level: t.label.replace(/ \(in kind\)$/, "") });
+      body = fillTemplate("confirm", { hi: greetingFor({ name: deal.contact_name, email: deal.contact_email }, recipients, msg.text), brand: brandName, level });
     }
     body = signedBrandEmail(body);
     attachments = files;
@@ -866,7 +871,9 @@ async function sheetPdf(env: Env, deal: TlcDealRow, ev: TlcEventRow, sponsor: Aw
   const { clubViewOf } = await import("./learningClub");
   const { renderBrandPitch, SHEET_VERSION } = await import("../../shared/tlc/pitch");
   const safe = (x: string) => x.replace(/[^\w &-]+/g, "").trim();
-  const out = await storePdf(env, `tlc-flow/${deal.id}/proposal-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(ev.topic ?? "")} - partner levels - ${safe(brandDisplayName(deal.brand))}.pdf`, renderBrandPitch(clubViewOf(ev), sponsor), deps.samples ?? {});
+  const { priceUsd } = await planMoney(env);
+  if (!priceUsd) return "NAMED STOP [TLC_PRICE_UNKNOWN]: the plan row has no price, and a sheet never goes without one";
+  const out = await storePdf(env, `tlc-flow/${deal.id}/proposal-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(ev.topic ?? "")} - partner levels - ${safe(brandDisplayName(deal.brand))}.pdf`, renderBrandPitch(clubViewOf(ev, priceUsd), sponsor), deps.samples ?? {});
   return typeof out === "string" ? out : { ...out, sheet: SHEET_VERSION };
 }
 const isSheet = (f: StoredFile): boolean => / - partner levels - /.test(f.name);
@@ -934,7 +941,6 @@ export async function sponsorFor(env: Env, deal: TlcDealRow, theirWords = ""): P
   }
   return OWN_THE_ROOM.test(theirWords) ? { ...base, askedToOwnRoom: true } : base;
 }
-const brandLevelsFor = (s: TlcSponsorView, topic: string) => brandLevels(s, topic);
 
 /** Where a deal is in her flow: the samples sent (step 3 done), the proposal sent (step 4 done), the segment name. */
 export async function flowStep(env: Env, dealId: string): Promise<{ samplesSent: boolean; proposalSent: boolean; segment: string | null }> {
@@ -945,14 +951,15 @@ export async function flowStep(env: Env, dealId: string): Promise<{ samplesSent:
   return { samplesSent: s !== null, proposalSent: p !== null, segment };
 }
 
-/** Did an email we sent this deal offer the three samples (the drip's email 2, or an answer of hers)? */
+/** Did an email we sent this deal offer the samples (the drip's email 2, or an answer of hers)? */
 export async function offeredSamples(env: Env, dealId: string): Promise<boolean> {
   const offer = "%run of show%";
-  const six = "%series of six%";
+  // The second mark is in both the offer as it was and as it is now.
+  const room = "%kind of people in the room%";
   const hit = await env.WP_OS_DB.prepare(
     `SELECT 1 FROM tlc_drip_message WHERE deal_id = ?1 AND state = 'SENT' AND body LIKE ?2 AND body LIKE ?3
      UNION SELECT 1 FROM tlc_brand_reply WHERE deal_id = ?1 AND state = 'SENT' AND draft_body LIKE ?2 AND draft_body LIKE ?3 LIMIT 1`,
-  ).bind(dealId, offer, six).first();
+  ).bind(dealId, offer, room).first();
   return hit !== null;
 }
 
@@ -1309,7 +1316,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
       const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>();
       if (deal) {
         const sponsor = await sponsorFor(env, deal, r.their_text);
-        sheet = sheetMini({ brand, topic: r.topic ?? "", year: r.month.slice(0, 4), roomWords: BRAND_EMAIL_ROOM_WORDS, levels: brandLevels(sponsor, r.topic ?? ""), series: sponsor.seriesPricing ?? null });
+        sheet = sheetMini({ brand, topic: r.topic ?? "", year: r.month.slice(0, 4), roomWords: BRAND_EMAIL_ROOM_WORDS, levels: brandLevels(sponsor, (await planMoney(env)).priceUsd), series: null });
       }
     }
     /*
@@ -1771,6 +1778,7 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
   const owner = await actorForFirmUser(env, TLC_OWNER.firmUserId);
   if (!owner) return [];
   const lines: string[] = [];
+  const held: string[] = []; // refused for its words or sheet: it will never go, so she is told (24 Dec 2026)
   for (const r of due) {
     const claim = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENDING', send_retry_due = NULL WHERE id = ?1 AND state = 'FAILED' AND send_retry_due IS NOT NULL").bind(r.id).run();
     if ((claim.meta?.changes ?? 0) === 0) continue;
@@ -1779,14 +1787,16 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
       await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET held_reason = NULL WHERE id = ?1").bind(r.id).run();
       lines.push(`${brandDisplayName(r.brand)}: sent (you approved it; the PDF is made now)`);
     } catch (err) {
-      lines.push(`${brandDisplayName(r.brand)}: ${await sendFailed(env, r, err, now)}`);
+      const line = `${brandDisplayName(r.brand)}: ${await sendFailed(env, r, err, now)}`;
+      lines.push(line);
+      if ((err as { code?: string }).code === "tlc_not_approved_text") held.push(line);
     }
   }
   // Only a send is news: a try that failed again is not an email (she would get one an hour), and the one that gives
   // up after 24 hours reaches her as the draft back in her approval email (sendFailed).
   // A send that stopped for good because its conversation cannot be found is news too: she is the one who can act.
   const sent = lines.filter((l) => /: sent /.test(l));
-  const stopped = lines.filter((l) => /: NOT sent \(NAMED STOP/.test(l));
+  const stopped = lines.filter((l) => held.includes(l) || /: NOT sent \(NAMED STOP/.test(l));
   if (sent.length || stopped.length) {
     await emailHer(env, firmScope, `retry:${due.map((r) => r.id).join(",")}`.slice(0, 120), {
       what: sent.length ? "approved answers, sent on their own" : "approved answers, NOT sent",
@@ -1880,7 +1890,7 @@ async function sendOnThreadHandsOff(
 export const HANDS_OFF_TRIES = 1;
 export async function sendHandsOffReplies(env: Env, now: Date, firmScope = "west-peek", deps: BrandReplyDeps = {}): Promise<string> {
   const { handsOffOn, SAMPLES_FREE_SQL } = await import("./tlcHandsOff");
-  if (!(await handsOffOn(env))) return "";
+  if (!(await handsOffOn(env)) || await planLoaded(env)) return "";
   const { brandGateFor } = await import("./learningClub");
   const gate = await brandGateFor(env);
   if (!gate.open) return "";
@@ -2053,6 +2063,7 @@ const PILOT_INVITE_SUFFIX = "#pilot-invite";
 export async function draftPilotInvites(env: Env, now: Date, firmScope: string): Promise<string> {
   const orders = (await env.WP_OS_DB.prepare("SELECT key, value FROM tlc_setting WHERE key LIKE ?1").bind(`${PILOT_INVITE_PREFIX}%`).all<{ key: string; value: string | null }>()).results ?? [];
   const said: string[] = [];
+  const plan = await planLoaded(env);
   for (const o of orders) {
     if ((() => { try { return (JSON.parse(o.value ?? "null") as { state?: string } | null)?.state; } catch { return null; } })() !== "ARMED") continue;
     const r = await env.WP_OS_DB.prepare("SELECT * FROM tlc_brand_reply WHERE id = ?1 AND firm_scope = ?2").bind(o.key.slice(PILOT_INVITE_PREFIX.length), firmScope).first<ReplyRow>();
@@ -2063,11 +2074,13 @@ export async function draftPilotInvites(env: Env, now: Date, firmScope: string):
     const stop = !r || !deal || r.state !== "SENT" || !r.sent_at ? "the answer it follows was never sent"
       : ["DECLINED", "STOPPED"].includes(deal.stage) ? "the deal ended"
       : newer ? "the brand wrote back, so the invitation is not needed"
-      : !pilot ? "no free pilot is coming" : null;
+      : !pilot ? "no free pilot is coming" : plan ? "the 2027 plan replaced this invitation" : null;
     if (stop || !r || !deal || !pilot) { await settle("CANCELLED", stop ?? ""); said.push(`pilot invitation cancelled: ${stop}`); continue; }
+    // A date no room has confirmed is never written to a brand: the invitation waits for one.
+    if (!pilot.confirmed_date) continue;
     const { to, cc } = answerRecipients({ ...r, contact_email: deal.contact_email });
     const who = personWords(to, deal).name;
-    const day = new Date(`${pilot.event_date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+    const day = clubDateWords(pilot);
     const body = signedBrandEmail(pilotInvite({ hi: hiLine(who.includes("@") ? null : who), brand: brandDisplayName(deal.brand), topic: pilot.topic!, day }));
     await env.WP_OS_DB.prepare(
       `INSERT OR IGNORE INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope, kind, send_to, send_cc_json)
@@ -2096,6 +2109,12 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
   const ev = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>();
   const { to, cc } = answerRecipients(r);
+  // A confirmation approved earlier is checked again as it leaves: an old-plan level, a price gone or an evening filled since.
+  const price = r.kind === "CONFIRM" ? (await planMoney(env)).priceUsd : null;
+  if (r.kind === "CONFIRM") {
+    const refused = r.tier !== "TITLE" ? "it was written for an old level" : !price ? "the plan row has no price" : await signingRefusalFor(env, deal.id);
+    if (refused) throw new Error(`NAMED STOP [TLC_NOT_SIGNABLE]: ${refused}. Nothing was sent.`);
+  }
   // WYNN NEVER DROPS THE THREAD (owner, 13 Nov 2026): the conversation is found in her mailbox before anything is
   // made; when it cannot be found this throws a NAMED STOP and nothing goes out (services/tlcBrandThread.ts).
   // The sample event goes on our own conversation with that address, never the desk's thread (sampleEventToContact).
@@ -2128,7 +2147,7 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
     if (!a) throw new Error(`the attachment "${f.name}" is missing from the store, so nothing was sent`);
     stored.push(a);
   }
-  const attachments = samples ? [samples] : stored.length ? stored : pitchAllowed && ev?.topic ? await renderPdfFor(env, clubViewOf(ev), ev.topic).catch(() => []) : [];
+  const attachments = samples ? [samples] : stored.length ? stored : pitchAllowed && ev?.topic ? await renderPdfFor(env, clubViewOf(ev, (await planMoney(env)).priceUsd), ev.topic).catch(() => []) : [];
   await sendOnThread(env, owner, r, to, cc,
     { subject: r.draft_subject, text: withBrandFooter(r.draft_body), reply_to: BRAND_REPLY_TO, ...(cc.length ? { cc } : {}), ...thread, ...(attachments.length ? { attachments } : {}) },
     `Wynn: TLC answer to ${brandDisplayName(r.brand)}`, approvalWords ?? (owner ? `Approved by email reply (${r.notice_ref}).` : "Sent on its own: hands-off mode (a plain answer, the free samples or times offered for a call; no price and nothing booked)."),
@@ -2137,9 +2156,7 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   if (r.samples_id) await env.WP_OS_DB.prepare("UPDATE tlc_samples SET state = 'SENT', sent_at = ?2 WHERE id = ?1").bind(r.samples_id, now.toISOString()).run();
   // Step 5 approved: the deal is agreed at the level they picked (payment arrives against the invoice, never taken here).
   if (r.kind === "CONFIRM" && r.tier) {
-    const { TLC_TIERS } = await import("../../shared/tlc/learningClub");
-    const t = TLC_TIERS[r.tier as keyof typeof TLC_TIERS];
-    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'AGREED', tier = ?2, cash_offer_usd = ?3, decision = 'YES', updated_at = ?4 WHERE id = ?1").bind(deal.id, r.tier, t?.priceUsd ?? 0, now.toISOString()).run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = 'AGREED', tier = ?2, cash_offer_usd = ?3, decision = 'YES', updated_at = ?4 WHERE id = ?1").bind(deal.id, r.tier, price, now.toISOString()).run();
   }
   const stage = stageAfterReply(r.intent as BrandReplyIntent, deal.stage);
   await env.WP_OS_DB.prepare("UPDATE tlc_deal SET stage = COALESCE(?2, stage), yes_at = CASE WHEN ?3 = 'YES' THEN COALESCE(yes_at, ?4) ELSE yes_at END, updated_at = ?4 WHERE id = ?1").bind(deal.id, stage, r.intent, now.toISOString()).run();
@@ -2326,7 +2343,7 @@ export async function handleTlcReplyPage(ctx: RouteContext): Promise<Response> {
   const thread = await dealThread(env, deal);
   const lastOurs = [...thread].reverse().find((t) => t.ours);
   const where = `${asker.name}${asker.role ? ` (${asker.role})` : ""} asked "${theirGist(theirWordsOnly(r.their_text))}" on ${herClock(r.received_at)}. ${r.state === "SENT" ? `Our answer went on ${r.sent_at ? herClock(r.sent_at) : "its day"}.` : `This is our v${version} answer, not sent yet.`}${lastOurs && r.state !== "SENT" ? ` The last thing we sent ${brand} was on ${herClock(lastOurs.at)}${lastOurs.files.length ? ` (${lastOurs.files.join(", ")})` : ""}.` : ""}`;
-  const sheet = r.kind === "PROPOSAL" ? await sheetHtmlFor(ev, await sponsorFor(env, deal, r.their_text)) : null;
+  const sheet = r.kind === "PROPOSAL" ? await sheetHtmlFor(env, ev, await sponsorFor(env, deal, r.their_text)) : null;
   const versions = (await env.WP_OS_DB.prepare("SELECT version, round, draft_body, changes_json, sent_at FROM tlc_brand_reply_version WHERE reply_id = ?1 ORDER BY sent_at").bind(r.id).all<{ version: number; round: string | null; draft_body: string; changes_json: string | null; sent_at: string }>()).results ?? [];
   const changes = (() => { try { return changeLinesOf(JSON.parse(r.changes_json ?? "null")); } catch { return []; } })();
   const para = (t: string) => esc(t).replace(/\n/g, "<br>");
@@ -2368,8 +2385,8 @@ ${sheet ? `<section><h2>The pricing sheet (v${version})</h2><p class="sub">The f
 </main></body></html>`;
   return new Response(html, { headers: { ...PAGE_HEADERS, "content-type": "text/html; charset=utf-8" } });
 }
-async function sheetHtmlFor(ev: TlcEventRow, sponsor: TlcSponsorView): Promise<string> {
+async function sheetHtmlFor(env: Env, ev: TlcEventRow, sponsor: TlcSponsorView): Promise<string> {
   const { clubViewOf } = await import("./learningClub");
   const { renderBrandPitch } = await import("../../shared/tlc/pitch");
-  return renderBrandPitch(clubViewOf(ev), sponsor);
+  return renderBrandPitch(clubViewOf(ev, (await planMoney(env)).priceUsd), sponsor);
 }

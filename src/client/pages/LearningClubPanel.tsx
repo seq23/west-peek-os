@@ -24,7 +24,6 @@ interface TlcEvent {
   event_date?: string | null;
   one_pager_url: string | null;
   seats?: { min: number; max: number };
-  goal?: { goalUsd: number; costBudgetUsd: number };
   backup_json?: string | null;
   switch_deadline?: string | null;
   pilot?: number | null;
@@ -134,6 +133,8 @@ interface TlcV2Draft {
   cc: string[];
   subject: string;
   body: string;
+  /** The follow-ups that go out on this email's approval, as they will be sent. */
+  followups?: Array<{ day: number; text: string }>;
   state: string;
   held_reason: string | null;
   approval_card_id: string | null;
@@ -232,8 +233,8 @@ export function RoomsMap(): JSX.Element {
           <ul>
             <li>
               <strong>The Learning Club (TLC)</strong> is a series inside Rooms: one New York room, 3–4 hours on one
-              topic, paid for by brand sponsors, with a $10 ticket. Each club is sized to its sponsors — from about 30
-              people up to 120 for March 2027.
+              topic, paid for by Title sponsors; guests come free. One signed sponsor is enough for an evening to go
+              ahead, and an evening takes at most three.
             </li>
             <li>
               <strong>Workshops</strong> are the free, hands-on online sessions beside the Room.
@@ -1344,6 +1345,18 @@ function DraftCard({
           {draft.body}
         </pre>
       </div>
+
+      {(draft.followups ?? []).map((f) => (
+        <div key={f.day} style={{ marginTop: "10px" }}>
+          <div className="small muted" style={{ marginBottom: "4px" }}>Follow-up, day {f.day} (approved with this email):</div>
+          <pre
+            data-testid={`tlc-draft-followup-${draft.id}-${f.day}`}
+            style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0, padding: "12px", borderRadius: "6px", border: "1px solid var(--wp-line)", fontFamily: "inherit", fontSize: "0.92rem", lineHeight: 1.5 }}
+          >
+            {f.text}
+          </pre>
+        </div>
+      ))}
 
       {!canApprove && blockReasons.length > 0 && (
         <div className="notice notice-gate small" style={{ marginTop: "10px" }} data-testid={`tlc-draft-blocked-${draft.id}`}>

@@ -352,3 +352,9 @@ export function makeTestEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
     ...overrides,
   };
 }
+
+/** The 2027 plan's money row, with PLACEHOLDER numbers (the repo is public). Without it nothing priced is produced. */
+export async function setPlanMoney(env: { WP_OS_DB: D1Database }, priceUsd = 4321, keepUsd = 1234): Promise<void> {
+  await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by) VALUES ('sponsor_plan', ?1, 'test')")
+    .bind(JSON.stringify({ price_usd: priceUsd, keep_usd: keepUsd })).run();
+}

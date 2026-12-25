@@ -5,8 +5,8 @@
  *       and about 30 Partner, Lead or Product candidates. Each carries a real public contact (an address printed on
  *       a live page) and is checked with NeverBounce before its first email. The list lives in `tlc_prospect`
  *       (migration 0277), written only to the production database — never to this public repo.
- *   2 · WYNN'S PACE. About 10 NEW brands per club per week, nearest club first, until that club's committed
- *       sponsor cash reaches its $25,000 goal; then that club's outreach stops by itself.
+ *   2 · WYNN'S PACE. About 10 NEW brands per club per week, nearest club first, until that evening has
+ *       three signed sponsors, the most it takes; then its outreach stops by itself.
  *   3 · EVERY EARLIER RULE STAYS: one brand per category per club at a time, a featured partner's competitors
  *       never approached, one follow-up, never a follow-up to a bounce, one weekly approval email, the warm-up
  *       daily send cap (`warmupDailyCap`), no call asks, 25–40 guests.
@@ -38,9 +38,6 @@ export function weekStartUtc(now: Date): string {
   return d.toISOString();
 }
 
-/** Has this club's committed sponsor cash reached its goal? Then its outreach stops. */
-export const goalReached = (committedUsd: number, goalUsd: number): boolean => committedUsd >= goalUsd;
-
 /** How many more new brands Wynn may start on for one club this week. */
 export function weeklyRoom(startedThisWeek: number, perWeek: number = TLC_NEW_BRANDS_PER_EVENT_WEEK): number {
   return Math.max(0, perWeek - startedThisWeek);
@@ -63,15 +60,15 @@ export function orderProspects<T extends ProspectPick>(candidates: readonly T[])
   return [...candidates].sort((a, b) => (a.band === b.band ? 0 : a.band === "TITLE" ? -1 : 1) || a.rank - b.rank || a.brand.localeCompare(b.brand));
 }
 
-/** One club's line in the weekly email: money against the goal, then the counts. */
-export function progressLine(input: { club: string; topic: string | null; committedUsd: number; goalUsd: number; pitched: number; replied: number; yes: number; teaser?: number; ready: number; needsName?: number; stopped: boolean }): string {
+/** One club's line in the weekly email: what is signed, then the counts. */
+export function progressLine(input: { club: string; topic: string | null; committedUsd: number; sponsors: number; pitched: number; replied: number; yes: number; teaser?: number; ready: number; needsName?: number; stopped: boolean }): string {
   const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
   const name = `${input.club}${input.topic ? ` (${input.topic})` : ""}`;
   return [
-    `${name}: ${usd(input.committedUsd)} agreed of ${usd(input.goalUsd)}.`,
+    input.sponsors ? `${name}: ${input.sponsors} signed sponsor${input.sponsors === 1 ? "" : "s"}, ${usd(input.committedUsd)} agreed.` : `${name}: no signed sponsor yet; one is enough.`,
     // "Signed on" is a sponsorship agreed in writing (AGREED or beyond). A brand that asked for the teaser PDF has NOT
     // said yes to the event (owner, 31 Oct 2026, Pinecone) and is counted on its own.
     `${input.pitched} pitched, ${input.replied} replied, ${input.teaser ?? 0} asked for the teaser, ${input.yes} signed on.`,
-    input.stopped ? "Goal reached, so new pitches for this club have stopped." : `${input.ready} more brand${input.ready === 1 ? "" : "s"} ready to pitch.${input.needsName ? ` ${input.needsName} wait${input.needsName === 1 ? "s" : ""} for a named person.` : ""}`,
+    input.stopped ? "The evening is full, so new pitches for it have stopped." : `${input.ready} more brand${input.ready === 1 ? "" : "s"} ready to pitch.${input.needsName ? ` ${input.needsName} wait${input.needsName === 1 ? "s" : ""} for a named person.` : ""}`,
   ].join(" ");
 }

@@ -1,11 +1,12 @@
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { neverBounceCheck } from "../effects/neverBounceClient";
-import { goalOf, isBettingCategory, monthWords, sponsorMixProblems, TLC_DRIP_DAYS, TLC_NO_BETTING_THROUGH } from "../../shared/tlc/learningClub";
+import { isBettingCategory, monthWords, sponsorMixProblems, TLC_DRIP_DAYS, TLC_NO_BETTING_THROUGH } from "../../shared/tlc/learningClub";
 import { defaultPersonReader, namedSql, personCleared, type NameDeps } from "./tlcNamedPerson";
 import { brandKey } from "../../shared/tlc/mustPitch";
 import { pilotHeldBack, PILOT_GUESTS, PILOT_WORDS } from "../../shared/tlc/pilot";
-import { addressSendable, goalReached, orderProspects, progressLine, weekStartUtc, weeklyRoom, type AddressResult, type ProspectBand } from "../../shared/tlc/volume";
+import { addressSendable, orderProspects, progressLine, weekStartUtc, weeklyRoom, type AddressResult, type ProspectBand } from "../../shared/tlc/volume";
+import { TLC_MAX_SPONSORS_PER_EVENING } from "../../shared/tlc/sponsorPlan";
 
 /**
  * MORE SPONSOR VOLUME (owner, 26 Oct 2026). The rules are in shared/tlc/volume.ts; this is where they touch the database.
@@ -13,7 +14,7 @@ import { addressSendable, goalReached, orderProspects, progressLine, weekStartUt
  *   · `addressCleared` — NeverBounce before any first email, once per address; a bounce marks the address for good.
  *   · `promoteProspects` — every drip pass: for each open club, nearest first, Wynn moves up to 10 new brands a week
  *     from Parker's list into the drip (through the one insert, `queueDeal`), unless the club's goal is met.
- *   · `outreachStopped` — a club whose agreed sponsor cash reached $25,000 gets no new pitch and no follow-up.
+ *   · `outreachStopped` — an evening with three signed sponsors gets no new pitch and no follow-up.
  *   · `clubProgress` — the weekly email's line per club.
  *
  * Nothing here sends anything: a promoted brand gets a draft through the drip, behind the brand-send gate and her approval.
@@ -44,9 +45,15 @@ export async function committedCashUsd(env: Env, eventId: string): Promise<numbe
   return row?.usd ?? 0;
 }
 
-/** Has this club reached its sponsor goal? Then its outreach stops: no new brand, no first pitch, no follow-up. */
-export async function outreachStopped(env: Env, ev: { id: string; sponsor_goal_usd?: number | null }): Promise<boolean> {
-  return goalReached(await committedCashUsd(env, ev.id), goalOf(ev).goalUsd);
+export async function signedSponsorCount(env: Env, eventId: string): Promise<number> {
+  const row = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM tlc_deal WHERE event_id = ?1 AND stage IN ('AGREED','PAID','DELIVERED')")
+    .bind(eventId).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** A full evening (three signed sponsors) gets no new brand, no first pitch and no follow-up. */
+export async function outreachStopped(env: Env, ev: { id: string }): Promise<boolean> {
+  return (await signedSponsorCount(env, ev.id)) >= TLC_MAX_SPONSORS_PER_EVENING;
 }
 
 export type AddressAnswer = { ok: true } | { ok: false; refused: AddressResult } | { ok: false; wait: string };
@@ -314,7 +321,7 @@ export async function promoteProspects(
   return out;
 }
 
-/** Each open club's line for the weekly email: agreed cash against the goal, pitched / replied / yes, and what is ready. */
+/** Each open club's line for the weekly email: what is signed, pitched / replied / yes, and what is ready. */
 export async function clubProgress(env: Env, firmScope: string, now: Date): Promise<string[]> {
   const { openEvents } = await import("./learningClub");
   const { needsNameCount } = await import("./tlcNamedPerson");
@@ -329,19 +336,19 @@ export async function clubProgress(env: Env, firmScope: string, now: Date): Prom
          FROM tlc_deal WHERE event_id = ?1`,
     ).bind(ev.id).first<{ pitched: number | null; replied: number | null; yes: number | null; teaser: number | null }>();
     const committedUsd = await committedCashUsd(env, ev.id);
-    const goalUsd = goalOf(ev).goalUsd;
+    const sponsors = await signedSponsorCount(env, ev.id);
     lines.push(progressLine({
       club: monthWords(ev.month),
       topic: ev.topic,
       committedUsd,
-      goalUsd,
+      sponsors,
       pitched: counts?.pitched ?? 0,
       replied: counts?.replied ?? 0,
       yes: counts?.yes ?? 0,
       teaser: counts?.teaser ?? 0,
       ready: await readyCount(env, ev.id),
       needsName: (await needsNameCount(env, ev.id)).listed,
-      stopped: goalReached(committedUsd, goalUsd),
+      stopped: sponsors >= TLC_MAX_SPONSORS_PER_EVENING,
     }));
   }
   return lines;

@@ -58,6 +58,7 @@ const FILES = {
   handsOffService: "src/worker/services/tlcHandsOff.ts",
   sendGuard: "src/worker/services/tlcSendGuard.ts",
   words: "src/worker/services/tlcWords.ts",
+  sponsorPlan: "src/shared/tlc/sponsorPlan.ts",
 };
 
 // Product source is read WITHOUT its comments: a sentence explaining a rule must never satisfy it,
@@ -141,21 +142,20 @@ export function check(src) {
     // Her flow (shared/tlc/brandFlow.ts): the first pitch and ONE follow-up at day 12 (owner, 4 Nov 2026; was day 4), no more.
     [/TLC_DRIP_DAYS = \[0, 3, 7, 14\] as const/, "drip days 0/3/7/14 (the pitch and up to three follow-ups)"],
     [/TLC_SEATS = \{ min: 25, max: 40 \}/, "25–40 seats"],
-    [/TLC_TICKET_PRICE_MAX_USD = 10;/, "$10 ticket max"],
-    [/TLC_NET_TARGET_USD = 10_000;/, "$10,000 target"],
-    [/TLC_NET_FLOOR_USD = 7_500;/, "$7,500 floor"],
-    // 22 Oct 2026 (owner): raise $25,000, spend up to $15,000, net $10,000; $7,500 stays the escalation line.
-    [/TLC_COST_BUDGET_USD = 15_000;/, "$15,000 cost budget"],
-    [/TLC_SPONSOR_GOAL_USD = 25_000;/, "$25,000 sponsor goal"],
     [/TLC_FUNDED_EVENTS_BEFORE_NON_AI = 6;/, "six funded clubs before a no-AI-angle primary"],
-    [/TITLE: \{ label: "Title partner", priceUsd: 25_000/, "Title partner $25,000"],
-    [/LEAD: \{ label: "Lead partner", priceUsd: 10_000/, "Lead partner $10,000"],
+    // The 2027 plan (owner, 24 Dec 2026): one level, and its price lives in the private database, never in this repo.
+    [/TITLE: \{ label: "Title sponsor", priceUsd: null/, "one level, Title sponsor, with no price in the repo"],
     [/TLC_VETO_DAYS = 3;/, "3-day veto window"],
     [/TLC_GO_CHECK_DAYS = \[21, 14\]/, "21/14-day checks"],
-    [/PARTNER: \{ label: "Partner", priceUsd: 5_000/, "Partner $5,000"],
-    [/PRESENTING: \{ label: "Presenting partner", priceUsd: 15_000/, "Presenting partner $15,000"],
   ];
   for (const [re, what] of pins) if (!re.test(shared)) f.push(`the owner's number moved: ${what}`);
+  // At most three sponsors an evening and two evenings sold before the first has happened, asked at both doors a
+  // partner can record a yes through.
+  const { sponsorPlan } = src;
+  if (!/TLC_MAX_SPONSORS_PER_EVENING = 3;/.test(sponsorPlan) || !/here\.length >= TLC_MAX_SPONSORS_PER_EVENING\)/.test(sponsorPlan)) f.push("the owner's number moved: three sponsors an evening");
+  if (!/TLC_EVENINGS_BEFORE_FIRST = 2;/.test(sponsorPlan) || !/sold\.size >= TLC_EVENINGS_BEFORE_FIRST\)/.test(sponsorPlan)) f.push("the owner's number moved: two evenings before the first");
+  if (!/signingRefusalFor\(env, deal\.id\)/.test(service)) f.push("a yes by reply is recorded without asking the signing rules");
+  if (!/signingRefusalFor\(ctx\.env, deal\.id\)/.test(service)) f.push("a partner signs a deal without the signing rules being asked");
 
   // 5 · Brands we must pitch: first, the same address check, never dropped, one insert.
   // The batch works one club per tick (24 Oct 2026): runBrandBatch must hand each club to brandBatchForClub,
@@ -270,17 +270,18 @@ function selfTest() {
     ["executor any step", { executor: good.executor.replace("step BETWEEN ?2 AND ?3\")", "step >= 0\")") }],
     ["complaint ignored", { service: good.service.replace("pauseForSpamComplaint(env,", "noteComplaint(env,") }],
     ["complaint leaves switch on", { spamPause: good.spamPause.replace('putSetting(env, BRAND_SEND_SETTING, "off"', 'putSetting(env, "brand_send_note", "off"') }],
-    ["ticket price raised", { shared: good.shared.replace("TLC_TICKET_PRICE_MAX_USD = 10;", "TLC_TICKET_PRICE_MAX_USD = 25;") }],
+    ["a price typed into the repo", { shared: good.shared.replace('TITLE: { label: "Title sponsor", priceUsd: null', 'TITLE: { label: "Title sponsor", priceUsd: 1_234') }],
+    ["a fourth sponsor an evening", { sponsorPlan: good.sponsorPlan.replace("TLC_MAX_SPONSORS_PER_EVENING = 3;", "TLC_MAX_SPONSORS_PER_EVENING = 4;") }],
+    ["a third evening sold early", { sponsorPlan: good.sponsorPlan.replace("sold.size >= TLC_EVENINGS_BEFORE_FIRST)", "false)") }],
+    ["signed by reply without the rules", { service: good.service.replace("signingRefusalFor(env, deal.id)", "Promise.resolve(null)") }],
+    ["signed by a partner without the rules", { service: good.service.replace("signingRefusalFor(ctx.env, deal.id)", "Promise.resolve(null)") }],
     ["non-AI gate loosened", { shared: good.shared.replace("TLC_FUNDED_EVENTS_BEFORE_NON_AI = 6;", "TLC_FUNDED_EVENTS_BEFORE_NON_AI = 2;") }],
-    ["goal lowered", { shared: good.shared.replace("TLC_SPONSOR_GOAL_USD = 25_000;", "TLC_SPONSOR_GOAL_USD = 15_000;") }],
-    ["cost budget raised", { shared: good.shared.replace("TLC_COST_BUDGET_USD = 15_000;", "TLC_COST_BUDGET_USD = 20_000;") }],
     ["veto window shortened", { shared: good.shared.replace("TLC_VETO_DAYS = 3;", "TLC_VETO_DAYS = 1;") }],
     ["approval not tied to content", { shared: good.shared.replace('if (stored === current) return "APPROVED";', 'return "APPROVED";') }],
     ["approval not tied to the approved words", { shared: good.shared.replace('words === currentWords || withOwnerOrderedWording(words) === currentWords ? "APPROVED" : "CHANGED"', '"APPROVED"') }],
     ["pitch approval dropped", { shared: good.shared.replace("approvalState(settings, PITCH_APPROVAL_HASH_SETTING, hashes.pitch, hashes.pitchWords)", '"APPROVED"') }],
     ["TLC mail to both partners", { shared: good.shared.replace("TLC_RECIPIENTS: readonly string[] = [TLC_OWNER.email]", "TLC_RECIPIENTS: readonly string[] = PARTNER_EMAILS") }],
     ["Scooter addressed", { service: `${good.service}\nconst to = "scooter@westpeek.ventures";\n` }],
-    ["price moved", { shared: good.shared.replace('PARTNER: { label: "Partner", priceUsd: 5_000', 'PARTNER: { label: "Partner", priceUsd: 2_500') }],
     ["must-pitch after the picks", { service: good.service.replace("handleMustPitch(", "handleMustPitchLater(").replace("for (const b of brands) {", "for (const b of brands) {\n    const late = await handleMustPitch(env);") }],
     ["must-pitch handling removed", { service: good.service.replace("handleMustPitch(", "skipMustPitch(") }],
     ["picks skip the contact check", { service: good.service.replace("await contactReadOffPage(str(b.contact_name), email, source, check, pageText)", "null") }],
