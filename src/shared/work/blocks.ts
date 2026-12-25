@@ -142,7 +142,7 @@ export function isOurSideReason(reason: string | null | undefined): boolean {
   return OUR_SIDE_REASONS.includes((reason ?? "") as BlockReason);
 }
 
-const OUR_SIDE_NEEDED = "Porter is repairing this on our side. Nothing is needed from you.";
+const OUR_SIDE_NEEDED = "This stopped on our side and is ours to fix. Nothing is needed from you.";
 
 const ANSWER = (label: string, hint: string, choices?: BlockAction["choices"]): BlockAction => ({ key: "ANSWER", label, hint, ...(choices ? { choices } : {}) });
 const CHANGE: BlockAction = { key: "CHANGE", label: "Change what you asked for", hint: "Rewrite the job. They start again from your new words." };
