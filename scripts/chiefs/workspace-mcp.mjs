@@ -179,7 +179,7 @@ server.registerTool("correspondence", {
   },
 }, (args) => request("correspondence", args));
 server.registerTool("daily_mail", {
-  description: "Read today's mail in your partner's West Peek mailbox and every other inbox they connected for you: one compact line per thread (sender, subject, date, snippet, thread_id). Open a thread that needs your partner with read_workspace threads/<thread_id>, and prepare any reply as a draft. An account with ok:false (MAIL_UNREADABLE) or NO_MAIL_ACCOUNT was NOT read: say so first in your note; never report an inbox as clear that this tool did not read.",
+  description: "Read today's mail in your partner's West Peek mailbox and every other inbox they connected for you: one compact line per thread (sender, subject, date, snippet, thread_id). Open a thread that needs your partner with read_workspace threads/<thread_id>, and prepare any reply as a draft. Each account also carries `sent`: your partner's Sent threads of the last 14 days that no chief was copied on, for follow-ups that could be dropped. An account with ok:false (MAIL_UNREADABLE), a `sent` that is not ok, or NO_MAIL_ACCOUNT was NOT read: say so first in your note; never report an inbox as clear that this tool did not read.",
   inputSchema: {},
 }, () => request("daily_mail", {}));
 
