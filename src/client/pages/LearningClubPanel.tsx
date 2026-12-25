@@ -1146,7 +1146,7 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
   const approveWords = reply.both && reply.round === "OWNER"
     ? "Approve (then both partners approve)"
     : reply.plan && reply.round === "OWNER"
-      ? "Approve (money talk goes to both partners first)"
+      ? "Approve (money talk needs both)"
       : reply.books_call
         ? "Approve, send, and book the call"
         : "Approve & send";
