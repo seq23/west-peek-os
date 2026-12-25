@@ -8,6 +8,7 @@ import { applyBrandReplyApproval, processBrandReplies, rulesBlock, takeBrandRepl
 import { THREE_THINGS_OFFER, classifyBrandReply, herNoteOf, noReplyNeeded, standingRulesIn, theirNewText, type ReplyDraftInput } from "../src/shared/tlc/brandReply";
 import { parseDraftReply } from "../src/shared/tlc/draftReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 // The send guard runs for real; one test steps past it to prove the executor's own owner check holds by itself.
@@ -199,6 +200,7 @@ describe("a brand replied", () => {
     for (const s of toBrands) {
       expect(s.from).toBe("Sequoia Taylor <sequoia@westpeek.ventures>");
       expect(s.subject).toMatch(/^Re: /);
+      expect(s.text).not.toContain(AUTONOMOUS_SEND_LINE);
     }
     expect(toBrands.find((s) => s.to === "sam@vector.example")!.inReplyTo).toBe("<q-1@vector.example>");
     expect(toBrands.find((s) => s.to === "lee@bot.example")!.inReplyTo).toBe("<c-1@bot.example>");
@@ -764,7 +766,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(await refreshStaleSheets(e, MON, "west-peek", { samples: render })).toBe("");
     // The same draft as it stood before this design: its sheet carries no stamp.
     const oldFiles = JSON.parse(first.attachments_json).map((f: { key: string; name: string }) => ({ key: f.key, name: f.name }));
-    await e.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET attachments_json = ?2 WHERE id = ?1").bind(first.id, JSON.stringify(oldFiles)).run();
+    await e.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET attachments_json = ?2, inputs_json = ?3 WHERE id = ?1").bind(first.id, JSON.stringify(oldFiles), JSON.stringify({ fu_scooter_taylor: { approved: true, note: null } })).run();
     await scooterApproves(first.notice_ref!, MON, { samples: render });
     // The browser is busy: the draft stays exactly as it was, and says so for the next pass.
     expect(await refreshStaleSheets(e, MON, "west-peek", { samples: { renderPdf: async () => ({ pdfBase64: null, reason: "fixture browser busy" }) } })).toMatch(/^sheet not made yet \(tried next pass\): Old Co: /);
@@ -772,6 +774,8 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(await refreshStaleSheets(e, MON, "west-peek", { samples: render })).toBe("sheet made again for Old Co");
     const redone = (await row())!;
     expect(redone).toMatchObject({ state: "DRAFTED", notice_ref: null, approved_by_json: null });
+    // A yes given on the old sheet never counts for the new one.
+    expect(await e.WP_OS_DB.prepare("SELECT inputs_json FROM tlc_brand_reply WHERE id = ?1").bind(first.id).first()).toEqual({ inputs_json: null });
     expect(JSON.parse(redone.attachments_json)).toEqual([expect.objectContaining({ name: "The Learning Club - Build Your Own AI Agent - partner levels - Old Co.pdf", sheet: SHEET_VERSION })]);
     expect(JSON.parse(redone.attachments_json)[0].key).not.toBe(oldFiles[0].key);
     sends.length = 0;

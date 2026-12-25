@@ -125,8 +125,8 @@ export async function brandMailRefusal(
       }
       // A new-plan answer meets the same lock at the door as on its approval screen.
       if (link?.kind === "REPLY") {
-        const row = await env.WP_OS_DB.prepare("SELECT deal_id, kind, draft_body, attachments_json FROM tlc_brand_reply WHERE effect_request_id = ?1")
-          .bind(request.id).first<{ deal_id: string; kind: string | null; draft_body: string | null; attachments_json: string | null }>();
+        const row = await env.WP_OS_DB.prepare("SELECT id, deal_id, kind, draft_body, attachments_json FROM tlc_brand_reply WHERE effect_request_id = ?1")
+          .bind(request.id).first<{ id: string; deal_id: string; kind: string | null; draft_body: string | null; attachments_json: string | null }>();
         const held = row ? await planSendRefusal(env, row) : null;
         if (held) return { code: "tlc_not_approved_text", reason: held };
       }

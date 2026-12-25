@@ -7,7 +7,7 @@ import { contentHashes } from "../src/worker/services/learningClub";
 import { sendHandsOffReplies } from "../src/worker/services/tlcBrandReply";
 import { approveByHandsOff, handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { verifyAuthorizationReceipt } from "../src/worker/services/authorize";
-import { HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, mentionsMoneyOrCommitment, replyWaitsForHer } from "../src/shared/tlc/handsOff";
+import { AUTONOMOUS_SEND_LINE, HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, mentionsMoneyOrCommitment, replyWaitsForHer } from "../src/shared/tlc/handsOff";
 import { SPAM_PAUSE_SETTING } from "../src/shared/tlc/learningClub";
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -18,7 +18,7 @@ vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./h
  */
 let t: TestDb;
 let env: Env;
-const sends: Array<{ via: "resend" | "gmail"; to: string; subject: string }> = [];
+const sends: Array<{ via: "resend" | "gmail"; to: string; subject: string; raw?: string }> = [];
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const AT = new Date("2026-12-15T15:00:00.000Z");
 const mailbox = gmailReadStub();
@@ -54,7 +54,7 @@ beforeAll(async () => {
     if (String(url) === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") {
       const raw = Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString();
       const to = /^To: (.*)$/m.exec(raw.split("\r\n\r\n")[0]!)?.[1] ?? "";
-      sends.push({ via: "gmail", to, subject: /^Subject: (.*)$/m.exec(raw)?.[1] ?? "" });
+      sends.push({ via: "gmail", to, subject: /^Subject: (.*)$/m.exec(raw)?.[1] ?? "", raw });
       return new Response(JSON.stringify({ id: `gm_${sends.length}` }), { status: 200 });
     }
     throw new Error(`unexpected fetch ${String(url)}`);
@@ -148,6 +148,7 @@ describe("plain answers go on their own only while the partners' switch is on", 
     expect(out).toMatch(/1 answer\(s\) sent on their own/);
     expect(toBrand()).toHaveLength(1);
     expect(toBrand()[0]!.to).toContain("pat@plain.example");
+    expect(toBrand()[0]!.raw).toContain(AUTONOMOUS_SEND_LINE);
     const r = await replyState(plain);
     expect(r.state).toBe("SENT");
     expect(await env.WP_OS_DB.prepare("SELECT decided_by FROM approval_card WHERE id = ?1").bind(r.approval_card_id).first()).toEqual({ decided_by: TLC_HANDS_OFF_POLICY });

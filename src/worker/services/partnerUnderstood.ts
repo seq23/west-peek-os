@@ -61,28 +61,27 @@ export interface ReadOut { ok: boolean; text: string; detail: string; runId?: st
 export interface Reader { name: string; read: SeatRead }
 
 /**
- * The asks-at-done read: READING work (model plan draft 3). A message naming no committed LP takes the free lanes first,
- * with every known name masked there (namesToMask); real LP data takes the LP row (Claude, Codex, then free lanes on
- * masked text only).
+ * The asks-at-done read. It carries the partner's own words, so it takes her plan seats FIRST (her ruling 25 Dec 2026:
+ * partner mail uses paid lanes first; once those are out it may go to free lanes with names masked). The seats are the
+ * first_read kind's (never the capped API: neverPaid). Only when no seat was there to ask does it go to the chiefs' free
+ * lanes, every known name masked (maskedFreeRead, fails closed). A confidential read never does. Real LP data is moved
+ * to the plan's LP row by the fence in runAi.
  */
 export const confidentialSeatRead: SeatRead = async (env, input) => {
   try {
-    const actor: Actor = { type: "AI", ...(input.employeeId ? { aiEmployeeId: input.employeeId } : {}), roles: [], firmScopes: [input.firmScope] } as Actor;
-    // This read carries the partner's own words and takes free lanes first, so every known name is masked there.
+    const ask = { ...input, expectedOutputTokens: input.expectedOutputTokens ?? 500 };
     const extraMaskNames = await namesToMask(env, await committedLps(env, input.firmScope), input.prompt);
-    const { run } = await runAi(env, {
-      purpose: input.purpose,
-      actor,
-      inputs: [input.prompt],
-      ...(input.output ? { output: input.output } : {}),
-      sensitivity: "INTERNAL" as never,
-      budgetContext: { judgement: true, kind: "READING", neverPaid: true, extraMaskNames, expectedOutputTokens: 500, ...(input.confidential === true ? { confidential: true } : {}) },
-      routing: { category: "OPERATIONS" },
-    });
-    if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id };
-    // Answered, but in no lane in the asked shape: a read with nothing readable in it (as an unparseable reply always was), never a seat outage.
-    if (failedOnShape(run.failure_reason)) return { ok: true, text: "", detail: run.failure_reason ?? "unreadable", runId: run.id };
-    return { ok: false, text: "", detail: run.failure_reason ?? `run ${run.status}`, runId: run.id };
+    const paid = await readThrough(env, ask, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, extraMaskNames } });
+    // The offline stand-in is not a seat outage: waiting brings no model. A read with nothing readable, so the card goes
+    // back to work with the missing asks named.
+    if (paid.detail === OFFLINE_READER) return { ok: true, text: "", detail: paid.detail, runId: paid.runId ?? null };
+    if (paid.ok || !paid.out || input.confidential === true) return paid;
+    const { chiefDraftLanes } = await import("./partnerSession");
+    for (const lane of chiefDraftLanes()) {
+      const free = await maskedFreeRead(env, ask, lane);
+      if (free.ok) return free;
+    }
+    return paid;
   } catch (err) {
     return { ok: false, text: "", detail: err instanceof Error ? err.message : String(err) };
   }
@@ -92,6 +91,7 @@ export const confidentialSeatRead: SeatRead = async (env, input) => {
 const OUT_REASON = /seat_wait|subscription_seat_unavailable|no_active_priced_model|provider_disabled|kill_switched|binding_absent|has_no_lane|free_only_|not configured|usage|quota|allocation|exhaust|rate.?limit|\b429\b/i;
 const OUT_STATUSES = new Set(["PREFLIGHT_BLOCKED", "BUDGET_BLOCKED", "EGRESS_BLOCKED", "KILL_SWITCHED", "PROVIDER_DISABLED"]);
 const READER_OF: Record<string, string> = { claude_code: "CLAUDE", codex: "CODEX", workers_ai: "WORKERS_AI", google_free: "GEMINI" };
+const OFFLINE_READER = "no model reader in this privacy mode";
 
 /** One first-read call through the one AI boundary, reported as a reader's answer. Never throws. */
 async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sensitivity: string; budgetContext: Record<string, unknown>; aiEmployeeId?: string }): Promise<ReadOut> {
@@ -110,7 +110,7 @@ async function readThrough(env: Env, input: Parameters<SeatRead>[1], ask: { sens
     // The lane that answered, read back from the run row (a chain that moved on rewrote it there).
     const key = (await env.WP_OS_DB.prepare("SELECT p.provider_key FROM ai_run r JOIN provider_registry p ON p.id = r.provider_id WHERE r.id = ?1").bind(run.id).first<{ provider_key: string }>().catch(() => null))?.provider_key ?? null;
     // The offline stand-in (a firm in LOCAL or LOCKDOWN privacy) is no reader at all.
-    if (run.model === "mock-local") return { ok: false, text: "", detail: "no model reader in this privacy mode", runId: run.id, out: true };
+    if (run.model === "mock-local") return { ok: false, text: "", detail: OFFLINE_READER, runId: run.id, out: true };
     if (run.status === "COMPLETED" && run.output_text) return { ok: true, text: run.output_text, detail: "ok", runId: run.id, reader: key ? (READER_OF[key] ?? key.toUpperCase()) : null };
     const why = run.failure_reason ?? `run ${run.status}`;
     if (failedOnShape(why)) return { ok: true, text: "", detail: why, runId: run.id, reader: key ? (READER_OF[key] ?? key.toUpperCase()) : null };

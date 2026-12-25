@@ -71,10 +71,18 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   or scooter's approval (new rule. boss os i dont care as much, but for west peek os scooter wants me or him to look at
   anything going out)". Brand emails keep their structure (she approves every draft first; priced ones then go to
   both). Today's code: `src/shared/work/partnerOwnership.ts` (`EITHER-PARTNER-APPROVES`) lets either partner approve
-  a card. **TLC (her ruling, 16 Dec 2026):** TLC sponsor emails and replies wait for Sequoia's yes, and money asks and
-  sponsor yeses go to both partners ("the TLC sponsor emails should come to ME and money asks / yeses come to both of us
-  me and scooter"; "TLC is less than 99.99% handsoff now and that is okay"). TLC hands-off mode
-  (`src/shared/tlc/handsOff.ts`, off) must not send a sponsor email without her yes; its code is not changed here.
+  a card. **TLC and Rooms (her ruling, 25 Dec 2026, over the 16 Dec one):** "he doesnt need to see this rooms stuff - at
+  what point do we need mine and scooter's approval? when money is being discussed and we are ready to lock in a brand".
+  Scooter gets no TLC or Rooms pitch, follow-up or reply traffic; ordinary mail at the standard terms goes once the gates
+  pass (the first of each kind still waits for Sequoia's yes); anything negotiating money or locking a brand in needs
+  BOTH partners' recorded yes. **Built so far:** on 2027-plan answers the final-word locks
+  (`src/shared/tlc/finalLocks.ts`) let a money or lock-in answer out only with both yeses recorded, and at her yes a
+  model reads their email and our answer together (`src/worker/services/tlcTermsRead.ts`): money or a lock-in moves it
+  to both, no read means both, and anything else (the sheet at the standard price included) goes on her yes without
+  him. An older deal (no 2027 words) still goes to both on any price. An answer the hands-off switch sends with no partner yes ends with one line saying an AI
+  assistant sent it for Sequoia (`AUTONOMOUS_SEND_LINE`); one a partner approved carries none. **Not built:** ordinary
+  mail going without her yes (today every sponsor email still waits for it). TLC hands-off mode
+  (`src/shared/tlc/handsOff.ts`) stays off.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
   nothing for ten days (14 Dec 2026).
