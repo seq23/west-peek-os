@@ -151,8 +151,11 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   `npm run vault:run -- npx vite-node scripts/ops/apply-sponsor-names.mjs [<contacts.json>]` is a dry run: it opens each
   source page, checks it shows the name with a fitting role, and prints per brand the address it would try; NeverBounce
   is not asked and nothing is written. Add `--apply` to check the addresses (one at a time, the app's guess rules) and
-  write. The input file is private (real people): it lives outside the repo, each entry `{brand, name, source_url,
-  domain, guess_email, pattern}`. It only touches deals held `NEEDS_NAME` that have no stop reason and were never
+  write. An address the source page prints (not a shared inbox, on the brand's domain) is the address: it is written
+  when NeverBounce calls it valid; when NeverBounce cannot confirm it (accept-everything domain and not the app's own
+  pattern, unknown, bounced) the brand stays held and no guess is written in its place; only an invalid or disposable
+  one falls back to the patterns. The input file is private (real people): it lives outside the repo, each entry
+  `{brand, name, source_url, domain, guess_email, pattern}`. It only touches deals held `NEEDS_NAME` that have no stop reason and were never
   emailed, and it sends nothing. Exit 2 means a brand is not settled (a page or NeverBounce could not be reached, or no
   deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
