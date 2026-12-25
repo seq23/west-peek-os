@@ -8109,3 +8109,19 @@ The approval screen ran the email into one paragraph and did not show the follow
   that failed after a hand merge is not seen by it.
 - The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
 - Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
+
+## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
+
+- The partner tail can stop because every paid plan is out. That stop writes `NAMED STOP [TAIL_NO_PAID_LANE]` to its
+  log and emails nobody, and Wren's note could read as fine.
+- `tailOutage` (in `scripts/duties/partner-session.mjs`) reads the tail's log with no 24 hour limit. A named stop that
+  is a `TAIL_` one, or that re-queued events, newer than the last clean run (`agent exited rc=0`) means not tailing.
+  The codex-wait file alone also means not tailing. A log that cannot be read is "state unknown", never "fine".
+- The note leads with NOT TAILING, the stop name, since when, and the lanes that are out (names and stop codes only).
+  The older "last 24 hours" list of tail outcomes is unchanged and still carries the watcher's own log lines.
+- Wren is told to tell the developer once per stop. `tell_partner` from her session refuses a second one for the same
+  stop (`ALREADY_TOLD`), kept in `state/wren-told.json`; a message that fails, does not reach the developer or does not
+  name the stop is not counted. The watcher's own "waiting: <STOP>" email counts as told. A new stop after a clean run
+  alarms again.
+- Tests: `tests/chiefTasks.test.ts` and `tests/chiefRunsFinish.test.ts`, with a made-up log folder and a fake Worker.
+  Not yet run in production.

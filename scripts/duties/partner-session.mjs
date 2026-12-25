@@ -212,6 +212,74 @@ export function watchFor(job, read) {
   return job?.employee?.name === "Wren" && job?.other_partner !== true ? read() : null;
 }
 
+/**
+ * THE TAIL IS NOT TAILING (25 Dec 2026): seq-bin's watcher queues partner email and writes a named stop to
+ * state/report.log, and with every paid plan out (TAIL_NO_PAID_LANE) it emails nobody. The stop stands from that line, or
+ * while state/codex-wait exists, until a later good agent run is logged. Stop and lane names only come out of here: the
+ * log's other words can carry mail subjects. Null when there is nothing to say.
+ */
+export function tailOutage(dir) {
+  const state = path.join(dir, "state");
+  let log = [], unknown = false;
+  try { log = readFileSync(path.join(state, "report.log"), "utf8").split("\n"); } catch (error) { unknown = error.code !== "ENOENT"; }
+  let goodAt = "never", stops = [], emailed = new Set();
+  for (const line of log) {
+    const [, at, text] = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) (.*)$/.exec(line) ?? [];
+    if (!at) continue;
+    if (/^agent exited rc=0 /.test(text)) { goodAt = at; stops = []; emailed = new Set(); continue; }
+    const stop = /^NAMED STOP \[([A-Z0-9_]+)\](.*)$/.exec(text);
+    if (stop && (stop[1].startsWith("TAIL_") || stop[2].includes("events re-queued"))) stops.push({ at, name: stop[1], rest: stop[2] });
+    // The watcher's own one-time "waiting" email, which goes to the developer. Only after its stop: a subject is mail text.
+    const mail = /^sent id=.* waiting: ([A-Z0-9_]+)"$/.exec(text);
+    if (mail && stops.some((s) => s.name === mail[1])) emailed.add(mail[1]);
+  }
+  let waiting = null;
+  const wait = path.join(state, "codex-wait");
+  if (existsSync(wait)) {
+    let text = "";
+    try { text = readFileSync(wait, "utf8"); } catch { /* the file alone says the watcher is waiting */ }
+    waiting = /NAMED STOP \[([A-Z0-9_]+)\]/.exec(text)?.[1] ?? "TAIL_UNAVAILABLE";
+  }
+  const last = stops.at(-1);
+  const name = last?.name ?? waiting;
+  if (!name) return unknown ? { name: null, unknown } : null;
+  const lanes = (/ out: (.*)$/.exec(last?.rest ?? "")?.[1] ?? "").split(",").map((l) => l.trim()).filter((l) => /^[A-Za-z0-9_.-]{1,40} [A-Z0-9_]+$/.test(l));
+  const key = `${goodAt}|${name}`;
+  const mark = toldMarks(dir)[key];
+  const told = emailed.has(name) ? "the watcher emailed its waiting notice"
+    : mark ? (mark.previewed ? `a message is waiting for approval since ${mark.at}` : `told ${mark.at}`) : null;
+  return { name, unknown, lanes, key, told, since: stops.find((s) => s.name === name)?.at ?? "an unknown time" };
+}
+
+const toldFile = (dir) => path.join(dir, "state", "wren-told.json");
+function toldMarks(dir) {
+  try { return JSON.parse(readFileSync(toldFile(dir), "utf8")) ?? {}; } catch { return {}; }
+}
+
+/**
+ * ONE MESSAGE PER STOP: once the developer knows about this stop, a second tell_partner to the developer about it is
+ * refused. Only a message the Worker accepted is remembered, so a refused or failed one is still owed.
+ */
+async function tellOncePerStop(dir, args, send) {
+  const out = tailOutage(dir);
+  const developer = out?.name
+    ? await import("../../src/shared/registry/partners.ts").then((m) => m.partnerByName("Sequoia").email).catch(() => null) : null;
+  if (!developer) return send();
+  const names = (...fields) => fields.some((f) => JSON.stringify(f ?? "").includes(out.name));
+  if (out.told && args?.to?.includes(developer) && names(args.what, args.summary)) {
+    return { ok: false, code: "ALREADY_TOLD", detail: `The developer already knows about ${out.name} (${out.told}). Do not send another.` };
+  }
+  const result = await send();
+  if (result?.ok === true && result.to?.includes(developer) && names(args?.what, args?.summary, args?.points, args?.details)) {
+    const marks = { ...toldMarks(dir), [out.key]: { at: new Date().toISOString(), previewed: result.previewed === true } };
+    try {
+      mkdirSync(path.join(dir, "state"), { recursive: true });
+      writeFileSync(toldFile(dir), JSON.stringify(Object.fromEntries(Object.entries(marks).slice(-20))));
+    } catch { /* the message went; an unwritten mark only means it can be sent again */ }
+  }
+  return result;
+}
+
 export function scooterWatchNote(dir, now = Date.now()) {
   const stamp = (name) => {
     const m = /^(?:report-|tail-)?(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\.(?:log|txt)$/.exec(name);
@@ -224,11 +292,18 @@ export function scooterWatchNote(dir, now = Date.now()) {
   try { log = readFileSync(path.join(dir, "state", "report.log"), "utf8").trim().split("\n").filter((l) => /^\d{4}-\d{2}-\d{2}T/.test(l) && Date.parse(l.slice(0, 20)) > now - 86_400_000); } catch { log = []; }
   const last = runs[0];
   const lines = [];
+  const out = tailOutage(dir);
+  if (out?.name) {
+    lines.push(`NOT TAILING: ${out.name} since ${out.since}. Lanes out: ${out.lanes.join(", ") || "not listed"}.`,
+      "Partner email is queued, not tailed; the watcher retries about hourly.",
+      out.told ? `Developer told: yes (${out.told}).` : "Developer told: no.");
+  }
+  if (out?.unknown) lines.push("TAIL STATE UNKNOWN: the watcher's report.log could not be read.");
   if (!last || now - last > 2 * 3600_000) lines.push(`NOT RUNNING: the Scooter watch has no run log since ${last ? new Date(last).toISOString() : "ever"} (it runs every 15 minutes).`);
-  else lines.push(`Running: last check ${new Date(last).toISOString()}, ${runs.filter((t) => t > now - 86_400_000).length} checks in 24 h.`);
+  else lines.push(`${out?.name ? "The checker itself still runs" : "Running"}: last check ${new Date(last).toISOString()}, ${runs.filter((t) => t > now - 86_400_000).length} checks in 24 h.`);
   if (failures) lines.push(`NOT RUNNING CLEANLY: ${failures} failed check(s) in a row on record.`);
   lines.push(`Last 24 h of tail outcomes (${log.length}):`, ...log.slice(-20).map((l) => `- ${l.slice(0, 300)}`));
-  if (!log.length) lines.push("- none: no email was tailed or reported in 24 h.");
+  if (!log.length) lines.push(out?.unknown ? "- unknown: report.log could not be read." : "- none: no email was tailed or reported in 24 h.");
   if (reports[0]) {
     try { lines.push(`Latest tail report (${reports[0]}):`, readFileSync(path.join(dir, "state", reports[0]), "utf8").slice(0, 6000)); } catch { /* unreadable is said by its absence below */ }
   }
@@ -324,6 +399,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
         provenance: { agent: allowed.agent, stamp: allowed.stamp, branch: allowed.branch } },
         { currentLease: async () => (await workspace("approve", { agent: args?.agent }, signal))?.ok === true });
     }
+    // workerDeps.watchDir is set on Wren's own turns only (watchFor).
+    if (tool === "tell_partner" && workerDeps.watchDir) return tellOncePerStop(workerDeps.watchDir, args, () => workspace(tool, args, signal));
     if (tool !== "github") return workspace(tool, args, signal);
     const allowed = await workspace("github", {}, signal);
     if (!allowed?.ok) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
@@ -576,6 +653,8 @@ export async function run(job, ctx, dependencies = {}) {
   // The seat holding the turn: a private site's text is read only while Claude or Codex holds it (browser.mjs).
   const seatNow = { lane: "", saved: 0 };
   let staged = [];
+  // The watch's logs live on the Mac. On the GitHub runner they are not here, which is not "NOT RUNNING".
+  const watchDir = dependencies.scooterWatchDir ?? path.join(homedir(), "Library", "Logs", "scooter-watch");
   try {
     if (ctx.workspace) {
       // RUNS BUT INERT (10 Dec 2026): the tool server's MCP SDK was in package.json but never installed on the Mac, so every
@@ -584,7 +663,7 @@ export async function run(job, ctx, dependencies = {}) {
       const missing = (dependencies.toolServerMissing ?? chiefToolServerMissing)();
       if (missing) return { phase: PHASE, status: "failed", reason: `CHIEF_TOOL_SERVER_UNAVAILABLE: ${missing}` };
       tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser,
-        { root: workDir, attachments: () => staged, ...dependencies.worker });
+        { root: workDir, attachments: () => staged, watchDir: watchFor(job, () => watchDir), ...dependencies.worker });
       broker = await listenForChiefWorkspace(tools, signal);
     }
     const directory = path.join(workDir, "attachments");
@@ -623,13 +702,11 @@ export async function run(job, ctx, dependencies = {}) {
         }
       }
       const resultPath = path.join(workDir, seat.result);
-      // The watch's logs live on the Mac. On the GitHub runner they are not here, which is not "NOT RUNNING".
-      const watchDir = path.join(homedir(), "Library", "Logs", "scooter-watch");
       const watch = watchFor(job, dependencies.scooterWatch ?? (() => (process.platform !== "darwin" && !existsSync(watchDir)
         ? "Not read: this session runs on the GitHub runner and the Scooter watch logs live on the Mac. Do not report the watch as stopped."
         : scooterWatchNote(watchDir))));
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
-        (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note):\n${fenced(watch)}` : "");
+        (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note). NOT TAILING means partner email is queued and not being tailed, and TAIL STATE UNKNOWN means it cannot be checked: never report the tail as fine then. When a NOT TAILING note says "Developer told: no", send the developer (Sequoia, no one else) ONE tell_partner with the stop name in \`what\`, saying the tail is not tailing and which lanes are out; if that is refused, put it first in your report. When it says "Developer told: yes", send nothing more about that stop.\n${fenced(watch)}` : "");
       seatNow.lane = key;
       progress(`${seat.label} started the session`);
       const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
