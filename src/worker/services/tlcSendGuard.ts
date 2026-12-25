@@ -38,9 +38,36 @@ export async function brandSendingHold(env: Env, now: Date = new Date()): Promis
 }
 
 export interface BrandMailRefusal {
-  /** `tlc_sending_held` waits and is tried again; the others stand until somebody changes the email or the deal. */
-  code: "tlc_sending_held" | "tlc_club_cancelled" | "tlc_shared_inbox" | "tlc_internal_note" | "tlc_not_approved_text";
+  /** `tlc_sending_held` waits and is tried again; `tlc_yes_too_old` goes back for a new yes; the others stand until somebody changes the email or the deal. */
+  code: "tlc_sending_held" | "tlc_yes_too_old" | "tlc_club_cancelled" | "tlc_shared_inbox" | "tlc_internal_note" | "tlc_not_approved_text";
   reason: string;
+}
+
+export const WHY_YES_TOO_OLD = "the yes for this email was given while sponsor sending was off or before it restarted, so it needs a new one";
+
+/**
+ * A YES COUNTS ONLY FOR THE SENDING STATE IT WAS GIVEN IN (24 Dec 2026). The earliest moment a yes can date from and
+ * still send: the last time sending was switched on, or the restart date, whichever is later. Null while sending is
+ * held, or when either date cannot be read, and then no yes counts.
+ */
+export async function brandYesFloor(env: Env, now: Date = new Date()): Promise<number | null> {
+  if (await brandSendingHold(env, now)) return null;
+  try {
+    const rows = (await env.WP_OS_DB.prepare("SELECT key, value, set_at FROM tlc_setting WHERE key IN (?1, ?2)")
+      .bind(BRAND_SEND_SETTING, BRAND_RESUME_SETTING).all<{ key: string; value: string | null; set_at: string | null }>()).results ?? [];
+    const on = Date.parse(rows.find((r) => r.key === BRAND_SEND_SETTING)?.set_at ?? "");
+    const restart = rows.find((r) => r.key === BRAND_RESUME_SETTING)?.value;
+    const floor = Math.max(on, restart ? Date.parse(restart) : 0);
+    return Number.isFinite(floor) ? floor : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True unless the yes has a readable date no earlier than the floor. */
+export function yesTooOld(yesAt: string | null | undefined, floor: number | null): boolean {
+  const at = Date.parse(yesAt ?? "");
+  return floor === null || !Number.isFinite(at) || at < floor;
 }
 
 interface DealRow {
@@ -58,10 +85,10 @@ export async function brandMailRefusal(
 ): Promise<BrandMailRefusal | null> {
   try {
     const link = await env.WP_OS_DB.prepare(
-      `SELECT 'DRIP' AS kind, deal_id FROM tlc_drip_message WHERE effect_request_id = ?1
-       UNION ALL SELECT 'PITCH', deal_id FROM tlc_pitch_followup WHERE effect_request_id = ?1
-       UNION ALL SELECT 'REPLY', deal_id FROM tlc_brand_reply WHERE effect_request_id = ?1 LIMIT 1`,
-    ).bind(request.id).first<{ kind: "DRIP" | "PITCH" | "REPLY"; deal_id: string }>();
+      `SELECT 'DRIP' AS kind, deal_id, state FROM tlc_drip_message WHERE effect_request_id = ?1
+       UNION ALL SELECT 'PITCH', deal_id, state FROM tlc_pitch_followup WHERE effect_request_id = ?1
+       UNION ALL SELECT 'REPLY', deal_id, state FROM tlc_brand_reply WHERE effect_request_id = ?1 LIMIT 1`,
+    ).bind(request.id).first<{ kind: "DRIP" | "PITCH" | "REPLY"; deal_id: string; state: string }>();
     const deals = link
       ? (await env.WP_OS_DB.prepare(`${DEAL_SQL} WHERE d.id = ?1`).bind(link.deal_id).all<DealRow>()).results ?? []
       : (await env.WP_OS_DB.prepare(`${DEAL_SQL} WHERE lower(d.contact_email) = lower(?1)`).bind(request.destination.trim()).all<DealRow>()).results ?? [];
@@ -118,13 +145,21 @@ export async function brandMailRefusal(
     const plan = drip !== null && ("followups" in payload || (await isPlanDeal(env, drip.deal_id)));
     const refused = plan ? await planRefusal(env, request, drip.deal_id, drip.step) : await oldFollowUpRefusal(env, request.id);
     if (refused) return { code: "tlc_not_approved_text", reason: refused };
-    const approved = await env.WP_OS_DB.prepare("SELECT destination, payload_json FROM tlc_approved_email WHERE request_id = ?1")
-      .bind(request.id).first<{ destination: string; payload_json: string }>();
+    const approved = await env.WP_OS_DB.prepare(
+      "SELECT p.destination, p.payload_json, a.decided_at FROM tlc_approved_email p LEFT JOIN approval_card a ON a.id = p.card_id WHERE p.request_id = ?1",
+    ).bind(request.id).first<{ destination: string; payload_json: string; decided_at: string | null }>();
     if (!approved || approved.destination !== request.destination || approved.payload_json !== request.payload_json) {
       return { code: "tlc_not_approved_text", reason: "this email or its recipient is not exactly what was approved, so it does not go; it needs a new approval" };
     }
+    // A held email waits for its new approval; an older yes on it sends nothing, by any route.
+    if (link && link.kind !== "REPLY" && link.state !== "AWAITING_APPROVAL") {
+      return { code: "tlc_not_approved_text", reason: "this email is not waiting to go, so it does not go; it needs a new approval" };
+    }
     const held = await brandSendingHold(env, now);
-    return held ? { code: "tlc_sending_held", reason: held } : null;
+    if (held) return { code: "tlc_sending_held", reason: held };
+    // Thread replies are dated by their own first yes, not by a re-filed card: their rule lives with the reply pass.
+    if (link?.kind === "REPLY") return null;
+    return yesTooOld(approved.decided_at, await brandYesFloor(env, now)) ? { code: "tlc_yes_too_old", reason: WHY_YES_TOO_OLD } : null;
   } catch {
     return { code: "tlc_sending_held", reason: "what this email is allowed to do cannot be read right now, so it waits" };
   }

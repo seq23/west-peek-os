@@ -206,7 +206,9 @@ export function check(src) {
   if (!/await followUpWithoutFirst\(env, deal\.id, deal\.contact_email\)/.test(dripBody)) f.push("a follow-up of the plan can be written to an address her approval did not name");
   if (!/const refused = plan \? await planRefusal\(env, request, drip\.deal_id, drip\.step\) : await oldFollowUpRefusal\(env, request\.id\);\s*if \(refused\) return/.test(sendGuard)) f.push("the send door does not ask the plan's own rule");
   if (!/approved\.destination !== request\.destination \|\| approved\.payload_json !== request\.payload_json\) \{\s*return \{ code: "tlc_not_approved_text"/.test(sendGuard)) f.push("an email that is not exactly what was approved can go");
-  if (!/const held = await brandSendingHold\(env, now\);\s*return held \? \{ code: "tlc_sending_held", reason: held \} : null;/.test(sendGuard) || !/if \(settings\[BRAND_SEND_SETTING\] !== "on"\) return /.test(sendGuard) || !/return brandRestartHold\(settings, now\);/.test(sendGuard)) f.push("the send door no longer holds on the brand switch and the restart date");
+  if (!/const held = await brandSendingHold\(env, now\);\s*if \(held\) return \{ code: "tlc_sending_held", reason: held \};/.test(sendGuard) || !/if \(settings\[BRAND_SEND_SETTING\] !== "on"\) return /.test(sendGuard) || !/return brandRestartHold\(settings, now\);/.test(sendGuard)) f.push("the send door no longer holds on the brand switch and the restart date");
+  // 24 Dec 2026: a yes given while sending was off, or before the restart date, sends nothing.
+  if (!/return yesTooOld\(approved\.decided_at, await brandYesFloor\(env, now\)\) \? \{ code: "tlc_yes_too_old", reason: WHY_YES_TOO_OLD \} : null;/.test(sendGuard) || !/return floor === null \|\| !Number\.isFinite\(at\) \|\| at < floor;/.test(sendGuard)) f.push("the send door lets a yes from before sending was on, or before the restart date, send");
   if (!/\} catch \{\s*return \{ code: "tlc_sending_held"/.test(sendGuard)) f.push("an answer the send door cannot read does not hold the email");
   if (!/await brandMailRefusal\(env, request\)/.test(executor)) f.push("the executor no longer asks the brand-mail door");
   if (!/if \(!hers\) return WHY_NOT_HERS;/.test(words) || !/c\.decided_by = \?2/.test(words)) f.push("an email of the plan can go on an approval that is not the owner's");
@@ -334,6 +336,8 @@ function selfTest() {
     ["not-the-approved-text let through", { sendGuard: good.sendGuard.replace("|| approved.payload_json !== request.payload_json", "") }],
     ["send door ignores the switch and date", { sendGuard: good.sendGuard.replace("const held = await brandSendingHold(env, now);", "const held = null;") }],
     ["restart date ignored at the door", { sendGuard: good.sendGuard.replace("return brandRestartHold(settings, now);", "return null;") }],
+    ["an old yes sends", { sendGuard: good.sendGuard.replace("return yesTooOld(approved.decided_at, await brandYesFloor(env, now))", "return false") }],
+    ["a yes counts when no floor can be read", { sendGuard: good.sendGuard.replace("floor === null || ", "") }],
     ["unreadable answer sends", { sendGuard: good.sendGuard.replace('return { code: "tlc_sending_held", reason: "what this', 'return null; return { code: "x", reason: "what this') }],
     ["executor skips the brand door", { executor: good.executor.replace("await brandMailRefusal(env, request)", "null") }],
     ["someone else's approval counts", { words: good.words.replace("if (!hers) return WHY_NOT_HERS;", "") }],

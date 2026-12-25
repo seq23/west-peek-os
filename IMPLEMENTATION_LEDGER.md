@@ -8022,3 +8022,20 @@ Why: the owner settled the 2027 plan; nothing of the old one may reach a sponsor
 - `scripts/ops/tlc-old-plan-withdraw*.sql` and `tlc-old-pause-close*.sql`: dry run, apply, undo. Tested on a test
   database with made-up rows. Not run on production: the coordinator reads and runs them.
 - Local and CI tests only. No sponsor email was sent, no words were approved, no switch was turned on.
+
+### 24 Dec 2026 — a sponsor yes counts only for the sending state it was given in; the approval card shows the whole email
+
+Why: an owner could give a yes while sponsor sending was off or held, and that yes would have sent later on its own.
+The approval screen ran the email into one paragraph and did not show the follow-ups apart, From or To.
+
+- The send step refuses a sponsor email whose yes is older than the last time sending was switched on or the restart
+  date, or has no readable date (`tlc_yes_too_old`), and one whose row is not waiting to go. Every sending route passes it.
+- The drip and pitch passes take such a yes back and file one new card. Follow-ups are approved with email 1 only when
+  email 1's own yes is new enough, and never after having been held.
+- The approval screen shows From, To, Cc, Subject, the words with their line breaks and each follow-up with its day.
+  While sponsor emails are held it takes no yes and says why; no and redraft still work. Card titles wrap.
+- The Drafts Queue runs the send step's own stage check, and shows the address an unsent sponsor email will leave from.
+- NOT covered yet: answers to a brand's reply (`tlc_brand_reply`). They still send on an older yes until the reply PR.
+- Found, unchanged: the old "you said yes" pitch carries no thread, so the send step's thread rule refuses it. The 2027
+  words retire that pitch.
+- Local and CI tests only. No sponsor email was sent, no words were approved, no switch was turned on.

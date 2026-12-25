@@ -90,7 +90,7 @@ async function approvedEmail(id: string): Promise<string> {
   await openGate();
   await deal(id, MAYA);
   const card = await fileDraft(env, await dealRow(id), { subject: `${id} + a small room in New York`, text: "Hi Maya,\n\nA short note." }, "west-peek", null, [], DRIP_DEPS.thread);
-  await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor' WHERE id = ?1", card);
+  await run("UPDATE approval_card SET state = 'approved', decided_by = 'fu_sequoia_taylor', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1", card);
   return (await msg(id, 0))!.id;
 }
 

@@ -108,7 +108,7 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     expect(brandRestartHold({ [BRAND_RESUME_SETTING]: RELEASE }, AT)).toBeNull();
   });
 
-  it("an approved follow-up waits at 7:59 on both the drip and the send itself, then goes by itself at 8:00", async () => {
+  it("an email waits at 7:59; a yes from before the restart is not used, and the yes given after it sends", async () => {
     const m = await approvedEmail("Holdco");
     await pass(new Date("2026-12-27T14:00:00.000Z"));
     await pass(BEFORE);
@@ -116,8 +116,14 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     expect(sentTo("holdco"), "nothing before the minute").toHaveLength(0);
     expect(await message(m.id)).toMatchObject({ state: "AWAITING_APPROVAL", send_claimed_at: null });
     await pass(AT);
-    expect(sentTo("holdco"), "one email, at the release minute").toHaveLength(1);
     await pass(new Date("2026-12-28T14:05:00.000Z"));
+    // Hands-off is on in this file, so the new yes is its own; with it off, the new card waits for hers.
+    const now = await sql("SELECT m.approval_card_id AS card, c.decided_at FROM tlc_drip_message m JOIN approval_card c ON c.id = m.approval_card_id WHERE m.id = ?1", m.id)
+      .first<{ card: string; decided_at: string }>();
+    expect(now!.card, "a new card, not the old yes").not.toBe(m.approval_card_id);
+    expect(Date.parse(now!.decided_at)).toBeGreaterThanOrEqual(AT.getTime());
+    expect(sentTo("holdco"), "one email, once").toHaveLength(1);
+    await pass(new Date("2026-12-28T14:10:00.000Z"));
     expect(sentTo("holdco"), "and no follow-up comes after it").toHaveLength(1);
   });
 
