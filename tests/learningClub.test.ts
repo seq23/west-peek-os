@@ -548,8 +548,9 @@ describe("the Learning Club in the database", () => {
     expect(later.goChecks.filter((c) => c.month === "2027-02")).toEqual([]);
     expect(later.dropped ?? []).toEqual(["2027-03"]);
     const feb = await env.WP_OS_DB.prepare("SELECT status, dropped_at FROM tlc_event WHERE month = '2027-02'").first<{ status: string; dropped_at: string | null }>();
-    expect(feb!.status).not.toBe("CANCELLED");
-    expect(feb!.dropped_at).toBeNull();
+    // February is unconfirmed too and also past its own go/no-go with nothing committed, so it was dropped as well.
+    expect(feb!.status).toBe("CANCELLED");
+    expect(feb!.dropped_at).not.toBeNull();
   });
 });
 
