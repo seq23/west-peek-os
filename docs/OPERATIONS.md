@@ -128,6 +128,18 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   guess is tried. Never several guesses at once. No answer yet means waiting. An unnamed deal has `tlc_deal.hold_reason = 'NEEDS_NAME'` and a HELD row saying
   why; an unnamed prospect stays listed and goes back to research. Contacts she gives, and addresses a brand's own reply
   sends us to, need no name.
+- **Loading the sponsor plan (25 Dec 2026):** `npx vite-node scripts/ops/load-sponsor-plan.mjs --event <evening id>
+  --list <list.md> --evening <1-4> --contacts <contacts.json> --apart <apart.json>` (or `--plan <plan.md>` instead of
+  `--list` and `--evening`; `node` works too). A dry run unless `--apply`; `--local` uses the local database. `--apart`
+  is required: `{"keep_apart": [["Brand A","Brand B"]]}`, no two brands of one group on the same evening, `[]` if there
+  are none. It reads no prose out of the list or plan, so a new "keep apart" sentence there must be added to that file.
+  It stops and writes nothing on a cancelled or past evening (the day is the Central one), on a pair kept apart (brands
+  already on the evening count) and, in list mode, on a kept-apart name that is neither on the list nor seated on any evening (a real
+  brand not loaded yet goes in the same file under `"elsewhere": ["Brand C"]`). In both modes an address
+  without a stored NeverBounce "valid" answer is left out. A run that finds nothing to load and nothing already loaded
+  exits 2. `compare-sponsor-plan.mjs` compares what is stored with the plan or list, reads only. The two files of those
+  names are the commands and always run (a "run directly?" guard printed nothing under vite-node); the logic is in
+  `sponsor-plan-load.mjs` and `sponsor-plan-compare.mjs`.
 - **Checking the sponsor addresses before the plan is loaded (25 Dec 2026):** `load-sponsor-plan.mjs` loads only an
   address with a stored NeverBounce "valid" answer, and the send pass (the other place one is bought) is off. From the
   repository root: `npm run vault:run -- npx vite-node scripts/ops/check-sponsor-addresses.mjs --contacts <contacts.json>
@@ -135,6 +147,14 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   only about people the loader could load (never a shared inbox, never a row with no published source), never about an
   address already stored, sends nothing, makes no deal, and prints counts only. Exit 2 means something is not stored
   yet; run it again.
+- **Putting researched contacts on deals held for no named person (25 Dec 2026):** from the repository root,
+  `npm run vault:run -- npx vite-node scripts/ops/apply-sponsor-names.mjs [<contacts.json>]` is a dry run: it opens each
+  source page, checks it shows the name with a fitting role, and prints per brand the address it would try; NeverBounce
+  is not asked and nothing is written. Add `--apply` to check the addresses (one at a time, the app's guess rules) and
+  write. The input file is private (real people): it lives outside the repo, each entry `{brand, name, source_url,
+  domain, guess_email, pattern}`. It only touches deals held `NEEDS_NAME` that have no stop reason and were never
+  emailed, and it sends nothing. Exit 2 means a brand is not settled (a page or NeverBounce could not be reached, or no
+  deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
   is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
   `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the

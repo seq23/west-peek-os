@@ -30,6 +30,16 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Proven in `tests/chiefCcAsks.test.ts`, `tests/chiefAskSeed.test.ts`, `tests/chiefJobDuties.test.ts` and
   `tests/chiefTasks.test.ts` on a local D1 with synthetic partners; no live email was sent or received.
 
+## A one-off loader for researched sponsor contacts on held deals (2026-12-25)
+
+- `scripts/ops/apply-sponsor-names.mjs` (with `sponsor-names-apply.mjs` and `sponsor-names-run.mjs`) puts a researched
+  name and address on each deal held `NEEDS_NAME`, using the Worker's own page check, guess rules and person check
+  (imported, not copied) and the same update `applyNames` makes. Dry run by default; `--apply` writes. It sends nothing.
+- The person read is not re-run by a model here: the name in the private input file is taken as the human read; the
+  page must still show that name beside a fitting role.
+- Proven: `tests/tlcApplySponsorNames.test.ts` on a local D1 with a stand-in NeverBounce. Unproven: a production
+  `--apply` run (it has not happened).
+
 ## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
 
 - A landing stopped on `LAND_NEEDS_REVIEWER` blocks on the first try (`FIXED_REFUSALS`), and the developer alarm says the
@@ -8137,6 +8147,38 @@ The approval screen ran the email into one paragraph and did not show the follow
 - The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
 - Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
 
+## Walker first, Wren the backstop, then the developer (25 Dec 2026)
+
+- A stopped card is read by a model for whose work it is (Walker or Wren); with no model, the partner who asked or a
+  productions card goes to Walker and the rest to Wren. A block for a new reason opens a new chief turn.
+- A card Walker was handed three hours ago and that is still blocked goes to Wren once. If Walker cannot be rung, Wren
+  gets it at once. A block that only waits on a partner's answer is not passed on.
+- Walker's quiet cards (an AI-owned card of Scooter's or a productions card, open or in progress, with nothing moving
+  for 24 hours, not held, waiting, leased or running on a seat) are handed to Walker once a day, then to Wren.
+- The developer's STUCK email is held until both windows lapse (nine hours at most) and names what each chief was
+  handed. Land refusals that wait for the hand review are fixed refusals, not retries.
+- A reply that waits on a partner is read with who wrote and where, never read without a partner; the check for asks
+  when a card finishes tries the paid lanes first.
+- Tests with fakes for mail and models (`tests/stuckAlarm.test.ts`, `tests/partnerFirstRead.test.ts`). No library or
+  API was added. Not yet run in production. No migration.
+
+## Sponsor answers: code locks on the final words (25 Dec 2026)
+
+- `src/shared/tlc/finalLocks.ts` reads the outgoing words of an answer to a 2027-plan brand and holds it with the
+  reason: an insurance claim, a payment or call ask, a date or room called confirmed, a named day, another brand's
+  name, a dollar figure other than the plan price, other community or room figures, more than three sponsors, a
+  claimed past evening or invitation, guest data handed over, a Wren signature, a denial that an assistant helped.
+- Her 25 Dec ruling: a lock about money or locking a brand in (invoice or wire, a date or room called confirmed, a
+  named day, "confirmed as sponsor", a figure other than the plan price) opens only once BOTH partners' yeses are
+  recorded on that draft in the partner round; the other locks never open. Such a draft moves to the partner round
+  even without a price in it, and a rewrite or a refreshed price sheet clears the yeses given to the old words.
+- `planSendRefusal` runs it, so it holds at approval, at send and in the send guard. It reads our words only and
+  never decides what a brand meant.
+- It covers answers. The first email and follow-ups are the stored approved words and are not run through it.
+- Built from the sponsor reply panel. Not built yet: Wren writing each reply and follow-up, the category holds,
+  the "that seat is taken" answer, failed-turn handling, reminders, the recorded-reply script for 4 Jan.
+- Sending stays off. No migration, no live data, nothing sent. Tests use made-up brands and a placeholder price.
+
 ## Wren's session note says when the partner tail is not tailing (25 Dec 2026)
 
 - The partner tail can stop because every paid plan is out. That stop writes `NAMED STOP [TAIL_NO_PAID_LANE]` to its
@@ -8152,3 +8194,23 @@ The approval screen ran the email into one paragraph and did not show the follow
   alarms again.
 - Tests: `tests/chiefTasks.test.ts` and `tests/chiefRunsFinish.test.ts`, with a made-up log folder and a fake Worker.
   Not yet run in production.
+
+## Sponsor loader: four refusals (25 Dec 2026)
+
+- Under vite-node the loader and compare scripts printed nothing and exited 0 (the "run directly?" guard answered no).
+  The commands now always run; the logic moved to `scripts/ops/sponsor-plan-load.mjs` and `sponsor-plan-compare.mjs`.
+  A load with nothing to load and nothing already there exits 2 (`NOTHING_LOADED`).
+- `--plan` mode now applies the same stored NeverBounce "valid" rule as `--list` mode.
+- A cancelled or past evening is refused (`EVENING_CANCELLED`, `EVENING_PAST`, Central day).
+- `--apart <file>` is required and enforced (`KEEP_APART_MISSING`, `KEPT_APART`, `KEEP_APART_UNKNOWN_BRAND`, with
+  `"elsewhere"` in the same file for real brands not loaded yet); two
+  emails for one brand are refused.
+- Tests in `tests/tlcPlanLoad.test.ts`, on the local database. No migration and no Worker code changed. The
+  change's own testing only read production, by a dry run.
+- Afterwards, the same day, on the added ask and with this branch's loader: two tentative evenings were added
+  (`tlc_2027-05`, `tlc_2027-06`) and 12 listed sponsors with a stored "valid" check were loaded into them as
+  prospects. The compare found 0 that differ (it checks words and contacts, not holds). `brand_send` stayed off
+  and nothing was sent.
+- The Worker's named-person check then held 8 of those 12 (`NEEDS_NAME`: the contact's source page does not show
+  the person with a fitting role), so 4 are ready to pitch, all on `tlc_2027-05`, and none on `tlc_2027-06`. The
+  loader never releases that hold.
