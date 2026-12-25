@@ -26,6 +26,12 @@ export function readContacts(path) {
   return { priceUsd: o.price_usd, keepUsd: o.keep_usd, contacts };
 }
 
+/** The pairs to keep apart: {"keep_apart": [["Brand A", "Brand B"], ...]}. The loader refuses anything else. */
+export function readKeepApart(path) {
+  const file = JSON.parse(readFileSync(path, "utf8"));
+  return { apart: file.keep_apart, elsewhere: file.elsewhere ?? [] };
+}
+
 export const sqlText = (s) => (s === null || s === undefined ? "NULL" : `'${String(s).replace(/'/g, "''")}'`);
 
 /** The live West Peek database, or the local one with { local: true }. Returns the rows of one statement. */

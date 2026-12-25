@@ -8109,3 +8109,16 @@ The approval screen ran the email into one paragraph and did not show the follow
   that failed after a hand merge is not seen by it.
 - The duty script passes `--reads` (expert, buyer, lawyer) to `~/bin/land`, built from the site, card and PR number.
 - Tests: `tests/landAlreadyMerged.test.ts`, with fakes for GitHub and the mail. Not yet run in production.
+
+## Sponsor loader: four refusals (25 Dec 2026)
+
+- Under vite-node the loader and compare scripts printed nothing and exited 0 (the "run directly?" guard answered no).
+  The commands now always run; the logic moved to `scripts/ops/sponsor-plan-load.mjs` and `sponsor-plan-compare.mjs`.
+  A load with nothing to load and nothing already there exits 2 (`NOTHING_LOADED`).
+- `--plan` mode now applies the same stored NeverBounce "valid" rule as `--list` mode.
+- A cancelled or past evening is refused (`EVENING_CANCELLED`, `EVENING_PAST`, Central day).
+- `--apart <file>` is required and enforced (`KEEP_APART_MISSING`, `KEPT_APART`, `KEEP_APART_UNKNOWN_BRAND`, with
+  `"elsewhere"` in the same file for real brands not loaded yet); two
+  emails for one brand are refused.
+- Tests in `tests/tlcPlanLoad.test.ts`, on the local database. Production was only read, by a dry run; nothing was
+  loaded or sent. No migration and no Worker code changed.

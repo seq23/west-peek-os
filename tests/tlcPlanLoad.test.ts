@@ -1,4 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
@@ -9,9 +13,9 @@ import { runDrip } from "../src/worker/services/learningClub";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { FOLLOW_UPS_WAIT } from "../src/shared/tlc/approvalEmail";
 // @ts-expect-error — a plain .mjs script with no type declarations.
-import { loadSponsorPlan, planEmails } from "../scripts/ops/load-sponsor-plan.mjs";
+import { loadSponsorPlan, planEmails } from "../scripts/ops/sponsor-plan-load.mjs";
 // @ts-expect-error — a plain .mjs script with no type declarations.
-import { compareSponsorPlan } from "../scripts/ops/compare-sponsor-plan.mjs";
+import { compareSponsorPlan } from "../scripts/ops/sponsor-plan-compare.mjs";
 
 /**
  * The sponsor plan loader and its word-for-word compare, run against the real schema and the real send pass.
@@ -55,10 +59,13 @@ A made-up follow-up that is never loaded.
 const person = (brand: string, first: string) => ({ brand, name: `${first} Example`, email: `${first.toLowerCase()}@${brand.toLowerCase()}.example`, source: `https://${brand.toLowerCase()}.example/team` });
 const CONTACTS = { priceUsd: 1200, keepUsd: 300, contacts: [person("Quill", "Pat"), person("Fern", "Lee")] };
 const run = async (q: string) => (await env.WP_OS_DB.prepare(q).all()).results as any[];
-const load = (more: object = {}) => loadSponsorPlan({ run, event: EVENT, doc: DOC, contacts: CONTACTS, apply: true, ...more });
+// A fixed day before the made-up evening: these tests must not start failing once March 2027 has passed.
+const NOW_AT = new Date("2027-01-05T15:00:00.000Z");
+const load = (more: object = {}) => loadSponsorPlan({ run, event: EVENT, doc: DOC, contacts: CONTACTS, apart: [], now: NOW_AT, apply: true, ...more });
 const counts = async () => (await run("SELECT (SELECT COUNT(*) FROM tlc_deal) AS deals, (SELECT COUNT(*) FROM tlc_words) AS words, (SELECT COUNT(*) FROM tlc_setting WHERE key = 'sponsor_plan') AS price"))[0];
 const wipe = async () => {
   for (const q of ["DELETE FROM tlc_words", "DELETE FROM tlc_drip_message", "DELETE FROM tlc_pitch_followup", "DELETE FROM tlc_brand_reply_version", "DELETE FROM tlc_brand_reply", "DELETE FROM tlc_samples_revision", "DELETE FROM tlc_samples","DELETE FROM tlc_deal","DELETE FROM tlc_setting WHERE key = 'sponsor_plan'"]) await run(q).catch((e: Error) => { throw new Error(`${q}: ${e.message}`); });
+  await checkAddresses();
 };
 
 beforeAll(async () => {
@@ -93,7 +100,7 @@ describe("the loader", () => {
     const out = await load({ apply: false });
     expect(out.code).toBe(0);
     expect(out.lines).toContain("Quill: would load email 1");
-    expect(out.lines.join("\n")).toContain("3 brands in the plan: 2 to load, 0 already loaded, 0 refused, 1 with no address (Nobody).");
+    expect(out.lines.join("\n")).toContain("3 brands in the plan: 2 to load, 0 already loaded, 0 refused, 1 with no address (Nobody), 0 with an address not verified.");
     expect(await counts()).toEqual({ deals: 0, words: 0, price: 0 });
   });
 
@@ -244,7 +251,7 @@ const fileCards = async () => {
 };
 
 describe("the loader, with the long list", () => {
-  const start = async () => { await wipe(); await checkAddresses(); };
+  const start = wipe;
 
   it("says what it would load on a dry run, counting who it leaves out and why, and writes nothing", async () => {
     await start();
@@ -328,5 +335,171 @@ describe("the loader, with the long list", () => {
     expect(out.code).toBe(2);
     expect(out.lines.join("\n")).toContain("the list has two emails for Quill");
     expect(await counts()).toMatchObject({ deals: 0, words: 0 });
+  });
+});
+
+describe("the loader refuses what would put a wrong pitch in front of a brand", () => {
+  const EMPTY = { deals: 0, words: 0, price: 0 };
+  const text = (out: { lines: string[] }) => out.lines.join("\n");
+
+  it("loads from a plan only an address already stored as valid, and does not pass when it loads nobody", async () => {
+    await wipe();
+    await checkAddresses({ "pat@quill.example": "valid", "lee@fern.example": "catchall" });
+    const one = await load();
+    expect(one.code).toBe(0);
+    expect(text(one)).toContain("1 loaded, 0 already loaded, 0 refused, 1 with no address (Nobody), 1 with an address not verified (Fern).");
+    expect(await run("SELECT brand FROM tlc_deal")).toEqual([{ brand: "Quill" }]);
+    for (const apply of [false, true]) {
+      await wipe();
+      await checkAddresses({});
+      const none = await load({ apply });
+      expect(none.code).toBe(2);
+      expect(text(none)).toContain("NAMED STOP [NOTHING_LOADED]");
+      expect(await counts()).toMatchObject({ deals: 0, words: 0 });
+    }
+  });
+
+  it.each([
+    ["status = 'CANCELLED'", "EVENING_CANCELLED"],
+    ["stage = 'CANCELLED'", "EVENING_CANCELLED"],
+    ["dropped_at = '2027-01-02T00:00:00.000Z'", "EVENING_CANCELLED"],
+    ["status = 'DONE'", "EVENING_PAST"],
+    ["stage = 'DONE'", "EVENING_PAST"],
+    ["event_date = '2027-01-04'", "EVENING_PAST"],
+    ["confirmed_date = '2027-01-04'", "EVENING_PAST"],
+  ])("writes nothing into an evening with %s", async (change, stop) => {
+    await wipe();
+    const [was] = await run(`SELECT status, stage, dropped_at, event_date, confirmed_date FROM tlc_event WHERE id = '${EVENT}'`);
+    await run(`UPDATE tlc_event SET ${change} WHERE id = '${EVENT}'`);
+    try {
+      for (const apply of [false, true]) {
+        const out = await load({ apply });
+        expect(out.code).toBe(2);
+        expect(text(out)).toContain(`NAMED STOP [${stop}]`);
+        expect(await counts()).toEqual(EMPTY);
+      }
+    } finally {
+      const back = Object.entries(was).map(([k, v]) => `${k} = ${v === null ? "NULL" : `'${v}'`}`);
+      await run(`UPDATE tlc_event SET ${back.join(", ")} WHERE id = '${EVENT}'`);
+    }
+  });
+
+  it("still loads on the evening's own day in Central time, and refuses from the next one", async () => {
+    await wipe();
+    // 10pm in Chicago on 18 March is already 19 March in UTC.
+    expect((await load({ now: new Date("2027-03-19T03:00:00.000Z"), apply: false })).code).toBe(0);
+    expect(text(await load({ now: new Date("2027-03-19T06:00:00.000Z"), apply: false }))).toContain("NAMED STOP [EVENING_PAST]");
+  });
+
+  it("refuses to run without being told which brands to keep apart", async () => {
+    await wipe();
+    for (const apart of [undefined, {}, "Quill, Fern", [["Quill"]], [["Quill", " "]], [["Quill", 3]]]) {
+      const out = await load({ apart });
+      expect(out.code).toBe(2);
+      expect(text(out)).toContain("NAMED STOP [KEEP_APART_MISSING]");
+    }
+    expect(await counts()).toEqual(EMPTY);
+  });
+
+  it("writes nothing, not even the price, when one run would seat two brands kept apart", async () => {
+    for (const apply of [false, true]) {
+      await wipe();
+      const out = await load({ apply, apart: [["Moss", "quill ", "FERN"]] });
+      expect(out.code).toBe(2);
+      expect(text(out)).toContain("NAMED STOP [KEPT_APART] quill  and FERN");
+      expect(await counts()).toEqual(EMPTY);
+    }
+  });
+
+  it("counts a brand already on the evening, held or not, but not one that declined", async () => {
+    const seat = (brand: string, more = "") =>
+      run(`INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, firm_scope${more ? ", stage, hold_reason" : ""}) VALUES ('tld_rival', '${EVENT}', '${brand}', 'R Person', 'r@rival.example', 'https://rival.example', 'west-peek'${more})`);
+    const apart = [["Rival Co", "Quill"]];
+    for (const more of ["", ", 'PROSPECT', 'WAITING'"]) {
+      await wipe();
+      await seat("Rival  Co", more);
+      const out = await load({ apart });
+      expect(out.code).toBe(2);
+      expect(text(out)).toContain("NAMED STOP [KEPT_APART]");
+      expect(await counts()).toEqual({ deals: 1, words: 0, price: 0 });
+    }
+    await wipe();
+    await seat("Rival Co", ", 'DECLINED', NULL");
+    expect((await load({ apart })).code).toBe(0);
+    expect((await counts()).words).toBe(2);
+  });
+
+  it("does not block on a kept-apart brand it would not load anyway", async () => {
+    await wipe();
+    await checkAddresses({ "pat@quill.example": "valid" });
+    const out = await load({ apart: [["Quill", "Fern"]] });
+    expect(out.code).toBe(0);
+    expect(await run("SELECT brand FROM tlc_deal")).toEqual([{ brand: "Quill" }]);
+  });
+
+  it("stops on a kept-apart name the long list does not have, and says so for a one-evening plan", async () => {
+    await wipe();
+    const list = await loadList({ apart: [["Quill", "Quil Ink"]] });
+    expect(list.code).toBe(2);
+    expect(text(list)).toContain("NAMED STOP [KEEP_APART_UNKNOWN_BRAND]");
+    expect(text(list)).toContain("Quil Ink");
+    expect(await counts()).toEqual(EMPTY);
+    const plan = await load({ apart: [["Quill", "Quil Ink"]] });
+    expect(plan.code).toBe(0);
+    expect(plan.lines).toContain("kept-apart names this plan does not have: Quil Ink");
+  });
+
+  it("accepts a kept-apart name that is seated on another evening only", async () => {
+    await wipe();
+    await run("INSERT OR IGNORE INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, switch_deadline, go_no_go_date) VALUES ('tlc_other', '2027-09', '2027-09-16', 'EVENING', 'Another evening', 'Made up', 'TOPIC_READY', '[]', 'tok_other', '2027-08-01', '2027-08-18')");
+    await run(`INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, firm_scope) VALUES ('tld_far', 'tlc_other', 'Elsewhere Co', 'R P', 'r@elsewhere.example', 'https://elsewhere.example', 'WEST_PEEK')`);
+    const out = await loadList({ apart: [["Quill", "Elsewhere Co"]] });
+    expect(text(out)).not.toContain("KEEP_APART_UNKNOWN_BRAND");
+    expect(out.code).toBe(0);
+  });
+
+  it("accepts a kept-apart name the file says is elsewhere, and still keeps the pair apart", async () => {
+    await wipe();
+    const apart = [["Quill", "Not Loaded Yet Co"]];
+    const out = await loadList({ apart, elsewhere: ["Not Loaded Yet Co"] });
+    expect(out.code).toBe(0);
+    await wipe();
+    const both = await loadList({ apart: [["Quill", "Fern"]], elsewhere: ["Fern"] });
+    expect(text(both)).toContain("NAMED STOP [KEPT_APART]");
+  });
+
+  it("refuses a plan with two emails for one brand", async () => {
+    await wipe();
+    const out = await load({ doc: DOC.replace("### Fern, Lee Sample.", "### quill, Lee Sample.") });
+    expect(out.code).toBe(2);
+    expect(text(out)).toContain("the plan has two emails for quill");
+    expect(await counts()).toEqual(EMPTY);
+  });
+});
+
+// The loader printed nothing and exited 0 under vite-node, having done nothing. These run the real commands.
+const LIST_FOR_COMMAND = "# made-up list\n";
+describe.each(["node", "vite-node"])("the commands, run with %s", (runner) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "loader-cmd-"));
+  const file = (name: string, body: string) => { const at = path.join(dir, name); writeFileSync(at, body); return at; };
+  const command = (script: string, ...more: string[]) => {
+    const bin = runner === "node" ? process.execPath : path.resolve("node_modules/.bin/vite-node");
+    return spawnSync(bin, [`scripts/ops/${script}`, ...more], { encoding: "utf8", timeout: 60_000 });
+  };
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it.each([["load-sponsor-plan.mjs", "ARGUMENTS"], ["compare-sponsor-plan.mjs", "SPONSOR_PLAN_NOT_READ"]])("%s says why it did nothing and exits 2", (script, stop) => {
+    const out = command(script);
+    expect(out.stdout).toContain(`NAMED STOP [${stop}]`);
+    expect(out.status).toBe(2);
+  });
+
+  it("the loader reads its arguments and its files, and asks for --apart before any database call", () => {
+    const args = ["--event", "tlc_none", "--list", file("list.md", LIST_FOR_COMMAND), "--evening", "1", "--contacts", file("contacts.json", JSON.stringify({ price_usd: CONTACTS.priceUsd, keep_usd: CONTACTS.keepUsd, contacts: CONTACTS.contacts }))];
+    for (const more of [[], ["--apart", file("apart.json", JSON.stringify({ pairs: [] }))]]) {
+      const out = command("load-sponsor-plan.mjs", ...args, ...more);
+      expect(out.stdout).toContain("NAMED STOP [KEEP_APART_MISSING]");
+      expect(out.status).toBe(2);
+    }
   });
 });
