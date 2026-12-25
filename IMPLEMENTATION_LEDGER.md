@@ -8050,4 +8050,19 @@ The approval screen ran the email into one paragraph and did not show the follow
 - The role-inbox list moved to `src/shared/tlc/roleInbox.ts`, so the loader and the send path read one list.
 - Not built here: Wren's follow-ups, answers and one-page sheet paragraph; four of the six plan brands have no
   checked address; the agreement entity is blank.
+- This replaces the follow-up-on-the-yes-to-email-1 rule in the entry below: a yes to email 1 approves no follow-up.
+- The loader also takes a second private list of people (`--list`): email 1 only; a person with no https source for
+  the address, no address, no stored "valid" check, or over the cap of ten waiting is left out and counted.
 - Tests only. No sponsor email was sent, nothing was loaded into production, no switch was turned on.
+
+## Hands-off never decides a first email, and two approval card fixes (24 Dec 2026)
+
+- Hands-off mode refuses every drip email by name: a first email and a follow-up. The drip files no hands-off yes, and
+  the send step's owner guard has no follow-up pass: a brand email needs her yes, or hands-off on an answer.
+- A follow-up still goes only on her yes to email 1, when that yes showed its exact words and address.
+- Answers to a brand's reply are unchanged.
+- The Learning Club page's hands-off switch says that first emails always wait for the owner's yes.
+- On a phone the approval card holds no band of empty space under a field, and the Send email card no longer says
+  "(simulated locally)".
+- Local and CI tests only. No live row was changed, no sponsor email was sent, no switch was turned on.
+

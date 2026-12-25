@@ -7,7 +7,8 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import { contactsAreChecked } from "./helpers/namedContacts";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import type { Env } from "../src/worker/env";
-import type { Actor } from "../src/worker/services/authorize";
+import { actorForFirmUser, type Actor } from "../src/worker/services/authorize";
+import { decideApproval } from "../src/worker/services/approvals";
 import { executeExternalEffect } from "../src/worker/effects/executor";
 import { approvedFor, contentHashes, fileDraft, runDrip } from "../src/worker/services/learningClub";
 import { BRAND_RESUME_SETTING, TLC_SETTING_KEYS, TLC_SETTING_PREFIXES, brandRestartHold } from "../src/shared/tlc/learningClub";
@@ -51,9 +52,17 @@ async function approvedEmail(brand: string, opts: { event?: string; email?: stri
   const row = await sql("SELECT id, state, held_reason, effect_request_id, approval_card_id FROM tlc_drip_message WHERE deal_id = ?1 AND step = 0", deal).first<Omit<Queued, "deal" | "email">>();
   expect(row, `${brand} has an email waiting: ${row?.held_reason ?? JSON.stringify(out)}`).toMatchObject({ state: "AWAITING_APPROVAL" });
   expect(sentTo(brand.toLowerCase()), "drafted, not yet sent").toHaveLength(0);
+  // Her yes on the card: with hands-off on, a first email still has no other way to be approved.
+  await decideApproval(env, (await actorForFirmUser(env, "fu_sequoia_taylor"))!, row!.approval_card_id, "approved", "test");
   await setting(BRAND_RESUME_SETTING, RELEASE);
   return { ...row!, deal, email };
 }
+/** Her yes on the card a redrawn email is waiting on now. */
+const sheApproves = async (messageId: string) => {
+  const card = (await sql("SELECT approval_card_id AS card FROM tlc_drip_message WHERE id = ?1", messageId).first<{ card: string }>())!.card;
+  await decideApproval(env, (await actorForFirmUser(env, "fu_sequoia_taylor"))!, card, "approved", "test");
+  return card;
+};
 const message = (id: string) => sql("SELECT state, held_reason, send_claimed_at FROM tlc_drip_message WHERE id = ?1", id).first<{ state: string; held_reason: string | null; send_claimed_at: string | null }>();
 /** The door every route goes through, asked directly: the drip's own checks are not in front of it. */
 const send = (m: Queued) => executeExternalEffect(approvedFor(env, m.approval_card_id, m.email), WYNN, m.effect_request_id, m.approval_card_id);
@@ -117,11 +126,14 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     expect(await message(m.id)).toMatchObject({ state: "AWAITING_APPROVAL", send_claimed_at: null });
     await pass(AT);
     await pass(new Date("2026-12-28T14:05:00.000Z"));
-    // Hands-off is on in this file, so the new yes is its own; with it off, the new card waits for hers.
+    // Hands-off is on in this file, and it still gives a first email no yes: the new card waits for hers.
     const now = await sql("SELECT m.approval_card_id AS card, c.decided_at FROM tlc_drip_message m JOIN approval_card c ON c.id = m.approval_card_id WHERE m.id = ?1", m.id)
-      .first<{ card: string; decided_at: string }>();
+      .first<{ card: string; decided_at: string | null }>();
     expect(now!.card, "a new card, not the old yes").not.toBe(m.approval_card_id);
-    expect(Date.parse(now!.decided_at)).toBeGreaterThanOrEqual(AT.getTime());
+    expect(now!.decided_at, "nobody has said yes to it").toBeNull();
+    expect(sentTo("holdco"), "so nothing has gone").toHaveLength(0);
+    await sheApproves(m.id);
+    await pass(new Date("2026-12-28T14:07:00.000Z"));
     expect(sentTo("holdco"), "one email, once").toHaveLength(1);
     await pass(new Date("2026-12-28T14:10:00.000Z"));
     expect(sentTo("holdco"), "and no follow-up comes after it").toHaveLength(1);
@@ -197,6 +209,9 @@ describe("what never goes, refused where the email leaves", () => {
     const after = await sql("SELECT effect_request_id FROM tlc_drip_message WHERE id = ?1", m.id).first<{ effect_request_id: string }>();
     expect(after!.effect_request_id).not.toBe(m.effect_request_id);
     await pass(new Date(AT.getTime() + 20 * 60_000));
+    expect(sentTo("noteco"), "the fresh draft waits for her yes").toHaveLength(0);
+    await sheApproves(m.id);
+    await pass(new Date(AT.getTime() + 25 * 60_000));
     expect(sentTo("noteco")).toHaveLength(1);
     expect(JSON.stringify(sentTo("noteco"))).not.toContain("small devrel budget");
   });

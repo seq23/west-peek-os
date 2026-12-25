@@ -1403,6 +1403,12 @@ details h3 {
 
   .form-row > label { width: 100%; }
 
+  /* Stacked, a flex-basis is a HEIGHT. The 16rem a text field asks for as width above became
+     about 190px of empty space under every such field on a phone. */
+  .form-row > label:has(> input:not([type="checkbox"], [type="radio"])),
+  .form-row > .field-wide,
+  .form-row > .find-field { flex-basis: auto; }
+
   .form-row > label:has(input[type="checkbox"]),
   .form-row > label:has(input[type="radio"]) {
     min-height: var(--touch-min);

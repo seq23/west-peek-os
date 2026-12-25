@@ -4,9 +4,10 @@
  *
  * When a partner turns this on (`tlc_setting.hands_off` = 'on'; default off, so a deploy never changes what goes out
  * on its own), Wynn's brand emails that carry no money and book nothing go without a partner approving each one:
- *   - the drip: the first email and its follow-ups (they still pass every check on the send path: the switch, the
- *     approved pitch and playbook, the spam pause, a named person, a verified address, opt-outs, the day's cap);
- *   - a plain answer to a brand's question, when it names no price, carries no file and books nothing.
+ *   - a plain answer to a brand's question, when it names no price, carries no file and books nothing (and the free
+ *     samples and call times `replyWaitsForHer` lists, 16 Dec 2026).
+ * NEVER A DRIP EMAIL (owner, 24 Dec 2026: she reads each first email). A first email always waits for her own yes,
+ * whatever else is approved; a follow-up goes only when her yes to email 1 showed its exact words.
  * Everything else still waits for her: a proposal, a confirmation, an invitation, anything with a price, the priced
  * one-pager, the agreement, the invoice, a yes, a call or a time to meet.
  *
@@ -16,7 +17,7 @@
  */
 export const TLC_HANDS_OFF_POLICY = "policy:tlc_hands_off";
 export const TLC_HANDS_OFF_RULE =
-  "Owner, 15 Dec 2026: hands off until money or booking. With hands-off mode on, Wynn's first emails, follow-ups and plain answers that name no price, carry no file and book nothing go once every send check passes; prices, the one-pager, the agreement, the invoice and anything that books wait for her.";
+  "Owner, 15 Dec 2026: hands off until money or booking. With hands-off mode on, Wynn's plain answers that name no price, carry no file and book nothing go once every send check passes; prices, the one-pager, the agreement, the invoice and anything that books wait for her. First emails always wait for her (24 Dec 2026).";
 /** The partner's switch. Anything but exactly 'on' is off, and no row is off. */
 export const HANDS_OFF_SETTING = "hands_off";
 

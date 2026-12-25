@@ -29,8 +29,8 @@
  *
  *   7 · THE FOUR-EMAIL DRIP (owner, 6 Nov 2026; risk brain R-EML-04). Nothing goes after day 14 (`dripEndsAt(` in
  *       `nextDripAt`, `dripWindowClosed(` before a follow-up is drafted AND before an approved one is executed); the
- *       policy that sends follow-ups without her approves steps 1 to 3 only, never email 1, in both the authorizer and
- *       the executor's owner guard; a spam complaint calls `pauseForSpamComplaint(`, which turns the switch off.
+ *       drip decides nothing for her: hands-off mode refuses every drip email, the drip files no hands-off yes, and the
+ *       executor's owner guard has no follow-up pass (24 Dec 2026); a spam complaint calls `pauseForSpamComplaint(`, which turns the switch off.
  *
  * Hard-fails on zero: every file it reads must exist and be non-empty. `--self-test` plants each
  * violation and requires it to be caught.
@@ -50,7 +50,6 @@ const FILES = {
   volumeService: "src/worker/services/tlcVolume.ts",
   migration: "migrations/0259_the_learning_club_and_wynn_returns.sql",
   wrangler: "wrangler.toml",
-  dripPolicy: "src/shared/tlc/dripPolicy.ts",
   authorize: "src/worker/services/authorize.ts",
   executor: "src/worker/effects/executor.ts",
   spamPause: "src/worker/services/tlcSpamPause.ts",
@@ -59,6 +58,7 @@ const FILES = {
   sendGuard: "src/worker/services/tlcSendGuard.ts",
   words: "src/worker/services/tlcWords.ts",
   sponsorPlan: "src/shared/tlc/sponsorPlan.ts",
+  page: "src/client/pages/LearningClubPanel.tsx",
 };
 
 // Product source is read WITHOUT its comments: a sentence explaining a rule must never satisfy it,
@@ -76,14 +76,15 @@ export function check(src) {
     if (!v || !v.trim()) f.push(`${k}: file missing or empty — a scan that read nothing is not a pass`);
   }
   if (f.length) return f;
-  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, dripPolicy, authorize, executor, spamPause, handsOff, handsOffService, sendGuard, words } = src;
+  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, authorize, executor, spamPause, handsOff, handsOffService, sendGuard, words, page } = src;
 
-  // 7 · The four-email drip: never after day 14, the policy never sends email 1, a spam complaint stops everything.
+  // 7 · The four-email drip: never after day 14, no policy decides a drip email, a spam complaint stops everything.
   if (!/due > dripEndsAt\(firstSentAt\) \? null/.test(shared)) f.push("nextDripAt no longer refuses a follow-up after day 14");
   if (!/if \(dripWindowClosed\(deal\.drip_step, deal\.first_sent_at/.test(service) || !/if \(dripWindowClosed\(m\.step, deal\.first_sent_at/.test(service)) f.push("the drip no longer checks day 14 both before drafting and before sending a follow-up");
-  if (!/DRIP_POLICY_FIRST_STEP = 1;/.test(dripPolicy) || !/DRIP_POLICY_LAST_STEP = TLC_DRIP_DAYS\.length - 1;/.test(dripPolicy)) f.push("the follow-up policy's steps moved: it must be steps 1 to the last, never email 1");
+  if (!/if \(drip\) return \{ ok: false, reason: drip\.step === 0 \? "a_first_email_waits_for_the_owner" : "a_follow_up_waits_for_a_partner" \};/.test(handsOffService)) f.push("hands-off mode can decide a drip email: a first email and a follow-up are refused by name");
+  if (/approveByHandsOff\(/.test(service)) f.push("the drip files a hands-off yes: a first email always waits for her");
   if (!/if \(card\.decided_by === DRIP_STEP_2_POLICY\)\s*\{\s*return \{ ok: false, reason: "receipt_policy_not_applicable" \};/.test(authorize)) f.push("the authorizer no longer refuses silent DRIP_STEP_2_POLICY auto-approval");
-  if (!/step BETWEEN \?2 AND \?3"\)\s*\.bind\(requestId, DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP\)/.test(executor)) f.push("the executor's owner guard no longer limits what passes without her to the drip's follow-ups");
+  if (!/if \(!herApproval && !handsOff\) throw new Error\("TLC_BRAND_OWNER_APPROVAL_REQUIRED/.test(executor)) f.push("the executor's owner guard lets a brand email through without her yes or a hands-off answer");
   if (!/const verifiedComplaint = kind === "COMPLAINED" && authenticationVerdict\(input\.authenticationResults \?\? null, address\)\.passed;/.test(service) || !/if \(verifiedComplaint\) \{[\s\S]{0,200}pauseForSpamComplaint\(/.test(service)) f.push("a verified spam complaint no longer pauses brand sending (or an unverified one does)");
   if (!/putSetting\(env, BRAND_SEND_SETTING, "off"/.test(spamPause)) f.push("the spam-complaint pause no longer turns the brand-send switch off");
 
@@ -227,6 +228,8 @@ export function check(src) {
     || !/if \(r\.intent !== "CALL" \|\| !filled\(r\.offered_slots_json\)\) return/.test(handsOff)
     || (handsOff.match(/if \(filled\(r\.attachments_json\)\) return/g) ?? []).length < 2
     || (handsOff.match(/mentionsMoneyOrCommitment\(r\.draft_body\) \|\| mentionsMoneyOrCommitment\(r\.draft_subject\)\) return/g) ?? []).length < 3) f.push("hands-off mode lets a booked time, priced or unready samples, a file on a call, or money words through");
+  // A SAFETY LINE: the person turning the switch on reads that it never sends a first email (24 Dec 2026).
+  if (!/data-testid="tlc-hands-off"[\s\S]{0,900}?First emails always wait for the owner&apos;s yes, with this on or off\./.test(page)) f.push("the hands-off switch does not say that first emails always wait for the owner");
   if (!/return \(await settingValue\(env, HANDS_OFF_SETTING\)\) === "on";/.test(handsOffService) || !/if \(!\(await handsOffOn\(env\)\)\) return \{ ok: false/.test(handsOffService) || !/if \(files\.length > 0 && !samplesPdfOnly\) return \{ ok: false/.test(handsOffService) || !/const samplesPdfOnly = reply\.kind === "SAMPLES" && files\.length === 1 && typeof reply\.samples_pdf_name === "string" && reply\.samples_pdf_name\.length > 0\s*&& files\[0\]!\.filename === reply\.samples_pdf_name && files\[0\]!\.contentType === "application\/pdf";/.test(handsOffService) || !/if \(reply\.kind === "SAMPLES" && !samplesPdfOnly\) return \{ ok: false/.test(handsOffService)) f.push("hands-off coverage no longer requires the partners' switch and no file on the request (but the free samples' own PDF)");
   if (!/if \(card\.decided_by === TLC_HANDS_OFF_POLICY\) \{[\s\S]{0,500}?handsOffCovers\(env, card\.object_id\)/.test(authorize)) f.push("the authorizer takes a hands-off decision without re-checking that the policy covers that email");
   if (!/queueDeal\(env, \{ eventId: ev\.id/.test(volumeService)) f.push("Wynn's list does not go into the drip through queueDeal");
@@ -269,9 +272,10 @@ function selfTest() {
     ["no end after day 14", { shared: good.shared.replace("due > dripEndsAt(firstSentAt) ? null", "false ? null") }],
     ["late follow-up drafted", { service: good.service.replace("if (dripWindowClosed(deal.drip_step, deal.first_sent_at", "if (false && dripWindowClosed(deal.drip_step, deal.first_sent_at") }],
     ["late follow-up sent", { service: good.service.replace("if (dripWindowClosed(m.step, deal.first_sent_at", "if (false && dripWindowClosed(m.step, deal.first_sent_at") }],
-    ["policy sends email 1", { dripPolicy: good.dripPolicy.replace("DRIP_POLICY_FIRST_STEP = 1;", "DRIP_POLICY_FIRST_STEP = 0;") }],
+    ["hands-off decides a drip email", { handsOffService: good.handsOffService.replace("if (drip) return", "if (drip && false) return") }],
+    ["the drip approves its own first email", { service: `${good.service}\nawait approveByHandsOff(env, cardId, firmScope);\n` }],
     ["authorizer allows silent drip policy", { authorize: good.authorize.replace('return { ok: false, reason: "receipt_policy_not_applicable" };', 'return { ok: true, reason: "receipt_valid_policy_drip_step_2", card };') }],
-    ["executor any step", { executor: good.executor.replace("step BETWEEN ?2 AND ?3\")", "step >= 0\")") }],
+    ["executor lets a follow-up past the owner check", { executor: good.executor.replace("if (!herApproval && !handsOff) throw", "if (!herApproval && !handsOff && !followUp) throw") }],
     ["complaint ignored", { service: good.service.replace("pauseForSpamComplaint(env,", "noteComplaint(env,") }],
     ["complaint leaves switch on", { spamPause: good.spamPause.replace('putSetting(env, BRAND_SEND_SETTING, "off"', 'putSetting(env, "brand_send_note", "off"') }],
     ["a price typed into the repo", { shared: good.shared.replace('TITLE: { label: "Title sponsor", priceUsd: null', 'TITLE: { label: "Title sponsor", priceUsd: 1_234') }],
@@ -319,6 +323,7 @@ function selfTest() {
     ["template approval without her own", { shared: good.shared.replace('if (exact !== "CHANGED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;', 'if (exact === "APPROVED" || settings[HANDS_OFF_SETTING] !== "on" || !hashes.pitchTemplate) return exact;') }],
     ["template approval over a priced month", { shared: good.shared.replace("if (!Array.isArray(hashes.clubWordsWithPrice) || hashes.clubWordsWithPrice.length > 0) return exact;", "") }],
     ["gate ignores the template rule", { shared: good.shared.replace("const pitch = pitchApprovalState(settings, hashes);", "const pitch = pitchApprovalStateLoose(settings, hashes);") }],
+    ["the switch text drops the first-email line", { page: good.page.replace("First emails always wait for the owner", "Email 1 goes by itself for the owner") }],
     ["hands-off on by default", { handsOffService: good.handsOffService.replace('return (await settingValue(env, HANDS_OFF_SETTING)) === "on";', "return true;") }],
     ["hands-off sends files", { handsOffService: good.handsOffService.replace("if (files.length > 0 && !samplesPdfOnly) return { ok: false", "if (files.length > 99 && !samplesPdfOnly) return { ok: false") }],
     ["hands-off sends any file on a samples answer", { handsOffService: good.handsOffService.replace("files[0]!.filename === reply.samples_pdf_name", "true") }],

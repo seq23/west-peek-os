@@ -17,6 +17,9 @@ export interface OrdinaryActionTypeDef {
   key: string;
   name: string;
   description: string;
+  /** What a person reads on a card, when it differs from the seeded `description`. The seed block in
+   *  migration 0003 is not rewritten for a wording change, and nothing reads the stored text. */
+  shown?: string;
   isExternalEffect: boolean;
 }
 
@@ -375,11 +378,11 @@ export const ORDINARY_ACTION_TYPES: readonly OrdinaryActionTypeDef[] = [
 /**
  * External-effect action keys — one per effect type the executor can perform.
  * is_external_effect = true: authorize() returns REQUIRE_APPROVAL for every actor
- * unless a valid approved receipt is presented. All execution is LOCAL SIMULATION
- * in the initial build (no real sends).
+ * unless a valid approved receipt is presented. Email has a real transport
+ * (effects/resendClient.ts); messages and webhooks are still simulated locally.
  */
 export const EXTERNAL_EFFECT_ACTION_TYPES: readonly OrdinaryActionTypeDef[] = [
-  { key: "effect.email.send", name: "Send email", description: "External effect: deliver an email to an outside recipient (simulated locally).", isExternalEffect: true },
+  { key: "effect.email.send", name: "Send email", description: "External effect: deliver an email to an outside recipient (simulated locally).", shown: "External effect: deliver an email to an outside recipient.", isExternalEffect: true },
   { key: "effect.message.send", name: "Send message", description: "External effect: deliver a message to an external channel (simulated locally).", isExternalEffect: true },
   { key: "effect.webhook.post", name: "Post webhook", description: "External effect: POST to an external webhook endpoint (simulated locally).", isExternalEffect: true },
 ] as const;

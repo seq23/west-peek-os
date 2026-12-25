@@ -21,7 +21,6 @@ import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailMessage } from "./googleClient";
 import { chiefCalendarEventRequest } from "./chiefGoogleWorkspace";
 import { serviceAccountToken } from "./googleWorkspaceClient";
-import { DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP } from "../../shared/tlc/dripPolicy";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
 import {
   cloudflareEmailBlockedReason,
@@ -161,9 +160,7 @@ async function brandMailAsOwner(
   receiptId: string | undefined,
   message: { to: string; cc?: readonly string[]; subject: string; text: string; replyTo?: readonly string[]; attachments?: readonly EmailAttachment[]; inReplyTo?: string; threadId?: string; references?: readonly string[] },
 ): Promise<EmailSendResult> {
-  // Owner ruling, 4 Nov 2026 (widened 6 Nov 2026): only the drip's follow-ups (steps 2 to 4) may pass without HER decision.
-  const followUp = await env.WP_OS_DB.prepare("SELECT 1 FROM tlc_drip_message WHERE effect_request_id = ?1 AND step BETWEEN ?2 AND ?3")
-    .bind(requestId, DRIP_POLICY_FIRST_STEP, DRIP_POLICY_LAST_STEP).first();
+  // Her decision on this card (a follow-up's is the one her yes to email 1 gave it), or the hands-off policy's on an answer.
   const herApproval = receiptId ? await env.WP_OS_DB.prepare(
     `SELECT 1 FROM approval_card a JOIN firm_user u ON u.id = a.decided_by
       WHERE a.id = ?1 AND a.state = 'approved' AND a.action_key = 'effect.email.send'
@@ -171,7 +168,7 @@ async function brandMailAsOwner(
   ).bind(receiptId, requestId, TLC_OWNER.email.toLowerCase()).first() : null;
   // Hands off until money or booking (owner, 15 Dec 2026; shared/tlc/handsOff.ts): a card the policy decided, for this
   // request, passes only while the policy still covers it, read now.
-  const handsOff = !followUp && !herApproval && receiptId ? await (async () => {
+  const handsOff = !herApproval && receiptId ? await (async () => {
     const card = await env.WP_OS_DB.prepare(
       `SELECT 1 FROM approval_card WHERE id = ?1 AND state = 'approved' AND action_key = 'effect.email.send'
         AND object_type = 'external_effect_request' AND object_id = ?2 AND decided_by = ?3`,
@@ -180,7 +177,7 @@ async function brandMailAsOwner(
     const { handsOffCovers } = await import("../services/tlcHandsOff");
     return (await handsOffCovers(env, requestId)).ok;
   })() : false;
-  if (!followUp && !herApproval && !handsOff) throw new Error("TLC_BRAND_OWNER_APPROVAL_REQUIRED: nothing sent; this email needs her approval");
+  if (!herApproval && !handsOff) throw new Error("TLC_BRAND_OWNER_APPROVAL_REQUIRED: nothing sent; this email needs her approval");
   /*
    * WYNN NEVER DROPS THE THREAD (owner, 13 Nov 2026: "the pinecone latest email did not go in the thread it should
    * have … never drop the thread!!!"). Only a brand's very first email (the drip's step 1) starts a conversation.
