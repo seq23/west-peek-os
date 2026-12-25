@@ -5,6 +5,11 @@
  * The plan file: a "## Email 1..." section holding one "Every email ends: a / b / c" line, then one block per brand,
  * "### Brand, Person. Subject: words" followed by the email exactly as it goes, up to the next heading.
  * The contacts file (JSON): { price_usd, keep_usd, contacts: [{ brand, name, email, source, category?, why? }] }.
+ *
+ * The long list (--list): a "## Emails" section holding one "Every email ends with this:" fenced block, then per person
+ * "### Company: Person", "To: address", "Subject: words", an optional "Check: ..." note and the body in a fenced block.
+ * Its table rows ("| # | Company | Person | Title | Address | Address source | Reason source | Topic | Evening and
+ * seat |", the last written "2, the terms") give each address its published source, evening (1 to 4) and seat.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

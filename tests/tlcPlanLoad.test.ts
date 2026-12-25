@@ -182,3 +182,151 @@ describe("the loader", () => {
     expect(out.lines.join("\n")).toContain("NOTHING_COMPARED");
   });
 });
+
+/** A made-up long list in the private file's shape: rows joined to email blocks by address. */
+type Listed = { brand: string; first: string; evening: number; seat: string; to?: string; source?: string; check?: string };
+const listed = (p: Listed) => ({ ...p, address: `${p.first.toLowerCase()}@${p.brand.toLowerCase()}.example`, at: p.source ?? `https://${p.brand.toLowerCase()}.example/team` });
+const PEOPLE: Listed[] = [
+  { brand: "Quill", first: "Pat", evening: 1, seat: "Ink", check: "a made-up thing to look at first" },
+  { brand: "Fern", first: "Lee", evening: 1, seat: "Tea" },
+  { brand: "Moss", first: "Ash", evening: 1, seat: "Desks", to: "" },
+  { brand: "Reed", first: "Bo", evening: 1, seat: "Chairs", source: "not published" },
+  { brand: "Sage", first: "Cy", evening: 1, seat: "Lamps" },
+  { brand: "Vale", first: "Di", evening: 1, seat: "Rugs" },
+  { brand: "Birch", first: "El", evening: 2, seat: "Ink" },
+];
+const listOf = (people: Listed[]) => `# Made-up long list
+
+## Companies
+
+| # | Company | Person | Title | Email | Source | Why | Notes | Evening, seat |
+|---|---|---|---|---|---|---|---|---|
+${people.map((p, i) => `| ${i + 1} | ${p.brand} | ${p.first} Example | Maker | ${listed(p).address} | ${listed(p).at} | made up | made up | ${p.evening}, ${p.seat} |`).join("\n")}
+
+## Emails
+
+Every email ends with this:
+
+\`\`\`
+Sam Sender
+Made-up Company
+
+Not for you? Reply "no thanks" and we stop.
+\`\`\`
+
+${people.map((p) => `### ${p.brand}: ${p.first} Example
+
+${p.to === "" ? "No published address." : `To: ${listed(p).address}`}
+Subject: A made-up question for ${p.brand}
+${p.check ? `Check: ${p.check}\n` : ""}
+\`\`\`
+Hi ${p.first},
+
+A made-up first line about ${p.brand}.
+\`\`\`
+`).join("\n")}
+## Sent by hand
+
+Nothing here is loaded.
+`;
+const LIST = listOf(PEOPLE);
+const CHECKED: Record<string, string> = { "pat@quill.example": "valid", "lee@fern.example": "valid", "ash@moss.example": "valid", "bo@reed.example": "valid", "di@vale.example": "catchall", "el@birch.example": "valid" };
+const checkAddresses = async (answers: Record<string, string> = CHECKED) => {
+  await run("DELETE FROM tlc_address_check");
+  for (const [email, result] of Object.entries(answers)) await run(`INSERT INTO tlc_address_check (email, result, source, checked_at) VALUES ('${email}', '${result}', 'neverbounce', '2026-12-24T00:00:00.000Z')`);
+};
+const loadList = (more: object = {}) => load({ doc: undefined, list: LIST, evening: 1, apply: true, ...more });
+const fileCards = async () => {
+  await run(`INSERT INTO tlc_setting (key, value) VALUES ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = 'on'`);
+  await run(`INSERT OR IGNORE INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')`);
+  for (const at of ["2027-01-05T15:01:00.000Z", "2027-01-05T15:03:00.000Z"]) await runDrip(env, new Date(at), "west-peek", DRIP_DEPS);
+  return run("SELECT d.brand, m.step, c.state, c.summary FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id JOIN approval_card c ON c.id = m.approval_card_id ORDER BY d.brand, m.step");
+};
+
+describe("the loader, with the long list", () => {
+  const start = async () => { await wipe(); await checkAddresses(); };
+
+  it("says what it would load on a dry run, counting who it leaves out and why, and writes nothing", async () => {
+    await start();
+    const out = await loadList({ apply: false });
+    expect(out.code).toBe(0);
+    expect(out.lines).toContain("Quill: would load email 1");
+    expect(out.lines).toContain("Quill: check before approving: a made-up thing to look at first");
+    expect(out.lines).toContain("Fern: would load email 1");
+    expect(out.lines).toContain("7 brands in the list: 2 to load, 0 already loaded, 0 refused, 1 with no address (Moss), 1 with no published source (Reed), 2 with an address not verified (Sage, Vale), 1 for another evening.");
+    expect(await counts()).toEqual({ deals: 0, words: 0, price: 0 });
+  });
+
+  it("loads email 1 only for this evening, with the seat as the category, asks no address service, and adds nothing twice", async () => {
+    await start();
+    const before = await run("SELECT * FROM tlc_address_check ORDER BY email");
+    expect((await loadList()).code).toBe(0);
+    expect(await run("SELECT brand, category, contact_email, contact_source_url, hold_reason FROM tlc_deal ORDER BY brand")).toEqual([
+      { brand: "Fern", category: "Tea", contact_email: "lee@fern.example", contact_source_url: "https://fern.example/team", hold_reason: null },
+      { brand: "Quill", category: "Ink", contact_email: "pat@quill.example", contact_source_url: "https://quill.example/team", hold_reason: null },
+    ]);
+    expect(await run("SELECT slot, COUNT(*) AS n FROM tlc_words GROUP BY slot")).toEqual([{ slot: "E1", n: 2 }]);
+    expect((await loadList()).lines.join("\n")).toContain("0 loaded, 2 already loaded");
+    expect(await counts()).toEqual({ deals: 2, words: 2, price: 1 });
+    expect(await run("SELECT * FROM tlc_address_check ORDER BY email")).toEqual(before);
+
+    const same = await compareSponsorPlan({ run, event: EVENT, list: LIST });
+    expect(same.code).toBe(0);
+    expect(same.lines).toContain("2 match, 0 do not, 4 listed addresses are not stored for this evening.");
+
+    const cards = await fileCards();
+    expect(cards.map((c) => [c.brand, c.step, c.state])).toEqual([["Fern", 0, "pending_review"], ["Quill", 0, "pending_review"]]);
+    expect(cards[1]!.summary).toBe(`A made-up question for Quill\n\nHi Pat,\n\nA made-up first line about Quill.\n\nSam Sender\nMade-up Company\n\nNot for you? Reply "no thanks" and we stop.\n\n(${FOLLOW_UPS_WAIT})`);
+    expect(sends.filter((u) => u.includes("messages/send"))).toEqual([]);
+  });
+
+  it("files only one of two brands after the same seat", async () => {
+    await start();
+    const two = listOf([PEOPLE[0]!, { brand: "Fern", first: "Lee", evening: 1, seat: "ink" }]);
+    expect((await loadList({ list: two })).code).toBe(0);
+    expect((await counts()).deals).toBe(2);
+    expect(await fileCards()).toHaveLength(1);
+  });
+
+  it("refuses to guess which of the four evenings it was told", async () => {
+    for (const evening of [undefined, Number.NaN, 0, 5]) {
+      await start();
+      const out = await loadList({ evening });
+      expect(out.code).toBe(2);
+      expect(out.lines.join("\n")).toContain("NAMED STOP [WHICH_EVENING]");
+      expect(await counts()).toEqual({ deals: 0, words: 0, price: 0 });
+    }
+  });
+
+  it("stops at 10 brands in an evening, and the dry run says so too", async () => {
+    for (const apply of [false, true]) {
+      await start();
+      for (let i = 0; i < 9; i++) await run(`INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, firm_scope) VALUES ('tld_full_${i}', '${EVENT}', 'Full ${i}', 'Old Person', 'old${i}@full.example', 'https://full.example', 'west-peek')`);
+      const out = await loadList({ apply });
+      expect(out.code).toBe(2);
+      expect(out.lines).toContain("Fern: NOT loaded, the evening already has 10 brands in play");
+      expect((await counts()).deals).toBe(apply ? 10 : 9);
+    }
+  });
+
+  it("says a listed person's stored words differ, and does not pass when nobody on the list is stored", async () => {
+    await start();
+    await loadList();
+    await run("UPDATE tlc_words SET body = replace(body, 'first line', 'other line') WHERE slot = 'E1'");
+    const differs = await compareSponsorPlan({ run, event: EVENT, list: LIST });
+    expect(differs.code).toBe(2);
+    expect(differs.lines).toContain("Quill: the words differ");
+    await start();
+    const none = await compareSponsorPlan({ run, event: EVENT, list: LIST });
+    expect(none.code).toBe(2);
+    expect(none.lines.join("\n")).toContain("NOTHING_COMPARED");
+  });
+
+  it("stops by name on a list with two emails for one brand", async () => {
+    await start();
+    const out = await loadList({ list: listOf([PEOPLE[0]!, { brand: "Quill", first: "Lee", evening: 1, seat: "Tea" }]) });
+    expect(out.code).toBe(2);
+    expect(out.lines.join("\n")).toContain("the list has two emails for Quill");
+    expect(await counts()).toMatchObject({ deals: 0, words: 0 });
+  });
+});
