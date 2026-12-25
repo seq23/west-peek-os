@@ -4,8 +4,12 @@
  * Only the addresses on the envelope and headers, and the two tags, are read here: nothing decides what a person
  * MEANT. Callers act on these only for partner-authenticated mail.
  */
-export const CHIEF_ADDRESSES = { "wren@joinwestpeek.com": "Wren", "walker@joinwestpeek.com": "Walker" } as const;
-export type ChiefName = (typeof CHIEF_ADDRESSES)[keyof typeof CHIEF_ADDRESSES];
+import { employeeSenderAddress } from "../registry/employeeMail";
+
+export type ChiefName = "Wren" | "Walker";
+export const CHIEF_ADDRESSES: Readonly<Record<string, ChiefName>> = Object.fromEntries(
+  (["Wren", "Walker"] as const).map((name) => [employeeSenderAddress(name), name]),
+);
 
 /** The bare addresses in a To or Cc header value. A quoted display name can hold a comma or an address: dropped. */
 export function addressesIn(header: string | null | undefined): string[] {
@@ -22,7 +26,7 @@ export function isChiefAddress(address: string | null | undefined): boolean {
 export function chiefsAsked(input: { to?: string | null; cc?: string | null; envelopeTo?: string | null; written?: string }): ChiefName[] {
   const found = new Set<ChiefName>();
   for (const address of [...addressesIn(input.to), ...addressesIn(input.cc), ...addressesIn(input.envelopeTo)]) {
-    if (isChiefAddress(address)) found.add(CHIEF_ADDRESSES[address as keyof typeof CHIEF_ADDRESSES]);
+    if (isChiefAddress(address)) found.add(CHIEF_ADDRESSES[address]!);
   }
   for (const [, tag] of String(input.written ?? "").matchAll(/(?<![\w#/])#(wren|walker)\b/gi)) {
     found.add(tag!.toLowerCase() === "wren" ? "Wren" : "Walker");
