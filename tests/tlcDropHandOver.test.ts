@@ -34,7 +34,7 @@ async function deal(brand: string, month: string, extra: Record<string, string |
   for (const [k, v] of Object.entries(extra)) await run(`UPDATE tlc_deal SET ${k} = ?2 WHERE id = ?1`, id, v);
   return id;
 }
-const dealRow = (id: string) => one<{ event_id: string; stage: string; next_send_at: string | null; decision_card_id: string | null }>("SELECT * FROM tlc_deal WHERE id = ?1", id);
+const dealRow = (id: string) => one<{ event_id: string; stage: string; next_send_at: string | null; decision_card_id: string | null; replied_at: string | null }>("SELECT * FROM tlc_deal WHERE id = ?1", id);
 const club = async (id: string) => (await one<TlcEventRow>("SELECT * FROM tlc_event WHERE id = ?1", id))!;
 const cardsNaming = (brand: string) => all<{ id: string; description: string; owner: string }>("SELECT id, description, owner_id AS owner FROM work_card WHERE kind = 'TLC_BRAND_TALK' AND title LIKE ?1", `%${brand}%`);
 const draft = (dealId: string) => one<{ state: string; subject: string; body: string; approval_card_id: string | null }>("SELECT * FROM tlc_drip_message WHERE deal_id = ?1 AND step = 0", dealId);
