@@ -169,6 +169,19 @@ describe("plain answers go on their own only while the partners' switch is on", 
     expect(toBrand()).toHaveLength(0);
     expect((await replyState(id)).state).toBe("DRAFTED");
   });
+
+  it("once the 2027 words are loaded, nothing replies on its own, even with the switch on and the gate open", async () => {
+    await set(HANDS_OFF_SETTING, "on");
+    const id = await draft("newplan", "Hi Pat,\n\nThanks for writing back. The room is 60 founders and operators.");
+    await env.WP_OS_DB.prepare("INSERT INTO tlc_words (deal_id, slot, subject, body) VALUES ('tld_newplan', 'E1', 'A made-up subject', 'A made-up body.')").run();
+    try {
+      expect(await sendHandsOffReplies(env, AT, "west-peek", { now: AT } as never)).toBe("");
+      expect(toBrand()).toHaveLength(0);
+      expect((await replyState(id)).state).toBe("DRAFTED");
+    } finally {
+      await env.WP_OS_DB.prepare("DELETE FROM tlc_words").run();
+    }
+  });
 });
 
 describe("the authorizer re-checks every hands-off decision when the email would go", () => {

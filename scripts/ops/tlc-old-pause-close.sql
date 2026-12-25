@@ -1,6 +1,6 @@
 -- CLOSE THE OLD PAUSE NOTICE TLP-3NGLXN (24 Dec 2026). It asks a partner to approve words the 2027 plan replaced.
---   npx wrangler d1 execute west-peek-os-db --remote --file=scripts/ops/tlc-old-pause-close-dry-run.sql
---   npx wrangler d1 execute west-peek-os-db --remote --file=scripts/ops/tlc-old-pause-close.sql
+--   npx wrangler d1 execute west-peek-os-db --env production --remote --file=scripts/ops/tlc-old-pause-close-dry-run.sql
+--   npx wrangler d1 execute west-peek-os-db --env production --remote --file=scripts/ops/tlc-old-pause-close.sql
 -- Undo: scripts/ops/tlc-old-pause-close-undo.sql. Nothing is deleted and nothing is sent.
 -- After it: that notice is never reminded, and a late "approve" quoting it approves nothing. Once the 2027 words are
 -- loaded the code itself closes the open loop and raises no pause notice again.

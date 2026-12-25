@@ -5,6 +5,7 @@ import { gmailReadStub, type FakeMessage } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText } from "../src/worker/services/learningClub";
 import { applyBrandReplyApproval, dealsForSender, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
+import { THREE_THINGS_OFFER } from "../src/shared/tlc/brandReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 // Her plain "approved" / "skip" / "make it shorter" is read by the stand-in model (production reads it by a model, and
 // with no model decides nothing); the no-model test passes `read: []`.
@@ -22,8 +23,7 @@ const toUs: Array<{ to: string; subject: string; text: string }> = [];
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const auth = (address: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${address.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${address}; dmarc=pass header.from=${address.split("@")[1]}`;
 const SENT_AT = new Date("2026-11-10T15:00:00.000Z");
-/** No standing offer in the draft: that offer still sketches the old series of six, which is held (tlcBrandResend). */
-const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\nThanks for asking about ${i.topic}. Happy to walk you through the evening.`, detail: "ok" });
+const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\nThanks for asking about ${i.topic}. ${THREE_THINGS_OFFER}`, detail: "ok" });
 // What her mailbox holds beyond each brand message itself: nothing, unless a test says so.
 let notInMailbox = new Set<string>();
 let search: (query: string) => FakeMessage | null = () => null;

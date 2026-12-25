@@ -225,12 +225,13 @@ describe("Wren's watch on a sponsor stoppage", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("an evening that reached its sponsor goal owes nothing", async () => {
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET sponsor_goal_usd = NULL WHERE id = 'tlc_2027-03'").run();
-    await env.WP_OS_DB.prepare(
-      `INSERT INTO tlc_deal (id, event_id, brand, category, contact_name, contact_email, contact_source_url, why_fit, stage, cash_offer_usd, firm_scope)
-       VALUES ('deal_paid','tlc_2027-03','Paid Brand','drink','Test','paid@brand.example','https://brand.example','fits','AGREED',1000000,'west-peek')`,
-    ).run();
+  it("a full evening (three signed sponsors) owes nothing", async () => {
+    for (const n of [1, 2, 3]) {
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO tlc_deal (id, event_id, brand, category, contact_name, contact_email, contact_source_url, why_fit, stage, firm_scope)
+         VALUES (?1,'tlc_2027-03',?2,'drink','Test',?3,'https://brand.example','fits','AGREED','west-peek')`,
+      ).bind(`deal_paid${n}`, `Paid Brand ${n}`, `paid${n}@brand.example`).run();
+    }
     expect((await watch(env, new Date("2027-01-22T16:00:00Z"))).text).toContain("none due and unsent");
   });
 });

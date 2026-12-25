@@ -1,6 +1,6 @@
 -- WITHDRAW THE OLD PLAN'S WAITING DRAFTS (24 Dec 2026). Read it, run the dry run, then run this once:
---   npx wrangler d1 execute west-peek-os-db --remote --file=scripts/ops/tlc-old-plan-withdraw-dry-run.sql
---   npx wrangler d1 execute west-peek-os-db --remote --file=scripts/ops/tlc-old-plan-withdraw.sql
+--   npx wrangler d1 execute west-peek-os-db --env production --remote --file=scripts/ops/tlc-old-plan-withdraw-dry-run.sql
+--   npx wrangler d1 execute west-peek-os-db --env production --remote --file=scripts/ops/tlc-old-plan-withdraw.sql
 -- Undo: scripts/ops/tlc-old-plan-withdraw-undo.sql. Nothing is deleted and nothing is sent.
 -- It holds eight unsent first drafts (a brand already emailed is left alone) and marks one drafted reply as skipped.
 -- The rows as they were are kept in the two tlc_withdraw_20261224_ tables; running this twice keeps the first copy.

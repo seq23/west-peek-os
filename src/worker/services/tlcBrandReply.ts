@@ -951,14 +951,15 @@ export async function flowStep(env: Env, dealId: string): Promise<{ samplesSent:
   return { samplesSent: s !== null, proposalSent: p !== null, segment };
 }
 
-/** Did an email we sent this deal offer the three samples (the drip's email 2, or an answer of hers)? */
+/** Did an email we sent this deal offer the samples (the drip's email 2, or an answer of hers)? */
 export async function offeredSamples(env: Env, dealId: string): Promise<boolean> {
   const offer = "%run of show%";
-  const six = "%series of six%";
+  // The second mark is in both the offer as it was and as it is now.
+  const room = "%kind of people in the room%";
   const hit = await env.WP_OS_DB.prepare(
     `SELECT 1 FROM tlc_drip_message WHERE deal_id = ?1 AND state = 'SENT' AND body LIKE ?2 AND body LIKE ?3
      UNION SELECT 1 FROM tlc_brand_reply WHERE deal_id = ?1 AND state = 'SENT' AND draft_body LIKE ?2 AND draft_body LIKE ?3 LIMIT 1`,
-  ).bind(dealId, offer, six).first();
+  ).bind(dealId, offer, room).first();
   return hit !== null;
 }
 

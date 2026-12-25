@@ -547,12 +547,12 @@ export const TLC_DRIP_ASK = "Would you be open to exploring a partnership?";
 /** Every brand email says rooms of 25+ guests, sized to the brand's goals (owner, 1 Nov 2026), whatever the club's planned size. */
 export const BRAND_GUESTS = `rooms of ${BRAND_EMAIL_ROOM_WORDS} guests (sized to your goals)`;
 /**
- * THE NEXT STEP IS THREE SAMPLES, NEVER A CALL (owner, 26 Oct 2026). Wynn never suggests or asks for a call; deals
- * close over email. Every answer Wynn drafts offers
- * these three things instead, with no price.
+ * THE NEXT STEP IS SAMPLES, NEVER A CALL (owner, 26 Oct 2026). Wynn never suggests or asks for a call; deals
+ * close over email. Every answer Wynn drafts offers these instead, with no price. There were three until the series
+ * of six was retired (owner, 24 Dec 2026): the send door holds any email that still offers it, this one included.
  */
 export const TLC_SAMPLES_OFFER =
-  "If it would help, I can send you three things: a sample run of show for the evening, a sketch of what a series of six could look like, and a breakdown of the kind of people in the room.";
+  "If it would help, I can send you two things: a sample run of show for the evening and a breakdown of the kind of people in the room.";
 /*
  * THE OPT-OUT IS A SOFT, HUMAN P.S. (owner, 24 Oct 2026) on email 1, and it still works: a reply that says it is not
  * a fit (replyLooksLikeNo) stops the sequence for good. Under it, the mailing-address footer (shared/tlc/brandFooter.ts,

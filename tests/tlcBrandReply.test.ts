@@ -185,9 +185,6 @@ describe("a brand replied", () => {
     expect((await herReply(`approved\n\nRef ${ref}`, ref, APPROVER, `${TRUSTED_AUTHSERV_ID}; dkim=fail; spf=fail smtp.mailfrom=${APPROVER}; dmarc=fail`)).handled).toBe(false);
     expect(sends).toHaveLength(0);
 
-    // The standing offer still sketches the old series of six, which is held at the send door; this case is about who
-    // may approve and how often it goes, so the offer comes out of the drafts first.
-    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET draft_body = replace(draft_body, ?1, '')").bind(THREE_THINGS_OFFER).run();
     for (const r of refs) await scooterApproves(r);
     expect(sends.filter((s) => s.to.endsWith(".example"))).toHaveLength(0);
     for (const r of refs) expect((await herReply(`Approved\n\nOn Tue, Wynn wrote:\n> Ref ${r}`, r)).handled).toBe(true);
