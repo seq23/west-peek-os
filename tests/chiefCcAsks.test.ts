@@ -213,6 +213,10 @@ describe("reminders", () => {
   it("sends one open list a day, to the partner it is about only, and the off switch stops it", async () => {
     await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const lists = (address: string) => sent.filter((m) => m.to === address && m.text.includes("still open with me"));
+    // As shipped, Walker's reminders switch is already off for Scooter (0340): no list.
+    await remind(morning(MONDAY, 1));
+    expect(lists(SCOOTER)).toHaveLength(0);
+    await env.WP_OS_DB.prepare("UPDATE chief_setting SET value = '0' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
     await remind(morning(MONDAY, 1));
     await remind(new Date(morning(MONDAY, 1).getTime() + 3600_000));
     expect(lists(SCOOTER)).toHaveLength(1);
