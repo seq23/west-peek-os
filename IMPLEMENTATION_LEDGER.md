@@ -8120,5 +8120,8 @@ The approval screen ran the email into one paragraph and did not show the follow
 - `--apart <file>` is required and enforced (`KEEP_APART_MISSING`, `KEPT_APART`, `KEEP_APART_UNKNOWN_BRAND`, with
   `"elsewhere"` in the same file for real brands not loaded yet); two
   emails for one brand are refused.
-- Tests in `tests/tlcPlanLoad.test.ts`, on the local database. Production was only read, by a dry run; nothing was
-  loaded or sent. No migration and no Worker code changed.
+- Tests in `tests/tlcPlanLoad.test.ts`, on the local database. No migration and no Worker code changed. The
+  change's own testing only read production, by a dry run.
+- Afterwards, the same day, on the added ask and with this branch's loader: two tentative evenings were added
+  (`tlc_2027-05`, `tlc_2027-06`) and 12 listed sponsors with a stored "valid" check were loaded into them as
+  prospects. The compare found 0 that differ. `brand_send` stayed off and nothing was sent.
