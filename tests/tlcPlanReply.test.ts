@@ -26,7 +26,9 @@ vi.mock("../src/shared/tlc/sheetPins", async (importOriginal) => {
   return { ...real, SHEET_PINS: made.pins };
 });
 
-import { decideBrandReplyInApp, listReplyQueue, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
+import { decideBrandReplyInApp, listReplyQueue, sendHandsOffReplies, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
+import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
+import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { makeSheet, NO_SHEET, NOT_WRITTEN, planSendRefusal, WAITING_FOR_WREN } from "../src/worker/services/tlcPlanReply";
 import { sendApprovalReminders } from "../src/worker/services/tlcApprovalReminder";
 import { SHEET_LOCK_REASON } from "../src/shared/tlc/sheetPins";
@@ -111,6 +113,7 @@ beforeAll(async () => {
 beforeEach(() => {
   sends.length = 0;
   terms = { money: false, lock_in: false };
+  topics = ["MORE"];
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
@@ -132,11 +135,14 @@ async function brand(name: string, words: Record<string, string | null> = {}) {
 const rendered: string[] = [];
 /** What the stub model says when asked whether an answer talks money or locks the brand in. */
 let terms = { money: false, lock_in: false };
+/** What the stub model says the answer speaks to. */
+let topics: string[] = ["MORE"];
 const deps = (pageCount = 1, down = false): BrandReplyDeps => ({
   read: [{
     name: "stub",
     read: async (_env: unknown, input: { output?: { name: string } }) => {
       if (down) return { ok: false, detail: "the model is down", text: "" };
+      if (input.output?.name === "sponsor_answer_kinds") return { ok: true, detail: "", text: JSON.stringify({ topics }) };
       return { ok: true, detail: "", text: input.output?.name === "sponsor_deal_terms" ? JSON.stringify(terms) : inboundRead({ we_owe: "an answer", intent: "question" }) };
     },
   }] as BrandReplyDeps["read"],
@@ -436,5 +442,180 @@ describe("the sheet is checked before it is ever made into a file", () => {
     rendered.length = 0;
     expect(await sheetFor(leak)).toContain("names Twopages");
     expect(rendered).toHaveLength(0);
+  });
+});
+
+describe("an answer goes on its own only once she has approved one of its kind", () => {
+  const run = (down = false) => sendHandsOffReplies(env, new Date(), "west-peek", deps(1, down));
+  const approvedKinds = async () =>
+    ((await sql("SELECT kind FROM tlc_answer_kind_approved ORDER BY kind").all<{ kind: string }>()).results ?? []).map((k) => k.kind);
+  const stored = (id: string) =>
+    sql("SELECT state, send_tries, effect_request_id, answer_kinds FROM tlc_brand_reply WHERE id = ?1", id)
+      .first<{ state: string; send_tries: number | null; effect_request_id: string | null; answer_kinds: string | null }>();
+  /** A brand with a written answer and its sheet, waiting. */
+  const waiting = async (name: string, text?: string) => {
+    const b = await brand(name);
+    const sheet = await sheetFor(b);
+    return { b, d: await written(b, [sheet], text) };
+  };
+  /** She approves one answer of this kind, and it goes. */
+  const sheApproves = async (name: string) => {
+    const { b, d } = await waiting(name);
+    await approve(d.id, SHE);
+    expect((await stored(d.id))!.state).toBe("SENT");
+    sends.length = 0;
+    return { b, d };
+  };
+  /** Stays where it is: nothing to the brand, never claimed, no try spent. */
+  const stillWaits = async (w: { b: { email: string }; d: { id: string } }) => {
+    expect(toBrand(w.b)).toHaveLength(0);
+    expect(await stored(w.d.id)).toMatchObject({ state: "DRAFTED", send_tries: 0 });
+  };
+
+  beforeAll(async () => {
+    await set("hands_off", "on");
+  });
+  beforeEach(async () => {
+    await sql("DELETE FROM tlc_answer_kind_approved").run();
+    await sql("UPDATE tlc_brand_reply SET state = 'CLOSED' WHERE state = 'DRAFTED'").run();
+  });
+  afterAll(async () => {
+    await set("hands_off", "off");
+  });
+
+  it("the first of its kind waits for her", async () => {
+    const w = await waiting("Firstkind");
+    await run();
+    await stillWaits(w);
+  });
+
+  it("after her yes the next one of that kind goes, with the AI line, and Scooter hears nothing", async () => {
+    await sheApproves("Teacher");
+    expect(await approvedKinds()).toEqual(["MORE", "SHEET"]);
+    const w = await waiting("Follower");
+    await run();
+    expect(toBrand(w.b)).toHaveLength(1);
+    expect(toBrand(w.b)[0]!.text).toContain(AUTONOMOUS_SEND_LINE);
+    expect(toHim()).toHaveLength(0);
+    const after = (await stored(w.d.id))!;
+    expect(after.state).toBe("SENT");
+    // The send policy asks again from the stored row: the same answer is covered, a changed one is not.
+    const covers = () => handsOffCovers(env, after.effect_request_id!);
+    expect(await covers()).toEqual({ ok: true, reason: "plain_answer" });
+    await sql("UPDATE tlc_brand_reply SET draft_body = 'Other made-up words.' WHERE id = ?1", w.d.id).run();
+    expect((await covers()).reason).toContain("not the answer that was checked");
+    await sql("UPDATE tlc_brand_reply SET draft_body = ?2, answer_kinds = '[\"WHEN\"]' WHERE id = ?1", w.d.id, "Here is a made-up answer.").run();
+    expect((await covers()).reason).toContain("first answer of its kind");
+  });
+
+  it("a kind she has not approved waits", async () => {
+    await sheApproves("Morely");
+    const w = await waiting("Whenly");
+    topics = ["WHEN"];
+    await run();
+    await stillWaits(w);
+  });
+
+  it("a yes or anything unnamed is always hers, even if a row says otherwise", async () => {
+    await sheApproves("Yessly");
+    for (const kind of ["YES", "OTHER"]) {
+      await sql("INSERT INTO tlc_answer_kind_approved (firm_scope, kind, reply_id, approved_at) VALUES ('west-peek', ?1, 'x', '2027-01-01')", kind).run();
+    }
+    const w = await waiting("Keenly");
+    for (const kind of ["YES", "OTHER"]) {
+      topics = [kind];
+      await run();
+      await stillWaits(w);
+    }
+  });
+
+  it.each([["money", { money: true, lock_in: false }], ["a lock-in", { money: false, lock_in: true }]])(
+    "%s never goes on its own, however many of the kind she approved",
+    async (what, said) => {
+      await sheApproves(`Payer${said.money ? "one" : "two"}`);
+      const w = await waiting(`Spender${said.money ? "one" : "two"}`, what);
+      terms = said;
+      await run();
+      await stillWaits(w);
+    },
+  );
+
+  it("nothing at all goes while brand sending is off, or while hands-off is off", async () => {
+    await sheApproves("Switcher");
+    const w = await waiting("Switched");
+    for (const key of ["brand_send", "hands_off"]) {
+      await set(key, "off");
+      try {
+        expect(await run()).toBe("");
+        await stillWaits(w);
+      } finally {
+        await set(key, "on");
+      }
+    }
+  });
+
+  it("with no model to say what it speaks to, it waits", async () => {
+    await sheApproves("Downer");
+    const w = await waiting("Downed");
+    await run(true);
+    await stillWaits(w);
+  });
+
+  it("one she was already asked about waits for that yes", async () => {
+    await sheApproves("Asker");
+    const w = await waiting("Asked");
+    await sendReplyApprovals(env, new Date(), "west-peek");
+    // Asked, then back in the queue (a send that failed does this): the yes she was asked for is still the only way.
+    await sql("UPDATE tlc_brand_reply SET state = 'DRAFTED', notice_ref = NULL WHERE id = ?1").bind(w.d.id).run();
+    sends.length = 0;
+    await run();
+    await stillWaits(w);
+  });
+
+  it("an empty answer still waiting to be written never goes", async () => {
+    await sheApproves("Writer");
+    const b = await brand("Unwritten");
+    const d = await reply(b);
+    await run();
+    await stillWaits({ b, d });
+  });
+
+  it("what goes on its own clears nothing new, even when a second read names another topic", async () => {
+    await sheApproves("Onceonly");
+    const w = await waiting("Secondread");
+    let reads = 0;
+    const base = deps(1);
+    const drifting = {
+      ...base,
+      read: [{
+        name: "drifting",
+        read: async (env_: never, input: { output?: { name: string } }) => {
+          if (input.output?.name === "sponsor_answer_kinds" && reads++ > 0) return { ok: true, detail: "", text: JSON.stringify({ topics: ["WHEN"] }) };
+          return base.read![0]!.read(env_, input as never);
+        },
+      }],
+    } as BrandReplyDeps;
+    await sendHandsOffReplies(env, new Date(), "west-peek", drifting);
+    expect(toBrand(w.b)).toHaveLength(1);
+    expect(await approvedKinds()).toEqual(["MORE", "SHEET"]);
+  });
+
+  it("an answer both partners agreed clears no kind", async () => {
+    const { d } = await waiting("Bothyes");
+    terms = { money: true, lock_in: false };
+    await approve(d.id, SHE);
+    await approve(d.id, SHE);
+    await approve(d.id, HE);
+    expect((await stored(d.id))!.state).toBe("SENT");
+    expect(await approvedKinds()).toEqual([]);
+  });
+
+  it("an answer approved before the 2027 words are loaded clears no kind", async () => {
+    const b = await brand("Olddeal");
+    const d = await written(b, []);
+    await sql("DELETE FROM tlc_words").run(); // last test in the file: with no plan loaded, an older deal may still be sent
+    await approve(d.id, SHE);
+    expect((await stored(d.id))!.state).toBe("SENT");
+    expect(await approvedKinds()).toEqual([]);
   });
 });

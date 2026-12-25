@@ -80,9 +80,13 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   model reads their email and our answer together (`src/worker/services/tlcTermsRead.ts`): money or a lock-in moves it
   to both, no read means both, and anything else (the sheet at the standard price included) goes on her yes without
   him. An older deal (no 2027 words) still goes to both on any price. An answer the hands-off switch sends with no partner yes ends with one line saying an AI
-  assistant sent it for Sequoia (`AUTONOMOUS_SEND_LINE`); one a partner approved carries none. **Not built:** ordinary
-  mail going without her yes (today every sponsor email still waits for it). TLC hands-off mode
-  (`src/shared/tlc/handsOff.ts`) stays off.
+  assistant sent it for Sequoia (`AUTONOMOUS_SEND_LINE`); one a partner approved carries none. **First of each kind (25
+  Dec 2026, `src/worker/services/tlcPlanReply.ts`):** a 2027-plan answer may go without her only with hands-off mode and
+  brand sending both on, only when a model names every topic of their email and our answer and she has already approved
+  an answer on each, and only when it needs no second partner and passes every other send gate. A yes-or-go-ahead or
+  "anything else" topic always waits; no model reading means it waits. **Not built:** Wren writing the answers (a plan
+  reply is held with nothing to send, so none of this fires until she does), and pitches or follow-ups without her yes.
+  TLC hands-off mode (`src/shared/tlc/handsOff.ts`) and brand sending stay off until the owner switches them on.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
   the switch back before it says "off". Never write `tlc_setting` by hand: a stop typed under a made-up key stopped
   nothing for ten days (14 Dec 2026).
