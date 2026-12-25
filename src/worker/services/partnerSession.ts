@@ -585,8 +585,9 @@ export function whereAsksStand(why: string, asks: readonly SessionAsk[]): string
 
 /**
  * WHICH DAILY LIMIT STOPPED THIS RUN, in his words ("briefings", "outside email"), or null when something else did.
- * The proof is the action log's own refusal code on this run (agentActions.ts), never the chief's wording alone. With
- * several asks each must give the limit as its reason, so work that could still go today is retried as before.
+ * The proof is the action log's own refusal code on this run (agentActions.ts), never the chief's wording alone. Every
+ * ask, a lone one included, must also give the limit as its reason: the refusal may be from something tried on the side,
+ * and work that could still go today is retried as before.
  */
 async function dailyLimitHit(env: Env, runId: string, asks: readonly SessionAsk[]): Promise<string | null> {
   // A log that cannot be read is "not proven": the run is retried as before, never stopped on the chief's word.
@@ -600,7 +601,7 @@ async function dailyLimitHit(env: Env, runId: string, asks: readonly SessionAsk[
   }
   if (!hit || !asks.length) return null;
   const named = (a: SessionAsk) => /\bDAILY_LIMIT\b/.test(a.why) || /daily.limit|limit for today|today's limit|most I write in a day/i.test(a.why);
-  if (asks.length > 1 && !asks.every(named)) return null;
+  if (!asks.every(named)) return null;
   return hit.code === "CORRESPONDENCE_DAILY_LIMIT" ? "outside email" : "briefings";
 }
 

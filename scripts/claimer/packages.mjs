@@ -142,9 +142,13 @@ export function packagesReady(repoRoot, { install = npmCi, log = record, now = D
       return { ok: false, stuck: null };
     }
     if (failed) return stop(failed);
-    log(`installed the packages of package-lock.json ${installedHash(repoRoot).slice(0, 10)} in ${Math.round((now() - started) / 1000)}s`);
     // The lockfile moved while npm ran: not ready, and the next look installs the newer one.
-    return { ok: installedHash(repoRoot) === lockHash(repoRoot), stuck: null };
+    const have = installedHash(repoRoot);
+    const ok = have === lockHash(repoRoot);
+    // "installed the packages" is the record that the runner is ready, so it is written only once that is checked.
+    log(ok ? `installed the packages of package-lock.json ${have.slice(0, 10)} in ${Math.round((now() - started) / 1000)}s`
+      : "package-lock.json changed during the install; nothing is claimed until the newer one is installed");
+    return { ok, stuck: null };
   } catch (err) {
     return stop(`the packages could not be checked or installed (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`);
   }
