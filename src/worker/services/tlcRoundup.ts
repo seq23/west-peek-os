@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { appendEvent } from "../events";
-import { backupOf, emailOwner, type TlcEventRow } from "./learningClub";
+import { backupOf, emailOwner, sponsorCommitted, type TlcEventRow } from "./learningClub";
 import { committedCashUsd } from "./tlcVolume";
 import { clubDateWords, TLC_MAX_SPONSORS_PER_EVENING } from "../../shared/tlc/sponsorPlan";
 import { COMMITTED_STAGES, dayWords, goNoGoOf } from "../../shared/tlc/goNoGo";
@@ -115,6 +115,16 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
   let needName = 0;
   let heldForName = 0;
   const clubSections: Array<{ label: string; bullets: string[] }> = [];
+  // THE DROP NEVER SURPRISES A PARTNER (owner, 25 Dec 2026). The warning covers every club the drop itself can reach
+  // (services/learningClub `applyGoNoGo`): any topic status, room booked or not, on the planned date's go/no-go.
+  const droppable = (await db.prepare("SELECT * FROM tlc_event WHERE firm_scope = ?1 AND status NOT IN ('DONE','CANCELLED') ORDER BY month").bind(firmScope).all<TlcEventRow>()).results ?? [];
+  for (const ev of droppable) {
+    if (isPilot(ev) || Date.parse(ev.event_date) <= now.getTime()) continue;
+    const gng = goNoGoOf(ev);
+    const days = Math.ceil((Date.parse(`${gng}T00:00:00Z`) - now.getTime()) / 86_400_000);
+    if (days < 0 || days > 21 || (await sponsorCommitted(env, ev.id))) continue;
+    stuck.push(`${monthWords(ev.month)}: no sponsor has committed yet, and its go/no-go date is ${dayWords(gng)} (${days} day${days === 1 ? "" : "s"}). With none by then, the club is dropped.`);
+  }
   for (const ev of clubs) {
     const label = `${monthWords(ev.month)}: ${ev.topic ?? "no topic yet"}`;
     if (ev.dropped_at) {
@@ -151,15 +161,13 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
     }
     const backup = backupOf(ev);
     const gng = goNoGoOf(ev);
-    const daysToGng = Math.ceil((Date.parse(`${gng}T00:00:00Z`) - now.getTime()) / 86_400_000);
-    if (ev.confirmed_date && cash + inKind === 0 && daysToGng <= 21 && daysToGng >= 0) stuck.push(`${monthWords(ev.month)}: no sponsor has committed yet, and its go/no-go date is ${dayWords(gng)} (${daysToGng} days). With none by then, the club is dropped.`);
     const overdue = deals.filter((d) => d.pending_step !== null && d.pending_step > 0 && d.pending_since && now.getTime() - Date.parse(d.pending_since) > 2 * 86_400_000);
     if (overdue.length) stuck.push(`${monthWords(ev.month)}: ${overdue.length} follow-up${overdue.length === 1 ? " is" : "s are"} overdue, waiting for your approval (${names(overdue)}).`);
     clubSections.push({
       label,
       bullets: [
         plan ? `${clubDateWords(ev)}.` : `${clubDateWords(ev)}. Backup topic: ${backup?.topic ?? "none"}.`,
-        ...(plan ? (ev.confirmed_date ? [`Go/no-go ${dayWords(gng)}.`] : []) : [`Topic switch by ${ev.switch_deadline ? dayWords(ev.switch_deadline) : "no date set"}. ${ev.confirmed_date ? `Go/no-go ${dayWords(gng)}.` : "No go/no-go date until a room is booked."}`]),
+        ...(plan ? [`Go/no-go ${dayWords(gng)}.`] : [`Topic switch by ${ev.switch_deadline ? dayWords(ev.switch_deadline) : "no date set"}. Go/no-go ${dayWords(gng)}.`]),
         plan ? `Emailed ${brandsEmailed} brand${brandsEmailed === 1 ? "" : "s"}. ${replies} repl${replies === 1 ? "y" : "ies"}.` : `Emailed ${brandsEmailed} of about ${TLC_EMAILED_TARGET} brands; the pace of ${TLC_WEEKLY_PACE} a week puts it at ${paceDue} by now. ${replies} repl${replies === 1 ? "y" : "ies"}.`,
         `Committed: ${usd(cash)} cash and ${usd(inKind)} in kind. One signed sponsor is enough; at most ${TLC_MAX_SPONSORS_PER_EVENING}.`,
         ...stageLines,

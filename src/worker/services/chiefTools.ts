@@ -22,6 +22,8 @@ import { PARTNER_EMAILS, PARTNERS } from "../../shared/registry/partners";
 import { LOCAL_ACTIONS, PARTNER_YES_TOOLS, WREN_ONLY_TOOLS, toolKindOf, type ToolKind } from "../../shared/chiefs/toolKinds";
 import { recordDecision, recordFinish } from "./agentActions";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
+import { goNoGoOf } from "../../shared/tlc/goNoGo";
+import { isPilot } from "../../shared/tlc/pilot";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
@@ -278,7 +280,7 @@ const refused = (code: string, status: number) => reply({ ok: false, code }, sta
 export async function teamResults(env: Env, now: Date = new Date()) {
   const { results } = await env.WP_OS_DB.prepare(
     `SELECT e.month, e.topic, CASE WHEN e.confirmed_date IS NULL THEN NULL ELSE e.event_date END AS event_date, CASE WHEN e.pilot = 1 AND e.status NOT IN ('DONE', 'CANCELLED') THEN 'PILOT' ELSE e.status END AS status,
-            CASE WHEN e.pilot = 1 OR e.confirmed_date IS NULL THEN NULL ELSE e.go_no_go_date END AS go_no_go_date, e.dropped_reason,
+            CASE WHEN e.pilot = 1 THEN NULL ELSE e.go_no_go_date END AS go_no_go_date, e.event_date AS planned_date, e.pilot, e.dropped_reason,
             COALESCE(SUM(d.hold_reason = 'NEEDS_NAME' AND d.stop_reason IS NULL), 0) AS held_until_someone_is_named,
             COUNT(d.first_sent_at) AS brands_emailed,
             COALESCE(SUM(d.first_sent_at IS NOT NULL AND TRIM(COALESCE(d.contact_name, '')) = ''), 0) AS emailed_with_no_named_person,
@@ -290,7 +292,11 @@ export async function teamResults(env: Env, now: Date = new Date()) {
       WHERE e.firm_scope = ?1 AND e.event_date >= ?3
       GROUP BY e.id ORDER BY e.event_date LIMIT 12`,
   ).bind(HOME_FIRM_SCOPE, new Date(now.getTime() - 14 * 86_400_000).toISOString(), now.toISOString().slice(0, 10)).all();
-  return { learningClub: { owners: ["Parker (topics, venue)", "Wynn (sponsors)"], aim: "each club has a cash sponsor agreed by its go or no-go date; a club whose status is PILOT is our first one, free: it has no sponsor target and no go or no-go date", clubs: results ?? [] } };
+  // The cut-off is decided by the planned date, so it is said whether or not a room is booked (25 Dec 2026).
+  const clubs = (results as Array<{ pilot: number | null; planned_date: string; go_no_go_date: string | null }>).map(({ pilot, ...c }) => ({
+    ...c, go_no_go_date: isPilot({ pilot }) ? null : goNoGoOf({ event_date: c.planned_date, go_no_go_date: c.go_no_go_date }),
+  }));
+  return { learningClub: { owners: ["Parker (topics, venue)", "Wynn (sponsors)"], aim: "each club has a cash sponsor agreed by its go or no-go date; a club whose status is PILOT is our first one, free: it has no sponsor target and no go or no-go date. planned_date is only what we are planning on: the date is not booked, and is never said to a brand or anyone as set, while event_date is empty", clubs } };
 }
 
 async function readTeam(env: Env, manager: string, employeeId?: string) {
