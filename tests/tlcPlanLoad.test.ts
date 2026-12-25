@@ -58,7 +58,7 @@ const run = async (q: string) => (await env.WP_OS_DB.prepare(q).all()).results a
 const load = (more: object = {}) => loadSponsorPlan({ run, event: EVENT, doc: DOC, contacts: CONTACTS, apply: true, ...more });
 const counts = async () => (await run("SELECT (SELECT COUNT(*) FROM tlc_deal) AS deals, (SELECT COUNT(*) FROM tlc_words) AS words, (SELECT COUNT(*) FROM tlc_setting WHERE key = 'sponsor_plan') AS price"))[0];
 const wipe = async () => {
-  for (const q of ["DELETE FROM tlc_words", "DELETE FROM tlc_drip_message", "DELETE FROM tlc_deal", "DELETE FROM tlc_setting WHERE key = 'sponsor_plan'"]) await run(q);
+  for (const q of ["DELETE FROM tlc_words", "DELETE FROM tlc_drip_message", "DELETE FROM tlc_pitch_followup", "DELETE FROM tlc_brand_reply_version", "DELETE FROM tlc_brand_reply", "DELETE FROM tlc_samples_revision", "DELETE FROM tlc_samples","DELETE FROM tlc_deal","DELETE FROM tlc_setting WHERE key = 'sponsor_plan'"]) await run(q).catch((e: Error) => { throw new Error(`${q}: ${e.message}`); });
 };
 
 beforeAll(async () => {
