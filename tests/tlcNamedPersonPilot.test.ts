@@ -150,7 +150,7 @@ describe("1 · only a named person is written to", () => {
     // ...but never a shared inbox, even with her name on it, and never a name shown with no fitting role.
     expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "press@brand.example" }, true, NOW, yes)).toEqual({ ok: false, needsName: "press@brand.example is a shared inbox, not Maya Chen's own address" });
     expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "hello@brand.example" }, false, NOW, yes)).toHaveProperty("needsName");
-    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "mc@brand.example" }, true, NOW, { ...yes, page: async () => "Our founders. Maya Chen started the company in her kitchen." })).toHaveProperty("needsName");
+    expect(await personCleared(env, { ...contact, contact_name: "Maya Chen", contact_email: "mc@brand.example" }, true, NOW, { ...yes, page: async () => "Thanks to everyone who came. Maya Chen was at table four with friends." })).toHaveProperty("needsName");
     // Read once, then kept.
     people.length = 0;
     expect(await personCleared(env, { ...contact, ...MAYA }, true, NOW, modelDown)).toEqual({ ok: true });
