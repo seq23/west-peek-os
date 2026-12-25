@@ -4,6 +4,7 @@
  * types of things we shouldnt have to ask ....tehy should just do". Mail goes through the real inbound door and the
  * real acknowledgement and reminder passes; only the mail provider and the model reply are stand-ins.
  */
+import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { firstRead } from "./helpers/aiShapes";
@@ -260,5 +261,144 @@ describe("reminders", () => {
     expect(remindersTo(SCOOTER)).toHaveLength(1);
     await remind(new Date("2027-01-07T17:00:00.000Z"));
     expect(remindersTo(SCOOTER)).toHaveLength(2);
+  });
+});
+
+// A seeded ask has no mail thread, so nothing but the meaning of what the partner wrote can tie a reply to it.
+describe("a seeded ask and the partner's reply on some other thread", () => {
+  const SEEDED = new Date("2026-12-28T18:00:00.000Z");
+  const DAY0 = new Date("2027-01-04T15:00:00.000Z");
+  const DAY3 = new Date("2027-01-07T17:00:00.000Z");
+  const SERVICE_ACCOUNT = JSON.stringify({
+    client_email: "sa@firm.iam.example",
+    private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }),
+  });
+  let queries: string[] = [];
+  let prompts: string[] = [];
+
+  /** Stands in for the chief's model: it stops only when the words "done, signed" reached it. */
+  const matching: SeatRead = async (_env, req) => {
+    prompts.push(req.prompt);
+    const stop = req.prompt.includes("done, signed");
+    return { ok: true, detail: "ok", text: JSON.stringify({ stop, why: stop ? "He wrote that it is signed." : "", first_step: "I drafted the checklist." }) };
+  };
+  const down: SeatRead = async () => ({ ok: false, detail: "no model", text: "" });
+
+  async function seedAsk(): Promise<void> {
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO chief_asks (id, chief, partner, subject, summary, status, created_at, asked_by, nudge_from) VALUES ('ca_seed', 'walker', ?1, 'Top Barz protection plan', 'read and start', 'OPEN', ?2, ?3, '2027-01-04T15:00:00.000Z')",
+    )
+      .bind(SCOOTER, SEEDED.toISOString(), SEQUOIA)
+      .run();
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO work_card (id, firm_scope, title, state, owner_type, owner_id, created_by, created_at, updated_at) VALUES ('wc_seed', 'west-peek', 'Top Barz protection plan', 'OPEN', 'AI', 'aie_walker', 'test', ?1, ?1)",
+    )
+      .bind(SEEDED.toISOString())
+      .run();
+    await env.WP_OS_DB.prepare("UPDATE chief_asks SET work_card_id = 'wc_seed' WHERE id = 'ca_seed'").run();
+  }
+
+  /** The partner's Sent folder, as Gmail would answer for it. */
+  function gmail(mail: Array<{ subject: string; snippet: string }> | "unreadable"): void {
+    env.WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON = SERVICE_ACCOUNT;
+    const resend = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.host === "oauth2.googleapis.com") return Response.json({ access_token: "ya29.fixture", expires_in: 3600 });
+      if (url.host !== "gmail.googleapis.com") return resend(input, init);
+      if (mail === "unreadable") return new Response("{}", { status: 500 });
+      if (url.pathname.endsWith("/threads")) {
+        queries.push(url.searchParams.get("q")!);
+        return Response.json({ threads: mail.map((_, i) => ({ id: `th${i}` })) });
+      }
+      const one = mail[Number(url.pathname.split("/th").at(-1))]!;
+      const headers = [
+        { name: "To", value: SEQUOIA },
+        { name: "Subject", value: one.subject },
+        { name: "Date", value: "Sat, 02 Jan 2027 16:00:00 +0000" },
+      ];
+      return Response.json({ messages: [{ labelIds: ["SENT"], snippet: one.snippet, payload: { headers } }] });
+    });
+  }
+
+  const seeded = async () => (await asks()).find((a) => a.id === "ca_seed")!;
+  /** The chief's own lines on the ask's card, of one kind. */
+  const lines = async (kind: "askstop" | "replycheck") => {
+    const opening = kind === "askstop" ? "I stopped reminding about" : "I could not check every reply to";
+    const [card] = await all<{ description: string | null }>("SELECT description FROM work_card WHERE id = 'wc_seed'");
+    return (card?.description ?? "").split("\n").filter((line) => line.startsWith(`• ${opening}`));
+  };
+
+  beforeEach(async () => {
+    queries = [];
+    prompts = [];
+    await seedAsk();
+  });
+
+  it("a reply that is only in his Sent mail stops it, with a line on the card saying why, and no list names it", async () => {
+    gmail([{ subject: "Paperwork", snippet: "done, signed" }]);
+    await env.WP_OS_DB.prepare("UPDATE chief_setting SET value='0' WHERE chief_id='aie_walker' AND key='reminders_off'").run();
+    await remind(DAY0, matching);
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+    expect((await seeded()).replied_at).not.toBeNull();
+    expect(await lines("askstop")).toEqual([expect.stringContaining("He wrote that it is signed.")]);
+    expect(sent.filter((m) => m.subject.includes("open asks"))).toHaveLength(0);
+    expect(queries[0]).toBe(`in:sent after:${SEEDED.getTime() / 1000}`);
+  });
+
+  it("a reply emailed to Walker on a new subject stops it from what the body says", async () => {
+    vi.setSystemTime(new Date("2027-01-02T16:00:00.000Z"));
+    await deliver({ from: SCOOTER, to: WALKER, subject: "Paperwork", body: "done, signed" });
+    gmail([]);
+    await remind(DAY0, matching);
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+    expect((await seeded()).replied_at).not.toBeNull();
+  });
+
+  it("mail about something else is shown to the model and the reminder still goes", async () => {
+    gmail([{ subject: "Lunch", snippet: "Friday works for me" }]);
+    await remind(DAY0, matching);
+    expect(prompts[0]).toContain("Friday works for me");
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
+    expect((await seeded()).replied_at).toBeNull();
+    expect(await lines("replycheck")).toHaveLength(0);
+  });
+
+  it("Sent mail that cannot be read keeps reminding, says so, and puts one line on the card", async () => {
+    gmail("unreadable");
+    await remind(DAY0, matching);
+    await remind(DAY3, matching);
+    expect(remindersTo(SCOOTER)).toHaveLength(2);
+    expect(remindersTo(SCOOTER)[0]!.text).toContain("could not check all your replies");
+    expect((await seeded()).replied_at).toBeNull();
+    expect(await lines("replycheck")).toHaveLength(1);
+  });
+
+  it("a model that stops answering does not stop a reminder whose first step is already written", async () => {
+    gmail([]);
+    await remind(DAY0, matching);
+    await remind(DAY3, down);
+    expect(remindersTo(SCOOTER)).toHaveLength(2);
+    expect(remindersTo(SCOOTER)[1]!.text).toContain("could not check all your replies");
+    expect((await seeded()).replied_at).toBeNull();
+    expect(await lines("replycheck")).toHaveLength(1);
+  });
+
+  it("with no model and nothing written yet, it sends nothing, stays open, and says so once on the card", async () => {
+    gmail([]);
+    await remind(DAY0, down);
+    await remind(new Date(DAY0.getTime() + 2 * 3600_000), down);
+    expect(remindersTo(SCOOTER)).toHaveLength(0);
+    expect((await seeded()).replied_at).toBeNull();
+    expect(await lines("replycheck")).toHaveLength(1);
+  });
+
+  it("a first step already written is not asked for again: stop=false with none is a full answer", async () => {
+    gmail([]);
+    await remind(DAY0, matching);
+    await remind(DAY3, async () => ({ ok: true, detail: "ok", text: JSON.stringify({ stop: false, why: "", first_step: "" }) }));
+    expect(remindersTo(SCOOTER)).toHaveLength(2);
+    expect(remindersTo(SCOOTER)[1]!.text).not.toContain("could not check");
+    expect(await lines("replycheck")).toHaveLength(0);
   });
 });

@@ -139,6 +139,37 @@ function outcomeOf(a: MailAccount): { outcome: "READ" | "PARTLY_READ" | "UNREADA
 
 const mask = (value: string) => redactInputs([value]).inputs[0]!;
 
+/**
+ * What the partner sent from their own inboxes since `since`, for the chief to read before reminding them of an ask: a
+ * "done, signed" to a lawyer never reaches the firm's mail. Every inbox the chief may read, or ok:false: a Sent folder
+ * that was not read is never "they said nothing".
+ */
+export async function partnerSentSince(env: Env, chief: string, partner: string, since: string):
+  Promise<{ ok: true; lines: string[]; more: boolean } | { ok: false; why: string }> {
+  try {
+    if (chiefSessionFor(chief)?.principal.email.toLowerCase() !== partner.toLowerCase()) return { ok: false, why: "not this chief's principal" };
+    const inboxes = await readableInboxes(env, chief);
+    if (!inboxes.length) return { ok: false, why: "no inbox is connected for me to read" };
+    const lines: string[] = [];
+    let more = false;
+    for (const address of inboxes) {
+      const account = await chiefAccountGate(env, chief, address, "gmail");
+      if (!account) return { ok: false, why: "access to an inbox ended" };
+      const tokens = await chiefGoogleAccess(env, account.principalId, address, account.ref, "gmail");
+      if (!tokens) return { ok: false, why: "the Google sign-in is unavailable" };
+      const query = `in:sent after:${Math.floor(Date.parse(since) / 1000)}`;
+      const found = await readThreads(query, DAILY_SENT_PAGES, ["To", "Subject", "Date"], tokens.access);
+      more ||= found.more;
+      // A matched thread carries its older messages too, so each message is dated on its own.
+      const mine = found.threads.flatMap((t) => t.messages).filter((m) => m.labelIds?.includes("SENT") && Date.parse(header(m.payload?.headers, "Date")) > Date.parse(since));
+      lines.push(...clean(mine.map((m) => `- ${new Date(header(m.payload?.headers, "Date")).toISOString().slice(0, 10)} they sent to ${mask(header(m.payload?.headers, "To"))}: ${mask(header(m.payload?.headers, "Subject"))}. ${mask(String(m.snippet ?? "").slice(0, 240))}`), tokens));
+    }
+    return { ok: true, lines, more };
+  } catch (err) {
+    return { ok: false, why: why(err) };
+  }
+}
+
 /** Read every inbox; record each outcome on the card. No inbox at all is a named failure too, never an empty all-clear. */
 export async function scanDailyMail(env: Env, chief: string, cardId: string) {
   const inboxes = await readableInboxes(env, chief);

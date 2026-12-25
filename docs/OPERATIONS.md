@@ -177,7 +177,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   partner's mail with `wren@` or `walker@` on To or Cc, or tagged `#wren` / `#walker`, opens one card and one open ask
   (`chief_asks`) per thread, and the sender gets the private acknowledgement. Mail from a chief address is never acted
   on. The `_chief_ask_reminders` tick emails the chief's own partner on day 3, 7, 14, then weekly, with a first step
-  done, from 9 am Central, not at weekends unless the ask is urgent, until the partner replies. These reminders go even
+  done, from 9 am Central, not at weekends unless the ask is urgent, until the partner replies. A reply on any
+  thread counts (`services/chiefAskReplies.ts`): before each reminder the chief's model reads the partner's mail, the
+  cards they asked for and their Sent folder since the ask was opened, and a stop is written on the ask's card. A
+  source or model that cannot be read leaves the reminders on, and the email and card say so. These reminders go even
   with that partner's reminders off; the switch still stops the daily open list and anything nobody assigned. To add an
   ask by hand: `node scripts/ops/seed-chief-asks.mjs --partner <address> --asked-by <address>` shows what it would
   write; `--apply` writes it.

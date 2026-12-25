@@ -15,8 +15,16 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   address is kept and acted on by nobody (`src/shared/intake/chiefCc.ts`, `src/worker/services/chiefCcAsks.ts`).
 - The chief reminds its OWN partner on day 3, 7, 14, then weekly, with the first step done
   (`src/worker/services/chiefAskReminders.ts`). One per ask per Central day, none before 9 am, none at a weekend unless
-  urgent, none after the partner replies. A model that cannot answer sends nothing. A chief whose reminders switch is on
+  urgent, none after the partner replies. A model that cannot write the first step sends nothing; an ask that already has
+  one still goes (see the next bullet). A chief whose reminders switch is on
   also sends its partner one open list per weekday; Walker's switch for Scooter ships off (`0340`), Wren's ships on.
+- A reply counts on ANY thread (`src/worker/services/chiefAskReplies.ts`). A seeded ask has no mail thread, so before a
+  reminder goes the chief's model reads the partner's authenticated mail since the ask was opened, the cards the
+  partner asked for since then, and the partner's Sent folder, and decides by meaning whether the ask is answered.
+  A thread id stops it on arrival; no word or subject match does. A stop writes one line on the ask's card so the
+  partner can undo it. If a source or the model cannot be read, the reminder still goes, says so, and the card says
+  so: it never stops silently. Limits: an ask is read against replies only when its next reminder is due, and mail
+  from before the ask was opened (a seeded ask: before the seed run) is not read.
 - A run that already emailed the partner about a card does not send that partner a second report on it
   (`src/worker/services/partnerSession.ts`); a `daily session` card still sends its daily note.
 - THE OFF SWITCH CHANGED MEANING for assigned asks: a partner's reminders-off switch still stops the chief's own unprompted
@@ -27,6 +35,8 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Both chiefs' job descriptions are rewritten (`src/shared/registry/aiEmployeePersonas.ts`).
 - Migration `0349_chief_cc_asks.sql` (additive). The two open asks are added by hand after the deploy with
   `scripts/ops/seed-chief-asks.mjs`; the Top Barz IP plan's first reminder is Monday 4 January 2027, 9 am Central.
+- Not built: chiefs cannot read Open Loops, which lives in Boss OS. Not proven: mail that only copies a chief reaches the
+  Worker (joinwestpeek.com has MX and DKIM, no SPF record was found; no DNS change was made).
 - Proven in `tests/chiefCcAsks.test.ts`, `tests/chiefAskSeed.test.ts`, `tests/chiefJobDuties.test.ts` and
   `tests/chiefTasks.test.ts` on a local D1 with synthetic partners; no live email was sent or received.
 
