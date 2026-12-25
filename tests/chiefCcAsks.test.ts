@@ -8,6 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { firstRead } from "./helpers/aiShapes";
+import { handleRequest } from "../src/worker/index";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { sendUnderstoodReplies, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import { reminderStep, runChiefAskReminders } from "../src/worker/services/chiefAskReminders";
@@ -196,6 +197,25 @@ describe("reminders", () => {
     expect(remindersTo(SCOOTER)[0]!.text).toContain("trademark checklist");
     expect((await asks()).find((a) => a.id === "ca_unprompted")!.nudged_day, "never marked as reminded").toBe(-1);
     expect(sent.filter((m) => m.to === SCOOTER && m.text.includes("Something Walker noticed"))).toHaveLength(0);
+  });
+
+  it("a partner marking the card Done in the app stops the reminders and the list", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
+    const card = (await cards())[0]!.id;
+    const done = await handleRequest(
+      new Request(`https://test.local/api/work-cards/${card}`, { method: "PATCH", headers: { "x-wpos-dev-user": SCOOTER, "content-type": "application/json" }, body: JSON.stringify({ state: "DONE" }) }),
+      env,
+    );
+    expect(done.status, await done.clone().text()).toBe(200);
+    await remind(morning(MONDAY, 3));
+    expect(sent.filter((m) => m.to === SCOOTER && m.text.includes("Top Barz protection plan") && /Reminder|open/i.test(m.subject))).toHaveLength(0);
+  });
+
+  it("a card the system closed itself does not end an ask the partner has not answered", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE'").run();
+    await remind(morning(MONDAY, 3));
+    expect(remindersTo(SCOOTER)).toHaveLength(1);
   });
 
   it("sends at most one reminder per ask a day, then again at day 7", async () => {

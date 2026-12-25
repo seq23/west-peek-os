@@ -24,7 +24,8 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   A thread id stops it on arrival; no word or subject match does. A stop writes one line on the ask's card so the
   partner can undo it. If a source or the model cannot be read, the reminder still goes, says so, and the card says
   so: it never stops silently. Limits: an ask is read against replies only when its next reminder is due, and mail
-  from before the ask was opened (a seeded ask: before the seed run) is not read.
+  from before the ask was opened (a seeded ask: before the seed run) is not read. A partner marking the card Done in
+  the app also ends its reminders; a card the OS closed itself does not.
 - A run that already emailed the partner about a card does not send that partner a second report on it
   (`src/worker/services/partnerSession.ts`); a `daily session` card still sends its daily note.
 - THE OFF SWITCH CHANGED MEANING for assigned asks: a partner's reminders-off switch still stops the chief's own unprompted

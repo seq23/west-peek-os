@@ -250,6 +250,11 @@ export async function runChiefAskReminders(env: Env, opts: { now?: Date; read?: 
        FROM chief_asks a JOIN work_card c ON c.id = a.work_card_id
       WHERE a.status IN ('OPEN', 'WAITING') AND a.replied_at IS NULL AND (a.asked_by IS NOT NULL OR a.thread_key IS NOT NULL)
         AND c.state <> 'CANCELLED'
+        -- A partner who marked the card Done has finished the ask. The chief's own turn closes cards too, with no event,
+        -- and that is not the partner's answer: only their last change of state counts.
+        AND NOT (c.state = 'DONE' AND COALESCE((SELECT json_extract(e.payload_json, '$.to_state') FROM event_record e
+             WHERE e.object_type = 'work_card' AND e.object_id = c.id AND e.event_type = 'work_card.state_changed' AND e.actor_type = 'firm_user'
+             ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1), '') = 'DONE')
       ORDER BY a.created_at ASC LIMIT 100`,
   ).all<AskRow>();
   const asks = results ?? [];
