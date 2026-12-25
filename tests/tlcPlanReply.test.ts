@@ -576,6 +576,22 @@ describe("an answer goes on its own only once she has approved one of its kind",
     await stillWaits(w);
   });
 
+  it("a failed read of what it speaks to waits, even when the money read answers", async () => {
+    await sheApproves("Halfdown");
+    const w = await waiting("Halfblind");
+    const base = deps(1);
+    const halfDown: BrandReplyDeps = {
+      ...base,
+      read: [{
+        name: "half-down",
+        read: async (e, input) =>
+          input.output?.name === "sponsor_answer_kinds" ? { ok: false, detail: "the model is down", text: "" } : base.read![0]!.read(e, input),
+      }],
+    };
+    await sendHandsOffReplies(env, new Date(), "west-peek", halfDown);
+    await stillWaits(w);
+  });
+
   it("one she was already asked about waits for that yes", async () => {
     await sheApproves("Asker");
     const w = await waiting("Asked");
