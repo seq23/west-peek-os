@@ -168,9 +168,6 @@ export async function chiefPreamble(env: Env, chief: ChiefId, firmScope: string)
 
 const plainFirstRead = (env: Env, input: Parameters<SeatRead>[1], aiEmployeeId?: string) => readThrough(env, input, { sensitivity: "INTERNAL", budgetContext: { kind: FIRST_READ_KIND, neverPaid: false }, ...(aiEmployeeId ? { aiEmployeeId } : {}) });
 
-/** A first read with no role preamble, for work whose asking model is named by its caller. */
-export const FIRST_READ_PLAIN: readonly Reader[] = [{ name: "FIRST_READ", read: (env, input) => plainFirstRead(env, input) }];
-
 /**
  * ONE READ, AS THE CHIEF (her ruling 9 Dec 2026). The chief reads with their role and team on the first_read kind; it is
  * one call, never a cheap read plus a chief call. ANY issue with the chief's read (chief off, an error, a timeout, a

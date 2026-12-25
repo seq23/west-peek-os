@@ -1,8 +1,7 @@
 /**
- * THE PLAN'S REPLY ANSWERS AND THE ONE-PAGE SHEET. A model reads the whole reply and picks which stored answer goes;
- * when it cannot, nothing is written or sent. The sheet goes with the first answer, is the first time the second
- * partner is asked, and is locked while the agreement does not say what it says. Every brand, word and price here is
- * made up.
+ * THE PLAN'S REPLIES AND THE ONE-PAGE SHEET. A reply on the plan is held for Wren with no answer written, so nothing
+ * goes to the brand. The send door refuses an empty answer, any file but the sheet, a first answer without the sheet,
+ * and everything while the agreement does not say what the sheet says. Every brand, word and price here is made up.
  */
 import { contactsAreChecked } from "./helpers/namedContacts";
 import { inboundRead } from "./helpers/aiShapes";
@@ -28,7 +27,8 @@ vi.mock("../src/shared/tlc/sheetPins", async (importOriginal) => {
 });
 
 import { decideBrandReplyInApp, listReplyQueue, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
-import { HELD_EXTRA, HELD_NO_FIT, HELD_UNREAD } from "../src/worker/services/tlcPlanReply";
+import { makeSheet, NO_SHEET, NOT_WRITTEN, planSendRefusal, WAITING_FOR_WREN } from "../src/worker/services/tlcPlanReply";
+import { sendApprovalReminders } from "../src/worker/services/tlcApprovalReminder";
 import { SHEET_LOCK_REASON } from "../src/shared/tlc/sheetPins";
 import { sheetLockRefusal, sheetRefusal } from "../src/shared/tlc/sponsorSheet";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
@@ -128,19 +128,12 @@ async function brand(name: string, words: Record<string, string | null> = {}) {
   return { id, email, name };
 }
 
-type Pick = { answers: string[]; anything_else?: boolean } | "down" | "garbled";
-const reader = (pick: Pick) => ({
-  name: "stub",
-  read: async (_env: Env, input: { purpose?: string }) => {
-    if (input.purpose !== "tlc_sponsor_reply_read") return { ok: true, detail: "", text: inboundRead({ we_owe: "an answer", intent: "question" }) };
-    if (pick === "down") return { ok: false, detail: "the model is down", text: "" };
-    if (pick === "garbled") return { ok: true, detail: "", text: "they sound keen, send the price" };
-    return { ok: true, detail: "", text: JSON.stringify({ answers: pick.answers, anything_else: pick.anything_else ?? false }) };
-  },
-});
 const rendered: string[] = [];
-const deps = (pick: Pick, pageCount = 1): BrandReplyDeps => ({
-  read: [reader(pick)] as BrandReplyDeps["read"],
+const deps = (pageCount = 1, down = false): BrandReplyDeps => ({
+  read: [{
+    name: "stub",
+    read: async () => (down ? { ok: false, detail: "the model is down", text: "" } : { ok: true, detail: "", text: inboundRead({ we_owe: "an answer", intent: "question" }) }),
+  }] as BrandReplyDeps["read"],
   mailbox: null,
   samples: {
     renderPdf: async (html: string) => {
@@ -150,100 +143,104 @@ const deps = (pick: Pick, pageCount = 1): BrandReplyDeps => ({
   } as BrandReplyDeps["samples"],
 });
 
-type Draft = { id: string; state: string; round: string | null; kind: string | null; draft_body: string; held_reason: string | null; attachments_json: string | null };
+type Draft = { id: string; state: string; round: string | null; kind: string | null; draft_subject: string; draft_body: string; held_reason: string | null; attachments_json: string | null };
 let n = 0;
-async function reply(b: { id: string; email: string }, pick: Pick, text = "Tell me about it?", pageCount = 1) {
+async function reply(b: { id: string; email: string }, text = "Tell me about it?", down = false) {
   const deal = await sql("SELECT * FROM tlc_deal WHERE id = ?1", b.id).first();
   n += 1;
-  await takeBrandReply(env, deal as never, { messageId: `msg-${n}`, subject: "Re: A made-up subject", text, receivedAt: new Date().toISOString(), from: b.email }, deps(pick, pageCount));
+  await takeBrandReply(env, deal as never, { messageId: `msg-${n}`, subject: "Re: A made-up subject", text, receivedAt: new Date().toISOString(), from: b.email }, deps(1, down));
   return (await sql("SELECT * FROM tlc_brand_reply WHERE deal_id = ?1 ORDER BY rowid DESC LIMIT 1", b.id).first<Draft>())!;
 }
 const draft = (id: string) => sql("SELECT * FROM tlc_brand_reply WHERE id = ?1", id).first<Draft>();
 const files = (d: Draft) => (JSON.parse(d.attachments_json ?? "[]") as { name?: string }[]);
 const toBrand = (b: { email: string }) => sends.filter((s) => s.to.includes(b.email));
 const toHim = () => sends.filter((s) => s.to.includes("scooter@"));
-const approve = (id: string, who: string) => decideBrandReplyInApp(env, id, who, { decision: "approve" }, deps("down"));
+const approve = (id: string, who: string) => decideBrandReplyInApp(env, id, who, { decision: "approve" }, deps(1, true));
 
-describe("a model reads the reply and the plan's stored answer is drafted", () => {
-  const cases: [string, string][] = [
-    ["TELL_ME_MORE", "ANS_MORE"], ["WHEN_AND_WHERE", "ANS_WHEN"], ["HOW_MUCH", "ANS_PRICE"],
-    ["DONE_BEFORE", "ANS_DONE_BEFORE"], ["IF_IT_DOES_NOT_HAPPEN", "ANS_NO_HAPPEN"], ["YES", "ANS_YES"],
-  ];
-  it.each(cases)("%s is answered with %s and only that", async (pick, slot) => {
-    const b = await brand(`Case${slot.replace(/_/g, "")}`);
-    const d = await reply(b, { answers: [pick] });
-    expect(d.held_reason).toBeNull();
-    expect(d.state).toBe("DRAFTED");
-    expect(d.draft_body).toContain(ANSWERS[slot]!);
-    for (const [other, body] of Object.entries(ANSWERS)) if (other !== slot) expect(d.draft_body).not.toContain(body);
-    expect(toBrand(b)).toHaveLength(0);
-  });
+const storedFor = async (dealId: string) =>
+  new Map((((await sql("SELECT slot, body FROM tlc_words WHERE deal_id = ?1", dealId).all<{ slot: string; body: string }>()).results) ?? []).map((r) => [r.slot, r.body]));
+const sheetFor = async (b: { id: string }, pageCount = 1) => makeSheet(env, (await sql("SELECT * FROM tlc_deal WHERE id = ?1", b.id).first()) as never, await storedFor(b.id), deps(pageCount).samples);
+/** A held reply as it stands once an answer has been written onto it (which Wren does, in the change after this one). */
+async function written(b: { id: string; email: string }, attached: unknown[], text = "Tell me about it?") {
+  const d = await reply(b, text);
+  await sql("UPDATE tlc_brand_reply SET draft_body = ?2, held_reason = NULL, attachments_json = ?3 WHERE id = ?1", d.id, "Here is a made-up answer.", attached.length ? JSON.stringify(attached) : null).run();
+  return (await draft(d.id))!;
+}
+const withSheet = async (b: { id: string; email: string }) => written(b, [await sheetFor(b)]);
 
-  it("two questions get two answers in one draft", async () => {
-    const d = await reply(await brand("Twoasks"), { answers: ["HOW_MUCH", "WHEN_AND_WHERE"] });
-    expect(d.draft_body).toContain(ANSWERS.ANS_PRICE!);
-    expect(d.draft_body).toContain(ANSWERS.ANS_WHEN!);
-  });
-
-  it.each([["down" as const], ["garbled" as const]])("a reading that is %s writes nothing, attaches nothing and cannot be approved", async (pick) => {
-    const b = await brand(`Unread${pick}`);
-    const d = await reply(b, pick);
-    expect(d.held_reason).toBe(HELD_UNREAD);
+describe("a reply on the plan is held for Wren with no answer written", () => {
+  it("nothing is drafted or attached, and nothing can go to them", async () => {
+    const b = await brand("Waiting");
+    rendered.length = 0;
+    const d = await reply(b, "How much, and when?");
+    expect(d.held_reason).toBe(WAITING_FOR_WREN);
     expect(d.draft_body).toBe("");
     expect(files(d)).toHaveLength(0);
+    expect(rendered).toHaveLength(0);
     const out = await approve(d.id, SHE);
     expect(out.ok).toBe(false);
+    expect(out.detail).toContain(NOT_WRITTEN);
+    // He cannot approve it round her either: the first round is hers.
+    expect((await approve(d.id, HE)).ok).toBe(false);
+    const noted = await decideBrandReplyInApp(env, d.id, SHE, { decision: "notes", note: "shorter" }, deps());
+    expect(noted.ok).toBe(false);
+    expect(noted.detail).toContain("waiting for Wren");
+    expect((await draft(d.id))!.state).toBe("DRAFTED");
     expect(toBrand(b)).toHaveLength(0);
-    expect((await draft(d.id))!.state).not.toBe("SENT");
+    expect(await planSendRefusal(env, { deal_id: b.id, draft_body: "  ", attachments_json: null })).toBe(NOT_WRITTEN);
   });
 
-  it("with every model down, nothing is sent to the brand", async () => {
-    const b = await brand("Alldown");
-    const deal = await sql("SELECT * FROM tlc_deal WHERE id = ?1", b.id).first();
-    const dead = { read: [{ name: "stub", read: async () => ({ ok: false, detail: "down", text: "" }) }], mailbox: null } as unknown as BrandReplyDeps;
-    await takeBrandReply(env, deal as never, { messageId: "msg-alldown", subject: "Re: x", text: "How much is it?", receivedAt: new Date().toISOString(), from: b.email }, dead);
+  it("her email and the screen both say it is waiting, and offer no answer to approve", async () => {
+    const b = await brand("Saysso");
+    const d = await reply(b);
+    sends.length = 0;
+    await sendReplyApprovals(env, new Date());
+    const mine = sends.filter((s) => s.subject.includes("Saysso"));
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine[0]!.subject).toContain("waiting for Wren");
+    expect(mine[0]!.raw).toContain("No answer is written");
+    const item = (await listReplyQueue(env)).find((q) => q.id === d.id)! as { waiting?: boolean; body: string };
+    expect(item.waiting).toBe(true);
+    expect(item.body).toBe("");
+  });
+
+  it("she is not reminded to approve an answer that does not exist", async () => {
+    const b = await brand("Nonag");
+    const d = await reply(b);
+    await sendReplyApprovals(env, new Date());
+    const later = new Date(Date.now() + 7 * 86_400_000);
+    while (later.getUTCDay() !== 2) later.setUTCDate(later.getUTCDate() + 1);
+    later.setUTCHours(17, 0, 0, 0);
+    const reminded: string[] = [];
+    const remind = async () => {
+      reminded.length = 0;
+      await sendApprovalReminders(env, later, "west-peek", { send: async (_env, input) => (reminded.push(JSON.stringify(input)), true) });
+      return reminded.filter((r) => r.includes("Nonag")).length;
+    };
+    expect(await remind()).toBe(0);
+    // The same row with an answer on it is reminded, so the silence above is the hold's doing.
+    await sql("UPDATE tlc_brand_reply SET draft_body = 'Here is a made-up answer.', held_reason = NULL WHERE id = ?1", d.id).run();
+    expect(await remind()).toBe(1);
+  });
+
+  it("with the models down nothing is sent to them", async () => {
+    const b = await brand("Modeldown");
+    await reply(b, "How much?", true);
+    await sendReplyApprovals(env, new Date());
     expect(toBrand(b)).toHaveLength(0);
-    const rows = await sql("SELECT state FROM tlc_brand_reply WHERE deal_id = ?1 AND state IN ('SENT','SENDING')", b.id).all();
-    expect(rows.results).toHaveLength(0);
-  });
-
-  it("a question no stored answer covers is held for her, and so is one with something extra", async () => {
-    expect((await reply(await brand("Nofit"), { answers: [] })).held_reason).toBe(HELD_NO_FIT);
-    const extra = await brand("Extraask");
-    const d = await reply(extra, { answers: ["HOW_MUCH"], anything_else: true });
-    expect(d.held_reason).toBe(HELD_EXTRA);
-    // Nothing goes by itself, and the card she approves from says why to look twice.
-    expect(toBrand(extra)).toHaveLength(0);
-    expect((await listReplyQueue(env)).find((q) => q.id === d.id)?.held_reason).toBe(HELD_EXTRA);
-  });
-
-  it("an answer that is not stored for the brand is not made up", async () => {
-    const d = await reply(await brand("Missing", { ANS_PRICE: null }), { answers: ["HOW_MUCH"] });
-    expect(d.held_reason).toContain("no approved ANS_PRICE answer");
-    expect(d.draft_body).toBe("");
-  });
-
-  it("a yes when both evenings are sold says so", async () => {
-    for (const [i, month] of [[1, "2027-04"], [2, "2027-05"]] as const) {
-      await sql("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, switch_deadline, go_no_go_date) VALUES (?1, ?2, ?3, 'EVENING', 'x', 'x', 'TOPIC_READY', '[]', ?4, '2027-03-01', '2027-03-15')", `tlc_${month}`, month, `${month}-15`, String(i).padEnd(32, "d")).run();
-      await sql("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope) VALUES (?1, ?2, ?3, 'Pat Example', ?4, 'https://x.example', 'x', 'AGREED', 0, '2027-06-01', 'west-peek')", `tld_sold${i}`, `tlc_${month}`, `Sold${i}`, `pat@sold${i}.example`).run();
-    }
-    const d = await reply(await brand("Latecomer"), { answers: ["YES"] });
-    expect(d.draft_body).toContain(ANSWERS.ANS_TWO_SOLD!);
-    expect(d.draft_body).not.toContain(ANSWERS.ANS_YES!);
-    await sql("UPDATE tlc_deal SET stage = 'PITCHED' WHERE id IN ('tld_sold1','tld_sold2')").run();
   });
 });
 
-describe("the sheet goes with the answer, and Scooter is first asked then", () => {
-  it("priced answer: her yes moves it to both partners, his yes sends it with the sheet, and only then", async () => {
+describe("the sheet goes with the first written answer, and Scooter is first asked then", () => {
+  it("her yes moves it to both partners, his yes sends it with the sheet, and only then", async () => {
     const b = await brand("Fullpath");
     rendered.length = 0;
-    const d = await reply(b, { answers: ["HOW_MUCH"] });
+    const d = await withSheet(b);
     expect(files(d).map((f) => f.name)).toEqual(["West-Peek-Sponsor-Sheet-Fullpath.pdf"]);
     expect(rendered).toHaveLength(1);
     expect(rendered[0]).toContain("For Fullpath");
     expect(rendered[0]).toContain("$1,000");
+    sends.length = 0;
     await sendReplyApprovals(env, new Date());
     expect(toHim()).toHaveLength(0);
     expect((await approve(d.id, SHE)).ok).toBe(true);
@@ -259,21 +256,17 @@ describe("the sheet goes with the answer, and Scooter is first asked then", () =
 
     // The sheet has gone once: the next answer carries no file and no price, so it is her yes alone.
     sends.length = 0;
-    const next = await reply(b, { answers: ["WHEN_AND_WHERE"] }, "When is it?");
-    expect(next.held_reason).toBeNull();
-    expect(files(next)).toHaveLength(0);
+    const next = await written(b, [], "When is it?");
     await sendReplyApprovals(env, new Date());
     expect((await approve(next.id, SHE)).ok).toBe(true);
     expect(toHim()).toHaveLength(0);
     expect(toBrand(b)).toHaveLength(1);
   });
 
-  it("asking for the pack gets the one-page sheet, never the old pack", async () => {
+  it("no other file goes with it, and the old pack is never made", async () => {
     const b = await brand("Packask");
-    const d = await reply(b, { answers: ["TELL_ME_MORE"] }, "Can you send your sample pack?");
-    expect(files(d).map((f) => f.name)).toEqual(["West-Peek-Sponsor-Sheet-Packask.pdf"]);
+    const d = await written(b, [await sheetFor(b), { key: "old/pack.pdf", name: "Old-Pack.pdf", contentType: "application/pdf" }], "Can you send your sample pack?");
     expect((await sql("SELECT COUNT(*) AS n FROM tlc_samples WHERE deal_id = ?1", b.id).first<{ n: number }>())!.n).toBe(0);
-    await sql("UPDATE tlc_brand_reply SET attachments_json = ?2 WHERE id = ?1", d.id, JSON.stringify([...files(d), { key: "old/pack.pdf", name: "Old-Pack.pdf", contentType: "application/pdf" }])).run();
     const out = await approve(d.id, SHE);
     expect(out.ok).toBe(false);
     expect(out.detail).toContain("only the one-page sheet");
@@ -282,46 +275,47 @@ describe("the sheet goes with the answer, and Scooter is first asked then", () =
 
   it("an answer cannot go before the sheet has, without the sheet", async () => {
     const b = await brand("Sheetless");
-    const d = await reply(b, { answers: ["TELL_ME_MORE"] });
-    await sql("UPDATE tlc_brand_reply SET attachments_json = NULL WHERE id = ?1", d.id).run();
-    expect((await approve(d.id, SHE)).ok).toBe(false);
+    const d = await written(b, []);
+    const out = await approve(d.id, SHE);
+    expect(out.ok).toBe(false);
+    expect(out.detail).toContain(NO_SHEET);
     expect(toBrand(b)).toHaveLength(0);
   });
 });
 
-describe("the refund answer and the sheet are locked until the agreement says what they say", () => {
-  const locked = async (name: string, words: Record<string, string> = {}, pick = "HOW_MUCH") => {
-    const b = await brand(name, words);
-    const d = await reply(b, { answers: [pick] });
-    expect(d.held_reason).toBe(SHEET_LOCK_REASON);
-    expect(d.draft_body).not.toBe("");
-    expect(files(d)).toHaveLength(0);
-    await sendReplyApprovals(env, new Date());
+describe("the sheet is locked until the agreement says what it says", () => {
+  /** An answer with a good sheet on it, written before the drift: it must still be refused while locked. */
+  const refused = async (b: { id: string; email: string }, d: Draft) => {
     const out = await approve(d.id, SHE);
     expect(out.ok).toBe(false);
     expect(out.detail).toContain(SHEET_LOCK_REASON);
     expect((await draft(d.id))!.round).not.toBe("PARTNERS");
-    expect(toHim()).toHaveLength(0);
     expect(toBrand(b)).toHaveLength(0);
   };
 
-  it("an agreement that differs locks both, and matching it again lifts the lock", async () => {
+  it("an agreement that differs locks it, and matching it again lifts the lock", async () => {
+    const b = await brand("Lockprice");
+    const d = await withSheet(b);
     const real = made.pins.agreement;
     made.pins.agreement = "0".repeat(64);
     try {
-      await locked("Lockprice");
-      await locked("Lockrefund", {}, "IF_IT_DOES_NOT_HAPPEN");
+      expect(await planSendRefusal(env, { ...d, deal_id: b.id })).toBe(SHEET_LOCK_REASON);
+      await refused(b, d);
     } finally {
       made.pins.agreement = real;
     }
-    const d = await reply(await brand("Unlocked"), { answers: ["IF_IT_DOES_NOT_HAPPEN"] });
-    expect(d.held_reason).toBeNull();
-    expect(files(d)).toHaveLength(1);
+    expect(await planSendRefusal(env, { ...d, deal_id: b.id })).toBeNull();
+    expect((await approve(d.id, SHE)).ok).toBe(true);
   });
 
-  it("a stored sheet or refund answer that is not the pinned one is locked", async () => {
-    await locked("Badsheet", { SHEET: sheetWords("Badsheet").replace(made.PAY, "Pay whenever.") });
-    await locked("Badrefund", { ANS_NO_HAPPEN: "We keep the money." });
+  it.each([
+    ["a stored sheet that is not the pinned one", "Badsheet", "SHEET", sheetWords("Badsheet").replace(made.PAY, "Pay whenever.")],
+    ["a stored refund answer that is not the pinned one", "Badrefund", "ANS_NO_HAPPEN", "We keep the money."],
+  ])("%s is locked", async (_what, name, slot, body) => {
+    const b = await brand(name);
+    const d = await withSheet(b);
+    await sql("UPDATE tlc_words SET body = ?3 WHERE deal_id = ?1 AND slot = ?2", b.id, slot, body).run();
+    await refused(b, d);
   });
 
   it("clauses 4, 6 and 7 of the agreement are the ones pinned: a change to any of them locks", async () => {
@@ -355,19 +349,12 @@ describe("the sheet is checked before it is ever made into a file", () => {
     expect(sheetRefusal(sheetWords("Acme").replace("$1,000", "a fee"), about)).toContain("no price");
     expect(sheetRefusal(sheetWords("Acme"), { ...about, priceUsd: 0 })).toContain("price");
   });
-  it("a refused sheet or one that runs to two pages is not attached, and nothing can be approved", async () => {
+  it("a sheet that runs to two pages or names another brand is never made into a file", async () => {
     const two = await brand("Twopages");
-    const d = await reply(two, { answers: ["HOW_MUCH"] }, "How much?", 2);
-    expect(d.held_reason).toContain("2 pages, not one");
-    expect(files(d)).toHaveLength(0);
-    expect((await approve(d.id, SHE)).ok).toBe(false);
-
+    expect(await sheetFor(two, 2)).toContain("2 pages, not one");
     const leak = await brand("Leaky", { SHEET: sheetWords("Leaky", "Twopages is in too.") });
-    const l = await reply(leak, { answers: ["HOW_MUCH"] });
-    expect(l.held_reason).toContain("names Twopages");
-    expect(files(l)).toHaveLength(0);
-    expect((await approve(l.id, SHE)).ok).toBe(false);
-    expect(toBrand(two)).toHaveLength(0);
-    expect(toBrand(leak)).toHaveLength(0);
+    rendered.length = 0;
+    expect(await sheetFor(leak)).toContain("names Twopages");
+    expect(rendered).toHaveLength(0);
   });
 });

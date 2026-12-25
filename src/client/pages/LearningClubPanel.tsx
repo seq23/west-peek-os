@@ -183,6 +183,8 @@ interface TlcV2Reply {
   page_url: string | null;
   received_at: string;
   books_call: boolean;
+  /** No answer is written yet: nothing to approve, only to skip. */
+  waiting?: boolean;
 }
 
 interface TlcV2Overview {
@@ -1159,7 +1161,7 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
         <div><strong>To:</strong> {reply.to}</div>
         <div><strong>Cc:</strong> {reply.cc.length > 0 ? reply.cc.join(", ") : "None"}</div>
         <div><strong>Subject:</strong> {reply.subject}</div>
-        <div><strong>Approvals:</strong> {reply.answered}</div>
+        {!reply.waiting && <div><strong>Approvals:</strong> {reply.answered}</div>}
         {reply.held_reason && <div><strong>Note:</strong> {reply.held_reason}</div>}
         {reply.page_url && (
           <div>
@@ -1167,13 +1169,19 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
           </div>
         )}
       </div>
-      <pre
+      {!reply.waiting && <pre
         data-testid={`tlc-reply-body-${reply.id}`}
         style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: "10px 0 0", padding: "12px", borderRadius: "6px", border: "1px solid var(--wp-line)", background: "var(--wp-surface-2)", fontFamily: "inherit", fontSize: "0.92rem", lineHeight: 1.5 }}
       >
         {reply.body}
-      </pre>
-      {canDecide ? (
+      </pre>}
+      {canDecide && reply.waiting ? (
+        <div style={{ marginTop: "10px" }}>
+          <button type="button" className="btn-danger" disabled={busy !== null} onClick={() => void decide("skip")} data-testid={`tlc-reply-skip-${reply.id}`}>
+            {busy === "skip" ? "Skipping…" : "Skip"}
+          </button>
+        </div>
+      ) : canDecide ? (
         <>
           <textarea
             className="small"

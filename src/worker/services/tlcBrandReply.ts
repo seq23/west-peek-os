@@ -26,7 +26,7 @@ import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeL
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
-import { planReply, planSendRefusal } from "./tlcPlanReply";
+import { planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
@@ -366,6 +366,8 @@ export async function researchBrand(
  * saying plainly that the research could not run, never silently without it.
  */
 async function redraftFor(env: Env, r: ReplyRow, note: string, now: Date, deps: BrandReplyDeps): Promise<"DRAFTED" | "RESEARCH_WAITING"> {
+  // Nothing is ever rewritten by the old drafter for a plan deal, whatever state an older row was left in.
+  if (await isPlanDeal(env, r.deal_id)) return "DRAFTED";
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
   const ev = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>())!;
   const previous = wordsOf(r.draft_body);
@@ -398,9 +400,7 @@ async function redraftFor(env: Env, r: ReplyRow, note: string, now: Date, deps: 
    * words could never satisfy that: an answer becomes the proposal, the brand's partner one-pager made and attached and
    * the short email that introduces it, and each partner's note gets a change line saying so.
    */
-  // A new-plan answer is never remixed into the older proposal: its only sheet is the one-page sheet.
-  const plan = await isPlanDeal(env, r.deal_id);
-  if (!plan && !r.samples_id && r.kind !== "PROPOSAL" && r.kind !== "CONFIRM" && SHEET_ASK.test(note)) {
+  if (!r.samples_id && r.kind !== "PROPOSAL" && r.kind !== "CONFIRM" && SHEET_ASK.test(note)) {
     const made = await sheetPdf(env, deal, ev, await sponsorFor(env, deal, r.their_text), deps);
     if (typeof made === "string") {
       const due = new Date(now.getTime() + RESEARCH_RETRY_MINUTES * 60_000).toISOString();
@@ -426,7 +426,7 @@ async function redraftFor(env: Env, r: ReplyRow, note: string, now: Date, deps: 
   const tries = (r.research_tries ?? 0) + 1;
   const retry = missing.length > 0 && tries < RESEARCH_TRIES ? new Date(now.getTime() + RESEARCH_RETRY_MINUTES * 60_000).toISOString() : null;
   await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, draft_body = ?2, change_note = ?3, report_text = ?4, research_due = ?6, research_tries = ?7, held_reason = ?8, previous_draft = ?5, version = ?9, changes_json = ?10 WHERE id = ?1")
-    .bind(r.id, plan ? draft : withPilotLine(draft, ev), note, report, r.draft_body, retry, missing.length ? tries : 0, missing.length ? `${NOTE_UNANSWERED}: no change line for ${missing.join(" and ")}'s note (try ${tries} of ${RESEARCH_TRIES})` : null, version, JSON.stringify(changes)).run();
+    .bind(r.id, withPilotLine(draft, ev), note, report, r.draft_body, retry, missing.length ? tries : 0, missing.length ? `${NOTE_UNANSWERED}: no change line for ${missing.join(" and ")}'s note (try ${tries} of ${RESEARCH_TRIES})` : null, version, JSON.stringify(changes)).run();
   return "DRAFTED";
 }
 
@@ -745,8 +745,8 @@ export async function takeBrandReply(env: Env, deal: TlcDealRow, msg: BrandMessa
   // Reply-all: everyone on their latest message stays on our answer (a person they looped in included).
   const recipients = replyAllRecipients(msg.text, deal.contact_email, OUR_MAIL_DOMAINS);
   const subject = `Re: ${msg.subject.replace(/^(?:\s*(?:re|fwd?|aw)\s*:\s*)+/i, "").trim() || `${brandDisplayName(deal.brand)} + a small room in New York`}`;
-  // A deal on the written plan is answered in the plan's own stored words, chosen by a model reading the whole reply.
-  if (await isPlanDeal(env, deal.id)) return planReply(env, { deal, msg, mid, words, subject, recipients, deps });
+  // A deal on the written plan gets no drafted answer: the card is held for Wren's full read, and no old drafter runs.
+  if (await isPlanDeal(env, deal.id)) return planReply(env, { deal, msg, mid, words, subject, recipients, intent: cls.kind === "REPLY" ? cls.intent : "QUESTION" });
   const rules = await wynnRules(env, deal.firm_scope);
   let intent: BrandReplyIntent = cls.kind === "REPLY" ? cls.intent : "QUESTION";
   let body: string;
@@ -1312,7 +1312,10 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     // The sample event answers their desk on another address: say so, and never call the desk's words the addressee's.
     const desk = r.kind === "SAMPLE_EVENT";
     const what = `Our ${doc.toLowerCase()} to ${asker.name} at ${brand}${about ? ` (${about})` : ""}.${desk ? ` Their team asked us to write to this address with what we do, where we post and what we have in mind; it has no prices.` : ""}`;
-    const lead = partnerRound
+    const waiting = r.held_reason === WAITING_FOR_WREN;
+    const lead = waiting
+      ? `${asker.name} at ${brand} replied. Waiting for Wren: no answer is written, so there is nothing to approve and nothing goes to them. Answer them yourself from your mailbox if it cannot wait, or reply "skip" to close this card.`
+      : partnerRound
       ? `${what} You both need to reply "approved": nothing goes to ${brand} until both of you do. Or reply with your notes.`
       : pricing
         ? `${what} Reply "approved" and it goes to you and Scooter for both of you to approve; nothing goes to ${brand} yet. Or reply with your notes.`
@@ -1341,14 +1344,14 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
         : r.report_text?.startsWith(STALE_SHEET_PREFIX) ? r.report_text.slice(STALE_SHEET_PREFIX.length).trim() : "Nothing in the words changed since you last saw it."
       : null;
     const laidOut = renderWynnDraftEmail({
-      brand, docName: doc, version, lead,
+      brand, docName: doc, version, lead, waiting,
       quote: partnerRound ? null : { label: `What ${desk ? `${brand}'s team` : asker.name} wrote (${herClock(r.received_at)})`, text: wordsOf(r.their_text) },
       changes: unchanged || version === 1 ? null : changes,
       unchangedNote,
-      reply: { to: asker.full, cc: cc.map((a) => personWords(a, r).full), subject: r.draft_subject, body: withBrandFooter(r.draft_body) },
+      reply: { to: asker.full, cc: cc.map((a) => personWords(a, r).full), subject: r.draft_subject, body: waiting ? "" : withBrandFooter(r.draft_body) },
       sheet, attachmentsWord: sheet ? (attachments.length ? "the PDF is attached to this email; it goes from the approved version" : "attached as a PDF when it goes") : null,
       extras, link: { label: `See the whole ${brand} story`, url: replyPageUrl(r.brand) }, ref, threadRef,
-      replyHint: 'Reply to this email with "approved" or your notes.',
+      replyHint: waiting ? 'Nothing to approve. Reply "skip" to close this card.' : 'Reply to this email with "approved" or your notes.',
       bothMustApprove: partnerRound && needed.length > 1,
     });
     const problems = draftEmailProblems(laidOut, ref, threadRef);
@@ -1518,6 +1521,7 @@ export async function applyBrandReplyApproval(
   for (const c of parsed.change) {
     const r = await rowOf(c.n);
     if (!r || r.state !== "NOTIFIED") continue;
+    if (await isPlanDeal(env, r.deal_id)) { lines.push(`${c.n} · ${brandDisplayName(r.brand)}: waiting for Wren, so nothing can be rewritten yet and your note was not saved`); continue; }
     // The standing parts of HER note are Wynn's rules from now on, for every later draft — this one included. A note
     // from Scooter changes this one draft; it does not become a standing rule.
     if (approverId === TLC_OWNER.firmUserId) learned += await learnRules(env, c.note, ref, firmScope);
@@ -1551,6 +1555,8 @@ export interface ReplyQueueItem {
   to: string; cc: string[]; subject: string; body: string; their_text: string; state: string; round: "OWNER" | "PARTNERS";
   pricing: boolean; needed: string[]; answered: string; held_reason: string | null; page_url: string | null; received_at: string;
   books_call: boolean;
+  /** No answer is written yet: nothing to approve, only to skip. */
+  waiting?: boolean;
 }
 
 /** Who has to approve a reply draft: her alone on round 1; her and each copied partner on round 2 (a priced draft). */
@@ -1579,7 +1585,7 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
     const { to, cc } = answerRecipients(r);
     out.push({
       id: r.id, deal_id: r.deal_id, event_id: r.event_id, event_month: r.event_month, brand: brandDisplayName(r.brand), kind: r.kind ?? null, intent: r.intent,
-      to, cc, subject: r.draft_subject, body: withBrandFooter(r.draft_body), their_text: theirGist(r.their_text), state: r.state,
+      to, cc, subject: r.draft_subject, body: r.held_reason === WAITING_FOR_WREN ? "" : withBrandFooter(r.draft_body), waiting: r.held_reason === WAITING_FOR_WREN, their_text: theirGist(r.their_text), state: r.state,
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
       answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: r.held_reason ?? null,
       page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot),
@@ -1629,6 +1635,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
   if (choice.decision === "notes") {
     const note = choice.note.trim();
     if (!note) return { ok: false, status: 400, detail: "write what to change" };
+    if (await isPlanDeal(env, r.deal_id)) return { ok: false, status: 409, detail: `${brand}: waiting for Wren, so nothing can be rewritten yet. Nothing was saved or sent.` };
     if (approverId === TLC_OWNER.firmUserId) await learnRules(env, note, `queue:${r.id}`, r.firm_scope);
     if (partnerRound) {
       const inputs = await recordInput({ approved: false, note });
@@ -2405,7 +2412,7 @@ ${thread.map((t) => `<div class="card mail${t.ours ? " us" : ""}"><div class="hd
 </details></section>
 ${version > 1 && changes.length ? `<section><h2>What changed since v${version - 1}</h2><ul>${changes.map((c) => `<li>${c.who ? `<b>${esc(c.who)}:</b> ` : ""}${c.note ? `"${esc(c.note)}" → ` : ""}${esc(c.done)}</li>`).join("")}</ul></section>` : ""}
 <section><h2>The reply (v${version})</h2><p class="sub">Word for word, as it would go.</p>
-<div class="card quote"><div class="sub">To: ${esc(asker.full)}${cc.length ? ` · Cc: ${esc(cc.map((a) => personWords(a, deal).full).join(", "))}` : ""}<br>${esc(r.draft_subject)}</div><br>${para(withBrandFooter(r.draft_body))}</div></section>
+<div class="card quote"><div class="sub">To: ${esc(asker.full)}${cc.length ? ` · Cc: ${esc(cc.map((a) => personWords(a, deal).full).join(", "))}` : ""}<br>${esc(r.draft_subject)}</div><br>${para(r.held_reason === WAITING_FOR_WREN ? "No answer is written yet." : withBrandFooter(r.draft_body))}</div></section>
 ${sheet ? `<section><h2>The pricing sheet (v${version})</h2><p class="sub">The full sheet ${esc(brand)} gets. The PDF is made from this, once you have both approved.</p>${embeddedSheet(sheet)}</section>` : ""}
 <section><h2>Version history</h2>${versions.length ? versions.map((v) => `<p style="margin:6px 0 0"><b>v${v.version}</b> · ${esc(herClock(v.sent_at))} · ${v.round === "PARTNERS" ? "to Sequoia and Scooter" : "to Sequoia"}${(() => { try { const c = changeLinesOf(JSON.parse(v.changes_json ?? "null")); return c.length ? `: ${esc(c.map((x) => `${x.who ? `${x.who}: ` : ""}${x.done}`).join("; "))}` : ""; } catch { return ""; } })()}</p>${v.version !== version ? `<details><summary>Show v${v.version} in full ▾</summary><div class="card">${para(withBrandFooter(v.draft_body))}</div></details>` : ""}`).join("") : `<p class="sub" style="margin:0">v${version} is the first version.</p>`}</section>
 <section><h2>To approve</h2><p style="margin:0">Reply to the email "approved", or with your notes. ${needed.length > 1 ? `Nothing goes to ${esc(brand)} until ${esc(namesOf(needed))} have both replied "approved". Wynn waits for both of you, applies every note (Scooter's wins when they conflict), and the next version comes back here.` : "Wynn applies every note and the next version comes back here."}</p></section>
