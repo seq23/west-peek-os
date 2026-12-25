@@ -8077,3 +8077,12 @@ The approval screen ran the email into one paragraph and did not show the follow
   refuse the free lane. Unreadable name records, a committed name still left after masking, and a masking error still
   refuse.
 - Tests only; no live row was changed and nothing was sent.
+
+## One-shot NeverBounce check of the sponsor addresses (25 Dec 2026)
+
+- `scripts/ops/check-sponsor-addresses.mjs` runs the send pass's own check (`tlcVolume.addressResult`, table
+  `tlc_address_check`) for the addresses in the private sponsor files. Without `--apply` it only counts.
+- It sends nothing, makes no deal and touches no follow-up. No migration and no Worker code changed.
+- Local tests with a fake NeverBounce, and one count-only run on the local database. It has not been run against
+  production and no credit has been spent.
+

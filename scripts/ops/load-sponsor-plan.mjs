@@ -9,7 +9,8 @@
  *
  * --list is the long sponsor list. One run loads one of its four evenings into one evening in the app; the price still
  * comes from --contacts. A person with no address, no published source for it, or no stored NeverBounce "valid" answer
- * is not loaded, and is counted. This script runs no address check of its own (each one costs a credit).
+ * is not loaded, and is counted. This script runs no address check of its own (each one costs a credit);
+ * check-sponsor-addresses.mjs buys and stores those answers first.
  *
  * Without --apply it only reads and says what it would do. Run it again any time: it adds nothing twice, and it never
  * overwrites words or a price already stored. Each deal is added held, given its words, then released, so the send pass

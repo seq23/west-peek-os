@@ -128,6 +128,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   guess is tried. Never several guesses at once. No answer yet means waiting. An unnamed deal has `tlc_deal.hold_reason = 'NEEDS_NAME'` and a HELD row saying
   why; an unnamed prospect stays listed and goes back to research. Contacts she gives, and addresses a brand's own reply
   sends us to, need no name.
+- **Checking the sponsor addresses before the plan is loaded (25 Dec 2026):** `load-sponsor-plan.mjs` loads only an
+  address with a stored NeverBounce "valid" answer, and the send pass (the other place one is bought) is off. From the
+  repository root: `npm run vault:run -- npx vite-node scripts/ops/check-sponsor-addresses.mjs --contacts <contacts.json>
+  --list <list.md>` counts what it would ask and spend; add `--apply` to ask NeverBounce and store the answers. It asks
+  only about people the loader could load (never a shared inbox, never a row with no published source), never about an
+  address already stored, sends nothing, makes no deal, and prints counts only. Exit 2 means something is not stored
+  yet; run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
   is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
   `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the
