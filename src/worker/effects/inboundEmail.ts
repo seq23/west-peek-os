@@ -12,6 +12,8 @@ import { notifyQuietly } from "../services/notifications";
 import { PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { ASSIGNING_PARTNERS, EMAILED_TASK_LIMITS, addressIn, mailAuthority } from "../../shared/intake/partnerAuthority";
 import { decodeHeader, mailOf, oneBigMailAtATime, pdfAttachments, readMail, requestAttachments, type Mail } from "./mail";
+import { chiefFor, chiefsAsked, isChiefAddress } from "../../shared/intake/chiefCc";
+import { chiefThreadFollowUp, noteReplyOnCard, openChiefCcAsk } from "../services/chiefCcAsks";
 import { askWhichCard, withoutSignatures, type RouteAs } from "../services/emailRouting";
 import { profileNotesIn, recordProfileNotes, refreshWorkingOn } from "../services/partnerProfile";
 import { threadTokensIn } from "../../shared/email/thread";
@@ -332,7 +334,7 @@ export interface InboundOptions {
 
 /** What a non-card handler in the door did with a message. */
 export interface DoorHandled {
-  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable";
+  by: "operating_control" | "chief_reminders" | "operations_paused" | "tlc_draft_reply" | "tlc_brand_reply" | "tlc_brand_reply_approval" | "tlc_send_pause" | "packet_decision" | "clarification" | "firm_self_test" | "firm_machine_mail" | "deck_start" | "unparseable" | "chief_sender" | "chief_thread";
   ref: string | null;
   detail: string;
 }
@@ -744,6 +746,11 @@ async function linkStoredMessage(env: Env, kept: KeptMessage, cardId: string | n
   await env.WP_OS_DB.prepare("UPDATE inbound_message SET work_card_id = ?2 WHERE id = ?1 AND work_card_id IS NULL")
     .bind(kept.rowId, cardId)
     .run();
+  // The partner who owns an open ask on this card has written back: its reminders stop.
+  const who = await env.WP_OS_DB.prepare("SELECT json_extract(mail_authority_json, '$.partner') AS partner FROM inbound_message WHERE id = ?1")
+    .bind(kept.rowId)
+    .first<{ partner: string | null }>();
+  if (who?.partner) await noteReplyOnCard(env, cardId, who.partner);
   // His email is read (and answered "Got it") on the next minute's tick, not up to five minutes later.
   await workSweepDueNow(env, new Date());
   /*
@@ -1148,6 +1155,21 @@ async function handleInboundEmailOnce(
     return;
   }
 
+  // A CHIEF NEVER ACTS ON A CHIEF'S MAIL (25 Dec 2026): kept above, recorded here, nothing else, so nothing can loop.
+  if (isChiefAddress(sender)) {
+    await appendEvent(env, {
+      eventType: "inbound_email.chief_sender",
+      actorType: "system",
+      actorId: "inbound_email",
+      objectType: "inbound_email",
+      objectId: `${message.from}:${subject}`.slice(0, 200),
+      firmScope,
+      payload: { from: sender, to: message.to, subject, stored: kept.key },
+    });
+    options.onHandled?.({ by: "chief_sender", ref: null, detail: "sent by a chief of staff; nothing acted on" });
+    return;
+  }
+
   /*
    * THE THREADING HEADERS, READ ONCE FOR BOTH SIZES (27 Sep 2026). They used to be read below the
    * oversize branch, so an oversize reply never saw them — see `handleIfReply` for what that cost.
@@ -1260,6 +1282,37 @@ async function handleInboundEmailOnce(
   const mail = kept.mail ?? null;
 
   /*
+   * A CHIEF COPIED OR TAGGED IS ASSIGNED (25 Dec 2026): "maybe the solution is to always cc our repsective chiefs of
+   * staff". Only an authenticated partner's mail is read this way. `threadCard` is set when the mail only copies a
+   * chief on a thread that chief already owns: it is filed there, with no second card and no second acknowledgement.
+   */
+  const written = authority.isAssignment && mail
+    ? withoutSignatures(writtenAndQuoted(`\r\n\r\n${mail.text}`, { inReplyTo, references, subject }).written)
+    : "";
+  const asked = authority.isAssignment
+    ? chiefsAsked({ to: message.headers.get("to"), cc: message.headers.get("cc"), envelopeTo: message.to, written: `${subject}\n${written}` })
+    : [];
+  const chiefOfStaff = authority.isAssignment ? chiefFor(authority.chiefOfStaff!, asked) : null;
+  const threadCard = async (): Promise<boolean> => {
+    if (!authority.isAssignment) return false;
+    const card = await chiefThreadFollowUp(env, {
+      headers: message.headers,
+      sender: authority.partnerAddress!,
+      intake: INTAKE_MAILBOX,
+      tagged: chiefsAsked({ written }).length > 0,
+    });
+    if (!card) return false;
+    await linkStoredMessage(env, kept, card);
+    options.onHandled?.({ by: "chief_thread", ref: card, detail: "filed on the open ask this thread already has" });
+    return true;
+  };
+  const ownAsk = async (cardId: string): Promise<void> => {
+    const chief = asked.length > 0 ? chiefOfStaff : null;
+    if (!chief) return;
+    await openChiefCcAsk(env, { cardId, chief, askedBy: authority.partnerAddress!, headers: message.headers, subject: strippedSubject(subject), written });
+  };
+
+  /*
    * A BIG MESSAGE IS NOT A REJECTED ONE. This dropped a real deck on the floor.
    *
    * Operator, 22 Aug 2026: "we got an updated deck for sensori overnight to os@joinwestpeek.com."
@@ -1348,11 +1401,12 @@ async function handleInboundEmailOnce(
       // THE SAME REPLY CHECK AS A SMALL MESSAGE, before any card is opened (27 Sep 2026): a
       // partner's oversize reply steers the card it answers and creates nothing new.
       kept.chiefRead = chiefReadOf(subject, mail);
+      if (await threadCard()) return;
       if (await handleIfReply(env, { message, subject, sender, raw: rawText, kept, inReplyTo, references, firmScope, quotedOnly: [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
       const cardId = await openAssignmentCard(env, {
         subject,
         partnerAddress: authority.partnerAddress!,
-        chiefOfStaff: authority.chiefOfStaff!,
+        chiefOfStaff: chiefOfStaff!,
         raw: rawText,
         mail,
         limits: EMAILED_TASK_LIMITS,
@@ -1363,6 +1417,7 @@ async function handleInboundEmailOnce(
         replyOnThread: options.replyOnThread ?? null,
       });
       await linkStoredMessage(env, kept, cardId);
+      await ownAsk(cardId);
       await appendEvent(env, {
         eventType: "inbound_email.received",
         actorType: "system",
@@ -1506,6 +1561,7 @@ async function handleInboundEmailOnce(
    * was refused is finished here; an ordinary email falls through to the ladder below.
    */
   kept.chiefRead = chiefReadOf(subject, mail);
+  if (await threadCard()) return;
   if (await handleIfReply(env, { message, subject, sender, raw, kept, inReplyTo, references, firmScope, quotedOnly: summary.quotedOnly ?? [], routeAs: options.routeAs ?? null, fromFirmMailbox: options.fromFirmMailbox, onHandled: options.onHandled })) return;
 
   /*
@@ -1581,11 +1637,11 @@ async function handleInboundEmailOnce(
     }
   }
 
-  if (summary.unrouted && authority.isAssignment) {
+  if (authority.isAssignment && (summary.unrouted || asked.length > 0)) {
     assignmentCardId = await openAssignmentCard(env, {
       subject: summary.subject,
       partnerAddress: authority.partnerAddress!,
-      chiefOfStaff: authority.chiefOfStaff!,
+      chiefOfStaff: chiefOfStaff!,
       raw,
       mail,
       limits: EMAILED_TASK_LIMITS,
@@ -1596,6 +1652,7 @@ async function handleInboundEmailOnce(
       replyOnThread: options.replyOnThread ?? null,
     });
     await linkStoredMessage(env, kept, assignmentCardId);
+    await ownAsk(assignmentCardId);
 
     /*
      * RECEIPT CONFIRMED IN THE OS, NOT BY EMAIL — a decision, not an omission.
@@ -1616,7 +1673,7 @@ async function handleInboundEmailOnce(
       .first<{ id: string }>();
     if (partnerUser) {
       // Who read it and who has it, from what happened: never a hand-over that did not.
-      const chief = authority.chiefOfStaff!;
+      const chief = chiefOfStaff!;
       const read = (await kept.chiefRead.answer()?.catch(() => null)) ?? null;
       const given = await env.WP_OS_DB.prepare("SELECT k.id, e.name FROM work_card k JOIN ai_employee e ON e.id = k.owner_id WHERE k.assigned_from_card_id = ?1 ORDER BY k.created_at DESC LIMIT 1")
         .bind(assignmentCardId)
@@ -1913,7 +1970,7 @@ async function handleInboundEmailOnce(
         dmarc: authority.verdict.dmarc,
         signing_domain: authority.verdict.signing_domain,
         partner: authority.partnerAddress,
-        chief_of_staff: authority.chiefOfStaff,
+        chief_of_staff: chiefOfStaff,
         refused_because: authority.reason || undefined,
       },
       ...(assignmentCardId ? { assignment_card_id: assignmentCardId } : {}),

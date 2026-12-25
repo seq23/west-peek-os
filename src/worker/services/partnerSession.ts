@@ -882,7 +882,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     ? await import("./supervision").then((m) => m.escalationsDue(env, card.firm_scope, new Date())).catch(() => null)
     : null;
   const reply = report.email_partner && report.reply ? report.reply : escalation?.lines.length ? "The team could not clear this in a working day." : null;
-  if (row.source !== "EMAIL" && reply && await reportAllowed()) {
+  // The chief already wrote to this partner with tell_partner in this turn: the same news does not go twice. A daily
+  // session still sends: its note carries the cost, run and not-cleared lines that tell_partner never does.
+  const toldAlready = !/ daily session$/.test(card.title) && !!(await env.WP_OS_DB.prepare(
+    `SELECT 1 FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'chief.told_partner'
+       AND julianday(created_at) >= julianday(?3)
+       AND (lower(json_extract(payload_json, '$.to')) = ?2 OR instr(lower(COALESCE(json_extract(payload_json, '$.cc'), '')), '"' || ?2 || '"') > 0)`)
+    .bind(card.id, row.requested_by.trim().toLowerCase(), run.created_at).first());
+  if (row.source !== "EMAIL" && reply && !toldAlready && await reportAllowed()) {
     const who = await whoWorks(env, card.owner_id);
     const spend = / daily session$/.test(card.title)
       ? await chiefDailySpendSummary(env, card.firm_scope).then((s) => s.line).catch(() => null)
