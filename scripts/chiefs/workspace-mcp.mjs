@@ -100,6 +100,11 @@ server.registerTool("reminders", {
   inputSchema: { op: z.enum(["stop", "restart", "status"]) },
 }, (args) => request("reminders", args));
 
+server.registerTool("brand_emails", {
+  description: "TLC brand emails. op off stops them, only when your partner or Sequoia says to stop or turn off the brand emails or drip campaigns. Status reads whether they are on. There is no on: they are on by default, and a partner turns them back on from the Learning Club page.",
+  inputSchema: { op: z.enum(["off", "status"]) },
+}, (args) => request("brand_emails", args));
+
 server.registerTool("chief_asks", {
   description: "Unified follow-through ledger for Wren & Walker: op log (record an open ask with optional next_chase_at in Central time), op remind (set a one-off dated reminder in Central time, e.g. remind_at '2026-12-12' or 'on the 12th'), op list (list open asks/reminders), op due (list due chases/reminders), op complete (mark done with required proof; for venue bookings pass structured booking with confirmation_number, cancellation_policy, venue, date_central, channel, and card_hold_required false), op cancel (cancel with reason). For Walker, mutating ops require Scooter's typed yes.",
   inputSchema: {

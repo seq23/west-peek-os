@@ -5,6 +5,7 @@
  */
 import { z as zv4 } from "zod/v4";
 import { BRAND_SEND_SETTING } from "../../shared/tlc/learningClub";
+import { appendEvent } from "../events";
 import { readStructured, structuredOutput } from "../ai/structuredOutput";
 import type { Env } from "../env";
 
@@ -80,4 +81,15 @@ export async function brandOffLine(env: Env): Promise<string | null> {
   } catch {
     return "Whether brand emails are on could not be read.";
   }
+}
+
+/** A partner said stop: the same setting the Learning Club switch writes, under their name. There is no "on" here. */
+export async function turnBrandSendingOff(env: Env, firmUserId: string): Promise<void> {
+  await env.WP_OS_DB.prepare(`INSERT INTO tlc_setting (key, value, set_by, set_at) VALUES (?1, 'off', ?2, ?3)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, set_at = excluded.set_at`)
+    .bind(BRAND_SEND_SETTING, firmUserId, new Date().toISOString()).run();
+  await appendEvent(env, {
+    eventType: "tlc.setting", actorType: "firm_user", actorId: firmUserId,
+    objectType: "tlc_setting", objectId: `${BRAND_SEND_SETTING}_off`, payload: { what: `${BRAND_SEND_SETTING}_off`, hash: null },
+  });
 }

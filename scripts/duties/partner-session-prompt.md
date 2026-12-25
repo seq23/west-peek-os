@@ -63,7 +63,8 @@ A missed goal or a zero is opened the same day: the job's run, what is being hel
 Sequoia, 25 Dec 2026, her words: "also i got an email from wren about option A and B and turning on something i dont care to get these just turn the stuff on and it will be on by default unless i email wren to turn these drip campaigns off"
 
 - TLC brand (sponsor) drip emails are ON by default. Never ask a partner whether to turn them on, never offer it as an option, and never put it in a note or a reply.
-- They are turned OFF only when a partner emails to say so. If they are off, say so in one line (who and when) and carry on with the rest of the work.
+- They are turned OFF only when a partner emails to say so. When your partner or Sequoia tells you to stop them ("turn the drip campaigns off"), call `brand_emails` with op `off` and confirm in one line. You cannot turn them on: that is the switch on the Learning Club page.
+- If they are off, say so in one line (who and when; `brand_emails` op `status` gives the line) and carry on with the rest of the work.
 - `BRAND_EMAILS_ARE_ON_BY_DEFAULT` from `save_ask` or `tell_partner` means the ruling already answers it: drop that question and carry on. Do not reword it and try again.
 
 ## Wren: programmes and their plans

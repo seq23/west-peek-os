@@ -29,7 +29,7 @@ import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
-import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED } from "./brandSendAsk";
+import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
 import { passStuckCard } from "./workSweep";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
@@ -152,7 +152,10 @@ const localActionSchema = leaseSchema.extend({
     code: z.string().regex(/^[A-Z0-9_]{1,60}$/).optional(),
   }).strict().refine((a) => a.phase === "check" || (a.call_id !== undefined && a.outcome !== undefined), "finish needs call_id and outcome"),
 }).strict();
-const requestSchema = z.union([localActionSchema, sendReplySchema, rsvpSchema, remindersSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+// TLC brand emails: a chief may read the switch and turn it OFF for a partner who says so (owner ruling 25 Dec 2026).
+// There is no "on": turning brand emails on stays the partner's own switch on the Learning Club page.
+const brandEmailsSchema = leaseSchema.extend({ tool: z.literal("brand_emails"), args: z.object({ op: z.enum(["off", "status"]) }).strict() }).strict();
+const requestSchema = z.union([localActionSchema, sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -179,7 +182,7 @@ async function chiefOnLease(env: Env, input: Lease) {
  * the firm-only note to the partners (tell_partner). Every account, mail, calendar, Drive, browser, team and worker
  * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply.
  */
-export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders"];
+export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails"];
 async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
   const row = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
     .bind(input.run_id).first<{ requested_by_email: string | null }>();
@@ -475,6 +478,20 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const by = PARTNERS.find((partner) => partner.email.toLowerCase() === asker)?.firmUserId ?? asker;
       await setChiefSwitch(ctx.env, chief, "reminders_off", op === "stop", by);
       return reply({ ok: true, reminders_off: op === "stop" });
+    }
+    if (input.tool === "brand_emails") {
+      if (input.args.op === "off") {
+        // A partner's own email or page message only: never a scheduled turn or the other chief's hand-off.
+        const source = await turnSource(ctx.env, input);
+        const card = await ctx.env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
+          .bind(input.run_id).first<string>("requested_by_email");
+        const asker = (card ?? "").trim().toLowerCase() || chiefSessionFor(chief)!.principal.email.toLowerCase();
+        const partner = PARTNERS.find((p) => p.email.toLowerCase() === asker);
+        if ((source !== "EMAIL" && source !== "PAGE") || !partner) return refused("PARTNER_TASK_REQUIRED", 403);
+        await turnBrandSendingOff(ctx.env, partner.firmUserId);
+      }
+      const off = await brandOffLine(ctx.env);
+      return reply({ ok: true, brand_emails: off ? "off" : "on", line: off ?? "Brand emails are on." });
     }
     if (input.tool === "send_reply") {
       const source = await turnSource(ctx.env, input);
