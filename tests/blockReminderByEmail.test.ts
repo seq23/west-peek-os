@@ -3,6 +3,11 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import { resurfaceStaleBlocks } from "../src/worker/services/blocks";
 import { remindRequesterByEmail } from "../src/worker/services/webPropertyChange";
+import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
+import { reportRun } from "../src/worker/ai/subscriptionSeats";
+import { handleRequest } from "../src/worker/index";
+import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { ringChiefs } from "../src/worker/services/workSweep";
 
 /**
  * A BLOCK REMINDER REACHES AN EMAILED REQUESTER BY EMAIL (9 Oct 2026).
@@ -230,5 +235,80 @@ describe("D8: a reminder never asks about a pull request that is no longer open"
     await resurfaceStaleBlocks(env, NOW);
     expect(sent).toHaveLength(1);
     expect(await inApp(D8_UNREAD)).toBe(1);
+  });
+});
+
+describe("a card waiting on a partner's preview approval is a normal wait: one request, never a second from the chief (25 Dec 2026)", () => {
+  const GREEN = "2026-10-07T19:59:00.000Z";
+  const device = "mac-preview-wait";
+  const previewNotice = (sentOk: boolean) => env.WP_OS_DB.prepare(
+    "INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, message_id, sent, detail, sent_at) VALUES (?1, ?2, 'PREVIEW', ?3, ?4, ?5, ?6, ?7, '2026-10-07T20:00:01.000Z')",
+  ).bind(`wcn_${crypto.randomUUID()}`, CARD, GREEN, SCOOTER, ROOT_TOKEN, sentOk ? 1 : 0, sentOk ? "sent" : "send failed: refused").run();
+
+  /** The sweep rings the chief; the chief's turn is parked and the Mac claims it. */
+  async function chiefTurn() {
+    // Each case is its own hand-off: an earlier case's turn is over.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE kind = 'PARTNER_SESSION'").run();
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
+    // The chief's reminders are on here, so the refusal under test is this card's own and not the switch's.
+    await env.WP_OS_DB.prepare("DELETE FROM chief_setting WHERE key = 'reminders_off'").run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET blocked_at = ?2 WHERE id = ?1").bind(CARD, new Date().toISOString()).run();
+    await ringChiefs(env, new Date(), 10);
+    const turn = (await env.WP_OS_DB.prepare(
+      `SELECT c.id, c.title, s.request_text AS words FROM event_record e JOIN work_card c ON c.id = json_extract(e.payload_json, '$.chief_card')
+         JOIN partner_session s ON s.work_card_id = c.id WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed' AND c.state NOT IN ('DONE', 'CANCELLED')`,
+    ).bind(CARD).first<{ id: string; title: string; words: string }>())!;
+    expect(turn, "the chief still watches the card").toBeTruthy();
+    await work(turn.id);
+    const run = (await env.WP_OS_DB.prepare("SELECT id FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(turn.id).first<{ id: string }>())!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1").bind(run.id, device, new Date().toISOString()).run();
+    return { ...turn, runId: run.id };
+  }
+  const work = async (id: string) => runPartnerSessionCard(env, (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(id).first()) as never);
+  const tellScooter = async (runId: string) => {
+    const res = await handleRequest(new Request("https://fixture.example/api/subscription-seats/chief-tool", {
+      method: "POST", headers: { "x-wpos-dev-user": SUBSCRIPTION_CLAIMER_EMAIL, "content-type": "application/json" },
+      body: JSON.stringify({ run_id: runId, device_id: device, attempt_count: 1, tool: "tell_partner",
+        args: { to: [SCOOTER], what: "the voting page", summary: "The voting page preview needs your approval.", points: ["Reply approved."] } }),
+    }), env);
+    return (await res.json()) as { ok: boolean; code?: string };
+  };
+
+  it("the turn calls it a normal wait, and neither its note nor its report asks the partner again, before or after the answer", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    await previewNotice(true);
+    const turn = await chiefTurn();
+    expect(turn.words).toMatch(/^NORMAL PARTNER WAIT/);
+    expect(turn.words).not.toMatch(/STUCK CARD/);
+    expect(await tellScooter(turn.runId)).toMatchObject({ ok: false, code: "PARTNER_ALREADY_ASKED" });
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', block_answer = 'approved', block_answered_at = ?2 WHERE id = ?1").bind(CARD, new Date().toISOString()).run();
+    expect(await tellScooter(turn.runId), "answered: still nothing to ask").toMatchObject({ ok: false, code: "PARTNER_ALREADY_ASKED" });
+    const report = { phase: "SESSION", status: "ok", email_partner: true, reply: "The preview needs your approval.",
+      asks: [{ words: "Approve the voting page preview?", status: "QUESTION", why: "waits on you", options: ["approve", "change"] }] };
+    expect((await reportRun(env, { runId: turn.runId, deviceId: device, outputText: JSON.stringify(report) })).accepted).toBe(true);
+    expect((await work(turn.id)).finished, "the watch ends; it never waits on a question nobody was sent").toBe(true);
+    expect(sent.filter((m) => m.to === SCOOTER), "the preview email stays the one request").toHaveLength(0);
+  });
+
+  it("a finished watch that asks to email its partner stays quiet too", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    await previewNotice(true);
+    const turn = await chiefTurn();
+    const report = { phase: "SESSION", status: "ok", email_partner: true, reply: "The preview needs your approval.", asks: [{ words: "Watch the card", status: "DONE", why: "link opens" }] };
+    expect((await reportRun(env, { runId: turn.runId, deviceId: device, outputText: JSON.stringify(report) })).accepted).toBe(true);
+    expect((await work(turn.id)).finished).toBe(true);
+    expect(sent.filter((m) => m.to === SCOOTER)).toHaveLength(0);
+  });
+
+  it("a preview email that never left is still a stuck card, and the chief may write", async () => {
+    await seedBlocked(CARD, SCOOTER);
+    await previewNotice(false);
+    const turn = await chiefTurn();
+    expect(turn.words).toMatch(/^STUCK CARD/);
+    expect((await tellScooter(turn.runId)).code).not.toBe("PARTNER_ALREADY_ASKED");
+    const report = { phase: "SESSION", status: "ok", email_partner: true, reply: "The preview is ready and its email did not go.", asks: [{ words: "Find the cause", status: "DONE", why: "found" }] };
+    expect((await reportRun(env, { runId: turn.runId, deviceId: device, outputText: JSON.stringify(report) })).accepted).toBe(true);
+    expect((await work(turn.id)).finished).toBe(true);
+    expect(sent.filter((m) => m.to === SCOOTER)).toHaveLength(1);
   });
 });

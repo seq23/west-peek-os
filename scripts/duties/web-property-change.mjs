@@ -66,7 +66,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { askNow, landEnv, landWithTheYes, withMergedFacts } from "./lib/merge-gate.mjs";
+import { askNow, landEnv, landWithTheYes, mergeFact, withMergedFacts } from "./lib/merge-gate.mjs";
 import { CLOUDFLARE_ACCOUNT_ID, PAGES_ENVIRONMENTS, classify, proofLine, readRequests } from "./lib/pages-delivery.mjs";
 import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, envForRepoRun, seatAccountNote, seatTokenPresent, strippedNote, vaultLookup } from "../lib/vault-env.mjs";
 import { plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
@@ -2039,9 +2039,10 @@ async function runPhase(job, ctx) {
     const land = path.join(homedir(), "bin", "land");
     if (!existsSync(land)) return { phase, status: "failed", reason: `${land} is not on this Mac` };
     // A partner may have said stop since this was queued: asked before the model's turn is spent on it.
-    if ((await prStateOf(job.pr.url))?.state !== "MERGED") {
+    const seen = await prStateOf(job.pr.url);
+    if (seen?.state !== "MERGED") {
       const may = await askNow(process.env, ctx.land);
-      if (!may.may) return { phase, status: "failed", reason: `NAMED STOP [${may.taken ? "YES_TAKEN_BACK" : "YES_NOT_CONFIRMED"}] nothing was merged: ${may.why}` };
+      if (!may.may) return { phase, status: "failed", reason: `NAMED STOP [${may.taken ? "YES_TAKEN_BACK" : "YES_NOT_CONFIRMED"}] ${mergeFact(seen)}: ${may.why}` };
     }
     // 28 Nov 2026 (wc_59ef2d40): THE LINES land READS ARE WRITTEN BEFORE IT RUNS, never discovered by its stop.
     const lined = await landLinesFirst({ job, names, jobDir, packageDir, attachments, ctx, progress, land });
@@ -2211,8 +2212,8 @@ async function runPhase(job, ctx) {
       // What is still missing after this rebuild, re-checked against the re-mapped package (0237).
       ...(Array.isArray(result.missing_materials) ? { missing_materials: result.missing_materials } : {}),
       ...(Array.isArray(result.filled_materials) ? { filled_materials: result.filled_materials } : {}),
-      // 15 Nov 2026: what the built pages still SHOW as not done, read from their text (never a class name).
-      visible_placeholders: visiblePlaceholders(pageTextsOf(names.worktree)).slice(0, 50),
+      // 15 Nov 2026: what the pages this change adds or edits still SHOW as not done, read from their text (never a class name).
+      visible_placeholders: (await placeholdersOfChange(names.worktree, changedFiles)).slice(0, 50),
       ...carried,
       reason: checks.state === "GREEN" ? undefined : checks.state === "CONFLICT" ? `${pr.url} conflicts with main, so GitHub runs no checks on it: merge origin/main into the branch, keep main's landed changes, and push` : `checks are ${checks.state} on ${pr.url}`,
       notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim(),
@@ -2341,8 +2342,23 @@ function sourceTexts(root, max = 400) {
   return out;
 }
 
-/** The site's pages and components (what a visitor is shown), never its scripts, tests or docs. */
-function pageTextsOf(worktree) {
+/**
+ * THE PLACEHOLDERS THIS CHANGE SHIPS WITH (25 Dec 2026): only pages the branch adds or edits against main are read, so
+ * a "to come" line already live on a page nobody touched is never reported as this change's. The branch's own diff
+ * decides; when git cannot give it, the PR's file list; with neither, every page is read rather than none.
+ */
+export async function placeholdersOfChange(worktree, prFiles = []) {
+  let files = Array.isArray(prFiles) ? prFiles : [];
+  try {
+    files = (await sh("git", ["-C", worktree, "diff", "--name-only", "-z", "origin/main...HEAD"], { maxBuffer: 64 * 1024 * 1024 })).stdout.split("\0").filter(Boolean);
+  } catch {
+    /* no diff against main: the PR's own list */
+  }
+  return visiblePlaceholders(pageTextsOf(worktree, files.length ? new Set(files) : null));
+}
+
+/** The site's pages and components (what a visitor is shown), never its scripts, tests or docs. `only`: these paths alone. */
+function pageTextsOf(worktree, only = null) {
   const out = [];
   const skip = new Set(["node_modules", ".git", "scripts", "tests", "test", "e2e", "docs", ".wrangler", "coverage", "functions", "workers"]);
   const walk = (dir, depth) => {
@@ -2357,6 +2373,7 @@ function pageTextsOf(worktree) {
       if (e.isDirectory()) {
         if (!skip.has(e.name) && !e.name.startsWith(".")) walk(path.join(dir, e.name), depth + 1);
       } else if (/\.(html?|jsx|tsx|astro|vue|svelte)$/.test(e.name) && !/\.(test|spec)\./.test(e.name)) {
+        if (only && !only.has(path.relative(worktree, path.join(dir, e.name)).split(path.sep).join("/"))) continue;
         try {
           if (statSync(path.join(dir, e.name)).size <= 512 * 1024) out.push(readFileSync(path.join(dir, e.name), "utf8"));
         } catch {

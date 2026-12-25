@@ -12,16 +12,15 @@
  */
 import { partnerByName } from "../registry/partners";
 
-/** The one refusal that is the developer's to clear from the first minute: her own hand review of the PR. */
-export const HAND_REVIEW_REFUSAL = "waits on the developer's hand review";
+/** The work is finished and its pull request waits on a reviewer's PASS, which no retry of the landing can give. */
+export const WAITS_ON_REVIEW = "the pull request waits on a review";
 
 /** Refusals a rebuild with the same input cannot clear. Each was a real repeat in the 30-day read. */
 export const FIXED_REFUSALS: readonly { name: string; re: RegExp }[] = [
   { name: "wrong target repo", re: /WRONG_TARGET_REPO|Wrong target repo on the card/i },
   { name: "repo not checked out", re: /is not checked out and the registry names no GitHub repo/i },
   { name: "waits on the partner before deploy", re: /NAMED STOP \[PRE_LAND_CHECK\]/i },
-  // Only the developer's hand review clears it (25 Dec 2026): a rebuild opens the same PR and meets the same wall.
-  { name: HAND_REVIEW_REFUSAL, re: /NAMED STOP \[LAND_NEEDS_REVIEWER\]/i },
+  { name: WAITS_ON_REVIEW, re: /NAMED STOP \[LAND_NEEDS_REVIEWER\]/i },
 ];
 
 /** The fixed refusal this failure is, or null when another try may clear it. Pure. */
@@ -58,15 +57,20 @@ export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: st
   const room = 100 - STUCK_SUBJECT_PREFIX.length - 1;
   const subject = `${STUCK_SUBJECT_PREFIX} ${title.length > room ? `${title.slice(0, room - 1)}…` : title}`;
   const tries = a.attempts === 1 ? "1 try" : `${a.attempts} tries`;
+  // A PR waiting on its review is finished work: the alarm says that, and never repeats the card's "could not get this done".
+  const review = a.refusal === WAITS_ON_REVIEW;
+  const headline = review ? `The work on "${title}" is finished and its pull request waits on a review.` : `${a.employee} cannot finish "${title}".`;
+  const why = review ? "The pull request needs a fresh reviewer's PASS. Once that is on it, release the card and the landing runs again." : a.why;
+  const whyLabel = review ? "What it needs:" : "What the card says:";
   const stopLine = a.refusal
     ? `Stopped after ${tries}: "${a.refusal}" is a refusal another try cannot clear, so it was not retried.`
     : `Stopped after ${tries}.`;
   const last = a.lastFailure.trim().slice(0, 1500);
   const text = [
-    `STUCK. ${a.employee} cannot finish "${title}". It is waiting on you, the developer.`,
+    `STUCK. ${headline} It is waiting on you, the developer.`,
     "",
     stopLine,
-    `What the card says: ${a.why}`,
+    `${whyLabel} ${why}`,
     "",
     "What the last try reported:",
     last || "(nothing was reported)",
@@ -76,9 +80,9 @@ export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: st
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:640px">
 <div style="background:#c62828;color:#ffffff;padding:18px 20px;border-radius:6px 6px 0 0;font-size:22px;font-weight:800;letter-spacing:.5px">🔴 STUCK — NEEDS YOU</div>
 <div style="border:3px solid #c62828;border-top:0;padding:16px 20px;border-radius:0 0 6px 6px">
-<p style="font-size:17px;margin:0 0 12px;color:#b71c1c"><strong>${esc(a.employee)} cannot finish "${esc(title)}".</strong> It is waiting on you, the developer.</p>
+<p style="font-size:17px;margin:0 0 12px;color:#b71c1c"><strong>${esc(headline)}</strong> It is waiting on you, the developer.</p>
 <p style="margin:0 0 8px">${esc(stopLine)}</p>
-<p style="margin:0 0 8px"><strong>What the card says:</strong> ${esc(a.why)}</p>
+<p style="margin:0 0 8px"><strong>${whyLabel}</strong> ${esc(why)}</p>
 <p style="margin:12px 0 4px"><strong>What the last try reported:</strong></p>
 <pre style="white-space:pre-wrap;background:#fff5f5;border-left:4px solid #c62828;padding:10px;font-size:13px;margin:0 0 14px">${esc(last || "(nothing was reported)")}</pre>
 <a href="${esc(a.cardUrl)}" style="display:inline-block;background:#c62828;color:#ffffff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:4px">Open the card</a>

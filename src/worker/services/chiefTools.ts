@@ -640,6 +640,10 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       if (source !== "HANDOFF" && !chiefMayChange(chief, source) && !await stuckCardOfTurn(ctx.env, chief, input)) return refused("PARTNER_YES_REQUIRED", 403);
       if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off) return refused("REMINDERS_OFF", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      // The preview email already asked this partner: a turn watching that wait never sends the question again.
+      const asked = card ? await (await import("./webPropertyChange")).partnerAlreadyAsked(ctx.env, card) : null;
+      const to: unknown = input.args.to;
+      if (asked && Array.isArray(to) && to.some((address) => String(address).trim().toLowerCase() === asked)) return refused("PARTNER_ALREADY_ASKED", 409);
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);
     }

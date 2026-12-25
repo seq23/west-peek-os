@@ -4,7 +4,7 @@ import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { handStuckToChief, ringChiefs, stuckChiefFor, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
-import { DEVELOPER_ALARM_TO, HAND_REVIEW_REFUSAL, STUCK_SUBJECT_PREFIX, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
+import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
 
 /**
  * Owner, 14 Dec 2026: "if something is stuck we should get an email (well me the developer should get an emaiL)" …
@@ -12,17 +12,18 @@ import { DEVELOPER_ALARM_TO, HAND_REVIEW_REFUSAL, STUCK_SUBJECT_PREFIX, fixedRef
  * Root read, 14 Nov-14 Dec: cards ran 14 and 11 tries on refusals that said the same thing every time.
  */
 
+/** What a LAND that only a reviewer can clear reports (scripts/duties/web-property-change.mjs, `landLinesFirst`). */
+const NEEDS_REVIEWER = "LAND failed: NAMED STOP [LAND_NEEDS_REVIEWER] PR #7 is in a review class and waits on a fresh reviewer's PASS (REVIEW_PASS_MISSING), which the builder never signs";
+
 describe("fixed refusals are named", () => {
   it("names the refusals that never change on a retry, and nothing else", () => {
     expect(fixedRefusal("WRONG_TARGET_REPO: the card names seq23/x")).not.toBeNull();
     expect(fixedRefusal("PLAN: repo foo is not checked out and the registry names no GitHub repo")).not.toBeNull();
     expect(fixedRefusal("NAMED STOP [PRE_LAND_CHECK] preview not reachable")).not.toBeNull();
+    expect(fixedRefusal(NEEDS_REVIEWER)).toBe(WAITS_ON_REVIEW);
     expect(fixedRefusal("the model timed out")).toBeNull();
     expect(fixedRefusal("")).toBeNull();
     expect(fixedRefusal(null)).toBeNull();
-  });
-  it("a land that waits on the developer's hand review is fixed: no retry can clear it", () => {
-    expect(fixedRefusal("NAMED STOP [LAND_NEEDS_REVIEWER] PR #12 is in a review class")).toBe(HAND_REVIEW_REFUSAL);
   });
 });
 
@@ -47,6 +48,14 @@ describe("the alarm email", () => {
     expect(mail.html).not.toContain("<script>x</script>");
     expect(mail.text).toContain("LAND failed");
   });
+  it("a landing that waits on a review says so, never that the work could not be done (25 Dec 2026)", () => {
+    const review = stuckAlarmEmail({ employee: "Porter", title: "Synthetic site change", attempts: 1, why: "Porter tried once and could not get this done.",
+      lastFailure: NEEDS_REVIEWER, refusal: fixedRefusal(NEEDS_REVIEWER), cardUrl: "https://os.joinwestpeek.com/#/work/wc_2" });
+    for (const body of [review.text, review.html]) {
+      expect(body).toMatch(/is finished and its pull request waits on a review/);
+      expect(body).not.toMatch(/cannot finish|could not get this done/);
+    }
+  });
   it("goes to her two developer addresses (her ruling: these may be in the repo)", () => {
     expect([...DEVELOPER_ALARM_TO].sort()).toEqual(["seq.taylor@gmail.com", "sequoia@westpeek.ventures"]);
   });
@@ -61,6 +70,22 @@ describe("the sweep on a fixed refusal", () => {
     env = makeTestEnv(t.db);
   });
   afterAll(async () => disposeTestDb(t));
+
+  it("a LAND that waits on a reviewer blocks at attempt 1 and is never run again (25 Dec 2026)", async () => {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Landing waits on a review", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    let runs = 0;
+    const general = async (_e: Env, _c: unknown, id: string) => {
+      if (id === c.id) runs++;
+      return { finished: false, blocked: false, detail: NEEDS_REVIEWER, steps: [] };
+    };
+    const out = await sweepOnce(env, new Date(NOW.getTime() - 7200_000), { general });
+    expect(out.card?.id).toBe(c.id);
+    expect(out.outcome, out.summary).toBe("BLOCKED");
+    await sweepOnce(env, new Date(NOW.getTime() - 3600_000), { general });
+    expect(runs).toBe(1);
+    const row = await env.WP_OS_DB.prepare("SELECT state, work_attempts FROM work_card WHERE id = ?1").bind(c.id).first<{ state: string; work_attempts: number }>();
+    expect(row).toEqual({ state: "BLOCKED", work_attempts: 1 });
+  });
 
   it("blocks on the first try and records the developer alarm once", async () => {
     const c = await createWorkCardInternal(env, sweepIdentity(), {
@@ -142,7 +167,7 @@ describe("the sweep on a fixed refusal", () => {
     const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Waits on a hand review", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
     const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
     const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
-    await handStuckToChief(env, { ...card, requested_by_email: scooter }, { employee: "Wyatt", why: "stopped at the land step", detail: "stopped", refusal: HAND_REVIEW_REFUSAL }, new Date(NOW.getTime() + 700_000));
+    await handStuckToChief(env, { ...card, requested_by_email: scooter }, { employee: "Wyatt", why: "stopped at the land step", detail: "stopped", refusal: WAITS_ON_REVIEW }, new Date(NOW.getTime() + 700_000));
     const turn = await env.WP_OS_DB.prepare(
       "SELECT s.request_text AS words FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'",
     ).bind(c.id).first<{ words: string }>();

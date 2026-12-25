@@ -308,14 +308,30 @@ export function stuckChiefFor(card: Pick<SweepCard, "kind" | "requested_by_email
 export function blockReasonKey(a: { why: string; refusal: string | null }): string {
   return a.refusal ?? a.why.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim().slice(0, 200);
 }
+
+/**
+ * A CARD WAITING ON A PARTNER'S PREVIEW APPROVAL IS NOT STUCK (25 Dec 2026). It went to the chief as a STUCK CARD, and the
+ * chief emailed the partner a second request for the approval the preview email had already asked for. The chief still
+ * watches it; the turn says what it is, and `partnerAlreadyAsked` refuses the second email.
+ */
+function partnerWaitWords(card: Pick<SweepCard, "id" | "title">, employee: string, asked: string): string {
+  const name = partnerByEmail(asked)?.firstName ?? "the partner";
+  return [
+    `NORMAL PARTNER WAIT — watch it, nothing is broken. "${card.title}" (${card.id}, owner ${employee}) is built and waits for ${name}'s word on the preview.`,
+    `The preview email already asked ${name}, and its reminders go by themselves. Do not email ${name} about this card: no second request for the approval, before or after the answer. A note to ${name} from this turn is refused.`,
+    `Do this: check that the preview link opens and the pull request is still open. If either is broken, route the fix to Porter. If both are fine, there is nothing to do; say so and finish.`,
+  ].join("\n\n");
+}
+
 export async function handStuckToChief(
   env: Env,
   card: SweepCard,
-  a: { employee: string; why: string; detail: string; refusal: string | null },
+  /** `partnerWait`: the partner who already holds this card's preview email (`previewAskStands`), when that is all it waits on. */
+  a: { employee: string; why: string; detail: string; refusal: string | null; partnerWait?: string | null },
   now: Date,
 ): Promise<boolean> {
   const chief = stuckChiefFor(card);
-  const words = [
+  const words = a.partnerWait ? partnerWaitWords(card, a.employee, a.partnerWait) : [
     `STUCK CARD — yours to tail until it is DONE. "${card.title}" (${card.id}, owner ${a.employee}) is blocked after ${card.work_attempts} tr${card.work_attempts === 1 ? "y" : "ies"}.`,
     `What the card says: ${a.why}`,
     a.refusal ? `It stopped on a fixed refusal (${a.refusal}): trying it again unchanged will fail the same way.` : "",
@@ -342,7 +358,7 @@ export async function handStuckToChief(
   let out: { ok: true; card: string; already?: true } | { ok: false; code: string };
   if (openTurn?.id) out = { ok: true, card: openTurn.id, already: true };
   else {
-    out = await fileChiefTurnOnce(env, chief, `Stuck: ${card.title}`, words, card.firm_scope);
+    out = await fileChiefTurnOnce(env, chief, `${a.partnerWait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope);
   }
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed",
@@ -351,7 +367,7 @@ export async function handStuckToChief(
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { to: chief, at: now.toISOString(), reason, ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
+    payload: { to: chief, at: now.toISOString(), reason, ok: out.ok, ...(a.partnerWait ? { partner_wait: a.partnerWait } : {}), ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
   }).catch(() => undefined);
   return out.ok;
 }
@@ -373,16 +389,17 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
         AND json_extract(e.payload_json, '$.to') = ?2 AND t.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`,
   ).bind(cardId, to).first<{ id: string }>();
   if (open?.id) return { ok: true, card: open.id, already: true } as const;
-  const words = [
+  const wait = await (await import("./webPropertyChange")).previewAskStands(env, cardId);
+  const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait)}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
     `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is blocked.`,
     `Their note:\n${parsed.data.words}`,
     "Find the cause, open the draft pull request for a code or setup fault, and tell the partner what is happening and when to expect it.",
   ].join("\n\n");
-  const out = await fileChiefTurnOnce(env, to, `Stuck: ${card.title}`, words, card.firm_scope);
+  const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope);
   if (!out.ok) return out;
   await appendEvent(env, {
     eventType: "work_card.stuck_chief_handed", actorType: "ai_employee", actorId: from, objectType: "work_card", objectId: cardId,
-    firmScope: card.firm_scope, payload: { to, at: now.toISOString(), ok: true, chief_card: out.card, passed_by: from },
+    firmScope: card.firm_scope, payload: { to, at: now.toISOString(), ok: true, chief_card: out.card, passed_by: from, ...(wait ? { partner_wait: wait } : {}) },
   });
   return { ok: true, card: out.card } as const;
 }
@@ -404,13 +421,15 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
       ORDER BY c.blocked_at ASC LIMIT ?2`,
   ).bind(dayAgo, limit, PARTNER_SESSION_KIND).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
   let n = 0;
+  const { previewAskStands } = await import("./webPropertyChange");
   for (const card of cards.results ?? []) {
     const last = await env.WP_OS_DB.prepare(
       "SELECT json_extract(payload_json, '$.detail') AS d FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.swept' ORDER BY created_at DESC LIMIT 1",
     ).bind(card.id).first<{ d: string | null }>();
     const detail = last?.d ?? card.block_raw ?? "";
     const why = card.next_action ?? card.block_reason ?? "it is blocked";
-    if (await handStuckToChief(env, card, { employee: await employeeName(env, card.owner_id), why, detail, refusal: fixedRefusal(detail) }, now).catch(() => false)) n++;
+    const partnerWait = await previewAskStands(env, card.id).catch(() => null);
+    if (await handStuckToChief(env, card, { employee: await employeeName(env, card.owner_id), why, detail, refusal: fixedRefusal(detail), partnerWait }, now).catch(() => false)) n++;
   }
   // A failed scheduled job is a stop too: the newest failures of the last day, once each.
   const jobs = await env.WP_OS_DB.prepare(
