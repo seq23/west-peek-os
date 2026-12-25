@@ -8185,6 +8185,16 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Tests: `tests/chiefTasks.test.ts` and `tests/chiefRunsFinish.test.ts`, with a made-up log folder and a fake Worker.
   Not yet run in production.
 
+## TLC go/no-go drop runs on the planned date again (25 Dec 2026)
+
+- Since #818 (24 Dec) `applyGoNoGo` returned early when a club had no room-confirmed date. Rooms are booked only after a
+  sponsor commits (16 Dec), so no club could ever reach its drop: March (28 Jan), April (25 Feb), May (1 Apr) and June
+  (29 Apr) would all have run past their go/no-go untouched.
+- The drop now uses the planned date's go/no-go (`goNoGoOf`), as it did before #818. "No date until confirmed" still
+  governs what brands are told and what is booked; it no longer holds the drop.
+- Test: `tests/tlcNamedPersonPilot.test.ts` (an unconfirmed club past its go/no-go with nothing committed is dropped).
+  Not yet run in production: the first live go/no-go is 28 Jan 2027.
+
 ## Sponsor loader: four refusals (25 Dec 2026)
 
 - Under vite-node the loader and compare scripts printed nothing and exited 0 (the "run directly?" guard answered no).

@@ -327,9 +327,10 @@ describe("3 · February is a free pilot", () => {
   it("without the pilot mark the same days switch and then drop it, and March keeps that rule", async () => {
     await runTlcDaily(env, NOW);
     expect((await event("2027-02")).topic).toBe("Find Your Voice: AI for creators");
-    expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(false); // no confirmed date yet
-    await env.WP_OS_DB.prepare("UPDATE tlc_event SET confirmed_date = event_date").run();
+    // No room-confirmed date is needed: the planned date's go/no-go drops it (owner, 25 Dec 2026).
+    expect((await event("2027-02")).confirmed_date ?? null).toBeNull();
     expect(await applyGoNoGo(env, await event("2027-02"), at(3))).toBe(true);
+    expect(await event("2027-02")).toMatchObject({ status: "CANCELLED" });
     await migrate0331();
     expect(await applyGoNoGo(env, await event("2027-03"), new Date("2027-01-28T13:30:00Z"))).toBe(true);
   });
