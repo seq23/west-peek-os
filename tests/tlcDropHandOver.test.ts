@@ -9,6 +9,8 @@ import { applyGoNoGo, contentHashes, recordBrandMail, recordBrandReplyText, runD
 import { handOverDroppedClub } from "../src/worker/services/tlcEscalation";
 import { dripHoldReason, replyClubBlock } from "../src/worker/services/tlcSendChecks";
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
+import { liveStatus } from "../src/shared/work/liveStatus";
+import { sweepOnce } from "../src/worker/services/workSweep";
 
 /**
  * A DROPPED MONTH (owner, 25 Dec 2026): "if they replied we should have escalated them and they shouldnt keep getting
@@ -166,6 +168,23 @@ describe("a dropped month", () => {
     await run("UPDATE work_card SET state = 'DONE' WHERE kind = 'TLC_BRAND_TALK' AND title LIKE '%Missed Co%'");
     await runTlcDaily(env, new Date(AFTER.getTime() + 86_400_000));
     expect(await cardsNaming("Missed Co")).toHaveLength(1);
+  }, 60_000);
+
+  it("a brand's conversation card is never worked by the sweep, and never reads as queued; a partner's words on it are taken without costing an attempt", async () => {
+    await deal("Waiting Co", "2027-04", { stage: "PITCHED", first_sent_at: "2026-11-10T00:00:00.000Z", next_send_at: null, replied_at: "2026-11-12T00:00:00.000Z", stop_reason: "REPLIED" });
+    await runTlcDaily(env, AFTER);
+    const card = (await one<{ id: string; state: string; kind: string; owner_type: string; owner_id: string; title: string }>("SELECT id, state, kind, owner_type, owner_id, title FROM work_card WHERE kind = 'TLC_BRAND_TALK' AND title LIKE '%Waiting Co%'"))!;
+    expect(liveStatus(card, "fu_sequoia_taylor")).toMatchObject({ kind: "WAITING", pill: "In conversation" });
+
+    await run("UPDATE work_card SET state = 'DONE' WHERE COALESCE(kind, '') <> 'TLC_BRAND_TALK'");
+    const idle = await sweepOnce(env, AFTER, {}, { housekeeping: false });
+    expect(idle.outcome).toBe("NOTHING_WAITING");
+    expect(await all("SELECT id FROM work_card WHERE kind = 'TLC_BRAND_TALK' AND COALESCE(work_attempts, 0) > 0")).toEqual([]);
+
+    await run("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES ('wcn_talk', ?1, 'fu_sequoia_taylor', 'offer them April', 'west-peek')", card.id);
+    const heard = await sweepOnce(env, AFTER, {}, { housekeeping: false });
+    expect(heard.card?.id).toBe(card.id);
+    expect(await one("SELECT state <> 'BLOCKED' AS open, COALESCE(work_attempts, 0) AS attempts FROM work_card WHERE id = ?1", card.id)).toEqual({ open: 1, attempts: 0 });
   }, 60_000);
 
   it("with next month full, an unwritten brand goes back to the list instead, and still gets nothing", async () => {

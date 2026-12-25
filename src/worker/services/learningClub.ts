@@ -2168,7 +2168,7 @@ async function runKind(env: Env, card: SweepCard, now: Date, search: TlcSearch, 
     case "TLC_SPONSOR_DECISION":
       return runDecision(env, card, now);
     case "TLC_BRAND_TALK": // Held for a person: the sweep has nothing to do in a live conversation.
-      return { finished: false, blocked: false, progressed: false, held: true, waitUntil: new Date(now.getTime() + 7 * 86_400_000).toISOString(), detail: "waits on a partner or Wren in the conversation" };
+      return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 7 * 86_400_000).toISOString(), detail: "waits on a partner or Wren in the conversation" }; // progressed: the sweep only honours a hold, and gives the attempt back, on that path.
     default:
       return { finished: false, blocked: false, progressed: false, detail: `not a Learning Club card (${card.kind})` };
   }

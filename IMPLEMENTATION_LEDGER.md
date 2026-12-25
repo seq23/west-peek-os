@@ -8180,6 +8180,9 @@ The approval screen ran the email into one paragraph and did not show the follow
   It moves only when a partner or Wren moves it inside that conversation.
 - Every brand reply now opens or keeps that card (`TLC_BRAND_TALK`, owner Wren); the daily run opens any that is
   missing.
+- That card holds a conversation, so the work sweep claims it only when a new note is waiting, taking the note costs
+  no attempt, and its status reads "In conversation", never queued. CI found the fault on the first push: the sweep
+  claimed it ahead of a sponsor decision and would have worked it until it blocked.
 - A brand written to that never answered stops. A brand never written to moves to the next open month when that month
   is under its cap, else back to the list; its first email there is the ordinary one. A draft not yet sent for the
   dropped month is withdrawn. No "we moved this" wording exists.

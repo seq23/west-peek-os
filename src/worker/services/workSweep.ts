@@ -202,6 +202,10 @@ export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | nu
         -- hold is silent on purpose: she put it down herself, and nothing should pick it back up
         -- until she says so through releaseHeldCard.
         AND held_at IS NULL
+        -- A LIVE BRAND CONVERSATION (TLC_BRAND_TALK) waits on a person: there is nothing to run, so it never takes a tick
+        -- or spends an attempt. It is claimed only when a partner has written on it, as a held Mac card is below.
+        AND (COALESCE(work_card.kind, '') <> 'TLC_BRAND_TALK'
+             OR EXISTS (SELECT 1 FROM work_card_note n WHERE n.work_card_id = work_card.id AND n.acknowledged_at IS NULL))
         AND (lease_until IS NULL OR lease_until < ?1)
         AND COALESCE(work_attempts, 0) < ?2
         -- A CARD THE MAC HOLDS IS NOT WAITING (21 Sep 2026). Its LOCAL_JOB is queued or running;
