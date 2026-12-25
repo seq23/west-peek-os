@@ -106,7 +106,7 @@ describe("how to say yes on a brand's one-pager (owner, 4 Nov 2026)", () => {
     const deal = { brand: "Acme Vector", category: "vector database" };
     const yes = seen(renderBrandPitch(MAR, sponsorOf(deal)));
     expect(yes).toContain("To say yes");
-    expect(yes).toContain("We send a short agreement and an invoice. Your place is confirmed when the payment arrives.");
+    expect(yes).toContain("You and West Peek Productions LLC sign a short agreement, and we send an invoice and a W-9. Your place is confirmed when the payment arrives.");
     expect(yes.indexOf("To say yes")).toBeLessThan(yes.indexOf(TLC_OWNER.email));
     // Kyle at Notion, 16 Nov 2026: their own words set the deal's flag; the flag, read back from the deal, drops the payment step.
     expect(CANT_COMMIT.test("It'll help us understand the fit, though I can\u2019t commit to sponsorship or staffing at this stage.")).toBe(true);

@@ -252,7 +252,7 @@ export interface TlcSponsorView {
   asks?: readonly string[] | null;
   /**
    * THE BRAND SAID IT CAN'T COMMIT YET (16 Nov 2026, Notion's Kyle: "I can't commit to sponsorship or staffing at this
-   * stage"). Only then does the one-pager leave out the "to say yes … payment due within 14 days" step; every other
+   * stage"). Only then does the one-pager leave out the "to say yes … agreement, invoice and payment" step; every other
    * brand keeps it (owner, 4 Nov 2026: the sheet "ends with how to say yes"). Set per deal from the brand's own reply.
    */
   cantCommitYet?: boolean;
@@ -409,7 +409,7 @@ ${v.pilot ? `<h2>Our first one, free</h2>
 <p>At most ${TLC_MAX_SPONSORS_PER_EVENING} sponsors share an evening, with products that do not compete.</p>
 <div class="two"><div class="yes">
 <h2>To say yes</h2>
-<ol><li>Reply yes.</li><li>We send a short agreement and an invoice. Your place is confirmed when the payment arrives.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>
+<ol><li>Reply yes.</li><li>You and West Peek Productions LLC sign a short agreement, and we send an invoice and a W-9. Your place is confirmed when the payment arrives.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>
 `}</div><section class="box"><h2>About West Peek</h2><p>${esc(TLC_ABOUT_COMMUNITY)}</p></section></div>
 <footer><span><strong>${esc(TLC_OWNER.name)}</strong> · ${esc(TLC_OWNER.firm)} · <a href="mailto:${TLC_OWNER.email}">${TLC_OWNER.email}</a></span></footer>`,
   );
@@ -460,7 +460,7 @@ function askLines(s: TlcSponsorView, part = "evening"): string[] {
  * Pinecone partner-levels sheet (approved 4 and 6 Nov) remixed so it stands on its own for a reader who does not
  * remember our first email: what The Learning Club is; the sample event (when, where, who, the run of show); what
  * guests build with the brand; the one level and its price per event; what we would ask beyond the fee;
- * how to say yes (the level, then a one-page agreement and an invoice, payment due within 14 days: her 4 Nov ruling),
+ * how to say yes (the level, then the agreement, invoice and W-9; the 2027 plan, 24 Dec 2026),
  * or, only for a brand that said it can't commit yet, a next step with no payment terms; the confidentiality line. No implied
  * track record: everything is said as what it will be.
  */
@@ -509,7 +509,7 @@ ${s.sampleOnly
     ? `<h2>Next step</h2>
 <ol><li>Reply with any questions, or with a yes.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`
     : `<h2>To say yes</h2>
-<ol><li>Reply yes.</li><li>We send a short agreement and an invoice. Your place is confirmed when the payment arrives.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`}
+<ol><li>Reply yes.</li><li>You and West Peek Productions LLC sign a short agreement, and we send an invoice and a W-9. Your place is confirmed when the payment arrives.</li><li>Then we set the date with you and shape the guest list around your audience.</li></ol>`}
 </div></div>
 <footer><span><strong>${esc(TLC_OWNER.name)}</strong> · ${esc(TLC_OWNER.firm)} · <a href="mailto:${TLC_OWNER.email}">${TLC_OWNER.email}</a></span><p class="conf">${esc(confidentialFor(B))}</p></footer>`,
   );
