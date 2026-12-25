@@ -117,7 +117,7 @@ export function lanesWithBackup(table, workClass, backupOn = false) {
 /**
  * The chiefs' session seats on the Mac, in the plan's order (chief_session.lanes, her ruling 14 Dec 2026):
  * "claude_code", then "claude_api" (West Peek's key, only while it has credit: out of credit moves on), then "codex"
- * and "agy:<model>" unless her backup switch is off. The free lane (Workers AI only) is not here: it drafts in the
+ * and "agy:<model>" unless her backup switch is off. The free lanes are not here: they draft in the
  * Worker (partnerSession.ts#draftAfterSeatOutage). Pure.
  */
 export function chiefSeats(table, backupOn = false) {
@@ -154,7 +154,7 @@ export function macLanes(workClass, roles = loadRoles(), backupOn = false) {
       if (!order.includes(def.mac)) order.push(def.mac);
       if (def.mac === "claude" && step.model && !models.claude) models.claude = step.model;
     } else if (def.mac === "agy") order.push(`agy:${step.model}`);
-    else if (def.free) skipped.push({ lane: step.lane, reason: step.masked_only ? "free lanes see LP data masked, and masking runs in the Worker only" : "free lanes run in the Worker, not on the Mac" });
+    else if (def.free) skipped.push({ lane: step.lane, reason: step.masked_only ? "free lanes see masked text only, and masking runs in the Worker only" : "free lanes run in the Worker, not on the Mac" });
     else if (def.hook) skipped.push({ lane: step.lane, reason: `waits on Boss OS's cap ledger (${def.hook}); not built yet, so nothing is spent here` });
     else skipped.push({ lane: step.lane, reason: "this lane has no Mac route" });
   }

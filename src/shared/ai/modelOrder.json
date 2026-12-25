@@ -71,14 +71,16 @@
   },
   "default_kind": "HIGH_STAKES",
   "chief_session": {
-    "$comment": "The chiefs' own session order (Wren, Walker), the owner's rulings of 14, 16 and 18 Dec 2026 (18 Dec: \"api plan can come before free but only the api credits given by claude; if the api has no credit it should move on to free models; i dont care if westpeek OS uses my antigravity and codex if its claude is out\"). West Peek's own Claude seat (info@ plan token) first; then West Peek's Claude API key, only while it has credit (out of credit or a billing error moves on, it is not a stop; a per-run dollar cap applies, partner-session.mjs); then Codex and agy (her plans, used while West Peek's Claude cannot take the turn); then Cloudflare Workers AI, the one free lane that may see a chief's or partner's text (it writes a masked draft in the Worker, partnerSession.ts#draftAfterSeatOutage). Gemini free and OpenRouter free are NOT in this list on purpose: a partner's or chief's text never goes to them (finding 3, 18 Dec 2026; maskedFreeRead refuses them by name). Her own Claude login is never used. Read by model-roles.mjs#chiefSeats and partnerSession.ts; nothing else holds this order.",
+    "$comment": "The chiefs' own session order (Wren, Walker). 18 Dec 2026: \"api plan can come before free but only the api credits given by claude; if the api has no credit it should move on to free models; i dont care if westpeek OS uses my antigravity and codex if its claude is out\". West Peek's own Claude seat (info@ plan token) first; then West Peek's Claude API key, only while it has credit (out of credit or a billing error moves on, it is not a stop; a per-run dollar cap applies, partner-session.mjs); then Codex and agy (her plans, used while West Peek's Claude cannot take the turn); then the three free lanes, Cloudflare Workers AI, Gemini free and OpenRouter free, with every name masked (the Worker writes a draft, partnerSession.ts#draftAfterSeatOutage). 25 Dec 2026: \"what aout gemini free tier and cloudflare? those should be in the chain we want as many fallbacks as possible\" and \"mask names and move on . keep it low lift\". This supersedes 18 Dec finding 3 (Gemini free and OpenRouter free never receive partner or chief text). Her own Claude login is never used. Read by model-roles.mjs#chiefSeats and partnerSession.ts; nothing else holds this order.",
     "lanes": [
       { "lane": "claude_seat" },
       { "lane": "claude_api", "model": "opus" },
       { "lane": "codex_seat" },
       { "lane": "agy_claude", "model": "claude-opus-5-5-high" },
       { "lane": "agy_gemini", "model": "gemini-4-neon-high" },
-      { "lane": "workers_ai_main" }
+      { "lane": "workers_ai_main", "masked_only": true },
+      { "lane": "gemini_free", "masked_only": true },
+      { "lane": "openrouter_free", "masked_only": true }
     ]
   },
   "seat_invocation": {

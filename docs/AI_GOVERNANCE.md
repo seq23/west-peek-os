@@ -201,7 +201,7 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   | `BULK_WRITING` | public writing in bulk | Gemini free → OpenRouter free → West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → agy Gemini (her plan) |
   | `FIRST_READ` | the first read of a partner's mail or ask | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) |
   | `LP` | real LP data only | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Gemini (her plan) → Gemini free (names masked) → Cloudflare Workers AI (names masked) → OpenRouter free (names masked) |
-  | Chiefs' sessions (Wren, Walker) | their own turns | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) → Cloudflare Workers AI |
+  | Chiefs' sessions (Wren, Walker) | their own turns | West Peek's Claude seat → West Peek's Claude API key (only while it has credit) → Codex (her plan) → agy Claude (her plan) → agy Gemini (her plan) → Cloudflare Workers AI → Gemini free → OpenRouter free |
   <!-- model-order:end -->
 
   How to read the table (all of it from `modelOrder.json`, nothing here is a second copy): West Peek's own Claude comes
@@ -209,10 +209,12 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   on, it is not a stop). Next come her own Codex and agy (owner, 18 Dec 2026: "i dont care if westpeek OS uses my
   antigravity and codex if its claude is out"): her switch on the AI controls page is kept, and it reads ON until she
   flips it herself (`backup_lanes_changed_at` empty); once she flips it, her flip wins, and a failed read is off. Her own
-  Claude login is never used. The free lanes only serve the public-text kinds (`READING`, `BULK_WRITING`) and, masked
-  by names, the `LP` row. **A chief's or a partner's text never goes to Gemini free or OpenRouter free**: after the
-  seats it may reach Cloudflare Workers AI only, on the masked draft path (`maskedFreeRead` refuses the other two by
-  name).
+  Claude login is never used. The free lanes serve the public-text kinds (`READING`, `BULK_WRITING`) and, with every
+  name masked, the `LP` row and the chiefs' own order. **A partner's, her own or LP text reaches a free lane with names
+  masked, and nothing else masked**: when the seats are out, the masked draft goes to Cloudflare Workers AI, then Gemini
+  free, then OpenRouter free (`maskedFreeRead`). This replaces 18 Dec finding 3 (owner, 25 Dec 2026: "i dont mind
+  scooter emails or miy emails going to a free model its fine.  just mask names"; "mask names and move on . keep it low
+  lift"). A name that is in no record and no address cannot be masked.
 
   **Real LP data is the only content limit, and one function decides it**: `src/shared/ai/lpFence.mjs` (`lpFence`),
   shared by the Worker (`classifyContent` → runAi) and the Mac (`routeFor`). Doubt counts as LP data. It is LP data when

@@ -8066,3 +8066,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   "(simulated locally)".
 - Local and CI tests only. No live row was changed, no sponsor email was sent, no switch was turned on.
 
+## Names masked, then free lanes: the chiefs' order gets all three free lanes (25 Dec 2026)
+
+- The owner's rulings of 25 Dec 2026 change who free models may read: "i dont mind scooter emails or miy emails going
+  to a free model its fine. just mask names", "what aout gemini free tier and cloudflare? those should be in the chain
+  we want as many fallbacks as possible", "mask names and move on . keep it low lift". This supersedes finding 3 of
+  18 Dec 2026 (Workers AI only) for the chiefs' backup draft.
+- The chiefs' order ends Workers AI, Gemini free, OpenRouter free. Each gets the masked text only.
+- A names-masked request is marked by the Worker itself (no client can set it), so LP-marked words inside it no longer
+  refuse the free lane. Unreadable name records, a committed name still left after masking, and a masking error still
+  refuse.
+- Tests only; no live row was changed and nothing was sent.

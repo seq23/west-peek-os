@@ -354,6 +354,12 @@ export interface RunAiBudgetContext {
   /** Set ONLY by runAi's own masked pass for the LP row: free lanes only, on text the fence already cleared. */
   lpMaskedPass?: boolean;
   /**
+   * Set ONLY by `maskedFreeRead` (partner, chief and LP text with every known name already replaced): the owner's ruling
+   * of 25 Dec 2026, "mask names and move on". Names are the whole mask, so a figure or deal term left in the text does
+   * not put it back in the LP row. No route builds `budgetContext` from a client's fields (services/aiRuns.ts).
+   */
+  namesMaskedFreeRead?: boolean;
+  /**
    * THE OTHER HALF OF THE SAME QUESTION, and it exists because one column was answering two.
    *
    * "ITS NOT DEAL TERMS OR LP INFORMATION SO IT DOESNT MATTER IF ITS USING THIS DATA TO TRAIN. WHO
@@ -1974,7 +1980,8 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
    * records fail closed: nothing is declared public.
    */
   const committed = await committedLps(env, firmScope);
-  const contentClass: ContentClassVerdict = classifyContent({
+  const namesMasked = input.budgetContext?.namesMaskedFreeRead === true;
+  const contentClass: ContentClassVerdict = namesMasked ? { publicModelApproved: true, reason: "names masked for a chief's free read (owner ruling 25 Dec 2026)" } : classifyContent({
     committedLpNames: committed.names,
     committedLpSurnames: committed.surnames ?? [],
     committedLpListReadable: committed.readable,
@@ -2011,7 +2018,7 @@ async function runAiOnce(env: Env, runInput: RunAiInput, deps: RunAiDeps = {}): 
   // HER BACKUP SWITCH (agy, Codex on her own plans), read once for this call: off unless she turned it on; a failed read is off.
   const backupOn = await backupLanesOn(env);
   // The first_read kind has no free lane, so like the LP row its requests pass the wire door as they are.
-  baseRec = { ...baseRec, wireFence: { lpRow: workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
+  baseRec = { ...baseRec, wireFence: { lpRow: namesMasked || workClass === "LP" || workClass === "FIRST_READ", names: committed.names, maskNames: committed.maskNames ?? committed.names, surnames: committed.surnames ?? [], readable: committed.readable } };
   if (deps.fenceProbe) {
     deps.fenceProbe.workClass = workClass;
     deps.fenceProbe.committed = committed;

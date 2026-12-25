@@ -39,11 +39,13 @@ describe("the order in the docs and on the page is generated from modelOrder.jso
     }
   });
 
-  it("the chiefs' order never names Gemini free or OpenRouter free (partner text never goes there)", () => {
-    const names = (ORDER as unknown as { chief_session: { lanes: { lane: string }[] } }).chief_session.lanes.map((l) => l.lane);
-    expect(names).not.toContain("gemini_free");
-    expect(names).not.toContain("openrouter_free");
-    expect(names.at(-1)).toBe("workers_ai_main");
+  it("the chiefs' order ends on the three free lanes, each marked to see masked text only", () => {
+    const lanes = (ORDER as unknown as { chief_session: { lanes: { lane: string; masked_only?: boolean }[] } }).chief_session.lanes;
+    expect(lanes.slice(-3)).toEqual([
+      { lane: "workers_ai_main", masked_only: true },
+      { lane: "gemini_free", masked_only: true },
+      { lane: "openrouter_free", masked_only: true },
+    ]);
   });
 
   it("the Mac's chief seats follow the file: claude, then the API, then Codex and agy only while her switch is on", () => {
