@@ -112,16 +112,21 @@ describe("a dropped month", () => {
     expect((await dealRow(fresh))!.next_send_at).not.toBeNull();
     expect(await replyClubBlock(env, fresh)).toBeNull();
     expect((await draft(fresh))!.state).toBe("HELD");
-    expect((await one<{ state: string }>("SELECT state FROM work_card WHERE id = ?1", old.approval_card_id))!.state).not.toBe("OPEN");
+    expect((await one<{ state: string }>("SELECT state FROM approval_card WHERE id = ?1", old.approval_card_id))!.state).toBe("rejected"); // nothing for March is left to approve
     expect((await one<{ event_id: string }>("SELECT event_id FROM tlc_prospect WHERE id = 'tlp_listed'"))!.event_id).toBe("tlc_2027-04");
 
     // Its first email there is the same first email any April brand gets: nothing about a move.
     const native = await deal("Native Co", "2027-04", { next_send_at: AFTER.toISOString() });
     await run("UPDATE tlc_deal SET next_send_at = ?2 WHERE id = ?1", fresh, AFTER.toISOString());
+    // The pitch names the open months, so dropping one changes it and waits for her yes again, as it does after any
+    // month ends. She gives it; only then are the notes compared.
+    const again = await contentHashes(env);
+    await run("UPDATE tlc_setting SET value = ?1 WHERE key = 'pitch_approved_hash'", again.pitch);
+    await run("UPDATE tlc_setting SET value = ?1 WHERE key = 'playbook_approved_hash'", again.playbook);
     await runDrip(env, AFTER, "west-peek", DRIP_DEPS);
     const moved = (await draft(fresh))!;
     const plain = (await draft(native))!;
-    expect(moved.state).toBe("AWAITING_APPROVAL");
+    expect(moved).toMatchObject({ state: "AWAITING_APPROVAL", held_reason: null });
     const alike = (s: string, brand: string) => s.split(brand).join("BRAND").split(brand.toLowerCase().replace(/\W/g, "")).join("brand").replace(/https?:\/\/\S+/g, "LINK");
     expect(alike(moved.subject, "Fresh Co")).toBe(alike(plain.subject, "Native Co"));
     expect(alike(moved.body, "Fresh Co")).toBe(alike(plain.body, "Native Co"));
