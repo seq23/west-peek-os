@@ -134,8 +134,8 @@ interface TlcV2Draft {
   cc: string[];
   subject: string;
   body: string;
-  /** The follow-ups that go out on this email's approval, as they will be sent. */
-  followups?: Array<{ day: number; text: string }>;
+  /** Under a plan's email 1: its yes sends that email only. */
+  followupNote?: string | null;
   state: string;
   held_reason: string | null;
   approval_card_id: string | null;
@@ -184,6 +184,8 @@ interface TlcV2Reply {
   page_url: string | null;
   received_at: string;
   books_call: boolean;
+  /** No answer is written yet: nothing to approve, only to skip. */
+  waiting?: boolean;
 }
 
 interface TlcV2Overview {
@@ -563,7 +565,7 @@ export function LearningClubPage(): JSX.Element {
     });
     setSwitchBusy(false);
     if (res.status === 200) {
-      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. First emails and answers wait in the Drafts Queue. Follow-ups already approved with a first email still go." : "Hands-off mode turned ON. First emails still wait for the owner. A plain answer may go on its own once every check passes; prices, the one-pager, the agreement and anything that books wait.");
+      setSwitchMsg(handsOffOn ? "Hands-off mode turned OFF. First emails and answers wait in the Drafts Queue, and no follow-up is sent on the yes to a first email." : "Hands-off mode turned ON. First emails still wait for the owner. A plain answer may go on its own once every check passes; prices, the one-pager, the agreement and anything that books wait.");
       overview.reload();
     } else {
       setSwitchMsg(res.data?.detail ?? res.data?.error ?? "Could not update hands-off mode.");
@@ -1160,7 +1162,7 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
         <div><strong>To:</strong> {reply.to}</div>
         <div><strong>Cc:</strong> {reply.cc.length > 0 ? reply.cc.join(", ") : "None"}</div>
         <div><strong>Subject:</strong> {reply.subject}</div>
-        <div><strong>Approvals:</strong> {reply.answered}</div>
+        {!reply.waiting && <div><strong>Approvals:</strong> {reply.answered}</div>}
         {reply.held_reason && <div><strong>Note:</strong> {reply.held_reason}</div>}
         {reply.page_url && (
           <div>
@@ -1168,13 +1170,19 @@ function ReplyCard({ reply, canDecide, onChanged }: { reply: TlcV2Reply; canDeci
           </div>
         )}
       </div>
-      <pre
+      {!reply.waiting && <pre
         data-testid={`tlc-reply-body-${reply.id}`}
         style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: "10px 0 0", padding: "12px", borderRadius: "6px", border: "1px solid var(--wp-line)", background: "var(--wp-surface-2)", fontFamily: "inherit", fontSize: "0.92rem", lineHeight: 1.5 }}
       >
         {reply.body}
-      </pre>
-      {canDecide ? (
+      </pre>}
+      {canDecide && reply.waiting ? (
+        <div style={{ marginTop: "10px" }}>
+          <button type="button" className="btn-danger" disabled={busy !== null} onClick={() => void decide("skip")} data-testid={`tlc-reply-skip-${reply.id}`}>
+            {busy === "skip" ? "Skipping…" : "Skip"}
+          </button>
+        </div>
+      ) : canDecide ? (
         <>
           <textarea
             className="small"
@@ -1347,17 +1355,7 @@ function DraftCard({
         </pre>
       </div>
 
-      {(draft.followups ?? []).map((f) => (
-        <div key={f.day} style={{ marginTop: "10px" }}>
-          <div className="small muted" style={{ marginBottom: "4px" }}>Follow-up, day {f.day} (approved with this email):</div>
-          <pre
-            data-testid={`tlc-draft-followup-${draft.id}-${f.day}`}
-            style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0, padding: "12px", borderRadius: "6px", border: "1px solid var(--wp-line)", fontFamily: "inherit", fontSize: "0.92rem", lineHeight: 1.5 }}
-          >
-            {f.text}
-          </pre>
-        </div>
-      ))}
+      {draft.followupNote && <p className="small muted" style={{ marginTop: "10px" }} data-testid={`tlc-draft-followups-${draft.id}`}>{draft.followupNote}</p>}
 
       {!canApprove && blockReasons.length > 0 && (
         <div className="notice notice-gate small" style={{ marginTop: "10px" }} data-testid={`tlc-draft-blocked-${draft.id}`}>

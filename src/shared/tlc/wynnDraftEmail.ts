@@ -56,6 +56,8 @@ export interface WynnDraftEmailInput {
   replyHint: string;
   /** Both partners must reply "approved" (the pricing round): the subject starts "ACTION REQUIRED: ". */
   bothMustApprove?: boolean;
+  /** No answer is written yet: the email asks for nothing and shows no reply. */
+  waiting?: boolean;
 }
 export interface RenderedDraftEmail { subject: string; text: string; html: string }
 
@@ -66,7 +68,9 @@ export interface RenderedDraftEmail { subject: string; text: string; html: strin
  * KNOWS HE NEEDS TO DO SOMETHING"); the round-1 email to her alone never does.
  */
 export { ACTION_REQUIRED };
-export const docSubject = (brand: string, docName: string, version: number, ref: string, both = false): string => `${both ? ACTION_REQUIRED : ""}${brand} ${docName} · v${version} · ready for your OK · ${ref}`;
+const READY = "ready for your OK";
+const WAITING = "waiting for Wren";
+export const docSubject = (brand: string, docName: string, version: number, ref: string, both = false, waiting = false): string => `${both ? ACTION_REQUIRED : ""}${brand} ${docName} · v${version} · ${waiting ? WAITING : READY} · ${ref}`;
 
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const changeText = (c: ChangeLine): string => `${c.who ? `${c.who}: ` : ""}${c.note ? `"${c.note}" → ` : ""}${c.done}`;
@@ -74,7 +78,7 @@ const recipientsLine = (r: WynnDraftEmailInput["reply"]): string => `To: ${r.to}
 
 export function renderWynnDraftEmail(i: WynnDraftEmailInput): RenderedDraftEmail {
   const thread = i.threadRef ?? i.ref;
-  const subject = docSubject(i.brand, i.docName, i.version, thread, i.bothMustApprove === true);
+  const subject = docSubject(i.brand, i.docName, i.version, thread, i.bothMustApprove === true, i.waiting === true);
   const refLine = thread === i.ref ? `Ref ${i.ref}` : `Ref ${i.ref} · thread ${thread}`;
   const changesHead = `What changed since v${i.version - 1}`;
   const showChanges = i.version > 1 || (i.changes?.length ?? 0) > 0 || Boolean(i.unchangedNote);
@@ -87,12 +91,9 @@ export function renderWynnDraftEmail(i: WynnDraftEmailInput): RenderedDraftEmail
     ...(i.quote ? [`${i.quote.label}:`, i.quote.text.trim(), ""] : []),
     ...top.flatMap((x) => [`${x.label.toUpperCase()}`, x.text, ...(x.url ? [x.url] : []), ""]),
     ...(showChanges ? [changesHead.toUpperCase(), ...(i.changes?.length ? i.changes.map((c) => `- ${changeText(c)}`) : [`- ${i.unchangedNote ?? "Nothing in the words changed."}`]), ""] : []),
-    "THE REPLY, WORD FOR WORD",
-    recipientsLine(i.reply),
-    i.reply.subject,
-    "",
-    i.reply.body.trim(),
-    "",
+    ...(i.waiting
+      ? ["NO ANSWER IS WRITTEN YET", `${recipientsLine(i.reply)} (when there is one)`, ""]
+      : ["THE REPLY, WORD FOR WORD", recipientsLine(i.reply), i.reply.subject, "", i.reply.body.trim(), ""]),
     ...(i.sheet
       ? [
         `THE SHEET THEY GET${i.attachmentsWord ? ` (${i.attachmentsWord})` : ""}`,
@@ -131,8 +132,8 @@ ${i.sheet.foot ? `<p style="margin:8px 0 0;font-size:12px;color:#666">${esc(i.sh
 ${i.quote ? `${h4(i.quote.label)}<div style="border-left:3px solid #b8892e;padding:6px 12px;font-size:14px;color:#333">${para(i.quote.text.trim())}</div>` : ""}
 ${top.map((x) => `${h4(x.label)}<p style="margin:0;font-size:14px">${para(x.text)}</p>`).join("\n")}
 ${showChanges ? `${h4(changesHead)}<ul style="margin:0;padding-left:18px;font-size:14px">${(i.changes?.length ? i.changes.map((c) => `<li style="margin:3px 0">${c.who ? `<b>${esc(c.who)}:</b> ` : ""}${c.note ? `"${esc(c.note)}" → ` : ""}${esc(c.done)}</li>`) : [`<li style="margin:3px 0">${esc(i.unchangedNote ?? "Nothing in the words changed.")}</li>`]).join("")}</ul>` : ""}
-${h4("The reply, word for word")}
-<div style="border-left:3px solid #F05A1A;background:#faf7f2;padding:10px 12px;font-size:14px;overflow-wrap:anywhere"><span style="color:#555">${esc(recipientsLine(i.reply))}<br>${esc(i.reply.subject)}</span><br><br>${para(i.reply.body.trim())}</div>
+${h4(i.waiting ? "No answer is written yet" : "The reply, word for word")}
+${i.waiting ? "" : `<div style="border-left:3px solid #F05A1A;background:#faf7f2;padding:10px 12px;font-size:14px;overflow-wrap:anywhere"><span style="color:#555">${esc(recipientsLine(i.reply))}<br>${esc(i.reply.subject)}</span><br><br>${para(i.reply.body.trim())}</div>`}
 ${sheetHtml}
 ${extras.map((x) => `${h4(x.label)}<p style="margin:0;font-size:14px">${para(x.text)}${x.url ? `<br><a href="${esc(x.url)}" style="color:#8a6418">${esc(x.url)}</a>` : ""}</p>`).join("\n")}
 <p style="margin:18px 0 6px"><a href="${esc(i.link.url)}" style="display:inline-block;border:1.5px solid #2f7a4f;color:#2f7a4f;border-radius:8px;padding:11px 14px;font-weight:600;text-decoration:none">${esc(i.link.label)} ›</a></p>
@@ -144,13 +145,14 @@ ${extras.map((x) => `${h4(x.label)}<p style="margin:0;font-size:14px">${para(x.t
 /** What would make a laid-out draft email wrong to send. [] when it is fit to go. */
 export function draftEmailProblems(e: RenderedDraftEmail, ref: string, threadRef: string = ref): string[] {
   const out: string[] = [];
-  if (!e.subject.endsWith(` · ready for your OK · ${threadRef}`) || !/ · v\d+ · ready for your OK · /.test(e.subject)) out.push('the subject is not "<Brand> <Document> · vN · ready for your OK · <ref>"');
+  const state = e.subject.endsWith(` · ${WAITING} · ${threadRef}`) ? WAITING : READY;
+  if (!e.subject.endsWith(` · ${state} · ${threadRef}`) || !new RegExp(` · v\\d+ · ${state} · `).test(e.subject)) out.push('the subject is not "<Brand> <Document> · vN · ready for your OK · <ref>"');
   if (/\*\*|TL;DR/.test(e.text)) out.push("markdown stars or a TL;DR in the plain text");
   if (/individual inboxes/i.test(e.text)) out.push("the inbox footer");
   // The samples preview is the one /api/ page meant to be opened (the public pitch path); nothing else is.
   if (/\/api\/(?!tlc-pitch\/samples\/)/.test(e.text)) out.push("an /api/ address");
   if (!e.text.trimEnd().endsWith(threadRef === ref ? `Ref ${ref}` : `Ref ${ref} · thread ${threadRef}`)) out.push("the ref is not the last thing");
-  if (!/THE REPLY, WORD FOR WORD/.test(e.text)) out.push("the reply is not in it word for word");
+  if (!(state === WAITING ? /NO ANSWER IS WRITTEN YET/ : /THE REPLY, WORD FOR WORD/).test(e.text)) out.push("the reply is not in it word for word");
   if (/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(e.text)) out.push("a machine timestamp");
   if (new TextEncoder().encode(e.html).length > 80_000) out.push("over 80 KB of HTML");
   return out;

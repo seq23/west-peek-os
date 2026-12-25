@@ -3,6 +3,7 @@ import { appendEvent } from "../events";
 import { TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_OWNER, TLC_PRICING_NOTICE_OBJECT, brandDisplayName } from "../../shared/tlc/learningClub";
 import { partnerByFirmUserId } from "../../shared/registry/partners";
 import { docNameFor, replyPageUrl } from "../../shared/tlc/replyDoc";
+import { WAITING_FOR_WREN } from "./tlcPlanReply";
 import type { RenderedExecEmail } from "../../shared/email/execEmail";
 
 /**
@@ -74,8 +75,8 @@ async function brandReplyItems(env: Env, firmScope: string, now: Date): Promise<
     `SELECT r.id, r.kind, r.draft_body, r.round, r.inputs_json, r.approved_by_json, r.received_at, r.notice_ref, d.brand, d.contact_name,
             n.sent_at AS notice_sent_at, n.approvers_json
        FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id JOIN tlc_brand_reply_notice n ON n.ref = r.notice_ref
-      WHERE r.firm_scope = ?1 AND r.state = 'NOTIFIED'`,
-  ).bind(firmScope).all<{ id: string; kind: string | null; draft_body: string; round: string | null; inputs_json: string | null; approved_by_json: string | null; received_at: string; notice_ref: string; brand: string; contact_name: string | null; notice_sent_at: string; approvers_json: string | null }>()).results ?? [];
+      WHERE r.firm_scope = ?1 AND r.state = 'NOTIFIED' AND IFNULL(r.held_reason, '') <> ?2`,
+  ).bind(firmScope, WAITING_FOR_WREN).all<{ id: string; kind: string | null; draft_body: string; round: string | null; inputs_json: string | null; approved_by_json: string | null; received_at: string; notice_ref: string; brand: string; contact_name: string | null; notice_sent_at: string; approvers_json: string | null }>()).results ?? [];
   const out: Due[] = [];
   for (const r of rows) {
     const needed = idList(r.approvers_json).length ? idList(r.approvers_json) : [TLC_OWNER.firmUserId];

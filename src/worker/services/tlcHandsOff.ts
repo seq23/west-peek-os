@@ -4,6 +4,7 @@ import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { withoutBrandFooter } from "../../shared/tlc/brandFooter";
 import { HANDS_OFF_SETTING, TLC_HANDS_OFF_POLICY, TLC_HANDS_OFF_RULE, mentionsMoneyOrCommitment, replyWaitsForHer } from "../../shared/tlc/handsOff";
+import { isPlanDeal } from "./tlcWords";
 
 /**
  * HANDS-OFF MODE ON THE WORKER (shared/tlc/handsOff.ts says what it is and why).
@@ -47,10 +48,10 @@ export async function handsOffCovers(env: Env, requestId: string): Promise<Hands
     .bind(requestId).first<{ effect_type: string; outside_job: string | null; payload_json: string }>();
   if (!req) return { ok: false, reason: "request_not_found" };
   if (req.effect_type !== "email.send" || req.outside_job !== TLC_BRAND_SALES_JOB) return { ok: false, reason: "not_a_tlc_brand_email" };
-  // An email of the 2027 plan is hers to approve: hands-off mode never does it for her.
-  if ("followups" in (JSON.parse(req.payload_json) as object)) return { ok: false, reason: "a_plan_email_waits_for_the_owner" };
-  const drip = await env.WP_OS_DB.prepare("SELECT step FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first<{ step: number }>();
-  // A first email is hers (24 Dec 2026), whatever else is approved; a follow-up goes only on her yes to those words.
+  const drip = await env.WP_OS_DB.prepare("SELECT step, deal_id FROM tlc_drip_message WHERE effect_request_id = ?1").bind(requestId).first<{ step: number; deal_id: string }>();
+  // No policy sends a drip email (owner, 24 Dec 2026): an email of the 2027 plan says so by name, a first email is
+  // hers, and a follow-up waits for a partner's yes.
+  if (drip && (await isPlanDeal(env, drip.deal_id))) return { ok: false, reason: "a_plan_email_waits_for_the_owner" };
   if (drip) return { ok: false, reason: drip.step === 0 ? "a_first_email_waits_for_the_owner" : "a_follow_up_waits_for_a_partner" };
   const reply = await env.WP_OS_DB.prepare(
     `SELECT r.kind, r.intent, r.draft_body, r.draft_subject, r.samples_id, r.agreed_slot, r.offered_slots_json, r.attachments_json, r.round,

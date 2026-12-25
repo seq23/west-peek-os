@@ -22,7 +22,7 @@ import {
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { withPilotLine } from "../../shared/tlc/pilot";
 import { BRAND_RESUME_SETTING, BRAND_SEND_SETTING, brandRestartHold, TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
-import { followupsOf } from "./tlcWords";
+import { followUpNote } from "./tlcWords";
 import { dripHoldReason } from "./tlcSendChecks";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
@@ -30,24 +30,12 @@ import { formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../
 import { sendPartnerEmail } from "./execEmail";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import { PARTNERS } from "../../shared/registry/partners";
+import { ROLE_INBOX_LOCAL_PARTS, isRoleInbox } from "../../shared/tlc/roleInbox";
 
 export const TLC_DRAFTS_QUEUE_URL = "https://os.joinwestpeek.com/#/learning-club";
 
-/** Hard local-part blocklist for role/shared inboxes unless owner-supplied/owner-contacted/brand-reply:. */
-export const ROLE_INBOX_LOCAL_PARTS = [
-  "info",
-  "hello",
-  "press",
-  "partnerships",
-  "marketing",
-  "events",
-  "team",
-  "contact",
-  "support",
-  "sales",
-] as const;
+export { ROLE_INBOX_LOCAL_PARTS, isRoleInbox };
 
-const ROLE_INBOX_SET = new Set<string>(ROLE_INBOX_LOCAL_PARTS);
 export const EXEMPT_CONTACT_SOURCES = ["owner-supplied", "owner-contacted", "brand-reply:"] as const;
 
 /** Maximum active named sponsor prospects allowed per TLC event. */
@@ -68,14 +56,6 @@ export class TlcOutreachError extends Error {
 export function isExemptContactSource(contactSourceUrl: string | null | undefined): boolean {
   const src = (contactSourceUrl ?? "").trim();
   return EXEMPT_CONTACT_SOURCES.some((prefix) => src.startsWith(prefix));
-}
-
-export function isRoleInbox(email: string): boolean {
-  const normalized = (email ?? "").trim().toLowerCase();
-  const at = normalized.indexOf("@");
-  if (at <= 0) return false;
-  const localPart = normalized.slice(0, at);
-  return ROLE_INBOX_SET.has(localPart);
 }
 
 export interface NamedContactCheck {
@@ -428,8 +408,8 @@ export interface DraftQueueItem {
   cc: string[];
   subject: string;
   body: string;
-  /** Approving email 1 approves these too, so they are shown with it. */
-  followups: Array<{ day: number; text: string }>;
+  /** Under a plan's email 1: its yes sends that email only. */
+  followupNote: string | null;
   state: string;
   held_reason: string | null;
   approval_card_id: string | null;
@@ -585,7 +565,7 @@ export async function listDraftsQueue(env: Env, firmScope = "west-peek"): Promis
       cc: Array.isArray(parsedPayload.cc) ? parsedPayload.cc : [],
       subject: row.subject,
       body: row.body,
-      followups: followupsOf(row.effect_payload_json).map((f) => ({ day: TLC_DRIP_DAYS[f.step]!, text: withBrandFooter(f.text) })),
+      followupNote: await followUpNote(env, row.deal_id, row.step),
       state: row.state,
       held_reason: row.held_reason,
       approval_card_id: row.approval_card_id,

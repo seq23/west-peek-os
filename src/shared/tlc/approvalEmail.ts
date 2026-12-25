@@ -1,3 +1,6 @@
+/** A plan's follow-ups are never approved with email 1 (owner, 24 Dec 2026): every surface says so in these words. */
+export const FOLLOW_UPS_WAIT = "Your yes sends this email only. Follow-ups are held, waiting for Wren.";
+
 /** What an approval card for a sponsor email shows: the email as it will be sent. */
 export interface ApprovalEmail {
   from: string;
@@ -5,7 +8,8 @@ export interface ApprovalEmail {
   cc: string[];
   subject: string;
   text: string;
-  followups: Array<{ day: number; text: string }>;
+  /** Said under a 2027 plan's email 1: its yes sends that email only. Null for every other email. */
+  followupNote: string | null;
   attachments: string[];
   /** Why nothing can be sent or approved at this moment, or null. */
   hold: string | null;

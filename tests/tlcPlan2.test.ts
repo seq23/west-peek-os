@@ -1,5 +1,5 @@
 import { pauseForSpamComplaint } from "../src/worker/services/tlcSpamPause";
-import { approveWithEmailOne, dealWords, planRefusal } from "../src/worker/services/tlcWords";
+import { planRefusal } from "../src/worker/services/tlcWords";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
 import { inboundRead } from "./helpers/aiShapes";
@@ -8,7 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
-import { contentHashes, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
+import { contentHashes, DRIP_PAST_DAY_14, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
 import { listDraftsQueue } from "../src/worker/services/tlcOutreach";
 import { applyTlcDraftReply, sendDraftNotice } from "../src/worker/services/tlcDraftNotice";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
@@ -18,13 +18,15 @@ import { approveByHandsOff, handsOffCovers } from "../src/worker/services/tlcHan
 import { recordBounce } from "../src/worker/services/tlcVolume";
 import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
-import { WHY_OLD_PLAN } from "../src/worker/services/tlcWords";
+import { WHY_FOLLOW_UP_WAITS, WHY_OLD_PLAN } from "../src/worker/services/tlcWords";
+import { FOLLOW_UPS_WAIT } from "../src/shared/tlc/approvalEmail";
 import { SPAM_PAUSE_SETTING } from "../src/shared/tlc/learningClub";
 
 /**
  * THE 2027 SPONSOR PLAN (owner, 24 Dec 2026). Made-up brands and made-up words only: the real words are private and
- * live in the database. Her one approval of email 1 shows and approves that person's three follow-ups; only she can
- * give it; changed words go to nobody until she approves them; and every other safety switch still holds the email.
+ * live in the database. Her approval of email 1 approves email 1 only: every follow-up is held, waiting for Wren. Only
+ * she can give the yes; changed words go to nobody until she approves them; and every other safety switch still holds
+ * the email.
  */
 
 let t: TestDb;
@@ -107,32 +109,38 @@ beforeEach(async () => {
 });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
-describe("one approval, four emails, and it stops", () => {
-  it("shows all four in exact words, sends nothing before her yes, then days 0, 3, 7 and 14 and never again", async () => {
+describe("her yes is for email 1 only; follow-ups are held for Wren", () => {
+  it("shows email 1 in exact words and says the rest wait, sends nothing before her yes, then email 1 and never a follow-up", async () => {
     const id = await brandOnPlan("Quill");
     await pass(0);
     expect(to("quill"), "nothing before she approves").toEqual([]);
     const first = (await card(id, 0))!;
     expect(first.card_state).toBe("pending_review");
-    for (const n of [1, 2, 3, 4]) expect(first.summary).toContain(footered(BODY("Quill", n)));
+    expect(first.summary).toContain(footered(BODY("Quill", 1)));
+    expect(first.summary).toContain(FOLLOW_UPS_WAIT);
+    for (const n of [2, 3, 4]) expect(first.summary).not.toContain(`Made-up note ${n}`);
     await approve(id, 0);
     await pass(0);
-    for (const n of [3, 7, 14]) await pass(n);
+    for (const n of [3, 7]) await pass(n);
+    expect((await card(id, 1))!, "held for Wren, with nothing for anyone to approve").toMatchObject({ state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null });
+    await pass(14);
     await pass(21);
-    expect(to("quill").map((s) => s.text.replace(/\r\n/g, "\n"))).toEqual([1, 2, 3, 4].map((n) => footered(BODY("Quill", n))));
-    expect(to("quill").map((s) => s.subject)).toEqual(["A made-up question for Quill", ...Array(3).fill("Re: A made-up question for Quill")]);
+    expect(to("quill").map((s) => s.text.replace(/\r\n/g, "\n"))).toEqual([footered(BODY("Quill", 1))]);
+    expect(to("quill").map((s) => s.subject)).toEqual(["A made-up question for Quill"]);
+    expect((await card(id, 1))!, "after day 14 it stays held and says why it never goes").toMatchObject({ state: "HELD", held_reason: DRIP_PAST_DAY_14, card: null });
   });
 
-  it("the drafts list and her drafts email show the three follow-ups under email 1, as they will be sent", async () => {
+  it("the drafts list and her drafts email say under email 1 that follow-ups are held, and show none of their words", async () => {
     const id = await brandOnPlan("Fern");
     await pass(0);
     const row = (await listDraftsQueue(env)).find((d) => d.deal_id === id)!;
-    expect(row.followups).toEqual([[3, 2], [7, 3], [14, 4]].map(([d, n]) => ({ day: d, text: footered(BODY("Fern", n!)) })));
+    expect(row.followupNote).toBe(FOLLOW_UPS_WAIT);
     await openBrandBatchCard(env, day(0));
     await sql("UPDATE work_card SET state = 'DONE' WHERE kind = 'TLC_BRAND_BATCH'").run();
     await sendDraftNotice(env, day(0, 10), "west-peek");
     const hers = sends.filter((s) => s.to.includes("sequoia@")).map((s) => s.text.replace(/\r\n/g, "\n")).join("\n");
-    for (const [d, n] of [[3, 2], [7, 3], [14, 4]]) expect(hers).toContain(`── Follow-up, day ${d} (approved with email 1) ──\n\n${footered(BODY("Fern", n!))}`);
+    expect(hers).toContain(FOLLOW_UPS_WAIT);
+    for (const n of [2, 3, 4]) expect(hers).not.toContain(`Made-up note ${n}`);
     await sql("UPDATE work_card SET state = 'CANCELLED' WHERE kind = 'TLC_BRAND_BATCH'").run();
 
     // Her "change 1" asks for other words. With the plan loaded there are none to make: nothing is redrafted.
@@ -228,23 +236,31 @@ describe("only her approval, only the words she saw", () => {
     await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E2'", id, "Hello Pat,\n\nA changed follow-up.").run();
     await pass(3);
     expect(to("offco"), "the changed words do not go").toHaveLength(1);
-    const waiting = (await card(id, 1))!;
-    expect(waiting).toMatchObject({ card_state: "pending_review", decided_by: null });
-    // Even with the policy's own yes forged onto the card, nothing goes.
+    // No card is filed for it at all, so there is nothing for the policy to say yes to.
+    expect((await card(id, 1))!).toMatchObject({ state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null });
+  });
+
+  it("the policy's own yes forged onto a follow-up's card sends nothing", async () => {
+    const id = await brandOnPlan("Forgeco");
+    await set(HANDS_OFF_SETTING, "on");
+    await pass(0);
+    // A follow-up with a card can only be a forgery now: email 1's filed request, restamped as step 1.
+    const waiting = (await card(id, 0))!;
+    await sql("UPDATE tlc_drip_message SET step = 1 WHERE deal_id = ?1 AND step = 0", id).run();
     await approveByHandsOff(env, waiting.card, "west-peek");
     await pass(3);
     const request = (await sql("SELECT r.id, r.destination, r.payload_json FROM external_effect_request r JOIN tlc_drip_message m ON m.effect_request_id = r.id WHERE m.deal_id = ?1 AND m.step = 1", id)
       .first<{ id: string; destination: string; payload_json: string }>())!;
     expect(await handsOffCovers(env, request.id)).toMatchObject({ ok: false });
-    expect(await planRefusal(env, request, id, 1)).toMatch(/owner's own approval/);
-    expect(to("offco")).toHaveLength(1);
+    expect(await planRefusal(env, request, id, 1)).toBe(WHY_FOLLOW_UP_WAITS);
+    expect(to("forgeco")).toEqual([]);
   });
 
   it("words changed after her approval of email 1 go to nobody; the new words wait for her", async () => {
     const id = await brandOnPlan("Editco");
     await pass(0);
     await approve(id, 0);
-    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E3'", id, "Hello Pat,\n\nA changed note.").run();
+    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E1'", id, "Hello Pat,\n\nA changed note.").run();
     await pass(0);
     expect(to("editco"), "the old words do not go").toEqual([]);
     const again = (await card(id, 0))!;
@@ -256,7 +272,7 @@ describe("only her approval, only the words she saw", () => {
     const id = await brandOnPlan("Freshco");
     await pass(0);
     const old = (await card(id, 0))!.card;
-    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E3'", id, "Hello Pat,\n\nA newer note.").run();
+    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E1'", id, "Hello Pat,\n\nA newer note.").run();
     await pass(0);
     const now = (await card(id, 0))!;
     expect(now.card, "a new card").not.toBe(old);
@@ -266,7 +282,7 @@ describe("only her approval, only the words she saw", () => {
     expect(to("freshco")).toEqual([]);
   });
 
-  it("a follow-up whose words changed after email 1 went is held for her; neither version goes by itself", async () => {
+  it("a follow-up whose words changed after email 1 went files no card for anyone, and neither version goes", async () => {
     const id = await brandOnPlan("Laterco");
     await pass(0);
     await approve(id, 0);
@@ -275,10 +291,7 @@ describe("only her approval, only the words she saw", () => {
     await pass(3);
     await pass(4);
     expect(to("laterco")).toHaveLength(1);
-    expect((await card(id, 1))!.card_state).toBe("pending_review");
-    await approve(id, 1);
-    await pass(4);
-    expect(to("laterco")[1]!.text).toContain("A new second note.");
+    expect((await card(id, 1))!).toMatchObject({ state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null });
   });
 
   it("an address changed after her approval gets no follow-up by itself", async () => {
@@ -292,37 +305,21 @@ describe("only her approval, only the words she saw", () => {
     await pass(3);
     await pass(6);
     expect(to("moveco")).toHaveLength(1);
-    expect((await card(id, 1))!, "the follow-up is not even offered for the new address").toMatchObject({ state: "HELD", held_reason: expect.stringMatching(/did not go to this address/) });
+    expect((await card(id, 1))!, "the follow-up is not offered for any address").toMatchObject({ state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null });
   });
 
-  it("approving with email 1 covers that address only, and files no decision for another", async () => {
+  it("an email she approved is refused at the send door once it stands as a follow-up", async () => {
     const id = await brandOnPlan("Coverco");
     await pass(0);
     await approve(id, 0);
-    await pass(0);
-    const cardId = (await card(id, 0))!.card;
-    const decisions = async () => (await sql("SELECT COUNT(*) AS n FROM approval_decision WHERE approval_card_id = ?1", cardId).first<{ n: number }>())!.n;
-    const followup = { dealId: id, step: 1, cardId, destination: "sam@coverco.example", text: (await dealWords(env, id))!.followups[0]!.text };
-    const before = await decisions();
-    expect(await approveWithEmailOne(env, followup, "west-peek", passedAt)).toBe(false);
-    expect(await decisions()).toBe(before);
-    expect(await approveWithEmailOne(env, { ...followup, destination: "pat@coverco.example" }, "west-peek", passedAt), "the same words to the same address are covered").toBe(true);
-  });
-
-  it("a follow-up she approved does not go to the old address after the brand's address changes", async () => {
-    const id = await brandOnPlan("Driftco");
-    await pass(0);
-    await approve(id, 0);
-    await pass(0);
-    await sql("UPDATE tlc_words SET body = 'Hello Pat,\n\nA newer second note.' WHERE deal_id = ?1 AND slot = 'E2'", id).run();
-    await pass(3);
-    await approve(id, 1);
-    await sql("UPDATE tlc_deal SET contact_email = 'sam@driftco.example' WHERE id = ?1", id).run();
-    await pass(4);
-    expect(to("driftco"), "only email 1").toHaveLength(1);
-    const request = (await sql("SELECT r.id, r.destination, r.payload_json FROM external_effect_request r JOIN tlc_drip_message m ON m.effect_request_id = r.id WHERE m.deal_id = ?1 AND m.step = 1", id)
+    const request = (await sql("SELECT r.id, r.destination, r.payload_json FROM external_effect_request r JOIN tlc_drip_message m ON m.effect_request_id = r.id WHERE m.deal_id = ?1 AND m.step = 0", id)
       .first<{ id: string; destination: string; payload_json: string }>())!;
-    expect(await planRefusal(env, request, id, 1)).toMatch(/address changed/);
+    expect(await planRefusal(env, request, id, 0), "as email 1 it may go").toBeNull();
+    expect(await planRefusal(env, request, id, 1), "the same approved words as a follow-up may not").toBe(WHY_FOLLOW_UP_WAITS);
+    // The forged case on the real path: her yes, the words and the address all stand, only the step says follow-up.
+    await sql("UPDATE tlc_drip_message SET step = 1 WHERE deal_id = ?1 AND step = 0", id).run();
+    await pass(0);
+    expect(to("coverco")).toEqual([]);
   });
 
   it("a recipient changed on the request after her approval gets nothing", async () => {
@@ -334,9 +331,16 @@ describe("only her approval, only the words she saw", () => {
     expect(to("swapco")).toEqual([]);
   });
 
-  it("a brand with a missing email of the four is held and nothing is drafted", async () => {
+  it("a brand with only email 1 loaded is offered to her", async () => {
+    const id = await brandOnPlan("Onlyco");
+    await sql("DELETE FROM tlc_words WHERE deal_id = ?1 AND slot <> 'E1'", id).run();
+    await pass(0);
+    expect((await card(id, 0))!.card_state).toBe("pending_review");
+  });
+
+  it("a brand on the plan with email 1 missing is held and nothing is drafted", async () => {
     const id = await brandOnPlan("Halfco");
-    await sql("DELETE FROM tlc_words WHERE deal_id = ?1 AND slot = 'E4'", id).run();
+    await sql("DELETE FROM tlc_words WHERE deal_id = ?1 AND slot = 'E1'", id).run();
     await pass(0);
     expect((await card(id, 0))!).toMatchObject({ state: "HELD", held_reason: "the approved words for this brand are not all loaded" });
   });
@@ -360,26 +364,24 @@ function unreadable(question: RegExp, about: string | null): { env: Env; asked: 
 }
 
 describe("an unreadable answer holds the email", () => {
-  for (const [name, brand, question, step, aboutTheDeal] of [
-    ["whether the deal is on the plan", "Blindco", /SELECT 1 AS x FROM tlc_words/, 0, true],
-    ["the plan's words for the deal", "Dimco", /SELECT slot, subject, body FROM tlc_words/, 0, true],
-    ["whether the approval was hers", "Murkco", /FROM tlc_approved_email a JOIN approval_card/, 0, false],
-    ["what she approved with email 1", "Hazeco", /SELECT a\.destination, a\.payload_json/, 1, true],
+  for (const [name, brand, question, aboutTheDeal] of [
+    ["whether the deal is on the plan", "Blindco", /SELECT 1 AS x FROM tlc_words/, true],
+    ["the plan's words for the deal", "Dimco", /SELECT subject, body FROM tlc_words/, true],
+    ["whether the approval was hers", "Murkco", /FROM tlc_approved_email a JOIN approval_card/, false],
   ] as const) {
     it(name, async () => {
       const id = await brandOnPlan(brand);
       await pass(0);
       await approve(id, 0);
-      if (step === 1) await pass(0);
       const broken = unreadable(question, aboutTheDeal ? id : null);
-      const run = runDrip(broken.env, day(step === 1 ? 3 : 0, 3), "west-peek", DRIP_DEPS);
+      const run = runDrip(broken.env, day(0, 3), "west-peek", DRIP_DEPS);
       // Asked at the send door the error is caught there and the send refused; asked earlier it stops the whole pass.
       if (aboutTheDeal) await expect(run).rejects.toThrow("unreadable");
       else await run;
       expect(broken.asked()).toBeGreaterThan(0);
-      expect(to(brand)).toHaveLength(step);
-      await pass(step === 1 ? 3 : 0);
-      expect(to(brand), "it goes once the answer can be read").toHaveLength(step + 1);
+      expect(to(brand)).toEqual([]);
+      await pass(0);
+      expect(to(brand), "it goes once the answer can be read").toHaveLength(1);
     });
   }
 });

@@ -204,7 +204,6 @@ export function check(src) {
   if (!/if \(!\(plan \? planGate : gate\)\.open\) continue;/.test(dripBody)) f.push("an approved email of the plan is sent without asking its gate");
   if (!/if \(plan\) \{\s*if \(!planGate\.open\) \{ await holdOnGate\(planGate\.reasons\); continue; \}/.test(dripBody) || dripBody.indexOf("if (!planGate.open) {") > fileAt) f.push("an email of the plan can be filed past its closed gate");
   if (!/const addr = plan\s*\? await dripAddressCheck\(env, deal\.contact_email, m\.step, now, false\)/.test(dripBody) || !/const ownerGave = !plan && deal\.contact_source_url\.startsWith\(OWNER_SUPPLIED_SOURCE\);/.test(dripBody)) f.push("an email of the plan can go to an address NeverBounce did not pass");
-  if (!/await followUpWithoutFirst\(env, deal\.id, deal\.contact_email\)/.test(dripBody)) f.push("a follow-up of the plan can be written to an address her approval did not name");
   if (!/const refused = plan \? await planRefusal\(env, request, drip\.deal_id, drip\.step\) : await oldFollowUpRefusal\(env, request\.id\);\s*if \(refused\) return/.test(sendGuard)) f.push("the send door does not ask the plan's own rule");
   if (!/approved\.destination !== request\.destination \|\| approved\.payload_json !== request\.payload_json\) \{\s*return \{ code: "tlc_not_approved_text"/.test(sendGuard)) f.push("an email that is not exactly what was approved can go");
   if (!/const held = await brandSendingHold\(env, now\);\s*if \(held\) return \{ code: "tlc_sending_held", reason: held \};/.test(sendGuard) || !/if \(settings\[BRAND_SEND_SETTING\] !== "on"\) return /.test(sendGuard) || !/return brandRestartHold\(settings, now\);/.test(sendGuard)) f.push("the send door no longer holds on the brand switch and the restart date");
@@ -213,8 +212,11 @@ export function check(src) {
   if (!/\} catch \{\s*return \{ code: "tlc_sending_held"/.test(sendGuard)) f.push("an answer the send door cannot read does not hold the email");
   if (!/await brandMailRefusal\(env, request\)/.test(executor)) f.push("the executor no longer asks the brand-mail door");
   if (!/if \(!hers\) return WHY_NOT_HERS;/.test(words) || !/c\.decided_by = \?2/.test(words)) f.push("an email of the plan can go on an approval that is not the owner's");
-  if (!/JSON\.stringify\(p\.followups\) === JSON\.stringify\(words\.followups\);\s*return same \? null : WHY_CHANGED;/.test(words) || !/if \(p\.text !== words\.followups\[step - 1\]\?\.text\) return WHY_CHANGED;/.test(words)) f.push("words that changed after her approval can still go");
-  if (!/if \(deal\?\.contact_email !== request\.destination\) return WHY_ADDRESS_CHANGED;/.test(words) || !/sequence\.destination !== m\.destination \|\| sequence\.followups\[m\.step - 1\]\?\.text !== m\.text\) return false;/.test(words)) f.push("her approval can cover an address or words it did not show");
+  if (!/return p\.subject === words\.subject && p\.text === words\.text \? null : WHY_CHANGED;/.test(words)) f.push("words that changed after her approval can still go");
+  if (!/if \(deal\?\.contact_email !== request\.destination\) return WHY_ADDRESS_CHANGED;/.test(words)) f.push("her approval can cover an address it did not show");
+  // Email 1's yes covers email 1 only: the door refuses a follow-up of the plan, and the drip holds it unfiled.
+  if (!/if \(step !== 0\) return WHY_FOLLOW_UP_WAITS;/.test(words)) f.push("a follow-up of the plan can go on email 1's yes");
+  if (!/if \(plan && deal\.drip_step > 0\) \{[^}]*?'HELD'[\s\S]{0,500}?WHY_FOLLOW_UP_WAITS\)\.run\(\);[\s\S]{0,80}?continue;/.test(dripBody)) f.push("a follow-up of the plan is drafted instead of held");
 
   // 8 · Hands off until money or booking (owner, 15 Dec 2026): off unless a partner turns it on; only a plain answer
   // with no price, file or time qualifies; the authorizer re-checks each send against the database.
@@ -336,7 +338,6 @@ function selfTest() {
     ["plan drafted past its gate", { service: good.service.replace("if (!planGate.open) { await holdOnGate(planGate.reasons); continue; }", "") }],
     ["plan send skips NeverBounce", { service: good.service.replace("await dripAddressCheck(env, deal.contact_email, m.step, now, false)", "await dripAddressCheck(env, deal.contact_email, m.step, now, true)") }],
     ["plan draft skips NeverBounce", { service: good.service.replace("const ownerGave = !plan && ", "const ownerGave = ") }],
-    ["follow-up written to a new address", { service: good.service.replace("await followUpWithoutFirst(env, deal.id, deal.contact_email)", "null") }],
     ["plan's own rule not asked at the door", { sendGuard: good.sendGuard.replace("await planRefusal(env, request, drip.deal_id, drip.step)", "null") }],
     ["not-the-approved-text let through", { sendGuard: good.sendGuard.replace("|| approved.payload_json !== request.payload_json", "") }],
     ["send door ignores the switch and date", { sendGuard: good.sendGuard.replace("const held = await brandSendingHold(env, now);", "const held = null;") }],
@@ -346,9 +347,10 @@ function selfTest() {
     ["unreadable answer sends", { sendGuard: good.sendGuard.replace('return { code: "tlc_sending_held", reason: "what this', 'return null; return { code: "x", reason: "what this') }],
     ["executor skips the brand door", { executor: good.executor.replace("await brandMailRefusal(env, request)", "null") }],
     ["someone else's approval counts", { words: good.words.replace("if (!hers) return WHY_NOT_HERS;", "") }],
-    ["changed words still go", { words: good.words.replace("if (p.text !== words.followups[step - 1]?.text) return WHY_CHANGED;", "") }],
+    ["changed words still go", { words: good.words.replace("return p.subject === words.subject && p.text === words.text ? null : WHY_CHANGED;", "return null;") }],
+    ["a follow-up goes on email 1's yes", { words: good.words.replace("if (step !== 0) return WHY_FOLLOW_UP_WAITS;", "") }],
+    ["a follow-up is drafted, not held", { service: good.service.replace("if (plan && deal.drip_step > 0) {", "if (false) {") }],
     ["old address still written to", { words: good.words.replace("if (deal?.contact_email !== request.destination) return WHY_ADDRESS_CHANGED;", "") }],
-    ["email 1 approval covers any address", { words: good.words.replace("sequence.destination !== m.destination || ", "") }],
     ["file missing", { service: null }],
   ];
   let caught = 0;

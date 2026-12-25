@@ -25,7 +25,9 @@ import {
 import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeLine } from "../../shared/tlc/wynnDraftEmail";
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
-import { planLoaded } from "./tlcWords";
+import { isPlanDeal, planLoaded } from "./tlcWords";
+import { planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
 import { partnerByEmail, partnerByFirmUserId } from "../../shared/registry/partners";
@@ -364,6 +366,8 @@ export async function researchBrand(
  * saying plainly that the research could not run, never silently without it.
  */
 async function redraftFor(env: Env, r: ReplyRow, note: string, now: Date, deps: BrandReplyDeps): Promise<"DRAFTED" | "RESEARCH_WAITING"> {
+  // Nothing is ever rewritten by the old drafter for a plan deal, whatever state an older row was left in.
+  if (await isPlanDeal(env, r.deal_id)) return "DRAFTED";
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
   const ev = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>())!;
   const previous = wordsOf(r.draft_body);
@@ -741,6 +745,8 @@ export async function takeBrandReply(env: Env, deal: TlcDealRow, msg: BrandMessa
   // Reply-all: everyone on their latest message stays on our answer (a person they looped in included).
   const recipients = replyAllRecipients(msg.text, deal.contact_email, OUR_MAIL_DOMAINS);
   const subject = `Re: ${msg.subject.replace(/^(?:\s*(?:re|fwd?|aw)\s*:\s*)+/i, "").trim() || `${brandDisplayName(deal.brand)} + a small room in New York`}`;
+  // A deal on the written plan gets no drafted answer: the card is held for Wren's full read, and no old drafter runs.
+  if (await isPlanDeal(env, deal.id)) return planReply(env, { deal, msg, mid, words, subject, recipients, intent: cls.kind === "REPLY" ? cls.intent : "QUESTION" });
   const rules = await wynnRules(env, deal.firm_scope);
   let intent: BrandReplyIntent = cls.kind === "REPLY" ? cls.intent : "QUESTION";
   let body: string;
@@ -809,7 +815,7 @@ export async function takeBrandReply(env: Env, deal: TlcDealRow, msg: BrandMessa
         const due = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
         const picked = brandLevels(await sponsorFor(env, deal, words), cash)[0]!;
         keep(await storePdf(env, `tlc-flow/${deal.id}/agreement-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(brandName)} - agreement.pdf`,
-          textPage("Partnership agreement", sponsorshipAgreement({ brand: brandName, topic: ev.topic ?? "", eventDate: clubDateWords(ev), cashUsd: cash, inKind: null, deliverables: `${level}, per event: ${picked.adds.join("; ")}`, dueDate: due })), deps.samples ?? {}));
+          textPage("Partnership agreement", sponsorshipAgreement({ brand: brandName, topic: ev.topic ?? "", eventDate: clubDateWords(ev), cashUsd: cash, inKind: null, deliverables: `${level}, per event: ${picked.adds.join("; ")}` })), deps.samples ?? {}));
         keep(await storePdf(env, `tlc-flow/${deal.id}/invoice-${crypto.randomUUID()}.pdf`, `The Learning Club - ${safe(brandName)} - invoice.pdf`,
           textPage("Invoice", invoiceNote({ brand: brandName, topic: ev.topic ?? "", month: ev.month, cashUsd: cash, dueDate: due, paymentUrl: (ev as { sponsor_payment_url?: string | null }).sponsor_payment_url ?? null })), deps.samples ?? {}));
       }
@@ -1172,8 +1178,9 @@ export async function approverAddress(env: Env): Promise<string> {
  * amount (7 Nov 2026: an answer Wynn drafted with the levels in it was a pricing email too, and must not go to the brand
  * on her approval alone). These get round 2.
  */
-export const carriesPricing = (r: { kind?: string | null; draft_body?: string | null }): boolean =>
-  r.kind === "PROPOSAL" || r.kind === "CONFIRM" || /\$\s?\d/.test(r.draft_body ?? "");
+export const carriesPricing = (r: { kind?: string | null; draft_body?: string | null; attachments_json?: string | null }): boolean =>
+  // The one-page sheet carries the price, so a reply that attaches it is a priced reply whatever its words say.
+  r.kind === "PROPOSAL" || r.kind === "CONFIRM" || /\$\s?\d/.test(r.draft_body ?? "") || (r.attachments_json ?? "").includes(ONE_PAGER_PREFIX);
 /** Round 2: a pricing draft she approved, now with her and Scooter (a notice that named both partners counts too). */
 export const inPartnerRound = (r: { round?: string | null }): boolean => r.round === "PARTNERS";
 
@@ -1294,7 +1301,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
       if (attachments.length) extras.push({ label: "Goes with it", text: attachments.map((a) => a.filename).join(" and ") });
     }
     if (r.report_text && !r.report_text.startsWith(STALE_SHEET_PREFIX)) extras.push({ label: "Wynn's research", text: r.report_text, top: true });
-    if (r.samples_id && r.held_reason) extras.push({ label: "Note", text: r.held_reason });
+    if (r.held_reason && (r.samples_id || (await isPlanDeal(env, r.deal_id)))) extras.push({ label: "Note", text: r.held_reason });
     if (r.agreed_slot) extras.push({ label: "The call", text: `When it goes, ${slotWords(r.agreed_slot)} goes on your calendar and ${r.contact_email} is invited.` });
 
     const { to: answerTo, cc } = answerRecipients(r);
@@ -1305,7 +1312,10 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     // The sample event answers their desk on another address: say so, and never call the desk's words the addressee's.
     const desk = r.kind === "SAMPLE_EVENT";
     const what = `Our ${doc.toLowerCase()} to ${asker.name} at ${brand}${about ? ` (${about})` : ""}.${desk ? ` Their team asked us to write to this address with what we do, where we post and what we have in mind; it has no prices.` : ""}`;
-    const lead = partnerRound
+    const waiting = r.held_reason === WAITING_FOR_WREN;
+    const lead = waiting
+      ? `${asker.name} at ${brand} replied. Waiting for Wren: no answer is written, so there is nothing to approve and nothing goes to them. Answer them yourself from your mailbox if it cannot wait, or reply "skip" to close this card.`
+      : partnerRound
       ? `${what} You both need to reply "approved": nothing goes to ${brand} until both of you do. Or reply with your notes.`
       : pricing
         ? `${what} Reply "approved" and it goes to you and Scooter for both of you to approve; nothing goes to ${brand} yet. Or reply with your notes.`
@@ -1334,14 +1344,14 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
         : r.report_text?.startsWith(STALE_SHEET_PREFIX) ? r.report_text.slice(STALE_SHEET_PREFIX.length).trim() : "Nothing in the words changed since you last saw it."
       : null;
     const laidOut = renderWynnDraftEmail({
-      brand, docName: doc, version, lead,
+      brand, docName: doc, version, lead, waiting,
       quote: partnerRound ? null : { label: `What ${desk ? `${brand}'s team` : asker.name} wrote (${herClock(r.received_at)})`, text: wordsOf(r.their_text) },
       changes: unchanged || version === 1 ? null : changes,
       unchangedNote,
-      reply: { to: asker.full, cc: cc.map((a) => personWords(a, r).full), subject: r.draft_subject, body: withBrandFooter(r.draft_body) },
+      reply: { to: asker.full, cc: cc.map((a) => personWords(a, r).full), subject: r.draft_subject, body: waiting ? "" : withBrandFooter(r.draft_body) },
       sheet, attachmentsWord: sheet ? (attachments.length ? "the PDF is attached to this email; it goes from the approved version" : "attached as a PDF when it goes") : null,
       extras, link: { label: `See the whole ${brand} story`, url: replyPageUrl(r.brand) }, ref, threadRef,
-      replyHint: 'Reply to this email with "approved" or your notes.',
+      replyHint: waiting ? 'Nothing to approve. Reply "skip" to close this card.' : 'Reply to this email with "approved" or your notes.',
       bothMustApprove: partnerRound && needed.length > 1,
     });
     const problems = draftEmailProblems(laidOut, ref, threadRef);
@@ -1477,6 +1487,9 @@ export async function applyBrandReplyApproval(
   for (const n of [...approve].sort((a, b) => a - b)) {
     const r = await rowOf(n);
     if (!r) { lines.push(`${n}: not in that email`); continue; }
+    // A held plan answer (the agreement does not match, no sheet, no words) never reaches round 2 or Scooter.
+    const held = r.state === "NOTIFIED" && r.notice_ref === ref ? await planSendRefusal(env, r) : null;
+    if (held) { lines.push(`${n} · ${brandDisplayName(r.brand)}: not approved: ${held}. Nothing was sent.`); continue; }
     if (!partnerRound && carriesPricing(r) && r.state === "NOTIFIED" && r.notice_ref === ref) {
       const moved = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2").bind(r.id, ref).run();
       if ((moved.meta?.changes ?? 0) > 0) { toPartners = true; lines.push(`${n} · ${brandDisplayName(r.brand)}: you approved it; it now goes to you and Scooter, and nothing goes to ${brandDisplayName(r.brand)} until you have both approved`); }
@@ -1508,6 +1521,7 @@ export async function applyBrandReplyApproval(
   for (const c of parsed.change) {
     const r = await rowOf(c.n);
     if (!r || r.state !== "NOTIFIED") continue;
+    if (await isPlanDeal(env, r.deal_id)) { lines.push(`${c.n} · ${brandDisplayName(r.brand)}: waiting for Wren, so nothing can be rewritten yet and your note was not saved`); continue; }
     // The standing parts of HER note are Wynn's rules from now on, for every later draft — this one included. A note
     // from Scooter changes this one draft; it does not become a standing rule.
     if (approverId === TLC_OWNER.firmUserId) learned += await learnRules(env, c.note, ref, firmScope);
@@ -1541,6 +1555,8 @@ export interface ReplyQueueItem {
   to: string; cc: string[]; subject: string; body: string; their_text: string; state: string; round: "OWNER" | "PARTNERS";
   pricing: boolean; needed: string[]; answered: string; held_reason: string | null; page_url: string | null; received_at: string;
   books_call: boolean;
+  /** No answer is written yet: nothing to approve, only to skip. */
+  waiting?: boolean;
 }
 
 /** Who has to approve a reply draft: her alone on round 1; her and each copied partner on round 2 (a priced draft). */
@@ -1569,7 +1585,7 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
     const { to, cc } = answerRecipients(r);
     out.push({
       id: r.id, deal_id: r.deal_id, event_id: r.event_id, event_month: r.event_month, brand: brandDisplayName(r.brand), kind: r.kind ?? null, intent: r.intent,
-      to, cc, subject: r.draft_subject, body: withBrandFooter(r.draft_body), their_text: theirGist(r.their_text), state: r.state,
+      to, cc, subject: r.draft_subject, body: r.held_reason === WAITING_FOR_WREN ? "" : withBrandFooter(r.draft_body), waiting: r.held_reason === WAITING_FOR_WREN, their_text: theirGist(r.their_text), state: r.state,
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
       answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: r.held_reason ?? null,
       page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot),
@@ -1619,6 +1635,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
   if (choice.decision === "notes") {
     const note = choice.note.trim();
     if (!note) return { ok: false, status: 400, detail: "write what to change" };
+    if (await isPlanDeal(env, r.deal_id)) return { ok: false, status: 409, detail: `${brand}: waiting for Wren, so nothing can be rewritten yet. Nothing was saved or sent.` };
     if (approverId === TLC_OWNER.firmUserId) await learnRules(env, note, `queue:${r.id}`, r.firm_scope);
     if (partnerRound) {
       const inputs = await recordInput({ approved: false, note });
@@ -1630,7 +1647,10 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
     await redraftFor(env, { ...r, research_tries: 0 }, note, now, deps);
     return log(`${brand}: Wynn redrafted it for your note`);
   }
-  // APPROVE. A priced draft on round 1 goes to round 2 (her and Scooter); nothing reaches the brand yet.
+  // APPROVE. A held plan answer is refused before anything moves, so Scooter is never asked about a sheet that cannot go.
+  const held = await planSendRefusal(env, r);
+  if (held) return { ok: false, status: 409, detail: `${brand}: not approved: ${held}. Nothing was sent.` };
+  // A priced draft on round 1 goes to round 2 (her and Scooter); nothing reaches the brand yet.
   if (!partnerRound && carriesPricing(r)) {
     const moved = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE ${same}`).bind(...at).run();
     if ((moved.meta?.changes ?? 0) === 0) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
@@ -1716,8 +1736,18 @@ export class PricedPdfRoundError extends Error {
   constructor() { super("NAMED STOP [TLC_PRICED_PDF_ROUND_2] this answer carries a PDF with prices, so both partners approve it first; nothing went to the brand"); }
 }
 
+/** A new-plan answer that may not leave as it stands: back to a draft with the reason, never retried on its own. */
+export class PlanHeldError extends Error {
+  constructor(readonly reason: string) { super(`NAMED STOP [TLC_PLAN_HELD] ${reason}; nothing went to the brand`); this.name = "PlanHeldError"; }
+}
+
 async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unknown, now: Date): Promise<string> {
   const why = err instanceof Error ? err.message : String(err);
+  if (err instanceof PlanHeldError) {
+    await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, send_retry_due = NULL, send_tries = 0, held_reason = ?2 WHERE id = ?1")
+      .bind(r.id, `Held: ${err.reason}`.slice(0, 300)).run();
+    return `NOT sent: ${err.reason}`;
+  }
   if (err instanceof PricedPdfRoundError) {
     await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, send_retry_due = NULL, send_tries = 0, held_reason = ?2 WHERE id = ?1")
       .bind(r.id, "It carries the priced PDF, so it waits for both partners before it goes.").run();
@@ -2105,6 +2135,9 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   // Before anything is made or looked up: with sending off it waits, approved (sendFailed).
   const off = await replySendingOff(env, now);
   if (off) throw new SendingOffError(off);
+  // The new plan's lock is read again as it leaves: an agreement or a sheet that changed since the yes stops it here.
+  const held = await planSendRefusal(env, r);
+  if (held) throw new PlanHeldError(held);
   const { BRAND_REPLY_TO, approvedFor, clubViewOf, renderPdfFor } = await import("./learningClub");
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
   const ev = await env.WP_OS_DB.prepare("SELECT * FROM tlc_event WHERE id = ?1").bind(deal.event_id).first<TlcEventRow>();
@@ -2122,7 +2155,8 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
   // The samples PDF goes with a yes to the samples, made NOW from her preview, once; the priced pitch only in answer
   // to a yes after a call (her rule). A PDF that cannot be made stops the send before anything leaves.
   const samples = r.samples_id ? await finalizeSamplesPdf(env, r.samples_id, deps.samples ?? {}) : null;
-  const pitchAllowed = r.intent === "YES" && !r.samples_id && ev?.topic && !noMoneyNow(await wynnRules(env, r.firm_scope), deal.stage);
+  // The new plan has no older pitch: its answers carry the one-page sheet or nothing.
+  const pitchAllowed = r.intent === "YES" && !r.samples_id && ev?.topic && !noMoneyNow(await wynnRules(env, r.firm_scope), deal.stage) && !(await isPlanDeal(env, deal.id));
   const stored: EmailAttachment[] = [];
   /*
    * THE PDF IS MADE FROM THE APPROVED VERSION (owner, 7 Nov 2026): a proposal's partner-levels sheet is made now, from
@@ -2141,7 +2175,7 @@ async function sendApproved(env: Env, owner: Actor | null, r: ReplyRow & { brand
    * sheet), so it could reach the brand on her approval alone. Whatever path approved it, a draft that would carry
    * prices in its PDF and has not been through both partners goes back to round 2 here, and nothing is sent.
    */
-  if (!inPartnerRound(r) && (files.some(isSheet) || (!samples && files.length === 0 && pitchAllowed))) throw new PricedPdfRoundError();
+  if (!inPartnerRound(r) && (files.some((f) => isSheet(f) || isOnePager(f.name)) || (!samples && files.length === 0 && pitchAllowed))) throw new PricedPdfRoundError();
   for (const f of files) {
     const a = await storedAttachment(env, f);
     if (!a) throw new Error(`the attachment "${f.name}" is missing from the store, so nothing was sent`);
@@ -2378,7 +2412,7 @@ ${thread.map((t) => `<div class="card mail${t.ours ? " us" : ""}"><div class="hd
 </details></section>
 ${version > 1 && changes.length ? `<section><h2>What changed since v${version - 1}</h2><ul>${changes.map((c) => `<li>${c.who ? `<b>${esc(c.who)}:</b> ` : ""}${c.note ? `"${esc(c.note)}" → ` : ""}${esc(c.done)}</li>`).join("")}</ul></section>` : ""}
 <section><h2>The reply (v${version})</h2><p class="sub">Word for word, as it would go.</p>
-<div class="card quote"><div class="sub">To: ${esc(asker.full)}${cc.length ? ` · Cc: ${esc(cc.map((a) => personWords(a, deal).full).join(", "))}` : ""}<br>${esc(r.draft_subject)}</div><br>${para(withBrandFooter(r.draft_body))}</div></section>
+<div class="card quote"><div class="sub">To: ${esc(asker.full)}${cc.length ? ` · Cc: ${esc(cc.map((a) => personWords(a, deal).full).join(", "))}` : ""}<br>${esc(r.draft_subject)}</div><br>${para(r.held_reason === WAITING_FOR_WREN ? "No answer is written yet." : withBrandFooter(r.draft_body))}</div></section>
 ${sheet ? `<section><h2>The pricing sheet (v${version})</h2><p class="sub">The full sheet ${esc(brand)} gets. The PDF is made from this, once you have both approved.</p>${embeddedSheet(sheet)}</section>` : ""}
 <section><h2>Version history</h2>${versions.length ? versions.map((v) => `<p style="margin:6px 0 0"><b>v${v.version}</b> · ${esc(herClock(v.sent_at))} · ${v.round === "PARTNERS" ? "to Sequoia and Scooter" : "to Sequoia"}${(() => { try { const c = changeLinesOf(JSON.parse(v.changes_json ?? "null")); return c.length ? `: ${esc(c.map((x) => `${x.who ? `${x.who}: ` : ""}${x.done}`).join("; "))}` : ""; } catch { return ""; } })()}</p>${v.version !== version ? `<details><summary>Show v${v.version} in full ▾</summary><div class="card">${para(withBrandFooter(v.draft_body))}</div></details>` : ""}`).join("") : `<p class="sub" style="margin:0">v${version} is the first version.</p>`}</section>
 <section><h2>To approve</h2><p style="margin:0">Reply to the email "approved", or with your notes. ${needed.length > 1 ? `Nothing goes to ${esc(brand)} until ${esc(namesOf(needed))} have both replied "approved". Wynn waits for both of you, applies every note (Scooter's wins when they conflict), and the next version comes back here.` : "Wynn applies every note and the next version comes back here."}</p></section>

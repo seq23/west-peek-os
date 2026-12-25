@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { joinReasons } from "../src/shared/tlc/approvalEmail";
+import { FOLLOW_UPS_WAIT, joinReasons } from "../src/shared/tlc/approvalEmail";
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
@@ -11,7 +11,7 @@ import { actorForFirmUser } from "../src/worker/services/authorize";
 import { decideApproval } from "../src/worker/services/approvals";
 import { executeExternalEffect } from "../src/worker/effects/executor";
 import { approvedFor, contentHashes, runDrip } from "../src/worker/services/learningClub";
-import { approveWithEmailOne, dealWords } from "../src/worker/services/tlcWords";
+import { WHY_FOLLOW_UP_WAITS } from "../src/worker/services/tlcWords";
 import { listDraftsQueue } from "../src/worker/services/tlcOutreach";
 import { handleRequest } from "../src/worker/index";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
@@ -170,37 +170,24 @@ describe("a yes given before sending was on does not send", () => {
     expect(to("blurco")).toEqual([]);
   });
 
-  it("follow-ups approved with email 1 need email 1's yes to be new enough", async () => {
+  it("email 1's yes never covers a follow-up, before or after the switch goes off and on", async () => {
     const id = await brandOnPlan("Trailco");
-    await pass(0);
-    const one = await card(id, 0);
-    await yes(one.card);
-    await pass(0);
-    expect(to("trailco")).toHaveLength(1);
-    await brandSwitch("off", day(1));
-    await brandSwitch("on", day(1, 30));
-    await pass(3);
-    const two = await card(id, 1);
-    expect(two, "asked for, not approved on the old yes").toMatchObject({ card_state: "pending_review" });
-    expect(to("trailco")).toHaveLength(1);
-    const followup = { dealId: id, step: 1, cardId: two.card, destination: two.destination, text: (await dealWords(env, id))!.followups[0]!.text };
-    expect(await approveWithEmailOne(env, followup, "west-peek", passedAt)).toBe(false);
-    await yes(two.card);
-    await pass(4);
-    expect(to("trailco"), "its own new yes sends it").toHaveLength(2);
-  });
-
-  it("a follow-up that was held and is filed again is not approved on email 1's yes", async () => {
-    const id = await brandOnPlan("Backco");
+    const second = () => sql("SELECT state, held_reason, approval_card_id AS card FROM tlc_drip_message WHERE deal_id = ?1 AND step = 1", id).first();
+    const held = { state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null };
     await pass(0);
     await yes((await card(id, 0)).card);
     await pass(0);
-    await sql("UPDATE tlc_words SET body = 'Hello Pat,\n\nA newer second note.' WHERE deal_id = ?1 AND slot = 'E2'", id).run();
+    expect(to("trailco")).toHaveLength(1);
     await pass(3);
-    await sql("UPDATE tlc_words SET body = ?2 WHERE deal_id = ?1 AND slot = 'E2'", id, BODY("Backco", 2)).run();
+    expect(await second(), "held, with no card anyone could approve").toEqual(held);
+    await brandSwitch("off", day(3, 10));
+    await brandSwitch("on", day(3, 30));
     await pass(4);
-    expect(await card(id, 1)).toMatchObject({ card_state: "pending_review", state: "AWAITING_APPROVAL" });
-    expect(to("backco"), "only email 1").toHaveLength(1);
+    expect(await second()).toEqual(held);
+    await sql("UPDATE tlc_words SET body = 'Hello Pat,\n\nA newer second note.' WHERE deal_id = ?1 AND slot = 'E2'", id).run();
+    await pass(7);
+    expect(await second()).toEqual(held);
+    expect(to("trailco"), "only email 1").toHaveLength(1);
   });
 
   it("mail that is not the sponsor job's sends on its yes as before, switch off and date unread", async () => {
@@ -219,15 +206,16 @@ describe("a yes given before sending was on does not send", () => {
 });
 
 describe("the approval screen shows the whole email, and takes no yes that would not count", () => {
-  it("returns From, To, Subject, the words with their line breaks, and each follow-up with its day", async () => {
+  it("returns From, To, Subject, the words with their line breaks, and says the follow-ups wait", async () => {
     const id = await brandOnPlan("Showco");
     await pass(0);
     const m = await card(id, 0);
-    const res = (await (await api(`/api/approvals/${m.card}`)).json()) as { email: { from: string; to: string; cc: string[]; subject: string; text: string; followups: Array<{ day: number; text: string }>; hold: string | null } };
+    const res = (await (await api(`/api/approvals/${m.card}`)).json()) as { email: { from: string; to: string; cc: string[]; subject: string; text: string; followupNote: string | null; hold: string | null } };
     expect(res.email).toMatchObject({ to: "pat@showco.example", subject: "A made-up question for Showco", hold: null });
     expect(res.email.from).toContain("@westpeek.ventures");
     expect(res.email.text).toBe(`${BODY("Showco", 1)}\n\n${BRAND_MAILING_ADDRESS}`);
-    expect(res.email.followups).toEqual([[3, 2], [7, 3], [14, 4]].map(([d, n]) => ({ day: d, text: `${BODY("Showco", n!)}\n\n${BRAND_MAILING_ADDRESS}` })));
+    expect(res.email.followupNote).toBe(FOLLOW_UPS_WAIT);
+    expect(JSON.stringify(res.email), "no follow-up words stand behind this yes").not.toContain("Made-up note 2");
   });
 
   it("the Drafts Queue uses the send step's own stage check, and shows the address it will leave from", async () => {
