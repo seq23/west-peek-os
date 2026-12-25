@@ -26,7 +26,7 @@ import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeL
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
-import { planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { needsBothYes, planReply, planSendRefusal, WAITING_FOR_WREN } from "./tlcPlanReply";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
@@ -366,6 +366,8 @@ export async function researchBrand(
  * saying plainly that the research could not run, never silently without it.
  */
 async function redraftFor(env: Env, r: ReplyRow, note: string, now: Date, deps: BrandReplyDeps): Promise<"DRAFTED" | "RESEARCH_WAITING"> {
+  /* A yes belongs to the words it read. Cleared before any rewrite, so no later path (research waiting, samples retry, one-pager) keeps one. */
+  await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET inputs_json = NULL WHERE id = ?1").bind(r.id).run();
   // Nothing is ever rewritten by the old drafter for a plan deal, whatever state an older row was left in.
   if (await isPlanDeal(env, r.deal_id)) return "DRAFTED";
   const deal = (await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<TlcDealRow>())!;
@@ -913,7 +915,7 @@ export async function refreshStaleSheets(env: Env, now: Date, firmScope: string,
     const body = r.change_note ? r.draft_body : signedBrandEmail(proposalBody(deal, ev, greetingFor(contactOf(deal), answerRecipients({ ...r, contact_email: deal.contact_email }))));
     const what = body === r.draft_body ? `${SHEET_CHANGE_WORDS} Wynn's email is unchanged.` : `${SHEET_CHANGE_WORDS} Wynn's email is made again from the same template; it now greets the person who asked.`;
     const upd = await env.WP_OS_DB.prepare(
-      "UPDATE tlc_brand_reply SET attachments_json = ?2, draft_body = ?6, state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, report_text = ?3 WHERE id = ?1 AND state = ?4 AND COALESCE(notice_ref, '') = ?5",
+      "UPDATE tlc_brand_reply SET attachments_json = ?2, draft_body = ?6, state = 'DRAFTED', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL, report_text = ?3 WHERE id = ?1 AND state = ?4 AND COALESCE(notice_ref, '') = ?5",
     ).bind(r.id, JSON.stringify(next), `WHAT CHANGED SINCE THE LAST EMAIL: ${what}`, r.state, r.notice_ref ?? "", body).run();
     if ((upd.meta?.changes ?? 0) === 0) continue;
     await appendEvent(env, { eventType: "tlc.brand_reply_sheet_refreshed", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope, payload: { reply: r.id, was: r.notice_ref, sheet: SHEET_VERSION, at: now.toISOString() } });
@@ -1488,9 +1490,9 @@ export async function applyBrandReplyApproval(
     const r = await rowOf(n);
     if (!r) { lines.push(`${n}: not in that email`); continue; }
     // A held plan answer (the agreement does not match, no sheet, no words) never reaches round 2 or Scooter.
-    const held = r.state === "NOTIFIED" && r.notice_ref === ref ? await planSendRefusal(env, r) : null;
+    const held = r.state === "NOTIFIED" && r.notice_ref === ref ? await planSendRefusal(env, r, { beforeTheyAnswer: true }) : null;
     if (held) { lines.push(`${n} · ${brandDisplayName(r.brand)}: not approved: ${held}. Nothing was sent.`); continue; }
-    if (!partnerRound && carriesPricing(r) && r.state === "NOTIFIED" && r.notice_ref === ref) {
+    if (!partnerRound && r.state === "NOTIFIED" && r.notice_ref === ref && (carriesPricing(r) || await needsBothYes(env, r))) {
       const moved = await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE id = ?1 AND state = 'NOTIFIED' AND notice_ref = ?2").bind(r.id, ref).run();
       if ((moved.meta?.changes ?? 0) > 0) { toPartners = true; lines.push(`${n} · ${brandDisplayName(r.brand)}: you approved it; it now goes to you and Scooter, and nothing goes to ${brandDisplayName(r.brand)} until you have both approved`); }
       continue;
@@ -1648,10 +1650,10 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
     return log(`${brand}: Wynn redrafted it for your note`);
   }
   // APPROVE. A held plan answer is refused before anything moves, so Scooter is never asked about a sheet that cannot go.
-  const held = await planSendRefusal(env, r);
+  const held = await planSendRefusal(env, r, { beforeTheyAnswer: true });
   if (held) return { ok: false, status: 409, detail: `${brand}: not approved: ${held}. Nothing was sent.` };
   // A priced draft on round 1 goes to round 2 (her and Scooter); nothing reaches the brand yet.
-  if (!partnerRound && carriesPricing(r)) {
+  if (!partnerRound && (carriesPricing(r) || await needsBothYes(env, r))) {
     const moved = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'DRAFTED', round = 'PARTNERS', notice_ref = NULL, approved_by_json = NULL, inputs_json = NULL WHERE ${same}`).bind(...at).run();
     if ((moved.meta?.changes ?? 0) === 0) return { ok: false, status: 409, detail: "this draft changed while you looked at it; reload and decide again" };
     await sendReplyApprovals(env, now, r.firm_scope).catch(() => "");
