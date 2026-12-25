@@ -86,6 +86,9 @@ export function hisFilesBlock(lines: readonly string[]): string;
 /** This round's changed files first, then the rest of the PR, unique (18 Nov 2026). */
 export function roundFirst(prFiles: readonly string[] | null | undefined, roundFiles: readonly string[] | null | undefined): string[];
 
+/** What the pages this branch adds or edits against main still show as not done (25 Dec 2026). */
+export function placeholdersOfChange(worktree: string, prFiles?: readonly string[] | null): Promise<string[]>;
+
 /** Before ~/bin/land: land --check, one builder turn for the lines it lacks, land --check again (28 Nov 2026). */
 export function landLinesFirst(
   opts: { job: unknown; names: unknown; jobDir: string; packageDir: string; attachments: unknown; ctx: unknown; progress: (line: string) => void; land: string },

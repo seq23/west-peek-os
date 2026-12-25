@@ -3,6 +3,17 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A review wait, a partner's preview wait and old placeholders are told as they are (2026-12-25)
+
+- A landing stopped on `LAND_NEEDS_REVIEWER` blocks on the first try (`FIXED_REFUSALS`), and the developer alarm says the
+  work is finished and its pull request waits on a review.
+- The BUILD report counts placeholders only on pages the branch adds or edits against main (`placeholdersOfChange`).
+- A card waiting on a partner who holds its preview email reaches the chief as a normal partner wait. That turn's note
+  (`PARTNER_ALREADY_ASKED`), question and closing report to that partner are not sent. A preview email that never left is
+  still a stuck card.
+- Proven in `tests/stuckAlarm.test.ts`, `tests/runbookAdmission.test.ts` and `tests/blockReminderByEmail.test.ts` on a
+  local D1 with synthetic cards; production behavior was not exercised.
+
 ## The Learning Club: old follow-ups off, held email counts as not done (2026-12-24)
 
 - Old sponsor follow-ups (emails 2 to 4) are retired: none is written, their waiting drafts are taken back, and the send

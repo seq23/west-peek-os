@@ -269,6 +269,43 @@ export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLO
   return { kind: "QUESTION", cause: (card?.block_needed ?? "").slice(0, 400) };
 }
 
+/**
+ * IS THIS CARD ONLY WAITING ON A PARTNER WHO ALREADY HOLDS THE PREVIEW EMAIL (25 Dec 2026)? Returns the address that was
+ * asked, or null. True only when the block is the preview's own wait (or the partner's "stop" to it) and the email for
+ * this preview left: sent for this build, or kept back on purpose because they hold an earlier one (`QUIET_PREVIEW`,
+ * `holdPartnerMail`). A send that failed asked nobody, so it is never a normal wait.
+ */
+export async function previewAskStands(env: Env, cardId: string): Promise<string | null> {
+  const card = await env.WP_OS_DB.prepare("SELECT kind, state, block_reason, block_needed FROM work_card WHERE id = ?1").bind(cardId)
+    .first<{ kind: string | null; state: string; block_reason: string | null; block_needed: string | null }>();
+  if (card?.kind !== WEB_PROPERTY_CHANGE_KIND || card.state !== "BLOCKED" || card.block_reason !== "a_question_for_you") return null;
+  if (!/PREVIEW READY|your word on the preview|your word to carry on/.test(card.block_needed ?? "")) return null;
+  const notice = await noticeFor(env, cardId, "BLOCKED");
+  if (notice.kind !== "PREVIEW") return null;
+  const asked = await env.WP_OS_DB.prepare(
+    `SELECT n.sent_to FROM work_card_notice n WHERE n.work_card_id = ?1 AND n.kind = 'PREVIEW' AND n.sent = 1
+        AND (n.cause = ?2 OR n.sent_at >= ?2 OR EXISTS (SELECT 1 FROM work_card_notice k WHERE k.work_card_id = ?1 AND k.kind = 'PREVIEW'
+             AND k.cause = ?2 AND k.sent = 0 AND (k.detail LIKE ?3 OR k.detail LIKE 'held from the partner:%')))
+      ORDER BY n.sent_at DESC LIMIT 1`,
+  ).bind(cardId, notice.cause, `${QUIET_PREVIEW}:%`).first<{ sent_to: string }>();
+  return asked?.sent_to.trim().toLowerCase() || null;
+}
+
+/**
+ * THE PARTNER A CHIEF'S TURN MUST NOT ASK AGAIN, or null. The sweep's newest hand-off to this turn says whether the card
+ * was a partner's preview wait (`partner_wait`). It holds while that email stands unanswered and once it is answered
+ * (the card moved on); it ends when the card has since stopped on something else, which the chief may well write about.
+ */
+export async function partnerAlreadyAsked(env: Env, chiefCardId: string): Promise<string | null> {
+  const row = await env.WP_OS_DB.prepare(
+    `SELECT e.object_id AS card, json_extract(e.payload_json, '$.partner_wait') AS asked, c.state FROM event_record e JOIN work_card c ON c.id = e.object_id
+      WHERE e.event_type = 'work_card.stuck_chief_handed' AND e.object_type = 'work_card' AND json_extract(e.payload_json, '$.chief_card') = ?1
+      ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1`,
+  ).bind(chiefCardId).first<{ card: string; asked: string | null; state: string }>();
+  if (!row?.asked) return null;
+  return row.state === "BLOCKED" ? previewAskStands(env, row.card) : row.asked;
+}
+
 /** One short email through the lane, recorded as a notice; never twice for the same cause. */
 /**
  * A STAGED DEVELOPER REBUILD NEVER MAILS THE PARTNER (owner, 14 Nov 2026: no email to Scooter about the

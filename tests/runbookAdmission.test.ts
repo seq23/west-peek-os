@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { keysReallyMissing } from "../scripts/duties/lib/runbook.mjs";
 import { visiblePlaceholders } from "../scripts/duties/lib/runbook.mjs";
@@ -13,7 +17,7 @@ import {
   productionAsked,
   withPorterMayRun,
 } from "../scripts/duties/lib/runbook.mjs";
-import { runRefusal } from "../scripts/duties/web-property-change.mjs";
+import { placeholdersOfChange, runRefusal } from "../scripts/duties/web-property-change.mjs";
 
 /**
  * AN ABSENT `## Porter may run` IS DERIVED, NEVER A REFUSAL (owner, 6 Oct 2026: "shouldnt these agents
@@ -154,5 +158,48 @@ describe("placeholders are counted from what a visitor sees, never a class name 
     const prize = "<p>Travel is not included, so winners outside New York need to come to New York.</p><p>We need you to confirm your email.</p>";
     expect(visiblePlaceholders([prize])).toEqual([]);
     expect(visiblePlaceholders(["<p>Partner logo to come</p><p>Date to confirm.</p><p>Prize to come soon</p>"])).toEqual(["Partner logo to come", "Date to confirm", "Prize to come"]);
+  });
+});
+
+describe("a change is told only of the placeholders on its own pages (25 Dec 2026)", () => {
+  /** A synthetic site whose main already shows a to-come line on a page the change never touches. */
+  function site(change: Record<string, string>) {
+    const dir = mkdtempSync(join(tmpdir(), "wpos-placeholders-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]);
+    const write = (files: Record<string, string>) => {
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(join(dir, name, ".."), { recursive: true });
+        writeFileSync(join(dir, name), text);
+      }
+    };
+    git("init", "-q", "-b", "main");
+    write({ "about/index.html": "<p>About us</p>", "press/index.html": "<p>Partner logo to come</p>" });
+    git("add", "-A");
+    git("commit", "-q", "-m", "main");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("checkout", "-q", "-b", "work/fixture");
+    write(change);
+    git("add", "-A");
+    git("commit", "-q", "-m", "change");
+    return dir;
+  }
+  it("a clean edit beside an old to-come line on another page reports none", async () => {
+    const dir = site({ "about/index.html": "<p>About the club</p>" });
+    try {
+      expect(await placeholdersOfChange(dir, ["about/index.html"])).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("a placeholder on an edited page or a new page is still reported", async () => {
+    const dir = site({ "about/index.html": "<p>Photo to come</p>", "news/index.html": "<p>Date to confirm</p>" });
+    try {
+      expect((await placeholdersOfChange(dir)).sort()).toEqual(["Date to confirm", "Photo to come"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("with no diff and no file list every page is read, never none", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wpos-placeholders-"));
+    try {
+      writeFileSync(join(dir, "index.html"), "<p>Photo to come</p>");
+      expect(await placeholdersOfChange(dir)).toEqual(["Photo to come"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

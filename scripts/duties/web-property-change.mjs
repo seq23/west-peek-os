@@ -2197,8 +2197,8 @@ async function runPhase(job, ctx) {
       // What is still missing after this rebuild, re-checked against the re-mapped package (0237).
       ...(Array.isArray(result.missing_materials) ? { missing_materials: result.missing_materials } : {}),
       ...(Array.isArray(result.filled_materials) ? { filled_materials: result.filled_materials } : {}),
-      // 15 Nov 2026: what the built pages still SHOW as not done, read from their text (never a class name).
-      visible_placeholders: visiblePlaceholders(pageTextsOf(names.worktree)).slice(0, 50),
+      // 15 Nov 2026: what the pages this change adds or edits still SHOW as not done, read from their text (never a class name).
+      visible_placeholders: (await placeholdersOfChange(names.worktree, changedFiles)).slice(0, 50),
       ...carried,
       reason: checks.state === "GREEN" ? undefined : checks.state === "CONFLICT" ? `${pr.url} conflicts with main, so GitHub runs no checks on it: merge origin/main into the branch, keep main's landed changes, and push` : `checks are ${checks.state} on ${pr.url}`,
       notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim(),
@@ -2327,8 +2327,23 @@ function sourceTexts(root, max = 400) {
   return out;
 }
 
-/** The site's pages and components (what a visitor is shown), never its scripts, tests or docs. */
-function pageTextsOf(worktree) {
+/**
+ * THE PLACEHOLDERS THIS CHANGE SHIPS WITH (25 Dec 2026): only pages the branch adds or edits against main are read, so
+ * a "to come" line already live on a page nobody touched is never reported as this change's. The branch's own diff
+ * decides; when git cannot give it, the PR's file list; with neither, every page is read rather than none.
+ */
+export async function placeholdersOfChange(worktree, prFiles = []) {
+  let files = Array.isArray(prFiles) ? prFiles : [];
+  try {
+    files = (await sh("git", ["-C", worktree, "diff", "--name-only", "-z", "origin/main...HEAD"], { maxBuffer: 64 * 1024 * 1024 })).stdout.split("\0").filter(Boolean);
+  } catch {
+    /* no diff against main: the PR's own list */
+  }
+  return visiblePlaceholders(pageTextsOf(worktree, files.length ? new Set(files) : null));
+}
+
+/** The site's pages and components (what a visitor is shown), never its scripts, tests or docs. `only`: these paths alone. */
+function pageTextsOf(worktree, only = null) {
   const out = [];
   const skip = new Set(["node_modules", ".git", "scripts", "tests", "test", "e2e", "docs", ".wrangler", "coverage", "functions", "workers"]);
   const walk = (dir, depth) => {
@@ -2343,6 +2358,7 @@ function pageTextsOf(worktree) {
       if (e.isDirectory()) {
         if (!skip.has(e.name) && !e.name.startsWith(".")) walk(path.join(dir, e.name), depth + 1);
       } else if (/\.(html?|jsx|tsx|astro|vue|svelte)$/.test(e.name) && !/\.(test|spec)\./.test(e.name)) {
+        if (only && !only.has(path.relative(worktree, path.join(dir, e.name)).split(path.sep).join("/"))) continue;
         try {
           if (statSync(path.join(dir, e.name)).size <= 512 * 1024) out.push(readFileSync(path.join(dir, e.name), "utf8"));
         } catch {
