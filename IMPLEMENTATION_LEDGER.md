@@ -34,7 +34,7 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Found and fixed: a chief's own message to a partner carried one labelled section, and the email check asks for two, so
   both `tell_partner` and the reminder were refused and never sent (`src/worker/services/chiefWork.ts`).
 - Both chiefs' job descriptions are rewritten (`src/shared/registry/aiEmployeePersonas.ts`).
-- Migration `0350_chief_cc_asks.sql` (additive). The two open asks are added by hand after the deploy with
+- Migration `0351_chief_cc_asks.sql` (additive). The two open asks are added by hand after the deploy with
   `scripts/ops/seed-chief-asks.mjs`; the Top Barz IP plan's first reminder is Monday 4 January 2027, 9 am Central.
 - Not built: chiefs cannot read Open Loops, which lives in Boss OS. Not proven: mail that only copies a chief reaches the
   Worker: no test mail was sent. A read-only DNS lookup later on 25 Dec showed the Cloudflare MX and SPF records on
