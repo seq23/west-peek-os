@@ -30,6 +30,7 @@ import { appendEvent } from "../events";
 import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { partnerWrote } from "./chiefLand";
+import { OS_REPO, WEB_PROPERTIES } from "@shared/intake/webPropertyChange";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
 import { passStuckCard } from "./workSweep";
@@ -123,9 +124,10 @@ const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.o
 const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites"), args: z.object({}).strict().optional() }).strict();
 const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
 const workerSchema = leaseSchema.extend({ tool: z.literal("hand_to_worker"), args: z.object({ task: z.string().trim().min(3).max(8000) }).strict() }).strict();
+const LAND_REPOS = [OS_REPO, ...WEB_PROPERTIES.map((site) => site.repo)] as [string, ...string[]];
 // Wren lands a green pull request with the partner's own words (F7). The Worker decides whether she may; the Mac's
 // scripts/chiefs/land.mjs runs ~/bin/land, which still holds every one of its own stops.
-const landSchema = leaseSchema.extend({ tool: z.literal("land_pr"), args: z.object({ pr: z.number().int().positive().max(1_000_000), words: z.string().trim().min(3).max(600) }).strict() }).strict();
+const landSchema = leaseSchema.extend({ tool: z.literal("land_pr"), args: z.object({ pr: z.number().int().positive().max(1_000_000), words: z.string().trim().min(3).max(600), repo: z.enum(LAND_REPOS).optional() }).strict() }).strict();
 // The file's bytes ride in as base64; the type and size are decided on those bytes (effects/chiefDriveUpload.ts).
 const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: z.object({
   account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
@@ -619,12 +621,12 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     }
     if (input.tool === "land_pr") {
       // Wren only and never a hand-off (checkChiefToolCall). Here: a turn a partner wrote, and their own words.
-      const { pr, words } = input.args as { pr: number; words: string };
+      const { pr, words, repo = OS_REPO } = input.args as { pr: number; words: string; repo?: string };
       if (words.split(/\s+/).length < 3) return refused("LAND_WORDS_TOO_SHORT", 400);
       if (!(await turnPartner(ctx.env, input, chief))) return refused("LAND_NEEDS_PARTNER_TURN", 403);
       if (!(await partnerWrote(ctx.env, input.run_id, words))) return refused("LAND_WORDS_NOT_THEIRS", 403);
       await appendEvent(ctx.env, { eventType: "chief.land_requested", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
-        objectId: input.run_id, payload: { pr, words } });
+        objectId: input.run_id, payload: { pr, words, repo } });
       return reply({ ok: true });
     }
     if (input.tool === "browser_used") {

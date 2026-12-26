@@ -17,21 +17,24 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const LAND_REPO = "seq23/west-peek-os";
+export const LAND_OWNER = "seq23";
+export const OS_LAND_REPO = "west-peek-os";
+/** The West Peek repos a chief may land in: the OS and its sites (WEB_PROPERTIES; a test keeps the two lists equal). */
+export const LAND_REPOS = Object.freeze([OS_LAND_REPO, "join-west-peek-main", "westpeek-live", "west-peek-pitch-lab", "west-peek-network-os", "secondaries", "founder-dilution-dashboard"]);
 /** The review classes she lets an agent land on a partner's words. Anything else, or no line at all, waits for her. */
 export const AGENT_REVIEW_CLASSES = Object.freeze(["none", "outreach"]);
 const EXIT_LINE = "CHIEF_LAND_EXIT";
 const SELF = fileURLToPath(import.meta.url);
 
-export function landPaths(home = homedir()) {
+export function landPaths(home = homedir(), repo = OS_LAND_REPO) {
   const logs = path.join(home, "Work", "tasks", "logs");
   return {
-    base: path.join(home, "GitHub", "west-peek-os"),
-    checkout: path.join(home, "GitHub", ".wt-wpos-chief-land"),
+    base: path.join(home, "GitHub", repo),
+    checkout: path.join(home, "GitHub", `.wt-chief-land-${repo}`),
     command: path.join(home, "bin", "land"),
     logs,
     lock: path.join(logs, "chief-land.lock"),
-    log: (pr) => path.join(logs, `chief-land-${pr}.log`),
+    log: (pr) => path.join(logs, `chief-land-${repo}-${pr}.log`),
   };
 }
 
@@ -85,11 +88,11 @@ const readText = (file) => {
 };
 
 export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpawn, alive = pidAlive } = {}) {
-  const paths = landPaths(home);
+  const shared = landPaths(home); // one land at a time on this Mac, whichever repository
   const refused = (code, detail) => ({ ok: false, code, ...(detail ? { detail } : {}) });
 
   function running() {
-    const text = readText(paths.lock);
+    const text = readText(shared.lock);
     if (text === null) return null;
     try {
       const held = JSON.parse(text);
@@ -100,7 +103,7 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
   }
 
   /** Its own detached checkout at origin/main: the developer's checkout and its branch are never touched. */
-  async function ownCheckout() {
+  async function ownCheckout(paths) {
     if (!existsSync(path.join(paths.base, ".git"))) return "NO_CHECKOUT";
     const git = (cwd, ...args) => exec("git", ["-C", cwd, ...args]);
     if (!existsSync(path.join(paths.checkout, ".git"))) {
@@ -125,8 +128,8 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     return "";
   }
 
-  async function checks(pr) {
-    const view = await exec("gh", ["pr", "view", String(pr), "--repo", LAND_REPO, "--json", "state,isDraft,statusCheckRollup,body"]);
+  async function checks(pr, repo, paths) {
+    const view = await exec("gh", ["pr", "view", String(pr), "--repo", `${LAND_OWNER}/${repo}`, "--json", "state,isDraft,statusCheckRollup,body"]);
     if (view.code !== 0) return refused("PR_UNREAD", tail(view.stderr));
     let found;
     try {
@@ -138,21 +141,23 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     if (found.isDraft !== false) return refused("PR_DRAFT");
     if (!allGreen(found.statusCheckRollup)) return refused("PR_NOT_GREEN");
     if (!agentMayLand(found.body)) return refused("WAITS_FOR_OWNER", "Its Review class is not `none` or `outreach`: a partner lands it.");
-    const trouble = await ownCheckout();
+    const trouble = await ownCheckout(paths);
     return trouble ? refused(trouble) : null;
   }
 
   return {
-    async start({ pr, words }) {
+    async start({ pr, words, repo = OS_LAND_REPO }) {
       const said = String(words ?? "").replace(/\s+/g, " ").trim();
       if (!Number.isInteger(pr) || pr < 1) return refused("LAND_BAD_PR");
+      if (!LAND_REPOS.includes(repo)) return refused("LAND_REPO_NOT_LISTED");
+      const paths = landPaths(home, repo);
       if (said.split(" ").length < 3) return refused("LAND_WORDS_TOO_SHORT");
       if (!existsSync(paths.command)) return refused("NO_LAND_COMMAND", "Landing runs on the developer's Mac only.");
       mkdirSync(paths.logs, { recursive: true });
       const held = running();
-      if (held) return refused("LAND_BUSY", `PR #${held.pr} is landing now.`);
+      if (held) return refused("LAND_BUSY", `PR #${held.pr} in ${held.repo} is landing now.`);
       rmSync(paths.lock, { force: true }); // a dead land's lock
-      const claim = () => JSON.stringify({ pid: process.pid, pr });
+      const claim = () => JSON.stringify({ pid: process.pid, pr, repo });
       try {
         writeFileSync(paths.lock, claim(), { flag: "wx" });
       } catch {
@@ -160,28 +165,30 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
       }
       let started = false;
       try {
-        const stop = await checks(pr);
+        const stop = await checks(pr, repo, paths);
         if (stop) return stop;
-        writeFileSync(paths.log(pr), `landing #${pr}\n`);
-        const child = spawn(process.execPath, [SELF, "--run", String(pr), said], { cwd: paths.checkout, detached: true, stdio: "ignore", env: landEnvironment() });
+        writeFileSync(paths.log(pr), `landing ${repo} #${pr}\n`);
+        const child = spawn(process.execPath, [SELF, "--run", String(pr), said, repo], { cwd: paths.checkout, detached: true, stdio: "ignore", env: landEnvironment() });
         if (!child?.pid) return refused("LAND_NOT_STARTED");
         child.on?.("error", () => {});
-        writeFileSync(paths.lock, JSON.stringify({ pid: child.pid, pr }));
+        writeFileSync(paths.lock, JSON.stringify({ pid: child.pid, pr, repo }));
         child.unref();
         started = true;
-        return { ok: true, pr, state: "running", note: "Land started. It takes minutes: read land_status before telling anyone it landed." };
+        return { ok: true, pr, repo, state: "running", note: "Land started. It takes minutes: read land_status before telling anyone it landed." };
       } finally {
         if (!started) rmSync(paths.lock, { force: true });
       }
     },
 
     /** `landed` only on land's own exit 0. A missing end with nothing running is `unknown`, never landed. */
-    async status({ pr }) {
-      const log = readText(paths.log(pr));
+    async status({ pr, repo = OS_LAND_REPO }) {
+      if (!LAND_REPOS.includes(repo)) return refused("LAND_REPO_NOT_LISTED");
+      const log = readText(landPaths(home, repo).log(pr));
       if (log === null) return { ok: true, pr, state: "none" };
       const ended = [...log.matchAll(new RegExp(`^${EXIT_LINE} (\\d+)$`, "gm"))].pop();
       if (ended) return { ok: true, pr, state: ended[1] === "0" ? "landed" : "failed", log: tail(log) };
-      return { ok: true, pr, state: running()?.pr === pr ? "running" : "unknown", log: tail(log) };
+      const held = running();
+      return { ok: true, pr, state: held?.pr === pr && held.repo === repo ? "running" : "unknown", log: tail(log) };
     },
   };
 }
@@ -190,8 +197,8 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
  * The detached half: `land --check` (read-only), and only if it is clean, the land; then write how it ended. A step that
  * could not run is a failure, never silence.
  */
-export function runLand({ pr, words, home = homedir(), sync = spawnSync, cwd = process.cwd() }) {
-  const paths = landPaths(home);
+export function runLand({ pr, words, repo = OS_LAND_REPO, home = homedir(), sync = spawnSync, cwd = process.cwd() }) {
+  const paths = landPaths(home, repo);
   mkdirSync(paths.logs, { recursive: true });
   const out = openSync(paths.log(pr), "a");
   const step = (args) => {
@@ -211,5 +218,5 @@ export function runLand({ pr, words, home = homedir(), sync = spawnSync, cwd = p
 }
 
 if (process.argv[1] === SELF && process.argv[2] === "--run") {
-  process.exitCode = runLand({ pr: Number(process.argv[3]), words: process.argv[4] });
+  process.exitCode = runLand({ pr: Number(process.argv[3]), words: process.argv[4], repo: process.argv[5] });
 }
