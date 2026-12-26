@@ -65,6 +65,10 @@ export const ORDINARY_ACTION_TYPES: readonly OrdinaryActionTypeDef[] = [
   { key: "ai_output.accept", name: "Accept quarantined AI output", description: "Promote a quarantined external-provider AI output into governed state (human only).", isExternalEffect: false },
   // P5 — evidence/provenance substrate (D16).
   { key: "image.generate", name: "Generate an image", description: "Turn a prompt into a picture and file it in Documents. Nothing leaves the firm but the prompt; publishing the result is a separate, approved act.", isExternalEffect: false },
+  // The developer's own switch for her own Claude key. Her press is the decision, so no approval card: ON is
+  // RESTRICTED to the DEVELOPER role (restricted_action, 0363), OFF is open so the system tick can always use it.
+  { key: "emergency_key.turn_on", name: "Turn on the emergency Claude key", description: "Ask Boss OS to allow West Peek OS to use the developer's own Claude key, 24 hours at most. The developer only, acting herself; never an AI or system actor.", isExternalEffect: false },
+  { key: "emergency_key.turn_off", name: "Turn off the emergency Claude key", description: "Ask Boss OS to stop West Peek OS using the developer's own Claude key. Open to the system tick, so it can always be switched off.", isExternalEffect: false },
   { key: "deliverable.deliver", name: "Hand over a deliverable", description: "Record something an employee produced — a brief, a review, a research packet — and file a copy in Documents.", isExternalEffect: false },
   // NOT an external effect, and the narrowness is the whole argument. It can only reach a firm_user
   // row's registered address, enforced in the handler rather than described here, so there is no

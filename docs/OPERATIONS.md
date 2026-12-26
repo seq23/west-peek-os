@@ -436,6 +436,12 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   keeps the cap on her key; West Peek OS sends on or off, never a time.
 - West Peek OS records each run in `emergency_key_log` and emails the developer once on and once off, with what was
   spent. The minute tick closes a run at its end time, or when Boss OS says it was turned off there.
+- Both presses go through `authorize()` (`emergency_key.turn_on`, held to the developer role; `emergency_key.turn_off`).
+  The row is written before Boss OS is asked: if it will not write, nothing is sent.
+- A turn-on or turn-off that Boss OS does not confirm leaves the row `unsure`. The developer gets one alarm
+  ("your Claude key may still be on"), the minute tick asks for off until Boss OS says off (a turn-on still waiting
+  for its answer is left alone for one minute), and such a row is never closed by time alone. No new switch-on is sent
+  until an unconfirmed off is confirmed.
 - A switch or a spend that cannot be read shows as not known, never off and never $0. An email that fails to send is retried for
   15 minutes (from turn-on, or from the end of the run), then left as recorded.
 - Not built yet: the chiefs do not call her key when the switch is on. The Worker's chief turns and the Mac's claimer
