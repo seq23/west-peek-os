@@ -755,6 +755,8 @@ export async function followChiefRepairs(env: Env, now: Date): Promise<number> {
             OR (json_extract(e.payload_json, '$.to') = ?2 AND t.state NOT IN ('DONE', 'CANCELLED'))) LIMIT 1`,
     ).bind(ask.card_id, chief, dayAgo).first();
     if (tailed) continue;
+    // Only waiting on a partner who already holds the preview email: a turn now would ask them a second time.
+    if (await (await import("./webPropertyChange")).previewAskStands(env, ask.card_id).catch(() => null)) continue;
     const words = [
       `REPAIR FOLLOW-UP — yours until the card is DONE. "${ask.title}" (${ask.card_id}) is ${ask.state === "BLOCKED" ? "still blocked" : "not done yet"}.`,
       ask.summary,

@@ -13,6 +13,7 @@ import { blockCard } from "../src/worker/services/blocks";
 import { PARTNERS } from "../src/shared/registry/partners";
 import type { Env } from "../src/worker/env";
 import { followChiefRepairs } from "../src/worker/services/workSweep";
+import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { chiefToolCall } from "../scripts/duties/partner-session.mjs";
 import { readFileSync } from "node:fs";
 
@@ -428,10 +429,13 @@ describe("file_repair and its follow-up", () => {
     await followChiefRepairs(env, later(50));
     expect(await handed()).toHaveLength(1);
 
+    // The real queueing step parks the turn, as the sweep does; only the Mac's claim is stood in for.
+    await runPartnerSessionCard(env, (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(chiefCard).first()) as never);
     const own = await env.WP_OS_DB.prepare("SELECT current_run_id AS id FROM partner_session WHERE work_card_id = ?1").bind(chiefCard).first<{ id: string }>();
+    expect(own!.id).toBeTruthy();
     await run("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1", own!.id, device, new Date().toISOString());
     const out = await retry({ run_id: own!.id, device_id: device, attempt_count: 1 }, stuck);
-    expect(out.body.ok).toBe(true);
+    expect(out.body.ok, JSON.stringify(out.body)).toBe(true);
 
     await run("UPDATE work_card SET state = 'BLOCKED' WHERE id = ?1", stuck);
     await run("UPDATE work_card SET state = 'DONE' WHERE id = ?1", chiefCard);
@@ -442,6 +446,27 @@ describe("file_repair and its follow-up", () => {
     await followChiefRepairs(env, later(100));
     expect(["OPEN", "WAITING"]).not.toContain((await asksFor(stuck))[0]!.status);
     expect(await handed()).toHaveLength(2);
+  });
+
+  it("adds no follow-up while the card only waits on a partner who holds the preview email", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    await file(await turn(), stuck);
+    const green = new Date().toISOString();
+    await run("UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', block_reason = 'a_question_for_you', block_needed = 'PREVIEW READY. Look at it here.' WHERE id = ?1", stuck);
+    await run(
+      `INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, pr_url, branch, check_state, check_green_at, preview_url, publish_ready, preview_only)
+       VALUES (?1, 'fixture-site', 'example.com', 'a page', 'BUILD', 'https://example.com/pr/1', 'work/fixture', 'GREEN', ?2, 'https://example.com/preview', 0, 1)`,
+      stuck, green,
+    );
+    await run("INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, sent) VALUES (?1, ?2, 'PREVIEW', ?3, 'partner@example.com', 1)", `wcn_${stuck}`, stuck, green);
+
+    await followChiefRepairs(env, later(25));
+    expect(await events(stuck, "work_card.stuck_chief_handed")).toHaveLength(0);
+
+    // The send failed, so nobody was asked: the chief gets the follow-up.
+    await run("UPDATE work_card_notice SET sent = 0 WHERE work_card_id = ?1 AND kind = 'PREVIEW'", stuck);
+    await followChiefRepairs(env, later(26));
+    expect(await events(stuck, "work_card.stuck_chief_handed")).toHaveLength(1);
   });
 
   it("adds no follow-up when a stuck turn was already handed in the last day", async () => {
