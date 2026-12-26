@@ -24,7 +24,7 @@ const coverage: Record<Cover, string> = {
 
 type Switches = Record<ChiefSwitch, boolean>;
 const inboxSwitches = [
-  { key: "auto_send", label: "Auto-send replies", description: "Send eligible replies on existing threads. First-time contacts, LPs and brokerage mail still require approval." },
+  { key: "auto_send", label: "Auto-send replies", description: "Send eligible replies and new emails once the checks pass. The first of each kind, LPs and brokerage mail still require approval, and money or lock-ins need both partners." },
   { key: "watch", label: "Daytime inbox watch", description: "Check for new mail every 30 minutes, 8 AM to 8 PM Central, to sort it and draft replies." },
 ] as const;
 

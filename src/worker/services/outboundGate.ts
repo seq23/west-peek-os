@@ -8,6 +8,7 @@
  * that cannot be parsed, holds the mail and counts as needing both.
  */
 import { z } from "zod/v4";
+import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
 import type { Env } from "../env";
 import { readStructuredText, structuredOutput } from "../ai/structuredOutput";
@@ -16,9 +17,6 @@ import { FIRST_READERS, type Reader } from "./partnerUnderstood";
 export const GATE_KINDS = ["sponsor_follow_up", "sponsor_pitch", "meeting_scheduling", "information_answer", "introduction",
   "event_logistics", "thank_you", "other"] as const;
 export type GateKind = (typeof GATE_KINDS)[number];
-
-/** The policy that decides a card when the gates let a chief's new email go without a tap. */
-export const CHIEF_GATE_POLICY = "policy:chief_gates";
 
 export const GATE_OUTPUT = structuredOutput("chief_outbound_gate", z.object({
   quality_ok: z.boolean(),
@@ -88,10 +86,15 @@ export async function recordGate(env: Env, id: string, chief: string, surface: "
 /** Has a partner said yes to one of this kind from this chief, and did it go? "other" is never a kind. */
 export async function kindApproved(env: Env, chief: string, kind: GateKind): Promise<boolean> {
   if (kind === "other") return false;
+  // A reply or a new email. A new one counts when a person approved it, never when the gate's own yes did.
   const row = await env.WP_OS_DB.prepare(`SELECT 1 AS yes FROM chief_gate g JOIN chief_reply r ON r.id = g.id
       JOIN chief_action_approval a ON a.id = r.approval_id
-     WHERE g.chief_id = ?1 AND g.kind = ?2 AND r.state = 'SENT' AND a.status IN ('APPROVED', 'USED') LIMIT 1`)
-    .bind(chief, kind).first<{ yes: number }>();
+     WHERE g.chief_id = ?1 AND g.kind = ?2 AND r.state = 'SENT' AND a.status IN ('APPROVED', 'USED')
+    UNION SELECT 1 FROM chief_gate g JOIN chief_correspondence c ON c.id = g.id
+     WHERE g.chief_id = ?1 AND g.kind = ?2 AND c.state = 'SENT' AND (
+       EXISTS (SELECT 1 FROM chief_action_approval a WHERE json_extract(a.action_json, '$.correspondence') = c.id AND a.status IN ('APPROVED', 'USED'))
+       OR EXISTS (SELECT 1 FROM approval_card k WHERE k.id = c.approval_id AND k.decided_by IS NOT NULL AND k.decided_by <> ?3)) LIMIT 1`)
+    .bind(chief, kind, CHIEF_GATE_POLICY).first<{ yes: number }>();
   return !!row;
 }
 

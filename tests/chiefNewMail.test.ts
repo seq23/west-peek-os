@@ -1,0 +1,205 @@
+/** A chief's NEW email (not a reply) goes through the outgoing gate. Nothing leaves this file: the email host and the reader are stubs. */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const read = vi.hoisted(() => ({ verdict: null as Record<string, unknown> | null }));
+vi.mock("../src/worker/services/partnerUnderstood", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/worker/services/partnerUnderstood")>(),
+  FIRST_READERS: [{ name: "FIXTURE", read: async () => read.verdict
+    ? { ok: true, text: JSON.stringify(read.verdict) } : { ok: false, text: "" } }],
+}));
+
+import type { Env } from "../src/worker/env";
+import { handleRequest } from "../src/worker/index";
+import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
+import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
+import { sendTodaysSentNotes, setChiefSwitch } from "../src/worker/services/chiefReplies";
+import { PARTNERS } from "../src/shared/registry/partners";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+
+const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
+const other = PARTNERS.find((p) => p.firstName === "Scooter")!;
+const WREN = "aie_wren";
+const CLEAN = { quality_ok: true, buyer_ok: true, legal_ok: true, kind: "meeting_scheduling", money_or_lock_in: false,
+  fund_deck: false, lp_or_brokerage: false, why: "plain scheduling" };
+const MONEY = { ...CLEAN, money_or_lock_in: true, why: "names a sponsorship fee" };
+
+let db: TestDb;
+let env: Env;
+let notices: Array<{ to: string | string[]; subject: string; text: string }> = [];
+let n = 0;
+
+beforeAll(async () => {
+  db = await createTestDb();
+  env = makeTestEnv(db.db, { WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)), WP_OS_AI_EMAIL_PARTNERS: "enabled",
+    WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_fixture", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+  await env.WP_OS_DB.prepare("UPDATE ai_employee SET status='ACTIVE' WHERE id IN ('aie_wren','aie_walker')").run();
+  await env.WP_OS_DB.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
+  await env.WP_OS_DB.prepare("UPDATE outside_email_allow SET allowed = 1 WHERE item_id = 'info_inbox'").run();
+});
+afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(db); });
+beforeEach(async () => {
+  read.verdict = CLEAN;
+  notices = [];
+  for (const sql of ["DELETE FROM chief_correspondence", "DELETE FROM chief_gate", "DELETE FROM chief_action_approval WHERE chief_id='aie_wren'",
+    "DELETE FROM chief_setting WHERE chief_id='aie_wren'"]) await env.WP_OS_DB.prepare(sql).run();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.host !== "api.resend.com") throw new Error(`unexpected fetch ${url.host}`);
+    notices.push(JSON.parse(String(init?.body)));
+    return Response.json({ id: `notice-${++n}` });
+  });
+});
+
+const post = (path: string, user: string, body: BodyInit, type = "application/json") => handleRequest(
+  new Request(`https://fixture.example${path}`, { method: "POST", headers: { "x-wpos-dev-user": user, "content-type": type }, body }), env);
+
+async function card(): Promise<string> {
+  const res = await post(`/api/workforce/employees/${WREN}/messages`, owner.email, JSON.stringify({ message: `Email the sponsor contact ${++n}.` }));
+  return ((await res.json()) as { id: string }).id;
+}
+type Result = { ok: boolean; id?: string; state?: string; sent?: boolean; approval_required?: boolean; code?: string };
+async function prepare(cardId: string, to: string, text = "Would Tuesday at 10 work for a short call?"): Promise<Result> {
+  return await chiefCorrespondence(env, WREN, cardId, { op: "prepare", to, subject: "Tuesday", text }) as Result;
+}
+const send = async (cardId: string, id: string) => await chiefCorrespondence(env, WREN, cardId, { op: "send", id }) as Result;
+const sentTo = (to: string) => notices.filter((m) => [m.to].flat().includes(to));
+const askFor = (partner: string) => sentTo(partner).map((m) => m.text.match(/\/api\/chief-approve\/([^\s]+)/)?.[1]).filter(Boolean).at(-1)!;
+const tap = (partner: string, token: string, action: "APPROVE" | "DECLINE") =>
+  post(`/api/chief-approve/${token}/decide`, partner, new URLSearchParams({ action }).toString(), "application/x-www-form-urlencoded");
+const row = async (id: string) => await env.WP_OS_DB.prepare("SELECT state, needs_yes, approval_id, failure FROM chief_correspondence WHERE id = ?1")
+  .bind(id).first<{ state: string; needs_yes: number | string | null; approval_id: string | null; failure: string | null }>();
+
+describe("money talk and an unread draft wait for both partners", () => {
+  it("asks both, and one partner's yes, even twice, sends nothing", async () => {
+    read.verdict = MONEY;
+    const c = await card();
+    const to = "money@brand.example";
+    const draft = await prepare(c, to, "The sponsorship is $5,000. Shall we lock it in?");
+    expect(draft).toMatchObject({ ok: true, sent: false, approval_required: true });
+    expect(askFor(owner.email)).toBeTruthy();
+    expect(askFor(other.email)).toBeTruthy();
+    const mine = askFor(owner.email);
+    await tap(owner.email, mine, "APPROVE");
+    await tap(owner.email, mine, "APPROVE");
+    expect(await send(c, draft.id!)).toMatchObject({ ok: false, code: "APPROVAL_REQUIRED" });
+    expect(sentTo(to)).toHaveLength(0);
+    await tap(other.email, askFor(other.email), "APPROVE");
+    expect((await row(draft.id!))?.state).toBe("SENT");
+    expect(sentTo(to)).toHaveLength(1);
+  });
+
+  it("holds for both when no model could read it", async () => {
+    read.verdict = null;
+    const c = await card();
+    const to = "unread@brand.example";
+    const draft = await prepare(c, to);
+    expect(draft).toMatchObject({ ok: true, sent: false, approval_required: true });
+    expect(askFor(owner.email)).toBeTruthy();
+    expect(askFor(other.email)).toBeTruthy();
+    expect(sentTo(to)).toHaveLength(0);
+  });
+
+  it("never sends after a decline", async () => {
+    read.verdict = MONEY;
+    const c = await card();
+    const to = "declined@brand.example";
+    const draft = await prepare(c, to);
+    await tap(other.email, askFor(other.email), "DECLINE");
+    await tap(owner.email, askFor(owner.email), "APPROVE");
+    expect(await send(c, draft.id!)).toMatchObject({ ok: false });
+    expect(sentTo(to)).toHaveLength(0);
+  });
+
+  it("voids an earlier yes when the words change", async () => {
+    read.verdict = MONEY;
+    const c = await card();
+    const to = "replaced@brand.example";
+    await prepare(c, to, "The fee is $5,000.");
+    const old = askFor(owner.email);
+    await tap(owner.email, old, "APPROVE");
+    const second = await prepare(c, to, "The fee is $9,000.");
+    await tap(other.email, askFor(other.email), "APPROVE");
+    expect(await send(c, second.id!)).toMatchObject({ ok: false, code: "APPROVAL_REQUIRED" });
+    expect(sentTo(to)).toHaveLength(0);
+  });
+});
+
+describe("LP or brokerage mail waits for Sequoia", () => {
+  it("asks her alone, and nothing goes until she says yes", async () => {
+    read.verdict = CLEAN;
+    const to = "lp@brand.example";
+    const c = await card();
+    const draft = await prepare(c, to, "A note on the secondaries in our brokerage book.");
+    expect((await row(draft.id!))?.needs_yes).toBe(JSON.stringify([owner.email.toLowerCase()]));
+    expect(sentTo(to)).toHaveLength(0);
+    expect(await send(c, draft.id!)).toMatchObject({ ok: false, code: "APPROVAL_REQUIRED" });
+    await tap(owner.email, askFor(owner.email), "APPROVE");
+    expect(sentTo(to)).toHaveLength(1);
+  });
+});
+
+describe("the first of a kind waits for a tap, then it goes and is logged", () => {
+  it("asks on one card while auto-send is off", async () => {
+    const c = await card();
+    const to = "first@brand.example";
+    const draft = await prepare(c, to);
+    expect(draft).toMatchObject({ ok: true, sent: false, approval_required: true });
+    expect((await row(draft.id!))?.approval_id).toBeTruthy();
+    expect(sentTo(to)).toHaveLength(0);
+  });
+
+  it("still asks with auto-send on when no person has approved this kind", async () => {
+    await setChiefSwitch(env, WREN, "auto_send", true, owner.firmUserId);
+    const to = "nokind@brand.example";
+    const draft = await prepare(await card(), to);
+    expect(draft).toMatchObject({ ok: true, sent: false, approval_required: true });
+    expect(sentTo(to)).toHaveLength(0);
+    // The gate was read and passed: only the missing first yes of this kind holds it, on a card.
+    expect((await row(draft.id!))?.approval_id).toBeTruthy();
+    expect(await env.WP_OS_DB.prepare("SELECT passed, both FROM chief_gate WHERE id = ?1 AND surface = 'new'").bind(draft.id!).first()).toEqual({ passed: 1, both: 0 });
+  });
+
+  it("sends the next one itself, names the chief, tells the partner and lists it that evening", async () => {
+    await setChiefSwitch(env, WREN, "auto_send", true, owner.firmUserId);
+    const c1 = await card();
+    const first = await prepare(c1, "tapped@brand.example");
+    const approval = (await row(first.id!))!.approval_id!;
+    await post(`/api/approvals/${approval}/decide`, owner.email, JSON.stringify({ decision: "approved" }));
+    await send(c1, first.id!);
+    expect((await row(first.id!))?.state).toBe("SENT");
+    notices = [];
+    const to = "auto@brand.example";
+    const second = await prepare(await card(), to);
+    expect(second).toMatchObject({ ok: true, sent: true });
+    expect(sentTo(to)).toHaveLength(1);
+    expect(sentTo(to)[0]!.text).toContain("Wren, an AI");
+    expect(sentTo(to)[0]!.text).toContain(`sent this for ${owner.firstName}.`);
+    const note = sentTo(owner.email).find((m) => m.text.includes(to));
+    expect(note?.text).toContain("https://os.joinwestpeek.com");
+    notices = [];
+    await sendTodaysSentNotes(env, new Date());
+    expect(sentTo(owner.email).some((m) => m.text.includes(`To ${to}: Tuesday (auto-sent)`))).toBe(true);
+  });
+});
+
+describe("any turn, not only one a partner typed", () => {
+  it("drafts from a scheduled turn through the chief tool, and the gate still holds it", async () => {
+    const c = await card();
+    const runId = await parkRun(env, { seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session", purpose: "scheduled turn",
+      prompt: "Scheduled turn.", modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: WREN, workCardId: c, firmScope: "west-peek", maxSeconds: 600 });
+    await env.WP_OS_DB.batch([
+      env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status='CLAIMED', claimed_by='mac-fixture', claimed_at=?2, attempt_count=1 WHERE id=?1").bind(runId, new Date().toISOString()),
+      env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id=?2, source='SCHEDULE' WHERE work_card_id=?1").bind(c, runId),
+      env.WP_OS_DB.prepare("UPDATE work_card SET state='IN_PROGRESS' WHERE id=?1").bind(c),
+    ]);
+    const res = await post("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL, JSON.stringify({ run_id: runId, attempt_count: 1,
+      device_id: "mac-fixture", tool: "correspondence", args: { op: "prepare", to: "scheduled@brand.example", subject: "Hello", text: "Hello from a scheduled turn." } }));
+    expect(await res.json()).toMatchObject({ ok: true, sent: false, approval_required: true });
+    expect(sentTo("scheduled@brand.example")).toHaveLength(0);
+    // A reply from the same turn reaches the reply gates too (409: no mailbox here), not the old 403 for the turn's source.
+    const reply = await post("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL, JSON.stringify({ run_id: runId, attempt_count: 1,
+      device_id: "mac-fixture", tool: "send_reply", args: { account: owner.email, message_id: "m-missing", body: "Hello.", about_lp_or_brokerage: false } }));
+    expect({ status: reply.status, body: await reply.json() }).toMatchObject({ status: 409, body: { ok: false } });
+  });
+});

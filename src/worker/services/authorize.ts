@@ -1,5 +1,6 @@
 import { DRIP_STEP_2_POLICY } from "../../shared/tlc/dripPolicy";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
+import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import type { Env } from "../env";
 import type { FirmUserIdentity } from "../auth";
 import { PRIVACY_LABELS, type PrivacyLabel } from "../../shared/privacy";
@@ -277,6 +278,12 @@ export async function verifyAuthorizationReceipt(
     const { handsOffCovers } = await import("./tlcHandsOff");
     const covered = await handsOffCovers(env, card.object_id);
     return covered.ok ? { ok: true, reason: "receipt_valid_hands_off", card } : { ok: false, reason: `receipt_policy_not_applicable:${covered.reason}` };
+  }
+  // A chief's NEW email that passed the outgoing gate: only while every one of the gate's conditions still holds.
+  if (card.decided_by === CHIEF_GATE_POLICY) {
+    if (actionKey !== "effect.email.send" || card.object_type !== "external_effect_request") return { ok: false, reason: "receipt_policy_not_applicable" };
+    const { chiefGateCovers } = await import("./chiefNewMail");
+    return (await chiefGateCovers(env, card.object_id)) ? { ok: true, reason: "receipt_valid_chief_gate", card } : { ok: false, reason: "receipt_policy_not_applicable" };
   }
   const required = JSON.parse(card.required_approver_roles_json) as string[];
   const approverRoles = await rolesOfFirmUser(env, card.decided_by);
