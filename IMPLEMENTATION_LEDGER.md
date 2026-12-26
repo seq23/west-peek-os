@@ -8607,3 +8607,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   unreadable list sends nothing. Tests in `tests/chiefNewMail.test.ts` and `tests/chiefMailboxReplies.test.ts`.
 - Not built here: keys for a click-in-browser send and for brand mail that goes as Wynn.
 - UNPROVEN: no live email has been refused by this yet.
+
+## Every outside email from a chief says who wrote it and how to stop (26 Dec 2026)
+
+- Her ask: "i wnat my full agnts to be albe to publish and send".
+- Gap: a chief's outside email had no unsubscribe link, and a reply had no AI line or postal address.
+- Built (`src/worker/services/outsideFooter.ts`, `src/shared/email/unsubscribe.ts`, migration 0361): one AI line, the
+  stop line, a one-click unsubscribe link and headers, and the postal address on new mail and replies from Wren and
+  Walker; partners and os@ get none. A link that cannot be saved drafts nothing. Tests in `tests/chiefNewMail.test.ts`
+  and `tests/chiefMailboxReplies.test.ts`.
+- Not built here: the footer on drafts written before this shipped, or on brand mail that goes as Wynn.
+- UNPROVEN: no live email has carried it yet, and DKIM coverage of the two headers is unchecked.

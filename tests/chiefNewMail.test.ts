@@ -18,6 +18,11 @@ import { claimOutsideOnce, wordsKey } from "../src/worker/services/outsideOnce";
 import { PREVIEW_ENV_KEY } from "../src/worker/effects/emailTransport";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { asksUsToStop, handleOutsideLeave, hasAskedToStop, STOP_LINE } from "../src/worker/services/outsideStop";
+import { outsideBody } from "../src/worker/services/outsideFooter";
+import { unsubscribeLine } from "../src/shared/email/unsubscribe";
+import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
+import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const other = PARTNERS.find((p) => p.firstName === "Scooter")!;
@@ -289,5 +294,90 @@ describe("any turn, not only one a partner typed", () => {
     const reply = await post("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL, JSON.stringify({ run_id: runId, attempt_count: 1,
       device_id: "mac-fixture", tool: "send_reply", args: { account: owner.email, message_id: "m-missing", body: "Hello.", about_lp_or_brokerage: false } }));
     expect({ status: reply.status, body: await reply.json() }).toMatchObject({ status: 409, body: { ok: false } });
+  });
+});
+
+describe("what every outside email carries: who wrote it, how to stop, and where we are", () => {
+  const LINK = /Unsubscribe: https:\/\/[^\s/]+(\/api\/tlc-pitch\/leave\/([0-9a-f]{32}))/g;
+  const drafted = async (id: string) => (JSON.parse((await env.WP_OS_DB.prepare(`SELECT e.payload_json AS p FROM chief_correspondence c
+    JOIN external_effect_request e ON e.id=c.effect_id WHERE c.id=?1`).bind(id).first<{ p: string }>())!.p) as { text: string }).text;
+  const leave = (token: string, method: "GET" | "POST") => handleRequest(new Request(`https://fixture.example/api/tlc-pitch/leave/${token}`, { method }), env);
+  const approveIt = async (id: string, who: string) => post(`/api/approvals/${(await row(id))!.approval_id!}/decide`, who, JSON.stringify({ decision: "approved" }));
+  /** The same database, except that one table cannot be read or written. */
+  const without = (table: string): Env => ({ ...env, WP_OS_DB: { batch: (s: D1PreparedStatement[]) => env.WP_OS_DB.batch(s),
+    prepare: (sql: string) => { if (sql.includes(table)) throw new Error("down"); return env.WP_OS_DB.prepare(sql); } } as unknown as D1Database });
+
+  it("sends new mail with one AI line, the stop line, the address, one link and the one-click headers", async () => {
+    const c = await card();
+    const to = "footer@brand.example";
+    const p = await prepare(c, to);
+    await approveIt(p.id!, owner.email);
+    expect(await send(c, p.id!)).toMatchObject({ ok: true });
+    const mail = sentTo(to)[0] as unknown as { text: string; headers?: Record<string, string> };
+    expect(mail.text).toContain("I am Wren, an AI member of the West Peek team.");
+    expect(mail.text.match(/\ban AI\b/g)).toHaveLength(1);
+    expect(mail.text).toContain(STOP_LINE);
+    expect(mail.text.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+    const links = [...mail.text.matchAll(LINK)];
+    expect(links).toHaveLength(1);
+    expect(mail.headers).toEqual({ "List-Unsubscribe": `<${links[0]![0].slice("Unsubscribe: ".length)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+  });
+
+  it("puts one AI line, not two, on mail no partner saw, and the footer on Walker's too", async () => {
+    await setChiefSwitch(env, WREN, "auto_send", true, owner.firmUserId);
+    const c1 = await card();
+    const first = await prepare(c1, "first-of-kind@brand.example");
+    await approveIt(first.id!, owner.email);
+    await send(c1, first.id!);
+    notices = [];
+    expect(await prepare(await card(), "no-tap@brand.example")).toMatchObject({ sent: true });
+    const text = sentTo("no-tap@brand.example")[0]!.text;
+    expect(text).toContain("Wren, an AI assistant, sent this for");
+    expect(text.match(/\ban AI\b/g)).toHaveLength(1);
+    expect(text).toContain("/api/tlc-pitch/leave/");
+
+    const walkerCard = ((await (await post("/api/workforce/employees/aie_walker/messages", other.email, JSON.stringify({ message: "Email the venue." }))).json()) as { id: string }).id;
+    const w = await chiefCorrespondence(env, "aie_walker", walkerCard, { op: "prepare", to: "venue@brand.example", subject: "Hall", text: "Is the hall free on Friday?" }) as Result;
+    const body = await drafted(w.id!);
+    expect(body).toContain("I am Walker, an AI member of the West Peek team.");
+    expect(body).toContain(STOP_LINE);
+    expect([...body.matchAll(LINK)]).toHaveLength(1);
+    expect(body.endsWith(BRAND_MAILING_ADDRESS)).toBe(true);
+  });
+
+  it("leaves the partners and the firm's intake box without a footer", async () => {
+    const to = [`Scooter <${other.email}>`, owner.email, INTAKE_MAILBOX];
+    expect(await outsideBody(env, { words: "Notes attached.", to, said: "I am Wren.", unapproved: null })).toBe("Notes attached.\n\nI am Wren.");
+    expect(await outsideBody(env, { words: "Notes attached.", to: [...to, "cc@brand.example"], said: null, unapproved: null })).toContain("/api/tlc-pitch/leave/");
+  });
+
+  it("changes nothing when the link is only opened, and stops a waiting email once it is pressed, even on a later yes", async () => {
+    const c = await card();
+    const to = "leaving@brand.example";
+    const p = await prepare(c, to);
+    const token = [...(await drafted(p.id!)).matchAll(LINK)][0]![2]!;
+    expect((await leave(token, "GET")).status).toBe(200);
+    expect(await hasAskedToStop(env, to)).toBe(false);
+    expect((await leave(token, "POST")).status).toBe(200);
+    expect(await hasAskedToStop(env, to)).toBe(true);
+    await approveIt(p.id!, owner.email);
+    expect(await send(c, p.id!)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+    expect(sentTo(to)).toHaveLength(0);
+    expect(await prepare(await card(), to)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+  });
+
+  it("says so when a link is not ours or the stop cannot be saved, and reads our own link as no request to stop", async () => {
+    expect((await leave("f".repeat(32), "POST")).status).toBe(404);
+    const broken = await handleOutsideLeave({ request: new Request("https://fixture.example/x", { method: "POST" }),
+      env: without("outside_email_unsubscribe"), params: { token: "a".repeat(32) } } as unknown as Parameters<typeof handleOutsideLeave>[0]);
+    expect(broken.status).toBe(503);
+    expect(asksUsToStop(`Tuesday works for me.\n\n> ${unsubscribeLine("a".repeat(32))}`)).toBe(false);
+  });
+
+  it("drafts nothing when the link cannot be made", async () => {
+    const c = await card();
+    expect(await chiefCorrespondence(without("outside_email_unsubscribe"), WREN, c,
+      { op: "prepare", to: "nolink@brand.example", subject: "Tuesday", text: "Would Tuesday work?" })).toMatchObject({ ok: false, code: "UNSUBSCRIBE_LINK_UNAVAILABLE" });
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM chief_correspondence").first<number>("n")).toBe(0);
   });
 });

@@ -382,6 +382,17 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   refused as `ALREADY_SENT`; a list that cannot be read or written sends nothing (`SENT_LIST_UNREADABLE`). The key is
   given back only when the send certainly did not leave. Partners are not keyed. Not covered: a send made by a click
   in a browser, and brand mail that goes as Wynn.
+- **Every email a chief sends outside carries who wrote it, how to stop and where we are**
+  (`services/outsideFooter.ts`), new mail and replies, Wren and Walker: one AI line (the "I am ..., an AI member" line,
+  or the "sent this for" line when no partner saw it, never both), "Reply stop and we will not write again.", an
+  unsubscribe link, and the postal address in `BRAND_MAILING_ADDRESS` (`src/shared/tlc/brandFooter.ts`). Partners and
+  os@ get none of it. The footer is written with the draft, so the words a partner approves are the words that go.
+  The link is `/api/tlc-pitch/leave/<token>` (no sign-in; opening it changes nothing, pressing the button or a mail
+  app's one-click POST stops it), also sent as `List-Unsubscribe` and `List-Unsubscribe-Post` headers
+  (`migrations/0361_outside_email_unsubscribe.sql`). One link stops every outside recipient of that message. A stop is
+  read at draft and again at send. A link that cannot be saved drafts nothing (`UNSUBSCRIBE_LINK_UNAVAILABLE`). Not
+  covered: drafts written before this shipped, brand mail that goes as Wynn, and no live check yet that the DKIM
+  signature covers the two headers (RFC 8058).
 
 ## Tests
 

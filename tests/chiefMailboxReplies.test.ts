@@ -102,6 +102,12 @@ it("requires the mailbox owner's tap by default and sends the approved message o
   expect(raw).toContain("In-Reply-To: <previous@example.test>");
   expect(raw).toContain("References: <previous@example.test>");
   expect(raw).toContain(reply.body);
+  // A reply carries what new mail does: the AI line once, the way to stop, and the one-click headers.
+  expect(raw).toContain("I am Wren, an AI member of the West Peek team.");
+  expect(raw.match(/\ban AI\b/g)).toHaveLength(1);
+  expect(raw).toContain("/api/tlc-pitch/leave/");
+  expect(raw).toMatch(/\r\nList-Unsubscribe: <https:\/\/[^>]+\/api\/tlc-pitch\/leave\/[0-9a-f]{32}>\r\n/);
+  expect(raw).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
 });
 
 it("auto-sends an eligible reply, keeping the first of a kind, held and protected replies behind a tap", async () => {
