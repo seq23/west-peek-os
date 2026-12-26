@@ -429,6 +429,18 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - `perplexity/sonar` needs a pricing row before it is routable, and `liveSearch` refuses an answer
   from a model that cannot search (`tests/modelRegistry.test.ts`).
 
+## Her emergency Claude key switch (26 Dec 2026)
+
+- Settings shows it to the developer only (anyone else gets a 404 from `/api/developer/emergency-key`). One press turns
+  it on for 24 hours at most, or off. Boss OS holds the switch (`claude_api_emergency_her_key_until`), sets the end and
+  keeps the cap on her key; West Peek OS sends on or off, never a time.
+- West Peek OS records each run in `emergency_key_log` and emails the developer once on and once off, with what was
+  spent. The minute tick closes a run at its end time, or when Boss OS says it was turned off there.
+- A switch or a spend that cannot be read shows as not known, never off and never $0. An email that fails to send is retried for
+  15 minutes (from turn-on, or from the end of the run), then left as recorded.
+- Not built yet: the chiefs do not call her key when the switch is on. The Worker's chief turns and the Mac's claimer
+  still use the order in `src/shared/ai/modelOrder.json`.
+
 ## TLC sponsor emails (the 2027 plan, 24 Dec 2026)
 
 The approved words are private: they live in `tlc_words` (migration `0347`, one row per brand and slot `E1`..`E4`,

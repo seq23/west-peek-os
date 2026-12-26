@@ -314,6 +314,34 @@ export async function sendDeveloperAlarm(
 }
 
 /**
+ * A notice to the developer alone, by the same fixed lane as the alarm (`DEVELOPER_ALARM_TO`), at normal priority:
+ * the emergency Claude key switch going on and going off (her ask, 26 Dec 2026).
+ */
+export async function sendDeveloperNotice(
+  env: Env,
+  input: { to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
+): Promise<{ sent: boolean; reason?: string }> {
+  const actor = { objectType: "emergency_key", objectId: input.objectId, firmScope: input.firmScope, actorId: "work_sweep", actorType: "system" as const };
+  const refuse = async (reason: string) => {
+    await record(env, actor, "emergency_key.email_failed", { subject: input.rendered.subject, reason });
+    return { sent: false, reason };
+  };
+  if (!aiOutboundSwitches(env).toPartners) return refuse("WP_OS_AI_EMAIL_PARTNERS is off");
+  const sender = senderFor(input.employee);
+  if ("refusal" in sender) return refuse(sender.refusal);
+  const payload = { to: input.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, replyTo: INTAKE_MAILBOX };
+  const devEnv = { ...env, [DEVELOPER_ALARM_ENV_KEY]: true } as Env;
+  try {
+    const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(devEnv, payload) : await sendViaResend(devEnv, payload);
+    if (!result.sent) return await refuse(result.detail ?? "the transport refused it");
+  } catch (err) {
+    return await refuse(err instanceof Error ? err.message.slice(0, 200) : "the send failed");
+  }
+  await record(env, actor, "emergency_key.emailed", { subject: input.rendered.subject });
+  return { sent: true };
+}
+
+/**
  * An employee emails a partner. The only way one does.
  */
 export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Promise<PartnerEmailOutcome> {

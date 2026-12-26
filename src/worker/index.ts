@@ -89,6 +89,7 @@ import { handleOperatingControl } from "./services/chiefControls";
 import { handleBackupLanes } from "./ai/backupLanes";
 import { handleChiefAccounts, handleChiefGoogleCallback } from "./services/chiefAccounts";
 import { handleChiefSettings } from "./services/chiefSettingsRoute";
+import { handleEmergencyKey } from "./services/emergencyKey";
 import { handleChiefTool } from "./services/chiefTools";
 import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
 import { handleDecideChiefApproval, handleOpenChiefApproval } from "./services/chiefApprovals";
@@ -1484,6 +1485,8 @@ const router = new Router()
   .post("/api/workforce/employees/:id/google-accounts", handleChiefAccounts)
   .get("/api/workforce/employees/:id/chief-settings", handleChiefSettings)
   .post("/api/workforce/employees/:id/chief-settings", handleChiefSettings)
+  .get("/api/developer/emergency-key", handleEmergencyKey)
+  .post("/api/developer/emergency-key", handleEmergencyKey)
   // The sites a chief may use, with their modes (her yes, 28 Nov 2026). services/chiefSites.ts.
   .get("/api/workforce/employees/:id/sites", handleChiefSites)
   .post("/api/workforce/employees/:id/sites", handleChiefSites)

@@ -8646,3 +8646,12 @@ The approval screen ran the email into one paragraph and did not show the follow
   hours per gate. Each still refuses. Tests in `tests/gateAlarm.test.ts`.
 - "Gate file" in the plan is read as "gate a send depends on": this repo has no gate files.
 - UNPROVEN: no live gate has failed since, so no live alarm has been sent.
+
+## Developer-only emergency switch for her own Claude key (26 Dec 2026)
+
+- Her ask: "i fel like i want to have an emergency switch in the UX to use my personal claude key ---if needed".
+- Built: the Settings card, `/api/developer/emergency-key`, `emergency_key_log` (migration 0362), one email on and one
+  off, the tick that closes a run (`src/worker/services/emergencyKey.ts`, tests in `tests/emergencyKey.test.ts`).
+  It needs the Boss OS door (boss-os branch work/herkey-machine-door); until that is live a press says nothing changed.
+- Not built here: the chiefs calling her key while it is on (Worker chief turns and the Mac lane).
+- UNPROVEN: never pressed against the live Boss OS.

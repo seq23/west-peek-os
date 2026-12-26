@@ -17,6 +17,9 @@ on:
       - 'src/shared/work/chiefOfStaff.ts'
       - 'migrations/*chief_sessions.sql'
       - 'migrations/*chief_google_accounts.sql'
+      - 'e2e/emergency-key-switch.spec.ts'
+      - 'src/client/components/EmergencyKeyCard.tsx'
+      - 'src/worker/services/emergencyKey.ts'
 
 concurrency:
   group: playwright-${{ github.ref }}
@@ -149,6 +152,8 @@ jobs:
       - run: npm run e2e -- e2e/chief-messages.spec.ts
       # The Sites list at 320 and 390 px, light and dark: a marked TEST site added and removed through the real form.
       - run: npm run e2e -- e2e/chief-sites.spec.ts
+      # The developer's emergency key switch at 320, 390 and 1280 px; a Managing Partner sees no card.
+      - run: npm run e2e -- e2e/emergency-key-switch.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

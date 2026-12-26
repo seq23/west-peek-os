@@ -1380,6 +1380,7 @@ export async function runDueJobs(
   await sweepWaitsOnTick(env, now, results);
   await sweepChiefDailyChaserOnTick(env, now, results);
   await sweepChiefAskRemindersOnTick(env, now, results);
+  await sweepEmergencyKeyOnTick(env, now, results);
   for (const job of dueFirst) {
     try {
       const { run } = await runJob(env, systemActor, job.id, { trigger: "SCHEDULED", now });
@@ -1471,6 +1472,7 @@ export async function runDueJobsAll(env: Env, now: Date): Promise<Array<{ job_ke
   await sweepWaitsOnTick(env, now, results);
   await sweepChiefDailyChaserOnTick(env, now, results);
   await sweepChiefAskRemindersOnTick(env, now, results);
+  await sweepEmergencyKeyOnTick(env, now, results);
 
   const due = (
     await env.WP_OS_DB.prepare(
@@ -1621,6 +1623,21 @@ async function sweepChiefAskRemindersOnTick(
       status: "ERROR",
       summary: err instanceof Error ? err.message : String(err),
     });
+  }
+}
+
+/** The emergency Claude key switch: end a run that ran out and send its off email. Reports only when one ended. */
+async function sweepEmergencyKeyOnTick(
+  env: Env,
+  now: Date,
+  results: Array<{ job_key: string; status: string; summary: string }>,
+): Promise<void> {
+  try {
+    const { sweepEmergencyKey } = await import("./emergencyKey");
+    const out = await sweepEmergencyKey(env, now.getTime());
+    if (out.ended > 0) results.push({ job_key: "_emergency_key", status: "SWEPT", summary: `${out.ended} emergency key run(s) ended` });
+  } catch (err) {
+    results.push({ job_key: "_emergency_key", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
   }
 }
 

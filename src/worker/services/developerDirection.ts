@@ -46,7 +46,7 @@ export interface Director {
   label: string;
 }
 
-async function holdsDeveloper(env: Env, firmUserId: string): Promise<boolean> {
+export async function holdsDeveloper(env: Env, firmUserId: string): Promise<boolean> {
   const row = await env.WP_OS_DB.prepare(
     "SELECT 1 AS ok FROM firm_user_role fur JOIN role r ON r.id = fur.role_id JOIN firm_user fu ON fu.id = fur.firm_user_id WHERE fur.firm_user_id = ?1 AND r.key = ?2 AND fu.status = 'ACTIVE' LIMIT 1",
   )

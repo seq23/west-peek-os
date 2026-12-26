@@ -1530,6 +1530,9 @@ details h3 {
 }
 .hint-toggle:hover { color: var(--wp-ink); }
 .hint-mark { font-size: var(--text-md); line-height: 1; }
+/* The toggle is a button, and `.surface-body button` says `white-space: nowrap` with a higher specificity: the
+   title could not wrap and pushed the + off a 320 px phone in a wider font (326 px, Set up, 26 Dec 2026). */
+.surface-body .hint-toggle { white-space: normal; }
 .hint-body {
   padding: 0 var(--space-md) var(--space-md);
   border-top: 1px solid var(--wp-line);
