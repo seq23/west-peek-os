@@ -156,7 +156,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   only through `browser_open`, `browser_read` and `browser_act` from the locked session above (dontAsk, no
   settings, no connectors, no Claude in Chrome). It opens a listed site, or a public https page with
   `public_venue: true`. It never types a password or a verification code, never goes past a CAPTCHA, never
-  pays, accepts terms or changes an account without the partner’s tap, and never downloads.
+  pays, never changes an account without the partner’s tap, and never downloads. A press that sends, posts or accepts
+  terms goes through the outgoing gate (`docs/AUTHORITY_MODEL.md`): it reads the words from the page, and today
+  Auto-send is off, so each one waits for a tap. If a chief reports it "couldn't" read the page or the gate, nothing
+  was pressed.
   `browser_act` is offered when a listed site allows actions or the turn may change things. Every open,
   read and act is one line in `~/.west-peek-os/chiefs/<chief>/browser.log`: where (origin and path, never
   the query) and how it ended. The line never holds page text or a typed value. If the log cannot be

@@ -8508,3 +8508,14 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Not built: the outgoing gate on `browser_act` and social posts, so `send_publish` stays owed; Walker cannot land, so
   `land_deploy` stays owed; no check of the live site after a land beyond what `~/bin/land` itself does.
 - UNPROVEN: no chief has landed a real pull request with it.
+
+## A chief's post, send or signature in a browser goes through the outgoing gate (26 Dec 2026)
+
+- Her ask: "i wnat my full agnts to be albe to publish and send" and "keep going and land each one as it's green".
+- Built: `browserOutward` (`src/worker/services/chiefBrowserGate.ts`), the `browser_outward` tool, the page-words read in
+  `scripts/chiefs/browser.mjs`, `migrations/0358_chief_browser_gate.sql`, tests (`tests/chiefBrowserGate.test.ts`,
+  `tests/chiefTasks.test.ts`, `scripts/chiefs/browser-check.mjs`). Wren's and Walker's `send_publish` marked have. This
+  closes the browser gap both F entries above left open.
+- Not built: Walker's `land_deploy` (no path takes Scooter's words as his yes to merge or deploy, so he asks Wren);
+  posting with no tap (Auto-send ships off); a social tool of its own (a social post is a `post` press in the browser).
+- UNPROVEN: the real reader has not judged a real page, and no chief has posted, sent or signed with it.

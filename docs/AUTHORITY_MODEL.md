@@ -122,6 +122,22 @@ the yes. Wren only, on a partner's email or page turn, and the words must be in 
 lands only a green, open PR of review class `none` or `outreach`; every other class waits for a partner, and so does
 a change under `.github/` or a `noelle/` branch. The refusals and limits are in `docs/OPERATIONS.md`. It does not change `approve_pull_request`, which still needs a partner's yes.
 
+### A chief's post, send or signature in a browser (Wren and Walker, 26 Dec 2026)
+
+A press marked `send`, `post` or `accept_terms` goes through the same outgoing gate as mail
+(`src/worker/services/chiefBrowserGate.ts`, `readOutbound`). The words are read from the page by the browser script
+(`scripts/chiefs/browser.mjs`), never taken from the model's description: the form that holds the writing box, or the
+whole page for a signature. It goes with no tap only when the read says it passed, it is not money, a lock-in or the
+fund deck, no LP is named, it is not the first of its kind, and Auto-send is on for that chief. Auto-send ships off, so
+today every such press waits for one tap. Money, a lock-in or the fund deck needs both partners' yes; a signature that
+binds the firm or a partner is a lock-in, a cookie banner or routine terms of use is not. A frame, canvas, shadow tree,
+chosen file, a page that cannot be read or no model reading is unread, and unread needs both. A declined step stays
+declined for those words on that site. `delete` and `account_change` keep their tap each time, ask-first sites keep
+theirs, and `pay` is refused.
+
+Limits: a closed shadow root cannot be seen; the page's own script runs where the words are read; more than 11,500
+characters is refused.
+
 ## Privacy visibility
 
 `RESTRICTED`, `LP_PRIVATE`, `MNPI_SENSITIVE`, `BANKING_RESTRICTED` captures and work
@@ -158,7 +174,8 @@ the one card a stuck turn handed him. Walker's per-act Scooter yes is gone: an e
 turn binds the card (the same act is refused in a second run), and the gates still apply.
 **Browser actions are the exception** (`chiefMayActInBrowser`): `browser_bind`, `browser_act`, `request_approval` and
 `use_approval` keep Walker's per-act Scooter yes (an email or page turn with his own ask), and his scheduled turns cannot act
-in a browser, because nothing reads a browser action for both partners yet.
+in a browser. That yes starts the act; a press that sends, posts or accepts terms is then read by the outgoing gate
+(above), which is what decides whether one partner or both must say yes.
 
 **The one stop that stays: both partners.** Money, lock-ins and the fund deck need BOTH partners. A model reads the content
 before it goes out. Yes, no model, or an error never goes on one partner's say.
