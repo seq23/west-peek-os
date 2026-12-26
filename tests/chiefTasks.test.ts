@@ -37,6 +37,7 @@ import { MAX_UPLOAD_BYTES, readWorkingFile, uploadFromWorkingFolder } from "../s
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote, tailOutage, watchFor } from "../scripts/duties/partner-session.mjs";
+import { setBothReader } from "../src/worker/services/bothPartners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 /** The owner's own words for ask n, shared with the live run (scripts/chiefs/live-asks.mjs). */
@@ -81,20 +82,27 @@ async function connect(chief: string, user: string) {
   expect(back.headers.get("location")).toContain("chief-google=connected");
 }
 
-async function session(chief: string, user: string, source: "PAGE" | "SCHEDULE" = "PAGE") {
+async function session(chief: string, user: string, source: "PAGE" | "SCHEDULE" | "HANDOFF" = "PAGE") {
   const page = await request(`/api/workforce/employees/${chief}/messages`, user, { message: "Fixture request." });
   const { id } = await page.json() as { id: string };
   return claim(chief, id, source);
 }
 /** A claimed run of an existing card (a page message, a hand-off or a scheduled turn), as the Mac claimer would hold it. */
-async function claim(chief: string, id: string, source?: "PAGE" | "SCHEDULE") {
+async function claim(chief: string, id: string, source?: "PAGE" | "SCHEDULE" | "HANDOFF") {
   const runId = await parkRun(env, { seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session",
     purpose: "Fixture session", prompt: "Fixture session", modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: chief,
     workCardId: id, firmScope: "west-peek", maxSeconds: 600 });
+  if (source === "HANDOFF") {
+    // A hand-off turn is a page turn whose card carries the chief.handoff mark (partnerSession.ts).
+    await db.db
+      .prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json) VALUES (?1,'chief.handoff','ai_employee',?2,'work_card',?3,'west-peek','{}')")
+      .bind(`evt_${crypto.randomUUID()}`, chief, id)
+      .run();
+  }
   await db.db.batch([
     db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?, claimed_at = ?, attempt_count = 1 WHERE id = ?")
       .bind(device, new Date().toISOString(), runId),
-    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = COALESCE(?, source) WHERE work_card_id = ?").bind(runId, source ?? null, id),
+    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = COALESCE(?, source) WHERE work_card_id = ?").bind(runId, source === "HANDOFF" ? "PAGE" : (source ?? null), id),
     db.db.prepare("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?").bind(id),
   ]);
   return runId;
@@ -118,6 +126,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  setBothReader(async () => false); // ordinary content: no money, lock-in or fund deck
   await db.db.batch([
     db.db.prepare("DELETE FROM chief_google_account"),
     db.db.prepare("DELETE FROM chief_google_consent"),
@@ -199,7 +208,7 @@ beforeEach(async () => {
     return Response.json({ id: "fixture-created", path: target.pathname });
   }));
 });
-afterAll(async () => { vi.unstubAllGlobals(); if (db) await disposeTestDb(db); });
+afterAll(async () => { setBothReader(null); vi.unstubAllGlobals(); if (db) await disposeTestDb(db); });
 
 it(`${said(1)}: archive, label and a filter that archives, never one that forwards`, async () => {
   await connect("aie_wren", owner.email);
@@ -291,8 +300,8 @@ it(`${said(6)}: the lease says yes, the Mac dispatcher drafts on the chief's own
       (await deps.publicContent(args.title, args.patch)) ? { ok: true } : { ok: false, code: "PRIVATE_DRAFT" });
   expect(await refusing("github", { action: "draft", title: "Fix", base: "a".repeat(40), patch: "+ x" })).toMatchObject({ ok: false, code: "PRIVATE_DRAFT" });
   expect(asked).toContainEqual({ title: "Fix", patch: "+ x" });
-  // Walker on a turn Scooter did not write (a daily wake) opens nothing.
-  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  // Walker on a hand-off (nobody's ask) opens nothing.
+  const wake = await session("aie_walker", scooter.email, "HANDOFF");
   expect((await tool(wake, "github", {})).body.code).toBe("PARTNER_YES_REQUIRED");
 });
 
@@ -454,7 +463,7 @@ it(`${said(10)}: information only — Walker's session carries no yes and cannot
   // Past the gate to the partner lane (whose sending switch is off in tests), the same answer as the tell_partner test.
   expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
   expect(google).toHaveLength(0);
-  const walkerWake = await session("aie_walker", scooter.email, "SCHEDULE");
+  const walkerWake = await session("aie_walker", scooter.email, "HANDOFF");
   expect((await change(walkerWake, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.code).toBe("PARTNER_YES_REQUIRED");
   const walkerTyped = await session("aie_walker", scooter.email, "PAGE");
   expect((await change(walkerTyped, "gmail", "POST", "messages/m1/modify", { removeLabelIds: ["INBOX"] })).body.ok).toBe(true);
@@ -532,7 +541,9 @@ it("mandate: Wren pauses a managed agent's job; neither chief touches a daily wa
   expect(mayChange("aie_wren", { job_key: "walker_own_x", target_id: "aie_walker", payload_json: '{"session":"OWN"}' }, "aie_wren")).toBe(false);
   expect(chiefMayChange("aie_wren", "SCHEDULE")).toBe(true);
   expect(chiefMayChange("aie_wren", "HANDOFF")).toBe(false);
-  expect(chiefMayChange("aie_walker", "SCHEDULE")).toBe(false);
+  // Walker acts on his schedule and on stuck turns (25 Dec); a hand-off is nobody's ask.
+  expect(chiefMayChange("aie_walker", "SCHEDULE")).toBe(true);
+  expect(chiefMayChange("aie_walker", "HANDOFF")).toBe(false);
   expect(chiefMayChange("aie_walker", "EMAIL")).toBe(true);
   // A pause the owner set stays hers: Wren cannot resume it, though she can resume her own pause.
   const run = await session("aie_wren", owner.email);
@@ -794,15 +805,15 @@ it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Wal
   // A partner address reaches the one partner lane, which still answers to the firm's own switch (off in tests).
   const told = await tool(wren, "tell_partner", msg([scooter.email]));
   expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
-  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  const wake = await session("aie_walker", scooter.email, "HANDOFF");
   expect((await tool(wake, "tell_partner", msg([owner.email]))).body.code).toBe("PARTNER_YES_REQUIRED");
 });
 
-it("browser: each page asks for the chief's list as it stands now; Walker's own list only, and his scheduled turn may not act", async () => {
+it("browser: each page asks for the chief's list as it stands now; Walker's own list only, and a hand-off turn may not act", async () => {
   await db.db.batch([db.db.prepare("DELETE FROM chief_site"),
     db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_w', 'aie_walker', 'https://crm.example.com', 'ACT', 1, 'fu_fixture')"),
     db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_r', 'aie_wren', 'https://wren-only.example.com', 'READ', 0, 'fu_fixture')")]);
-  const scheduled = await session("aie_walker", scooter.email, "SCHEDULE");
+  const scheduled = await session("aie_walker", scooter.email, "HANDOFF");
   expect((await tool(scheduled, "browser_sites", {})).body).toEqual({ ok: true, may_change: false,
     sites: [{ origin: "https://crm.example.com", mode: "ACT", private: true, last_used_at: null }] });
   const written = await session("aie_walker", scooter.email);
@@ -823,7 +834,7 @@ it("approvals through the tool door: a listed acting site only, a turn that may 
   // The fixture Worker's partner-email switch is off, so asking ends "couldn't ask", never an approval.
   expect((await tool(wren, "request_approval", action("https://crm.example.com"))).body.code).toBe("APPROVAL_COULD_NOT_ASK");
   expect((await tool(wren, "use_approval", action("https://crm.example.com"))).body.code).toBe("NOT_APPROVED");
-  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  const wake = await session("aie_walker", scooter.email, "HANDOFF");
   expect((await tool(wake, "request_approval", action("https://crm.example.com"))).body.code).toBe("PARTNER_YES_REQUIRED");
 
   const managed = await db.db.prepare(`SELECT e.id FROM ai_employee e JOIN ai_employee_profile p ON p.ai_employee_id = e.id
@@ -918,13 +929,22 @@ it("Wren's mandate over managed agents: rerun, reschedule, merge, start, take ov
   expect(new Set(events.map((e) => e.event_type)).size).toBe(6);
 });
 
-it("Scooter's yes is one exact email: Walker's change is bound to that Message-ID; the same change in another run, or a turn with no Scooter email, is refused", async () => {
+it("a turn with no Scooter email binds to its card: Walker's change runs once, and a later run cannot repeat it", async () => {
+  await connect("aie_walker", scooter.email);
+  const first = await session("aie_walker", scooter.email, "SCHEDULE");
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(first).first<string>("work_card_id");
+  const archive = (run: string) => change(run, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] });
+  expect((await archive(first)).body.ok).toBe(true);
+  await db.db.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE id = ?1").bind(first).run();
+  expect((await archive(await claim("aie_walker", card!))).body.code).toBe("ALREADY_DONE_UNDER_THIS_YES");
+});
+
+it("Scooter's yes is one exact email: Walker's change is bound to that Message-ID; the same change in another run is refused", async () => {
   await connect("aie_walker", scooter.email);
   const first = await session("aie_walker", scooter.email);
   const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(first).first<string>("work_card_id");
   await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
   const archive = () => change(first, "gmail", "POST", "messages/batchModify", { ids: ["m9"], removeLabelIds: ["INBOX"] });
-  expect((await archive()).body.code).toBe("NO_SCOOTER_YES");
   await db.db.prepare(`INSERT INTO inbound_message (id, message_id, r2_key, from_address, received_at, work_card_id)
     VALUES ('im_yes_1', '<yes-1@fixture.mail>', 'fixture/yes-1.eml', ?1, '2000-01-01T00:00:00.000Z', ?2)`).bind(scooter.email, card).run();
   expect((await archive()).body.ok).toBe(true);
@@ -1143,8 +1163,8 @@ it("an upload whose bytes lie about their type, or that goes outside the firm, i
     expect((await upload(run, pdf(), { parent })).body.code, parent).toBe("OUTSIDE_THE_FIRM");
   }
   expect(uploads).toHaveLength(1);
-  // Walker's scheduled turn carries no partner's yes: it uploads nothing.
-  expect((await upload(await session("aie_walker", scooter.email, "SCHEDULE"), pdf())).body.code).toBe("PARTNER_YES_REQUIRED");
+  // A hand-off turn is nobody's ask: it uploads nothing.
+  expect((await upload(await session("aie_walker", scooter.email, "HANDOFF"), pdf())).body.code).toBe("PARTNER_YES_REQUIRED");
   expect(uploads).toHaveLength(1);
 });
 

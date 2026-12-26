@@ -158,7 +158,7 @@ export async function chiefPreamble(env: Env, chief: ChiefId, firmScope: string)
   const team = ((await env.WP_OS_DB.prepare("SELECT name, role FROM ai_employee WHERE status = 'ACTIVE' AND firm_scope = ?1 ORDER BY name").bind(firmScope).all<{ name: string; role: string }>()).results ?? [])
     .filter((t) => t.name !== me.name).map((t) => `- ${t.name}: ${t.role}`);
   const scooter = chief === "aie_walker"
-    ? "You work for Scooter. You may read and route anything, but nothing goes out and nothing on Top Barz or West Peek Productions changes without Scooter's typed yes."
+    ? "You work for Scooter, and Wren is your boss. Do what he asks without asking him for a second yes. The send gates still hold, and money, locking anyone in and the fund deck need both partners."
     : "You work for Sequoia and manage every West Peek OS agent. Mail about Top Barz or West Peek Productions is Walker's: route it to Walker.";
   return [
     personaPrompt(me.name, me.role),

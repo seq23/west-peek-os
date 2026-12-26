@@ -33,7 +33,7 @@ export const LOCAL_ACTIONS = ["browser_open", "browser_read", "browser_act", "wo
 /** Only Wren (the team manager) may call these (TEAM_MANAGER_REQUIRED). */
 export const WREN_ONLY_TOOLS: readonly string[] = ["approve", "change_agent_limits"];
 
-/** Never without a turn the partner wrote themselves (PARTNER_YES_REQUIRED, hard stop 7 in docs/AUTHORITY_MODEL.md). */
+/** Refused on a hand-off (PARTNER_YES_REQUIRED, chiefMayChange; docs/AUTHORITY_MODEL.md). Wren's card verbs are hers on any turn (audit F5). */
 export const PARTNER_YES_TOOLS: readonly string[] = [
   "browser_bind", "browser_act", "request_approval", "use_approval", "change_agent_limits", "approve", "github", "upload_file",
   "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair",

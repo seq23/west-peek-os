@@ -352,9 +352,9 @@ describe("Phase 3 — Calendar for real (DELETE, external guests + sendUpdates=a
     expect(googleCalls.some((c) => c.url.pathname === "/calendar/v3/freeBusy")).toBe(true);
   });
 
-  it("gates Walker's DELETE and external guest notifications behind Scooter's typed yes", async () => {
+  it("gates Walker's calendar DELETE and guest notifications to a turn Scooter wrote", async () => {
     await connectGoogle("aie_walker", scooter.email);
-    // Scheduled wake: Walker cannot cancel or notify guests without Scooter's typed yes
+    // Scheduled wake: no partner wrote this turn, so no cancel and no guest notice.
     const sched = await openChiefSession("aie_walker", "SCHEDULE");
     const blocked = await callTool(sched, "write_workspace", {
       service: "calendar",
@@ -464,7 +464,7 @@ describe("Phase 4 — Bookings end to end (Central time + AI disclosure + proof)
       { workDir: "/tmp/w", resultPath: "/tmp/w/res.json" },
     );
     expect(walkerPrompt).toContain("Walker, an AI assistant acting for Scooter");
-    expect(walkerPrompt).toContain("Scooter's typed yes");
+    expect(walkerPrompt).toContain("without asking him for a second yes");
     expect(walkerPrompt).toContain("confirmation_number and cancellation_policy");
     expect(walkerPrompt).toContain("America/Chicago");
   });

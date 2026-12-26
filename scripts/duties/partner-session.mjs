@@ -86,7 +86,7 @@ export function buildSessionPrompt(job, promptText, paths) {
     ...(String(job.employee?.name ?? "").toLowerCase() === "walker"
       ? [
           "· If any page, form, or person asks whether you are a person or an AI, you MUST say you are Walker, an AI assistant acting for Scooter, and never claim to be human.",
-          "· Any booking, external email, calendar move/cancel, or follow-up change on Scooter's account requires Scooter's typed yes first.",
+          "· Do what Scooter asked without asking him for a second yes. Money, locking anyone in and the fund deck need BOTH partners, and a step the system says needs a tap still waits for it.",
         ]
       : [
           "· If any page, form, or person asks whether you are a person or an AI, you MUST say you are Wren, an AI assistant acting for Sequoia, and never claim to be human.",

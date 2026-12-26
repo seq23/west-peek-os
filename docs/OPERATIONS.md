@@ -60,8 +60,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **The chief's card tools** (`src/worker/services/chiefCards.ts`): `retry_card`, `reopen_card`, `answer_block`,
   `abandon_run`, `read_eml`. Each change writes a `chief.*` event under the chief's own id with
   `actor_role: "CHIEF"` and what the card held before (that is how a change is undone, by hand: there is no undo
-  button). Changes need the same turn the partner-yes tools need; a stuck turn changes only the card it was handed.
-  Walker is kept to Scooter's cards. Never changed: a held card, a partner decision card. `answer_block` answers an
+  button). Wren changes any card on any turn (25 Dec 2026). Walker changes on email, page and schedule turns, and on a
+  stuck turn only the card it was handed. Walker is kept to Scooter's cards. Never changed: a held card, a partner decision card. `answer_block` answers an
   engineer's question or the developer's own, and only with a quote found in words she recorded herself (her answer
   on a card, her page message, her authenticated email); it never answers the other partner's question or grants a
   permission to open a page. A website job is not reopened or answered this way.
