@@ -4,6 +4,7 @@ import type { PartnerBack } from "../../shared/work/partnerBackBy";
 import type { Env } from "../env";
 import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
+import { appendFinding } from "./employeeWork";
 import { PARTNER_WORDS_ON_CARD, statedCut } from "./partnerWords";
 import { notifyPartners, notifyQuietly } from "./notifications";
 import { privacyVisibilityClause } from "./authorize";
@@ -1033,6 +1034,12 @@ function choiceLabel(choice: string): string {
  * thinks nobody will read, and by the time this runs the card is already back to OPEN.
  */
 async function leaveNote(env: Env, cardId: string, authorId: string, body: string): Promise<void> {
+  // A note's author is a person (`work_card_note.author_id` references firm_user, 0134). A chief's answer goes on the
+  // card's own text, which the employee reads, and is never written under a partner's name.
+  if (authorId.startsWith("aie_")) {
+    await appendFinding(env, { id: cardId, description: null } as Parameters<typeof appendFinding>[1], body);
+    return;
+  }
   await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body) VALUES (?1, ?2, ?3, ?4)")
     .bind(`wcn_${crypto.randomUUID()}`, cardId, authorId, statedCut(body, PARTNER_WORDS_ON_CARD, "the card's answer"))
     .run();
@@ -1162,7 +1169,7 @@ async function notifyRequesterOfDrop(
 async function record(env: Env, card: { id: string; firm_scope: string }, actorId: string, action: string, text: string): Promise<void> {
   await appendEvent(env, {
     eventType: "work_card.unblocked",
-    actorType: "firm_user",
+    actorType: actorId.startsWith("aie_") ? "ai_employee" : "firm_user",
     actorId,
     objectType: "work_card",
     objectId: card.id,

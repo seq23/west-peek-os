@@ -19,10 +19,11 @@ describe("migration 0001 — schema + seeds", () => {
     expect(row?.migration).toBe("0001_runtime_identity");
   });
 
-  it("seeds the eight application roles, and the developer role added by 0301", async () => {
+  it("seeds the eight application roles, the developer role added by 0301 and the chief role added by 0354", async () => {
     const rows = await t.db.prepare("SELECT key FROM role ORDER BY key").all<{ key: string }>();
     expect((rows.results ?? []).map((r) => r.key)).toEqual([
       "ACCOUNTANT_AUDITOR",
+      "CHIEF",
       "COMPLIANCE_OFFICER",
       "COUNSEL",
       "DEVELOPER",

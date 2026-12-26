@@ -1,0 +1,262 @@
+/**
+ * THE CHIEF'S CARD VERBS (25 Dec 2026, full-agents F2; her yes on the plan and on stuck-cards D1).
+ *
+ * The developer's tail clears a stuck card "as the developer". These are the same moves for a chief of staff, so the
+ * tail is not needed for them: retry, reopen, answer a question from a ruling the developer already recorded, abandon a
+ * dead run, and read the email behind a card.
+ *
+ * THE FLOOR, held here in code:
+ *   - nothing is approved, sent, published, dropped or deleted by any of these;
+ *   - a partner decision card (a TLC go/no-go) and a held card are never touched;
+ *   - a question is answered only from words the developer recorded herself, quoted word for word; never a question for
+ *     Scooter, never a permission, never a website job;
+ *   - every change writes an event under the chief's own id with actor_role CHIEF and the old values, so it can be undone.
+ */
+
+import { PARTNERS } from "../../shared/registry/partners";
+import { partnersOwnWords } from "../../shared/intake/replyBody";
+import { RETRYABLE_BLOCK_REASONS } from "../../shared/work/blocks";
+import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
+import { abandonRun } from "../ai/subscriptionSeats";
+import { readMail } from "../effects/mail";
+import type { Env } from "../env";
+import { appendEvent } from "../events";
+import { answerBlock } from "./blocks";
+import { DEVELOPER_ROLE, TAIL_PREFIX } from "./developerDirection";
+
+/** The role a chief's card change is recorded under, beside DEVELOPER (migration 0354). */
+export const CHIEF_ROLE = "CHIEF";
+
+export interface ChiefActor {
+  id: string;
+  name: string;
+  firmScope: string;
+  /** Null for the owner's chief, who may act on any card. Otherwise the one partner whose cards this chief may change. */
+  onlyFor: string | null;
+  /** Cards handed to this chief as stuck on this turn: always in reach. */
+  stuckCards: readonly string[];
+}
+
+export interface CardResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const no = (code: string, status = 409): CardResult => ({ status, body: { ok: false, code } });
+
+const SNAPSHOT = `state, block_reason, block_who, block_answer, block_answered_by, block_answered_at, work_attempts,
+  work_steps, lease_until, work_last_failure, work_last_failure_at, next_action, block_nag_at`;
+
+interface CardRow {
+  id: string;
+  title: string;
+  kind: string | null;
+  firm_scope: string;
+  owner_id: string | null;
+  held_at: string | null;
+  requested_by_email: string | null;
+  state: string;
+  block_reason: string | null;
+  block_who: string | null;
+  work_attempts: number | null;
+}
+
+async function readCard(env: Env, cardId: string): Promise<CardRow | null> {
+  return env.WP_OS_DB.prepare(
+    "SELECT id, title, kind, firm_scope, owner_id, held_at, requested_by_email, state, block_reason, block_who, work_attempts FROM work_card WHERE id = ?1",
+  ).bind(cardId).first<CardRow>();
+}
+
+/** The card, or why this chief may not change it. */
+async function changeable(env: Env, chief: ChiefActor, cardId: string): Promise<CardRow | CardResult> {
+  const card = await readCard(env, cardId);
+  if (!card || card.firm_scope !== chief.firmScope) return no("CARD_NOT_FOUND", 404);
+  if (card.held_at) return no("CARD_IS_ON_HOLD");
+  if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_deal WHERE decision_card_id = ?1").bind(cardId).first()) return no("CARD_IS_A_PARTNER_DECISION");
+  const asker = (card.requested_by_email ?? "").trim().toLowerCase();
+  if (chief.onlyFor && asker && asker !== chief.onlyFor && !chief.stuckCards.includes(cardId)) return no("NOT_THIS_CHIEFS_CARD", 403);
+  return card;
+}
+
+const refusedCard = (c: CardRow | CardResult): c is CardResult => "status" in c;
+
+const snapshot = (env: Env, cardId: string) =>
+  env.WP_OS_DB.prepare(`SELECT ${SNAPSHOT} FROM work_card WHERE id = ?1`).bind(cardId).first<Record<string, unknown>>();
+
+async function logged(env: Env, chief: ChiefActor, eventType: string, card: CardRow, payload: Record<string, unknown>): Promise<void> {
+  await appendEvent(env, {
+    eventType,
+    actorType: "ai_employee",
+    actorId: chief.id,
+    objectType: "work_card",
+    objectId: card.id,
+    firmScope: card.firm_scope,
+    payload: { actor_role: CHIEF_ROLE, ...payload },
+  });
+}
+
+/** Put a card back in the queue with nothing but its counters reset. Returns false when its state moved first. */
+async function requeue(env: Env, cardId: string, from: string, nextAction: string): Promise<boolean> {
+  const wrote = await env.WP_OS_DB.prepare(
+    `UPDATE work_card
+        SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, work_last_failure = NULL,
+            work_last_failure_at = NULL, next_action = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE id = ?1 AND state = ?2`,
+  ).bind(cardId, from, nextAction).run();
+  return (wrote.meta.changes ?? 0) > 0;
+}
+
+export async function chiefRetryCard(env: Env, chief: ChiefActor, args: { card_id: string; what_changed: string }): Promise<CardResult> {
+  const card = await changeable(env, chief, args.card_id);
+  if (refusedCard(card)) return card;
+  const before = await snapshot(env, card.id);
+  const words = `${args.what_changed} (${chief.name}, chief of staff)`;
+  if (card.state === "BLOCKED") {
+    // A question, a permission or a spent budget is not something a second go fixes.
+    if (!(RETRYABLE_BLOCK_REASONS as readonly string[]).includes(card.block_reason ?? "")) return no("NOT_RETRYABLE");
+    const out = await answerBlock(env, card.id, chief.id, { action: "RETRY", text: words });
+    if (!out.ok) return no("CARD_MOVED_FIRST");
+  } else if (card.state === "OPEN") {
+    if (!(await requeue(env, card.id, "OPEN", `Being tried again — ${words}`.slice(0, 900)))) return no("CARD_MOVED_FIRST");
+  } else {
+    return no("CARD_IS_NOT_STUCK");
+  }
+  const after = await snapshot(env, card.id);
+  await logged(env, chief, "chief.card_retried", card, { what_changed: args.what_changed, before, after, cleared_by: chief.id });
+  return { status: 200, body: { ok: true, card_id: card.id, state: after?.state ?? "OPEN" } };
+}
+
+export async function chiefReopenCard(env: Env, chief: ChiefActor, args: { card_id: string; reason: string }): Promise<CardResult> {
+  const card = await changeable(env, chief, args.card_id);
+  if (refusedCard(card)) return card;
+  // Cancelled was somebody's decision; a finished website job has a preview and a landing a bare reopen would skip.
+  if (card.state === "CANCELLED") return no("CARD_WAS_CANCELLED");
+  if (card.state !== "DONE") return no("CARD_IS_NOT_FINISHED");
+  if (card.kind === WEB_PROPERTY_CHANGE_KIND) return no("WEBSITE_JOB_NEEDS_ITS_OWN_DOOR");
+  const before = await snapshot(env, card.id);
+  if (!(await requeue(env, card.id, "DONE", `Reopened by ${chief.name}: ${args.reason}`.slice(0, 900)))) return no("CARD_MOVED_FIRST");
+  await logged(env, chief, "chief.card_reopened", card, { reason: args.reason, before, after: await snapshot(env, card.id) });
+  return { status: 200, body: { ok: true, card_id: card.id, state: "OPEN" } };
+}
+
+/** The developer's firm_user ids (people holding the role who are partners on the registry). */
+async function developers(env: Env) {
+  const rows = await env.WP_OS_DB.prepare(
+    "SELECT fu.id FROM firm_user fu JOIN firm_user_role fur ON fur.firm_user_id = fu.id JOIN role r ON r.id = fur.role_id WHERE r.key = ?1 AND fu.status = 'ACTIVE'",
+  ).bind(DEVELOPER_ROLE).all<{ id: string }>();
+  return PARTNERS.filter((p) => (rows.results ?? []).some((r) => r.id === p.firmUserId));
+}
+
+const flat = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+
+interface Ruling {
+  date: string;
+  source: "card_answer" | "page_message" | "email";
+}
+
+/**
+ * IS THIS QUOTE HERS? Looked for only in words the developer recorded herself on the named card:
+ *   her answer on it; her own page message to a chief; her own authenticated email that opened or followed it.
+ * Never a composed brief, a hand-off, a chief's or the tail's words. A store that cannot be read is "could not check".
+ */
+export async function findRuling(env: Env, cardId: string, quote: string, firmScope: string): Promise<Ruling | "not_found" | "could_not_check"> {
+  const wanted = flat(quote);
+  const devs = await developers(env);
+  const card = await env.WP_OS_DB.prepare(
+    `SELECT c.firm_scope, c.title, c.block_answer, c.block_answered_by, c.block_answered_at, c.created_at, e.name AS owner_name
+       FROM work_card c LEFT JOIN ai_employee e ON e.id = c.owner_id WHERE c.id = ?1`,
+  ).bind(cardId).first<{ firm_scope: string; title: string; block_answer: string | null; block_answered_by: string | null; block_answered_at: string | null; created_at: string; owner_name: string | null }>();
+  if (!card || card.firm_scope !== firmScope || !wanted) return "not_found";
+
+  const answeredBy = card.block_answered_by ?? "";
+  if (!answeredBy.startsWith(TAIL_PREFIX) && devs.some((p) => p.firmUserId === answeredBy) && flat(card.block_answer ?? "").includes(wanted)) {
+    return { date: (card.block_answered_at ?? card.created_at).slice(0, 10), source: "card_answer" };
+  }
+
+  const session = await env.WP_OS_DB.prepare("SELECT requested_by, request_text, source FROM partner_session WHERE work_card_id = ?1")
+    .bind(cardId).first<{ requested_by: string; request_text: string; source: string }>();
+  const her = devs.find((p) => p.email === (session?.requested_by ?? "").toLowerCase());
+  if (!session || !her) return "not_found";
+  if (session.source === "PAGE" && card.title === `Message to ${card.owner_name}` && flat(session.request_text).includes(wanted)) {
+    return { date: card.created_at.slice(0, 10), source: "page_message" };
+  }
+  if (session.source !== "EMAIL") return "not_found";
+
+  const mails = (await env.WP_OS_DB.prepare(
+    `SELECT r2_key, received_at FROM inbound_message
+      WHERE work_card_id = ?1 AND lower(from_address) = ?2 AND json_extract(mail_authority_json, '$.passed') = 1
+      ORDER BY received_at DESC LIMIT 10`,
+  ).bind(cardId, her.email).all<{ r2_key: string | null; received_at: string }>()).results ?? [];
+  let unread = false;
+  for (const m of mails) {
+    const stored = m.r2_key && env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(m.r2_key).catch(() => null) : null;
+    if (!stored) { unread = true; continue; }
+    const mail = await readMail(await stored.text());
+    if (flat(partnersOwnWords(mail.text)).includes(wanted)) return { date: m.received_at.slice(0, 10), source: "email" };
+  }
+  return unread ? "could_not_check" : "not_found";
+}
+
+export async function chiefAnswerBlock(env: Env, chief: ChiefActor, args: { card_id: string; answer: string; ruling_card_id: string; quote: string }): Promise<CardResult> {
+  const card = await changeable(env, chief, args.card_id);
+  if (refusedCard(card)) return card;
+  if (card.state !== "BLOCKED") return no("CARD_IS_NOT_WAITING");
+  if (card.kind === WEB_PROPERTY_CHANGE_KIND) return no("WEBSITE_JOB_NEEDS_ITS_OWN_DOOR");
+  if (card.block_reason === "permission_to_open_a_page") return no("A_PERMISSION_IS_A_PARTNERS");
+  // Who the card waits on: an engineer's question, or hers on a card that is hers. Scooter's is always his.
+  const asker = (card.requested_by_email ?? "").trim().toLowerCase();
+  const hers = card.block_who === "SEQUOIA" && (!asker || (await developers(env)).some((p) => p.email === asker));
+  if (card.block_who !== "ENGINEER" && !hers) return no("NOT_A_QUESTION_A_CHIEF_MAY_ANSWER", 403);
+  const ruling = await findRuling(env, args.ruling_card_id, args.quote, chief.firmScope);
+  if (ruling === "could_not_check") return no("RULING_COULD_NOT_BE_CHECKED", 502);
+  if (ruling === "not_found") return no("NO_RECORDED_RULING");
+  const before = await snapshot(env, card.id);
+  const text = `${args.answer} (${chief.name}, chief of staff, from the ruling of ${ruling.date} on card ${args.ruling_card_id}: "${args.quote}")`;
+  const out = await answerBlock(env, card.id, chief.id, { action: "ANSWER", text });
+  if (!out.ok) return no("CARD_MOVED_FIRST");
+  await logged(env, chief, "chief.block_answered", card, {
+    ruling: { card_id: args.ruling_card_id, quote: args.quote, date: ruling.date, source: ruling.source },
+    before,
+    after: await snapshot(env, card.id),
+    cleared_by: chief.id,
+  });
+  return { status: 200, body: { ok: true, card_id: card.id, state: "OPEN" } };
+}
+
+export async function chiefAbandonRun(env: Env, chief: ChiefActor, args: { card_id: string; run_id: string; reason: string }, ownRunId: string): Promise<CardResult> {
+  const card = await changeable(env, chief, args.card_id);
+  if (refusedCard(card)) return card;
+  const run = await env.WP_OS_DB.prepare("SELECT work_card_id, status, claimed_by, attempt_count FROM subscription_seat_run WHERE id = ?1")
+    .bind(args.run_id).first<{ work_card_id: string | null; status: string; claimed_by: string | null; attempt_count: number }>();
+  if (!run || run.work_card_id !== card.id || args.run_id === ownRunId) return no("RUN_NOT_ON_THIS_CARD", 404);
+  if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM partner_session WHERE current_run_id = ?1").bind(args.run_id).first()) return no("RUN_IS_A_PARTNERS_CONVERSATION");
+  if (!(await abandonRun(env, args.run_id, `Abandoned by ${chief.name}, chief of staff: ${args.reason}`))) return no("RUN_ALREADY_OVER");
+  await logged(env, chief, "chief.run_abandoned", card, { run_id: args.run_id, reason: args.reason, before: { status: run.status, claimed_by: run.claimed_by, attempt_count: run.attempt_count }, after: { status: "ABANDONED" } });
+  return { status: 200, body: { ok: true, card_id: card.id, run_id: args.run_id } };
+}
+
+const EML_CHARS = 100_000;
+
+/** The stored email behind a card, found by the card alone: no caller ever names a storage key. A read that fails is refused, never an empty email. */
+export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string): Promise<{ text: string } | CardResult> {
+  const card = await readCard(env, cardId);
+  if (!card || card.firm_scope !== chief.firmScope) return no("CARD_NOT_FOUND", 404);
+  const row = await env.WP_OS_DB.prepare("SELECT r2_key, from_address, subject, received_at FROM inbound_message WHERE work_card_id = ?1 AND firm_scope = ?2 ORDER BY received_at DESC LIMIT 1")
+    .bind(cardId, chief.firmScope).first<{ r2_key: string | null; from_address: string; subject: string; received_at: string }>();
+  if (!row) return no("NO_EMAIL_ON_THIS_CARD", 404);
+  const stored = row.r2_key && env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(row.r2_key) : null;
+  if (!stored) return no("EMAIL_COULD_NOT_BE_READ", 502);
+  const mail = await readMail(await stored.text());
+  if (mail.problem && !mail.text) return no("EMAIL_COULD_NOT_BE_READ", 502);
+  await logged(env, chief, "chief.eml_read", card, { r2_key: row.r2_key });
+  return {
+    text: JSON.stringify({
+      from: row.from_address,
+      subject: row.subject,
+      received_at: row.received_at,
+      text: mail.text.slice(0, EML_CHARS),
+      cut: mail.text.length > EML_CHARS,
+      files: mail.files.map((f) => f.filename),
+    }),
+  };
+}

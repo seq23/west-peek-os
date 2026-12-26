@@ -57,6 +57,14 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
   it, and the chief's stuck turn names the id. It is an event, not a card: nothing works it by itself yet. If it
   cannot be written the card still stops once and no id is named.
+- **The chief's card tools** (`src/worker/services/chiefCards.ts`): `retry_card`, `reopen_card`, `answer_block`,
+  `abandon_run`, `read_eml`. Each change writes a `chief.*` event under the chief's own id with
+  `actor_role: "CHIEF"` and what the card held before (that is how a change is undone, by hand: there is no undo
+  button). Changes need the same turn the partner-yes tools need; a stuck turn changes only the card it was handed.
+  Walker is kept to Scooter's cards. Never changed: a held card, a partner decision card. `answer_block` answers an
+  engineer's question or the developer's own, and only with a quote found in words she recorded herself (her answer
+  on a card, her page message, her authenticated email); it never answers the other partner's question or grants a
+  permission to open a page. A website job is not reopened or answered this way.
 - **A scheduled duty** is a `scheduled_job` row of kind `EMPLOYEE_TASK` targeting an employee, plus a
   `job.job_key === "…"` branch in `services/jobs.ts` that opens the period's card (title-unique per
   week or month); the sweep works the card. Seed it with `INSERT … SELECT … WHERE NOT EXISTS`

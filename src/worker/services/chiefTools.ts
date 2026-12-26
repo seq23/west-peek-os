@@ -27,6 +27,7 @@ import { isPilot } from "../../shared/tlc/pilot";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
+import { chiefAbandonRun, chiefAnswerBlock, chiefReadEml, chiefReopenCard, chiefRetryCard, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
@@ -155,7 +156,18 @@ const localActionSchema = leaseSchema.extend({
 // TLC brand emails: a chief may read the switch and turn it OFF for a partner who says so (owner ruling 25 Dec 2026).
 // There is no "on": turning brand emails on stays the partner's own switch on the Learning Club page.
 const brandEmailsSchema = leaseSchema.extend({ tool: z.literal("brand_emails"), args: z.object({ op: z.enum(["off", "status"]) }).strict() }).strict();
-const requestSchema = z.union([localActionSchema, sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+// The card changes a developer makes by hand, as the chief's own tools (stuck-cards plan F2, her yes 25 Dec 2026).
+const cardId = z.string().trim().min(1).max(90);
+const cardReason = z.string().trim().min(10).max(500);
+const retryCardSchema = leaseSchema.extend({ tool: z.literal("retry_card"), args: z.object({ card_id: cardId, what_changed: cardReason }).strict() }).strict();
+const reopenCardSchema = leaseSchema.extend({ tool: z.literal("reopen_card"), args: z.object({ card_id: cardId, reason: cardReason }).strict() }).strict();
+const answerBlockSchema = leaseSchema.extend({ tool: z.literal("answer_block"), args: z.object({ card_id: cardId,
+  answer: z.string().trim().min(1).max(1000), ruling_card_id: cardId, quote: z.string().trim().min(12).max(500) }).strict() }).strict();
+const abandonRunSchema = leaseSchema.extend({ tool: z.literal("abandon_run"), args: z.object({ card_id: cardId,
+  run_id: z.string().trim().min(1).max(200), reason: cardReason }).strict() }).strict();
+const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
+
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -216,17 +228,23 @@ async function turnSource(env: Env, input: Lease) {
 }
 
 /** What a chief may use to unstick a card on the turn the sweep opened for it: a draft pull request, a word to a
- *  partner, and the repair passed to the other chief. Everything else still needs the partner's yes. */
-const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief"];
+ *  partner, the repair passed to the other chief, and the card changes a developer makes by hand (chiefCards.ts).
+ *  Everything else still needs the partner's yes. */
+const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief", "retry_card", "reopen_card", "answer_block", "abandon_run"];
 
-/** The stuck card the sweep opened this turn for, or null. Read from the sweep's own event, never from the call. */
-async function stuckCardOfTurn(env: Env, chief: string, input: Lease): Promise<string | null> {
-  if (await turnSource(env, input) !== "SCHEDULE") return null;
-  return env.WP_OS_DB.prepare(`SELECT e.object_id FROM subscription_seat_run r
+/** The stuck cards the sweep opened this turn for. Read from the sweep's own event, never from the call. */
+async function stuckCardsOfTurn(env: Env, chief: string, input: Lease): Promise<string[]> {
+  if (await turnSource(env, input) !== "SCHEDULE") return [];
+  const rows = await env.WP_OS_DB.prepare(`SELECT DISTINCT e.object_id FROM subscription_seat_run r
       JOIN event_record e ON e.event_type = 'work_card.stuck_chief_handed' AND e.object_type = 'work_card'
         AND json_extract(e.payload_json, '$.chief_card') = r.work_card_id AND json_extract(e.payload_json, '$.to') = ?2
       JOIN work_card s ON s.id = e.object_id AND s.state NOT IN ('DONE', 'CANCELLED')
-    WHERE r.id = ?1 ORDER BY e.object_id LIMIT 1`).bind(input.run_id, chief).first<string>("object_id");
+    WHERE r.id = ?1 ORDER BY e.object_id`).bind(input.run_id, chief).all<{ object_id: string }>();
+  return rows.results.map((row) => row.object_id);
+}
+
+async function stuckCardOfTurn(env: Env, chief: string, input: Lease): Promise<string | null> {
+  return (await stuckCardsOfTurn(env, chief, input))[0] ?? null;
 }
 
 async function sha256(text: string) {
@@ -453,8 +471,34 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   return { decision: "ALLOW", reason: "RULES_PASSED", status: 200, kind };
 }
 
+type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | typeof answerBlockSchema | typeof abandonRunSchema | typeof readEmlSchema>;
+
+/** The card verbs (chiefCards.ts). A stuck turn may change only the cards the sweep handed to it. */
+async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: string): Promise<Response> {
+  const { employee, principal } = chiefSessionFor(chief)!;
+  const stuckCards = await stuckCardsOfTurn(ctx.env, chief, input);
+  if (input.tool !== "read_eml" && !chiefMayChange(chief, await turnSource(ctx.env, input)) && !stuckCards.includes(input.args.card_id)) {
+    return refused("NOT_THE_STUCK_CARD", 403);
+  }
+  if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
+  const actor: ChiefActor = { id: chief, name: employee.name, firmScope: HOME_FIRM_SCOPE, onlyFor: chief === "aie_wren" ? null : principal.email.toLowerCase(), stuckCards };
+  if (input.tool === "read_eml") {
+    const read = await chiefReadEml(ctx.env, actor, input.args.card_id);
+    if ("status" in read) return reply(read.body, read.status);
+    return reply({ ok: true, source: input.tool, evidence: hideApprovalLinks(redactInputs([read.text]).inputs[0]!) });
+  }
+  const result = input.tool === "retry_card" ? await chiefRetryCard(ctx.env, actor, input.args)
+    : input.tool === "reopen_card" ? await chiefReopenCard(ctx.env, actor, input.args)
+    : input.tool === "answer_block" ? await chiefAnswerBlock(ctx.env, actor, input.args)
+    : await chiefAbandonRun(ctx.env, actor, input.args, input.run_id);
+  return reply(result.body, result.status);
+}
+
 async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief: string): Promise<Response> {
   try {
+    if (input.tool === "retry_card" || input.tool === "reopen_card" || input.tool === "answer_block" || input.tool === "abandon_run" || input.tool === "read_eml") {
+      return await chiefCardTool(ctx, input, chief);
+    }
     if (input.tool === "list_accounts") {
       const accounts = await chiefAccountList(ctx.env, chiefSessionFor(chief)!.principal.firmUserId);
       if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
@@ -846,6 +890,7 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     if (evidence.includes(tokens.access) || evidence.includes(tokens.refresh)) return refused("SECRET_OUTPUT", 502);
     return reply({ ok: true, source: input.tool, evidence: hideApprovalLinks(redactInputs([evidence]).inputs[0]!) });
   } catch {
-    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED" : "GOOGLE_COULD_NOT_CHECK", 502);
+    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED"
+      : ["retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml"].includes(input.tool) ? "CARD_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
   }
 }
