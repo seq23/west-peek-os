@@ -1,6 +1,8 @@
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
 import { appendEvent } from "../events";
+import { executeOutsideEmailTest } from "../effects/executor";
+import { alarmGateUnreadable } from "./gateAlarm";
 import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import { partnerByEmail, partnerByFirmUserId, partnerFor, type Partner } from "../../shared/registry/partners";
@@ -659,4 +661,29 @@ async function takeoverDoor(ctx: RouteContext, which: "TAKE" | "BACK"): Promise<
     ? await takeOverCard(ctx.env, ctx.params.id ?? "", { why: typeof body?.why === "string" ? body.why : "", by, enteredBy: ctx.identity.email })
     : await handBackCard(ctx.env, ctx.params.id ?? "", { note: typeof body?.note === "string" ? body.note : "", allDone: body?.all_done === true, finishedAt: typeof body?.finished_at === "string" ? body.finished_at : null, covers: Array.isArray(body?.covers) ? body.covers.filter((c: unknown): c is string => typeof c === "string") : [], landed, by, enteredBy: ctx.identity.email });
   return out.ok ? json(out) : json({ error: out.error, detail: out.detail }, { status: out.status });
+}
+
+// ── PROVE IT LIVE (26 Dec 2026): two doors for the Mac's own identity, so the outside-mail footer and the gate alarm are
+// seen on a real received message and not only in tests. Neither takes a recipient: both reach the developer only.
+
+export async function handleDeveloperOutsideEmailTest(ctx: RouteContext): Promise<Response> {
+  if (ctx.identity?.email.toLowerCase() !== SUBSCRIPTION_CLAIMER_EMAIL) return json({ error: "forbidden", detail: "this door is the Mac's own identity only" }, { status: 403 });
+  try {
+    const sent = await executeOutsideEmailTest(ctx.env);
+    return json({ ok: true, provider: sent.provider, message_id: sent.provider_message_id ?? null, rfc_message_id: sent.rfc_message_id ?? null });
+  } catch (e) {
+    return json({ error: "not_sent", detail: (e instanceof Error ? e.message : String(e)).slice(0, 500) }, { status: 409 });
+  }
+}
+
+/** Trips the TEST gate only: a client cannot name a real gate, so a real alarm is never used up or held back for a day. */
+export async function handleDeveloperGateAlarmTest(ctx: RouteContext): Promise<Response> {
+  if (ctx.identity?.email.toLowerCase() !== SUBSCRIPTION_CLAIMER_EMAIL) return json({ error: "forbidden", detail: "this door is the Mac's own identity only" }, { status: 403 });
+  const sends = async () => (await ctx.env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'gate.alarm_sent' AND object_id = 'test_gate'").first<{ n: number }>())?.n ?? 0;
+  const before = await sends();
+  await alarmGateUnreadable(ctx.env, "test_gate", new Error("TEST: tripped on purpose by the developer; nothing is broken"));
+  const after = await sends();
+  // The alarm never throws, so the record is the proof: one new row is one email. No new row is never "ok".
+  const sent_now = after > before;
+  return json({ ok: sent_now, sent_now, sent_ever: after, ...(sent_now ? {} : { detail: "no new email: one already went in the last 24 h, or this send did not go" }) });
 }

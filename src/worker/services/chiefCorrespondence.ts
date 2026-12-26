@@ -13,6 +13,7 @@ import { HOME_FIRM_SCOPE, verifyAuthorizationReceipt, type Actor } from "./autho
 import { outsideEmailAllowed } from "./outsideEmail";
 import { hasAskedToStop, STOP_LINE } from "./outsideStop";
 import { outsideBody } from "./outsideFooter";
+import { aiMemberLine } from "../../shared/email/aiLine";
 import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
 import { notifyQuietly } from "./notifications";
 import { PARTNERS } from "../../shared/registry/partners";
@@ -63,7 +64,7 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     const info = infoMailbox(env);
     const from = info ?? employeeSenderAddress(name);
     // Who is writing is said in the email itself, and the partner approves it with the rest of the words.
-    const said = `I am ${name}, an AI member of the West Peek team.`;
+    const said = aiMemberLine(name);
     // One AI line either way, as on replies: the unapproved line says it on mail no partner saw.
     const body = (line: string | null) => outsideBody(env, { words: args.text, to: [args.to], said: line ? null : said, unapproved: line });
     const text = await body(null);

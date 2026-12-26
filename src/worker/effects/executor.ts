@@ -12,12 +12,15 @@ import { aiOutboundSwitches, audienceOf, mayAiEmail } from "../../shared/policy/
 import { outsideEmailAllowed } from "../services/outsideEmail";
 import { PARTNERS, PARTNER_EMAILS } from "../../shared/registry/partners";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
-import { OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, isPreviewEnv, type EmailAttachment, type EmailSendResult } from "./emailTransport";
+import { DEVELOPER_ALARM_ENV_KEY, OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, isPreviewEnv, type EmailAttachment, type EmailSendResult } from "./emailTransport";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { brandEmailHtml } from "../../shared/tlc/brandFooter";
 import { footerAtSend } from "../services/outsideFooter";
+import { aiMemberLine } from "../../shared/email/aiLine";
+import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
+import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailMessage } from "./googleClient";
 import { chiefCalendarEventRequest, uploadToDrive, writeChiefWorkspace, type workspaceWriteRequest } from "./chiefGoogleWorkspace";
@@ -194,6 +197,15 @@ async function brandMailAsOwner(
   if (!firstEmail && !(message.threadId && message.inReplyTo)) {
     throw new Error("NAMED STOP [TLC_BRAND_THREAD_REQUIRED]: nothing sent; this email is not a reply on the brand's conversation thread");
   }
+  return sendBrandGmail(env, message, [INTAKE_MAILBOX]);
+}
+
+/** The brand lane's transport: the footer's one-click headers are read from the words, here as on every brand send. */
+async function sendBrandGmail(
+  env: Env,
+  message: Parameters<typeof brandMailAsOwner>[3],
+  bcc: readonly string[],
+): Promise<EmailSendResult> {
   // Reply-all: a copied address is held to the outside-mail rule exactly like `to` (each one on her approval).
   assertPreviewLane(env, { to: message.to, ...(message.cc?.length ? { cc: message.cc } : {}), subject: message.subject, text: message.text });
   const token = await serviceAccountToken(env, [GMAIL_COMPOSE_SCOPE], TLC_OWNER.email);
@@ -207,13 +219,41 @@ async function brandMailAsOwner(
     // The same words as HTML, so the mailing-address footer sits small and muted under the signature.
     html: brandEmailHtml(message.text),
     ...(message.replyTo?.length ? { replyTo: message.replyTo } : {}),
-    bcc: [INTAKE_MAILBOX],
+    ...(bcc.length ? { bcc } : {}),
     ...(message.attachments?.length ? { attachments: message.attachments } : {}),
     ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}),
     ...(message.threadId ? { threadId: message.threadId } : {}),
     ...(message.references?.length ? { references: message.references } : {}),
   });
-  return { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} as ${TLC_OWNER.email} through her own Gmail (copy to ${INTAKE_MAILBOX})` };
+  return { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} as ${TLC_OWNER.email} through her own Gmail${bcc.length ? ` (copy to ${bcc.join(", ")})` : ""}` };
+}
+
+/**
+ * THE ONE-CLICK PROOF SEND (owner, 26 Dec 2026). One marked TEST email through the brand lane itself (the footer at the
+ * send, TLC_OWNER's Gmail, the same headers), so the received message's DKIM signature can be read for real. The
+ * recipient is fixed here, the developer's own outside inbox, and no caller can name another. It files no approval card
+ * and touches no brand record; the send switch and the operating stop both apply.
+ */
+export async function executeOutsideEmailTest(env: Env): Promise<EmailSendResult> {
+  if (isPreviewEnv(env) || await operatingStopped(env) || !isEmailSendEnabled(env)) {
+    throw new Error("OUTSIDE_EMAIL_TEST_REFUSED: nothing sent; the send switch is off, West Peek is stopped, or this is a preview");
+  }
+  const to = DEVELOPER_ALARM_TO[0]!;
+  const words = "TEST - West Peek one-click unsubscribe proof. Nothing is being sold and no reply is needed.\n\nThis is here to show the unsubscribe button your mail app offers on our outside email.\n\nTEST";
+  const text = await footerAtSend(env, { words, to: [to], brand: true });
+  const message = { to, subject: "TEST: West Peek one-click unsubscribe proof", text };
+  // Without the developer marker the send lane refuses her own Gmail as outside the firm. It clears DEVELOPER_ALARM_TO only.
+  const result = await sendBrandGmail({ ...env, [DEVELOPER_ALARM_ENV_KEY]: true } as Env, message, []);
+  await appendEvent(env, {
+    eventType: "email.outside_test_sent",
+    actorType: "system",
+    actorId: "developer_outside_email_test",
+    objectType: "outside_email_test",
+    objectId: result.provider_message_id ?? "unknown",
+    firmScope: HOME_FIRM_SCOPE,
+    payload: { test: true, provider: result.provider, rfc_message_id: result.rfc_message_id ?? null },
+  });
+  return result;
 }
 
 /**
@@ -302,7 +342,13 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
     // THE FOOTER GOES ON AT THE SEND (26 Dec 2026), so a draft filed before it existed, and a brand email that goes as
     // Wynn, still carry a working unsubscribe link. A partner's own words are theirs and are left as typed.
     if (ownerSigned || request.requested_by_type === "AI") {
-      message.text = await footerAtSend(env, { words: message.text, to: [request.destination, ...(ownerSigned ? cc : [])], brand: ownerSigned });
+      // A chief's draft filed before its AI line existed gets the line now (a failed read fails the send).
+      const chief = ownerSigned ? null : await env.WP_OS_DB.prepare("SELECT chief_id FROM chief_correspondence WHERE effect_id = ?1")
+        .bind(request.id).first<{ chief_id: string }>();
+      message.text = await footerAtSend(env, {
+        words: message.text, to: [request.destination, ...(ownerSigned ? cc : [])], brand: ownerSigned,
+        ...(chief ? { said: aiMemberLine(CHIEF_NAME[chief.chief_id as Chief] ?? "an assistant") } : {}),
+      });
     }
     // THROUGH THE PARTNER'S OWN GMAIL WHEN THEY HAVE GRANTED IT. Mail sent under a partner's address
     // via the firm transport is legitimate and arrives, but Gmail has never heard of it — so it is

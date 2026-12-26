@@ -391,8 +391,9 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   or the "sent this for" line when no partner saw it, never both), "Reply stop and we will not write again.", an
   unsubscribe link, and the postal address in `BRAND_MAILING_ADDRESS` (`src/shared/tlc/brandFooter.ts`). Partners and
   os@ get none of it. The footer is written with the draft, so the words a partner approves are the words that go.
-  A draft or answer with no footer yet (one filed before it shipped) gets it as it sends (`footerAtSend`), once; the
-  approval preview of such a draft does not show the added lines.
+  A draft or answer with no footer yet (one filed before it shipped) gets it as it sends (`footerAtSend`), once, and a
+  chief's draft with no AI line of its own gets that chief's line then (`src/shared/email/aiLine.ts`); the approval
+  preview of such a draft does not show the added lines.
   The link is `/api/tlc-pitch/leave/<token>` (no sign-in; opening it changes nothing, pressing the button or a mail
   app's one-click POST stops it), also sent as `List-Unsubscribe` and `List-Unsubscribe-Post` headers
   (`migrations/0361_outside_email_unsubscribe.sql`). One link stops every outside recipient of that message. A stop is
@@ -401,6 +402,12 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   sends, on a line before the postal address, with no "reply stop" line and no AI line. A stop holds Wynn's brand
   mail where it leaves (`services/tlcSendGuard.ts`, `tlc_unsubscribed`, the `cc` included; an unreadable stop list
   holds it). Not covered: no live check yet that the DKIM signature covers the two headers (RFC 8058).
+- **The one-click proof send** (`npm run -s vault:run -- node scripts/ops/outside-mail-proof.mjs email`, the Mac's own
+  identity only): one marked TEST email through the brand lane to the developer's own outside inbox, a fixed recipient.
+  Read the received message's raw source and check that `DKIM-Signature` `h=` names `list-unsubscribe` and
+  `list-unsubscribe-post`. Pressing unsubscribe on it puts that inbox on the outside stop list. It does not exercise the
+  Resend fallback lane. `... outside-mail-proof.mjs alarm` trips a TEST gate alarm: one stuck email to the developer in
+  24 hours, no turn for Wren.
 - **A send gate that cannot be read says so** (`services/gateAlarm.ts`). Four gates an outside email depends on refuse
   when they cannot be read: the outside-email switch and allow list (a missing switch row counts), the check every
   chief's outgoing email passes, the list of people who asked us to stop, and the unsubscribe link. Each refusal now

@@ -45,6 +45,7 @@ import { hasAskedToStop } from "./outsideStop";
 import { outsideBody } from "./outsideFooter";
 import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
 import { footerAtSend } from "./outsideFooter";
+import { aiMemberLine } from "../../shared/email/aiLine";
 
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const email = z.string().trim().email().max(254).transform((address) => address.toLowerCase());
@@ -208,7 +209,7 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   // One AI line either way: the unapproved line says it on mail no partner saw, the employee's own on the rest.
   const unapproved = tap.why.length ? null : unapprovedLine(chief, forWhom);
   const body = await outsideBody(env, { words: args.body, to: [...to, ...cc], unapproved,
-    said: unapproved ? null : `I am ${CHIEF_NAME[chief as Chief] ?? "an assistant"}, an AI member of the West Peek team.` });
+    said: unapproved ? null : aiMemberLine(CHIEF_NAME[chief as Chief] ?? "an assistant") });
   if (body === null) return { ok: false, code: "UNSUBSCRIBE_LINK_UNAVAILABLE" } as const;
   const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
       to_json, cc_json, subject, body, why_tap, watch, words_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`)
@@ -268,10 +269,10 @@ export async function sendReply(env: Env, id: string) {
   for (const address of [...to, ...cc]) if (await hasAskedToStop(env, address)) return fail("RECIPIENT_ASKED_TO_STOP");
   const box = await ownMailbox(env, claimed.chief_id, claimed.mailbox);
   if ("refusal" in box) return fail(box.refusal ?? "GOOGLE_ACCOUNT_OFF");
-  // The footer is put on as it sends, so an answer drafted before the footer shipped still carries it.
+  // The footer and the AI line are put on as it sends, so an answer drafted before they shipped still carries them.
   let text: string;
   try {
-    text = await footerAtSend(env, { words: claimed.body, to: [...to, ...cc], brand: false });
+    text = await footerAtSend(env, { words: claimed.body, to: [...to, ...cc], brand: false, said: aiMemberLine(CHIEF_NAME[claimed.chief_id as Chief] ?? "an assistant") });
   } catch {
     return fail("UNSUBSCRIBE_LINK_UNAVAILABLE");
   }

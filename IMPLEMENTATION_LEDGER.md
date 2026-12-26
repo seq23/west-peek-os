@@ -8678,3 +8678,16 @@ The approval screen ran the email into one paragraph and did not show the follow
   recorded as `unsure` before Boss OS is asked; an unconfirmed on or off alarms the developer and the minute tick asks
   for off until Boss OS confirms it. Tests in `tests/emergencyKey.test.ts`.
 - UNPROVEN: never pressed against the live Boss OS; no live alarm has been sent.
+
+## The one-click proof send, and the AI line on older chief drafts (26 Dec 2026)
+
+- Built: `executeOutsideEmailTest` (`src/worker/effects/executor.ts`) behind `POST /api/developer/outside-email-test`
+  and the gate alarm trip behind `POST /api/developer/gate-alarm-test` (`src/worker/services/developerDirection.ts`),
+  the Mac's identity only; `scripts/ops/outside-mail-proof.mjs` calls both. The TEST send goes to the developer's own
+  outside inbox and nowhere else; it carries the developer marker, without which the preview-first lane refuses that
+  address as outside the firm.
+- A chief's draft filed before its AI line existed gets the line as it sends (`src/shared/email/aiLine.ts`).
+- Tests in `tests/outsideMailProof.test.ts`.
+- UNPROVEN until deployed and run: the DKIM signature covering the two headers on a received message, and the alarm
+  email arriving once. Not covered at all: the Resend fallback lane.
+- Docs: https://datatracker.ietf.org/doc/html/rfc8058 and https://datatracker.ietf.org/doc/html/rfc6376#section-5.4
