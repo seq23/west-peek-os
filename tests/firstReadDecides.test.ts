@@ -8,7 +8,7 @@ import { keywordIntent, type ReplyIntentReader } from "../src/worker/services/re
 import { opensWithApproval } from "../src/shared/work/approvalReply";
 import type { QuestionAnswerer } from "../src/worker/services/questionRouting";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
-import { readWebPropertyChange, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { readParts, readWebPropertyChange, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import type { FirstReadDecision } from "../src/worker/services/partnerUnderstood";
@@ -17,7 +17,21 @@ import { parseUnderstood } from "../src/worker/services/partnerUnderstood";
 import { readsSites } from "./helpers/siteReader";
 
 // The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
-vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
+/** The plan's second read (D9), answered where the model is called: null = no model answered it. */
+const secondRead = vi.hoisted(() => ({ answer: null as null | { waitForHim: boolean; sites: string[] }, asked: 0 }));
+vi.mock("../src/worker/ai/runAi", async (orig) => {
+  const real = (await import("./helpers/siteStandIn")).withSiteRead(await orig());
+  return {
+    ...real,
+    runAi: (async (e: Parameters<typeof real.runAi>[0], input: Parameters<typeof real.runAi>[1]) => {
+      const prompt = (input as { inputs?: string[] }).inputs?.join("\n") ?? "";
+      if (!prompt.includes("waitForHim: true only when")) return real.runAi(e, input);
+      secondRead.asked++;
+      if (!secondRead.answer) return real.runAi(e, input);
+      return { run: { id: "run_plan_read", status: "COMPLETED", output_text: JSON.stringify(secondRead.answer), failure_reason: null } } as never;
+    }) as typeof real.runAi,
+  };
+});
 
 /**
  * THE FIRST READ DECIDES (owner ruling, 19 Nov 2026). Claude's first read of a partner email is the authority for what
@@ -351,7 +365,72 @@ describe("plan approval (#546)", () => {
     await macReports(id, planReport);
     await tickFor(id);
     expect((await readWebPropertyChange(env, id))!.plan_approved_at).toBeNull();
-    expect(String((await card(id)).description)).toMatch(/first read absent: keyword fallback \(whether the plan waits for him: waits for him\)/);
+    expect(String((await card(id)).description)).toMatch(/no model answered: keyword fallback \(whether the plan waits for him: waits for him\)/);
+  });
+
+  it("a first read that says nothing about the plan is asked again before any keyword, once, and its answer holds it", async () => {
+    // No keyword here reads as "show me first", so only the second read can hold this plan.
+    const id = await opened("fr plan open", `quote tool: westpeek.ventures. I'd like to sign off on your approach before you start. package: https://drive.google.com/drive/folders/${FOLDER}frplop`);
+    await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: ["westpeek.ventures"] });
+    secondRead.answer = { waitForHim: true, sites: ["westpeek.ventures"] };
+    secondRead.asked = 0;
+    try {
+      await tickFor(id);
+      await macReports(id, planReport);
+      await tickFor(id);
+      await tickFor(id).catch(() => undefined);
+    } finally {
+      secondRead.answer = null;
+    }
+    expect((await readWebPropertyChange(env, id))!.plan_approved_at, "never approved on a keyword").toBeNull();
+    expect((await card(id)).state).toBe("BLOCKED");
+    const logged = (await decisionsLogged(id)).filter((d) => d.what === "whether the plan waits for him");
+    expect(logged[0]).toMatchObject({ used: "READ_AGAIN", first_read: "waits for him", keyword: "approved" });
+    expect(logged.some((d) => d.used === "KEYWORD")).toBe(false);
+    expect(secondRead.asked, "asked once per email; the release loop reuses the answer").toBe(1);
+  });
+});
+
+describe("a request naming two sites plans both (25 Dec, D9)", () => {
+  const BOTH = `quote tool on westpeek.ventures, and the same button on voting.topbarz.xyz. package: https://drive.google.com/drive/folders/${FOLDER}two`;
+  const two = ["westpeek.ventures", "voting.topbarz.xyz"];
+  const hosts = async (id: string) => (await readParts(env, id)).map((p) => p.property_host).sort();
+
+  it("the first read's list of sites is planned, though the door filed only one", async () => {
+    // The door misread it as one site, as it did his /nye request.
+    const id = await opened("two sites read", `${BOTH}a`, readsSites(["westpeek.ventures"]));
+    expect(await hosts(id)).toEqual([]);
+    await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: two, planApproved: true });
+    await tickFor(id);
+    expect(await hosts(id)).toEqual([...two].sort());
+    expect((await readWebPropertyChange(env, id))!.target_repo).toContain(" + ");
+    expect(String((await card(id)).title)).toContain("voting.topbarz.xyz");
+  });
+
+  it("a first read silent on the sites: the model reads again and both are planned", async () => {
+    const id = await opened("two sites again", `${BOTH}b`, readsSites(["westpeek.ventures"]));
+    await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { planApproved: true });
+    secondRead.answer = { waitForHim: false, sites: two };
+    try {
+      await tickFor(id);
+    } finally {
+      secondRead.answer = null;
+    }
+    expect(await hosts(id)).toEqual([...two].sort());
+    const site = (await decisionsLogged(id)).find((d) => d.what === "the site");
+    expect(site).toMatchObject({ used: "READ_AGAIN" });
+  });
+
+  it("a first read naming a site we do not have is not trusted as the whole list: the model reads again", async () => {
+    const id = await opened("two sites unknown", `${BOTH}c`, readsSites(["westpeek.ventures"]));
+    await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: ["westpeek.ventures", "nowhere.example"], planApproved: true });
+    secondRead.answer = { waitForHim: false, sites: two };
+    try {
+      await tickFor(id);
+    } finally {
+      secondRead.answer = null;
+    }
+    expect(await hosts(id)).toEqual([...two].sort());
   });
 });
 
