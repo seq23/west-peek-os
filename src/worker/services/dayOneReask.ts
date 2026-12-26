@@ -183,7 +183,7 @@ export async function dayOneReasks(env: Env, now: Date = new Date()): Promise<st
         tldrBullets: [],
         sections: [
           { label: "The question", bullets: question.length ? question : [title] },
-          ...(choice ? [{ label: "If you'd like", bullets: [`If you'd like, I'll go with ${choice} — just say yes.`] }] : []),
+          ...(choice ? [{ label: "My suggestion", bullets: [`If you'd like, I'll go with ${choice} — just say yes.`] }] : []),
           { label: "The card", bullets: [`The card: https://os.joinwestpeek.com/#/work (card ${card.id})`] },
         ],
         ask: {

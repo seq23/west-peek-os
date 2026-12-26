@@ -99,6 +99,7 @@ describe("one note at day 1, never a second", () => {
     expect(sent[0]!.subject).toContain("Plan the founder lunch");
     expect(sent[0]!.text).toContain(QUESTION);
     expect(sent[0]!.text).toContain(OFFER);
+    expect(sent[0]!.text.match(/If you'd like/g)).toHaveLength(1);
     expect(sent[0]!.text).toContain("If I don't hear back, it stays where it is. I do not take that choice unless you say yes.");
     await sweep(26);
     await sweep(35);
