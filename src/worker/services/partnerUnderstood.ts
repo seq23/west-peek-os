@@ -465,6 +465,8 @@ export interface FirstReadDecision {
   handOffTo: string | null;
   planApproved: boolean | null;
   holds: string[];
+  /** Every website the work changes after this email, as he names them (25 Dec 2026). Absent or null: left open. */
+  sites?: string[] | null;
   /*
    * WHAT HIS REPLY SAYS ABOUT THE CARD ITSELF (20 Nov 2026, additive: a decision read before these existed has none of
    * them, and each missing one falls back to the keywords on its own). `firstReadDecides.ts#decideReplyWords` acts on
@@ -513,6 +515,7 @@ function parseDecision(value: unknown): FirstReadDecision | null {
       !(d.handOffTo === null || typeof d.handOffTo === "string") ||
       !(d.planApproved === null || typeof d.planApproved === "boolean") ||
       !Array.isArray(d.holds) || !d.holds.every((h: unknown) => typeof h === "string") ||
+      !(d.sites === undefined || d.sites === null || (Array.isArray(d.sites) && d.sites.every((s: unknown) => typeof s === "string"))) ||
       !(d.takeBack === undefined || d.takeBack === null || typeof d.takeBack === "boolean") ||
       !(d.cc === undefined || (Array.isArray(d.cc) && d.cc.every((c: unknown) => typeof c === "string"))) ||
       !(d.backBy === undefined || d.backBy === null || (typeof d.backBy === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.backBy))) ||
@@ -676,6 +679,7 @@ const FIRST_READ_DECISION = z.object({
   property: z.string().nullable(),
   handOffTo: z.string().nullable(),
   planApproved: z.boolean().nullable(),
+  sites: z.array(z.string()).nullable().optional().describe("every website the work changes after this email, as he names them; empty when none; null when unsure"),
   holds: z.array(z.string()),
   takeBack: z.boolean().nullable(),
   cc: z.array(z.string()),
@@ -755,7 +759,7 @@ export function understoodPrompt(subject: string, written: string, files: readon
     "next: what happens next, one plain sentence, no promises of dates, nothing about models or systems.",
     "A remark on how something is (praise, status, \"X is in good shape\") is NOT an ask. Each numbered item is one ask. Never a fragment of a sentence.",
     "decision: always give it. Choose the actual kind: approve = he approves what he was shown to go ahead or go live as it is, with nothing to change first (restating what to publish is still approve); change = he asks for anything to be added, changed, removed or redone, even beside questions, a thank-you or a later approval (\"not approved yet\", \"changes first\", \"two more for the list\" are change, never approve); question = he only asks questions and asks for no change; stop = he says to stop or hold it; nothing = none of these. changes: true whenever he asks for any addition or change at all, whatever the kind. A site mentioned only as separate from the work is not the property. A project or dashboard is not a person. Asking to confirm a plan is not approving it. Use null when unspecified.",
-    `In decision: handOffTo is the person he hands this work to, only when he actually hands it over now (never when he doubts it, negates it, makes it conditional, quotes someone or asks). takeBack is true only when he takes the work back himself now. cc lists the people he asks to copy on the finished email (empty when none). backBy is the last day (YYYY-MM-DD) of the window he says he will come back to this by ("this weekend" is that Sunday), counting from today, ${today}; null when he names none. deadline is a deadline he sets for the work ("by Monday noon", "today", "asap"): his exact words, and that time as Central YYYY-MM-DDTHH:MM (a day with no hour is 17:00 that day; "asap" is two hours after he wrote; he wrote at ${central(wrote)} Central); null when he sets none. handOffAnswer is his answer to the hand-off question Porter asked him, when one is shown below: yes only when he plainly confirms it, no when he declines it, unsure otherwise; null when no question is shown.`,
+    `In decision: sites is every website or property the work changes after this email, each by its address or the name he uses, with the ones the card already covers that he keeps (two sites asked about are two entries); empty when the email changes no website; null when you cannot tell. handOffTo is the person he hands this work to, only when he actually hands it over now (never when he doubts it, negates it, makes it conditional, quotes someone or asks). takeBack is true only when he takes the work back himself now. cc lists the people he asks to copy on the finished email (empty when none). backBy is the last day (YYYY-MM-DD) of the window he says he will come back to this by ("this weekend" is that Sunday), counting from today, ${today}; null when he names none. deadline is a deadline he sets for the work ("by Monday noon", "today", "asap"): his exact words, and that time as Central YYYY-MM-DDTHH:MM (a day with no hour is 17:00 that day; "asap" is two hours after he wrote; he wrote at ${central(wrote)} Central); null when he sets none. handOffAnswer is his answer to the hand-off question Porter asked him, when one is shown below: yes only when he plainly confirms it, no when he declines it, unsure otherwise; null when no question is shown.`,
     "none: true only if he asks for nothing (a thank-you, an FYI); decision is still given.",
     READING_PROMPT,
     "elsewhere and aboutThisCard: only when HIS OTHER OPEN JOBS are listed below. He often replies on whichever email is on top, so judge by what he asks for, not the subject line: a part about a different site, page or project that one of those jobs is building belongs to that job (give its id and his exact words for that part). A part that fits this card stays here. aboutThisCard is false only when no part of it is about this card.",

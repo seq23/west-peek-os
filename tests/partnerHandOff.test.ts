@@ -872,7 +872,7 @@ describe("the first read decides hand-off and take-back; keywords only after the
     // The same words without the negation hand off by the fallback, and the record says it was the fallback.
     await replyFrom(SEQUOIA, "Scooter will take it from here.", previewThread, null);
     expect((await card(id)).requested_by_email).toBe(SCOOTER);
-    expect(String((await card(id)).description)).toMatch(/first read absent: keyword fallback \(the hand-off: hand to Scooter\)/);
+    expect(String((await card(id)).description)).toMatch(/no model answered: keyword fallback \(the hand-off: hand to Scooter\)/);
   });
 
   it("'if this fails I'll take it back' from the secondary takes nothing back; the first read's takeBack does", async () => {

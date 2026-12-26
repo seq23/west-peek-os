@@ -8417,3 +8417,14 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: the five tools, their gate, tests (`tests/chiefCards.test.ts`). Not built here: filing a Porter repair and
   following it daily, Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
 - UNPROVEN: no live chief turn has used these tools.
+
+## A plan's yes and repos are read by a model before any keyword (25 Dec 2026)
+
+- Her ask: "figure out what just happened with teh tail and scooter's latest ask again ---and find a root fix for all
+  of it"; stuck-cards plan approved 25 Dec (panel row D9). A request naming two sites was planned on one.
+- The first read now also returns `sites`. When it leaves the yes or the repos open, `planReadAgain`
+  (`src/worker/services/firstReadDecides.ts`) reads the email again with a model and keeps the answer on the card.
+  The keyword rule runs only when no model answered, and the card's log says which read decided.
+- Built: the second read, both repos on a two-site ask, the log, tests (`tests/firstReadDecides.test.ts`). Not built
+  here: the one-line status for faults (D5) and the 24 h re-ask (D7), the next changes.
+- UNPROVEN: no live partner email has been read this way.

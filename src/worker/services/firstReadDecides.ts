@@ -1,7 +1,10 @@
 import type { Env } from "../env";
 import { appendEvent } from "../events";
-import { firstReadDecision, type FirstReadDecision } from "./partnerUnderstood";
-import { propertiesIn, type WebProperty } from "../../shared/intake/webPropertyChange";
+import { chiefFirstRead, firstReadDecision, type FirstReadDecision, type SeatRead } from "./partnerUnderstood";
+import { propertiesIn, sitesListFor, type WebProperty } from "../../shared/intake/webPropertyChange";
+import { readStructured, structuredOutput } from "../ai/structuredOutput";
+import { loadRegistry } from "./webPropertyRegistry";
+import { z } from "zod/v4";
 import { sentencesOf, vetoOf } from "../../shared/text/wholeSentence";
 
 /**
@@ -74,15 +77,17 @@ export async function firstReadOf(env: Env, cardId: string, opts: { after?: stri
 export async function logDecision(
   env: Env,
   card: { id: string; firm_scope: string },
-  input: { what: string; read: FirstRead; firstRead: string | null; keyword: string | null },
+  input: { what: string; read: FirstRead; firstRead: string | null; keyword: string | null; by?: "FIRST_READ" | "READ_AGAIN" | "KEYWORD" },
 ): Promise<string> {
-  const used = input.read.state === "READ" ? "FIRST_READ" : "KEYWORD";
+  const used = input.by ?? (input.read.state === "READ" ? "FIRST_READ" : "KEYWORD");
   const line =
-    input.read.state === "READ"
+    used === "READ_AGAIN"
+      ? `Second read decides ${input.what}: ${input.firstRead} (the first read left it open).`
+      : used === "FIRST_READ"
       ? input.keyword === null || input.firstRead === input.keyword
         ? `First read decides ${input.what}: ${input.firstRead}.`
         : `First read decides ${input.what}: ${input.firstRead}; the reply reader read ${input.keyword} and was overruled.`
-      : `first read absent: keyword fallback (${input.what}: ${input.keyword ?? "nothing"}).`;
+      : `no model answered: keyword fallback (${input.what}: ${input.keyword ?? "nothing"}).`;
   await appendEvent(env, {
     eventType: "partner_reply.first_read_decides",
     actorType: "system",
@@ -95,6 +100,61 @@ export async function logDecision(
   if (used === "KEYWORD") console.log(`card ${card.id}: ${line}`);
   return line;
 }
+
+const PLAN_READ_EVENT = "partner_reply.plan_read";
+export const PLAN_READ_OUTPUT = structuredOutput(
+  "plan_read",
+  z.object({
+    waitForHim: z.boolean().describe("true only when he asks to see, confirm or approve the plan, or to be asked questions, before anything is built"),
+    sites: z.array(z.string()).describe("the address, exactly as listed, of every listed site he asks to change"),
+  }),
+);
+export type PlanRead = z.infer<typeof PLAN_READ_OUTPUT.schema>;
+
+/**
+ * THE PLAN'S SECOND READ (25 Dec 2026, stuck cards D9). When the first read leaves the plan wait or the sites open,
+ * the model reads the request again, with the registered sites shown, before any keyword: a request naming two sites
+ * had been planned on one. One answer per inbound message, kept as an event. `read: null` only looks it up.
+ * Null when no model has answered; the caller's keyword then decides and says so. Never throws.
+ */
+export async function planReadAgain(
+  env: Env,
+  card: { id: string; firm_scope: string },
+  input: { messageId: string | null; text: string; read: SeatRead | null },
+): Promise<PlanRead | null> {
+  try {
+    const rows = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = ?2")
+      .bind(card.id, PLAN_READ_EVENT)
+      .all<{ payload_json: string }>();
+    for (const row of rows.results ?? []) {
+      const kept = JSON.parse(row.payload_json) as PlanRead & { inbound_message_id: string | null };
+      if (kept.inbound_message_id === input.messageId) return { waitForHim: kept.waitForHim, sites: kept.sites };
+    }
+    if (!input.read) return null;
+    const prompt = [
+      "A partner asked the firm for website work. Answer from his words only.",
+      "waitForHim: true only when he asks to see, confirm or approve the plan, or to be asked questions, before anything is built. false otherwise.",
+      "sites: the address of every site in THE SITES that he asks to change, exactly as listed. Two asked about are two entries. Never one that is only a link, a signature, an example or something to copy from.",
+      "",
+      "THE SITES:",
+      sitesListFor(await loadRegistry(env)),
+      "",
+      "HIS REQUEST:",
+      input.text.slice(0, 6000),
+    ].join("\n");
+    const out = await input.read(env, { prompt, firmScope: card.firm_scope, employeeId: null, purpose: "the plan's second read: does it wait for him, and which sites", output: PLAN_READ_OUTPUT });
+    const answer = out.ok ? readStructured(PLAN_READ_OUTPUT, out.text) : null;
+    if (!answer) return null;
+    await appendEvent(env, { eventType: PLAN_READ_EVENT, actorType: "system", actorId: "first_read", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { ...answer, inbound_message_id: input.messageId } });
+    return answer;
+  } catch (err) {
+    console.error(`card ${card.id}: the plan's second read failed`, err);
+    return null;
+  }
+}
+
+/** The default second reader: the chief of staff's model, as the first read. */
+export const PLAN_READER: SeatRead = (env, input) => chiefFirstRead(env, input);
 
 /** The registered property the first read named: its host, an alias or its repo exactly, else the one property its words name. */
 export function propertyNamed(named: string | null | undefined, registry: readonly WebProperty[]): WebProperty | null {
@@ -121,7 +181,7 @@ function partOf(read: FirstRead, has: boolean): FirstRead {
  * door now only files the reply; this runs when the first read of that reply is in (partnerUnderstood.ts, right after
  * the brief is saved), so the sweep's wait (`claimNextCard`) already holds the card until it has. Each part follows the
  * first read's DECISION; a part the read did not give (no reader answered within the ten minutes, or an older read)
- * falls back to the keywords, judged by whole sentences (wholeSentence.ts) and logged "first read absent: keyword
+ * falls back to the keywords, judged by whole sentences (wholeSentence.ts) and logged "no model answered: keyword
  * fallback". Both readings go on the event spine for every part either one mentions.
  *
  * Only a reply on a card's own thread (a `work_steer` row for the message: what the door filed) is read here; a card a
