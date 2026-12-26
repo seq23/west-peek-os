@@ -8429,3 +8429,10 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: the five tools, their gate, tests (`tests/chiefCards.test.ts`). Not built here: filing a Porter repair and
   following it daily, Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
 - UNPROVEN: no live chief turn has used these tools.
+
+## A chief files the repair for a card she cannot clear, and follows it daily (25 Dec 2026)
+
+- Built: the `file_repair` tool (`scripts/duties/partner-session.mjs`, `src/worker/services/chiefCards.ts`), the daily
+  follow-up (`followChiefRepairs` in `src/worker/services/workSweep.ts`), tests in `tests/chiefCards.test.ts`.
+- Not built here: Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
+- UNPROVEN: no live chief turn has filed a repair; night-repair was not run against its real queue.

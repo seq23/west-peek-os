@@ -55,8 +55,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   pulled; a fix only in `src/shared/` does not count as a Mac change.
 - **Porter's repair record**: one `work_card.porter_repair_opened` event per fault signature while a card carrying
   it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
-  it, and the chief's stuck turn names the id. It is an event, not a card: nothing works it by itself yet. If it
-  cannot be written the card still stops once and no id is named.
+  it, and the chief's stuck turn names the id. It is an event, not a card: it is worked only once a chief files it
+  (next bullet). If it cannot be written the card still stops once and no id is named.
 - **The chief's card tools** (`src/worker/services/chiefCards.ts`): `retry_card`, `reopen_card`, `answer_block`,
   `abandon_run`, `read_eml`. Each change writes a `chief.*` event under the chief's own id with
   `actor_role: "CHIEF"` and what the card held before (that is how a change is undone, by hand: there is no undo
@@ -65,6 +65,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   engineer's question or the developer's own, and only with a quote found in words she recorded herself (her answer
   on a card, her page message, her authenticated email); it never answers the other partner's question or grants a
   permission to open a page. A website job is not reopened or answered this way.
+- **Filing a repair** (`file_repair`): for a card `retry_card` cannot clear. The chief gives the repo file at fault,
+  what was seen, what was expected and the proof. The Worker saves one `chief_asks` follow-up per card; the Mac then
+  runs `night-repair enqueue-partner` (never `partner-now`), starts a builder for a new note, and records the
+  night-repair key on the card (`work_card.porter_repair_opened` and `_claimed`). The card keeps its owner. The work
+  sweep (`followChiefRepairs`) gives that chief one turn a day until the card is DONE or CANCELLED, unless a stuck
+  turn is already open or was handed in the last day. On the GitHub runner it is refused (`REPAIR_MAC_ONLY`): nothing
+  is filed there.
 - **A scheduled duty** is a `scheduled_job` row of kind `EMPLOYEE_TASK` targeting an employee, plus a
   `job.job_key === "…"` branch in `services/jobs.ts` that opens the period's card (title-unique per
   week or month); the sweep works the card. Seed it with `INSERT … SELECT … WHERE NOT EXISTS`

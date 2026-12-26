@@ -356,7 +356,7 @@
         "state": "missing",
         "due": "2027-01-08",
         "loop_title": "Wren and Walker: file a code repair and check it daily until fixed (F3, F4)",
-        "why": "Retry, reopen, answer and abandon exist (card_tools). Filing a repair that is checked every day does not, and the turn the sweep opens for a stuck card cannot hand it to the worker or file a repair."
+        "why": "Retry, reopen, answer and abandon exist (card_tools), and file_repair now files a Porter repair that the sweep follows daily, on a stuck turn too. Still owed: a live chief turn proving it, and the rest of the list (open, assign, re-plan, close, overrule) checked one by one."
       },
       "any_turn": {
         "state": "missing",
@@ -639,7 +639,7 @@
         "state": "missing",
         "due": "2027-01-08",
         "loop_title": "Wren and Walker: file a code repair and check it daily until fixed (F3, F4)",
-        "why": "Retry, reopen, answer and abandon exist (card_tools). Filing a repair that is checked every day does not, and the turn the sweep opens for a stuck card cannot hand it to the worker or file a repair."
+        "why": "Retry, reopen, answer and abandon exist (card_tools), and file_repair now files a Porter repair that the sweep follows daily, on a stuck turn too. Still owed: a live chief turn proving it, and the rest of the list (open, assign, re-plan, close, overrule) checked one by one."
       },
       "any_turn": {
         "state": "missing",
