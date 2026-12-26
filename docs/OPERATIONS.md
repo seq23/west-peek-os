@@ -109,7 +109,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **A partner's email is one session** (14 Nov 2026, `services/partnerSession.ts`). An email no fixed
   door claims (not a relay, a named site or repo, a build, a named employee, blog help or "nothing to
   do") becomes a `PARTNER_SESSION` card on the chief's desk: one `claude -p` session on the Mac
-  (`scripts/duties/partner-session.mjs`, a LOCAL_JOB with a 2 h ceiling). The session uses the chief
+  (`scripts/duties/partner-session.mjs`, a LOCAL_JOB with a 2 h ceiling). The Mac takes it at once; the GitHub runner
+  takes it only when the Mac leaves it waiting ten minutes (25 Dec 2026). The session uses the chief
   ladder below. Its report accounts for each ask.
   a `QUESTION` ask emails once with 2-3 options while `IN_PROGRESS` asks are parked again at once; his
   reply abandons a live run and parks one new run with his words above the brief ("Changed course:

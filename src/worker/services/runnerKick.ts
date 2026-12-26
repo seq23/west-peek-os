@@ -4,7 +4,8 @@
  * late. So when a job whose kind runs on GitHub is parked, the Worker asks GitHub to start a runner run at once
  * (workflow_dispatch). The schedule stays: it is the backstop when this call fails, and the Mac still takes a GitHub
  * job after its fallback wait. A start that finds the queue already taken exits on its own; the runner's concurrency
- * group keeps it to one at a time.
+ * group keeps it to one at a time. A partner session is Mac-first (25 Dec 2026), so queueing one starts nothing: the
+ * schedule picks it up if the Mac leaves it waiting.
  *
  * Never throws and never blocks the park for more than a few seconds: a failed start costs only the timer's wait.
  * The token (WP_OS_RUNNER_DISPATCH_TOKEN) may start workflows on west-peek-os; absent = nothing is sent.

@@ -68,6 +68,8 @@ export type LocalJobLane = "github" | "mac";
 export const LOCAL_JOB_LANES: readonly LocalJobLane[] = ["github", "mac"];
 /** How long a GitHub job waits before the Mac may take it: six missed 5-minute GitHub ticks. */
 export const GITHUB_FALLBACK_SECONDS = 30 * 60;
+/** How long a Mac job that GitHub may back up waits for the Mac (asleep, off or busy) before the runner takes it. */
+export const MAC_FALLBACK_SECONDS = 10 * 60;
 
 export interface LocalJobKindSpec {
   /** The `work_card.kind`. */
@@ -83,6 +85,8 @@ export interface LocalJobKindSpec {
    * ends within GitHub's 6-hour job limit, and every key it reads can be a GitHub secret. docs/LOCAL_JOBS_LANES.md.
    */
   runsOn: LocalJobLane;
+  /** A `mac` kind GitHub backs up: the runner takes it once it has waited this long. Absent: the Mac only. */
+  githubAfterSeconds?: number;
   /** Each kind names its own phases; a web property change has PLAN, BUILD and LAND, a partner session has SESSION. */
   phases: Readonly<Partial<Record<LocalJobPhase, PhaseSpec>>>;
   /**
@@ -142,7 +146,13 @@ export const LOCAL_JOB_KINDS: readonly LocalJobKindSpec[] = [
   {
     kind: PARTNER_SESSION_KIND,
     script: "scripts/duties/partner-session.mjs",
-    runsOn: "github",
+    /*
+     * THE MAC FIRST (25 Dec 2026, full-agents F1). #741 moved sessions to the runner, and #747 then gave the chiefs'
+     * worker her checkouts in ~/GitHub, which only the Mac has: a repair asked of Wren ran where the repo was not.
+     * The runner still takes a session the Mac has not.
+     */
+    runsOn: "mac",
+    githubAfterSeconds: MAC_FALLBACK_SECONDS,
     promptFile: "scripts/duties/partner-session-prompt.md",
     phases: {
       SESSION: { model: CLAUDE_SEAT_START, maxSeconds: 2 * 60 * 60, purpose: "Work the partner request or scheduled wake in one session. Report what was completed and which decisions remain open." },
@@ -160,8 +170,9 @@ export function jobLane(kind: string | null | undefined, phase: string | null | 
 
 /**
  * The SQL condition a claimer's lane adds to the LOCAL_JOB claim, on `subscription_seat_run`. The lane is read per
- * kind AND phase (`jobLane`). GitHub: only github jobs. Mac: mac jobs, and a github job once it has waited the
- * fallback. A claimer that names no lane (an older one) gets no condition. Kinds and phases come from this file only.
+ * kind AND phase (`jobLane`). GitHub: github jobs, and a mac kind with `githubAfterSeconds` once it has waited
+ * that long (never a phase pinned to the Mac). Mac: mac jobs, and a github job once it has waited its fallback.
+ * A claimer that names no lane (an older one) gets no condition. Kinds and phases come from this file only.
  */
 export function laneCondition(lane: LocalJobLane | null, nowIso: string): string {
   if (!lane) return "";
@@ -169,8 +180,16 @@ export function laneCondition(lane: LocalJobLane | null, nowIso: string): string
     LOCAL_JOB_KINDS.flatMap((k) => ["", ...Object.keys(k.phases)].filter((p) => jobLane(k.kind, p) === l).map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`)).join(", ") || "''";
   // A job with no phase is "<kind>:" and follows its kind's lane.
   const job = "(json_extract(job_json, '$.card_kind') || ':' || COALESCE(json_extract(job_json, '$.phase'), ''))";
-  const since = new Date(Date.parse(nowIso) - GITHUB_FALLBACK_SECONDS * 1000).toISOString();
-  if (lane === "github") return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("github")}))`;
+  const ago = (seconds: number) => new Date(Date.parse(nowIso) - seconds * 1000).toISOString();
+  const since = ago(GITHUB_FALLBACK_SECONDS);
+  if (lane === "github") {
+    // Only a phase that follows its kind's `mac` lane is backed up; a phase that names its own stays where it says.
+    const backedUp = LOCAL_JOB_KINDS.filter((k) => k.githubAfterSeconds !== undefined).map((k) => {
+      const names = ["", ...Object.keys(k.phases)].filter((p) => !k.phases[p as LocalJobPhase]?.runsOn && k.runsOn === "mac");
+      return ` OR (${job} IN (${names.map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`).join(", ") || "''"}) AND created_at <= '${ago(k.githubAfterSeconds!)}')`;
+    });
+    return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("github")})${backedUp.join("")})`;
+  }
   return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("mac")}) OR (${job} IN (${pairs("github")}) AND created_at <= '${since}'))`;
 }
 

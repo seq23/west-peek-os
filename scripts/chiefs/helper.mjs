@@ -85,8 +85,20 @@ export function helperCodexArgs(output) {
   ];
 }
 
+/** The checkout the helper works from: the developer's ~/GitHub/west-peek-os, else the one this session runs from; null when neither is a git checkout. */
+export function helperCheckout({ home = homedir(), repoRoot, exists = existsSync }) {
+  return [path.join(home, "GitHub", "west-peek-os"), repoRoot].find((dir) => dir && exists(path.join(dir, ".git"))) ?? null;
+}
+
+/** What the helper is told about the machine it woke on, so the GitHub fallback never pretends to be the Mac. */
+export function helperCheckoutLine(checkout, home = homedir()) {
+  if (!checkout) return "THIS MACHINE HAS NO WEST PEEK OS CHECKOUT: do no code work; say in your answer that it waits for the developer's Mac.";
+  if (checkout === path.join(home, "GitHub", "west-peek-os")) return `West Peek OS is checked out at ${checkout}. Never commit in it: make your own worktree.`;
+  return `This is not the developer's Mac: West Peek OS is checked out only at ${checkout}, with no other checkouts under ~/GitHub and no ~/bin/land. Code work that needs them waits for the Mac; say so in your answer.`;
+}
+
 export const HELPER_RULES = [
-  "You have the developer's own tools: a shell (Bash), every file, web search, any web page (WebFetch), git and gh, and a browser you drive yourself with Playwright (write a small script and run it with node from ~/GitHub/west-peek-os, where playwright is installed; headless, signed out).",
+  "You have the developer's own tools: a shell (Bash), every file, web search, any web page (WebFetch), git and gh, and a browser you drive yourself with Playwright (write a small script and run it with node from the West Peek OS checkout named below, where playwright is installed; headless, signed out).",
   "Code work: make your own worktree (git -C ~/GitHub/<repo> worktree add ~/GitHub/.wt-<job> -b <branch> origin/main), commit there, open a pull request with gh, and land it with ~/bin/land <pr> --owner=\"<the partner's words from the TASK>\" when its checks pass. Never push to main, never force-push, never branch inside ~/bin.",
   "You have no secrets: the vault, the Mac's keys and its environment are not yours. If the work needs a key, stop and say which one in your answer; the chief asks the developer. Never print, search for or copy a secret into a command line, a file or a pull request.",
   "Never pay or buy, never type a password or a verification code, never get past a CAPTCHA, never send an email, post or message as anyone: if the task needs one of these, stop and say exactly what is needed in your answer; the chief asks the partner.",

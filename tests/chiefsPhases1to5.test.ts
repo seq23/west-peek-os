@@ -635,6 +635,17 @@ describe("A stuck-card turn can act on the card it was handed, and on nothing el
     expect(wrens?.request_text).toContain(stuckId);
   });
 
+  // The turn the OS files itself has no requester (the helpers above give theirs one), so it is claimed as it was
+  // filed. A code fault is fixed by the Mac helper: this turn must be able to start one. Walker's turn is the one
+  // checked: Wren may change on any turn of her own, so only Walker's scheduled stuck turn meets the partner-yes gate.
+  it("the stuck turn the OS filed itself can start the Mac helper", async () => {
+    // Walker's SCHEDULE turn is the one that meets the partner-yes gate (Wren always may act on it).
+    const { turn } = await stuckTurn();
+    const started = await callTool(turn, "hand_to_worker", { task: "Find why the plan step fails." });
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(started.body.ok).toBe(true);
+  });
+
   it("any other scheduled turn is still refused without a partner's ask", async () => {
     const turn = await openChiefSession("aie_walker", "SCHEDULE");
     const refused = await callTool(turn, "hand_to_chief", { to: "aie_wren", words: "Nothing was handed to me." });

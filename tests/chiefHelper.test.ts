@@ -1,9 +1,12 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { HELPER_DENY, HELPER_ENV_ALLOW, HELPER_RULES, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing, helperSettings } from "../scripts/chiefs/helper.mjs";
 import { chiefChildEnvironment, chiefSpawnBase } from "../scripts/duties/partner-session.mjs";
 import { claudeApiEnv, claudeSeatEnv } from "../scripts/lib/vault-env.mjs";
-import { workerPrompt } from "../scripts/chiefs/worker.mjs";
+import { createChiefWorker, workerPrompt } from "../scripts/chiefs/worker.mjs";
 
 /** Her ruling 14 Dec 2026: nothing the developer's Claude can do that the chiefs cannot; their helper gets the same tools. */
 describe("the chiefs' full-powered helper", () => {
@@ -71,5 +74,55 @@ describe("the chiefs' full-powered helper", () => {
     const p = workerPrompt({ chief: "Walker", task: "fix the footer", files: [], inlined: [], resultPath: "/r.json" });
     expect(p).toMatch(/shell/);
     expect(p).not.toMatch(/no tools/);
+  });
+});
+
+/**
+ * Audit F1: the helper is told to fix West Peek OS, so the checkout it is pointed at must exist on the
+ * machine the session woke on. Real `git init`s for both layouts; the prompt is read where the seat gets it.
+ */
+describe("the helper can reach the repo it is asked to fix", () => {
+  async function promptOn(layout: "mac" | "github" | "none") {
+    const base = mkdtempSync(path.join(tmpdir(), "wpos-helper-"));
+    const home = path.join(base, "home");
+    const repoRoot = path.join(base, "runner", "west-peek-os");
+    const macCheckout = path.join(home, "GitHub", "west-peek-os");
+    for (const dir of [home, repoRoot]) mkdirSync(dir, { recursive: true });
+    if (layout === "mac") { mkdirSync(macCheckout, { recursive: true }); execFileSync("git", ["init", "-q", macCheckout]); }
+    if (layout !== "none") execFileSync("git", ["init", "-q", repoRoot]);
+    let prompt = "";
+    const seat = async (a: { prompt: string }) => { prompt = a.prompt; return { code: 0, err: "" }; };
+    const worker = createChiefWorker({ employee: { name: "Wren" }, model: "opus" }, new AbortController().signal, {
+      home, repoRoot, root: path.join(base, "attempt"), workspace: async () => ({ ok: true }), runClaude: seat, runCodex: seat,
+      codexUsable: () => ({ ok: false, why: "off in this test" }), readResult: () => '{"status":"ok","answer":"done"}',
+    });
+    try {
+      const started = await worker.start({ task: "fix the footer" });
+      expect(started.ok).toBe(true);
+      await worker.result({ id: started.id });
+      const named = /checked out (?:only )?at ([^\s,]+?)[.,](?: |$)/m.exec(prompt)?.[1] ?? null;
+      const isCheckout = named ? execFileSync("git", ["-C", named, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" }).trim() : null;
+      return { prompt, named, isCheckout, macCheckout, repoRoot };
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  it("on the developer's Mac: the main checkout, which is a real one", async () => {
+    const r = await promptOn("mac");
+    expect(r.named).toBe(r.macCheckout);
+    expect(r.isCheckout).toBe("true");
+    expect(r.prompt).not.toContain("not the developer's Mac");
+  });
+  it("on the GitHub fallback: the runner's own checkout, and it says it is not the Mac", async () => {
+    const r = await promptOn("github");
+    expect(r.named).toBe(r.repoRoot);
+    expect(r.isCheckout).toBe("true");
+    expect(r.prompt).toContain("This is not the developer's Mac");
+  });
+  it("with no checkout at all: told to do no code work", async () => {
+    const r = await promptOn("none");
+    expect(r.named).toBeNull();
+    expect(r.prompt).toContain("NO WEST PEEK OS CHECKOUT");
   });
 });

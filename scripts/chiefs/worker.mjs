@@ -15,9 +15,11 @@
  *   · Neither seat able to take it, an empty answer or a stop is said as failed, never done (Rule 0).
  */
 import { constants, copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadRoles, routeFor, runInOrder } from "../lib/model-roles.mjs";
-import { HELPER_RULES } from "./helper.mjs";
+import { HELPER_RULES, helperCheckout, helperCheckoutLine } from "./helper.mjs";
 
 export const WORKER_KIND = "CHIEF_WORKER";
 export const WORKER_PHASE = "WORK";
@@ -29,14 +31,16 @@ export const RESULT_WAIT_MS = 30_000;
 export const MAX_ANSWER_CHARS = 60_000;
 /** The one file a seat started by chiefClaudeArgs may write. */
 const RESULT_FILE = "result-SESSION.json";
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const refusal = (code) => ({ ok: false, code });
 const fenced = (s) => `"""\n${String(s ?? "").trim()}\n"""`;
 
-export function workerPrompt({ chief, task, files, inlined, resultPath }) {
+export function workerPrompt({ chief, task, files, inlined, resultPath, checkout = null, home = homedir() }) {
   return [
     `You are a worker seat doing one task for ${chief}, a chief of staff at West Peek. You work only from the TASK and the files below.`,
     ...HELPER_RULES,
+    helperCheckoutLine(checkout, home),
     "",
     "TASK:",
     fenced(task),
@@ -132,7 +136,9 @@ export function createChiefWorker(job, signal, deps) {
     // The helper's Codex runs with the shell and the whole disk, so it reads the folder itself.
     const codexCanRead = true;
     const resultPath = path.join(dir, RESULT_FILE);
-    const prompt = workerPrompt({ chief: String(job.employee?.name ?? "the chief"), task, files, inlined, resultPath });
+    const home = deps.home ?? homedir();
+    const checkout = helperCheckout({ home, repoRoot: deps.repoRoot ?? REPO_ROOT });
+    const prompt = workerPrompt({ chief: String(job.employee?.name ?? "the chief"), task, files, inlined, resultPath, checkout, home });
     const route = routeFor({ kind: WORKER_KIND, phase: WORKER_PHASE, prompt, materialDirs: [dir],
       privateModelOnly: job.private_model_only === true || check.private === true, backupOn: job.backup_lanes_on === true }, roles);
     const state = { ok: true, id, status: "running", private: route.private, route: route.why };

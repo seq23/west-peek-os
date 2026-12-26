@@ -32,17 +32,17 @@ describe("kickGithubRunner", () => {
   });
   it("sends nothing without the token", async () => {
     const f = answer(204);
-    expect(await kickGithubRunner({}, job("PARTNER_SESSION"), f)).toBe("no token");
+    expect(await kickGithubRunner({}, job("WEB_PROPERTY_CHANGE"), f)).toBe("no token");
     expect(f).not.toHaveBeenCalled();
   });
   it("a refusal or a dead network is reported, never thrown", async () => {
-    expect(await kickGithubRunner({ WP_OS_RUNNER_DISPATCH_TOKEN: "t" }, job("PARTNER_SESSION"), answer(403))).toBe("refused 403");
+    expect(await kickGithubRunner({ WP_OS_RUNNER_DISPATCH_TOKEN: "t" }, job("WEB_PROPERTY_CHANGE"), answer(403))).toBe("refused 403");
     const dead = vi.fn(async () => { throw new TypeError("fetch failed"); });
-    expect(await kickGithubRunner({ WP_OS_RUNNER_DISPATCH_TOKEN: "t" }, job("PARTNER_SESSION"), dead)).toBe("unreachable");
+    expect(await kickGithubRunner({ WP_OS_RUNNER_DISPATCH_TOKEN: "t" }, job("WEB_PROPERTY_CHANGE"), dead)).toBe("unreachable");
   });
-  it("both github kinds are read as github", () => {
+  it("a chief session is Mac first, so queueing one starts no GitHub runner", () => {
     expect(runsOnGithub(job("WEB_PROPERTY_CHANGE"))).toBe(true);
-    expect(runsOnGithub(job("PARTNER_SESSION"))).toBe(true);
+    expect(runsOnGithub(job("PARTNER_SESSION"))).toBe(false);
   });
   it("a BUILD or LAND runs on the Mac, so it never starts the GitHub runner (wc_540eb071)", () => {
     const phased = (phase: string) => JSON.stringify({ card_kind: "WEB_PROPERTY_CHANGE", phase });
