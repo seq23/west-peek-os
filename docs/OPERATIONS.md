@@ -44,6 +44,15 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   worktree command, a missing file or program (ENOENT) and a schema error block on the first try. A 429, a 5xx, a
   timeout, a lost connection and a held git lock are still tried three times. A push the repository refused also
   blocks on the first try.
+- **After a deploy, one try, only if the failing part changed** (`retryFaultBlocksAfterDeploy`,
+  `src/worker/services/blocks.ts`). A block records `work_card.failing_side` (`mac`, `worker`, `lane`, `partner`),
+  `failing_step` and `failing_code`. `scripts/deploy/production.mjs` tells the Worker what it carries:
+  `WP_OS_MAC_CODE` (the git tree of `scripts/`) and `WP_OS_WORKER_CODE` (`src/`, `migrations/`, `wrangler.toml`,
+  `package-lock.json`). A `mac` fault waits for new `scripts/`, a `worker` fault for new Worker code, a `lane` fault
+  for either; once per card. No code recorded or none deployed is unknown, and unknown is not retried. A card with no
+  recorded side keeps the older rule (any newer build). A card the chief was handed, or one held for the developer,
+  since it was blocked is never retried this way. Limits: the hash is of what was deployed, not of what the Mac has
+  pulled; a fix only in `src/shared/` does not count as a Mac change.
 - **Porter's repair record**: one `work_card.porter_repair_opened` event per fault signature while a card carrying
   it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
   it, and the chief's stuck turn names the id. It is an event, not a card: nothing works it by itself yet. If it

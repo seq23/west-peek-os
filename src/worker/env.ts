@@ -14,6 +14,9 @@ export interface Env {
   WP_OS_ENV: string;
   /** Which build is live and when it was uploaded (Cloudflare version metadata binding). Absent locally. */
   WP_OS_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
+  /** The deployed code of the Mac runner (scripts/) and of the Worker, set by scripts/deploy/production.mjs. */
+  WP_OS_MAC_CODE?: string;
+  WP_OS_WORKER_CODE?: string;
   /**
    * Provider credentials (P16). Names only — values live in the encrypted vault and are
    * injected as Worker secrets by the operator. Absent in every current environment, which is
