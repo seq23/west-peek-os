@@ -275,6 +275,7 @@ export async function emailDeveloperStuck(
   env: Env,
   card: SweepCard,
   a: { employee: string; why: string; detail: string; refusal: string | null; tried?: string[]; prUrl?: string | null },
+  now: Date = new Date(),
 ): Promise<boolean> {
   const last = await env.WP_OS_DB.prepare(
     "SELECT MAX(created_at) AS at FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_developer_emailed'",
@@ -297,7 +298,29 @@ export async function emailDeveloperStuck(
   const base = { to: DEVELOPER_ALARM_TO, rendered, objectId: card.id, firmScope: card.firm_scope };
   let out = await sendDeveloperAlarm(env, { ...base, employee: a.employee });
   if (!out.sent && /no sender could be resolved/.test(out.reason ?? "")) out = await sendDeveloperAlarm(env, { ...base, employee: "Porter" });
+  await stuckAlarmReachesWren(env, card, a, released?.at ?? "", now).catch(() => undefined);
   return out.sent;
+}
+
+/**
+ * A STUCK ALERT REACHES WREN AS A FULL TURN TOO (26 Dec 2026): the hand-land, the nine-hour ceiling and a chief's own
+ * stuck card all emailed the developer without Wren ever being given a turn. A turn of Wren's own that is stuck is the
+ * one exception: a turn about it would only be stuck the same way, and so on without end.
+ */
+async function stuckAlarmReachesWren(
+  env: Env,
+  card: SweepCard,
+  a: { employee: string; why: string; detail: string; refusal: string | null },
+  released: string,
+  now: Date,
+): Promise<void> {
+  if (card.kind === PARTNER_SESSION_KIND && card.owner_id === "aie_wren") return;
+  const had = await env.WP_OS_DB.prepare(
+    `SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'
+       AND json_extract(payload_json, '$.to') = 'aie_wren' AND json_extract(payload_json, '$.ok') = 1 AND created_at >= ?2 LIMIT 1`,
+  ).bind(card.id, released).first();
+  if (had) return;
+  await handStuckToChief(env, card, { ...a, after: "The developer has been sent a STUCK alert about this card." }, now);
 }
 
 /**
@@ -332,7 +355,7 @@ async function holdOrEmailDeveloper(
     if (held) return;
   }
   const prUrl = handLand ? await pullRequestOf(env, card.id) : null;
-  await emailDeveloperStuck(env, card, { ...a, prUrl });
+  await emailDeveloperStuck(env, card, { ...a, prUrl }, now);
 }
 
 async function pullRequestOf(env: Env, cardId: string): Promise<string | null> {
@@ -407,7 +430,7 @@ export async function sendHeldStuckAlarms(env: Env, now: Date): Promise<number> 
     const wrenCannotBeRung = wren.length > 0 && !wren.some((h) => h.ok);
     const tooLong = since <= ago(STUCK_CEILING_MS) || Boolean(first?.at && first.at <= ago(STUCK_CEILING_MS));
     if (!wrenHadHerTime && !wrenCannotBeRung && !tooLong) continue;
-    if (await emailDeveloperStuck(env, card, { ...held, tried: await triedBeforeDeveloper(env, hands) }).catch(() => false)) sent++;
+    if (await emailDeveloperStuck(env, card, { ...held, tried: await triedBeforeDeveloper(env, hands) }, now).catch(() => false)) sent++;
   }
   return sent;
 }
@@ -476,7 +499,7 @@ function partnerWaitWords(card: Pick<SweepCard, "id" | "title">, employee: strin
   return [
     `NORMAL PARTNER WAIT — watch it, nothing is broken. "${card.title}" (${card.id}, owner ${employee}) is built and waits for ${name}'s word on the preview.`,
     `The preview email already asked ${name}, and its reminders go by themselves. Do not email ${name} about this card: no second request for the approval, before or after the answer. A note to ${name} from this turn is refused.`,
-    `Do this: check that the preview link opens and the pull request is still open. If either is broken, route the fix to Porter. If both are fine, there is nothing to do; say so and finish.`,
+    `Do this: check that the preview link opens, the pull request is still open, and the preview email really went to ${name}. If any of these is broken, route the fix to Porter. All fine is not "nothing to do": the wait stays yours until ${name} replies, the change is live, or the confirmation is sent. This turn stays open and you are asked to check again.`,
   ].join("\n\n");
 }
 
@@ -524,8 +547,17 @@ export async function handStuckToChief(
         AND t.state NOT IN ('DONE', 'CANCELLED') ORDER BY e.created_at DESC LIMIT 1`,
   ).bind(card.id, chief, reason).first<{ id: string }>();
   let out: { ok: true; card: string; already?: true } | { ok: false; code: string };
-  if (openTurn?.id) out = { ok: true, card: openTurn.id, already: true };
-  else {
+  if (openTurn?.id) {
+    out = { ok: true, card: openTurn.id, already: true };
+    // A partner wait's turn stays open until the partner answers, so each new ring wakes it for a fresh session
+    // (26 Dec 2026): it looks again, never just sits filed. A session still running is left alone.
+    if (a.partnerWait) {
+      const armed = await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = NULL, run_count = 0 WHERE work_card_id = ?1 AND (current_run_id IS NULL OR applied_run_id IS current_run_id)").bind(openTurn.id).run();
+      if (armed.meta.changes) {
+        await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL, block_reason = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1 AND state NOT IN ('DONE','CANCELLED')").bind(openTurn.id).run();
+      }
+    }
+  } else {
     out = await fileChiefTurnOnce(env, chief, `${a.partnerWait ? "Watching" : a.quiet ? "Quiet" : "Stuck"}: ${card.title}`, words, card.firm_scope);
   }
   await appendEvent(env, {

@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
+import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { PARTNER_SESSION_KIND } from "../src/shared/work/localJobs";
 import { handStuckToChief, ringChiefs, sendHeldStuckAlarms, stuckChiefFor, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
@@ -372,6 +374,18 @@ describe("the developer alarm waits for the chiefs", () => {
     expect(alarms()[0]!.text).toContain("The pull request: https://github.com/seq23/join-west-peek-main/pull/83");
   });
 
+  it("the developer alert reaches Wren as a full turn, even when no chief is rung first", async () => {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Hand land only", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    await sweepOnce(env, NOW, { general: general(NEEDS_REVIEWER) });
+    expect(alarms()).toHaveLength(1);
+    const turns = await env.WP_OS_DB.prepare(
+      `SELECT t.owner_id, t.kind, s.request_text FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
+         JOIN partner_session s ON s.work_card_id = t.id WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'`,
+    ).bind(c.id).all<{ owner_id: string; kind: string; request_text: string }>();
+    expect(turns.results.map((r) => [r.owner_id, r.kind])).toEqual([["aie_wren", PARTNER_SESSION_KIND]]);
+    expect(turns.results[0]!.request_text).toContain("STUCK alert");
+  });
+
   /* Wren the backstop: a block Walker did not clear, and quiet cards of Scooter's. */
   const handed = async (cardId: string) =>
     (await env.WP_OS_DB.prepare(
@@ -465,5 +479,39 @@ describe("the developer alarm waits for the chiefs", () => {
       .bind(running.id).run();
     await ringChiefs(env, later, 10);
     for (const c of [...cards, running]) expect(await chiefs(c.id), c.title).toEqual([]);
+  });
+
+  it("a chief's watch turn cannot close while the partner has not answered, and each new ring wakes it", async () => {
+    const c = await blocked("Top Barz menu page");
+    const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_reason = 'a_question_for_you' WHERE id = ?1").bind(c.id).run();
+    const ring = (ms: number) => handStuckToChief(env, { ...card, requested_by_email: scooter }, { employee: "Wyatt", why: "preview sent", detail: "", refusal: null, partnerWait: "Scooter" }, at(ms));
+    await ring(30_000);
+    const turnId = (await handed(c.id))[0]!.turn!;
+    const turnCard = async () => (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(turnId).first<Parameters<typeof runPartnerSessionCard>[1] & { state: string }>())!;
+    // The chief's session reports everything done, as it would after "nothing to do".
+    const finished = async (run: string) => {
+      await env.WP_OS_DB.prepare("INSERT INTO subscription_seat_run (id, seat, purpose, prompt, work_card_id, run_kind, status) VALUES (?1, 'CLAUDE_CODE', 'build', 'x', ?2, 'LOCAL_JOB', 'REPORTED')").bind(run, turnId).run();
+      await env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id = ?2, applied_run_id = ?2, run_count = 1, report_json = ?3 WHERE work_card_id = ?1")
+        .bind(turnId, run, JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "watch it", status: "DONE", why: "nothing to do" }], reply: "Done." })).run();
+    };
+    await finished("ssr_watch_1");
+    const held = await runPartnerSessionCard(env, await turnCard(), at(HOUR));
+    expect(held.finished, held.detail).toBe(false);
+    expect(held.detail).toContain('Scooter has not replied on "Top Barz menu page"');
+    expect(held.waitUntil).toBe(at(25 * HOUR).toISOString());
+    expect((await turnCard()).state).not.toBe("DONE");
+
+    await ring(26 * HOUR);
+    expect((await handed(c.id)).map((h) => h.turn), "the same turn, never a second one").toEqual([turnId, turnId]);
+    const row = await env.WP_OS_DB.prepare("SELECT report_json, run_count FROM partner_session WHERE work_card_id = ?1").bind(turnId).first<{ report_json: string | null; run_count: number }>();
+    expect(row, "woken: it looks again instead of sitting on the old report").toEqual({ report_json: null, run_count: 0 });
+
+    // The partner answered: the watched card moved on, so the turn may close.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(c.id).run();
+    await finished("ssr_watch_2");
+    const closed = await runPartnerSessionCard(env, await turnCard(), at(27 * HOUR));
+    expect(closed.finished, closed.detail).toBe(true);
+    expect((await turnCard()).state).toBe("DONE");
   });
 });

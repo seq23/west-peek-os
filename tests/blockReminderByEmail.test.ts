@@ -290,14 +290,18 @@ describe("a card waiting on a partner's preview approval is a normal wait: one r
     expect(sent.filter((m) => m.to === SCOOTER), "the preview email stays the one request").toHaveLength(0);
   });
 
-  it("a finished watch that asks to email its partner stays quiet too", async () => {
+  it("a finished watch that asks to email its partner stays quiet too, and stays open until the partner answers", async () => {
     await seedBlocked(CARD, SCOOTER);
     await previewNotice(true);
     const turn = await chiefTurn();
     const report = { phase: "SESSION", status: "ok", email_partner: true, reply: "The preview needs your approval.", asks: [{ words: "Watch the card", status: "DONE", why: "link opens" }] };
     expect((await reportRun(env, { runId: turn.runId, deviceId: device, outputText: JSON.stringify(report) })).accepted).toBe(true);
-    expect((await work(turn.id)).finished).toBe(true);
+    // A watch never closes a partner wait on its own word (26 Dec 2026).
+    expect(await work(turn.id)).toMatchObject({ finished: false, held: true });
     expect(sent.filter((m) => m.to === SCOOTER)).toHaveLength(0);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'OPEN', block_answer = 'approved', block_answered_at = ?2 WHERE id = ?1").bind(CARD, new Date().toISOString()).run();
+    expect((await work(turn.id)).finished).toBe(true);
+    expect(sent.filter((m) => m.to === SCOOTER), "closing it later sends nothing either").toHaveLength(0);
   });
 
   it("a preview email that never left is still a stuck card, and the chief may write", async () => {

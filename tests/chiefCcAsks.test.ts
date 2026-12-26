@@ -232,6 +232,20 @@ describe("reminders", () => {
     expect(remindersTo(SCOOTER)).toHaveLength(2);
   });
 
+  it("Walker reminds on days 3, 7 and 14 and then stops; Wren goes on weekly", () => {
+    const at = (chief: string, day: number) => reminderStep({ chief, created_at: MONDAY.toISOString(), nudge_from: null }, morning(MONDAY, day));
+    expect([3, 7, 14, 21, 49].map((d) => at("walker", d))).toEqual([3, 7, 14, 14, 14]);
+    expect([3, 7, 14, 21, 49].map((d) => at("wren", d))).toEqual([3, 7, 14, 21, 49]);
+  });
+
+  it("sends Scooter nothing more after the day 14 reminder", async () => {
+    await deliver({ subject: "Top Barz protection plan", cc: WALKER });
+    for (const day of [3, 7, 14]) await remind(morning(MONDAY, day));
+    expect(remindersTo(SCOOTER)).toHaveLength(3);
+    for (const day of [21, 28]) await remind(morning(MONDAY, day));
+    expect(remindersTo(SCOOTER), "no weekly chaser").toHaveLength(3);
+  });
+
   it("holds a weekend reminder unless the ask is urgent", async () => {
     await deliver({ subject: "Top Barz protection plan", cc: WALKER });
     const saturday = morning(MONDAY, 5);
@@ -257,7 +271,7 @@ describe("reminders", () => {
   });
 
   it("a held ask is not due one minute before its start, and is due from it", () => {
-    const held = { created_at: "2026-12-25T18:00:00.000Z", nudge_from: "2027-01-04T15:00:00.000Z" };
+    const held = { chief: "walker", created_at: "2026-12-25T18:00:00.000Z", nudge_from: "2027-01-04T15:00:00.000Z" };
     expect(reminderStep(held, new Date("2027-01-04T14:59:00.000Z"))).toBeNull();
     expect(reminderStep(held, new Date("2027-01-04T15:00:00.000Z"))).toBe(0);
   });

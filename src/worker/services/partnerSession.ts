@@ -547,19 +547,19 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
         const c = await env.WP_OS_DB.prepare("SELECT next_action, waiting_for FROM work_card WHERE id = ?1").bind(card.id).first<{ next_action: string | null; waiting_for: string | null }>();
         const { MARKING_SEAT_WAIT } = await import("./partnerUnderstood");
         const missing = (c?.next_action ?? "").startsWith("Before this is finished") && !(c?.waiting_for ?? "").startsWith(MARKING_SEAT_WAIT) ? c!.next_action! : null;
-        if (!missing) return finish(env, card.id, report.reply, asks, row.source);
+        if (!missing) return finish(env, card.id, report.reply, asks, row.source, now);
         await env.WP_OS_DB.prepare("UPDATE partner_session SET corrections_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify([missing, ...list(row.corrections_json)])).run();
         row = (await readSession(env, card.id))!;
       }
     }
   }
-  if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, "it ran as many times as a session may");
+  if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, "it ran as many times as a session may", now);
   const parked = await parkSession(env, card, row, row.run_count === 0 ? row.source.toLowerCase() : "picking the work back up");
   if (!parked.parked) return held(parked.reason);
   return held("The session is queued for the Mac.");
 }
 
-async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string): Promise<SessionOutcome> {
+async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string, now: Date): Promise<SessionOutcome> {
   const report = savedSessionReport(row);
   if (!report.asks?.some((ask) => ask.status === "DONE")) {
     const out = await stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000), row);
@@ -570,7 +570,7 @@ async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSes
   if (asks.some((a, i) => a !== report.asks![i])) {
     await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1").bind(card.id, JSON.stringify({ ...report, asks })).run();
   }
-  return finish(env, card.id, report.reply ?? whereAsksStand(why, asks), asks, row.source);
+  return finish(env, card.id, report.reply ?? whereAsksStand(why, asks), asks, row.source, now);
 }
 
 /**
@@ -682,7 +682,7 @@ async function afterZeroRun(env: Env, card: SessionCard, run: SeatRunRow, cause:
     dedupeKey: `chief_zero_run:${card.id}:${run.id}`,
     firmScope: card.firm_scope,
   });
-  const out = await finishWithWhatWeHave(env, card, row, `${zeroRuns >= 1 ? "it ran twice and" : "it"} finished nothing: ${plainCause}`);
+  const out = await finishWithWhatWeHave(env, card, row, `${zeroRuns >= 1 ? "it ran twice and" : "it"} finished nothing: ${plainCause}`, now);
   return told === "ALL" ? { ...out, partnerTold: true } : out;
 }
 
@@ -935,7 +935,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       if (note.sent && escalation) await import("./supervision").then((m) => m.markEscalated(env, escalation.due, new Date()));
     }
   }
-  return finish(env, card.id, report.reply, report.asks, row.source);
+  return finish(env, card.id, report.reply, report.asks, row.source, now);
 }
 
 /**
@@ -969,7 +969,13 @@ async function stopSession(env: Env, card: SessionCard, reason: BlockReason, det
  * answer followed by the report's own `{"asks":[{"words","status","why"}]}`, which the final reply's guard reads
  * directly (`reportedAsks`). A question never answered by the end is NOT_DONE, saying it waits on his answer.
  */
-async function finish(env: Env, cardId: string, reply: string | undefined, asks: readonly SessionAsk[], source: PartnerSessionRow["source"]): Promise<SessionOutcome> {
+async function finish(env: Env, cardId: string, reply: string | undefined, asks: readonly SessionAsk[], source: PartnerSessionRow["source"], now: Date): Promise<SessionOutcome> {
+  // A turn watching a partner wait never closes while the partner still has not answered (26 Dec 2026).
+  const { watchedPartnerWait } = await import("./webPropertyChange");
+  const waiting = await watchedPartnerWait(env, cardId);
+  if (waiting) {
+    return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 24 * 3600_000).toISOString(), detail: `Still watching: ${waiting.asked} has not replied on "${waiting.title}". This turn closes only when they reply or the change is live.` };
+  }
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE', next_action = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1").bind(cardId).run();
   return { finished: true, blocked: false, progressed: false, detail: source === "EMAIL" ? `${(reply ?? "Finished.").trim()}\n\n${sessionAsksJson(asks)}` : "The session report is on the employee’s page." };
 }
