@@ -153,8 +153,8 @@ turn binds the card (the same act is refused in a second run), and the gates sti
 **The one stop that stays: both partners.** Money, lock-ins and the fund deck need BOTH partners. A model reads the content
 before it goes out. Yes, no model, or an error never goes on one partner's say.
 
-- **Mail** (`send_reply`) goes through the outbound gate (`src/worker/services/outboundGate.ts`, F6): for these the approval
-  email goes to both partners and the reply is sent on the second yes.
+- **Mail** (`send_reply`, and new mail through `correspondence`) goes through the outbound gate (`src/worker/services/outboundGate.ts`, F6): for these the approval
+  email goes to both partners and the mail is sent on the second yes.
 - **Calendar invites, RSVPs and Google Workspace writes** are guarded at one effect boundary
   (`src/worker/services/bothPartners.ts` called from `src/worker/effects/executor.ts`: `executeChiefWorkspaceWrite`,
   `executeChiefUpload`, `executeChiefRsvp`), refused with `NEEDS_BOTH_PARTNERS`. There is no two-tap path for these, so they are

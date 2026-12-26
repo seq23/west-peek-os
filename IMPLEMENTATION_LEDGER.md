@@ -8482,6 +8482,5 @@ The approval screen ran the email into one paragraph and did not show the follow
   (`tests/chiefsBothPartners.test.ts`).
 - Not built: a two-tap path for Google writes that need both partners (they are refused); an automatic claim of the repair record by
   Porter; a Porter repair id for a card that is waiting on a partner's answer (a question is not a fault); the guard on
-  browser actions; reading the words inside an uploaded PDF or image; a mail reply on a hand-off or daily turn (replies
-  stay on email, page and watch turns, audit F6).
+  browser actions; reading the words inside an uploaded PDF or image.
 - UNPROVEN: the real reader and a live chief turn have not run.

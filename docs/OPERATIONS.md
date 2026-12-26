@@ -78,7 +78,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   for a partner waits for the partner and gets neither.
 - **Both partners (25 Dec 2026).** A calendar invite, RSVP or Google Workspace write by a chief or Walker is read by a
   model first (`services/bothPartners.ts`, called in `effects/executor.ts`): money, a lock-in or the fund deck is
-  refused `NEEDS_BOTH_PARTNERS`, and no model answer is a refusal. Mail replies take two approvals instead
+  refused `NEEDS_BOTH_PARTNERS`, and no model answer is a refusal. Mail (replies and new mail) takes two approvals instead
   (`outboundGate.ts`). Not covered: browser actions, and words inside an uploaded PDF or image.
 - **A scheduled duty** is a `scheduled_job` row of kind `EMPLOYEE_TASK` targeting an employee, plus a
   `job.job_key === "…"` branch in `services/jobs.ts` that opens the period's card (title-unique per
