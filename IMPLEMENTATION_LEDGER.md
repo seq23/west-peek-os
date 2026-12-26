@@ -8579,7 +8579,9 @@ The approval screen ran the email into one paragraph and did not show the follow
   BUILD stayed blocked. BLOCKED cards are not swept.
 - Built (`src/worker/services/webPropertyChange.ts`): any phase but DONE is looked at; a record that can take the merge
   (migration 0220) is re-opened and finished; one with no partner's yes goes to the chief of staff once, never DONE by
-  itself. Tests in `tests/landAlreadyMerged.test.ts`.
+  itself, and her turn names the developer's take-over and hand-back as what closes it. Cards in LAND are read first
+  and the rest drawn at random, 50 a pass. Tests in `tests/landAlreadyMerged.test.ts`.
+- A chief cannot close such a card herself: no chief tool records a merge or a partner's yes.
 - Not built here: the partner-wait hand-off re-send, `land_pr` on a stored land-it email, the land-it card, the
   re-sweep script and the hand-sent preview marker.
 - UNPROVEN: no live card has been released by this yet.

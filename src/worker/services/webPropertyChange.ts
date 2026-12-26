@@ -2808,7 +2808,8 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
     `SELECT c.id, c.firm_scope FROM work_card c JOIN web_property_change w ON w.work_card_id = c.id
       WHERE c.kind = ?1 AND c.state = 'BLOCKED' AND c.held_at IS NULL AND w.phase <> 'DONE' AND w.pr_url IS NOT NULL AND w.check_state = 'GREEN'
         AND (w.phase = 'LAND' OR w.refresh_intent IS NULL)
-      ORDER BY c.updated_at LIMIT 50`,
+      -- A card left waiting is never rewritten, so "oldest first" would look at the same 50 for ever.
+      ORDER BY w.phase <> 'LAND', RANDOM() LIMIT 50`,
   )
     .bind(WEB_PROPERTY_CHANGE_KIND)
     .all<{ id: string; firm_scope: string }>();
@@ -2818,7 +2819,7 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
     const merged = row ? await mergedOnGitHub(env, row, await readParts(env, card.id)) : null;
     if (!row || !merged) continue;
     if (!recordCanTakeMerge(row)) {
-      await handMergedToChief(env, card.id, merged, now);
+      await handMergedToChief(env, card.id, merged, row.pr_url!, now);
       continue;
     }
     const changed = await env.WP_OS_DB.prepare(
@@ -2837,17 +2838,20 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
   return released;
 }
 
-/** Once per card: the chief closes it, so a second hand-off after her turn is done would only be noise. */
-async function handMergedToChief(env: Env, cardId: string, merged: readonly { merge_sha: string }[], now: Date): Promise<void> {
+/**
+ * Once per card, so a later turn is not noise. A chief's own hand_back cannot close it: only the developer's
+ * hand-back records a merge with whose words took it live, and a model is never the one to assert that.
+ */
+async function handMergedToChief(env: Env, cardId: string, merged: readonly { merge_sha: string }[], prUrl: string, now: Date): Promise<void> {
   const told = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'web_property_change.merged_without_yes' LIMIT 1").bind(cardId).first();
   if (told) return;
   const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL").bind(cardId).first<SweepCard>();
   if (!card) return;
   const { handStuckToChief } = await import("./workSweep");
   const shas = merged.map((m) => m.merge_sha.slice(0, 7)).join(", ");
-  const detail = `The change is merged on GitHub (${shas}) but no partner's yes is on its record, so the database will not take the merge. Check it is live. Then close the card with hand_back, giving landed with the pull request, the merge commit and the partner whose own words took it live. Send nothing about a preview.`;
+  const detail = `The change is merged on GitHub (${prUrl}, ${shas}) but no partner's yes is on its record, so the database will not take the merge. Check it is live. Your own hand_back cannot close this card. Tell the developer (tell_partner) the card ${cardId}, the pull request, the merge commit and, only if you can quote them, whose own words took it live: the developer closes it with a take-over and a hand-back carrying that proof (scripts/ops/developer-takeover.mjs). Send nothing about a preview.`;
   if (!(await handStuckToChief(env, card, { employee: "Porter", why: MERGED_WHY, detail, refusal: null }, now))) return;
-  await appendFinding(env, card.id, "The PR is merged on GitHub, but no partner's yes is on record: handed to the chief of staff to close with proof.");
+  await appendFinding(env, card.id, "The PR is merged on GitHub, but no partner's yes is on record: handed to the chief of staff, who checks it is live and asks the developer to close it.");
   await appendEvent(env, { eventType: "web_property_change.merged_without_yes", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { merge: shas } });
 }
 
