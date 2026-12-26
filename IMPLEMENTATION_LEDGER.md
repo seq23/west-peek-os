@@ -8455,7 +8455,7 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Wren and Walker may write and send a new email from any turn (`correspondence` and `send_reply` no longer refuse a
   turn for its source). The same gate as replies reads it first (`src/worker/services/chiefNewMail.ts`,
   `migrations/0356_chief_new_mail_gate.sql`, `docs/AUTHORITY_MODEL.md`, `docs/OPERATIONS.md`): the first of each kind
-  waits for a tap, money, lock-in or the fund deck needs both partners, and no reading means both.
+  waits for a tap, money, lock-in or the fund deck needs both partners, no reading means both, and mail about an LP or a brokerage waits for Sequoia.
 - A gated send is listed in the partner's daily sent note with how to stop the next one. A sent email cannot be recalled.
 - Built: the above, tests (`tests/chiefNewMail.test.ts`). Not built here: the Mac helper running `~/bin/land`,
   `browser_act` and social posts behind the gates, so `send_publish` and `land_deploy` stay `missing`.

@@ -1,6 +1,6 @@
 import { DRIP_STEP_2_POLICY } from "../../shared/tlc/dripPolicy";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
-import { CHIEF_GATE_POLICY } from "./outboundGate";
+import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import type { Env } from "../env";
 import type { FirmUserIdentity } from "../auth";
 import { PRIVACY_LABELS, type PrivacyLabel } from "../../shared/privacy";

@@ -855,8 +855,10 @@ export async function applyDecision(
   }
   if (d.action === "email") {
     const { chiefCorrespondence } = await import("./chiefCorrespondence");
-    const out = await chiefCorrespondence(env, employeeId, card.id, { op: "prepare", to: d.email!.to, subject: d.email!.subject, text: d.email!.text, ...(d.message ? { reply_to_message: d.message } : {}) }) as { ok: boolean; code?: string };
-    const line = out.ok ? `Email to ${d.email!.to} ("${d.email!.subject}") is written and waits for a partner's yes; it then goes by itself.` : `The email to ${d.email!.to} was not prepared (${out.code ?? "unknown"}).`;
+    const out = await chiefCorrespondence(env, employeeId, card.id, { op: "prepare", to: d.email!.to, subject: d.email!.subject, text: d.email!.text, ...(d.message ? { reply_to_message: d.message } : {}) }) as { ok: boolean; code?: string; sent?: boolean };
+    // A chief's ordinary email may pass the outgoing gate and be gone already: the card says which happened.
+    const line = !out.ok ? `The email to ${d.email!.to} was not prepared (${out.code ?? "unknown"}).`
+      : `Email to ${d.email!.to} ("${d.email!.subject}") ${out.sent ? "passed the outgoing checks and was sent." : "is written and not sent yet: it waits for the yes it needs, then goes by itself."}`;
     await appendFinding(env, card, line);
     return { step, action: out.ok ? "email_prepared" : "email_failed", detail: line };
   }

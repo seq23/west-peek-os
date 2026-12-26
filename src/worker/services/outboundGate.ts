@@ -8,6 +8,7 @@
  * that cannot be parsed, holds the mail and counts as needing both.
  */
 import { z } from "zod/v4";
+import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
 import type { Env } from "../env";
 import { readStructuredText, structuredOutput } from "../ai/structuredOutput";
@@ -16,9 +17,6 @@ import { FIRST_READERS, type Reader } from "./partnerUnderstood";
 export const GATE_KINDS = ["sponsor_follow_up", "sponsor_pitch", "meeting_scheduling", "information_answer", "introduction",
   "event_logistics", "thank_you", "other"] as const;
 export type GateKind = (typeof GATE_KINDS)[number];
-
-/** The policy that decides a card when the gates let a chief's new email go without a tap. */
-export const CHIEF_GATE_POLICY = "policy:chief_gates";
 
 export const GATE_OUTPUT = structuredOutput("chief_outbound_gate", z.object({
   quality_ok: z.boolean(),

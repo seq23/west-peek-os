@@ -29,6 +29,7 @@ import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { type GateKind, type OutboundGate, kindApproved, readOutbound, recordGate, unapprovedLine } from "./outboundGate";
+import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { chiefCalendarEventRequest, chiefMailboxRequest } from "../effects/chiefGoogleWorkspace";
 import { executeChiefReply, executeChiefRsvp } from "../effects/executor";
 import type { Env } from "../env";
@@ -370,12 +371,12 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
         WHERE chief_id = ?1 AND ((state = 'SENT' AND sent_at >= ?2) OR (state = 'FAILED' AND created_at >= ?2)) ORDER BY created_at`)
       .bind(chief, since).all<{ state: string; to_json: string; subject: string; failure: string | null; approval_id: string | null }>();
     // New email, from the firm's info mailbox. Every one is logged to the partner here, with the switch that stops the next.
-    const { results: news } = await env.WP_OS_DB.prepare(`SELECT c.recipient, c.approval_id, e.payload_json FROM chief_correspondence c
-        JOIN external_effect_request e ON e.id = c.effect_id WHERE c.chief_id = ?1 AND c.state = 'SENT' AND c.sent_at >= ?2 ORDER BY c.sent_at`)
-      .bind(chief, since).all<{ recipient: string; approval_id: string | null; payload_json: string }>();
+    const { results: news } = await env.WP_OS_DB.prepare(`SELECT c.recipient, c.needs_yes, a.decided_by, e.payload_json FROM chief_correspondence c
+        JOIN external_effect_request e ON e.id = c.effect_id LEFT JOIN approval_card a ON a.id = c.approval_id WHERE c.chief_id = ?1 AND c.state = 'SENT' AND c.sent_at >= ?2 ORDER BY c.sent_at`)
+      .bind(chief, since).all<{ recipient: string; needs_yes: string | null; decided_by: string | null; payload_json: string }>();
     const switches = await chiefSwitches(env, chief);
     if (!results.length && !news.length && !switches.watch) { lines.push(`${seat.employee.name}: nothing sent`); continue; }
-    const newLines = news.map((r) => `To ${r.recipient}: ${(JSON.parse(r.payload_json) as { subject: string }).subject}${r.approval_id ? " (you tapped)" : " (auto-sent)"}`);
+    const newLines = news.map((r) => `To ${r.recipient}: ${(JSON.parse(r.payload_json) as { subject: string }).subject}${!r.needs_yes && r.decided_by === CHIEF_GATE_POLICY ? " (auto-sent)" : " (you tapped)"}`);
     const sent = results.filter((r) => r.state === "SENT");
     const failed = results.filter((r) => r.state === "FAILED");
     const line = (r: (typeof results)[number]) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject}${r.approval_id ? " (you tapped)" : " (auto-sent)"}`;

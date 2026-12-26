@@ -1315,8 +1315,11 @@ it("chief correspondence prepares one message per task and recipient and keeps d
   expect((await tool(run, "correspondence", { op: "send", id })).body.code).toBe("APPROVAL_REQUIRED");
   const other = await session("aie_wren", owner.email);
   expect((await tool(other, "correspondence", { op: "send", id })).body.code).toBe("CORRESPONDENCE_NOT_YOURS");
+  // A scheduled turn may write one too, but with auto-send off it still goes nowhere without a yes.
   const scheduled = await session("aie_wren", owner.email, "SCHEDULE");
-  expect((await tool(scheduled, "correspondence", message)).body.code).toBe("PARTNER_TASK_REQUIRED");
+  const later = await tool(scheduled, "correspondence", { ...message, to: "later@example.test" });
+  expect(later.body).toMatchObject({ ok: true, sent: false, approval_required: true });
+  expect((await tool(scheduled, "correspondence", { op: "send", id: later.body.id })).body.code).toBe("APPROVAL_REQUIRED");
 });
 
 it.each([false, true])("chief correspondence executes once and reports delivery honestly (simulated=%s)", async (simulated) => {
