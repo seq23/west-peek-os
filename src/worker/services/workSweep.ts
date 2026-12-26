@@ -494,13 +494,23 @@ export function blockReasonKey(a: { why: string; refusal: string | null }): stri
  * chief emailed the partner a second request for the approval the preview email had already asked for. The chief still
  * watches it; the turn says what it is, and `partnerAlreadyAsked` refuses the second email.
  */
-function partnerWaitWords(card: Pick<SweepCard, "id" | "title">, employee: string, asked: string): string {
+async function otherOpenAsks(env: Env, cardId: string, asked: string): Promise<string> {
+  const rows = await env.WP_OS_DB.prepare(
+    `SELECT id, title, state FROM work_card WHERE lower(trim(requested_by_email)) = ?1 AND id <> ?2 AND state NOT IN ('DONE', 'CANCELLED')
+      ORDER BY created_at ASC LIMIT 10`,
+  ).bind(asked.trim().toLowerCase(), cardId).all<{ id: string; title: string; state: string }>();
+  const list = rows.results ?? [];
+  return list.length ? `Their other open asks, check each is moving: ${list.map((r) => `"${r.title}" (${r.id}, ${r.state})`).join("; ")}.` : "";
+}
+
+function partnerWaitWords(card: Pick<SweepCard, "id" | "title">, employee: string, asked: string, others: string): string {
   const name = partnerByEmail(asked)?.firstName ?? "the partner";
   return [
     `NORMAL PARTNER WAIT — watch it, nothing is broken. "${card.title}" (${card.id}, owner ${employee}) is built and waits for ${name}'s word on the preview.`,
     `The preview email already asked ${name}, and its reminders go by themselves. Do not email ${name} about this card: no second request for the approval, before or after the answer. A note to ${name} from this turn is refused.`,
     `Do this: check that the preview link opens, the pull request is still open, and the preview email really went to ${name}. If any of these is broken, route the fix to Porter. All fine is not "nothing to do": the wait stays yours until ${name} replies, the change is live, or the confirmation is sent. This turn stays open and you are asked to check again.`,
-  ].join("\n\n");
+    others,
+  ].filter(Boolean).join("\n\n");
 }
 
 export async function handStuckToChief(
@@ -518,7 +528,7 @@ export async function handStuckToChief(
   const repairId = a.repairId ?? (await ourSideRepair(env, card));
   // A preview wait is a quiet watch, never read as stuck work (#823); anything stuck is read for whose it is.
   const chief = a.after ? "aie_wren" : a.partnerWait ? stuckChiefFor(card) : await chiefForStuckCard(env, card, { why: a.why, detail: a.detail, reason });
-  const words = a.partnerWait ? partnerWaitWords(card, a.employee, a.partnerWait) : [
+  const words = a.partnerWait ? partnerWaitWords(card, a.employee, a.partnerWait, await otherOpenAsks(env, card.id, a.partnerWait)) : [
     a.after ? `${a.after} Do not email Scooter about it: what he hears comes from Walker.` : "",
     a.quiet
       ? `QUIET CARD — yours to tail until it is DONE. "${card.title}" (${card.id}, owner ${a.employee}) is open and nothing has moved on it since ${a.quiet}. Do not send a partner a reminder about it.`
@@ -590,7 +600,7 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   ).bind(cardId, to).first<{ id: string }>();
   if (open?.id) return { ok: true, card: open.id, already: true } as const;
   const wait = await (await import("./webPropertyChange")).previewAskStands(env, cardId);
-  const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait)}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
+  const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait, await otherOpenAsks(env, cardId, wait))}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
     `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is ${card.state === "BLOCKED" ? "blocked" : "open and not moving"}.`,
     `Their note:\n${parsed.data.words}`,
     "Find the cause, send a fault in the repository's code to Porter with file_repair, and tell the partner what is happening and when to expect it.",
@@ -621,8 +631,10 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
       ORDER BY c.blocked_at ASC LIMIT ?2`,
   ).bind(dayAgo, limit, PARTNER_SESSION_KIND).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
   let n = 0;
-  const { previewAskStands } = await import("./webPropertyChange");
+  const { previewAskStands, resendMissingPreview } = await import("./webPropertyChange");
   for (const card of cards.results ?? []) {
+    // The preview email that should be there goes first; what the chief is handed is read off the record after it.
+    if ((await resendMissingPreview(env, card.id, now).catch(() => null))?.wait) continue;
     const partnerWait = await previewAskStands(env, card.id).catch(() => null);
     if (await handStuckToChief(env, card, { ...(await stuckFacts(env, card)), partnerWait }, now).catch(() => false)) n++;
   }
