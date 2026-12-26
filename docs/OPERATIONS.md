@@ -46,6 +46,14 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   later, then no more (none when that chief's reminders are off). A lane fault on Scooter's card counts as ours. A
   spend-setting stop, and a stop only the asker can clear, keep their own mail. A status line the mail service refused
   goes on the next sweep (`work_card_notice`, causes `status:<reason>` and `followup:<reason>`).
+- **The day-1 note to Scooter** (`src/worker/services/dayOneReask.ts`): a card blocked `who=SCOOTER` for 24 to 36 h,
+  with no reminder sent yet, gets one note from Wren in the card's thread; the day-2, 7 and 14 reminders are unchanged.
+  A card the system blocks again gets no second note: that needs a person to have answered since the first.
+  None when Wren's reminders are off, he gave a date he is back, the card is held or answered, or the stop is ours.
+  TLC and Rooms cards get none unless money or a lock-in turns on his answer. Wren's model reads that; unread means no
+  note (asked again after 3 h), except on a sponsor decision or the spend setting. A plain card may carry "If you'd
+  like, I'll go with X", written on the card too; nothing acts on it until he answers. A failure shows as
+  `work_card.reask_not_emailed` on the card.
 - **A fault another try cannot change** (`deterministicFault`, `src/shared/work/stuckAlarm.ts`): a failed git or
   worktree command, a missing file or program (ENOENT) and a schema error block on the first try. A 429, a 5xx, a
   timeout, a lost connection and a held git lock are still tried three times. A push the repository refused also
