@@ -177,8 +177,9 @@ jobs:
     # THE FULL LANE: every push to main, every night, every dispatch. Never a pull request.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    # Normal: ~4–5 minutes a shard; p90 5m30s over the 12 runs of 22–24 Nov 2026. 12 is twice that.
-    timeout-minutes: 12
+    # Normal: ~6–10 minutes a shard by 26 Dec 2026 (shard 7: 8m and 10m on green runs af4889e and 33e3d88, then cut at 12m
+    # twice on 6234e67 while still passing, so the deploy was skipped). 25 is about 2.5x the slowest green shard.
+    timeout-minutes: 25
     permissions:
       contents: read
     strategy:
