@@ -450,7 +450,7 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "file_repair") return fileRepair(args, { workspace, signal, env, repair: workerDeps.repair ?? NIGHT_REPAIR });
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
-    // The Worker decides who and on whose words (Wren, a partner's turn, quoted words); only then does the Mac land.
+    // The Worker decides who and on whose words (Wren on a partner's turn, Walker on Scooter's; quoted words); only then does the Mac land.
     if (tool === "land_pr") {
       const allowed = await workspace("land_pr", args ?? {}, signal);
       if (allowed?.ok !== true) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };

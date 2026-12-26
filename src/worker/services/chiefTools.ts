@@ -131,7 +131,7 @@ const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites")
 const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
 const workerSchema = leaseSchema.extend({ tool: z.literal("hand_to_worker"), args: z.object({ task: z.string().trim().min(3).max(8000) }).strict() }).strict();
 const LAND_REPOS = [OS_REPO, ...WEB_PROPERTIES.map((site) => site.repo)] as [string, ...string[]];
-// Wren lands a green pull request with the partner's own words (F7). The Worker decides whether she may; the Mac's
+// A chief lands a green pull request with the partner's own words (F7). The Worker decides whether they may; the Mac's
 // scripts/chiefs/land.mjs runs ~/bin/land, which still holds every one of its own stops.
 const landSchema = leaseSchema.extend({ tool: z.literal("land_pr"), args: z.object({ pr: z.number().int().positive().max(1_000_000), words: z.string().trim().min(3).max(600), repo: z.enum(LAND_REPOS).optional() }).strict() }).strict();
 // The file's bytes ride in as base64; the type and size are decided on those bytes (effects/chiefDriveUpload.ts).
@@ -217,7 +217,8 @@ async function chiefOnLease(env: Env, input: Lease) {
  * nothing of this chief's own partner may reach the answer: the turn keeps only its own progress record (save_ask) and
  * the firm-only note to the partners (tell_partner). Every account, mail, calendar, Drive, browser, team and worker
  * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply. Landing a pull request
- * reads nothing of anyone's (the repo is public), so a partner who asks Wren to ship gets it shipped (F7).
+ * reads nothing of anyone's (the repo is public), so a partner who asks Wren to ship gets it shipped (F7). Walker's
+ * `land_pr` still refuses Sequoia's turn in its own case below.
  */
 export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails", "remember_fact", "live_data_add", "land_pr", "land_status"];
 async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
@@ -650,10 +651,13 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       return reply({ ok: true, private: isPrivate });
     }
     if (input.tool === "land_pr") {
-      // Wren only and never a hand-off (checkChiefToolCall). Here: a turn a partner wrote, and their own words.
+      // Never a hand-off (checkChiefToolCall). Here: a turn a partner wrote, and their own words. Walker is Scooter's chief:
+      // he lands on Scooter's own turn only, never on Sequoia's words and never on a schedule (turnPartner is null there).
       const { pr, words, repo = OS_REPO } = input.args as { pr: number; words: string; repo?: string };
       if (words.split(/\s+/).length < 3) return refused("LAND_WORDS_TOO_SHORT", 400);
-      if (!(await turnPartner(ctx.env, input, chief))) return refused("LAND_NEEDS_PARTNER_TURN", 403);
+      const partner = await turnPartner(ctx.env, input, chief);
+      if (!partner) return refused("LAND_NEEDS_PARTNER_TURN", 403);
+      if (chief !== "aie_wren" && partner.email.toLowerCase() !== SCOOTER_EMAIL) return refused("LAND_NEEDS_SCOOTERS_TURN", 403);
       if (!(await partnerWrote(ctx.env, input.run_id, words))) return refused("LAND_WORDS_NOT_THEIRS", 403);
       await appendEvent(ctx.env, { eventType: "chief.land_requested", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
         objectId: input.run_id, payload: { pr, words, repo } });

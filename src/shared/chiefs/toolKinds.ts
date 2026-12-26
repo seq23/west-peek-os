@@ -30,8 +30,9 @@ export type ChiefToolName = keyof typeof CHIEF_TOOL_KINDS;
 /** The tools that run on the Mac and never reach the Worker's dispatcher; they report through `local_action`. */
 export const LOCAL_ACTIONS = ["browser_open", "browser_read", "browser_act", "worker_result", "land_status"] as const;
 
-/** Only Wren (the team manager) may call these (TEAM_MANAGER_REQUIRED). */
-export const WREN_ONLY_TOOLS: readonly string[] = ["approve", "change_agent_limits", "land_pr", "land_status"];
+/** Only Wren (the team manager) may call these (TEAM_MANAGER_REQUIRED). Landing is both chiefs', with a narrower turn for
+ *  Walker (chiefTools.ts `land_pr`: Scooter's own email or page turn). */
+export const WREN_ONLY_TOOLS: readonly string[] = ["approve", "change_agent_limits"];
 
 /** Refused on a hand-off (PARTNER_YES_REQUIRED, chiefMayChange; docs/AUTHORITY_MODEL.md). Wren's card verbs are hers on any turn (audit F5). */
 export const PARTNER_YES_TOOLS: readonly string[] = [

@@ -8519,3 +8519,13 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Not built: Walker's `land_deploy` (no path takes Scooter's words as his yes to merge or deploy, so he asks Wren);
   posting with no tap (Auto-send ships off); a social tool of its own (a social post is a `post` press in the browser).
 - UNPROVEN: the real reader has not judged a real page, and no chief has posted, sent or signed with it.
+
+## Walker lands a green pull request on Scooter's own words (26 Dec 2026)
+
+- Her ask: "i wnat my full agnts to be albe to publish and send" and "do all of this now that is still to build".
+- Built: `land_pr` and `land_status` are no longer Wren-only (`src/shared/chiefs/toolKinds.ts`); Walker is held to
+  Scooter's own email or page turn (`LAND_NEEDS_SCOOTERS_TURN`, `src/worker/services/chiefTools.ts`). Same Mac path and
+  the same stops as Wren's. Walker's `land_deploy` marked have and pinned held. Tests in `tests/chiefLand.test.ts`.
+  This supersedes the "Not built" line about Walker's `land_deploy` in the entry above.
+- UNPROVEN: neither chief has landed a real pull request with it.
+

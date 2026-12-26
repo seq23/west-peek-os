@@ -712,10 +712,26 @@
         ]
       },
       "land_deploy": {
-        "state": "missing",
-        "due": "2027-01-08",
-        "loop_title": "Wren and Walker: land and deploy a green pull request themselves (F7)",
-        "why": "land_pr and land_status are Wren's only (WREN_ONLY_TOOLS), so Walker asks Wren to land. No path takes Scooter's words as Walker's yes to merge or deploy."
+        "state": "have",
+        "note": "land_pr, only on a turn from Scooter's own email or page with his words as the yes; never a scheduled or handed-off turn, never on Sequoia's words. Mac only, review class none or outreach only, not yet proven by a real land",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "return refused(\"LAND_NEEDS_SCOOTERS_TURN\", 403);"
+          },
+          {
+            "path": "src/worker/services/chiefLand.ts",
+            "shows": "export async function partnerWrote"
+          },
+          {
+            "path": "scripts/chiefs/land.mjs",
+            "shows": "export function createChiefLand"
+          },
+          {
+            "path": "tests/chiefLand.test.ts",
+            "shows": "lets Walker land on Scooter's own page turn and his own email turn"
+          }
+        ]
       },
       "live_data_write": {
         "state": "have",

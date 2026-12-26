@@ -13,7 +13,7 @@ import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
-/** Her words 25 Dec 2026: "i wnat my full agnts to be albe to publish and send". Wren lands a green PR on a partner's words, never her own. */
+/** Her words 25 Dec 2026: "i wnat my full agnts to be albe to publish and send". Wren lands a green PR on a partner's words, Walker on Scooter's own; never the chief's. */
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!.email;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!.email;
@@ -53,7 +53,12 @@ async function session(chief: "wren" | "walker", user: string, message: string, 
   });
   await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1")
     .bind(runId, device, new Date().toISOString()).run();
-  await env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id = ?2, source = ?3 WHERE work_card_id = ?1").bind(id, runId, source).run();
+  // A hand-off turn is a page turn whose card carries the chief.handoff mark: partner_session holds no HANDOFF source.
+  if (source === "HANDOFF") {
+    await env.WP_OS_DB.prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json) VALUES (?1,'chief.handoff','ai_employee','aie_wren','work_card',?2,'west-peek','{}')")
+      .bind(`evt_${crypto.randomUUID()}`, id).run();
+  }
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id = ?2, source = ?3 WHERE work_card_id = ?1").bind(id, runId, source === "HANDOFF" ? "PAGE" : source).run();
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', requested_by_email = COALESCE(?2, requested_by_email) WHERE id = ?1").bind(id, asker).run();
   return runId;
 }
@@ -98,15 +103,38 @@ describe("the Worker decides who may land, and on whose words", () => {
     expect(await tool(run, "land_pr", { pr: 12, words: "ship the" })).toMatchObject({ status: 400, body: { code: "LAND_WORDS_TOO_SHORT" } });
   });
 
-  it("refuses Walker, with or without the words", async () => {
+  it("lets Walker land on Scooter's own page turn and his own email turn, and read where it stands", async () => {
+    for (const source of ["PAGE", "EMAIL"]) {
+      const run = await session("walker", scooter, ASK, source);
+      const before = await landed();
+      expect(await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).toMatchObject({ status: 200, body: { ok: true } });
+      expect(await landed()).toBe(before + 1);
+      expect((await tool(run, "local_action", { action: "land_status", phase: "check" })).body.ok).toBe(true);
+    }
+  });
+
+  it("refuses Walker on Sequoia's turn: Walker lands on Scooter's words only", async () => {
+    const run = await session("walker", scooter, ASK, "EMAIL", owner);
+    const before = await landed();
+    expect(await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).toMatchObject({ status: 403, body: { code: "LAND_NEEDS_SCOOTERS_TURN" } });
+    expect(await landed()).toBe(before);
+  });
+
+  it("refuses Walker on a scheduled or handed-off turn, though he may change things on a scheduled one", async () => {
+    // A schedule is a change turn for Walker, so the land's own partner-turn stop is what refuses it.
+    for (const [source, code] of [["SCHEDULE", "LAND_NEEDS_PARTNER_TURN"], ["HANDOFF", "PARTNER_YES_REQUIRED"]]) {
+      const run = await session("walker", scooter, ASK, source);
+      const before = await landed();
+      expect(await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).toMatchObject({ status: 403, body: { code } });
+      expect(await landed()).toBe(before);
+    }
+  });
+
+  it("refuses Walker without words Scooter wrote", async () => {
     const run = await session("walker", scooter, ASK);
     const before = await landed();
-    expect((await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).body.code).toBe("TEAM_MANAGER_REQUIRED");
-    const status = { action: "land_status", phase: "check" };
-    expect((await tool(run, "local_action", status)).body.code).toBe("TEAM_MANAGER_REQUIRED");
+    expect((await tool(run, "land_pr", { pr: 12, words: "merge the speaker page fix" })).body.code).toBe("LAND_WORDS_NOT_THEIRS");
     expect(await landed()).toBe(before);
-    const wren = await session("wren", owner, ASK);
-    expect((await tool(wren, "local_action", status)).body.ok).toBe(true);
   });
 
   it("refuses a turn no partner asked for", async () => {

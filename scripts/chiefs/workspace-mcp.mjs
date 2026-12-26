@@ -210,12 +210,12 @@ server.registerTool("worker_result", {
 }, (args) => request("worker_result", args));
 
 server.registerTool("land_pr", {
-  description: "Wren only, on a turn a partner wrote: land a green pull request in seq23/west-peek-os, or in one of the West Peek site repos named in repo, that the partner asked you to ship (their own words from this turn, quoted whole, in words). Refused when a check is not green, when its Review class is money, private-data, delete, store or launch (the partner lands those), or when the words are not theirs. It starts the land and returns: say it landed only after land_status says landed.",
+  description: "Wren on a turn a partner wrote, Walker only on Scooter's own email or page turn (never a scheduled turn): land a green pull request in seq23/west-peek-os, or in one of the West Peek site repos named in repo, that the partner asked you to ship (their own words from this turn, quoted whole, in words). Refused when a check is not green, when its Review class is money, private-data, delete, store or launch (the partner lands those), or when the words are not theirs. It starts the land and returns: say it landed only after land_status says landed.",
   inputSchema: { pr: z.number().int().min(1).max(1_000_000), words: z.string().min(3).max(600), repo: z.enum(LAND_REPOS).optional() },
 }, (args) => request("land_pr", args));
 
 server.registerTool("land_status", {
-  description: "Wren only: where a land started with land_pr (same pr and repo) stands (none, running, landed, failed or unknown), with the end of its log. Only landed means it merged and was checked; failed and unknown mean tell the partner what the log says.",
+  description: "Where a land started with land_pr (same pr and repo) stands (none, running, landed, failed or unknown), with the end of its log. Only landed means it merged and was checked; failed and unknown mean tell the partner what the log says.",
   inputSchema: { pr: z.number().int().min(1).max(1_000_000), repo: z.enum(LAND_REPOS).optional() },
 }, (args) => request("land_status", args));
 

@@ -189,10 +189,11 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
     fund deck (`NEEDS_BOTH_PARTNERS`) or about an investor (`ABOUT_AN_INVESTOR`). A model reads the words on the
     first-read lanes (never a free model); with no reading nothing is saved (`NOT_READ`), and an unreadable LP list
     saves nothing (`LP_LIST_UNREADABLE`).
-- **Wren lands a green pull request (26 Dec 2026; `services/chiefLand.ts`, `scripts/chiefs/land.mjs`).** `land_pr`
+- **A chief lands a green pull request (26 Dec 2026; `services/chiefLand.ts`, `scripts/chiefs/land.mjs`).** `land_pr`
   takes a PR number, a repo (this one by default, or a West Peek site in `LAND_REPOS`) and at least three words the
   partner wrote in the current message, which go to `~/bin/land <pr> --owner=<words>`.
-  - The Worker refuses Walker (`TEAM_MANAGER_REQUIRED`), a turn no partner asked for, and words the partner did not
+  - Wren and Walker hold it. The Worker refuses a turn no partner asked for (`LAND_NEEDS_PARTNER_TURN`, a schedule
+    included), Walker on anyone's turn but Scooter's (`LAND_NEEDS_SCOOTERS_TURN`), and words that partner did not
     write (`LAND_WORDS_NOT_THEIRS`): quoted earlier mail and the system's own lines do not count. Each yes is a
     `chief.land_requested` event.
   - The Mac then refuses a PR that is closed, a draft, has no checks or a check not green, or whose body is not
