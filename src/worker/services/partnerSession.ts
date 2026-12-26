@@ -23,7 +23,7 @@ import { operatingStopped } from "./chiefControls";
 import { ACTION_REQUIRED } from "../../shared/email/execEmail";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
-import { abandonRun, parkRun, readRun, type SeatRunRow } from "../ai/subscriptionSeats";
+import { abandonRun, parkRun, readRun, withdrawUntouchedRun, type SeatRunRow } from "../ai/subscriptionSeats";
 import { redactInputs } from "../ai/scrub";
 import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
@@ -1036,6 +1036,37 @@ export async function steerChiefAfterApproval(env: Env, cardId: string, approval
   ]);
   const parked = await parkSession(env, card, (await readSession(env, cardId))!, "the owner's approval");
   return parked.parked ? parked.runId : null;
+}
+
+/**
+ * NEW WORDS FROM THE OTHER CHIEF ON A STUCK TURN ALREADY OPEN (26 Dec 2026). They were dropped while the caller was told
+ * "already". They join the turn's request, where the first note sits, never `corrections_json`: that column is a partner's
+ * own words. A session is parked with them at once. A run on the Mac cannot be handed new words, so then nothing is
+ * stored and the caller is told. The run count is kept, so two chiefs passing notes cannot run for ever.
+ */
+export async function addChiefNote(env: Env, cardId: string, fromName: string, words: string): Promise<{ ok: true; already?: true } | { ok: false; reason: string }> {
+  const card = await sessionCard(env, cardId);
+  const row = await readSession(env, cardId);
+  if (!card || !row) return { ok: false, reason: "The turn has no session." };
+  if (`${row.request_text}\n\n`.includes(`Their note:\n${words}\n\n`)) return { ok: true, already: true };
+  if (await env.WP_OS_DB.prepare("SELECT held_at FROM work_card WHERE id = ?1").bind(cardId).first<string>("held_at")) return { ok: false, reason: "The turn is on hold." };
+  const run = row.current_run_id ? await readRun(env, row.current_run_id) : null;
+  const queued = run?.status === "QUEUED";
+  if (run && !queued && run.status !== "ABANDONED" && row.applied_run_id !== run.id) return { ok: false, reason: "A session is already running on the turn and cannot take new words. Try again when it ends." };
+  const runs = Math.max(0, row.run_count - (queued ? 1 : 0));
+  if (runs >= MAX_SESSION_RUNS) return { ok: false, reason: "The turn has used every session it may have." };
+  if (run && queued && !(await withdrawUntouchedRun(env, run.id, `New words from ${fromName}; the session restarts with them.`))) return { ok: false, reason: "The turn's session was just taken by a machine. Try again when it ends." };
+  const text = `${row.request_text}\n\nMORE from ${fromName}, added while this turn was open. Their note:\n${words}`;
+  const wrote = await env.WP_OS_DB.prepare("UPDATE partner_session SET request_text = ?2, run_count = ?3 WHERE work_card_id = ?1 AND request_text = ?4 AND current_run_id IS ?5")
+    .bind(cardId, text, runs, row.request_text, row.current_run_id).run();
+  if (!wrote.meta.changes) return { ok: false, reason: "The turn moved at the same moment. Try again." };
+  const parked = await parkSession(env, card, (await readSession(env, cardId))!, `new words from ${fromName}`);
+  if (!parked.parked) {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET request_text = ?2 WHERE work_card_id = ?1 AND request_text = ?3").bind(cardId, row.request_text, text).run();
+    return { ok: false, reason: parked.reason };
+  }
+  await env.WP_OS_DB.prepare("UPDATE work_card SET work_attempts = 0, lease_until = NULL, block_reason = NULL WHERE id = ?1").bind(cardId).run();
+  return { ok: true };
 }
 
 export async function redirectSession(env: Env, cardId: string, words: string, from: string, onThread: string | null = null): Promise<{ abandoned: string | null; runId: string | null; note: boolean } | null> {

@@ -141,7 +141,7 @@ export async function chiefReopenCard(env: Env, chief: ChiefActor, args: { card_
 }
 
 /** The developer's firm_user ids (people holding the role who are partners on the registry). */
-async function developers(env: Env) {
+export async function developers(env: Env) {
   const rows = await env.WP_OS_DB.prepare(
     "SELECT fu.id FROM firm_user fu JOIN firm_user_role fur ON fur.firm_user_id = fu.id JOIN role r ON r.id = fur.role_id WHERE r.key = ?1 AND fu.status = 'ACTIVE'",
   ).bind(DEVELOPER_ROLE).all<{ id: string }>();
