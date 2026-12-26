@@ -28,6 +28,7 @@ import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
+import { type GateKind, type OutboundGate, kindApproved, readOutbound, recordGate, unapprovedLine } from "./outboundGate";
 import { chiefCalendarEventRequest, chiefMailboxRequest } from "../effects/chiefGoogleWorkspace";
 import { executeChiefReply, executeChiefRsvp } from "../effects/executor";
 import type { Env } from "../env";
@@ -129,18 +130,39 @@ export function replyRecipients(header: (name: string) => string, own: string, r
   return { to, cc };
 }
 
+type Part = { mimeType?: string; body?: { data?: string }; parts?: Part[] };
+/** Their words, from the first text/plain part (Gmail sends it base64url). Pure. */
+export function plainText(part: Part | undefined): string {
+  if (!part) return "";
+  if (part.mimeType === "text/plain" && part.body?.data) {
+    const bytes = Uint8Array.from(atob(part.body.data.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+  for (const child of part.parts ?? []) { const text = plainText(child); if (text) return text; }
+  return "";
+}
+
 /** "Re: " once. Pure. */
 export function replySubject(subject: string): string {
   const s = subject.replace(/[\r\n]+/g, " ").trim();
   return /^re:/i.test(s) ? s : `Re: ${s || "(no subject)"}`;
 }
 
+const KIND_WORDS: Record<GateKind, string> = { sponsor_follow_up: "sponsor follow-up", sponsor_pitch: "sponsor pitch", meeting_scheduling: "scheduling reply",
+  information_answer: "answer to a question", introduction: "introduction", event_logistics: "event logistics reply", thank_you: "thank-you", other: "reply of its own kind" };
+
 /** Why this reply needs a tap, or none. Pure: the caller supplies what it read. */
-export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBrokerage: boolean; lpNamed: boolean; lpListReadable: boolean; words: string; newPeople: readonly string[] }) {
+export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBrokerage: boolean; lpNamed: boolean; lpListReadable: boolean; words: string; gate: Pick<OutboundGate, "read" | "passed" | "kind" | "both" | "lpOrBrokerage" | "why">; kindApproved: boolean }) {
   const why: string[] = [];
-  const lpOrBrokerage = input.aboutLpOrBrokerage || input.lpNamed || !input.lpListReadable || (LP_OR_BROKERAGE.test(input.words) || /@spry\.vc\b/i.test(input.words));
+  const lpOrBrokerage = input.aboutLpOrBrokerage || input.lpNamed || !input.lpListReadable || input.gate.lpOrBrokerage || (LP_OR_BROKERAGE.test(input.words) || /@spry\.vc\b/i.test(input.words));
   if (lpOrBrokerage) why.push("it is about an LP or a brokerage, so it waits for Sequoia's yes");
-  if (input.newPeople.length) why.push(`first email to ${input.newPeople.join(", ")}, so the draft is shown first`);
+  const { gate } = input;
+  if (!gate.read) why.push("the outgoing check could not read it, so both partners say yes");
+  else {
+    if (!gate.passed) why.push(`the outgoing check held it: ${gate.why}`);
+    if (gate.both) why.push("it is about money, a lock-in or the fund deck, so both partners say yes");
+    else if (!input.kindApproved) why.push(`first ${KIND_WORDS[gate.kind]} from this chief, so the draft is shown first`);
+  }
   if (!input.autoSend) why.push("auto-send is off");
   return { lpOrBrokerage, why };
 }
@@ -153,9 +175,8 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   const box = await ownMailbox(env, chief, args.account);
   if ("refusal" in box) return { ok: false, code: box.refusal } as const;
   const { own, token } = box;
-  const wanted = ["From", "To", "Cc", "Reply-To", "Subject", "Message-ID", "References"].map((h) => `metadataHeaders=${h}`).join("&");
-  const response = await chiefMailboxRequest(token, `messages/${args.message_id}?format=metadata&${wanted}`);
-  const got = await response.json().catch(() => null) as (Answered & { snippet?: string; payload?: { headers?: Header[] } }) | null;
+  const response = await chiefMailboxRequest(token, `messages/${args.message_id}?format=full`);
+  const got = await response.json().catch(() => null) as (Answered & { snippet?: string; payload?: Part & { headers?: Header[] } }) | null;
   if (!response.ok || !got?.threadId) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" } as const;
   const headers = got.payload?.headers ?? [];
   const header = (name: string) => headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
@@ -168,45 +189,52 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   const subject = replySubject(header("subject"));
   const references = [...new Set([...header("references").split(/\s+/).filter((r) => /^<[^<>\s]+>$/.test(r)), messageId])].slice(-20);
 
-  // Who has this mailbox never written to? Checked in its own Sent mail; a check that fails counts as never.
-  const newPeople: string[] = [];
-  for (const address of [...to, ...cc]) {
-    const sent = await chiefMailboxRequest(token, `messages?maxResults=1&q=${encodeURIComponent(`in:sent to:${address}`)}`);
-    const body = await sent.json().catch(() => null) as { messages?: unknown[] } | null;
-    if (!sent.ok || !body?.messages?.length) newPeople.push(address);
-  }
   const lps = await committedLps(env, HOME_FIRM_SCOPE);
   const words = [subject, got.snippet ?? "", args.body, ...to, ...cc].join("\n");
   const lpNamed = lps.readable ? committedLpNamedIn([words], lps.names) !== null : false;
   // On-demand replies and the watch use the same owner-controlled sending policy.
   const autoSend = await autoSendOn(env, chief);
-  const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, newPeople });
+  const gate = await readOutbound(env, { chief, to, cc, subject, body: args.body, theirs: plainText(got.payload) || (got.snippet ?? "") }, HOME_FIRM_SCOPE);
+  const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, gate, kindApproved: await kindApproved(env, chief, gate.kind) });
 
   const id = `crp_${crypto.randomUUID()}`;
+  const forWhom = PARTNERS.find((p) => p.email.toLowerCase() === own)?.firstName ?? OWNER.firstName;
+  const body = tap.why.length ? args.body : `${args.body}\n\n${unapprovedLine(chief, forWhom)}`;
   const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
       to_json, cc_json, subject, body, why_tap, watch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`)
     .bind(id, chief, card, own, args.message_id, got.threadId, messageId, JSON.stringify(references), JSON.stringify(to), JSON.stringify(cc),
-      subject, args.body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0).run();
+      subject, body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0).run();
   if (!added.meta.changes) return { ok: false, code: "REPLY_ALREADY_PREPARED" } as const;
+  await recordGate(env, id, chief, "reply", gate);
 
   if (!tap.why.length) {
     const sent = await sendReply(env, id);
     return { ...sent, how: "auto-send" };
   }
   // The tap goes to the mailbox's own partner; an LP or brokerage reply goes to the owner (her ruling, 17 Dec 2026).
-  const approver = tap.lpOrBrokerage ? OWNER.email.toLowerCase() : own;
-  const asked = await requestChiefApproval(env, {
-    chief, cardId: null, kind: "send", approver,
-    action: { reply: id, from: own, to, cc, subject, body: args.body },
-    effect: { kind: "chief_reply", id, preview: { from: own, to: to.join(", "), cc: cc.join(", ") || null, subject, body: args.body } },
-    what: `Reply from ${own} to ${to.join(", ")}${cc.length ? ` (cc ${cc.join(", ")})` : ""}: ${subject}`,
-  });
-  if (!asked.ok) {
-    await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'FAILED', failure = 'APPROVAL_COULD_NOT_ASK' WHERE id = ?1").bind(id).run();
-    return { ok: false, code: "APPROVAL_COULD_NOT_ASK" } as const;
+  // Money, a lock-in or the fund deck asks BOTH partners, and it goes only on the second yes.
+  const approvers = gate.both ? PARTNERS.map((partner) => partner.email.toLowerCase()) : [tap.lpOrBrokerage ? OWNER.email.toLowerCase() : own];
+  for (const approver of approvers) {
+    const asked = await requestChiefApproval(env, {
+      chief, cardId: null, kind: "send", approver,
+      action: { reply: id, from: own, to, cc, subject, body, ...(gate.both ? { for: approver } : {}) },
+      effect: { kind: "chief_reply", id, preview: { from: own, to: to.join(", "), cc: cc.join(", ") || null, subject, body } },
+      what: `Reply from ${own} to ${to.join(", ")}${cc.length ? ` (cc ${cc.join(", ")})` : ""}: ${subject}${gate.both ? " (needs both partners)" : ""}`,
+    });
+    if (!asked.ok) {
+      await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'FAILED', failure = 'APPROVAL_COULD_NOT_ASK' WHERE id = ?1").bind(id).run();
+      return { ok: false, code: "APPROVAL_COULD_NOT_ASK" } as const;
+    }
   }
-  const who = PARTNERS.find((p) => p.email.toLowerCase() === approver)?.firstName ?? "the partner";
+  const who = approvers.map((approver) => PARTNERS.find((p) => p.email.toLowerCase() === approver)?.firstName ?? "the partner").join(" and ");
   return { ok: true, id, sent: false, waiting_for_tap: who, why: tap.why, to, cc, subject } as const;
+}
+
+/** For mail that needs both partners: how many different partners have said yes. */
+export async function yesCount(env: Env, id: string): Promise<number> {
+  const row = await env.WP_OS_DB.prepare(`SELECT COUNT(DISTINCT COALESCE(approver_email, 'owner')) AS n FROM chief_action_approval
+      WHERE effect_kind = 'chief_reply' AND json_extract(action_json, '$.reply') = ?1 AND status IN ('APPROVED', 'USED')`).bind(id).first<{ n: number }>();
+  return row?.n ?? 0;
 }
 
 type ReplyRow = { id: string; chief_id: string; mailbox: string; thread_id: string; in_reply_to: string; references_json: string; to_json: string;
@@ -251,16 +279,25 @@ export async function sendReply(env: Env, id: string) {
 
 /** The partner tapped Approve (or Decline) on a reply's approval: send it now, or drop it. */
 export async function decideReply(env: Env, approvalId: string, approved: boolean) {
-  const row = await env.WP_OS_DB.prepare("SELECT id FROM chief_reply WHERE approval_id = ?1 AND state = 'WAITING'").bind(approvalId).first<string>("id");
-  if (!row) return null;
+  // Found through the approval's own action, not chief_reply.approval_id: when both partners are asked, that column only
+  // holds the second request.
+  const found = await env.WP_OS_DB.prepare(`SELECT r.id, COALESCE(g.both, 0) AS both FROM chief_action_approval a
+      JOIN chief_reply r ON r.id = json_extract(a.action_json, '$.reply') AND r.chief_id = a.chief_id
+      LEFT JOIN chief_gate g ON g.id = r.id
+      WHERE a.id = ?1 AND r.state = 'WAITING'`).bind(approvalId).first<{ id: string; both: number }>();
+  if (!found) return null;
+  const row = found.id;
   if (!approved) {
     await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'DECLINED' WHERE id = ?1 AND state = 'WAITING'").bind(row).run();
     return { ok: true, id: row, sent: false, declined: true } as const;
   }
+  if (found.both && await yesCount(env, row) < 2) return { ok: true, id: row, sent: false, waiting_other: true } as const;
+  await env.WP_OS_DB.prepare("UPDATE chief_reply SET approval_id = ?2 WHERE id = ?1 AND state = 'WAITING'").bind(row, approvalId).run();
   const sent = await sendReply(env, row);
   if (sent.sent) {
-    await env.WP_OS_DB.prepare("UPDATE chief_action_approval SET status = 'USED', used_at = ?2 WHERE id = ?1 AND status = 'APPROVED'")
-      .bind(approvalId, new Date().toISOString()).run();
+    await env.WP_OS_DB.prepare(`UPDATE chief_action_approval SET status = 'USED', used_at = ?2
+        WHERE status = 'APPROVED' AND effect_kind = 'chief_reply' AND json_extract(action_json, '$.reply') = ?1`)
+      .bind(row, new Date().toISOString()).run();
   }
   return sent;
 }

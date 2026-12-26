@@ -4,8 +4,8 @@ import { privateMaterialConstraint } from "../../shared/intake/askReading";
 import { cardReading } from "./askReading";
 import { ccAck, ccAsksIn, isOnlyACc, resolveCc } from "../../shared/work/ccPartners";
 import { approvingPartner, yourYesIsEnough } from "../../shared/work/partnerOwnership";
-import { firstReadOf, logDecision, propertyNamed, type FirstRead } from "./firstReadDecides";
-import { firstReadQuestions, whoGaveIt } from "./partnerUnderstood";
+import { firstReadOf, logDecision, PLAN_READER, planReadAgain, propertyNamed, type FirstRead } from "./firstReadDecides";
+import { firstReadQuestions, whoGaveIt, type SeatRead } from "./partnerUnderstood";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
 import { json, type RouteContext } from "../router";
@@ -21,7 +21,7 @@ import { isWaitingForMac, parkRun, readRun, type SeatRunRow } from "../ai/subscr
 import { PARTNERS, PREVIEW_PARTNER, partnerByEmail, type Partner } from "../../shared/registry/partners";
 import { sendOrPreview } from "./previewApproval";
 import type { SweepCard } from "./workSweep";
-import { hostsSentence, pagesHostsOf, readWebPropertyAsk, sitesOf, WEB_PROPERTIES, type WebPropertyAsk } from "../../shared/intake/webPropertyChange";
+import { hostsSentence, pagesHostsOf, partsFor, readWebPropertyAsk, sitesOf, WEB_PROPERTIES, type WebPropertyAsk } from "../../shared/intake/webPropertyChange";
 import { loadRegistry, recordRepoFacts, registryEntryFor } from "./webPropertyRegistry";
 import { outboundFilesFor } from "./workCardFiles";
 import { recordDnsWaits } from "./dnsWaits";
@@ -1927,6 +1927,7 @@ export async function applyReport(
   row: WebPropertyChangeRow,
   run: SeatRunRow,
   rules: Record<string, string>,
+  readAgain: SeatRead = PLAN_READER,
 ): Promise<RunOutcome> {
   await update(env, card.id, { current_run_id: null, last_report: (run.output_text ?? run.error ?? "").slice(0, 16000) });
 
@@ -2110,7 +2111,7 @@ export async function applyReport(
   }
 
   if (report.status === "unchanged") return applyUnchanged(env, card, row, report);
-  if (report.phase === "PLAN") return applyPlan(env, card, row, report, run.created_at);
+  if (report.phase === "PLAN") return applyPlan(env, card, row, report, run.created_at, readAgain);
   /*
    * A REBUILD THAT MOVED NOTHING IS NOT A PREVIEW (0244, 28 Sep 2026). Scooter wrote "I don't know
    * if people know they can scroll on the flyers"; the Mac's BUILD found the branch already had
@@ -2422,7 +2423,7 @@ async function applyUnchanged(env: Env, card: WebPropertyChangeCard, row: WebPro
   return { finished: false, blocked: true, progressed: false, detail: `nothing new in the materials; waiting on the same preview. ${why}` };
 }
 
-async function applyPlan(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport, parkedAt: string): Promise<RunOutcome> {
+async function applyPlan(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, report: LocalJobReport, parkedAt: string, readAgain: SeatRead): Promise<RunOutcome> {
   if (!report.document) {
     return { finished: false, blocked: false, progressed: false, detail: "PLAN came back without a plan document" };
   }
@@ -2508,7 +2509,7 @@ async function applyPlan(env: Env, card: WebPropertyChangeCard, row: WebProperty
    * and he wrote back: "The card says I approved the plan and answered the three decisions. I haven't." When his
    * own words ask for the plan or the questions before the build, the plan waits for his word, asks or none.
    */
-  if (await planWaitsForHim(env, card, `${fresh.request_text ?? ""}\n${fresh.ask ?? ""}`, new Date().toISOString())) {
+  if (await planWaitsForHim(env, card, `${fresh.request_text ?? ""}\n${fresh.ask ?? ""}`, new Date().toISOString(), readAgain)) {
     const why = await blockWithAsks(env, card, fresh, asks);
     return { finished: false, blocked: true, progressed: false, detail: why };
   }
@@ -2612,7 +2613,7 @@ export async function releasePlansNobodyNeedsToAnswer(env: Env): Promise<string[
     } catch {
       asks = [];
     }
-    if (!everyAskRecommended(asks) || (await planWaitsForHim(env, r, `${r.request_text ?? ""}\n${r.ask ?? ""}`, r.plan_filed_at, false))) continue;
+    if (!everyAskRecommended(asks) || (await planWaitsForHim(env, r, `${r.request_text ?? ""}\n${r.ask ?? ""}`, r.plan_filed_at, null))) continue;
     await env.WP_OS_DB.prepare(
       `UPDATE work_card
           SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL,
@@ -4281,14 +4282,18 @@ async function previewByFirstRead(env: Env, card: WebPropertyChangeCard, row: We
  * the keywords (`planFirstIn`) decide. The request's first read always exists by now or never will: the sweep waited
  * for it before the PLAN was ever parked (`claimNextCard`).
  */
-async function planWaitsForHim(env: Env, card: { id: string; firm_scope: string }, requestText: string, before: string | null, log = true): Promise<boolean> {
+async function planWaitsForHim(env: Env, card: { id: string; firm_scope: string }, requestText: string, before: string | null, readAgain: SeatRead | null): Promise<boolean> {
   const read = await firstReadOf(env, card.id, { until: before });
-  const keyword = planFirstIn(requestText);
   const said = read.state === "READ" ? read.decision.planApproved : null;
-  const waits = said === null ? keyword : !said;
-  const usable: FirstRead = said === null && read.state === "READ" ? { state: "ABSENT", messageId: read.messageId } : read;
-  if (log) {
-    const line = await logDecision(env, card, { what: "whether the plan waits for him", read: usable, firstRead: said === null ? null : said ? "approved" : "waits for him", keyword: keyword ? "waits for him" : "approved" });
+  // Left open by the first read: the model reads it again before any keyword. The release loop passes no reader and
+  // only reuses that answer, so both reach the same one.
+  const again = typeof said === "boolean" ? null : await planReadAgain(env, card, { messageId: read.messageId, text: requestText, read: readAgain });
+  const keyword = planFirstIn(requestText);
+  const by = typeof said === "boolean" ? "FIRST_READ" : again ? "READ_AGAIN" : "KEYWORD";
+  const waits = typeof said === "boolean" ? !said : again ? again.waitForHim : keyword;
+  if (readAgain) {
+    const words = (w: boolean) => (w ? "waits for him" : "approved");
+    const line = await logDecision(env, card, { what: "whether the plan waits for him", read, firstRead: by === "KEYWORD" ? null : words(waits), keyword: words(keyword), by });
     if (waits || keyword) await appendFinding(env, card.id, line);
   }
   return waits;
@@ -4299,27 +4304,39 @@ async function planWaitsForHim(env: Env, card: { id: string; firm_scope: string 
  * Top Barz). Before the first PLAN is parked, the property the first read named re-targets a single-repo job the door
  * filed elsewhere (or could not place). Null when nothing changes; a wait outcome while the read is still due.
  */
-async function retargetByFirstRead(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow): Promise<WebPropertyChangeRow> {
+async function retargetByFirstRead(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, readAgain: SeatRead): Promise<WebPropertyChangeRow> {
   if (row.phase !== "PLAN" || row.plan_filed_at || row.current_run_id) return row;
   if ((await readParts(env, card.id)).length > 0) return row;
   const read = await firstReadOf(env, card.id);
-  if (read.state === "ABSENT" && read.messageId) await logDecision(env, card, { what: "the site", read, firstRead: null, keyword: row.target_repo === UNRESOLVED_REPO ? "unresolved" : `${row.property_host ?? row.target_repo}` });
-  if (read.state !== "READ" || !read.decision.property) return row;
   const registry = await loadRegistry(env);
-  const named = propertyNamed(read.decision.property, registry);
+  const sites = (list: readonly string[]) => [...new Set(list.map((s) => propertyNamed(s, registry)))];
+  const first = read.state === "READ" && read.decision.sites ? sites(read.decision.sites) : null;
+  // THE SITES ARE OPEN when no first read gave a list every entry of which is a site we have (25 Dec 2026, D9).
+  const again = !first || first.includes(null) ? await planReadAgain(env, card, { messageId: read.messageId, text: `${row.request_text ?? ""}\n${row.ask ?? ""}`, read: readAgain }) : null;
+  const chosen = (again ? sites(again.sites) : (first ?? [])).filter((p) => p !== null);
   const current = row.target_repo === UNRESOLVED_REPO ? "unresolved" : `${row.property_host ?? row.target_repo}`;
-  if (!named || (named.repo === row.target_repo && named.host === row.property_host)) {
-    if (named) await logDecision(env, card, { what: "the site", read, firstRead: named.host, keyword: current });
+  const property = read.state === "READ" ? read.decision.property : null;
+  const many = new Set(chosen.map((p) => p.repo)).size > 1;
+  const named = many ? null : property ? propertyNamed(property, registry) : again && chosen.length === 1 ? chosen[0]! : null;
+  const by = again && (many || !property) ? "READ_AGAIN" : undefined;
+  if (!many && (!named || (named.repo === row.target_repo && named.host === row.property_host))) {
+    if (named) await logDecision(env, card, { what: "the site", read, firstRead: named.host, keyword: current, by });
+    else if (!again && read.state === "ABSENT" && read.messageId) await logDecision(env, card, { what: "the site", read, firstRead: null, keyword: current });
     return row;
   }
   const ask = readWebPropertyAsk(card.request_json) ?? null;
   if (!ask) return row;
-  await openWebPropertyChange(env, { cardId: card.id, ask: { ...ask, target_repo: named.repo, property_host: named.host, site: named.site, property_unresolved: false, parts: undefined }, firmScope: card.firm_scope });
-  // The card's title named the door's site ("Change westpeek.ventures: …"); it names the one he meant now.
+  // SEVERAL SITES → ONE PART EACH, the shape the door writes when it reads two.
+  const parts = many ? partsFor(chosen, ask.ask, registry) : [];
+  const target = many
+    ? { repo: parts.map((p) => p.repo).join(" + "), host: parts.map((p) => p.property_host).join(", "), site: parts.map((p) => p.site).join(", ") }
+    : named!;
+  await openWebPropertyChange(env, { cardId: card.id, ask: { ...ask, target_repo: target.repo, property_host: target.host, site: target.site, property_unresolved: false, parts: many ? parts : undefined }, firmScope: card.firm_scope });
+  // The card's title named the door's site ("Change westpeek.ventures: …"); it names the ones he meant now.
   if (row.property_host && card.title.startsWith(`Change ${row.property_host}:`)) {
-    await env.WP_OS_DB.prepare("UPDATE work_card SET title = ?2 WHERE id = ?1").bind(card.id, `Change ${named.host}:${card.title.slice(`Change ${row.property_host}:`.length)}`).run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET title = ?2 WHERE id = ?1").bind(card.id, `Change ${target.host}:${card.title.slice(`Change ${row.property_host}:`.length)}`).run();
   }
-  await appendFinding(env, card.id, await logDecision(env, card, { what: "the site", read, firstRead: named.host, keyword: current }));
+  await appendFinding(env, card.id, await logDecision(env, card, { what: "the site", read, firstRead: target.host, keyword: current, by }));
   return (await readWebPropertyChange(env, card.id)) ?? row;
 }
 
@@ -4330,6 +4347,7 @@ export async function runWebPropertyChangeCard(
   generateBanterReply: BanterReplyGenerator = defaultGenerateBanterReply,
   answerQuestion?: QuestionAnswerer,
   readIntent: ReplyIntentReader = defaultReadReplyIntent,
+  readAgain: SeatRead = PLAN_READER,
 ): Promise<RunOutcome> {
   const card: WebPropertyChangeCard = (await readSiteCard(env, sweepCard.id)) ?? sweepCard;
   let row = await readWebPropertyChange(env, card.id);
@@ -4353,7 +4371,7 @@ export async function runWebPropertyChangeCard(
   }
   if (row.phase === "DONE") return { finished: true, blocked: false, progressed: false, detail: doneSummary(row, await readParts(env, card.id)) };
   // WHICH SITE IS THE FIRST READ'S (19 Nov 2026, #542): before the first PLAN, the property it named re-targets the job.
-  row = await retargetByFirstRead(env, card, row);
+  row = await retargetByFirstRead(env, card, row, readAgain);
   if (row.target_repo === UNRESOLVED_REPO) {
     // "the site", and nothing recent to infer it from: the one question only they can answer.
     const why = await blockCard(env, card, {
@@ -4423,7 +4441,7 @@ export async function runWebPropertyChangeCard(
       return { finished: false, blocked: false, progressed: true, held: true, detail: `${row.phase} is ${where}.` };
     }
     if (run) {
-      const out = await applyReport(env, card, row, run, rules);
+      const out = await applyReport(env, card, row, run, rules, readAgain);
       return out;
     }
     await update(env, card.id, { current_run_id: null });
