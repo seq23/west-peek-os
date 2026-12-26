@@ -8356,3 +8356,15 @@ The approval screen ran the email into one paragraph and did not show the follow
   `tlcSendChecks.ts` is unchanged.
 - The swap offered 42 days out is switched off (`SWAP_CHECK_ON`), not removed.
 - Tests: `tests/tlcDropHandOver.test.ts`.
+
+## A fault that cannot change on a retry gets one try and one repair record (25 Dec 2026)
+
+- Her ask: "find a root fix for all of it so one day we wont need the tail and the chief of staff can handle and or
+  porter can handle". A Mac `git worktree add` failed the same way three times and the card asked a partner what Porter
+  should do differently. The partner email was stopped by the earlier our-side block reasons; this stops the retries.
+- `deterministicFault` (`src/shared/work/stuckAlarm.ts`): git, worktree, missing file or program and schema errors.
+  429, 5xx, timeouts, lost connections and a held git lock are excluded and still tried three times.
+- `src/worker/services/workSweep.ts`: such a fault, or a refused push, blocks on the first try. A fault writes one
+  `work_card.porter_repair_opened` event per signature; the chief ring names its id. No Productions partner notice.
+- Built: the record. Not built: anything that works the record by itself.
+- Tests: `tests/stuckDeterministicFault.test.ts` (fake sweep runners, fake mail). Not proven on a live card.

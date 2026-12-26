@@ -40,6 +40,14 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **Stops on our side** (`OUR_SIDE_REASONS`, `src/shared/work/blocks.ts`): `tried_and_could_not_finish`,
   `stopped_part_way`, `nothing_good_enough_to_send`, `the_brief_is_missing` block `who=ENGINEER` whatever the caller
   says, offer a plain retry only and send no partner email. The diagnosis stays in `block_raw` on the Work page.
+- **A fault another try cannot change** (`deterministicFault`, `src/shared/work/stuckAlarm.ts`): a failed git or
+  worktree command, a missing file or program (ENOENT) and a schema error block on the first try. A 429, a 5xx, a
+  timeout, a lost connection and a held git lock are still tried three times. A push the repository refused also
+  blocks on the first try.
+- **Porter's repair record**: one `work_card.porter_repair_opened` event per fault signature while a card carrying
+  it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
+  it, and the chief's stuck turn names the id. It is an event, not a card: nothing works it by itself yet. If it
+  cannot be written the card still stops once and no id is named.
 - **A scheduled duty** is a `scheduled_job` row of kind `EMPLOYEE_TASK` targeting an employee, plus a
   `job.job_key === "…"` branch in `services/jobs.ts` that opens the period's card (title-unique per
   week or month); the sweep works the card. Seed it with `INSERT … SELECT … WHERE NOT EXISTS`
