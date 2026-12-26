@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Every full-agent power is proven for Wren and Walker, or owed by a date (2026-12-25)
+
+- Her ask: "i wnat my full agnts to be albe to publish and send"; "do all of this now that is still to build". The
+  full-agents rule named a parity check per OS as not built.
+- Extends the capability check already here (`scripts/validate/every-chief-has-every-capability.mjs`) to 23 power ids.
+  Wren and Walker each: 17 held with proof, 6 missing with a due date: `tail_powers`, `any_turn`, `send_publish`,
+  `land_deploy` (2027-01-08), `memory`, `live_data_write` (2027-01-15).
+- New: the lists of held and owed ids are pinned in the check, so a power cannot be dropped or quietly moved to
+  missing; `--self-test`; its own CI step (`npm run validate:full-agents`).
+- A proof is text that must exist in a file. It shows the wiring is there, not that a chief has used it live.
+- Not built: any of the six missing powers.
+
 ## A deploy reopens a stopped card only when the part that failed changed (2026-12-25)
 
 - Stuck cards, D4: an unrelated Worker deploy reopened a card stopped by a Mac git step; it failed the same way and

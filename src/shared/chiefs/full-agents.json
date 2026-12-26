@@ -1,5 +1,5 @@
 {
-  "about": "WHAT A FULL AGENT CAN DO, AND WHERE WREN AND WALKER STAND ON EACH (the West Peek OS twin of boss-os src/shared/boss/full-agents.json; her ask 10 Dec 2026 that the chiefs are full agents, Claude first). Each capability, for each chief, is exactly one of: have (files that prove it, each still holding the named text), missing (an Open Loops row and a due day not yet past) or her_ruling (her own words withholding it). scripts/validate/every-chief-has-every-capability.mjs fails CI on anything else.",
+  "about": "WHAT A FULL AGENT CAN DO, AND WHERE WREN AND WALKER STAND ON EACH (the West Peek OS twin of boss-os src/shared/boss/full-agents.json; her ask 10 Dec 2026 that the chiefs are full agents, Claude first). Each capability, for each chief, is exactly one of: have (files that prove it, each still holding the named text), missing (a due day not yet past, and an Open Loops row: its id as loop once the row exists, or its title as loop_title) or her_ruling (her own words withholding it). scripts/validate/every-chief-has-every-capability.mjs fails CI on anything else. The power ids Boss OS lists are pinned in that script, so one cannot be dropped from this file.",
   "ruling": {
     "brain": "west-peek-ventures",
     "date": "2026-11-23",
@@ -11,10 +11,6 @@
       "what": "reads every inbound email first, on Claude, as the chief, before anything is acted on"
     },
     {
-      "id": "email",
-      "what": "reads the partner's mail, sends through its own sender, tells the partner"
-    },
-    {
       "id": "web_search",
       "what": "searches the web"
     },
@@ -23,8 +19,20 @@
       "what": "opens, reads and acts on web pages in a real browser"
     },
     {
+      "id": "signed_in_browser",
+      "what": "a signed-in browser that clicks, fills and posts on her accounts (a profile she signed into once)"
+    },
+    {
+      "id": "email",
+      "what": "reads the partner's mail, sends through its own sender, tells the partner"
+    },
+    {
       "id": "google_workspace",
       "what": "reads and changes the partner's connected Google mail, calendar, Docs and Sheets"
+    },
+    {
+      "id": "calendar",
+      "what": "her calendar (read it, and put events on it)"
     },
     {
       "id": "files",
@@ -35,11 +43,11 @@
       "what": "opens and approves pull requests"
     },
     {
-      "id": "helpers",
-      "what": "hands long work to a worker seat or to the other chief and reads what came back"
+      "id": "shell",
+      "what": "a shell in its own walled lane"
     },
     {
-      "id": "own_schedule",
+      "id": "schedule",
       "what": "keeps its own recurring work"
     },
     {
@@ -47,8 +55,48 @@
       "what": "wakes on its own every day without anyone starting it"
     },
     {
+      "id": "memory",
+      "what": "reads and writes its memory and the company brains"
+    },
+    {
+      "id": "partner_memory",
+      "what": "reads what it has noted about each partner and writes new notes"
+    },
+    {
+      "id": "helpers",
+      "what": "hands long work to a worker seat or to the other chief and reads what came back"
+    },
+    {
       "id": "second_model",
       "what": "a second model lane, so work goes on when the main Claude seat is out"
+    },
+    {
+      "id": "two_lanes",
+      "what": "a second place to run, so work goes on when her Mac is away"
+    },
+    {
+      "id": "card_tools",
+      "what": "reads a card's mail and file, retries, reopens or abandons it and answers its block"
+    },
+    {
+      "id": "tail_powers",
+      "what": "the tail's powers on work cards (open, assign, retry, reopen, re-plan, close, stop or restart a run, file a repair that checks daily, overrule)"
+    },
+    {
+      "id": "any_turn",
+      "what": "acts on a partner's cards and answers him on any turn, without asking for a yes on each act (money, lock-ins and the fund deck still need both partners)"
+    },
+    {
+      "id": "send_publish",
+      "what": "sending and publishing after the gates (the first of each kind waits for her yes; LP and brokerage email always do)"
+    },
+    {
+      "id": "land_deploy",
+      "what": "shipping a PR on her words (land it, deploy it, check it live; money, private data, store and launch still wait for her yes)"
+    },
+    {
+      "id": "live_data_write",
+      "what": "adding to live data through a listed, add-only write tool (destructive SQL stays blocked; LP text stays on private lanes)"
     }
   ],
   "agents": {
@@ -64,23 +112,6 @@
           {
             "path": "src/shared/ai/modelOrder.json",
             "shows": "\"FIRST_READ\""
-          }
-        ]
-      },
-      "email": {
-        "state": "have",
-        "proof": [
-          {
-            "path": "src/worker/services/chiefTools.ts",
-            "shows": "input.tool === \"daily_mail\""
-          },
-          {
-            "path": "src/worker/services/chiefTools.ts",
-            "shows": "input.tool === \"correspondence\""
-          },
-          {
-            "path": "src/worker/services/chiefTools.ts",
-            "shows": "input.tool === \"tell_partner\""
           }
         ]
       },
@@ -115,6 +146,44 @@
           }
         ]
       },
+      "signed_in_browser": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/browser.mjs",
+            "shows": "export function profileDir"
+          },
+          {
+            "path": "scripts/chiefs/browser.mjs",
+            "shows": "export function signInArgs"
+          },
+          {
+            "path": "scripts/chiefs/workspace-mcp.mjs",
+            "shows": "server.registerTool(\"browser_act\""
+          }
+        ]
+      },
+      "email": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"daily_mail\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"correspondence\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"tell_partner\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"send_reply\""
+          }
+        ]
+      },
       "google_workspace": {
         "state": "have",
         "note": "mail, calendar, Docs and Sheets on the accounts the partner connected",
@@ -126,6 +195,23 @@
           {
             "path": "scripts/duties/partner-session.mjs",
             "shows": "\"change_workspace\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"calendar_freebusy\""
+          }
+        ]
+      },
+      "calendar": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/workspace-mcp.mjs",
+            "shows": "add/move/cancel calendar events"
+          },
+          {
+            "path": "scripts/chiefs/workspace-mcp.mjs",
+            "shows": "server.registerTool(\"calendar_rsvp\""
           },
           {
             "path": "src/worker/services/chiefTools.ts",
@@ -155,6 +241,60 @@
           }
         ]
       },
+      "shell": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/helper.mjs",
+            "shows": "export const HELPER_TOOLS = Object.freeze([\"Bash\""
+          },
+          {
+            "path": "scripts/chiefs/helper.mjs",
+            "shows": "a shell (Bash), every file"
+          },
+          {
+            "path": "scripts/chiefs/worker.mjs",
+            "shows": "helper: true"
+          }
+        ]
+      },
+      "schedule": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefWork.ts",
+            "shows": "export async function scheduleWork"
+          }
+        ]
+      },
+      "daily_wake": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefAsks.ts",
+            "shows": "\"wren_daily_wake\""
+          }
+        ]
+      },
+      "memory": {
+        "state": "missing",
+        "due": "2027-01-15",
+        "loop_title": "Wren and Walker: write new facts to the company brains",
+        "why": "They keep notes about each partner (partner_memory) and read a brain briefing; neither chief can write a new fact to a company brain."
+      },
+      "partner_memory": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "PARTNER MEMORY (read first"
+          },
+          {
+            "path": "src/worker/services/partnerSession.ts",
+            "shows": "recordProfileNotes(env, asker, report.remember)"
+          }
+        ]
+      },
       "helpers": {
         "state": "have",
         "proof": [
@@ -165,15 +305,6 @@
           {
             "path": "src/worker/services/chiefWork.ts",
             "shows": "export async function handToChief"
-          }
-        ]
-      },
-      "own_schedule": {
-        "state": "have",
-        "proof": [
-          {
-            "path": "src/worker/services/chiefWork.ts",
-            "shows": "export async function scheduleWork"
           }
         ]
       },
@@ -191,14 +322,65 @@
           }
         ]
       },
-      "daily_wake": {
+      "two_lanes": {
         "state": "have",
         "proof": [
           {
-            "path": "src/worker/services/chiefAsks.ts",
-            "shows": "\"wren_daily_wake\""
+            "path": "src/shared/work/localJobs.ts",
+            "shows": "githubAfterSeconds: MAC_FALLBACK_SECONDS"
           }
         ]
+      },
+      "card_tools": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"retry_card\", \"reopen_card\", \"answer_block\", \"abandon_run\", \"read_eml\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"retry_card\" ? await chiefRetryCard"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"reopen_card\" ? await chiefReopenCard"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "if (input.tool === \"read_eml\")"
+          }
+        ]
+      },
+      "tail_powers": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: file a code repair and check it daily until fixed (F3, F4)",
+        "why": "Retry, reopen, answer and abandon exist (card_tools). Filing a repair that is checked every day does not, and the turn the sweep opens for a stuck card cannot hand it to the worker or file a repair."
+      },
+      "any_turn": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: act on Scooter's cards and answer him on any turn (F5)",
+        "why": "Wren is refused on a turn for Scooter's card. Walker changes things only on a partner's email or page turn (or to unstick a card), and each act waits for Scooter's yes bound to that act."
+      },
+      "send_publish": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: send new outbound mail and publish from any turn once the gates pass (F6, F7)",
+        "why": "A reply goes out only on a partner's email or page turn or a watch turn, a first email to someone new is held for a partner, and no quality or legal gate stands in for that yes."
+      },
+      "land_deploy": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: land and deploy a green pull request themselves (F7)",
+        "why": "The worker's instructions name ~/bin/land on the Mac, but nothing proves a chief has landed and checked a deploy, approve_pull_request still waits for a partner's yes, and a run on GitHub has no ~/bin/land."
+      },
+      "live_data_write": {
+        "state": "missing",
+        "due": "2027-01-15",
+        "loop_title": "Wren and Walker: a listed, add-only write tool for live data",
+        "why": "No tool of theirs adds rows to live data through a listed, add-only door."
       }
     },
     "Walker": {
@@ -213,23 +395,6 @@
           {
             "path": "src/shared/ai/modelOrder.json",
             "shows": "\"FIRST_READ\""
-          }
-        ]
-      },
-      "email": {
-        "state": "have",
-        "proof": [
-          {
-            "path": "src/worker/services/chiefTools.ts",
-            "shows": "input.tool === \"daily_mail\""
-          },
-          {
-            "path": "src/worker/services/chiefTools.ts",
-            "shows": "input.tool === \"correspondence\""
-          },
-          {
-            "path": "src/worker/services/chiefTools.ts",
-            "shows": "input.tool === \"tell_partner\""
           }
         ]
       },
@@ -264,6 +429,44 @@
           }
         ]
       },
+      "signed_in_browser": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/browser.mjs",
+            "shows": "export function profileDir"
+          },
+          {
+            "path": "scripts/chiefs/browser.mjs",
+            "shows": "export function signInArgs"
+          },
+          {
+            "path": "scripts/chiefs/workspace-mcp.mjs",
+            "shows": "server.registerTool(\"browser_act\""
+          }
+        ]
+      },
+      "email": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"daily_mail\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"correspondence\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"tell_partner\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"send_reply\""
+          }
+        ]
+      },
       "google_workspace": {
         "state": "have",
         "note": "mail, calendar, Docs and Sheets on the accounts the partner connected",
@@ -275,6 +478,23 @@
           {
             "path": "scripts/duties/partner-session.mjs",
             "shows": "\"change_workspace\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"calendar_freebusy\""
+          }
+        ]
+      },
+      "calendar": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/workspace-mcp.mjs",
+            "shows": "add/move/cancel calendar events"
+          },
+          {
+            "path": "scripts/chiefs/workspace-mcp.mjs",
+            "shows": "server.registerTool(\"calendar_rsvp\""
           },
           {
             "path": "src/worker/services/chiefTools.ts",
@@ -304,6 +524,60 @@
           }
         ]
       },
+      "shell": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/chiefs/helper.mjs",
+            "shows": "export const HELPER_TOOLS = Object.freeze([\"Bash\""
+          },
+          {
+            "path": "scripts/chiefs/helper.mjs",
+            "shows": "a shell (Bash), every file"
+          },
+          {
+            "path": "scripts/chiefs/worker.mjs",
+            "shows": "helper: true"
+          }
+        ]
+      },
+      "schedule": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefWork.ts",
+            "shows": "export async function scheduleWork"
+          }
+        ]
+      },
+      "daily_wake": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefAsks.ts",
+            "shows": "\"walker_daily_wake\""
+          }
+        ]
+      },
+      "memory": {
+        "state": "missing",
+        "due": "2027-01-15",
+        "loop_title": "Wren and Walker: write new facts to the company brains",
+        "why": "They keep notes about each partner (partner_memory) and read a brain briefing; neither chief can write a new fact to a company brain."
+      },
+      "partner_memory": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "PARTNER MEMORY (read first"
+          },
+          {
+            "path": "src/worker/services/partnerSession.ts",
+            "shows": "recordProfileNotes(env, asker, report.remember)"
+          }
+        ]
+      },
       "helpers": {
         "state": "have",
         "proof": [
@@ -314,15 +588,6 @@
           {
             "path": "src/worker/services/chiefWork.ts",
             "shows": "export async function handToChief"
-          }
-        ]
-      },
-      "own_schedule": {
-        "state": "have",
-        "proof": [
-          {
-            "path": "src/worker/services/chiefWork.ts",
-            "shows": "export async function scheduleWork"
           }
         ]
       },
@@ -340,14 +605,65 @@
           }
         ]
       },
-      "daily_wake": {
+      "two_lanes": {
         "state": "have",
         "proof": [
           {
-            "path": "src/worker/services/chiefAsks.ts",
-            "shows": "\"walker_daily_wake\""
+            "path": "src/shared/work/localJobs.ts",
+            "shows": "githubAfterSeconds: MAC_FALLBACK_SECONDS"
           }
         ]
+      },
+      "card_tools": {
+        "state": "have",
+        "proof": [
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"retry_card\", \"reopen_card\", \"answer_block\", \"abandon_run\", \"read_eml\""
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"retry_card\" ? await chiefRetryCard"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "input.tool === \"reopen_card\" ? await chiefReopenCard"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "if (input.tool === \"read_eml\")"
+          }
+        ]
+      },
+      "tail_powers": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: file a code repair and check it daily until fixed (F3, F4)",
+        "why": "Retry, reopen, answer and abandon exist (card_tools). Filing a repair that is checked every day does not, and the turn the sweep opens for a stuck card cannot hand it to the worker or file a repair."
+      },
+      "any_turn": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: act on Scooter's cards and answer him on any turn (F5)",
+        "why": "Wren is refused on a turn for Scooter's card. Walker changes things only on a partner's email or page turn (or to unstick a card), and each act waits for Scooter's yes bound to that act."
+      },
+      "send_publish": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: send new outbound mail and publish from any turn once the gates pass (F6, F7)",
+        "why": "A reply goes out only on a partner's email or page turn or a watch turn, a first email to someone new is held for a partner, and no quality or legal gate stands in for that yes."
+      },
+      "land_deploy": {
+        "state": "missing",
+        "due": "2027-01-08",
+        "loop_title": "Wren and Walker: land and deploy a green pull request themselves (F7)",
+        "why": "The worker's instructions name ~/bin/land on the Mac, but nothing proves a chief has landed and checked a deploy, approve_pull_request still waits for a partner's yes, and a run on GitHub has no ~/bin/land."
+      },
+      "live_data_write": {
+        "state": "missing",
+        "due": "2027-01-15",
+        "loop_title": "Wren and Walker: a listed, add-only write tool for live data",
+        "why": "No tool of theirs adds rows to live data through a listed, add-only door."
       }
     }
   }

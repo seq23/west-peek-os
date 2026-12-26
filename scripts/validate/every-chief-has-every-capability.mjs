@@ -4,11 +4,13 @@
  * agents, Claude first). The West Peek OS twin of boss-os scripts/validate/every-full-agent-has-every-capability.mjs.
  *
  * `src/shared/chiefs/full-agents.json` is the one list. This fails when any capability of any chief is not one of:
- * `have` with files that exist and still hold the named text; `missing` with an Open Loops row and a due day not yet
- * past (Central); `her_ruling` with her words. Zero capabilities or zero chiefs FAILS (Rule 0). CI runs it through
- * tests/everyChiefHasEveryCapability.test.ts.
+ * `have` with files that exist and still hold the named text; `missing` with an Open Loops row (its id as `loop`, or
+ * its title as `loop_title` until the row has an id) and a due day not yet past (Central); `her_ruling` with her words.
+ * It also fails when a power disappears: a pinned id gone from the list, or a HELD power marked missing again.
+ * Zero capabilities or zero chiefs FAILS (Rule 0).
  *
  *   node scripts/validate/every-chief-has-every-capability.mjs
+ *   node scripts/validate/every-chief-has-every-capability.mjs --self-test
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,11 +19,22 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const LIST_FILE = "src/shared/chiefs/full-agents.json";
 export const STATES = Object.freeze(["have", "missing", "her_ruling"]);
+/**
+ * The pin lives here, not in the list, so dropping a power from the list alone cannot pass.
+ * HELD: every chief has it today, and only her ruling takes it away. OWED: not built yet.
+ * The day an owed power is built for every chief, its id moves from OWED to HELD (the check says so).
+ */
+export const PINNED = Object.freeze({
+  held: Object.freeze(["first_read", "web_search", "browser", "signed_in_browser", "email", "google_workspace", "calendar",
+    "files", "github", "shell", "schedule", "daily_wake", "partner_memory", "helpers", "second_model", "two_lanes", "card_tools"]),
+  owed: Object.freeze(["memory", "tail_powers", "any_turn", "send_publish", "land_deploy", "live_data_write"]),
+});
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const LOOP_ID = /^[a-z0-9]{6}$/;
 const SLUG = /^[a-z0-9-]+$/;
 const realDay = (s) => typeof s === "string" && DAY.test(s) && new Date(`${s}T12:00:00Z`).toISOString().slice(0, 10) === s;
 const said = (r) => Boolean(r) && typeof r.words === "string" && r.words.trim().length >= 8 && SLUG.test(String(r.brain ?? "")) && realDay(r.date);
+const hasRow = (e) => LOOP_ID.test(String(e.loop ?? "")) || (typeof e.loop_title === "string" && e.loop_title.trim().length > 0);
 
 export const readRepo = (p) => { const f = join(ROOT, p); return existsSync(f) ? readFileSync(f, "utf8") : null; };
 export const loadList = () => JSON.parse(readRepo(LIST_FILE) ?? "null");
@@ -30,7 +43,7 @@ export function centralToday(now = Date.now()) {
 }
 
 /** Every gap in the list, as one line each; an empty list means every chief is accounted for. Pure. */
-export function problems(data, { today, read, chiefs }) {
+export function problems(data, { today, read, chiefs, pinned = { held: [], owed: [] } }) {
   const out = [];
   const caps = Array.isArray(data?.capabilities) ? data.capabilities : [];
   const agents = data?.agents && typeof data.agents === "object" ? Object.entries(data.agents) : [];
@@ -40,6 +53,13 @@ export function problems(data, { today, read, chiefs }) {
   const ids = caps.map((c) => c?.id);
   for (const c of caps) if (!c?.id || !String(c.what ?? "").trim()) out.push(`CAPABILITY_SHAPE: ${JSON.stringify(c)} needs id and what`);
   if (new Set(ids).size !== ids.length) out.push("CAPABILITY_TWICE: a capability id is listed twice");
+  for (const id of [...pinned.held, ...pinned.owed]) if (!ids.includes(id)) out.push(`${id}: a pinned capability is gone from the list`);
+  for (const id of ids) {
+    const everyChiefHasIt = agents.length > 0 && agents.every(([, rows]) => rows?.[id]?.state === "have");
+    if (pinned.held.length && !pinned.held.includes(id) && everyChiefHasIt) {
+      out.push(`${id}: every chief has it now; move it to PINNED.held so it cannot quietly go away`);
+    }
+  }
   for (const name of chiefs) if (!agents.some(([n]) => n === name)) out.push(`${name}: a chief of staff on the roster is not on the list`);
   for (const [name, rows] of agents) {
     if (!chiefs.includes(name)) out.push(`${name}: not a chief of staff on the roster`);
@@ -59,9 +79,10 @@ export function problems(data, { today, read, chiefs }) {
           else if (!text.includes(p.shows)) out.push(`${at}: proof ${p.path} no longer holds ${JSON.stringify(p.shows)}`);
         }
       } else if (e.state === "missing") {
-        if (!LOOP_ID.test(String(e.loop ?? ""))) out.push(`${at}: missing, with no Open Loops row`);
+        if (pinned.held.includes(id)) out.push(`${at}: held before, now missing; only her ruling takes a power away`);
+        if (!hasRow(e)) out.push(`${at}: missing, with no Open Loops row`);
         if (!realDay(e.due)) out.push(`${at}: missing, with no due day`);
-        else if (e.due < today) out.push(`${at}: PAST DUE (was due ${e.due}, Open Loops ${e.loop})`);
+        else if (e.due < today) out.push(`${at}: PAST DUE (was due ${e.due}, Open Loops ${e.loop ?? e.loop_title})`);
       } else if (!said(e)) {
         out.push(`${at}: her_ruling needs her words, brain and date`);
       }
@@ -76,12 +97,80 @@ export function rosterChiefs(read = readRepo) {
   return [...text.matchAll(/E\("([A-Z][a-z]+)", "[^"]*'s Chief of Staff"/g)].map((m) => m[1]);
 }
 
+/**
+ * Each kind of gap, planted in a small made-up list. Returns the names of the cases the check got wrong, and how many
+ * cases ran; a case passes only when the expected failure line is the one that appears.
+ */
+export function selfTest() {
+  const files = { "a.mjs": "export const browse = 1;" };
+  const read = (p) => files[p] ?? null;
+  const base = () => ({
+    ruling: { brain: "west-peek-ventures", date: "2026-11-23", words: "Wren and Walker are Claude agents" },
+    capabilities: [{ id: "browser", what: "a real browser" }, { id: "posting", what: "posts" }],
+    agents: { Wren: {
+      browser: { state: "have", proof: [{ path: "a.mjs", shows: "browse" }] },
+      posting: { state: "her_ruling", brain: "west-peek", date: "2026-11-29", words: "she presses post herself" },
+    } },
+  });
+  const opts = { today: "2026-12-10", read, chiefs: ["Wren"], pinned: { held: ["browser"], owed: ["posting"] } };
+  const unpinned = { ...opts, pinned: { held: [], owed: [] } };
+  const bad = [];
+  let cases = 0;
+  const check = (name, expected, mutate, with_ = opts) => {
+    cases += 1;
+    const d = base();
+    mutate(d);
+    const got = problems(d, with_);
+    if (expected === null ? got.length !== 0 : !got.some((line) => line.includes(expected))) bad.push(name);
+  };
+  const missing = (extra) => (d) => { d.agents.Wren.browser = { state: "missing", ...extra }; };
+  check("a complete list passes", null, () => {});
+  check("due today with a row id passes", null, missing({ loop: "15s8rb", due: "2026-12-10" }), unpinned);
+  check("a row title counts until there is an id", null, missing({ loop_title: "Build the browser", due: "2026-12-11" }), unpinned);
+  check("past due", "PAST DUE", missing({ loop: "15s8rb", due: "2026-12-09" }), unpinned);
+  check("past due with only a title", "PAST DUE", missing({ loop_title: "Build the browser", due: "2026-12-09" }), unpinned);
+  check("no row", "no Open Loops row", missing({ due: "2026-12-20" }), unpinned);
+  check("a blank title is no row", "no Open Loops row", missing({ loop_title: "  ", due: "2026-12-20" }), unpinned);
+  check("no due day", "no due day", missing({ loop: "15s8rb" }), unpinned);
+  check("a day that does not exist", "no due day", missing({ loop: "15s8rb", due: "2027-02-30" }), unpinned);
+  check("proof file gone", "does not exist", (d) => { d.agents.Wren.browser.proof[0].path = "gone.mjs"; });
+  check("proof text gone", "no longer holds", (d) => { d.agents.Wren.browser.proof[0].shows = "launchBrowser"; });
+  check("proof outside the repo", "does not exist", (d) => { d.agents.Wren.browser.proof[0].path = "../a.mjs"; });
+  check("have with no proof", "no file that proves it", (d) => { d.agents.Wren.browser.proof = []; });
+  check("a capability left out of a chief", "not accounted for", (d) => { delete d.agents.Wren.posting; });
+  check("a pinned capability dropped from the whole list", "pinned capability is gone", (d) => { d.capabilities.pop(); delete d.agents.Wren.posting; });
+  check("a held power marked missing", "held before", missing({ loop: "15s8rb", due: "2027-01-08" }));
+  check("a built power left out of the pin", "move it to PINNED.held", (d) => { d.agents.Wren.posting = { state: "have", proof: [{ path: "a.mjs", shows: "browse" }] }; });
+  check("a fourth state", "is not have, missing or her_ruling", (d) => { d.agents.Wren.browser = { state: "partial" }; });
+  check("her_ruling without her words", "needs her words", (d) => { d.agents.Wren.posting.words = ""; });
+  check("not a chief", "not a chief of staff", (d) => { d.agents.Zed = d.agents.Wren; });
+  check("a roster chief left off", "Walker: a chief of staff on the roster", () => {}, { ...opts, chiefs: ["Wren", "Walker"] });
+  check("zero chiefs (Rule 0)", "NO_AGENTS", (d) => { d.agents = {}; });
+  check("zero capabilities (Rule 0)", "NO_CAPABILITIES", (d) => { d.capabilities = []; d.agents.Wren = {}; });
+  return { cases, bad };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const chiefs = rosterChiefs();
-  const found = chiefs.length === 0 ? ["NO_CHIEFS: the roster names no chief of staff"] : problems(loadList(), { today: centralToday(), read: readRepo, chiefs });
-  if (found.length) {
-    for (const p of found) console.error(`FAIL ${p}`);
-    process.exit(1);
+  if (process.argv.includes("--self-test")) {
+    const { cases, bad } = selfTest();
+    if (!cases || bad.length) {
+      for (const name of bad) console.error(`FAIL self-test: ${name}`);
+      process.exit(1);
+    }
+    console.log(`OUTPUT self-test: ${cases} planted cases, each judged right`);
+  } else {
+    const chiefs = rosterChiefs();
+    const list = loadList();
+    const today = process.env.FULL_AGENTS_TODAY || centralToday();
+    const found = chiefs.length === 0 ? ["NO_CHIEFS: the roster names no chief of staff"] : problems(list, { today, read: readRepo, chiefs, pinned: PINNED });
+    if (found.length) {
+      for (const p of found) console.error(`FAIL ${p}`);
+      process.exit(1);
+    }
+    for (const name of chiefs) {
+      const rows = Object.entries(list.agents[name]);
+      const owed = rows.filter(([, e]) => e.state === "missing").map(([id, e]) => `${id} by ${e.due}`);
+      console.log(`OUTPUT ${name}: ${rows.filter(([, e]) => e.state === "have").length} of ${rows.length} held; owed: ${owed.join(", ") || "nothing"}`);
+    }
   }
-  console.log(`OUTPUT ${chiefs.length} chiefs (${chiefs.join(", ")}) have every capability on the list`);
 }
