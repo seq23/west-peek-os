@@ -36,6 +36,7 @@ import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
 import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind } from "./requestReply";
 import { noticeDetail, previewCause, previewSendOnRecord, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
+import handSentPreviews from "../../shared/hand-sent-previews.json";
 import { isEmailSendEnabled } from "../effects/resendClient";
 import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_RULE_KEYS, type KindRule } from "./kindRules";
 import { attachmentBytes, decodeHeader, readMail } from "../effects/mail";
@@ -287,6 +288,42 @@ export async function previewAskStands(env: Env, cardId: string): Promise<string
   if (notice.kind !== "PREVIEW") return null;
   const row = await readWebPropertyChange(env, cardId);
   return previewSendOnRecord(env, cardId, notice.cause, row?.check_green_at ?? null);
+}
+
+/** A preview a person sent by hand is on no send record; the file says so, and it covers builds up to that moment. */
+export function previewSentByHand(cardId: string, greenAt: string | null): boolean {
+  return handSentPreviews.sent.some((s) => s.card_id === cardId && (!greenAt || Date.parse(s.sent_at) >= Date.parse(greenAt)));
+}
+
+/** Longer than the send that follows a green build: younger than this, the first email may still be on its way. */
+const PREVIEW_SEND_GRACE_MS = 10 * 60_000;
+
+/**
+ * A PREVIEW THAT NEVER LEFT IS SENT, NOT ONLY REPORTED (26 Dec 2026). Before the stopped card is handed to a chief: it
+ * waits on a partner's preview word and NO send is on record for its build, so send the ordinary preview email once. It
+ * goes the first-send way (same cause, same hold rules), so a failed send stays "not told" and a held one stays held.
+ * Nothing is sent when a person sent it by hand, or unless every pull request reads OPEN (unread is not open).
+ * Null: there was nothing to send. `wait`: too soon to say the first send never left, so hand the card to nobody yet.
+ */
+export async function resendMissingPreview(env: Env, cardId: string, now: Date): Promise<{ sent: boolean; reason: string; wait?: boolean } | null> {
+  const card = await env.WP_OS_DB.prepare(
+    `SELECT id, title, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id, block_needed
+       FROM work_card WHERE id = ?1 AND kind = ?2 AND state = 'BLOCKED' AND held_at IS NULL AND block_reason = 'a_question_for_you'`,
+  ).bind(cardId, WEB_PROPERTY_CHANGE_KIND).first<Parameters<typeof tellRequester>[1] & { block_needed: string | null }>();
+  if (!card || !/PREVIEW READY|your word on the preview|your word to carry on/.test(card.block_needed ?? "")) return null;
+  const notice = await noticeFor(env, cardId, "BLOCKED");
+  if (notice.kind !== "PREVIEW") return null;
+  const row = await readWebPropertyChange(env, cardId);
+  if (!row?.pr_url) return null;
+  if (await previewSendOnRecord(env, cardId, notice.cause, row.check_green_at)) return null;
+  if (previewSentByHand(cardId, row.check_green_at)) return null;
+  if (row.check_green_at && now.getTime() - Date.parse(row.check_green_at) < PREVIEW_SEND_GRACE_MS) return { sent: false, reason: "the first send may still be on its way", wait: true };
+  const parts = await readParts(env, cardId);
+  const urls = parts.length ? parts.map((p) => p.pr_url).filter((u): u is string => Boolean(u)) : [row.pr_url];
+  const states = await Promise.all(urls.map((u) => pullState(env.WP_OS_RUNNER_DISPATCH_TOKEN, u)));
+  if (!states.length || states.some((s) => s !== "OPEN")) return null;
+  const email = await porterNoticeEmail(env, cardId, "PREVIEW", "");
+  return email ? tellRequester(env, card, notice, email) : null;
 }
 
 /**

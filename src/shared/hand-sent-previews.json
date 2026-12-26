@@ -1,0 +1,7 @@
+{
+  "about": "Preview emails a person sent by hand, outside the system, so the send record does not hold them. A card listed here is never sent that preview again. It stops counting once the card has a newer green build than sent_at. No addresses: this repo is public.",
+  "sent": [
+    { "card_id": "wc_00a88044-2583-4d5c-b4e8-8caf92b94a65", "sent_at": "2026-12-26T11:45:33Z" },
+    { "card_id": "wc_a357f501-6660-48e9-b82c-873212d622d2", "sent_at": "2026-12-26T11:45:33Z" }
+  ]
+}

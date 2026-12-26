@@ -314,6 +314,14 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   it is held open for a day, and each new ring of the same wait starts a fresh session on it
   (`services/workSweep.ts` `handStuckToChief`). Every STUCK alert to the developer also gives Wren a full turn
   (`stuckAlarmReachesWren`), except about a turn of Wren's own.
+- **A preview email that never left is sent once, before the chief is rung** (26 Dec 2026; `resendMissingPreview`,
+  `services/webPropertyChange.ts`). For a blocked, unheld preview card about to be handed over: nothing is sent when
+  the send record has one (`previewSendOnRecord`) or when the card is listed in
+  `src/shared/hand-sent-previews.json` for that build. A green check younger than 10 minutes waits for the normal send,
+  and a pull request that is merged, closed or unreadable gets no email. Otherwise the preview email goes to the
+  requester through the usual route (which refuses a second copy), with the card's other open questions listed.
+  A send that fails leaves the card to the chief. **Add a preview sent by hand to that JSON file** (card id and the
+  time sent), or the sweep cannot know it left.
 - **A merged pull request releases its blocked card in any phase** (26 Dec 2026; `releaseMergedLandings`,
   `services/webPropertyChange.ts`). Every work sweep asks GitHub about up to 50 blocked, unheld, green web-change
   cards: cards in the landing step first, then a random draw of the rest, so a long queue of preview waits never

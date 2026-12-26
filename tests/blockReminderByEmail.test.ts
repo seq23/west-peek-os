@@ -304,7 +304,9 @@ describe("a card waiting on a partner's preview approval is a normal wait: one r
     expect(sent.filter((m) => m.to === SCOOTER), "closing it later sends nothing either").toHaveLength(0);
   });
 
-  it("a preview email that never left is still a stuck card, and the chief may write", async () => {
+  // An open pull request gets the email sent again at the hand-off (tests/previewResend.test.ts); unread, it cannot be.
+  it("a preview email that never left and cannot be sent again is still a stuck card, and the chief may write", async () => {
+    pull = null;
     await seedBlocked(CARD, SCOOTER);
     await previewNotice(false);
     const turn = await chiefTurn();
@@ -317,6 +319,7 @@ describe("a card waiting on a partner's preview approval is a normal wait: one r
   });
 
   it("a daily session still sends its daily note after writing to the partner: the note carries what that email does not", async () => {
+    pull = null;
     await seedBlocked(CARD, SCOOTER);
     await previewNotice(false);
     const turn = await chiefTurn();
