@@ -471,7 +471,7 @@ describe("file_repair and its follow-up", () => {
         },
         start: () => { started += 1; },
       };
-      const door = chiefToolCall(async (tool: string, a: Record<string, unknown>) => (await call(session, tool, a)).body,
+      const door = chiefToolCall(async (tool: string, a: unknown) => (await call(session, tool, a as Record<string, unknown>)).body,
         {}, macEnv, new AbortController().signal, undefined, undefined, undefined, undefined, { repair });
       const out = (await door("file_repair", { card_id: stuck, ...words })) as Record<string, any>;
       return { out, rows, started, stuck };
