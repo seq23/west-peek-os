@@ -149,6 +149,12 @@ describe("money, signing and anything unread wait for both partners", () => {
     expect(read.seen).toHaveLength(0);
   });
 
+  it("a page part that could not be read asks both, whatever words were found beside it", async () => {
+    expect(await browserOutward(env, step("Thank you to our sponsor.", { unread: true }))).toMatchObject({ ok: false, code: "WAITING_FOR_YOUR_TAP" });
+    expect(asks(other.email)).toHaveLength(1);
+    expect(read.seen).toHaveLength(0);
+  });
+
   it("tells the reader what the step is on the site: a signing is read as a signing", async () => {
     await browserOutward(env, step("Sponsor agreement: twelve months.", { kind: "accept_terms" }));
     expect(read.seen.join("")).toContain("<step>sign</step>");
