@@ -145,8 +145,8 @@ the one place that checks the claimer, the lease and the tool. That is where the
 Mac (`browser_open`, `browser_read`, `browser_act`, `worker_result`); they ask the Worker first through the `local_action` tool
 and report how they ended. `hand_to_worker` is already a Worker tool, so it is not wrapped again.
 
-**Who outranks whom (25 Dec 2026).** Wren is Walker's boss and may act on any turn, on either partner's cards, with the four
-card verbs (`retry_card`, `reopen_card`, `answer_block`, `abandon_run`). Walker acts on email, page and schedule turns, and on
+**Who outranks whom (25 Dec 2026).** Wren is Walker's boss and may act on any turn, on either partner's cards, with the five
+card verbs (`retry_card`, `reopen_card`, `answer_block`, `abandon_run`, `file_repair`). Walker acts on email, page and schedule turns, and on
 the one card a stuck turn handed him. Walker's per-act Scooter yes is gone: an email or page turn binds his message, any other
 turn binds the card (the same act is refused in a second run), and the gates still apply.
 
@@ -164,7 +164,7 @@ before it goes out. Yes, no model, or an error never goes on one partner's say.
 Not covered: browser actions, and the words inside an uploaded PDF or image (the name and type are read).
 
 **The check.** `checkChiefToolCall` is the one shared function. Rule order: unknown tool (400), the other partner's turn,
-Wren-only tools (`approve`, `change_agent_limits`), tools that need a partner yes on a schedule turn (Wren's four card verbs
+Wren-only tools (`approve`, `change_agent_limits`), tools that need a partner yes on a schedule turn (Wren's five card verbs
 skip the first and last). A refusal carries a named
 reason (`UNKNOWN_TOOL`, `OTHER_PARTNERS_TURN`, `TEAM_MANAGER_REQUIRED`, `PARTNER_YES_REQUIRED`, `CHIEF_LEASE_ENDED`) and is logged.
 Rules that depend on the arguments (a path, a size, an account) stay in the tool and run after the check.

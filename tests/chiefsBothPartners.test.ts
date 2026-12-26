@@ -29,7 +29,7 @@ let env: Env;
 let writes: { method: string; url: string }[] = [];
 let sends: string[] = [];
 let patches: string[] = [];
-let notices: { text?: string }[] = [];
+let notices: { to?: string | string[]; text?: string }[] = [];
 let read: string[] = [];
 let n = 0;
 
@@ -270,21 +270,21 @@ describe("money, lock-ins and the fund deck need both partners at every Google w
     expect(patches).toHaveLength(1);
   });
 
-  it("an email reply with money, a lock-in or the fund deck is never sent on one partner's say", async () => {
-    for (const [, words] of RISKY) {
-      const out = await chiefReply(env, "aie_wren", "card1", { account: owner.email, message_id: "message1", body: words, about_lp_or_brokerage: false });
-      expect(out).toMatchObject({ ok: false, code: "NEEDS_BOTH_PARTNERS" });
-    }
+  // Replies are read by the outgoing gate (chiefMailboxReplies.test.ts covers money, lock-in and fund-deck verdicts); here
+  // no model can read the mail at all, which must count as money.
+  it("an email reply no model can read is never sent on one partner's say", async () => {
+    const held = await chiefReply(env, "aie_wren", "card1", { account: owner.email, message_id: "message1", body: ORDINARY, about_lp_or_brokerage: false });
+    expect(held).toMatchObject({ sent: false });
+    const taps = notices.map((n) => ({ to: String([n.to].flat()[0]).toLowerCase(), token: n.text!.match(/\/api\/chief-approve\/([^\s]+)/)![1]! }));
+    expect(taps.map((t) => t.to).sort()).toEqual([owner.email, scooter.email].map((e) => e.toLowerCase()).sort());
+    const approve = (t: { to: string; token: string }) => handleRequest(
+      new Request(`https://fixture.example/api/chief-approve/${t.token}/decide`, { method: "POST", headers: { "x-wpos-dev-user": t.to }, body: new URLSearchParams({ action: "APPROVE" }) }),
+      env,
+    );
+    await approve(taps[0]!);
     expect(sends).toEqual([]);
-    setBothReader(async () => null);
-    expect(await chiefReply(env, "aie_wren", "card1", { account: owner.email, message_id: "message1", body: ORDINARY, about_lp_or_brokerage: false })).toMatchObject({ code: "NEEDS_BOTH_PARTNERS" });
-    expect(sends).toEqual([]);
-  });
-
-  it("an ordinary reply from Wren goes without a per-act yes", async () => {
-    const out = await chiefReply(env, "aie_wren", "card1", { account: owner.email, message_id: "message1", body: ORDINARY, about_lp_or_brokerage: false });
-    expect(out).not.toMatchObject({ code: "NEEDS_BOTH_PARTNERS" });
-    expect(read.some((w) => w.includes(ORDINARY))).toBe(true);
+    await approve(taps[1]!);
+    expect(sends).toHaveLength(1);
   });
 });
 
@@ -337,6 +337,18 @@ describe("Wren acts on Scooter's cards without his yes", () => {
     const out = await call(await turn("aie_wren", source), "retry_card", { card_id: id, what_changed: "The missing file has been added since." });
     expect(out.status).toBe(200);
     expect(await state(id)).toBe("OPEN");
+  });
+
+  it.each([["a hand-off", "HANDOFF", owner], ["Scooter's own", "PAGE", scooter]] as const)("Wren files a repair for Scooter's stuck card on %s turn", async (_label, source, partner) => {
+    const id = await stuck("stopped_part_way", "SCOOTER", scooter);
+    const out = await call(await turn("aie_wren", source, partner), "file_repair", {
+      card_id: id,
+      component: "src/worker/services/workSweep.ts",
+      observed: "The card stops at the same step on every retry.",
+      expected: "The card finishes once the missing file is there.",
+      proof: "Card events show two retries and the same stop.",
+    });
+    expect(out.body).toMatchObject({ ok: true, card_id: id });
   });
 
   it("Walker still cannot move the other partner's card", async () => {

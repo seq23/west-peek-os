@@ -797,7 +797,7 @@ it("Wren approves only a managed agent's own PR: its stamp on branch and every c
   expect((await tool(walker, "approve", { agent: managed })).body.code).toBe("TEAM_MANAGER_REQUIRED");
 });
 
-it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Walker only on a turn Scooter wrote", async () => {
+it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Walker's scheduled turn honours reminders off", async () => {
   const msg = (to: string[]) => ({ to, what: "fixture venue change", summary: "The fixture venue moved to Friday.", points: ["Friday, 6 PM"] });
   const wren = await session("aie_wren", owner.email);
   expect((await tool(wren, "tell_partner", msg(["outsider@example.test"]))).body.code).toBe("OUTSIDE_THE_FIRM");
@@ -805,8 +805,15 @@ it("'Walker, tell Scooter …': a chief emails the partners and nobody else; Wal
   // A partner address reaches the one partner lane, which still answers to the firm's own switch (off in tests).
   const told = await tool(wren, "tell_partner", msg([scooter.email]));
   expect(told.body).toMatchObject({ ok: false, code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
+  // Scooter's standing "no reminders" (seeded on) still silences Walker's scheduled turn; a hand-off may still tell.
+  const scheduled = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(scheduled, "tell_partner", msg([owner.email]))).body.code).toBe("REMINDERS_OFF");
   const wake = await session("aie_walker", scooter.email, "HANDOFF");
-  expect((await tool(wake, "tell_partner", msg([owner.email]))).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(wake, "tell_partner", msg([owner.email]))).body.code).toBe("NOT_SENT");
+  // With the switch off, his scheduled turn may tell (25 Dec).
+  await db.db.prepare("DELETE FROM chief_setting WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
+  expect((await tool(scheduled, "tell_partner", msg([owner.email]))).body.code).toBe("NOT_SENT");
+  await db.db.prepare("INSERT INTO chief_setting (chief_id, key, value, updated_by) VALUES ('aie_walker','reminders_off','1','fu_fixture')").run();
 });
 
 it("browser: each page asks for the chief's list as it stands now; Walker's own list only, and a hand-off turn may not act", async () => {

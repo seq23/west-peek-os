@@ -372,7 +372,7 @@
           },
           {
             "path": "tests/chiefsBothPartners.test.ts",
-            "shows": "Wren moves a card of the other partner's on his own turn"
+            "shows": "Wren moves Scooter's stuck card on %s turn"
           }
         ]
       },
@@ -679,7 +679,7 @@
           },
           {
             "path": "tests/chiefsBothPartners.test.ts",
-            "shows": "Wren moves a card of the other partner's on his own turn"
+            "shows": "Wren moves Scooter's stuck card on %s turn"
           }
         ]
       },
