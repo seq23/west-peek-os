@@ -757,6 +757,11 @@ jobs:
       - name: A kind has one registry
         run: npm run validate:card-kinds
 
+      # Every power of a full agent (src/shared/chiefs/full-agents.json) is proven by code, or missing with a date.
+      # Fails on a proof that is gone, a power unaccounted for, or a date that has passed.
+      - name: Wren and Walker hold every full-agent power, or it is owed by a date
+        run: npm run validate:full-agents
+
       # The four test shards above are a whole, disjoint partition of tests/ — or this fails.
       - name: Every test file runs in exactly one shard
         run: npm run validate:shards
