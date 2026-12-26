@@ -33,6 +33,7 @@ import { executeChiefReply, executeChiefRsvp } from "../effects/executor";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
+import { BOTH_WHY, NEEDS_BOTH, needsBothPartners } from "./bothPartners";
 import { chiefAccountGate, chiefGoogleAccess } from "./chiefAccounts";
 import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
@@ -149,7 +150,7 @@ export function whyTap(input: { autoSend: boolean; watch?: boolean; aboutLpOrBro
  * Write a reply. It goes now when auto-send is on and nothing above holds it; otherwise one approval email goes to the
  * mailbox's partner (to Sequoia for anything about an LP or a brokerage) and the reply goes the moment they tap Approve.
  */
-export async function chiefReply(env: Env, chief: string, card: string, args: ReplyArgs, opts: { watch?: boolean } = {}) {
+export async function chiefReply(env: Env, chief: string, card: string, args: ReplyArgs, opts: { watch?: boolean; directed?: boolean } = {}) {
   const box = await ownMailbox(env, chief, args.account);
   if ("refusal" in box) return { ok: false, code: box.refusal } as const;
   const { own, token } = box;
@@ -181,6 +182,13 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   // On-demand replies and the watch use the same owner-controlled sending policy.
   const autoSend = await autoSendOn(env, chief);
   const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, newPeople });
+  // Money, a lock-in or the fund deck: the partner who asked for this reply is one yes, the other partner's tap is the
+  // second. With no typed ask behind it there is no first yes, and a reply that also waits on Sequoia for an LP cannot
+  // collect a second tap on one card, so both are refused.
+  const both = await needsBothPartners(env, [`Subject: ${subject}`, `The message being answered: ${got.snippet ?? ""}`, `Our reply: ${args.body}`].join("\n"));
+  const second = both ? PARTNERS.find((p) => p.email.toLowerCase() !== own.toLowerCase())!.email.toLowerCase() : null;
+  if (second && (!opts.directed || (tap.lpOrBrokerage && second !== OWNER.email.toLowerCase()))) return { ok: false, code: NEEDS_BOTH } as const;
+  if (second) tap.why.push(BOTH_WHY);
 
   const id = `crp_${crypto.randomUUID()}`;
   const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
@@ -194,7 +202,7 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
     return { ...sent, how: "auto-send" };
   }
   // The tap goes to the mailbox's own partner; an LP or brokerage reply goes to the owner (her ruling, 17 Dec 2026).
-  const approver = tap.lpOrBrokerage ? OWNER.email.toLowerCase() : own;
+  const approver = second ?? (tap.lpOrBrokerage ? OWNER.email.toLowerCase() : own);
   const asked = await requestChiefApproval(env, {
     chief, cardId: null, kind: "send", approver,
     action: { reply: id, from: own, to, cc, subject, body: args.body },
