@@ -1,4 +1,5 @@
 import { PARTNERS } from "../../shared/registry/partners";
+import { messageReference } from "../../shared/email/thread";
 import type { Env } from "../env";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailSendResult } from "../effects/googleClient";
 import { readMail } from "../effects/mail";
@@ -113,6 +114,42 @@ export async function infoThread(env: Env, messageId: string, fetchImpl: typeof 
   const replyTo = meta.header("message-id").replace(/^<|>$/g, "");
   if (!replyTo || !meta.threadId) return null;
   return { gmail_thread_id: meta.threadId, in_reply_to: replyTo, references: [...meta.header("references").matchAll(/<([^<>\s]+)>/g)].map((x) => x[1]!) };
+}
+
+/** A later direct reply from the info mailbox, including replies written in Gmail itself. Read metadata only. */
+export async function sentInfoReply(env: Env, original: { message_id: string; from_address: string; to_address: string | null }, fetchImpl: typeof fetch = fetch) {
+  const own = infoMailbox(env);
+  const reference = messageReference(original.message_id);
+  if (!own || own !== original.to_address?.toLowerCase() || !reference) return null;
+  const token = await firmMailToken(env, own, fetchImpl);
+  if (!token) return null;
+
+  const matches = await gmail<{ messages?: Array<{ id: string; threadId: string }>; nextPageToken?: string }>(
+    token, `messages?maxResults=2&q=${encodeURIComponent(`rfc822msgid:${reference}`)}`, fetchImpl);
+  const [match] = matches.messages ?? [];
+  if (!match || matches.messages?.length !== 1 || matches.nextPageToken || !idOk(match.threadId)) return null;
+
+  interface ThreadMessage {
+    id: string;
+    internalDate?: string;
+    labelIds?: string[];
+    payload?: { headers?: Array<{ name: string; value: string }> };
+  }
+  const thread = await gmail<{ messages?: ThreadMessage[] }>(
+    token, `threads/${match.threadId}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=From&metadataHeaders=In-Reply-To`, fetchImpl);
+  const header = (message: ThreadMessage, name: string) =>
+    message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const source = thread.messages?.find((m) => m.id === match.id &&
+    messageReference(header(m, "message-id")) === reference &&
+    addressIn(header(m, "from")) === addressIn(original.from_address));
+  const received = Number(source?.internalDate);
+  if (!Number.isFinite(received) || received <= 0) return null;
+
+  const reply = thread.messages?.find((m) => m.id !== match.id && idOk(m.id) &&
+    m.labelIds?.includes("SENT") && !m.labelIds.includes("DRAFT") && Number(m.internalDate) > received &&
+    addressIn(header(m, "from")) === own && messageReference(header(m, "in-reply-to")) === reference);
+  const sentAt = Number(reply?.internalDate);
+  return reply && Number.isFinite(sentAt) ? { thread_id: match.threadId, message_id: reply.id, sent_at_ms: sentAt } : null;
 }
 
 // ── Send ─────────────────────────────────────────────────────────────────────────────────────
