@@ -454,9 +454,9 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "land_pr") {
       const allowed = await workspace("land_pr", args ?? {}, signal);
       if (allowed?.ok !== true) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
-      return land().start({ pr: args?.pr, words: args?.words });
+      return land().start({ pr: args?.pr, words: args?.words, repo: args?.repo });
     }
-    if (tool === "land_status") return checkedLocal(tool, () => land().status({ pr: args?.pr }));
+    if (tool === "land_status") return checkedLocal(tool, () => land().status({ pr: args?.pr, repo: args?.repo }));
     // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
     if (tool === "upload_file") return uploadFromWorkingFolder(workerDeps.root, args, (file) => workspace("upload_file", file, signal));
     if (tool === "approve") {
