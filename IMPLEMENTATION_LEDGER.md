@@ -8626,6 +8626,8 @@ The approval screen ran the email into one paragraph and did not show the follow
   stop line, a one-click unsubscribe link and headers, and the postal address on new mail and replies from Wren and
   Walker; partners and os@ get none. A link that cannot be saved drafts nothing. Tests in `tests/chiefNewMail.test.ts`
   and `tests/chiefMailboxReplies.test.ts`.
+- A stop also holds Wynn's brand mail where it leaves (`src/worker/services/tlcSendGuard.ts`, `tlc_unsubscribed`), so the
+  page's "West Peek's assistants will not email you again" is true of her too.
 - Not built here: the footer on drafts written before this shipped, or on brand mail that goes as Wynn.
 - UNPROVEN: no live email has carried it yet, and DKIM coverage of the two headers is unchecked.
 

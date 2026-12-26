@@ -20,6 +20,7 @@ import { PARTNERS } from "../src/shared/registry/partners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { asksUsToStop, handleOutsideLeave, hasAskedToStop, STOP_LINE } from "../src/worker/services/outsideStop";
 import { outsideBody } from "../src/worker/services/outsideFooter";
+import { brandMailRefusal } from "../src/worker/services/tlcSendGuard";
 import { unsubscribeLine } from "../src/shared/email/unsubscribe";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
@@ -364,6 +365,10 @@ describe("what every outside email carries: who wrote it, how to stop, and where
     expect(await send(c, p.id!)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
     expect(sentTo(to)).toHaveLength(0);
     expect(await prepare(await card(), to)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+    // Wynn's brand mail is held by the same stop where it leaves, and waits when the list cannot be read.
+    const brand = { id: "eer_leaving", destination: to, payload_json: "{}" };
+    expect(await brandMailRefusal(env, brand)).toMatchObject({ code: "tlc_unsubscribed" });
+    expect(await brandMailRefusal(without("outside_email_stop"), brand)).toMatchObject({ code: "tlc_sending_held" });
   });
 
   it("says so when a link is not ours or the stop cannot be saved, and reads our own link as no request to stop", async () => {

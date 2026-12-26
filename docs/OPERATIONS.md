@@ -396,7 +396,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   (`migrations/0361_outside_email_unsubscribe.sql`). One link stops every outside recipient of that message. A stop is
   read at draft and again at send. A link that cannot be saved drafts nothing (`UNSUBSCRIBE_LINK_UNAVAILABLE`). Not
   covered: drafts written before this shipped, brand mail that goes as Wynn, and no live check yet that the DKIM
-  signature covers the two headers (RFC 8058).
+  signature covers the two headers (RFC 8058). A stop does hold Wynn's brand mail where it leaves
+  (`services/tlcSendGuard.ts`, `tlc_unsubscribed`; an unreadable stop list holds it).
 - **A send gate that cannot be read says so** (`services/gateAlarm.ts`). Four gates an outside email depends on refuse
   when they cannot be read: the outside-email switch and allow list (a missing switch row counts), the check every
   chief's outgoing email passes, the list of people who asked us to stop, and the unsubscribe link. Each refusal now

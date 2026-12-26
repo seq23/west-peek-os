@@ -5,6 +5,7 @@
  * thread, the v2 queue, or a person on Approvals. So the rules that must hold on all of them are asked here, and anything
  * that cannot be read refuses the send.
  *
+ *   · the address asked us to stop (the assistants' one stop list): it never goes.
  *   · sending is off, paused by a spam complaint, or not restarted yet: it waits, and goes later.
  *   · the club was cancelled, dropped or is over: it never goes, however often it is approved again.
  *   · a drip email to a shared inbox: a first approach needs a named person.
@@ -22,6 +23,7 @@ import { planSendRefusal } from "./tlcPlanReply";
 import { offersOldSeries } from "../../shared/tlc/pitch";
 import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
+import { hasAskedToStop } from "./outsideStop";
 
 /** Why no brand email may leave at this moment, or null. The one reading of the switch and the restart date for every send. */
 export async function brandSendingHold(env: Env, now: Date = new Date()): Promise<string | null> {
@@ -39,7 +41,7 @@ export async function brandSendingHold(env: Env, now: Date = new Date()): Promis
 
 export interface BrandMailRefusal {
   /** `tlc_sending_held` waits and is tried again; `tlc_yes_too_old` goes back for a new yes; the others stand until somebody changes the email or the deal. */
-  code: "tlc_sending_held" | "tlc_yes_too_old" | "tlc_club_cancelled" | "tlc_shared_inbox" | "tlc_internal_note" | "tlc_not_approved_text";
+  code: "tlc_unsubscribed" | "tlc_sending_held" | "tlc_yes_too_old" | "tlc_club_cancelled" | "tlc_shared_inbox" | "tlc_internal_note" | "tlc_not_approved_text";
   reason: string;
 }
 
@@ -84,6 +86,8 @@ export async function brandMailRefusal(
   env: Env, request: { id: string; destination: string; payload_json: string }, now: Date = new Date(),
 ): Promise<BrandMailRefusal | null> {
   try {
+    // An address that pressed Unsubscribe on an assistant's email, or replied stop, gets no brand mail either.
+    if (await hasAskedToStop(env, request.destination)) return { code: "tlc_unsubscribed", reason: "they asked us to stop emailing, so nothing goes to them" };
     const link = await env.WP_OS_DB.prepare(
       `SELECT 'DRIP' AS kind, deal_id, state FROM tlc_drip_message WHERE effect_request_id = ?1
        UNION ALL SELECT 'PITCH', deal_id, state FROM tlc_pitch_followup WHERE effect_request_id = ?1
