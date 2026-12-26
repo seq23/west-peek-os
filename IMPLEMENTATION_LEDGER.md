@@ -8393,3 +8393,15 @@ The approval screen ran the email into one paragraph and did not show the follow
   over `scripts/duties/**/*.mjs`, reporting only names that do not exist, with its own self-test.
 - Built: the test and the check. Not built: the same check for the other `.mjs` folders.
 - Not proven on a live card.
+
+## Chief sessions and the chief's helper go to the Mac first, GitHub as the fallback (25 Dec 2026)
+
+- Her ask: "simone and noelle should also work on maca nd github with failover"; full-agents plan approved 25 Dec.
+- `PARTNER_SESSION` is Mac-first again (`src/shared/work/localJobs.ts`). A session the Mac leaves waiting ten minutes
+  (`MAC_FALLBACK_SECONDS`) goes to the GitHub runner on its five-minute schedule. Other kinds keep their lanes.
+- The `CHIEF_WORKER` helper is told where West Peek OS is checked out, or that the machine is not the Mac
+  (`helperCheckout` in `scripts/chiefs/helper.mjs`). Its working folder stays the temp one.
+- The chief's `hand_to_worker` on a stuck turn already passed the tool gate; a test now holds that.
+- Built: the lane rule, the checkout line, tests. Not built here: the chief's card tools, filing a repair and following
+  it daily, Wren as Walker's boss, and the replay of stuck cards (the next change).
+- UNPROVEN: no live session has been seen claimed by the Mac, or by GitHub after the wait, under this rule.

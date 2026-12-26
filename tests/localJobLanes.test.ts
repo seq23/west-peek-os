@@ -2,13 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { claimRun, parkRun } from "../src/worker/ai/subscriptionSeats";
-import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, jobLane, laneCondition } from "../src/shared/work/localJobs";
+import { GITHUB_FALLBACK_SECONDS, LOCAL_JOB_KINDS, LOCAL_JOB_LANES, MAC_FALLBACK_SECONDS, jobLane, laneCondition } from "../src/shared/work/localJobs";
 
 /*
  * WHICH MACHINE RUNS A JOB IS DECIDED BY ITS KIND, NEVER BY A RACE (owner, 14 Dec 2026: "we need to decide what
  * exactly will get a github runner in westpeek OS — it should be more deterministic than just scooter's site
- * changes"). The GitHub runner takes only `github` kinds; the Mac takes `mac` kinds, and a `github` kind only once it
- * has waited GITHUB_FALLBACK_SECONDS (GitHub down). A claimer that names no lane is unfiltered.
+ * changes"). The GitHub runner takes `github` kinds; the Mac takes `mac` kinds, and a `github` kind only once it
+ * has waited GITHUB_FALLBACK_SECONDS (GitHub down). A `mac` kind that names `githubAfterSeconds` goes the other way
+ * too. A claimer that names no lane is unfiltered.
  */
 let t: TestDb;
 const env = (): Env => makeTestEnv(t.db, {});
@@ -43,7 +44,7 @@ describe("the claim follows the lane", () => {
     expect(await claim("mac-jobs", "mac")).toBeNull();
   });
   it("the Mac takes a github kind that waited past the fallback", async () => {
-    const id = await park("PARTNER_SESSION", GITHUB_FALLBACK_SECONDS / 60 + 1);
+    const id = await park("WEB_PROPERTY_CHANGE", GITHUB_FALLBACK_SECONDS / 60 + 1);
     expect((await claim("mac-jobs", "mac"))?.id).toBe(id);
   });
   it("the GitHub runner is never handed a kind that is not a github kind", async () => {
@@ -54,6 +55,26 @@ describe("the claim follows the lane", () => {
   it("a claimer with no lane still takes any job", async () => {
     const id = await park("WEB_PROPERTY_CHANGE");
     expect((await claim("mac-old", null))?.id).toBe(id);
+  });
+});
+
+/*
+ * A CHIEF'S SESSION RUNS ON THE MAC, WITH GITHUB AS THE FALLBACK (owner, 25 Dec 2026: "simone and noelle should also
+ * work on maca nd github with failover", and Wren and Walker with them). The chief's helpers run inside the session, so
+ * they go where it goes. GitHub takes it only once the Mac has left it waiting MAC_FALLBACK_SECONDS.
+ */
+describe("a chief session is Mac first, GitHub as the fallback", () => {
+  it("the Mac takes a fresh session at once", async () => {
+    const id = await park("PARTNER_SESSION");
+    expect((await claim("mac-jobs", "mac"))?.id).toBe(id);
+  });
+  it("GitHub leaves a session for the Mac until the fallback time", async () => {
+    await park("PARTNER_SESSION", MAC_FALLBACK_SECONDS / 60 - 1);
+    expect(await claim("gh-runner-jobs", "github")).toBeNull();
+  });
+  it("GitHub takes a session the Mac left waiting past the fallback", async () => {
+    const id = await park("PARTNER_SESSION", MAC_FALLBACK_SECONDS / 60 + 1);
+    expect((await claim("gh-runner-jobs", "github"))?.id).toBe(id);
   });
 });
 

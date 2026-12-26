@@ -23,7 +23,7 @@ Anything else stays on the **Mac**.
 |---|---|---|
 | WEB_PROPERTY_CHANGE PLAN | github | reads the repo, the plan token |
 | WEB_PROPERTY_CHANGE BUILD, LAND | mac | they push and merge; the runner's keys cannot write to any repo (fails test 3) |
-| PARTNER_SESSION (and CHIEF_WORKER inside it) | github | same; a step that needs a sign-in hands the job back with a named stop |
+| PARTNER_SESSION (and CHIEF_WORKER inside it) | mac, then github | a chief does repo, shell and browser work, which needs the Mac (owner, 25 Dec 2026: "simone and noelle should also work on maca nd github with failover"; Wren and Walker too). On GitHub a repo or sign-in step is a named stop |
 | Codex seat runs | mac | the ChatGPT login is on the Mac |
 | Meet listener | mac | needs the Mac's mic and screen |
 
@@ -33,7 +33,10 @@ falls to the next rung, as it already does on the Mac when a seat is away.
 ## Fallback
 
 The Mac claims a github-lane kind only after it has waited 30 minutes (`GITHUB_FALLBACK_SECONDS`), so
-a stopped runner never strands a card. A claimer that sends no lane claims everything (old behaviour).
+a stopped runner never strands a card. The other way round, the GitHub runner claims a PARTNER_SESSION only
+once the Mac has left it waiting 10 minutes (`MAC_FALLBACK_SECONDS`), so a Mac that is asleep or off never
+strands one; its five-minute schedule is what picks it up, with no start-on-queue call. A claimer that sends
+no lane claims everything (old behaviour).
 
 ## Running it
 
