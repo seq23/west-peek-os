@@ -32,7 +32,15 @@ function collectErrors(page: Page): string[] {
 async function fits(page: Page, width: number): Promise<void> {
   const box = await page.getByTestId("emergency-key-card").boundingBox();
   expect(box && box.x >= 0 && box.x + box.width).toBeLessThanOrEqual(width);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  // What sticks out past the screen is named in the failure, so a red run says which box to fix.
+  const { scrollWidth, wide } = await page.evaluate((limit) => {
+    const wide = [...document.querySelectorAll<HTMLElement>("body *")]
+      .filter((el) => el.getBoundingClientRect().right > limit + 0.5)
+      .slice(0, 12)
+      .map((el) => `${el.tagName}.${el.className}[${el.dataset.testid ?? ""}] ${Math.round(el.getBoundingClientRect().right)}`);
+    return { scrollWidth: document.documentElement.scrollWidth, wide };
+  }, width);
+  expect(scrollWidth, wide.join("\n")).toBeLessThanOrEqual(width);
 }
 
 test("the real server with no Boss OS behind it says it cannot read the switch", async ({ page }) => {
@@ -81,6 +89,11 @@ test("her switch turns on with a countdown and the spend, and turns off, at phon
       await page.getByTestId("emergency-key-card").screenshot({ path: info.outputPath(`card-${width}-${colorScheme}.png`) });
     }
   }
+
+  // A wider UI font (Linux, Android) must not push the Set up page sideways: the Mac's own font hid this once.
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.addStyleTag({ content: ":root { --font-ui: Verdana, 'DejaVu Sans', sans-serif; }" });
+  await fits(page, 320);
 
   await page.getByTestId("emergency-key-off").click();
   await expect(state).toContainText("Off. Your key is not used.");

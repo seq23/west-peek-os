@@ -8608,10 +8608,20 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Not built here: keys for a click-in-browser send and for brand mail that goes as Wynn.
 - UNPROVEN: no live email has been refused by this yet.
 
+## A chief's new finding on a stuck card reaches the other chief and the developer (26 Dec 2026)
+
+- Cause: `passStuckCard` answered `already` for any open turn and dropped the new words; `tell_partner` on Walker's stuck
+  turn was refused `REMINDERS_OFF` even when it was addressed to the developer only.
+- Built: `addChiefNote` (`src/worker/services/partnerSession.ts`) adds the words to the open turn and queues a session with
+  them, or the caller gets `NOT_DELIVERED`; `stuckNoticeToDeveloper` (`chiefTools.ts`) lets a stuck turn write to the
+  developer alone. Scooter's reminders stay off. Tests in `tests/chiefsPhases1to5.test.ts`.
+- Words refused as `NOT_DELIVERED` are not sent later by themselves: the chief passes them again or tells the developer.
+- UNPROVEN: no live chief turn has used either route yet.
+
 ## Developer-only emergency switch for her own Claude key (26 Dec 2026)
 
 - Her ask: "i fel like i want to have an emergency switch in the UX to use my personal claude key ---if needed".
-- Built: the Settings card, `/api/developer/emergency-key`, `emergency_key_log` (migration 0361), one email on and one
+- Built: the Settings card, `/api/developer/emergency-key`, `emergency_key_log` (migration 0362), one email on and one
   off, the tick that closes a run (`src/worker/services/emergencyKey.ts`, tests in `tests/emergencyKey.test.ts`).
   It needs the Boss OS door (boss-os branch work/herkey-machine-door); until that is live a press says nothing changed.
 - Not built here: the chiefs calling her key while it is on (Worker chief turns and the Mac lane).

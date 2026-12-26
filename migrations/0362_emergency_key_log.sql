@@ -1,4 +1,4 @@
--- 0361 — her emergency switch for her own Claude key, as used from West Peek OS (her ask, 26 Dec 2026).
+-- 0362 — her emergency switch for her own Claude key, as used from West Peek OS (her ask, 26 Dec 2026).
 --
 -- The switch itself is Boss OS's setting (claude_api_emergency_her_key_until) and Boss OS keeps the money. This table is
 -- West Peek OS's own record of each time it was turned on here: who, when, until when, how it ended, what was spent on
@@ -22,4 +22,4 @@ CREATE TABLE IF NOT EXISTS emergency_key_log (
   off_email_at  INTEGER
 );
 
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0361_emergency_key_log');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0362_emergency_key_log');
