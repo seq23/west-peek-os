@@ -7,6 +7,8 @@ import { startThread } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleRequest } from "../src/worker/index";
 import { setBothReader } from "../src/worker/services/bothPartners";
+import { claimOutsideOnce, wordsKey } from "../src/worker/services/outsideOnce";
+import { PREVIEW_ENV_KEY } from "../src/worker/effects/emailTransport";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 vi.mock("../src/worker/services/chiefAccounts", async (importOriginal) => ({
@@ -44,6 +46,7 @@ beforeEach(async () => {
     db.db.prepare("DELETE FROM chief_gate"),
     db.db.prepare("DELETE FROM chief_action_approval"),
     db.db.prepare("DELETE FROM chief_setting WHERE chief_id = 'aie_wren'"),
+    db.db.prepare("DELETE FROM outside_email_once"), // card ids repeat from test to test
   ]);
   env = makeTestEnv(db.db, { WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)), WP_OS_AI_EMAIL_PARTNERS: "enabled",
     WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_fixture", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
@@ -211,4 +214,51 @@ it("a decline from either partner ends a two-partner reply", async () => {
   await tap(owner.email);
   expect(sends).toHaveLength(0);
   expect(await db.db.prepare("SELECT state FROM chief_reply WHERE id = ?1").bind(held.id).first("state")).toBe("DECLINED");
+});
+
+const keysHeld = async () => Number(await db.db.prepare("SELECT COUNT(*) AS n FROM outside_email_once").first("n"));
+type Sent = { ok: boolean; id: string; sent: boolean; code?: string };
+
+it("sends one person the same words about one card once, from either chief and either send path", async () => {
+  await approveOneOfKind();
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: true, sent: true });
+  // Wren again, on another message of the same thread.
+  expect(await chiefReply(env, wren, "card1", { ...reply, message_id: "message2" })).toMatchObject({ ok: false, sent: false, code: "ALREADY_SENT" });
+  // Walker, same card, same words, a yes from his partner: still nothing goes.
+  const walker = await chiefReply(env, "aie_walker", "card1", { ...reply, account: scooter.email }) as Sent;
+  expect(walker.sent).toBe(false);
+  await tap(scooter.email);
+  expect(await db.db.prepare("SELECT state, failure FROM chief_reply WHERE id = ?1").bind(walker.id).first())
+    .toEqual({ state: "FAILED", failure: "ALREADY_SENT" });
+  expect(sends).toHaveLength(1);
+  // The new-email path computes the same key, so it is refused the same way.
+  expect(await claimOutsideOnce(env, { chiefId: wren, cardId: "card1", rowId: "new-mail-row", recipients: ["Contact@Example.test"],
+    wordsKey: await wordsKey(` ${reply.body}\n`) })).toBe("ALREADY_SENT");
+  // Other words on the card, and the same words on another card, are other emails.
+  expect(await chiefReply(env, wren, "card1", { ...reply, message_id: "message3", body: "Friday works too." })).toMatchObject({ sent: true });
+  expect(await chiefReply(env, wren, "card2", { ...reply, message_id: "message4" })).toMatchObject({ sent: true });
+  expect(sends).toHaveLength(3);
+});
+
+it("gives the words back when a reply certainly did not leave, so it can go later", async () => {
+  const held = await chiefReply(env, wren, "card1", reply) as Sent;
+  const preview = { ...env, [PREVIEW_ENV_KEY]: { id: "p1", what: "fixture", requestedByEmail: owner.email } } as Env;
+  expect(await sendReply(preview, held.id)).toMatchObject({ sent: false, code: "DELIVERY_REFUSED" });
+  expect(sends).toHaveLength(0);
+  expect(await keysHeld()).toBe(0);
+  expect(await chiefReply(env, wren, "card1", { ...reply, message_id: "message2" })).toMatchObject({ ok: true, sent: false });
+  await tap(owner.email);
+  expect(sends).toHaveLength(1);
+  expect(await keysHeld()).toBe(1);
+});
+
+it("sends nothing when the list of what already went cannot be read", async () => {
+  await approveOneOfKind();
+  await db.db.prepare("ALTER TABLE outside_email_once RENAME TO outside_email_once_gone").run();
+  try {
+    expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: false, sent: false, code: "SENT_LIST_UNREADABLE" });
+    expect(sends).toHaveLength(0);
+  } finally {
+    await db.db.prepare("ALTER TABLE outside_email_once_gone RENAME TO outside_email_once").run();
+  }
 });

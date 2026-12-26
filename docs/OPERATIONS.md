@@ -376,6 +376,12 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   "email sent today" note, and stopped by turning off Auto-send replies on the chief's page. It reuses the
   `chief_reply` effect kind in the gate's records; the gate's answer is kept on `chief_correspondence`
   (`migrations/0357_chief_new_mail_gate.sql`). `state` stays `PREPARED` while it waits.
+- **The same words go to one outside person once per card**, from either chief, by a new email or a reply
+  (`services/outsideOnce.ts`, table `outside_email_once`, `migrations/0360_outside_email_once.sql`). The key is the
+  card, the recipient and the words the chief wrote, without the "I am ..., an AI member" line. A second send is
+  refused as `ALREADY_SENT`; a list that cannot be read or written sends nothing (`SENT_LIST_UNREADABLE`). The key is
+  given back only when the send certainly did not leave. Partners are not keyed. Not covered: a send made by a click
+  in a browser, and brand mail that goes as Wynn.
 
 ## Tests
 

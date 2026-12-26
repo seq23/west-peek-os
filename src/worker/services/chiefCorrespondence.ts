@@ -11,7 +11,8 @@ import { EffectError, executeExternalEffect } from "../effects/executor";
 import { requestApproval } from "./approvals";
 import { HOME_FIRM_SCOPE, verifyAuthorizationReceipt, type Actor } from "./authorize";
 import { outsideEmailAllowed } from "./outsideEmail";
-import { asFirstEmail, hasAskedToStop } from "./outsideStop";
+import { asFirstEmail, hasAskedToStop, STOP_LINE } from "./outsideStop";
+import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
 import { notifyQuietly } from "./notifications";
 import { PARTNERS } from "../../shared/registry/partners";
 import { appendEvent } from "../events";
@@ -32,9 +33,10 @@ export const CORRESPONDENCE_DAILY_LIMIT = 20;
 const RESERVATION_STALE_MS = 10 * 60_000;
 /** Refusals the executor raises before any delivery attempt: the message was certainly not sent. */
 const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required"]);
-type Row = NewMailRow;
+type Row = NewMailRow & { words_key?: string | null };
 /** Codes that mean an approved message did not go: each is recorded on the row and told to the owner. */
-const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH", "RECIPIENT_ASKED_TO_STOP"]);
+const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH", "RECIPIENT_ASKED_TO_STOP",
+  "ALREADY_SENT", "SENT_LIST_UNREADABLE"]);
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const aiActor = (chief: string): Actor => ({ type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] });
 
@@ -76,13 +78,13 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
       && (!before.auto_effect_id || (await autoSendOn(env, chief)));
     const read = seat && !same && (!before || before.state === "PREPARED") ? await readNewMail(env, chief, args.to, args.subject, text) : null;
     const payload = same ? before.payload_json : build(read?.auto ? unapproved : text);
-    const cleared = { auto: Boolean(read?.auto), needs: read?.needs ? JSON.stringify(read.needs) : null };
+    const cleared = { auto: Boolean(read?.auto), needs: read?.needs ? JSON.stringify(read.needs) : null, words: await wordsKey(args.text) };
     // The atomic insert enforces both the daily limit and one immutable message per task/recipient.
     await env.WP_OS_DB.batch([
-      env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_correspondence(id,chief_id,work_card_id,recipient,effect_id,auto_effect_id,needs_yes)
-        SELECT ?1,?2,?3,?4,?5,?7,?8 WHERE (SELECT COUNT(*) FROM chief_correspondence
+      env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_correspondence(id,chief_id,work_card_id,recipient,effect_id,auto_effect_id,needs_yes,words_key)
+        SELECT ?1,?2,?3,?4,?5,?7,?8,?9 WHERE (SELECT COUNT(*) FROM chief_correspondence
           WHERE chief_id=?2 AND created_at>=strftime('%Y-%m-%dT00:00:00.000Z','now')) < ?6`)
-        .bind(id, chief, card, args.to, effect, CORRESPONDENCE_DAILY_LIMIT, cleared.auto ? effect : null, cleared.needs),
+        .bind(id, chief, card, args.to, effect, CORRESPONDENCE_DAILY_LIMIT, cleared.auto ? effect : null, cleared.needs, cleared.words),
       env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id,outside_job)
         SELECT ?1,'email.send',?2,?3,'AI',?4,?5,'info_inbox' WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?6)`)
         .bind(effect, args.to, payload, chief, card, id),
@@ -181,6 +183,12 @@ async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
   const claimed = await env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET state='SENDING', failure=NULL
     WHERE id=?1 AND state='PREPARED' AND effect_id=?2 AND approval_id=?3 AND COALESCE(failure,'')<>?4`).bind(row.id, row.effect_id, row.approval_id, DECLINED).run();
   if (!claimed.meta.changes) return { ok: false, code: "DELIVERY_UNCONFIRMED", id: row.id };
+  const back = () => env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='PREPARED' WHERE id=?1 AND state='SENDING'").bind(row.id).run();
+  const once = await claimOnce(env, row);
+  if (once !== "CLAIMED") {
+    await back();
+    return { ok: false, id: row.id, code: once === "ALREADY_SENT" ? once : "SENT_LIST_UNREADABLE" };
+  }
   try {
     // The transport lets an outside address through only for the one recipient a person approved. Without this marker an
     // approved email to anybody outside was refused at the last step, every time (found 14 Dec 2026).
@@ -201,13 +209,24 @@ async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
     }
     if (err instanceof EffectError && NOT_ATTEMPTED.has(err.code)) {
       // Refused before any delivery attempt: release the claim so the same approved message can go once permission returns.
-      await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='PREPARED' WHERE id=?1 AND state='SENDING'").bind(row.id).run();
+      await releaseOutsideOnce(env, row.id);
+      await back();
       return { ok: false, id: row.id, code: "DELIVERY_REFUSED", why: err.code };
     }
     // Anything else may have happened after the provider accepted the mail: never retry blind.
     await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='UNCONFIRMED' WHERE id=?1").bind(row.id).run();
     return { ok:false, id:row.id, code:"DELIVERY_UNCONFIRMED" };
   }
+}
+
+/** This chief's words to this person, claimed against every chief and both send paths. */
+async function claimOnce(env: Env, row: Row) {
+  // A draft made before the hash was kept is matched on the words it holds, without the stop line and footer added after them.
+  const words = row.words_key ?? await env.WP_OS_DB.prepare("SELECT payload_json FROM external_effect_request WHERE id=?1")
+    .bind(row.effect_id).first<string>("payload_json")
+    .then((p) => wordsKey((JSON.parse(String(p)) as { text: string }).text.split(STOP_LINE)[0]!)).catch(() => null);
+  if (!words) return "UNREADABLE" as const;
+  return claimOutsideOnce(env, { chiefId: row.chief_id, cardId: row.work_card_id, rowId: row.id, recipients: [row.recipient], wordsKey: words });
 }
 
 async function reportFailure(env: Env, row: Row, code: string, why?: string) {
@@ -233,6 +252,8 @@ const WHY: Record<string, string> = {
   RECIPIENT_ASKED_TO_STOP: "This person asked us to stop emailing them, so it will not go",
   APPROVAL_DOES_NOT_MATCH: "The approved card does not match the message that would go out",
   SEND_NOT_STARTED: "The send could not start; nothing went out",
+  ALREADY_SENT: "These same words about this task already went to this person, so they were not sent again",
+  SENT_LIST_UNREADABLE: "The list of what has already gone could not be read, so nothing was sent",
 };
 
 async function employeeName(env: Env, id: string): Promise<string | null> {
@@ -266,7 +287,7 @@ async function withdrawCard(env: Env, approvalId: string, note: string) {
 }
 
 /** Swap a not-yet-sent draft for new words: a new effect row, the old one denied and its undecided card withdrawn. */
-async function replaceDraft(env: Env, row: Row, chief: string, card: string, payload: string, cleared: { auto: boolean; needs: string | null }): Promise<boolean> {
+async function replaceDraft(env: Env, row: Row, chief: string, card: string, payload: string, cleared: { auto: boolean; needs: string | null; words: string }): Promise<boolean> {
   if (row.state !== "PREPARED") return false;
   const effect = `eer_${crypto.randomUUID()}`;
   const stale = `reserving:${new Date(Date.now() - RESERVATION_STALE_MS).toISOString()}`;
@@ -275,8 +296,8 @@ async function replaceDraft(env: Env, row: Row, chief: string, card: string, pay
     env.WP_OS_DB.prepare(`INSERT INTO external_effect_request(id,effect_type,destination,payload_json,requested_by_type,requested_by_id,work_card_id,outside_job)
       SELECT ?4,'email.send',?5,?6,'AI',?7,?8,'info_inbox' WHERE EXISTS(SELECT 1 FROM chief_correspondence WHERE id=?1 AND ${free})`)
       .bind(row.id, row.effect_id, stale, effect, row.recipient, payload, chief, card),
-    env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET effect_id=?4, approval_id=NULL, failure=NULL, auto_effect_id=?5, needs_yes=?6 WHERE id=?1 AND ${free}`)
-      .bind(row.id, row.effect_id, stale, effect, cleared.auto ? effect : null, cleared.needs),
+    env.WP_OS_DB.prepare(`UPDATE chief_correspondence SET effect_id=?4, approval_id=NULL, failure=NULL, auto_effect_id=?5, needs_yes=?6, words_key=?7 WHERE id=?1 AND ${free}`)
+      .bind(row.id, row.effect_id, stale, effect, cleared.auto ? effect : null, cleared.needs, cleared.words),
   ]);
   if (!swapped?.meta.changes) return false;
   await env.WP_OS_DB.prepare("UPDATE external_effect_request SET state='DENIED' WHERE id=?1 AND executed_at IS NULL AND state IN ('REQUESTED','APPROVED')")

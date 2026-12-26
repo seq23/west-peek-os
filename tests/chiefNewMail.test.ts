@@ -14,6 +14,8 @@ import { parkRun } from "../src/worker/ai/subscriptionSeats";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
 import { sendTodaysSentNotes, setChiefSwitch } from "../src/worker/services/chiefReplies";
+import { claimOutsideOnce, wordsKey } from "../src/worker/services/outsideOnce";
+import { PREVIEW_ENV_KEY } from "../src/worker/effects/emailTransport";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
@@ -42,7 +44,7 @@ beforeEach(async () => {
   read.verdict = CLEAN;
   notices = [];
   for (const sql of ["DELETE FROM chief_correspondence", "DELETE FROM chief_gate", "DELETE FROM chief_action_approval WHERE chief_id='aie_wren'",
-    "DELETE FROM chief_setting WHERE chief_id='aie_wren'"]) await env.WP_OS_DB.prepare(sql).run();
+    "DELETE FROM chief_setting WHERE chief_id='aie_wren'", "DELETE FROM outside_email_once"]) await env.WP_OS_DB.prepare(sql).run();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.host !== "api.resend.com") throw new Error(`unexpected fetch ${url.host}`);
@@ -180,6 +182,92 @@ describe("the first of a kind waits for a tap, then it goes and is logged", () =
     notices = [];
     await sendTodaysSentNotes(env, new Date());
     expect(sentTo(owner.email).some((m) => m.text.includes(`To ${to}: Tuesday (auto-sent)`))).toBe(true);
+  });
+});
+
+describe("the same words to the same person about one card go once", () => {
+  const WORDS = "Would Tuesday at 10 work for a short call?";
+  /** A new email waiting for a partner. Their yes sends it in the same request. */
+  async function waiting(to: string) {
+    const c = await card();
+    const draft = await prepare(c, to, WORDS);
+    const approval = (await row(draft.id!))!.approval_id!;
+    return { c, id: draft.id!,
+      approve: () => post(`/api/approvals/${approval}/decide`, owner.email, JSON.stringify({ decision: "approved" })) };
+  }
+  const walkerClaims = async (cardId: string, to: string) =>
+    claimOutsideOnce(env, { chiefId: "aie_walker", cardId, rowId: "walker-row", recipients: [to], wordsKey: await wordsKey(WORDS) });
+
+  it("sends nothing when the other chief already sent those words", async () => {
+    const to = "twice@brand.example";
+    const { c, id, approve } = await waiting(to);
+    expect(await walkerClaims(c, to)).toBe("CLAIMED");
+    await approve();
+    expect(await send(c, id)).toMatchObject({ ok: false, code: "ALREADY_SENT" });
+    expect(sentTo(to)).toHaveLength(0);
+    expect((await row(id))?.state).toBe("PREPARED");
+  });
+
+  it("sends nothing when the list of what already went cannot be read", async () => {
+    const to = "blind@brand.example";
+    const { c, id, approve } = await waiting(to);
+    await env.WP_OS_DB.prepare("ALTER TABLE outside_email_once RENAME TO outside_email_once_gone").run();
+    try {
+      await approve();
+      expect(await send(c, id)).toMatchObject({ ok: false, code: "SENT_LIST_UNREADABLE" });
+      expect(sentTo(to)).toHaveLength(0);
+      expect((await row(id))?.state).toBe("PREPARED");
+    } finally {
+      await env.WP_OS_DB.prepare("ALTER TABLE outside_email_once_gone RENAME TO outside_email_once").run();
+    }
+  });
+
+  it("gives the words back when it certainly did not leave, and keeps them once it has", async () => {
+    const to = "back@brand.example";
+    const { c, id, approve } = await waiting(to);
+    // Approve while the words are held elsewhere, so the yes is recorded and nothing has gone yet.
+    await walkerClaims(c, to);
+    await approve();
+    await env.WP_OS_DB.prepare("DELETE FROM outside_email_once").run();
+    const preview = { ...env, [PREVIEW_ENV_KEY]: { id: "p1", what: "fixture", requestedByEmail: owner.email } } as Env;
+    expect(await chiefCorrespondence(preview, WREN, c, { op: "send", id })).toMatchObject({ ok: false, code: "DELIVERY_REFUSED" });
+    expect(sentTo(to)).toHaveLength(0);
+    // Given back: nothing is held, so either chief may still send them.
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS held FROM outside_email_once").first<number>("held")).toBe(0);
+    expect(await send(c, id)).toMatchObject({ ok: true, sent: true });
+    expect(sentTo(to)).toHaveLength(1);
+    expect(await walkerClaims(c, to)).toBe("ALREADY_SENT");
+  });
+
+  it("counts one chief's signature or another's as the same words, and never keys mail to a partner", async () => {
+    expect(await wordsKey("Hello.\nI am Wren, an AI member of the West Peek team."))
+      .toBe(await wordsKey("Hello.  I am Walker, an AI member of the West Peek team."));
+    expect(await wordsKey("Would Tuesday\nat 10   work?")).toBe(await wordsKey("Would Tuesday at 10 work?"));
+    const c = await card();
+    const toPartner = async (rowId: string) =>
+      claimOutsideOnce(env, { chiefId: WREN, cardId: c, rowId, recipients: [owner.email], wordsKey: await wordsKey(WORDS) });
+    expect(await toPartner("a")).toBe("CLAIMED");
+    expect(await toPartner("b")).toBe("CLAIMED");
+  });
+
+  it("lets the same send claim again, and gives back only what a refused send itself took", async () => {
+    const c = await card();
+    const claim = async (rowId: string, recipients: string[]) =>
+      claimOutsideOnce(env, { chiefId: WREN, cardId: c, rowId, recipients, wordsKey: await wordsKey(WORDS) });
+    expect(await claim("first", ["held@brand.example"])).toBe("CLAIMED");
+    expect(await claim("first", ["held@brand.example"])).toBe("CLAIMED");
+    expect(await claim("second", ["free@brand.example", "Held@brand.example"])).toBe("ALREADY_SENT");
+    expect(await claim("third", ["free@brand.example"])).toBe("CLAIMED");
+  });
+
+  it("matches a draft made before the hash was kept on the words inside it", async () => {
+    const to = "older@brand.example";
+    const { c, id, approve } = await waiting(to);
+    await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET words_key = NULL WHERE id = ?1").bind(id).run();
+    expect(await walkerClaims(c, to)).toBe("CLAIMED");
+    await approve();
+    expect(await send(c, id)).toMatchObject({ ok: false, code: "ALREADY_SENT" });
+    expect(sentTo(to)).toHaveLength(0);
   });
 });
 
