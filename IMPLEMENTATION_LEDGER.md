@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A chief can see when the info mailbox already replied to a blocked email (2026-12-26)
+
+- On a retry of a non-retryable routing card, the existing chief tool reports a later direct reply when Gmail's
+  Sent metadata links it to the card's original message. The result includes message and thread references for
+  closure review. Looking up the evidence leaves the card blocked and sends no email.
+- Tested with synthetic D1 and Gmail data in `tests/firmMailbox.test.ts`. Live mailbox behavior is UNPROVEN.
+
 ## Every full-agent power is proven for Wren and Walker, or owed by a date (2026-12-25)
 
 - Her ask: "i wnat my full agnts to be albe to publish and send"; "do all of this now that is still to build". The

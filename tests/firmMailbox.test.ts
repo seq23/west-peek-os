@@ -4,9 +4,11 @@ import { parseDecision } from "../src/shared/work/employeeLoop";
 import type { Env } from "../src/worker/env";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "../src/worker/services/chiefAccounts";
 import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
+import { chiefRetryCard } from "../src/worker/services/chiefCards";
 import { STOP_LINE, asksUsToStop } from "../src/worker/services/outsideStop";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { decideApproval } from "../src/worker/services/approvals";
+import { blockCard } from "../src/worker/services/blocks";
 import { applyDecision, type CardRow } from "../src/worker/services/employeeWork";
 import { firmMailToken, infoMailbox, readInfoInbox, sweepInfoInbox, writtenToUs } from "../src/worker/services/firmMailbox";
 import { replayStoredMessage } from "../src/worker/effects/inboundEmail";
@@ -32,6 +34,7 @@ let mailbox: Fake[];
 let googleDown: boolean;
 let minted: string[];
 let sent: Array<{ raw: string; threadId?: string }>;
+let threadMetadata: Record<string, unknown> | null;
 
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
 const headersOf = (m: Fake): Record<string, string> => ({ From: m.from, To: front, Subject: m.subject, Date: new Date(m.at).toUTCString(), "Message-ID": `<${m.id}@fixture.test>`, ...(m.extra ?? {}) });
@@ -64,7 +67,14 @@ beforeAll(async () => {
       sent.push({ raw: Buffer.from(body.raw, "base64url").toString(), threadId: body.threadId });
       return Response.json({ id: "sent-1", threadId: body.threadId ?? "thread-new" });
     }
-    if (path === "messages") return Response.json({ messages: [...mailbox].sort((a, b) => b.at - a.at).map((m) => ({ id: m.id })) });
+    if (path === "messages") {
+      const query = url.searchParams.get("q");
+      const matches = mailbox.filter((m) => !query?.startsWith("rfc822msgid:") || query === `rfc822msgid:${headersOf(m)["Message-ID"]}`);
+      return Response.json({ messages: matches.sort((a, b) => b.at - a.at).map((m) => ({ id: m.id, threadId: `thread-${m.id}` })) });
+    }
+    if (path === "threads/thread-capture-01" && url.searchParams.get("format") === "metadata" && threadMetadata) {
+      return Response.json(threadMetadata);
+    }
     const m = mailbox.find((x) => `messages/${x.id}` === path);
     if (!m) return new Response("{}", { status: 404 });
     if (url.searchParams.get("format") === "raw") {
@@ -73,7 +83,7 @@ beforeAll(async () => {
     return Response.json({ id: m.id, threadId: `thread-${m.id}`, internalDate: String(m.at), snippet: m.body.slice(0, 60), payload: { headers: Object.entries(headersOf(m)).map(([name, value]) => ({ name, value })) } });
   });
 });
-beforeEach(() => { kv.clear(); mailbox = []; googleDown = false; minted = []; sent = []; });
+beforeEach(() => { kv.clear(); mailbox = []; googleDown = false; minted = []; sent = []; threadMetadata = null; });
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
 const cardOf = async (id: string, owned = "aie_wyatt") => {
@@ -193,6 +203,45 @@ describe("D6: a partner's email found in the info inbox is work, not a stranger'
     const made = await t.db.prepare("SELECT title, requested_by_email FROM work_card WHERE title LIKE '%Forged footer%'").all();
     expect(made.results, "nobody's request: only the note that it did not authenticate").toEqual([{ title: "Unclear email: Forged footer", requested_by_email: null }]);
   });
+});
+
+it("flags an exact reply from the info mailbox for review when an unclear email cannot be retried", async () => {
+  const original = { id: "capture-01", at: 1_000, from: "sender@example.test", subject: "Fixture request", body: "Can you confirm?" };
+  const originalId = headersOf(original)["Message-ID"]!;
+  const card = await cardOf("wc_info_answered", "aie_porter");
+  const title = "Unclear email: Fixture request";
+  await t.db.prepare("UPDATE work_card SET title = ?2 WHERE id = ?1").bind(card.id, title).run();
+  await blockCard(env, { id: card.id, title, firm_scope: card.firm_scope, owner_id: card.owner_id },
+    { reason: "a_question_for_you", trying: "Route the message", employee: "Porter", who: "SEQUOIA", detail: "Who should handle this?" });
+  await t.db.prepare(`INSERT INTO inbound_message
+    (id, message_id, r2_key, from_address, to_address, received_at, work_card_id)
+    VALUES ('fixture-inbound', ?1, 'fixture-capture.eml', ?2, ?3, ?4, ?5)`)
+    .bind(originalId.slice(1, -1), original.from, front, new Date(original.at).toISOString(), card.id).run();
+  mailbox = [original];
+
+  const retry = () => chiefRetryCard(env, { id: "aie_wren", name: "Wren", firmScope: "west-peek", onlyFor: null, stuckCards: [] },
+    { card_id: card.id, what_changed: "The mailbox may already have replied." });
+  const headers = (fields: Record<string, string>) => Object.entries(fields).map(([name, value]) => ({ name, value }));
+  const originalMeta = { id: original.id, internalDate: "1000", payload: { headers: headers(headersOf(original)) } };
+  const reply = (id: string, label: string, at: number, inReplyTo: string) => ({
+    id, labelIds: [label], internalDate: String(at),
+    payload: { headers: headers({ From: front, "In-Reply-To": inReplyTo }) },
+  });
+  const otherMessages = [
+    reply("draft-01", "DRAFT", 2000, originalId),
+    reply("older-01", "SENT", 999, originalId),
+    reply("other-01", "SENT", 2000, "<other@example.test>"),
+  ];
+  threadMetadata = { messages: [originalMeta, ...otherMessages] };
+  expect((await retry()).body.code).toBe("NOT_RETRYABLE");
+
+  threadMetadata = { messages: [originalMeta, ...otherMessages, reply("reply-01", "SENT", 3000, originalId)] };
+  expect(await retry()).toMatchObject({
+    status: 409,
+    body: { code: "INFO_REPLY_FOUND_REVIEW_FOR_CLOSURE", reply: { thread_id: "thread-capture-01", message_id: "reply-01", sent_at_ms: 3000 } },
+  });
+  expect(await t.db.prepare("SELECT state FROM work_card WHERE id = ?1").bind(card.id).first("state")).toBe("BLOCKED");
+  expect(sent).toHaveLength(0);
 });
 
 describe("any employee writes from it, on one partner's yes", () => {
