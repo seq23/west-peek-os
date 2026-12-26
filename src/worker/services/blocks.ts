@@ -609,6 +609,9 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
       .bind(now.toISOString())
       .all<StoredBlock>()
   ).results ?? [];
+  // The one day-1 note on a block waiting on Scooter's own answer (dayOneReask.ts); the reminders below are unchanged.
+  const { dayOneReasks } = await import("./dayOneReask");
+  await dayOneReasks(env, now);
 
   for (const row of rows) {
     const nags = (row.block_nags ?? 0) + 1;

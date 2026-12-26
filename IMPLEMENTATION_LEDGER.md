@@ -8529,3 +8529,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   This supersedes the "Not built" line about Walker's `land_deploy` in the entry above.
 - UNPROVEN: neither chief has landed a real pull request with it.
 
+## D7: one day-1 note on a block waiting on Scooter (26 Dec 2026)
+
+- Her ask: "figure out what just happened with teh tail and scooter's latest ask again ---and find a root fix for all of
+  it" and "keep going and land each one as it's green".
+- Built: `dayOneReasks` (`src/worker/services/dayOneReask.ts`), called by the block sweep. A `who=SCOOTER` block 24 to
+  36 h old with no reminder yet gets one note from Wren in its thread; TLC and Rooms only when money or a lock-in turns
+  on his answer; a safe default is offered on plain cards only and nothing acts on it. Day-2, 7 and 14 reminders
+  unchanged. A second note on a card needs a person to have answered since the first. Tests `tests/dayOneReask.test.ts`.
+- Not built: a default on specialised cards (a bare "yes" there approves something else); a note on a card no model can
+  read, unless money is already known.
+- UNPROVEN: no real card has had the note; the model's read has not run live.
