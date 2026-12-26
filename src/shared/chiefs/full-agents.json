@@ -359,10 +359,22 @@
         "why": "Retry, reopen, answer and abandon exist (card_tools), and file_repair now files a Porter repair that the sweep follows daily, on a stuck turn too. Still owed: a live chief turn proving it, and the rest of the list (open, assign, re-plan, close, overrule) checked one by one."
       },
       "any_turn": {
-        "state": "missing",
-        "due": "2027-01-08",
-        "loop_title": "Wren and Walker: act on Scooter's cards and answer him on any turn (F5)",
-        "why": "Wren is refused on a turn for Scooter's card. Walker changes things only on a partner's email or page turn (or to unstick a card), and each act waits for Scooter's yes bound to that act."
+        "state": "have",
+        "note": "no per-act yes: Wren moves cards and tells a partner on any turn, the other partner's included; Walker on email, page, schedule and stuck-card turns. Browser actions are the exception: Walker's need Scooter's own ask on that turn, and his scheduled turns cannot act in a browser. A hand-off never lets Walker change anything; mail goes from any turn through the outgoing gate (F6)",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "export function chiefMayChange(chief: string, source: string): boolean"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "const bossVerb = chief === \"aie_wren\" && CARD_VERBS.includes(tool);"
+          },
+          {
+            "path": "tests/chiefsBothPartners.test.ts",
+            "shows": "Wren moves Scooter's stuck card on %s turn"
+          }
+        ]
       },
       "send_publish": {
         "state": "missing",
@@ -666,10 +678,22 @@
         "why": "Retry, reopen, answer and abandon exist (card_tools), and file_repair now files a Porter repair that the sweep follows daily, on a stuck turn too. Still owed: a live chief turn proving it, and the rest of the list (open, assign, re-plan, close, overrule) checked one by one."
       },
       "any_turn": {
-        "state": "missing",
-        "due": "2027-01-08",
-        "loop_title": "Wren and Walker: act on Scooter's cards and answer him on any turn (F5)",
-        "why": "Wren is refused on a turn for Scooter's card. Walker changes things only on a partner's email or page turn (or to unstick a card), and each act waits for Scooter's yes bound to that act."
+        "state": "have",
+        "note": "no per-act yes: Wren moves cards and tells a partner on any turn, the other partner's included; Walker on email, page, schedule and stuck-card turns. Browser actions are the exception: Walker's need Scooter's own ask on that turn, and his scheduled turns cannot act in a browser. A hand-off never lets Walker change anything; mail goes from any turn through the outgoing gate (F6)",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "export function chiefMayChange(chief: string, source: string): boolean"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "const bossVerb = chief === \"aie_wren\" && CARD_VERBS.includes(tool);"
+          },
+          {
+            "path": "tests/chiefsBothPartners.test.ts",
+            "shows": "Wren moves Scooter's stuck card on %s turn"
+          }
+        ]
       },
       "send_publish": {
         "state": "missing",

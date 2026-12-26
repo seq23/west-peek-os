@@ -28,6 +28,7 @@ import {
 } from "../scripts/chiefs/browser.mjs";
 import { buildSessionPrompt } from "../scripts/duties/partner-session.mjs";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import { setBothReader } from "../src/worker/services/bothPartners";
 import { appendEvent } from "../src/worker/events";
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
@@ -204,6 +205,17 @@ async function callTool(run: { run_id: string; device_id: string; attempt_count:
   return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
 
+// No model in tests: the both-partners reader is faked as "ordinary content"; a case that needs both sets it itself.
+beforeEach(() => setBothReader(async () => false));
+afterAll(() => setBothReader(null));
+
+/** Marks a turn as the other chief's hand-off (partnerSession.ts writes this event). */
+async function markHandOff(cardId: string) {
+  await env.WP_OS_DB.prepare(
+    "INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json) VALUES (?1,'chief.handoff','ai_employee','aie_wren','work_card',?2,'west-peek','{}')",
+  ).bind(crypto.randomUUID(), cardId).run();
+}
+
 describe("Phase 1 — Morning email spend visibility (NO budget cap, chiefs stay PAUSED)", () => {
   it("formats a plain-English daily spend/activity summary line with no daily budget cap and passes exec email lint", () => {
     const line = formatChiefSpendSummary([
@@ -352,9 +364,9 @@ describe("Phase 3 — Calendar for real (DELETE, external guests + sendUpdates=a
     expect(googleCalls.some((c) => c.url.pathname === "/calendar/v3/freeBusy")).toBe(true);
   });
 
-  it("gates Walker's DELETE and external guest notifications behind Scooter's typed yes", async () => {
+  it("gates Walker's calendar DELETE and guest notices: a partner-written turn, and never one that needs both partners", async () => {
     await connectGoogle("aie_walker", scooter.email);
-    // Scheduled wake: Walker cannot cancel or notify guests without Scooter's typed yes
+    // Scheduled wake: no partner wrote this turn, so no cancel and no guest notice.
     const sched = await openChiefSession("aie_walker", "SCHEDULE");
     const blocked = await callTool(sched, "write_workspace", {
       service: "calendar",
@@ -369,6 +381,19 @@ describe("Phase 3 — Calendar for real (DELETE, external guests + sendUpdates=a
     // Scooter's explicit email: allowed once, sends sendUpdates=all, replay refused
     const mid = "<scooter-cancel-yes@westpeek.ventures>";
     const emailRun = await openChiefSession("aie_walker", "EMAIL", mid);
+    // Money, a lock-in or the fund deck: Scooter's own email is one partner, so nothing goes out.
+    setBothReader(async () => true);
+    const needsBoth = await callTool(emailRun, "write_workspace", {
+      service: "calendar",
+      account: scooter.email,
+      method: "DELETE",
+      path: "calendars/primary/events/ev1",
+      notify_guests: true,
+    });
+    expect(needsBoth.body.ok).toBe(false);
+    expect(JSON.stringify(needsBoth.body)).toContain("NEEDS_BOTH_PARTNERS");
+    expect(googleCalls).toHaveLength(0);
+    setBothReader(async () => false);
     const ok = await callTool(emailRun, "write_workspace", {
       service: "calendar",
       account: scooter.email,
@@ -464,7 +489,7 @@ describe("Phase 4 — Bookings end to end (Central time + AI disclosure + proof)
       { workDir: "/tmp/w", resultPath: "/tmp/w/res.json" },
     );
     expect(walkerPrompt).toContain("Walker, an AI assistant acting for Scooter");
-    expect(walkerPrompt).toContain("Scooter's typed yes");
+    expect(walkerPrompt).toContain("without asking him for a second yes");
     expect(walkerPrompt).toContain("confirmation_number and cancellation_policy");
     expect(walkerPrompt).toContain("America/Chicago");
   });
@@ -479,7 +504,7 @@ describe("Phase 5 — Follow-through (chief_asks ledger + dated reminders + dail
     expect(parseCentralDate("not-a-date", dec8)).toBeNull();
   });
 
-  it("logs asks, sets one-off reminders, completes with booking proof, and enforces Walker's Scooter yes", async () => {
+  it("logs asks, sets one-off reminders, completes with booking proof, and lets Walker act on a scheduled turn but never on a hand-off", async () => {
     const dec8 = new Date("2026-12-08T15:00:00Z");
     const logged = await handleChiefAsksOp(
       env,
@@ -529,15 +554,20 @@ describe("Phase 5 — Follow-through (chief_asks ledger + dated reminders + dail
       expect(done.ask.proof).toContain("UCHI-99201");
     }
 
-    // Walker via chief-tool: mutating op on SCHEDULE is refused; on Scooter's EMAIL is allowed
-    const walkerSched = await openChiefSession("aie_walker", "SCHEDULE");
-    const refusedSched = await callTool(walkerSched, "chief_asks", {
+    // Walker via chief-tool: a mutating op on a hand-off is refused; on SCHEDULE and on Scooter's EMAIL it is allowed
+    const handedOff = await openChiefSession("aie_walker", "PAGE");
+    await markHandOff(handedOff.cardId);
+    const refusedSched = await callTool(handedOff, "chief_asks", {
       op: "remind",
       subject: "Follow up with venue",
       remind_at: "2026-12-12",
     });
     expect(refusedSched.status).toBe(403);
     expect(refusedSched.body.code).toBe("PARTNER_YES_REQUIRED");
+
+    const walkerSched = await openChiefSession("aie_walker", "SCHEDULE");
+    const allowedSched = await callTool(walkerSched, "chief_asks", { op: "remind", subject: "Confirm the venue", remind_at: "2026-12-12" });
+    expect(allowedSched.status, JSON.stringify(allowedSched.body)).toBe(200);
 
     const walkerEmail = await openChiefSession("aie_walker", "EMAIL");
     const allowedEmail = await callTool(walkerEmail, "chief_asks", {
@@ -636,18 +666,17 @@ describe("A stuck-card turn can act on the card it was handed, and on nothing el
   });
 
   // The turn the OS files itself has no requester (the helpers above give theirs one), so it is claimed as it was
-  // filed. A code fault is fixed by the Mac helper: this turn must be able to start one. Walker's turn is the one
-  // checked: Wren may change on any turn of her own, so only Walker's scheduled stuck turn meets the partner-yes gate.
+  // filed. A code fault is fixed by the Mac helper: this turn must be able to start one.
   it("the stuck turn the OS filed itself can start the Mac helper", async () => {
-    // Walker's SCHEDULE turn is the one that meets the partner-yes gate (Wren always may act on it).
     const { turn } = await stuckTurn();
     const started = await callTool(turn, "hand_to_worker", { task: "Find why the plan step fails." });
     expect(started.status, JSON.stringify(started.body)).toBe(200);
     expect(started.body.ok).toBe(true);
   });
 
-  it("any other scheduled turn is still refused without a partner's ask", async () => {
-    const turn = await openChiefSession("aie_walker", "SCHEDULE");
+  it("a hand-off turn with no stuck card is still refused", async () => {
+    const turn = await openChiefSession("aie_walker", "PAGE");
+    await markHandOff(turn.cardId);
     const refused = await callTool(turn, "hand_to_chief", { to: "aie_wren", words: "Nothing was handed to me." });
     expect(refused.status).toBe(403);
     expect(JSON.stringify(refused.body)).toContain("PARTNER_YES_REQUIRED");

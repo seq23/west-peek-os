@@ -19,7 +19,10 @@ import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../../shared/policy/outside
 import { brandEmailHtml, withBrandFooter } from "../../shared/tlc/brandFooter";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailMessage } from "./googleClient";
-import { chiefCalendarEventRequest } from "./chiefGoogleWorkspace";
+import { chiefCalendarEventRequest, uploadToDrive, writeChiefWorkspace, type workspaceWriteRequest } from "./chiefGoogleWorkspace";
+import type { Upload } from "./chiefDriveUpload";
+import { NEEDS_BOTH, needsBothPartners } from "../services/bothPartners";
+import PostalMime from "postal-mime";
 import { serviceAccountToken } from "./googleWorkspaceClient";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
 import {
@@ -565,11 +568,50 @@ export async function executeChiefReply(env: Env, chief: string, id: string, tok
   return result.id && result.threadId === message.threadId ? result : undefined;
 }
 
+/**
+ * THE ONE BOTH-PARTNERS GUARD on a chief's outward Google effects (owner, 25 Dec 2026): a calendar answer and every
+ * Workspace write and upload go through here; a reply is read by the same check before it reaches its effect
+ * (chiefReplies.ts). No model answer counts as needing both, and words that cannot be read do too.
+ */
+async function bothPartnersFirst<T>(env: Env, words: string | null, effect: () => T): Promise<Awaited<T> | typeof NEEDS_BOTH> {
+  if (words === null || await needsBothPartners(env, words)) return NEEDS_BOTH;
+  return await effect();
+}
+
+type WorkspaceRequest = NonNullable<ReturnType<typeof workspaceWriteRequest>>;
+
+/** What a Workspace write puts in front of people: a mail draft travels encoded, so it is decoded for the reader. */
+async function writeWords({ url, method, body }: WorkspaceRequest): Promise<string | null> {
+  let shown = body ?? "";
+  try {
+    const payload = JSON.parse(shown || "{}") as { message?: { raw?: unknown } };
+    const raw = payload.message?.raw;
+    if (typeof raw === "string") {
+      const bytes = Uint8Array.from(atob(raw.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      const mail = await PostalMime.parse(bytes);
+      payload.message!.raw = [`To: ${(mail.to ?? []).map((t) => t.address).join(", ")}`, `Subject: ${mail.subject ?? ""}`, "",
+        mail.text ?? mail.html ?? ""].join("\n");
+      shown = JSON.stringify(payload);
+    }
+  } catch { return null; }
+  return `${method} ${url.hostname}${url.pathname}${url.search}\n${shown}`;
+}
+
+export async function executeChiefWorkspaceWrite(env: Env, write: WorkspaceRequest, access: string) {
+  return bothPartnersFirst(env, await writeWords(write), () => writeChiefWorkspace(write, access));
+}
+
+/** The file's own contents are not read (PDF and images only): its name and kind are what the reader judges. */
+export async function executeChiefUpload(env: Env, upload: Upload, access: string) {
+  return bothPartnersFirst(env, `Upload a file to Drive: ${upload.name} (${upload.mimeType})`, () => uploadToDrive(upload, access));
+}
+
 export async function executeChiefRsvp(env: Env, chief: string, approvalId: string, token: string, eventId: string,
-    attendee: { email: string; responseStatus: string; comment?: string }, etag: string) {
+    attendee: { email: string; responseStatus: string; comment?: string }, etag: string, event: string) {
   const actor: Actor = { type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] };
   const decision = await authorize(env, actor, "effect.message.send", { objectType: "chief_calendar_rsvp", objectId: approvalId, firmScope: HOME_FIRM_SCOPE });
   if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
-  return chiefCalendarEventRequest(token, eventId, { method: "PATCH", headers: { "if-match": etag },
-    body: JSON.stringify({ attendeesOmitted: true, attendees: [attendee] }) });
+  const words = `Calendar answer: ${attendee.responseStatus} to "${event}"\n${attendee.comment ?? ""}`;
+  return bothPartnersFirst(env, words, () => chiefCalendarEventRequest(token, eventId, { method: "PATCH", headers: { "if-match": etag },
+    body: JSON.stringify({ attendeesOmitted: true, attendees: [attendee] }) }));
 }

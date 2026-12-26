@@ -263,7 +263,7 @@ test("a private site is never read on a free route, and is read on Codex", async
   } finally { await free.done(); await codex.done(); }
 });
 
-test("a turn that may not change things (Walker without Scooter's yes) cannot act", async () => {
+test("a turn that may not change things (Walker on a hand-off) cannot act", async () => {
   const h = await harness({ sites: [site(OK)], mayChange: false });
   try {
     await h.browser.open({ url: `${OK}/` });

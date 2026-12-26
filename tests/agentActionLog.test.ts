@@ -32,9 +32,13 @@ async function session(chief: string, user: string, source = "PAGE") {
   const { id } = await page.json() as { id: string };
   const runId = await parkRun(env, { seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session", purpose: "Fixture session",
     prompt: "Fixture session", modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: chief, workCardId: id, firmScope: "west-peek", maxSeconds: 600 });
+  // A hand-off turn is a page turn whose card carries the chief.handoff mark (partnerSession.ts).
+  if (source === "HANDOFF") await db.db
+    .prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json) VALUES (?1,'chief.handoff','ai_employee',?2,'work_card',?3,'west-peek','{}')")
+    .bind(`evt_${crypto.randomUUID()}`, chief, id).run();
   await db.db.batch([
     db.db.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?, claimed_at = ?, attempt_count = 1 WHERE id = ?").bind(device, new Date().toISOString(), runId),
-    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = ? WHERE work_card_id = ?").bind(runId, source, id),
+    db.db.prepare("UPDATE partner_session SET current_run_id = ?, source = ? WHERE work_card_id = ?").bind(runId, source === "HANDOFF" ? "PAGE" : source, id),
     db.db.prepare("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?").bind(id),
   ]);
   return runId;
@@ -103,7 +107,7 @@ it("2 the cost is the agent's own model runs since the call began, and unreadabl
 });
 
 it("3 an out-of-scope call is refused with a named reason and logged as refused, and nothing ran", async () => {
-  const walker = await session("aie_walker", scooter.email, "SCHEDULE"); // a daily wake: Scooter did not write this turn
+  const walker = await session("aie_walker", scooter.email, "HANDOFF"); // a hand-off: Walker reads, changes nothing
   const res = await tool(walker, "upload_file", { account: "x@example.test", parent: "folder_fixture", name: "a.txt", mime_type: "text/plain", content_base64: "aGk=" });
   expect(res.status).toBe(403);
   expect(await res.json()).toEqual({ ok: false, code: "PARTNER_YES_REQUIRED" });
@@ -236,8 +240,8 @@ it("12 a Mac-only tool is checked first and reports how it ended; a forged finis
   expect(await (await tool(runId, "local_action", { action: "browser_read", phase: "finish", call_id: check.call_id, outcome: "OK" })).json()).toEqual({ ok: false, code: "ACTION_NOT_DECIDED" });
   expect((await log("run_id = ?", runId)).map((r) => [r.phase, r.tool, r.kind, r.outcome, r.outcome_code])).toEqual([
     ["DECIDED", "browser_read", "read", "PENDING", null], ["FINISHED", "browser_read", "read", "REFUSED", "PAGE_BLOCKED"]]);
-  // browser_act is outward and needs the partner's own turn; the Mac is told no and must not act.
-  const wake = await session("aie_walker", scooter.email, "SCHEDULE");
+  // browser_act is outward and refused on a hand-off; the Mac is told no and must not act.
+  const wake = await session("aie_walker", scooter.email, "HANDOFF");
   expect(await (await tool(wake, "local_action", { action: "browser_act", phase: "check" })).json()).toEqual({ ok: false, code: "PARTNER_YES_REQUIRED" });
   expect((await tool(runId, "local_action", { action: "format_disk", phase: "check" })).status).toBe(400);
   expect((await tool(runId, "local_action", { action: "browser_read", phase: "finish", call_id: "not-a-uuid", outcome: "OK" })).status).toBe(400);
@@ -245,7 +249,7 @@ it("12 a Mac-only tool is checked first and reports how it ended; a forged finis
 
 it("13 the day view: per agent calls, refused, unfinished and model cost; partners only; a failed read is an error, not zeros", async () => {
   const wren = await session("aie_wren", owner.email, "EMAIL");
-  const walker = await session("aie_walker", scooter.email, "SCHEDULE");
+  const walker = await session("aie_walker", scooter.email, "HANDOFF");
   await tool(wren, "list_accounts");
   await tool(walker, "github", {});
   await insertRun("air_aal_today", "aie_wren", 1.5, new Date().toISOString());

@@ -11,12 +11,10 @@ import {
   calendarFreeBusyRequest,
   confinedToFirm,
   queryCalendarFreeBusy,
-  uploadToDrive,
   readChiefWorkspace,
   workspaceEvidence,
   workspaceRequest,
   workspaceWriteRequest,
-  writeChiefWorkspace,
 } from "../effects/chiefGoogleWorkspace";
 import { PARTNER_EMAILS, PARTNERS } from "../../shared/registry/partners";
 import { LOCAL_ACTIONS, PARTNER_YES_TOOLS, WREN_ONLY_TOOLS, toolKindOf, type ToolKind } from "../../shared/chiefs/toolKinds";
@@ -46,6 +44,8 @@ import { chiefDailyBrief } from "./chiefBrief";
 import { briefingStep, startBriefing } from "./briefings";
 import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
 import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs, setChiefSwitch } from "./chiefReplies";
+import { executeChiefUpload, executeChiefWorkspaceWrite } from "../effects/executor";
+import { BOTH_WHY, NEEDS_BOTH } from "./bothPartners";
 
 const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
@@ -223,17 +223,27 @@ async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<b
   return asker !== "" && asker !== chiefSessionFor(chief)?.principal.email.toLowerCase();
 }
 
+/** The browser tools: a press on an outside page can accept terms or post, and nothing reads it for both partners yet. */
+const BROWSER_CHANGE_TOOLS = ["browser_bind", "browser_act", "request_approval", "use_approval"];
+
 /**
- * WHO MAY CHANGE SOMETHING THIS TURN. Wren works for the owner: her own words, a page message or the schedule the
- * owner set. Walker works for Scooter and changes nothing of Scooter's without Scooter's typed yes in that thread
- * (hard stop 7): only a turn Scooter wrote himself (his checked email or his page message), never a daily wake, a
- * hand-off or anything another agent filed.
+ * Walker's browser stays as it was: a turn from Scooter's own email or page only, never the schedule, and each action is
+ * bound to that one yes (browser_bind). Money, lock-ins and the fund deck need BOTH partners, and no browser action is
+ * read for them; widening this waits for that reader (chiefs-full-agents f5b).
+ */
+export function chiefMayActInBrowser(chief: string, source: string): boolean {
+  return chiefMayChange(chief, source) && !(chief === "aie_walker" && source === "SCHEDULE");
+}
+
+/**
+ * WHO MAY CHANGE SOMETHING THIS TURN (audit F5, her ruling 25 Dec 2026: Wren is Walker's boss). A chief works on the
+ * ask it was given: the partner's own words, a page message or the schedule. No second yes is asked per act; the gates
+ * stand, and what needs both partners is stopped where it goes out (bothPartners.ts). A hand-off is never enough.
  */
 export function chiefMayChange(chief: string, source: string): boolean {
   // A hand-off is the other chief's words: information, never a partner's direction (review 3, finding 4).
   if (source === "HANDOFF") return false;
-  if (chief === "aie_wren") return true;
-  return chief === "aie_walker" && (source === "EMAIL" || source === "PAGE");
+  return chief === "aie_wren" || (chief === "aie_walker" && (source === "EMAIL" || source === "PAGE" || source === "SCHEDULE"));
 }
 
 /** The turn's source; a session the other chief opened with hand_to_chief (its chief.handoff event) is HANDOFF. */
@@ -283,11 +293,11 @@ async function sha256(text: string) {
 /** An approval link in a mailbox a chief reads is hidden from the chief: only the owner's tap approves. */
 export const hideApprovalLinks = (text: string) => text.replace(/\/api\/(?:chief-approve|approve)\/[^\s"'<>\\)]+/g, "/api/[approval link hidden]");
 /**
- * SCOOTER'S YES IS ONE EXACT EMAIL (#618 Not built, built 28 Nov 2026). A turn Walker may change things in is one
- * Scooter wrote: his checked email on this card (its Message-ID, the newest before the run was claimed) or his page
- * message (the card itself). Every change Walker makes is bound to that message and the action's hash: the same
- * action under the same yes in another run is refused, and an approval he asked for under one email is spent only
- * under that email (chiefApprovals.ts). Wren works for the owner; her turns carry no binding.
+ * WALKER DOES A THING ONCE PER ASK (#618, 28 Nov 2026; audit F5 dropped the typed yes per act). The ask is Scooter's
+ * checked email on this card (its Message-ID, the newest before the run was claimed), his page message (the card
+ * itself), or else the card the turn is on. Every change Walker makes is bound to that and the action's hash, so the
+ * same action for the same ask in another run is refused; an approval asked for under one email is spent only under it
+ * (chiefApprovals.ts). Wren is his boss and the owner's chief; her turns carry no binding.
  */
 async function scootersYes(env: Env, input: Lease): Promise<string | null> {
   const row = await env.WP_OS_DB.prepare(`SELECT s.source, r.work_card_id AS card, r.claimed_at,
@@ -303,8 +313,9 @@ async function scootersYes(env: Env, input: Lease): Promise<string | null> {
 
 async function bindYes(env: Env, chief: string, input: Lease, action: unknown): Promise<{ messageId: string | null; refusal: string | null; hash?: string }> {
   if (chief !== "aie_walker") return { messageId: null, refusal: null };
-  const messageId = await scootersYes(env, input);
-  if (!messageId) return { messageId: null, refusal: "NO_SCOOTER_YES" };
+  const messageId = (await scootersYes(env, input))
+    ?? await env.WP_OS_DB.prepare("SELECT 'card:' || work_card_id AS id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("id");
+  if (!messageId) return { messageId: null, refusal: "CHIEF_ACCESS_ENDED" };
   const hash = await sha256(JSON.stringify([messageId, action]));
   await env.WP_OS_DB.prepare("INSERT INTO chief_yes_use (message_id, action_hash, chief_id, run_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING")
     .bind(messageId, hash, chief, input.run_id).run();
@@ -493,12 +504,18 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   const kind = toolKindOf(tool);
   if (!kind) return { decision: "DENY", reason: "UNKNOWN_TOOL", status: 400, kind: "unknown" };
   const deny = (reason: string, status: number) => ({ decision: "DENY" as const, reason, status, kind });
-  if (!OTHER_PARTNER_TOOLS.includes(tool) && await forOtherPartner(env, chief, input)) return deny("OTHER_PARTNERS_TURN", 403);
+  // Wren is Walker's boss (her ruling 25 Dec): she clears cards on the other partner's turn and on a hand-off too.
+  const bossVerb = chief === "aie_wren" && CARD_VERBS.includes(tool);
+  if (!bossVerb && !OTHER_PARTNER_TOOLS.includes(tool) && await forOtherPartner(env, chief, input)) return deny("OTHER_PARTNERS_TURN", 403);
   if (WREN_ONLY_TOOLS.includes(tool) && chief !== "aie_wren") return deny("TEAM_MANAGER_REQUIRED", 403);
-  if (PARTNER_YES_TOOLS.includes(tool) && !chiefMayChange(chief, await turnSource(env, input))
+  const mayChange = BROWSER_CHANGE_TOOLS.includes(tool) ? chiefMayActInBrowser : chiefMayChange;
+  if (!bossVerb && PARTNER_YES_TOOLS.includes(tool) && !mayChange(chief, await turnSource(env, input))
       && !(STUCK_TURN_TOOLS.includes(tool) && await stuckCardOfTurn(env, chief, input))) return deny("PARTNER_YES_REQUIRED", 403);
   return { decision: "ALLOW", reason: "RULES_PASSED", status: 200, kind };
 }
+
+/** The verbs that move or repair a stuck card, which Wren holds on any turn. */
+const CARD_VERBS: readonly string[] = ["retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair"];
 
 type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | typeof answerBlockSchema | typeof abandonRunSchema | typeof fileRepairSchema | typeof readEmlSchema>;
 
@@ -506,8 +523,15 @@ type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | 
 async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: string): Promise<Response> {
   const { employee, principal } = chiefSessionFor(chief)!;
   const stuckCards = await stuckCardsOfTurn(ctx.env, chief, input);
-  if (input.tool !== "read_eml" && !chiefMayChange(chief, await turnSource(ctx.env, input)) && !stuckCards.includes(input.args.card_id)) {
+  if (input.tool !== "read_eml" && chief !== "aie_wren" && !chiefMayChange(chief, await turnSource(ctx.env, input)) && !stuckCards.includes(input.args.card_id)) {
     return refused("NOT_THE_STUCK_CARD", 403);
+  }
+  // On the other partner's turn she moves only that partner's cards, so nothing of the owner's is read into his turn.
+  if (input.tool !== "read_eml" && await forOtherPartner(ctx.env, chief, input)) {
+    const his = await ctx.env.WP_OS_DB.prepare(`SELECT 1 FROM subscription_seat_run r JOIN work_card turn ON turn.id = r.work_card_id
+        JOIN work_card c ON c.id = ?2 AND lower(trim(c.requested_by_email)) = lower(trim(turn.requested_by_email)) WHERE r.id = ?1`)
+      .bind(input.run_id, input.args.card_id).first();
+    if (!his) return refused("OTHER_PARTNERS_TURN", 403);
   }
   if ((await chiefOnLease(ctx.env, input)) !== chief) return refused("CHIEF_ACCESS_ENDED", 409);
   const actor: ChiefActor = { id: chief, name: employee.name, firmScope: HOME_FIRM_SCOPE, onlyFor: chief === "aie_wren" ? null : principal.email.toLowerCase(), stuckCards };
@@ -606,7 +630,7 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       // The chief's list as it stands NOW: the Mac's browser asks before each page and every few seconds while one
       // loads, so a site removed mid-session is blocked at its next request. may_change says whether this turn may act.
       const sites = await chiefSitesFor(ctx.env, chief);
-      return reply({ ok: true, sites, may_change: chiefMayChange(chief, await turnSource(ctx.env, input)) });
+      return reply({ ok: true, sites, may_change: chiefMayActInBrowser(chief, await turnSource(ctx.env, input)) });
     }
     if (input.tool === "hand_to_worker") {
       // Heavy work goes to a worker seat on the Mac (scripts/chiefs/worker.mjs): Codex or Claude only. A committed LP in
@@ -633,7 +657,8 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       return reply({ ok: await markSiteUsed(ctx.env, chief, (input.args as { origin: string }).origin) });
     }
     if (input.tool === "browser_bind") {
-      // Each browser action Walker takes is bound to Scooter's one email for this turn (above).
+      // Each browser action Walker takes is bound to Scooter's one email or page ask for this turn (above): no card stands in.
+      if (chief === "aie_walker" && !(await scootersYes(ctx.env, input))) return refused("NO_SCOOTER_YES", 403);
       const bound = await bindYes(ctx.env, chief, input, { browser: (input.args as { action: unknown }).action });
       return bound.refusal ? refused(bound.refusal, 403) : reply({ ok: true });
     }
@@ -804,7 +829,13 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
           objectId: account.ref, payload: { service: "drive", method: "UPLOAD", ...logged, code: "OUTSIDE_THE_FIRM" } });
         return refused("OUTSIDE_THE_FIRM", 403);
       }
-      const made = await uploadToDrive(upload, tokens.access);
+      const made = await executeChiefUpload(ctx.env, upload, tokens.access);
+      if (made === NEEDS_BOTH) {
+        await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+          objectId: account.ref, payload: { service: "drive", method: "UPLOAD", ...logged, code: NEEDS_BOTH } });
+        await releaseYes(ctx.env, input, bound);
+        return reply({ ok: false, code: NEEDS_BOTH, why: BOTH_WHY }, 403);
+      }
       await appendEvent(ctx.env, { eventType: "chief.workspace_changed", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
         objectId: account.ref, payload: { service: "drive", method: "UPLOAD", ...logged, ok: !!made, file_id: made?.id ?? null } });
       if (!made) return refused("GOOGLE_COULD_NOT_UPLOAD", 502);
@@ -893,7 +924,13 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
           objectId: account.ref, payload: { service, method: change.method, path: change.path, code: "OUTSIDE_THE_FIRM" } });
         return refused("OUTSIDE_THE_FIRM", 403);
       }
-      const response = await writeChiefWorkspace(write, tokens.access);
+      const response = await executeChiefWorkspaceWrite(ctx.env, write, tokens.access);
+      if (response === NEEDS_BOTH) {
+        await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+          objectId: account.ref, payload: { service, method: change.method, path: change.path, code: NEEDS_BOTH } });
+        await releaseYes(ctx.env, input, bound);
+        return reply({ ok: false, code: NEEDS_BOTH, why: BOTH_WHY }, 403);
+      }
       const content = response.status === 204 ? JSON.stringify({ deleted: true }) : await boundedText(response.body, 240_000);
       await appendEvent(ctx.env, { eventType: "chief.workspace_changed", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
         objectId: account.ref, payload: { service, method: change.method, path: change.path, ok: response.ok, status: response.status, notify_guests: Boolean(notify_guests) } });

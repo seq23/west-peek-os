@@ -6,6 +6,7 @@ import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequ
 import { startThread } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleRequest } from "../src/worker/index";
+import { setBothReader } from "../src/worker/services/bothPartners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 vi.mock("../src/worker/services/chiefAccounts", async (importOriginal) => ({
@@ -35,8 +36,9 @@ let sends: { raw: string; threadId: string }[];
 let notices: { text: string; to: string[]; subject: string }[];
 
 beforeAll(async () => { db = await createTestDb(); });
-afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(db); });
+afterAll(async () => { setBothReader(null); vi.unstubAllGlobals(); await disposeTestDb(db); });
 beforeEach(async () => {
+  setBothReader(async () => false); // ordinary content: no money, lock-in or fund deck
   await db.db.batch([
     db.db.prepare("DELETE FROM chief_reply"),
     db.db.prepare("DELETE FROM chief_gate"),

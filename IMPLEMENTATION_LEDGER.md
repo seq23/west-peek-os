@@ -8448,6 +8448,18 @@ The approval screen ran the email into one paragraph and did not show the follow
   here: the one-line status for faults (D5) and the 24 h re-ask (D7), the next changes.
 - UNPROVEN: no live partner email has been read this way.
 
+## One honest status line for a fault on our side (25 Dec 2026)
+
+- Her ask: "figure out what just happened with teh tail and scooter's latest ask again ---and find a root fix for all
+  of it"; stuck-cards plan approved 25 Dec (panel row D5).
+- A partner whose emailed ask stops on our side gets one line: what broke, who has it, when he hears next, nothing
+  to answer. One follow-up at 24 h. The raw block text is no longer mailed beside it (`docs/OPERATIONS.md` § How
+  work moves).
+- A lane that failed on Scooter's card is treated as ours; a spend-setting stop keeps its own mail.
+- Built: the line, the follow-up, the retry of a refused send, tests (`tests/stuckOurSideReasons.test.ts`). Not built
+  here: the 24 h re-ask of a question only he can answer (D7), the next change.
+- UNPROVEN: no live partner has been sent a status line.
+
 ## A chief's new email goes through the outgoing gate (25 Dec 2026)
 
 - Her ask: "wren is walker's boss if scooter needs to be answered she should do it and i wnat my full agnts to be albe
@@ -8471,6 +8483,20 @@ The approval screen ran the email into one paragraph and did not show the follow
   Not built: writing into the Boss OS company brains (no door exists), so `memory` stays owed; money, lock-in and
   deck words are refused rather than sent for both partners' yes; one kind of live row only.
 - UNPROVEN: no live chief turn has used these tools.
+
+## Wren is Walker's boss; both send and publish; both partners stays the one stop (25 Dec 2026)
+
+- Her words: "wren is walker's boss if scooter needs to be answered she should do it and i wnat my full agnts to be albe to
+  publish and send"; "The both-partners check covers replies only, not calendar invites, RSVPs or workspace edits."
+- Built: Wren's card verbs on either partner's cards on any turn; Walker on schedule and stuck turns; Walker's per-act
+  Scooter yes dropped except in a browser (browser actions keep his per-act yes and are refused on Walker's scheduled
+  turns, `chiefMayActInBrowser`); a model-read both-partners guard on workspace writes, uploads and calendar answers
+  (`src/worker/services/bothPartners.ts`, `docs/AUTHORITY_MODEL.md`); mail replies keep F6's two-tap gate; a replay of the 8 to 25 Dec stuck-card shapes
+  (`tests/chiefsBothPartners.test.ts`).
+- Not built: a two-tap path for Google writes that need both partners (they are refused); an automatic claim of the repair record by
+  Porter; a Porter repair id for a card that is waiting on a partner's answer (a question is not a fault); the
+  both-partners read of browser actions; reading the words inside an uploaded PDF or image.
+- UNPROVEN: the real reader and a live chief turn have not run.
 
 ## F7: Wren lands a green pull request on a partner's words (26 Dec 2026)
 
