@@ -19,6 +19,7 @@ import {
 } from "../effects/emailTransport";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
+import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
 import { footerAtSend } from "./outsideFooter";
 import { hasAskedToStop } from "./outsideStop";
 import { partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
@@ -748,7 +749,9 @@ async function sendApproved(env: Env, row: PreviewApprovalRow): Promise<EmailSen
     }
     const words = await footerAtSend(env, { words: row.body_text, to: [row.recipient], brand: false });
     // The footer is added to the text only, so an HTML twin without it is not sent to an outsider.
-    const wire = words === row.body_text ? payload : { ...payload, text: words, html: undefined };
+    const wire = words === row.body_text
+      ? payload
+      : { ...payload, text: words, html: undefined, headers: { ...thread?.headers, ...unsubscribeHeaders(words) } };
     const result = isCloudflareEmailEnabled(env)
       ? await sendViaCloudflare(approvedEnv, wire)
       : await sendViaResend(approvedEnv, wire);

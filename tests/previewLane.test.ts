@@ -371,6 +371,7 @@ describe("the doors", () => {
     expect(sent[0]!.to).toEqual(["jordan@producer.example"]);
     expect(sent[0]!.text.startsWith("the body\n")).toBe(true);
     expect(sent[0]!.text).toContain("/api/tlc-pitch/leave/");
+    expect((sent[0] as { headers?: Record<string, string> }).headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
 
     // AND THE LINK IS SPENT. The same URL again does nothing.
     const replay = await handleRequest(
