@@ -1,6 +1,6 @@
 // THE TWO ADD-ONLY WRITES A CHIEF HAS (remember_fact, live_data_add), driven through the real chief-tool door.
 // Fixture names and words only; nothing from a brain, real mail or D1.
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
@@ -126,6 +126,22 @@ it("refuses money, lock-ins and the fund deck, investors, secrets and LP names, 
 
   expect(await facts()).toHaveLength(before);
   expect((await leads()).filter((l) => l.org_name === "Refused Fixture Co")).toEqual([]);
+});
+
+it("refuses when the investor list cannot be read", async () => {
+  const run = await session("wren", owner.email);
+  const before = (await facts()).length;
+  const prepare = env.WP_OS_DB.prepare.bind(env.WP_OS_DB);
+  const broken = vi.spyOn(env.WP_OS_DB, "prepare").mockImplementation((sql: string) => {
+    if (sql.includes("FROM lp_record")) throw new Error("fixture: the investor tables are unreadable");
+    return prepare(sql);
+  });
+  try {
+    expect(await remember(run, "Fixture words, list unreadable.")).toMatchObject({ status: 503, body: { code: "LP_LIST_UNREADABLE" } });
+  } finally {
+    broken.mockRestore();
+  }
+  expect(await facts()).toHaveLength(before);
 });
 
 it("refuses when no model can read the words", async () => {
