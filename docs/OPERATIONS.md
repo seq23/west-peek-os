@@ -61,8 +61,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   pulled; a fix only in `src/shared/` does not count as a Mac change.
 - **Porter's repair record**: one `work_card.porter_repair_opened` event per fault signature while a card carrying
   it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
-  it, and the chief's stuck turn names the id. It is an event, not a card: nothing works it by itself yet. If it
-  cannot be written the card still stops once and no id is named.
+  it, and the chief's stuck turn names the id. It is an event, not a card: it is worked only once a chief files it
+  (next bullet). If it cannot be written the card still stops once and no id is named.
 - **The chief's card tools** (`src/worker/services/chiefCards.ts`): `retry_card`, `reopen_card`, `answer_block`,
   `abandon_run`, `read_eml`. Each change writes a `chief.*` event under the chief's own id with
   `actor_role: "CHIEF"` and what the card held before (that is how a change is undone, by hand: there is no undo
@@ -71,6 +71,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   engineer's question or the developer's own, and only with a quote found in words she recorded herself (her answer
   on a card, her page message, her authenticated email); it never answers the other partner's question or grants a
   permission to open a page. A website job is not reopened or answered this way.
+- **Filing a repair** (`file_repair`): for a card `retry_card` cannot clear. The chief gives the repo file at fault,
+  what was seen, what was expected and the proof. The Worker saves one `chief_asks` follow-up per card; the Mac then
+  runs `night-repair enqueue-partner` (never `partner-now`), starts a builder for a new note, and records the
+  night-repair key on the card (`work_card.porter_repair_opened` and `_claimed`). The card keeps its owner. The work
+  sweep (`followChiefRepairs`) gives that chief one turn a day until the card is DONE or CANCELLED, unless a stuck
+  turn is already open or was handed in the last day. On the GitHub runner it is refused (`REPAIR_MAC_ONLY`): nothing
+  is filed there.
 - **A scheduled duty** is a `scheduled_job` row of kind `EMPLOYEE_TASK` targeting an employee, plus a
   `job.job_key === "…"` branch in `services/jobs.ts` that opens the period's card (title-unique per
   week or month); the sweep works the card. Seed it with `INSERT … SELECT … WHERE NOT EXISTS`
@@ -158,6 +165,18 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   reports’ aims, latest scorecards, recent AI and scheduled job receipts and active jobs without
   an employee assigned. Public output excerpts appear for completed, accepted runs outside
   Walker’s office. The broker checks the active lease and uses the existing workforce and jobs records.
+- **What a chief may add to the records (25 Dec 2026; `services/chiefWrites.ts`).** Both tools run on a partner's
+  turn only (`PARTNER_TASK_REQUIRED` otherwise) and only insert.
+  - `remember_fact` keeps one company fact for `west-peek` or `west-peek-ventures` in `company_fact`
+    (migration 0356). The database refuses an update or a delete (`COMPANY_FACT_ADD_ONLY`), and a repeat keeps the
+    first row. Both chiefs get the facts in every later session. The facts stay in West Peek OS: the company brains
+    live in Boss OS and this door does not write to them.
+  - `live_data_add` adds one kind of row, a sponsor lead. A company already listed (case aside) is left as it is.
+    A new kind goes in `LIVE_DATA_KINDS`.
+  - Refused: a secret (`SECRET_IN_TEXT`), a name on the LP list (`LP_NAMED`), words about money, lock-ins or the
+    fund deck (`NEEDS_BOTH_PARTNERS`) or about an investor (`ABOUT_AN_INVESTOR`). A model reads the words on the
+    first-read lanes (never a free model); with no reading nothing is saved (`NOT_READ`), and an unreadable LP list
+    saves nothing (`LP_LIST_UNREADABLE`).
 - **Reply matching.** Gmail replies carry only the SES Message-ID, so the `Re:`-subject fallback is
   the path that actually matches them.
 - **The weekly brand finder looks past the open months (25 Dec 2026; `runBrandBatch` in `services/learningClub.ts`).**

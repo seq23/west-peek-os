@@ -8430,6 +8430,13 @@ The approval screen ran the email into one paragraph and did not show the follow
   following it daily, Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
 - UNPROVEN: no live chief turn has used these tools.
 
+## A chief files the repair for a card she cannot clear, and follows it daily (25 Dec 2026)
+
+- Built: the `file_repair` tool (`scripts/duties/partner-session.mjs`, `src/worker/services/chiefCards.ts`), the daily
+  follow-up (`followChiefRepairs` in `src/worker/services/workSweep.ts`), tests in `tests/chiefCards.test.ts`.
+- Not built here: Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
+- UNPROVEN: no live chief turn has filed a repair; night-repair was not run against its real queue.
+
 ## A plan's yes and repos are read by a model before any keyword (25 Dec 2026)
 
 - Her ask: "figure out what just happened with teh tail and scooter's latest ask again ---and find a root fix for all
@@ -8452,3 +8459,14 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: the line, the follow-up, the retry of a refused send, tests (`tests/stuckOurSideReasons.test.ts`). Not built
   here: the 24 h re-ask of a question only he can answer (D7), the next change.
 - UNPROVEN: no live partner has been sent a status line.
+
+## The chiefs keep a company fact and add a sponsor lead (25 Dec 2026)
+
+- Her ask: "do all of this now that is still to build and noelle i dont care that she is off i plan to turn her on
+  soon" and "i wnat my full agnts to be albe to publish and send".
+- `remember_fact` and `live_data_add` (`src/worker/services/chiefWrites.ts`, `migrations/0356_company_fact.sql`,
+  `docs/OPERATIONS.md`): partner's turn only, insert only, refusals named there.
+- Built: both tools, the database triggers, tests (`tests/chiefWrites.test.ts`), `live_data_write` moved to held.
+  Not built: writing into the Boss OS company brains (no door exists), so `memory` stays owed; money, lock-in and
+  deck words are refused rather than sent for both partners' yes; one kind of live row only.
+- UNPROVEN: no live chief turn has used these tools.

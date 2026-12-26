@@ -105,6 +105,18 @@ server.registerTool("brand_emails", {
   inputSchema: { op: z.enum(["off", "status"]) },
 }, (args) => request("brand_emails", args));
 
+server.registerTool("remember_fact", {
+  description: "Keep one new West Peek fact your partner just told you, so both chiefs know it in later sessions. brain west-peek is the community, Rooms and The Learning Club; west-peek-ventures is the fund. One short sentence in their words. Add-only: nothing is rewritten or removed, so tell your partner what you kept. It is kept in West Peek OS, not written into the Boss OS brain. Refused for LP names, investor matters, keys, and money, lock-ins or the fund deck (those need both partners).",
+  inputSchema: { brain: z.enum(["west-peek", "west-peek-ventures"]), fact: z.string().min(3).max(500) },
+}, (args) => request("remember_fact", args));
+
+server.registerTool("live_data_add", {
+  description: "Add one row of live data your partner asked for. Today only kind sponsor_lead: a company that might sponsor, added to the sponsor prospect list for review. Give only what you were told or saw on a public page; never invent an email. Add-only: you cannot change or remove a row, and a company already listed is left as it is. Refused for LP names, investor matters, keys, money and lock-ins.",
+  inputSchema: { kind: z.enum(["sponsor_lead"]), name: z.string().min(2).max(160),
+    category: z.enum(["CLOUD", "FINTECH_SPEND", "EQUITY_CAPTABLE", "LEGAL", "PAYROLL_HR", "BANKING", "HOSPITALITY", "RECRUITING", "OTHER"]).optional(),
+    contact_name: z.string().max(160).optional(), contact_email: z.string().max(200).optional(), source_url: z.string().max(500).optional(), note: z.string().max(1000).optional() },
+}, (args) => request("live_data_add", args));
+
 server.registerTool("chief_asks", {
   description: "Unified follow-through ledger for Wren & Walker: op log (record an open ask with optional next_chase_at in Central time), op remind (set a one-off dated reminder in Central time, e.g. remind_at '2026-12-12' or 'on the 12th'), op list (list open asks/reminders), op due (list due chases/reminders), op complete (mark done with required proof; for venue bookings pass structured booking with confirmation_number, cancellation_policy, venue, date_central, channel, and card_hold_required false), op cancel (cancel with reason). For Walker, mutating ops require Scooter's typed yes.",
   inputSchema: {
@@ -151,6 +163,11 @@ server.registerTool("abandon_run", {
   description: "Stop a run that is stuck on a card (run_id is that run, never your own), so the card can be run again.",
   inputSchema: { card_id: z.string().max(90), run_id: z.string().max(90), reason: z.string().max(600) },
 }, (args) => request("abandon_run", args));
+
+server.registerTool("file_repair", {
+  description: "A card stuck on a fault in the code (a script, a route, a job) that no retry clears: file one repair for Porter. component is the repo file that is wrong (under src/, scripts/ or tests/), observed what happens, expected what should happen, proof what shows it (a log line, the card's error). No emails, links or card ids in them. It is taken up the same cycle and you follow the card daily until it is done; the card keeps its owner.",
+  inputSchema: { card_id: z.string().max(90), component: z.string().max(200), observed: z.string().max(600), expected: z.string().max(600), proof: z.string().max(600) },
+}, (args) => request("file_repair", args));
 
 server.registerTool("read_eml", {
   description: "Read the email a card came from, as the text the OS kept, with approval links and secrets hidden.",
