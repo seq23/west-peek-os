@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { PARTNERS } from "../src/shared/registry/partners";
-import { chiefReply, chiefRsvp, setChiefSwitch, sweepChiefWatches } from "../src/worker/services/chiefReplies";
+import { chiefReply, chiefRsvp, sendReply, setChiefSwitch, sweepChiefWatches } from "../src/worker/services/chiefReplies";
 import type { Env } from "../src/worker/env";
 import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequests";
 import { startThread } from "../src/worker/services/emailThread";
@@ -13,6 +13,16 @@ vi.mock("../src/worker/services/chiefAccounts", async (importOriginal) => ({
   chiefAccountGate: async () => ({ principalId: "fixture", ref: "fixture" }),
   chiefGoogleAccess: async () => ({ access: "fixture-access", refresh: "fixture-refresh" }),
 }));
+
+// The model that reads an outgoing email, as a test double: null means no model could answer.
+const read = vi.hoisted(() => ({ verdict: null as Record<string, unknown> | null }));
+vi.mock("../src/worker/services/partnerUnderstood", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/worker/services/partnerUnderstood")>(),
+  FIRST_READERS: [{ name: "FIXTURE", read: async () => read.verdict
+    ? { ok: true, text: JSON.stringify(read.verdict) } : { ok: false, text: "" } }],
+}));
+const CLEAN = { quality_ok: true, buyer_ok: true, legal_ok: true, kind: "meeting_scheduling", money_or_lock_in: false,
+  fund_deck: false, lp_or_brokerage: false, why: "plain scheduling" };
 
 const wren = "aie_wren";
 const owner = PARTNERS.find((person) => person.firstName === "Sequoia")!;
@@ -30,11 +40,13 @@ afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(db); });
 beforeEach(async () => {
   await db.db.batch([
     db.db.prepare("DELETE FROM chief_reply"),
+    db.db.prepare("DELETE FROM chief_gate"),
     db.db.prepare("DELETE FROM chief_action_approval"),
     db.db.prepare("DELETE FROM chief_setting WHERE chief_id = 'aie_wren'"),
   ]);
   env = makeTestEnv(db.db, { WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)), WP_OS_AI_EMAIL_PARTNERS: "enabled",
     WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_fixture", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
+  read.verdict = { ...CLEAN };
   known = true;
   patches = [];
   sends = [];
@@ -92,7 +104,12 @@ it("requires the mailbox owner's tap by default and sends the approved message o
 
 it("auto-sends only an eligible reply, keeping first-contact and protected replies behind a tap", async () => {
   await setChiefSwitch(env, wren, "auto_send", true, owner.firmUserId);
+  // The first of a kind waits for a yes; the tapped one carries no AI line.
+  expect(await chiefReply(env, wren, "first", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("first")] });
+  expect((await decide(owner.email)).status).toBe(200);
+  expect(Buffer.from(sends[0]!.raw, "base64url").toString()).not.toContain("an AI assistant, sent this");
   expect(await chiefReply(env, wren, "auto", reply)).toMatchObject({ sent: true });
+  expect(Buffer.from(sends[1]!.raw, "base64url").toString()).toContain("Wren, an AI assistant, sent this for Sequoia.");
   known = false;
   expect(await chiefReply(env, wren, "new", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("first email")] });
   known = true;
@@ -143,4 +160,48 @@ it("only a permitted partner can stop reminders by answering a chief's email", a
   });
   expect(notices).toHaveLength(1);
   expect(notices[0]?.to).toEqual([owner.email]);
+});
+
+const tokenFor = (email: string) => notices.filter((n) => n.to.includes(email)).at(-1)!.text.match(/\/api\/chief-approve\/([^\s]+)/)![1];
+const tap = (email: string, action = "APPROVE") => handleRequest(new Request(`https://fixture.example/api/chief-approve/${tokenFor(email)}/decide`, {
+  method: "POST", headers: { "x-wpos-dev-user": email }, body: new URLSearchParams({ action }),
+}), env);
+
+async function approveOneOfKind() {
+  await setChiefSwitch(env, wren, "auto_send", true, owner.firmUserId);
+  await chiefReply(env, wren, "seed", reply);
+  await tap(owner.email);
+  sends.length = 0;
+}
+
+it("holds a reply no model could read, or one the check failed, whatever the switch says", async () => {
+  await approveOneOfKind();
+  read.verdict = null;
+  expect(await chiefReply(env, wren, "unread", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("could not read")] });
+  read.verdict = { ...CLEAN, legal_ok: false, why: "it promises a return" };
+  expect(await chiefReply(env, wren, "failed", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("promises a return")] });
+  expect(sends).toHaveLength(0);
+});
+
+it("sends money, a lock-in or the fund deck only on BOTH partners' yes", async () => {
+  await approveOneOfKind();
+  read.verdict = { ...CLEAN, money_or_lock_in: true };
+  const held = await chiefReply(env, wren, "money", reply) as { id: string; sent: boolean };
+  expect(held.sent).toBe(false);
+  const first = await tap(owner.email);
+  expect(await first.text()).toContain("needs both partners");
+  expect(await sendReply(env, held.id)).toMatchObject({ sent: false });
+  expect(sends).toHaveLength(0);
+  await db.db.prepare("UPDATE chief_reply SET state = 'WAITING', failure = NULL WHERE id = ?1").bind(held.id).run();
+  expect((await tap(scooter.email)).status).toBe(200);
+  expect(sends).toHaveLength(1);
+});
+
+it("a decline from either partner ends a two-partner reply", async () => {
+  read.verdict = { ...CLEAN, fund_deck: true };
+  const held = await chiefReply(env, wren, "deck", reply) as { id: string };
+  await tap(scooter.email, "DECLINE");
+  await tap(owner.email);
+  expect(sends).toHaveLength(0);
+  expect(await db.db.prepare("SELECT state FROM chief_reply WHERE id = ?1").bind(held.id).first("state")).toBe("DECLINED");
 });

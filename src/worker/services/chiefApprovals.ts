@@ -210,6 +210,9 @@ export async function handleDecideChiefApproval(ctx: RouteContext): Promise<Resp
     const { decideReply } = await import("./chiefReplies");
     const result = await decideReply(ctx.env, row.id, status === "APPROVED");
     if (status === "DECLINED") return htmlPage("Declined", `<h1>Declined</h1><p>${escapeHtml(name)} will keep the reply unsent.</p>`);
+    if (result && "waiting_other" in result) {
+      return htmlPage("Recorded", "<h1>Recorded</h1><p>This one needs both partners. It goes when the other partner says yes.</p>");
+    }
     return result?.sent ? htmlPage("Sent", "<h1>Sent</h1><p>The reply went out on its Gmail thread.</p>")
       : htmlPage("Send unconfirmed", `<h1>Send unconfirmed</h1><p>${escapeHtml(result && "code" in result ? result.code : "The reply could not be located.")}</p>`, 502);
   }
