@@ -19,6 +19,8 @@ import {
 } from "../effects/emailTransport";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { employeeSenderHeader } from "../../shared/registry/employeeMail";
+import { footerAtSend } from "./outsideFooter";
+import { hasAskedToStop } from "./outsideStop";
 import { partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
 import { notifyQuietly } from "./notifications";
 import {
@@ -739,9 +741,17 @@ async function sendApproved(env: Env, row: PreviewApprovalRow): Promise<EmailSen
     ...(thread ? { headers: thread.headers } : {}),
   };
   try {
+    // 26 Dec 2026: her approval can send to an outsider, so the same stop list and footer apply. A throw here
+    // (no unsubscribe link, unreadable list) is caught below: nothing is sent and the row stays answerable.
+    if (await hasAskedToStop(env, row.recipient)) {
+      return { sent: false, provider: "resend", provider_message_id: null, detail: "they asked us to stop emailing, so nothing goes to them" };
+    }
+    const words = await footerAtSend(env, { words: row.body_text, to: [row.recipient], brand: false });
+    // The footer is added to the text only, so an HTML twin without it is not sent to an outsider.
+    const wire = words === row.body_text ? payload : { ...payload, text: words, html: undefined };
     const result = isCloudflareEmailEnabled(env)
-      ? await sendViaCloudflare(approvedEnv, payload)
-      : await sendViaResend(approvedEnv, payload);
+      ? await sendViaCloudflare(approvedEnv, wire)
+      : await sendViaResend(approvedEnv, wire);
     if (result.sent && thread) await recordThreadDelivery(env, thread.token, result);
     return result;
   } catch (err) {

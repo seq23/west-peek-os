@@ -8653,6 +8653,8 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: `footerAtSend` (`src/worker/services/outsideFooter.ts`) adds the footer once, as the message sends, to a
   chief's draft or mailbox answer that has none, and the one-click link to brand mail that goes as Wynn
   (`src/worker/effects/executor.ts`, `src/worker/services/chiefReplies.ts`). No link saved means nothing is sent.
+- Her approval send path (`sendApproved`, `src/worker/services/previewApproval.ts`) now does both: the footer as
+  it sends, and nothing to an address that asked us to stop.
 - A stop now holds brand mail when the stopped address is on `cc`, not only when it is the `to`.
 - Tests in `tests/chiefNewMail.test.ts`, `tests/chiefMailboxReplies.test.ts` and `tests/tlcBrandReply.test.ts`.
 - UNPROVEN: DKIM coverage of the two headers on a live message, and no live gate alarm yet.
