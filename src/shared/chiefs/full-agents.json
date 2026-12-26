@@ -377,10 +377,15 @@
         ]
       },
       "send_publish": {
-        "state": "missing",
-        "due": "2027-01-08",
-        "loop_title": "Wren and Walker: send new outbound mail and publish from any turn once the gates pass (F6, F7)",
-        "why": "A reply goes out only on a partner's email or page turn or a watch turn, a first email to someone new is held for a partner, and no quality or legal gate stands in for that yes."
+        "state": "have",
+        "note": "New mail, replies and a browser press that sends, posts or accepts terms go through the outgoing gate, on any turn of the chief's own (not a hand-off). The auto-send switch ships off, so today each still waits for one tap; money, a lock-in or the fund deck needs both partners either way. Not yet proven by a real post",
+        "proof": [
+          { "path": "src/worker/services/outboundGate.ts", "shows": "export async function readOutbound" },
+          { "path": "src/worker/services/chiefNewMail.ts", "shows": "export async function readNewMail" },
+          { "path": "src/worker/services/chiefBrowserGate.ts", "shows": "export async function browserOutward" },
+          { "path": "scripts/chiefs/browser.mjs", "shows": "const OUTWARD_KINDS" },
+          { "path": "tests/chiefTasks.test.ts", "shows": "a press that sends or publishes reaches the outgoing gate through the tool door" }
+        ]
       },
       "land_deploy": {
         "state": "have",
@@ -696,16 +701,21 @@
         ]
       },
       "send_publish": {
-        "state": "missing",
-        "due": "2027-01-08",
-        "loop_title": "Wren and Walker: send new outbound mail and publish from any turn once the gates pass (F6, F7)",
-        "why": "A reply goes out only on a partner's email or page turn or a watch turn, a first email to someone new is held for a partner, and no quality or legal gate stands in for that yes."
+        "state": "have",
+        "note": "New mail, replies and a browser press that sends, posts or accepts terms go through the outgoing gate, on any turn of the chief's own (not a hand-off). The auto-send switch ships off, so today each still waits for one tap; money, a lock-in or the fund deck needs both partners either way. Not yet proven by a real post",
+        "proof": [
+          { "path": "src/worker/services/outboundGate.ts", "shows": "export async function readOutbound" },
+          { "path": "src/worker/services/chiefNewMail.ts", "shows": "export async function readNewMail" },
+          { "path": "src/worker/services/chiefBrowserGate.ts", "shows": "export async function browserOutward" },
+          { "path": "scripts/chiefs/browser.mjs", "shows": "const OUTWARD_KINDS" },
+          { "path": "tests/chiefTasks.test.ts", "shows": "a press that sends or publishes reaches the outgoing gate through the tool door" }
+        ]
       },
       "land_deploy": {
         "state": "missing",
         "due": "2027-01-08",
         "loop_title": "Wren and Walker: land and deploy a green pull request themselves (F7)",
-        "why": "The worker's instructions name ~/bin/land on the Mac, but nothing proves a chief has landed and checked a deploy, approve_pull_request still waits for a partner's yes, and a run on GitHub has no ~/bin/land."
+        "why": "land_pr and land_status are Wren's only (WREN_ONLY_TOOLS), so Walker asks Wren to land. No path takes Scooter's words as Walker's yes to merge or deploy."
       },
       "live_data_write": {
         "state": "have",
