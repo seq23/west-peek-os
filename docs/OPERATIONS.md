@@ -91,6 +91,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **Stuck cards are Wren's (25 Dec 2026).** A stuck card goes to a chief in the same sweep cycle. What Wren clears is
   logged `cleared_by: aie_wren`; a fault of ours she cannot clear gets a Porter repair id. A stop that is a question
   for a partner waits for the partner and gets neither.
+- **A chief's new words on a stuck card (26 Dec 2026).** `hand_to_chief` from a stuck turn adds them to the other
+  chief's open turn and queues a session with them (`added`). While that chief's session is running, or its turn has
+  used its sessions or is on hold, nothing is stored and the answer is `NOT_DELIVERED` with the reason. With a chief's
+  reminders off, a stuck turn may still `tell_partner` the developer, never the chief's own partner.
 - **Both partners (25 Dec 2026).** A calendar invite, RSVP or Google Workspace write by a chief or Walker is read by a
   model first (`services/bothPartners.ts`, called in `effects/executor.ts`): money, a lock-in or the fund deck is
   refused `NEEDS_BOTH_PARTNERS`, and no model answer is a refusal. Mail (replies and new mail) takes two approvals instead

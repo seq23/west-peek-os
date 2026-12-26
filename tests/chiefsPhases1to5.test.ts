@@ -665,6 +665,65 @@ describe("A stuck-card turn can act on the card it was handed, and on nothing el
     expect(wrens?.request_text).toContain(stuckId);
   });
 
+  const wrensTurn = (cardId: string) => env.WP_OS_DB.prepare("SELECT request_text, current_run_id, run_count FROM partner_session WHERE work_card_id = ?1")
+    .bind(cardId).first<{ request_text: string; current_run_id: string | null; run_count: number }>();
+  const run = (id: string | null) => env.WP_OS_DB.prepare("SELECT status, job_json FROM subscription_seat_run WHERE id = ?1").bind(id).first<{ status: string; job_json: string }>();
+
+  it("new words for a turn already open reach its next session, once, and say so when a running session cannot take them", async () => {
+    const { turn } = await stuckTurn();
+    const pass = (words: string) => callTool(turn, "hand_to_chief", { to: "aie_wren", words });
+    const card = (await pass("First finding: the plan step fails.")).body.card as string;
+
+    expect((await pass("Second finding: the token expired.")).body).toMatchObject({ ok: true, card, added: true });
+    const second = await wrensTurn(card);
+    const queued = await run(second!.current_run_id);
+    expect(queued?.status).toBe("QUEUED");
+    expect(JSON.parse(queued!.job_json).request).toMatch(/First finding[\s\S]*MORE from Walker[\s\S]*Second finding/);
+    // Information, never a partner's words: those sit above the request in the prompt.
+    expect(JSON.parse(queued!.job_json).corrections).toEqual([]);
+
+    // The same words again open nothing.
+    expect((await pass("Second finding: the token expired.")).body).toMatchObject({ ok: true, card, already: true });
+    expect((await wrensTurn(card))!.current_run_id).toBe(second!.current_run_id);
+
+    // A session still waiting in the queue is replaced by one that carries the words, and costs the turn no run.
+    expect((await pass("Third finding: the token was renewed.")).body).toMatchObject({ ok: true, card, added: true });
+    const third = await wrensTurn(card);
+    expect(third!.run_count).toBe(second!.run_count);
+    expect((await run(second!.current_run_id))!.status).toBe("ABANDONED");
+    expect(JSON.parse((await run(third!.current_run_id))!.job_json).request).toContain("Third finding");
+
+    // A session already running cannot be handed new words: the answer says they were not delivered, and none is kept.
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-other', attempt_count = 1 WHERE id = ?1").bind(third!.current_run_id).run();
+    const refused = await pass("Fourth finding: it failed again.");
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ ok: false, code: "NOT_DELIVERED", card, reason: expect.stringContaining("not delivered") });
+    expect(await wrensTurn(card)).toEqual(third);
+  });
+
+  it("two chiefs passing notes cannot run a turn past the sessions it may have", async () => {
+    const { turn } = await stuckTurn();
+    const card = (await callTool(turn, "hand_to_chief", { to: "aie_wren", words: "First finding." })).body.card as string;
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 6 WHERE work_card_id = ?1").bind(card).run();
+    expect((await callTool(turn, "hand_to_chief", { to: "aie_wren", words: "Another finding." })).body).toMatchObject({ ok: false, code: "NOT_DELIVERED" });
+    expect((await wrensTurn(card))!.request_text).not.toContain("Another finding.");
+  });
+
+  it("with Scooter's reminders off, Walker's stuck turn may tell the developer and still may not write to Scooter", async () => {
+    const off = await env.WP_OS_DB.prepare("SELECT value FROM chief_setting WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").first<string>("value");
+    expect(off).toBe("1");
+    const note = (to: string[]) => ({ to, what: "Synthetic stuck build", summary: "The plan step fails on a code fault.", points: ["The token expired."] });
+    const { turn } = await stuckTurn();
+    expect((await callTool(turn, "tell_partner", note([scooter.email]))).body.code).toBe("REMINDERS_OFF");
+    expect((await callTool(turn, "tell_partner", note([owner.email, scooter.email]))).body.code).toBe("REMINDERS_OFF");
+    // Past the switch to the partner email lane, which has its own switch.
+    env.WP_OS_AI_EMAIL_PARTNERS = "false";
+    expect((await callTool(turn, "tell_partner", note([owner.email]))).body).toMatchObject({ code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
+    // A scheduled turn with no stuck card is as silent as before.
+    const plain = await openChiefSession("aie_walker", "SCHEDULE");
+    expect((await callTool(plain, "tell_partner", note([owner.email]))).body.code).toBe("REMINDERS_OFF");
+  });
+
   // The turn the OS files itself has no requester (the helpers above give theirs one), so it is claimed as it was
   // filed. A code fault is fixed by the Mac helper: this turn must be able to start one.
   it("the stuck turn the OS filed itself can start the Mac helper", async () => {
