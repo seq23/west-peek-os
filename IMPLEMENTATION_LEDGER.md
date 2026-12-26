@@ -8405,3 +8405,15 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: the lane rule, the checkout line, tests. Not built here: the chief's card tools, filing a repair and following
   it daily, Wren as Walker's boss, and the replay of stuck cards (the next change).
 - UNPROVEN: no live session has been seen claimed by the Mac, or by GitHub after the wait, under this rule.
+
+## The chiefs get the card tools a developer uses by hand (25 Dec 2026)
+
+- Her ask: "find a root fix for all of it so one day we wont need the tail and the chief of staff can handle and or
+  porter can handle"; full-agents plan approved 25 Dec.
+- Wren and Walker have `retry_card`, `reopen_card`, `answer_block`, `abandon_run` and `read_eml`
+  (`src/worker/services/chiefCards.ts`, `docs/OPERATIONS.md`). Each change is logged under the chief with role
+  `CHIEF` (`migrations/0354_chief_role.sql`) and the old values.
+- A chief's answer is appended to the card's text: `work_card_note.author_id` holds people only.
+- Built: the five tools, their gate, tests (`tests/chiefCards.test.ts`). Not built here: filing a Porter repair and
+  following it daily, Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
+- UNPROVEN: no live chief turn has used these tools.
