@@ -360,7 +360,7 @@
       },
       "any_turn": {
         "state": "have",
-        "note": "no per-act yes: Wren moves cards and tells a partner on any turn, the other partner's included; Walker on email, page, schedule and stuck-card turns. A hand-off never lets Walker change anything; mail goes from any turn through the outgoing gate (F6)",
+        "note": "no per-act yes: Wren moves cards and tells a partner on any turn, the other partner's included; Walker on email, page, schedule and stuck-card turns. Browser actions are the exception: Walker's need Scooter's own ask on that turn, and his scheduled turns cannot act in a browser. A hand-off never lets Walker change anything; mail goes from any turn through the outgoing gate (F6)",
         "proof": [
           {
             "path": "src/worker/services/chiefTools.ts",
@@ -667,7 +667,7 @@
       },
       "any_turn": {
         "state": "have",
-        "note": "no per-act yes: Wren moves cards and tells a partner on any turn, the other partner's included; Walker on email, page, schedule and stuck-card turns. A hand-off never lets Walker change anything; mail goes from any turn through the outgoing gate (F6)",
+        "note": "no per-act yes: Wren moves cards and tells a partner on any turn, the other partner's included; Walker on email, page, schedule and stuck-card turns. Browser actions are the exception: Walker's need Scooter's own ask on that turn, and his scheduled turns cannot act in a browser. A hand-off never lets Walker change anything; mail goes from any turn through the outgoing gate (F6)",
         "proof": [
           {
             "path": "src/worker/services/chiefTools.ts",

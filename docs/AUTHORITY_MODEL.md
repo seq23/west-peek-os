@@ -149,6 +149,9 @@ and report how they ended. `hand_to_worker` is already a Worker tool, so it is n
 card verbs (`retry_card`, `reopen_card`, `answer_block`, `abandon_run`, `file_repair`). Walker acts on email, page and schedule turns, and on
 the one card a stuck turn handed him. Walker's per-act Scooter yes is gone: an email or page turn binds his message, any other
 turn binds the card (the same act is refused in a second run), and the gates still apply.
+**Browser actions are the exception** (`chiefMayActInBrowser`): `browser_bind`, `browser_act`, `request_approval` and
+`use_approval` keep Walker's per-act Scooter yes (an email or page turn with his own ask), and his scheduled turns cannot act
+in a browser, because nothing reads a browser action for both partners yet.
 
 **The one stop that stays: both partners.** Money, lock-ins and the fund deck need BOTH partners. A model reads the content
 before it goes out. Yes, no model, or an error never goes on one partner's say.

@@ -216,6 +216,18 @@ async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<b
   return asker !== "" && asker !== chiefSessionFor(chief)?.principal.email.toLowerCase();
 }
 
+/** The browser tools: a press on an outside page can accept terms or post, and nothing reads it for both partners yet. */
+const BROWSER_CHANGE_TOOLS = ["browser_bind", "browser_act", "request_approval", "use_approval"];
+
+/**
+ * Walker's browser stays as it was: a turn from Scooter's own email or page only, never the schedule, and each action is
+ * bound to that one yes (browser_bind). Money, lock-ins and the fund deck need BOTH partners, and no browser action is
+ * read for them; widening this waits for that reader (chiefs-full-agents f5b).
+ */
+export function chiefMayActInBrowser(chief: string, source: string): boolean {
+  return chiefMayChange(chief, source) && !(chief === "aie_walker" && source === "SCHEDULE");
+}
+
 /**
  * WHO MAY CHANGE SOMETHING THIS TURN (audit F5, her ruling 25 Dec 2026: Wren is Walker's boss). A chief works on the
  * ask it was given: the partner's own words, a page message or the schedule. No second yes is asked per act; the gates
@@ -489,7 +501,8 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   const bossVerb = chief === "aie_wren" && CARD_VERBS.includes(tool);
   if (!bossVerb && !OTHER_PARTNER_TOOLS.includes(tool) && await forOtherPartner(env, chief, input)) return deny("OTHER_PARTNERS_TURN", 403);
   if (WREN_ONLY_TOOLS.includes(tool) && chief !== "aie_wren") return deny("TEAM_MANAGER_REQUIRED", 403);
-  if (!bossVerb && PARTNER_YES_TOOLS.includes(tool) && !chiefMayChange(chief, await turnSource(env, input))
+  const mayChange = BROWSER_CHANGE_TOOLS.includes(tool) ? chiefMayActInBrowser : chiefMayChange;
+  if (!bossVerb && PARTNER_YES_TOOLS.includes(tool) && !mayChange(chief, await turnSource(env, input))
       && !(STUCK_TURN_TOOLS.includes(tool) && await stuckCardOfTurn(env, chief, input))) return deny("PARTNER_YES_REQUIRED", 403);
   return { decision: "ALLOW", reason: "RULES_PASSED", status: 200, kind };
 }
@@ -610,7 +623,7 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       // The chief's list as it stands NOW: the Mac's browser asks before each page and every few seconds while one
       // loads, so a site removed mid-session is blocked at its next request. may_change says whether this turn may act.
       const sites = await chiefSitesFor(ctx.env, chief);
-      return reply({ ok: true, sites, may_change: chiefMayChange(chief, await turnSource(ctx.env, input)) });
+      return reply({ ok: true, sites, may_change: chiefMayActInBrowser(chief, await turnSource(ctx.env, input)) });
     }
     if (input.tool === "hand_to_worker") {
       // Heavy work goes to a worker seat on the Mac (scripts/chiefs/worker.mjs): Codex or Claude only. A committed LP in
@@ -627,7 +640,8 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       return reply({ ok: await markSiteUsed(ctx.env, chief, (input.args as { origin: string }).origin) });
     }
     if (input.tool === "browser_bind") {
-      // Each browser action Walker takes is bound to Scooter's one email for this turn (above).
+      // Each browser action Walker takes is bound to Scooter's one email or page ask for this turn (above): no card stands in.
+      if (chief === "aie_walker" && !(await scootersYes(ctx.env, input))) return refused("NO_SCOOTER_YES", 403);
       const bound = await bindYes(ctx.env, chief, input, { browser: (input.args as { action: unknown }).action });
       return bound.refusal ? refused(bound.refusal, 403) : reply({ ok: true });
     }

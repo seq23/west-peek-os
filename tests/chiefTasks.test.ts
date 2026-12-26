@@ -831,6 +831,25 @@ it("browser: each page asks for the chief's list as it stands now; Walker's own 
   expect((await tool(written, "browser_sites", {})).body.sites).toEqual([]);
 });
 
+it("browser: Walker's scheduled turn may not act, and no action goes without Scooter's own ask", async () => {
+  await db.db.batch([db.db.prepare("DELETE FROM chief_site"),
+    db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_s', 'aie_walker', 'https://crm.example.com', 'ACT', 1, 'fu_fixture')")]);
+  const click = { origin: "https://crm.example.com", path: "/", action: "click", target: { role: "button", name: "Send" } };
+  const scheduled = await session("aie_walker", scooter.email, "SCHEDULE");
+  expect((await tool(scheduled, "browser_sites", {})).body.may_change).toBe(false);
+  expect((await tool(scheduled, "browser_bind", { action: click })).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(scheduled, "local_action", { action: "browser_act", phase: "check" })).body.code).toBe("PARTNER_YES_REQUIRED");
+  expect((await tool(scheduled, "request_approval", { kind: "send", action: click, what: "fixture send" })).body.code).toBe("PARTNER_YES_REQUIRED");
+  // An email turn that carries no email from Scooter is nobody's ask: the card does not stand in for his yes.
+  const unasked = await session("aie_walker", scooter.email);
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(unasked).first<string>("work_card_id");
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+  expect((await tool(unasked, "browser_bind", { action: click })).body.code).toBe("NO_SCOOTER_YES");
+  // His own page ask still works, one action at a time.
+  const asked = await session("aie_walker", scooter.email);
+  expect((await tool(asked, "browser_bind", { action: click })).body.ok).toBe(true);
+});
+
 it("approvals through the tool door: a listed acting site only, a turn that may change, and limits only by Wren for an agent she manages", async () => {
   await db.db.batch([db.db.prepare("DELETE FROM chief_site"), db.db.prepare("DELETE FROM chief_action_approval"),
     db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_a', 'aie_wren', 'https://crm.example.com', 'ACT', 0, 'fu_fixture'), ('cst_b', 'aie_wren', 'https://read.example.com', 'READ', 0, 'fu_fixture'), ('cst_c', 'aie_walker', 'https://crm.example.com', 'ACT', 0, 'fu_fixture')")]);

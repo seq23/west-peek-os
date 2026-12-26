@@ -8477,10 +8477,11 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Her words: "wren is walker's boss if scooter needs to be answered she should do it and i wnat my full agnts to be albe to
   publish and send"; "The both-partners check covers replies only, not calendar invites, RSVPs or workspace edits."
 - Built: Wren's card verbs on either partner's cards on any turn; Walker on schedule and stuck turns; Walker's per-act
-  Scooter yes dropped; a model-read both-partners guard on workspace writes, uploads and calendar answers
+  Scooter yes dropped except in a browser (browser actions keep his per-act yes and are refused on Walker's scheduled
+  turns, `chiefMayActInBrowser`); a model-read both-partners guard on workspace writes, uploads and calendar answers
   (`src/worker/services/bothPartners.ts`, `docs/AUTHORITY_MODEL.md`); mail replies keep F6's two-tap gate; a replay of the 8 to 25 Dec stuck-card shapes
   (`tests/chiefsBothPartners.test.ts`).
 - Not built: a two-tap path for Google writes that need both partners (they are refused); an automatic claim of the repair record by
-  Porter; a Porter repair id for a card that is waiting on a partner's answer (a question is not a fault); the guard on
-  browser actions; reading the words inside an uploaded PDF or image.
+  Porter; a Porter repair id for a card that is waiting on a partner's answer (a question is not a fault); the
+  both-partners read of browser actions; reading the words inside an uploaded PDF or image.
 - UNPROVEN: the real reader and a live chief turn have not run.
