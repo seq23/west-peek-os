@@ -1,5 +1,6 @@
 import { useApi, type MeResponse } from "../lib/api";
 import { HowThisWorks } from "./HowThisWorks";
+import { EmergencyKeyCard } from "../components/EmergencyKeyCard";
 import {
   PRIORITY_LABEL,
   recommendTeam,
@@ -228,6 +229,7 @@ export function SetupPage({ me }: { me: MeResponse }): JSX.Element {
 
   return (
     <section data-testid="setup-page">
+      {me.roles.includes("DEVELOPER") && <EmergencyKeyCard />}
       {me.roles.includes("MANAGING_PARTNER") && (
         <p className="wc-quiet" data-testid="setup-outside-email-link">
           Settings: <a href="#/outside-email">Outside email: what may send (tap to open)</a>
