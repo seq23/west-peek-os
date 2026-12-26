@@ -110,6 +110,18 @@ describe("a deterministic fault gets one try and one repair", () => {
     expect(await sweptRepairId(second)).toBe(repair!.repair_id);
   });
 
+  it("once that card is done, the same fault opens a new repair", async () => {
+    const first = await card("The first time it broke");
+    await sweepFailing(GIT, 1);
+    const [old] = await repairs(first);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(first).run();
+    const again = await card("It broke again");
+    await sweepFailing(GIT, 1);
+    const [fresh] = await repairs(again);
+    expect(fresh?.repair_id).toMatch(/^rep_/);
+    expect(fresh!.repair_id).not.toBe(old!.repair_id);
+  });
+
   it("the chief of staff's turn names the repair record", async () => {
     const id = await card("Change the menu");
     await sweepFailing(GIT, 1);
