@@ -381,8 +381,10 @@ describe("D1 replay: the stuck-card shapes of 8 to 25 Dec", () => {
     // Every shape reaches a chief inside the one cycle: no parked session.
     expect(rows.filter((r) => !r.handed)).toEqual([]);
     for (const r of rows) {
-      if (r.reason === "a_question_for_you") {
-        // A question waits for the partner's answer: Wren cannot retry it away, and it is not a fault of ours.
+      if (r.reason === "a_question_for_you" || r.who === "SCOOTER") {
+        // A question (a who=SCOOTER stop is one: "say how you want that part handled") waits for the partner: Wren never
+        // answers it or retries it away, and it is not a fault of ours, so it gets no repair id either.
+        expect(r.repair).toBe(false);
         expect(r.cleared).toBe("");
       } else {
         expect(r.cleared === "aie_wren" || r.repair, JSON.stringify(rows)).toBe(true);

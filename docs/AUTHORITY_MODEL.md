@@ -150,12 +150,17 @@ card verbs (`retry_card`, `reopen_card`, `answer_block`, `abandon_run`). Walker 
 the one card a stuck turn handed him. Walker's per-act Scooter yes is gone: an email or page turn binds his message, any other
 turn binds the card (the same act is refused in a second run), and the gates still apply.
 
-**The one stop that stays: both partners.** Money, lock-ins and the fund deck need BOTH partners. Before any outbound Google
-effect a model reads the content (`src/worker/services/bothPartners.ts`); yes, no model, or an error refuses with
-`NEEDS_BOTH_PARTNERS`. The guard sits at the effect boundary (`src/worker/effects/executor.ts`: `executeChiefWorkspaceWrite`,
-`executeChiefUpload`, `executeChiefRsvp`) and in `chiefReply` for mail. Every chief write goes through one of those:
-`write_workspace` (calendar, docs, sheets, drive, Gmail drafts and labels; also reached by `scripts/chiefs/workspace-mcp.mjs`),
-`upload_file`, `calendar_rsvp` and `send_reply`. No two-tap path for both partners exists, so these are refused, not queued.
+**The one stop that stays: both partners.** Money, lock-ins and the fund deck need BOTH partners. A model reads the content
+before it goes out. Yes, no model, or an error never goes on one partner's say.
+
+- **Mail** (`send_reply`) goes through the outbound gate (`src/worker/services/outboundGate.ts`, F6): for these the approval
+  email goes to both partners and the reply is sent on the second yes.
+- **Calendar invites, RSVPs and Google Workspace writes** are guarded at one effect boundary
+  (`src/worker/services/bothPartners.ts` called from `src/worker/effects/executor.ts`: `executeChiefWorkspaceWrite`,
+  `executeChiefUpload`, `executeChiefRsvp`), refused with `NEEDS_BOTH_PARTNERS`. There is no two-tap path for these, so they are
+  refused, not queued. The tools that reach them: `write_workspace` (calendar, docs, sheets, drive, Gmail drafts and labels; also
+  reached by `scripts/chiefs/workspace-mcp.mjs`), `upload_file` and `calendar_rsvp`, including an RSVP approved by tap.
+
 Not covered: browser actions, and the words inside an uploaded PDF or image (the name and type are read).
 
 **The check.** `checkChiefToolCall` is the one shared function. Rule order: unknown tool (400), the other partner's turn,
