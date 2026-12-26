@@ -4292,9 +4292,9 @@ async function planWaitsForHim(env: Env, card: { id: string; firm_scope: string 
   const by = typeof said === "boolean" ? "FIRST_READ" : again ? "READ_AGAIN" : "KEYWORD";
   const waits = typeof said === "boolean" ? !said : again ? again.waitForHim : keyword;
   if (readAgain) {
-    const words = (w: boolean) => (w ? "it waits for him" : "it does not wait");
-    const line = await logDecision(env, card, { what: "whether the plan waits for him", read, firstRead: words(waits), keyword: words(keyword), by });
-    await appendFinding(env, card.id, line);
+    const words = (w: boolean) => (w ? "waits for him" : "approved");
+    const line = await logDecision(env, card, { what: "whether the plan waits for him", read, firstRead: by === "KEYWORD" ? null : words(waits), keyword: words(keyword), by });
+    if (waits || keyword) await appendFinding(env, card.id, line);
   }
   return waits;
 }
