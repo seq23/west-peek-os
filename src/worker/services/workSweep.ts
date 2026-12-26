@@ -737,7 +737,7 @@ export async function followChiefRepairs(env: Env, now: Date): Promise<number> {
        JOIN chief_asks a ON a.id = json_extract(e.payload_json, '$.ask_id') JOIN work_card c ON c.id = e.object_id
       WHERE e.object_type = 'work_card' AND e.event_type = ?1 AND a.status IN ('OPEN', 'WAITING')
         AND (c.state IN ('DONE', 'CANCELLED') OR a.next_chase_at <= ?2)
-      ORDER BY a.next_chase_at LIMIT 20`,
+      ORDER BY a.next_chase_at`,
   ).bind(REPAIR_ASK_EVENT, now.toISOString()).all<{ id: string; chief: string; summary: string; card_id: string; title: string; state: string; firm_scope: string }>();
   const dayAgo = new Date(now.getTime() - 24 * 3600_000).toISOString();
   let n = 0;
@@ -747,6 +747,8 @@ export async function followChiefRepairs(env: Env, now: Date): Promise<number> {
       await completeChiefAsk(env, chief, { id: ask.id, proof: `Card ${ask.card_id} is ${ask.state}.` }, now);
       continue;
     }
+    // The cap is on turns filed, never on asks read: skipped asks must not crowd out a due one.
+    if (n >= 20) continue;
     // A stuck turn already open for this chief, or one handed in the last day, is today's follow-up.
     const tailed = await env.WP_OS_DB.prepare(
       `SELECT 1 AS x FROM event_record e LEFT JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')

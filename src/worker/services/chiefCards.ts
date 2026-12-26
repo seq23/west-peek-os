@@ -278,11 +278,11 @@ export interface RepairArgs {
   repair_key?: string;
 }
 
-/** The one ask this card's repair is followed on, made on the first filing. Saved before the Mac files, so a failed filing is still followed. */
+/** The one open ask this card's repair is followed on; a card stuck again after it was DONE gets a new one. Saved before the Mac files, so a failed filing is still followed. */
 async function repairAsk(env: Env, chief: ChiefActor, card: CardRow, now: Date): Promise<string | null> {
   const known = await env.WP_OS_DB.prepare(
     `SELECT a.id FROM event_record e JOIN chief_asks a ON a.id = json_extract(e.payload_json, '$.ask_id')
-      WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = ?2 LIMIT 1`,
+      WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = ?2 AND a.status IN ('OPEN', 'WAITING') LIMIT 1`,
   ).bind(card.id, REPAIR_ASK_EVENT).first<{ id: string }>();
   if (known) return known.id;
   const made = await logChiefAsk(env, chief.id, {

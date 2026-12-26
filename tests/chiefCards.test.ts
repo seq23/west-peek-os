@@ -448,6 +448,41 @@ describe("file_repair and its follow-up", () => {
     expect(await handed()).toHaveLength(2);
   });
 
+  it("follows a card that is stuck again after its first repair closed", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    const session = await turn();
+    const first = await file(session, stuck);
+    await run("UPDATE work_card SET state = 'DONE' WHERE id = ?1", stuck);
+    await followChiefRepairs(env, later(1));
+
+    await run("UPDATE work_card SET state = 'BLOCKED' WHERE id = ?1", stuck);
+    const again = await file(session, stuck);
+    expect(again.body.ask_id).not.toBe(first.body.ask_id);
+    await followChiefRepairs(env, later(25));
+    const handed = await events(stuck, "work_card.stuck_chief_handed");
+    expect(handed).toHaveLength(1);
+    expect(handed[0]!.payload).toMatchObject({ repair_ask: again.body.ask_id });
+  });
+
+  it("reaches a due repair behind twenty that are skipped", async () => {
+    const session = await turn();
+    const at = later(25);
+    for (let i = 0; i < 20; i++) {
+      const skipped = await blocked("stopped_part_way", "SEQUOIA");
+      await file(session, skipped);
+      await appendEvent(env, {
+        eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card",
+        objectId: skipped, firmScope: "west-peek", payload: { to: "aie_wren", ok: true, at: new Date(at.getTime() - 3600_000).toISOString() },
+      });
+    }
+    const due = await blocked("stopped_part_way", "SEQUOIA");
+    await file(session, due);
+    // Oldest first: the due one is read after all twenty skipped ones.
+    await run("UPDATE chief_asks SET next_chase_at = ?2 WHERE work_card_id = ?1", due, new Date(at.getTime() - 1000).toISOString());
+    await followChiefRepairs(env, at);
+    expect(await events(due, "work_card.stuck_chief_handed")).toHaveLength(1);
+  });
+
   it("adds no follow-up while the card only waits on a partner who holds the preview email", async () => {
     const stuck = await blocked("stopped_part_way", "SEQUOIA");
     await file(await turn(), stuck);
@@ -483,7 +518,7 @@ describe("file_repair and its follow-up", () => {
 
   describe("on the Mac", () => {
     const key = "89abcdef0123456789abcdef";
-    async function onMac(said: string, macEnv: Record<string, string> = {}) {
+    async function onMac(said: string, macEnv: Record<string, string> = {}, recordLost = false) {
       const session = await turn();
       const stuck = await blocked("stopped_part_way", "SEQUOIA");
       const rows: unknown[] = [];
@@ -496,7 +531,9 @@ describe("file_repair and its follow-up", () => {
         },
         start: () => { started += 1; },
       };
-      const door = chiefToolCall(async (tool: string, a: unknown) => (await call(session, tool, a as Record<string, unknown>)).body,
+      const door = chiefToolCall(async (tool: string, a: unknown) => recordLost && (a as Record<string, unknown>).repair_key
+        ? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" }
+        : (await call(session, tool, a as Record<string, unknown>)).body,
         { card: { id: stuck } }, macEnv, new AbortController().signal, undefined, undefined, undefined, undefined, { repair });
       const out = (await door("file_repair", { card_id: stuck, ...words })) as Record<string, any>;
       return { out, rows, started, stuck };
@@ -520,6 +557,14 @@ describe("file_repair and its follow-up", () => {
       const got = await onMac("NAMED STOP [INVALID] proof is missing");
       expect(got.out).toMatchObject({ ok: false, code: "REPAIR_NOT_FILED" });
       expect(got.started).toBe(0);
+      expect(await events(got.stuck, "work_card.porter_repair_claimed")).toHaveLength(0);
+      expect(await asksFor(got.stuck)).toHaveLength(1);
+    });
+
+    it("does not say filed when night-repair has the note but the card's record was not saved", async () => {
+      const got = await onMac(`West Peek engineering handoff accepted: ${key}`, {}, true);
+      expect(got.out).toMatchObject({ ok: false, code: "REPAIR_NOT_RECORDED", night_repair_key: key });
+      expect(got.out.filed).toBeUndefined();
       expect(await events(got.stuck, "work_card.porter_repair_claimed")).toHaveLength(0);
       expect(await asksFor(got.stuck)).toHaveLength(1);
     });
