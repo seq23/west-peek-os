@@ -22,6 +22,7 @@ import { readMail } from "../effects/mail";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { answerBlock } from "./blocks";
+import { logChiefAsk } from "./chiefAsks";
 import { DEVELOPER_ROLE, TAIL_PREFIX } from "./developerDirection";
 
 /** The role a chief's card change is recorded under, beside DEVELOPER (migration 0354). */
@@ -259,4 +260,76 @@ export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string):
       files: mail.files.map((f) => f.filename),
     }),
   };
+}
+
+/** The record that ties a stuck card to the one ask its repair is followed on. */
+export const REPAIR_ASK_EVENT = "chief.repair_ask";
+
+/** night-repair takes a repository file and nothing else as the component. */
+const REPAIR_COMPONENT = /^(?:src|scripts|tests)\/[\w./-]+$/;
+
+export interface RepairArgs {
+  card_id: string;
+  component: string;
+  observed: string;
+  expected: string;
+  proof: string;
+  /** night-repair's own key, sent by the Mac after it accepted the note. Never the model's to write. */
+  repair_key?: string;
+}
+
+/** The one ask this card's repair is followed on, made on the first filing. Saved before the Mac files, so a failed filing is still followed. */
+async function repairAsk(env: Env, chief: ChiefActor, card: CardRow, now: Date): Promise<string | null> {
+  const known = await env.WP_OS_DB.prepare(
+    `SELECT a.id FROM event_record e JOIN chief_asks a ON a.id = json_extract(e.payload_json, '$.ask_id')
+      WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = ?2 LIMIT 1`,
+  ).bind(card.id, REPAIR_ASK_EVENT).first<{ id: string }>();
+  if (known) return known.id;
+  const made = await logChiefAsk(env, chief.id, {
+    subject: `Repair: ${card.title}`.slice(0, 240),
+    summary: `Follow card ${card.id} until it is DONE.`,
+    next_chase_at: new Date(now.getTime() + 24 * 3600_000).toISOString(),
+  }, now);
+  if (!made.ok) return null;
+  await env.WP_OS_DB.prepare("UPDATE chief_asks SET work_card_id = ?2 WHERE id = ?1").bind(made.ask.id, card.id).run();
+  await logged(env, chief, REPAIR_ASK_EVENT, card, { ask_id: made.ask.id });
+  return made.ask.id;
+}
+
+/**
+ * A PORTER REPAIR FOR A STUCK CARD (25 Dec 2026, full-agents F3). The Mac hands the note to night-repair; this records it
+ * on the card: the sweep's repair record if it opened one, else a new one, then the claim. The card keeps its owner and no
+ * Porter card is made (an open Porter card reads as fixed to the sweep).
+ */
+export async function chiefFileRepair(env: Env, chief: ChiefActor, args: RepairArgs, now: Date = new Date()): Promise<CardResult> {
+  const card = await changeable(env, chief, args.card_id);
+  if (refusedCard(card)) return card;
+  if (card.state === "DONE" || card.state === "CANCELLED") return no("CARD_IS_NOT_STUCK");
+  if (!REPAIR_COMPONENT.test(args.component) || args.component.includes("..")) return no("COMPONENT_NOT_A_REPO_FILE", 400);
+  const askId = await repairAsk(env, chief, card, now);
+  if (!askId) return no("FOLLOW_UP_NOT_SAVED", 500);
+  if (!args.repair_key) return { status: 200, body: { ok: true, card_id: card.id, ask_id: askId, filed: false } };
+
+  const open = await env.WP_OS_DB.prepare(
+    `SELECT json_extract(payload_json, '$.repair_id') AS id FROM event_record
+      WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.porter_repair_opened'
+      ORDER BY created_at DESC LIMIT 1`,
+  ).bind(card.id).first<{ id: string }>();
+  const repairId = open?.id ?? `rep_${args.repair_key}`;
+  if (!open) {
+    await logged(env, chief, "work_card.porter_repair_opened", card, { repair_id: repairId, signature: args.component, card: card.id, side: "chief", step: "file_repair" });
+  }
+  const claimed = await env.WP_OS_DB.prepare(
+    `SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1
+        AND event_type = 'work_card.porter_repair_claimed' AND json_extract(payload_json, '$.night_repair_key') = ?2 LIMIT 1`,
+  ).bind(card.id, args.repair_key).first();
+  if (!claimed) {
+    await logged(env, chief, "work_card.porter_repair_claimed", card, {
+      repair_id: repairId, night_repair_key: args.repair_key, component: args.component, claimed_by: chief.id,
+    });
+  }
+  await env.WP_OS_DB.prepare("UPDATE chief_asks SET summary = ?2 WHERE id = ?1")
+    .bind(askId, `Porter repair ${repairId} (night-repair ${args.repair_key}) for ${args.component}. Follow card ${card.id} until it is DONE.`)
+    .run();
+  return { status: 200, body: { ok: true, card_id: card.id, ask_id: askId, filed: true, repair_id: repairId, night_repair_key: args.repair_key } };
 }
