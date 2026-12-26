@@ -8571,3 +8571,17 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Not built here: the partner-wait hand-off re-send, `land_pr` on a stored land-it email, the land-it card and the
   re-sweep script.
 - UNPROVEN: no live chief turn has been held open yet.
+
+## A merged pull request releases its card in any phase (26 Dec 2026)
+
+- Her ask: "all scooter's asks shouljd be taken care of asap and no waiting".
+- Cause: `releaseMergedLandings` looked only at cards in LAND, so a site change merged while its card was blocked in
+  BUILD stayed blocked. BLOCKED cards are not swept.
+- Built (`src/worker/services/webPropertyChange.ts`): any phase but DONE is looked at; a record that can take the merge
+  (migration 0220) is re-opened and finished; one with no partner's yes goes to the chief of staff once, never DONE by
+  itself, and her turn names the developer's take-over and hand-back as what closes it. Cards in LAND are read first
+  and the rest drawn at random, 50 a pass. Tests in `tests/landAlreadyMerged.test.ts`.
+- A chief cannot close such a card herself: no chief tool records a merge or a partner's yes.
+- Not built here: the partner-wait hand-off re-send, `land_pr` on a stored land-it email, the land-it card, the
+  re-sweep script and the hand-sent preview marker.
+- UNPROVEN: no live card has been released by this yet.

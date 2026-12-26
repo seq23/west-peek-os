@@ -5,6 +5,7 @@ import { sendHeldStuckAlarms, sweepOnce, type SweepCard } from "../src/worker/se
 import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
 import { landOne } from "../scripts/duties/web-property-change.mjs";
+import { developerDirector, handBackCard, takeOverCard } from "../src/worker/services/developerDirection";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +21,8 @@ const SHA = "abc1234def5678abc1234def5678abc1234def56";
 let t: TestDb;
 let env: Env;
 let github: "OPEN" | "MERGED" | "UNREAD" = "OPEN";
+/** PR numbers read as merged while every other PR stays as `github` says. */
+const mergedPrs = new Set<string>();
 let n = 0;
 let clock = Date.now();
 const sent: Array<{ to: string[]; subject: string; text: string }> = [];
@@ -39,7 +42,7 @@ beforeAll(async () => {
     }
     if (String(url).startsWith("https://api.github.com/repos/")) {
       if (github === "UNREAD") return new Response("no", { status: 500 });
-      const merged = github === "MERGED";
+      const merged = github === "MERGED" || mergedPrs.has(String(url).split("/pulls/")[1] ?? "");
       return new Response(JSON.stringify({ state: merged ? "closed" : "open", merged, merge_commit_sha: SHA }), { status: 200 });
     }
     return new Response("{}", { status: 200 });
@@ -53,6 +56,7 @@ afterAll(async () => {
 beforeEach(async () => {
   sent.length = 0;
   github = "OPEN";
+  mergedPrs.clear();
   // Each case has one card: an earlier one must not be worked in its place.
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state NOT IN ('DONE', 'CANCELLED')").run();
 });
@@ -166,6 +170,86 @@ describe("a land job the Mac never picked up, on a PR already merged", () => {
     await tick();
     expect((await card(id)).state).toBe("DONE");
     expect(stuck()).toHaveLength(0);
+  });
+});
+
+describe("a merged PR on a card blocked outside the landing step", () => {
+  /** Merged by hand while the card waited in BUILD (the change is seen before it lands, or already publish-ready). */
+  async function buildCard(over: string): Promise<string> {
+    const id = await landCard("BLOCKED");
+    await env.WP_OS_DB.prepare(`UPDATE web_property_change SET phase = 'BUILD', ${over} WHERE work_card_id = ?1`).bind(id).run();
+    github = "MERGED";
+    return id;
+  }
+  const chiefTurns = async (id: string) =>
+    (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'web_property_change.merged_without_yes'").bind(id).first<{ n: number }>())!.n;
+
+  it("releases an approved card still in BUILD and finishes it, with no build queued over the merge", async () => {
+    const id = await buildCard("preview_only = 0");
+    expect(await releaseMergedLandings(env)).toEqual([id]);
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect((await change(id)).merge_sha).toBe(SHA);
+    expect(await jobs(id)).toHaveLength(0);
+  });
+
+  it("with no partner's yes on record: makes none up, hands the chief the card once and leaves it blocked", async () => {
+    const id = await buildCard("preview_only = 1, land_approved_at = NULL, land_approved_by = NULL");
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect(await chiefTurns(id)).toBe(1);
+    expect((await card(id)).state).toBe("BLOCKED");
+    expect((await change(id)).merge_sha).toBeNull();
+    expect((await change(id)).land_approved_at).toBeNull();
+    const rung = await env.WP_OS_DB.prepare(
+      `SELECT c.state FROM event_record e JOIN work_card c ON c.id = json_extract(e.payload_json, '$.chief_card')
+        WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'`,
+    ).bind(id).all<{ state: string }>();
+    expect(rung.results, "one open turn for a chief").toEqual([{ state: "OPEN" }]);
+  });
+
+  it("tells the chief the door that does close it, and that door does", async () => {
+    const id = await buildCard("preview_only = 1, land_approved_at = NULL, land_approved_by = NULL");
+    await releaseMergedLandings(env);
+    const turn = await env.WP_OS_DB.prepare(
+      `SELECT s.request_text FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card')
+        WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'`,
+    ).bind(id).first<{ request_text: string }>();
+    expect(turn!.request_text).toContain("Your own hand_back cannot close this card");
+    expect(turn!.request_text).toContain(`Tell the developer (tell_partner) the card ${id}`);
+    expect(turn!.request_text).toContain("https://github.com/seq23/join-west-peek-main/pull/83");
+    const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
+    expect((await takeOverCard(env, id, { why: "closing a merged card", by, enteredBy: "test" })).ok).toBe(true);
+    const back = await handBackCard(env, id, {
+      note: "Merged and live.", allDone: true, by, enteredBy: "test",
+      landed: { prUrl: "https://github.com/seq23/join-west-peek-main/pull/83", mergeSha: SHA, checkGreenAt: "2026-12-25T12:00:00Z", approvedBy: "Scooter" },
+    });
+    expect(back.ok).toBe(true);
+    expect((await card(id)).state).toBe("DONE");
+    expect((await change(id)).merge_sha).toBe(SHA);
+  });
+
+  it("a queue of older preview waits never hides a merged card", async () => {
+    for (let i = 0; i < 55; i++) await buildCard("preview_only = 1, land_approved_at = NULL, land_approved_by = NULL");
+    github = "OPEN";
+    const landing = await landCard("BLOCKED");
+    const building = await buildCard("preview_only = 0, pr_url = 'https://github.com/seq23/join-west-peek-main/pull/91'");
+    github = "OPEN";
+    mergedPrs.add("91");
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET pr_url = 'https://github.com/seq23/join-west-peek-main/pull/90' WHERE work_card_id = ?1").bind(landing).run();
+    mergedPrs.add("90");
+    const first = await releaseMergedLandings(env);
+    expect(first, "a card in the landing step is looked at on the first pass").toContain(landing);
+    const released = new Set(first);
+    for (let pass = 0; pass < 40 && !released.has(building); pass++) for (const id of await releaseMergedLandings(env)) released.add(id);
+    expect(released.has(building), "a card outside it is reached on a later pass").toBe(true);
+  }, 120_000);
+
+  it("leaves a card alone while a change the partner asked for is still to be built", async () => {
+    const id = await buildCard("preview_only = 0, refresh_intent = 'CHANGES'");
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect(await chiefTurns(id)).toBe(0);
+    expect((await card(id)).state).toBe("BLOCKED");
   });
 });
 
