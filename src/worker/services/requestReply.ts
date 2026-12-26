@@ -1,4 +1,6 @@
 import { isEmailSendEnabled } from "../effects/resendClient";
+import { appendEvent } from "../events";
+import { noticeDetail, stampPreviewEmailed } from "./previewStamp";
 import { etaDay, isFaultOnOurSide, isOurSideReason, OUR_SIDE_NEEDED, PUSH_REFUSED_NEEDED } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
@@ -74,6 +76,23 @@ export async function alreadyTold(env: Env, cardId: string, kind: NoticeKind, ca
     .bind(cardId, kind, `nag:${m[1]}`, m[2])
     .first<{ one: number }>();
   return Boolean(legacy);
+}
+
+/**
+ * A NOTICE SKIPPED AS "ALREADY TOLD" IS WRITTEN DOWN (26 Dec 2026: the skip left no trace, so a partner who got nothing
+ * looked exactly like one who had been told). A skipped preview still stamps the card if a send for this build is on record.
+ */
+export async function noteAlreadyTold(env: Env, card: { id: string; firm_scope: string }, notice: { kind: NoticeKind; cause: string }): Promise<void> {
+  await appendEvent(env, {
+    eventType: "work_card.partner_notice_skipped",
+    actorType: "system",
+    actorId: "system",
+    objectType: "work_card",
+    objectId: card.id,
+    firmScope: card.firm_scope,
+    payload: { kind: notice.kind, cause: notice.cause, reason: "already told: a notice with this key is on record" },
+  });
+  if (notice.kind === "PREVIEW") await stampPreviewEmailed(env, card.id);
 }
 
 export async function recordNotice(
@@ -218,6 +237,7 @@ export async function replyToRequester(
     }
   }
   if (notice && (await alreadyTold(env, card.id, notice.kind, notice.cause))) {
+    await noteAlreadyTold(env, card, notice);
     return { sent: false, to, reason: `${notice.kind} was already sent for this cause; not ringing twice` };
   }
 
@@ -352,7 +372,8 @@ export async function replyToRequester(
   // Refused by the mail service with sending on: marked, so the next go sends it and it never counts as told (as tellRequester).
   const failed = !out.sent && !out.previewed && isEmailSendEnabled(env);
   if (notice) {
-    await recordNotice(env, { cardId: card.id, kind: notice.kind, cause: notice.cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: failed ? `${SEND_FAILED}${out.reason}` : out.reason, firmScope: card.firm_scope });
+    await recordNotice(env, { cardId: card.id, kind: notice.kind, cause: notice.cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: failed ? `${SEND_FAILED}${out.reason}` : noticeDetail(out), firmScope: card.firm_scope });
+    if (notice.kind === "PREVIEW") await stampPreviewEmailed(env, card.id);
   }
   return { sent: out.sent, to, reason: out.reason, failed };
 }

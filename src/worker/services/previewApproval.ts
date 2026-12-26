@@ -38,6 +38,7 @@ import {
   type PreviewLaneReason,
 } from "../../shared/work/previewLane";
 import { ACTION_REQUIRED, renderExecEmail, type ExecEmailInput } from "../../shared/email/execEmail";
+import { previewReleased } from "./previewStamp";
 
 /**
  * "YES, SEND THAT." — the preview lane's database, decision and doors (17 Sep 2026).
@@ -633,6 +634,7 @@ export async function decidePreview(
     )
       .bind(approvalId, detail, result.provider_message_id, result.sent ? "SENT" : "SEND_FAILED")
       .run();
+    if (result.sent && row.work_card_id) await previewReleased(env, approvalId, row.work_card_id, row.card_kind);
     if (!result.sent) {
       await notifyQuietly(env, {
         firmUserId: row.owner_firm_user_id,

@@ -34,7 +34,8 @@ import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, opensW
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
-import { alreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind } from "./requestReply";
+import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind } from "./requestReply";
+import { noticeDetail, previewCause, previewSendOnRecord, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
 import { isEmailSendEnabled } from "../effects/resendClient";
 import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_RULE_KEYS, type KindRule } from "./kindRules";
 import { attachmentBytes, decodeHeader, readMail } from "../effects/mail";
@@ -119,6 +120,8 @@ export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
 
 export interface WebPropertyChangeRow {
   work_card_id: string;
+  /** 0359. The head commit(s) of the latest build: what the preview email is keyed on. */
+  head_sha?: string | null;
   target_repo: string;
   property_host: string | null;
   drive_folder_id: string | null;
@@ -265,7 +268,7 @@ export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLO
   }
   const isPlanBlock = /The plan is in this email|NOT PUBLISH-READY/.test(card?.block_needed ?? "");
   if (row?.plan_filed_at && !row.plan_approved_at && isPlanBlock) return { kind: "PLAN", cause: row.plan_filed_at };
-  if (row?.pr_url && row.check_state === "GREEN" && needsPreview(row) && !row.land_approved_at && !row.forced_by) return { kind: "PREVIEW", cause: row.check_green_at ?? "green" };
+  if (row?.pr_url && row.check_state === "GREEN" && needsPreview(row) && !row.land_approved_at && !row.forced_by) return { kind: "PREVIEW", cause: previewCause(row) };
   return { kind: "QUESTION", cause: (card?.block_needed ?? "").slice(0, 400) };
 }
 
@@ -282,13 +285,8 @@ export async function previewAskStands(env: Env, cardId: string): Promise<string
   if (!/PREVIEW READY|your word on the preview|your word to carry on/.test(card.block_needed ?? "")) return null;
   const notice = await noticeFor(env, cardId, "BLOCKED");
   if (notice.kind !== "PREVIEW") return null;
-  const asked = await env.WP_OS_DB.prepare(
-    `SELECT n.sent_to FROM work_card_notice n WHERE n.work_card_id = ?1 AND n.kind = 'PREVIEW' AND n.sent = 1
-        AND (n.cause = ?2 OR n.sent_at >= ?2 OR EXISTS (SELECT 1 FROM work_card_notice k WHERE k.work_card_id = ?1 AND k.kind = 'PREVIEW'
-             AND k.cause = ?2 AND k.sent = 0 AND (k.detail LIKE ?3 OR k.detail LIKE 'held from the partner:%')))
-      ORDER BY n.sent_at DESC LIMIT 1`,
-  ).bind(cardId, notice.cause, `${QUIET_PREVIEW}:%`).first<{ sent_to: string }>();
-  return asked?.sent_to.trim().toLowerCase() || null;
+  const row = await readWebPropertyChange(env, cardId);
+  return previewSendOnRecord(env, cardId, notice.cause, row?.check_green_at ?? null);
 }
 
 /**
@@ -347,7 +345,10 @@ async function tellRequester(
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   const partner = to ? partnerByEmail(to) : null;
   if (!partner) return { sent: false, reason: "the card was not asked for by a partner's email" };
-  if (await alreadyTold(env, card.id, notice.kind, notice.cause)) return { sent: false, reason: `${notice.kind} already sent for this cause` };
+  if (await alreadyTold(env, card.id, notice.kind, notice.cause)) {
+    await noteAlreadyTold(env, card, notice);
+    return { sent: false, reason: `${notice.kind} already sent for this cause` };
+  }
   const held = await partnerMailHeld(env, card.id, notice);
   if (held) return holdPartnerMail(env, card, notice, held, `${email.what}: ${email.tldr}`);
   /*
@@ -382,7 +383,7 @@ async function tellRequester(
   const files = notice.kind === "DONE" || notice.kind === "PREVIEW" ? await outboundFilesFor(env, card.id) : { attachments: [], section: null };
   const keysRow = await readWebPropertyChange(env, card.id);
   const keys = missingSecretsSection(keysRow ? missingSecretsOf(keysRow) : []);
-  let out: { sent: boolean; previewed?: boolean; reason: string; threadToken?: string | null };
+  let out: { sent: boolean; previewed?: boolean; approvalId?: string; reason: string; threadToken?: string | null };
   try {
     out = await sendOrPreview(env, {
       to,
@@ -408,7 +409,8 @@ async function tellRequester(
   }
   // Refused by the mail service with sending switched on: marked, so the next go sends it and it never counts as told.
   const failed = !out.sent && !out.previewed && isEmailSendEnabled(env);
-  await recordNotice(env, { cardId: card.id, kind: notice.kind, cause: notice.cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: failed ? `${SEND_FAILED}${out.reason}` : out.reason, firmScope: card.firm_scope });
+  await recordNotice(env, { cardId: card.id, kind: notice.kind, cause: notice.cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: failed ? `${SEND_FAILED}${out.reason}` : noticeDetail(out), firmScope: card.firm_scope });
+  if (notice.kind === "PREVIEW") await stampPreviewEmailed(env, card.id);
   return { sent: out.sent, reason: out.reason, failed };
 }
 
@@ -766,6 +768,8 @@ export async function readWebPropertyChange(env: Env, cardId: string): Promise<W
 /** One repo of a multi-repo job (0236). */
 export interface WebPropertyChangePart {
   work_card_id: string;
+  /** 0359. This repo's head commit at its latest build. */
+  head_sha?: string | null;
   repo: string;
   position: number;
   property_host: string;
@@ -804,13 +808,14 @@ async function updatePart(env: Env, cardId: string, repo: string, sets: Record<s
  * whole job: GREEN only when every part is GREEN (RED when any is), a PR url for each part, a merge
  * only when every part merged. Pure.
  */
-export function aggregateParts(parts: readonly Pick<WebPropertyChangePart, "repo" | "pr_url" | "check_state" | "check_green_at" | "preview_url" | "build_proof" | "merge_sha">[]): {
+export function aggregateParts(parts: readonly Pick<WebPropertyChangePart, "repo" | "pr_url" | "check_state" | "check_green_at" | "preview_url" | "build_proof" | "merge_sha" | "head_sha">[]): {
   pr_url: string | null;
   check_state: "PENDING" | "GREEN" | "RED";
   check_green_at: string | null;
   preview_url: string | null;
   build_proof: string | null;
   merge_sha: string | null;
+  head_sha: string | null;
 } {
   const states = parts.map((p) => p.check_state ?? "PENDING");
   const check_state = states.some((x) => x === "RED") ? "RED" : parts.length > 0 && states.every((x) => x === "GREEN") ? "GREEN" : "PENDING";
@@ -823,6 +828,7 @@ export function aggregateParts(parts: readonly Pick<WebPropertyChangePart, "repo
     preview_url: parts.some((p) => p.preview_url) ? parts.map((p) => `${p.repo}: ${p.preview_url ?? "no preview deployment"}`).join(" · ") : null,
     build_proof: parts.some((p) => p.build_proof) ? parts.map((p) => `── ${p.repo} ──\n${p.build_proof ?? "(no proof came back for this repo)"}`).join("\n\n").slice(0, 8000) : null,
     merge_sha: parts.length > 0 && parts.every((p) => p.merge_sha) ? parts.map((p) => `${p.repo}@${p.merge_sha}`).join(", ") : null,
+    head_sha: parts.some((p) => p.head_sha) ? parts.map((p) => `${p.repo}@${p.head_sha ?? p.check_green_at ?? ""}`).join(",") : null,
   };
 }
 
@@ -863,7 +869,8 @@ async function recordPartReports(env: Env, cardId: string, reports: readonly Loc
         branch: r.branch ?? part.branch ?? null,
         check_state: state,
         check_url: r.check_url ?? null,
-        check_green_at: state === "GREEN" ? (part.check_state === "GREEN" && part.check_green_at ? part.check_green_at : now) : null,
+        check_green_at: state === "GREEN" ? (part.check_state === "GREEN" && part.check_green_at && (!r.head_sha || r.head_sha === part.head_sha) ? part.check_green_at : now) : null,
+        ...(r.head_sha ? { head_sha: r.head_sha } : {}),
         preview_url: r.preview_url ?? null,
         changed_pages_json: r.changed_files ? JSON.stringify(pagePathsFrom(r.changed_files, 8, sitesOf(part.property_host))) : (part.changed_pages_json ?? null),
         build_proof: (r.proof ?? "").slice(0, 8000) || null,
@@ -1315,7 +1322,7 @@ export function askBlockText(asks: readonly Ask[], readiness?: { publishReady: b
  *   · `developer` + `partnerHoldsPreview`: the rebuild was the developer's, and when it was taken up
  *     the partner already held a preview email he had not answered (`blockOnNewPreview`).
  */
-export const QUIET_PREVIEW = "not mailed";
+export { QUIET_PREVIEW };
 /** The staging branch suffix the Mac uses for a staged rebuild (scripts/duties/web-property-change.mjs `STAGE_SUFFIX`). */
 export const STAGE_SUFFIX = "-next";
 /** How a partner is told a rebuild finished his own original ask: our words around his, so never inside quote marks as if he wrote them. */
@@ -1677,8 +1684,24 @@ async function blockOnPreview(env: Env, card: WebPropertyChangeCard, row: WebPro
     who: whoFor(card),
     detail: [waitDetail("PREVIEW_APPROVAL", { what: cleanPreviewUrls(row.preview_url, pagesHostsOf(row.property_host ?? null, await loadRegistry(env)), row.branch ?? ""), noApprovalAsk: noApprovalYet(row, card.block_answer) }), previewBlockText({ ...row, rebuilt_for: (await rebuildWords(env, card.id, row)).forPartner }, await readParts(env, card.id), { noApprovalAsk: noApprovalYet(row, card.block_answer) })].join("\n").slice(0, 900),
   });
-  await update(env, card.id, { preview_emailed_at: new Date().toISOString() });
+  await stampPreviewAtBlock(env, card.id);
   return why;
+}
+
+/**
+ * THE CARD SAYS "PREVIEW EMAILED" ONLY WHERE A SEND IS ON RECORD (26 Dec 2026). The first email of a build leaves after
+ * this block, and the send stamps it (`stampPreviewEmailed`). Where this build's email is already on record the stamp
+ * moves to now, so an answer to the last round is never read again. Where it is not, a stamp left from an older build is
+ * cleared: nothing says "emailed" for a build nobody was sent.
+ */
+async function stampPreviewAtBlock(env: Env, cardId: string): Promise<void> {
+  const row = await readWebPropertyChange(env, cardId);
+  if (!row) return;
+  if (await previewSendOnRecord(env, cardId, previewCause(row), row.check_green_at)) {
+    await update(env, cardId, { preview_emailed_at: new Date().toISOString() });
+  } else if (row.preview_emailed_at && row.check_green_at && row.preview_emailed_at < row.check_green_at) {
+    await update(env, cardId, { preview_emailed_at: null });
+  }
 }
 
 /** A person's answer since `since`; the sweep's own "AUTO-RETRY: …" release is not anyone's reply. */
@@ -1720,7 +1743,7 @@ async function blockOnNewPreview(env: Env, card: WebPropertyChangeCard, before: 
     // A STAGED rebuild (its branch is the old one + "-next") has its own link on purpose: the one he holds stays as it was.
     const staged = Boolean(fresh.branch && before.branch && fresh.branch === `${before.branch}${STAGE_SUFFIX}`);
     if (mailed && link && (staged || link === cleanPreviewUrls(before.preview_url, hosts, before.branch ?? ""))) {
-      await recordNotice(env, { cardId: card.id, kind: "PREVIEW", cause: fresh.check_green_at ?? "green", to: (card.requested_by_email ?? "").trim().toLowerCase(), messageId: null, sent: false, detail: `${QUIET_PREVIEW}: rebuilt on the developer's instruction; ${staged ? "staged on its own preview, the one already waiting on the partner is unchanged" : "the preview email already waiting on the partner carries the same link"}`, firmScope: card.firm_scope });
+      await recordNotice(env, { cardId: card.id, kind: "PREVIEW", cause: previewCause(fresh), to: (card.requested_by_email ?? "").trim().toLowerCase(), messageId: null, sent: false, detail: `${QUIET_PREVIEW}: rebuilt on the developer's instruction; ${staged ? "staged on its own preview, the one already waiting on the partner is unchanged" : "the preview email already waiting on the partner carries the same link"}`, firmScope: card.firm_scope });
       await appendFinding(env, card.id, staged
         ? `No new preview email for this build: it was rebuilt on the developer's instruction and staged on its own preview (${link}); ${card.requested_by_email ?? "the partner"} still holds the earlier preview, which is unchanged. The next email he gets carries the new link.`
         : `No new preview email for this build: it was rebuilt on the developer's instruction, and ${card.requested_by_email ?? "the partner"} already holds a preview email for the same link and has not answered it. The link shows this build; the next email describes it.`);
@@ -3726,6 +3749,7 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
     check_state: state,
     check_url: report.check_url ?? null,
     check_green_at: state === "GREEN" ? now : null,
+    head_sha: report.head_sha ?? null,
     change_name: report.change_name ?? row.change_name ?? null,
     build_proof: (report.proof ?? "").slice(0, 8000) || null,
     build_answers: await answersWithRefused(env, card.id, report),
@@ -3753,7 +3777,7 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
    * `land ""` and `gh pr view null`. What the update wrote to the row and what the next phase read
    * from memory were two different rows. One object, every field the report carries.
    */
-  const fresh: WebPropertyChangeRow = { ...row, pr_url: report.pr_url, pr_number: report.pr_number ?? row.pr_number ?? null, branch: report.branch ?? row.branch ?? null, check_state: "GREEN", check_green_at: now, check_url: report.check_url ?? row.check_url ?? null, preview_url: report.preview_url ?? null, changed_pages_json: changedPages, build_proof: (report.proof ?? "").slice(0, 8000) || null, build_answers: (await readWebPropertyChange(env, card.id))?.build_answers ?? buildAnswersText(report) };
+  const fresh: WebPropertyChangeRow = { ...row, pr_url: report.pr_url, pr_number: report.pr_number ?? row.pr_number ?? null, branch: report.branch ?? row.branch ?? null, check_state: "GREEN", check_green_at: now, head_sha: report.head_sha ?? null, check_url: report.check_url ?? row.check_url ?? null, preview_url: report.preview_url ?? null, changed_pages_json: changedPages, build_proof: (report.proof ?? "").slice(0, 8000) || null, build_answers: (await readWebPropertyChange(env, card.id))?.build_answers ?? buildAnswersText(report) };
   /*
    * A CHANGE THAT PREVIEWS FIRST STOPS HERE (21 Sep 2026). Not publish-ready, or the partner said
    * "preview": the second email carries the preview link, the PR, the placeholders and the proof,
@@ -3800,7 +3824,7 @@ async function applyBuildOfParts(env: Env, card: WebPropertyChangeCard, row: Web
   // 28 Nov 2026 (#610): a several-repo BUILD carries his questions' answers as one repo's does. Only a build that
   // rebuilt something reports items or answers; one that re-observed earlier PRs keeps the answers already stored.
   const answered: { build_answers?: string | null } = report.items?.length || report.answers?.length ? { build_answers: await answersWithRefused(env, card.id, report) } : {};
-  await update(env, card.id, { pr_url: agg.pr_url, pr_number: null, branch: null, check_state: agg.check_state, check_green_at: agg.check_green_at, preview_url: agg.preview_url, build_proof: agg.build_proof, change_name: report.change_name ?? row.change_name ?? null, check_url: null, ...("build_answers" in answered ? { build_answers: answered.build_answers ?? null } : {}) });
+  await update(env, card.id, { pr_url: agg.pr_url, pr_number: null, branch: null, check_state: agg.check_state, check_green_at: agg.check_green_at, head_sha: agg.head_sha, preview_url: agg.preview_url, build_proof: agg.build_proof, change_name: report.change_name ?? row.change_name ?? null, check_url: null, ...("build_answers" in answered ? { build_answers: answered.build_answers ?? null } : {}) });
   await appendFinding(env, card.id, `PRs opened: ${parts.map((p) => `${p.repo} ${p.pr_url ?? "(none yet)"} — checks ${p.check_state ?? "PENDING"}`).join("; ")}.`);
   const blocking = notGreenParts(parts);
   if (agg.check_state !== "GREEN" || blocking.length) {
@@ -3808,7 +3832,7 @@ async function applyBuildOfParts(env: Env, card: WebPropertyChangeCard, row: Web
     await appendFinding(env, card.id, `Not every PR is green, so nothing lands: ${blocking.join("; ")}.`);
     return { finished: false, blocked: false, progressed: false, detail: `not every PR is green, so none lands: ${blocking.join("; ")}` };
   }
-  const fresh: WebPropertyChangeRow = { ...row, pr_url: agg.pr_url, pr_number: null, branch: null, check_state: "GREEN", check_green_at: agg.check_green_at, preview_url: agg.preview_url, build_proof: agg.build_proof, ...answered };
+  const fresh: WebPropertyChangeRow = { ...row, pr_url: agg.pr_url, pr_number: null, branch: null, check_state: "GREEN", check_green_at: agg.check_green_at, head_sha: agg.head_sha, preview_url: agg.preview_url, build_proof: agg.build_proof, ...answered };
   if (needsPreview(fresh) && !fresh.land_approved_at && !fresh.forced_by) {
     const again = await rebuildForKeptWords(env, card, fresh, rules);
     if (again) return again;
@@ -4627,7 +4651,7 @@ export async function runWebPropertyChangeCard(
            * unbuilt? Then this rebuild is not his round and its preview is not mailed (`blockOnNewPreview`).
            * A rebuild still owed to him, or to an earlier instruction that itself owed him one, is mailed.
            */
-          const told = await env.WP_OS_DB.prepare("SELECT sent, detail FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND cause = ?2").bind(card.id, row.check_green_at ?? "green").first<{ sent: number; detail: string | null }>();
+          const told = await env.WP_OS_DB.prepare("SELECT sent, detail FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND cause = ?2").bind(card.id, previewCause(row)).first<{ sent: number; detail: string | null }>();
           const owed = row.refresh_intent ? await rebuildWords(env, card.id, row) : null;
           const ownJob = director.partner.firmUserId === requester?.firmUserId;
           const holds = !ownJob && (owed ? owed.developer && owed.partnerHoldsPreview : Boolean(told && (told.sent === 1 || (told.detail ?? "").startsWith(QUIET_PREVIEW))));

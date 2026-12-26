@@ -494,6 +494,41 @@ describe("\"preview first\" across two repos", () => {
   });
 });
 
+describe("a two-repo preview notice is keyed on every repo's commit (26 Dec 2026)", () => {
+  it("a new commit in ONE repo moves the green time and sends a new preview email keyed on every commit", async () => {
+    const id = await porterCardFrom("banner and footer again", `${TWO_REPOS} Please send me a preview before it goes live.`);
+    await tickFor(id);
+    await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "what the partner asked for", how: "build", done_when: ["it works on the preview"] }], document: "# Plan: banner and footer\n\nboth repos.", decided: ["structure"], asks: [], publish_ready: true, placeholders: [] });
+    await tickFor(id);
+    const build = (communityHead: string) => ({
+      phase: "BUILD",
+      status: "ok",
+      pr_url: "x",
+      check_state: "GREEN",
+      // What the Mac script sends on a rebuild whose branch moved (severalChanged).
+      changed: true,
+      parts: [
+        { repo: "join-west-peek-main", pr_url: "https://github.com/seq23/join-west-peek-main/pull/303", pr_number: 303, branch: "work/wpc-again", check_state: "GREEN", head_sha: communityHead, preview_url: "https://e5f6a7b8.west-peek-community.pages.dev", proof: "shots/community-390.png" },
+        { repo: "westpeek-live", pr_url: "https://github.com/seq23/westpeek-live/pull/90", pr_number: 90, check_state: "GREEN", head_sha: "live-head-1", proof: "shots/live-390.png" },
+      ],
+    });
+    const before = blockedTo(SEQUOIA).length;
+    await macReports(id, build("community-head-1"));
+    await tickFor(id);
+    expect(blockedTo(SEQUOIA).slice(before)).toHaveLength(1);
+    const greenAt = (await readWebPropertyChange(env, id))!.check_green_at;
+
+    expect((await reply(id, "changes: make the banner text bigger")).answered).toBe(true);
+    await tickFor(id);
+    await macReports(id, build("community-head-2"));
+    await tickFor(id);
+    expect(blockedTo(SEQUOIA).slice(before), "a new commit in one repo is a new notice").toHaveLength(2);
+    expect((await readWebPropertyChange(env, id))!.check_green_at, "a part on a new commit does not keep its old green time").not.toBe(greenAt);
+    const row = await env.WP_OS_DB.prepare("SELECT sent FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND cause = ?2").bind(id, "head:join-west-peek-main@community-head-2,westpeek-live@live-head-1").first<{ sent: number }>();
+    expect(row?.sent).toBe(1);
+  });
+});
+
 describe("a single-repo job is unchanged", () => {
   it("no parts rows, no `parts` on the job, the same ceiling as before", async () => {
     const id = await porterCardFrom("footer", "Porter, the community site footer link to the team page 404s — point it at /team.");

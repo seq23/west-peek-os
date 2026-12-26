@@ -1,0 +1,63 @@
+/**
+ * "PREVIEW EMAILED" IS A RECORD OF A SEND, NEVER AN INTENTION (26 Dec 2026).
+ *
+ * Scooter's card was stamped "preview emailed" after a rebuild whose email was skipped as "already sent": a part that
+ * was already green kept its old green time, the notice key was that time, and the stamp was written without asking
+ * whether anything left. So the key is the BUILD (its head commit), and the stamp is written only where a send for
+ * this build is on record (`work_card_notice`).
+ */
+import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
+import type { Env } from "../env";
+
+/** The start of the `detail` on a preview notice deliberately kept back: the partner already holds an email. */
+export const QUIET_PREVIEW = "not mailed";
+
+/** The preview email's key: the build's head commit. The green time only for a row written before the commit was kept. */
+export function previewCause(row: { head_sha?: string | null; check_green_at: string | null }): string {
+  return row.head_sha ? `head:${row.head_sha}` : (row.check_green_at ?? "green");
+}
+
+/**
+ * THE PARTNER WHO IS ON RECORD AS HOLDING THIS BUILD'S PREVIEW EMAIL, or null. Sent for this build (its key, or any
+ * preview email since its checks went green), or kept back on purpose because they hold an earlier one (quiet, or held
+ * from them). A send that failed, or one still waiting in the approval lane, is not on record.
+ */
+export async function previewSendOnRecord(env: Env, cardId: string, cause: string, greenAt: string | null): Promise<string | null> {
+  const asked = await env.WP_OS_DB.prepare(
+    `SELECT n.sent_to FROM work_card_notice n WHERE n.work_card_id = ?1 AND n.kind = 'PREVIEW' AND n.sent = 1
+        AND (n.cause = ?2 OR n.sent_at >= ?4 OR EXISTS (SELECT 1 FROM work_card_notice k WHERE k.work_card_id = ?1 AND k.kind = 'PREVIEW'
+             AND k.cause = ?2 AND k.sent = 0 AND (k.detail LIKE ?3 OR k.detail LIKE 'held from the partner:%')))
+      ORDER BY n.sent_at DESC LIMIT 1`,
+  ).bind(cardId, cause, `${QUIET_PREVIEW}:%`, greenAt).first<{ sent_to: string }>();
+  return asked?.sent_to.trim().toLowerCase() || null;
+}
+
+/**
+ * STAMP THE CARD "PREVIEW EMAILED" AFTER A SEND, if one is on record for the build the card holds now. Moves the stamp
+ * only forward to a build it does not yet cover: a resend or a reminder for the same build leaves it, so a partner's
+ * answer to the first email still counts.
+ */
+export async function stampPreviewEmailed(env: Env, cardId: string): Promise<void> {
+  const row = await env.WP_OS_DB.prepare("SELECT head_sha, check_green_at, preview_emailed_at FROM web_property_change WHERE work_card_id = ?1")
+    .bind(cardId).first<{ head_sha: string | null; check_green_at: string | null; preview_emailed_at: string | null }>();
+  if (!row) return;
+  if (row.preview_emailed_at && (!row.check_green_at || row.preview_emailed_at >= row.check_green_at)) return;
+  if (!(await previewSendOnRecord(env, cardId, previewCause(row), row.check_green_at))) return;
+  const now = new Date().toISOString();
+  await env.WP_OS_DB.prepare("UPDATE web_property_change SET preview_emailed_at = ?2, updated_at = ?2 WHERE work_card_id = ?1").bind(cardId, now).run();
+}
+
+/** How a notice waiting in the approval lane is written down, so the send that releases it can find its row again. */
+const AWAITING = "awaiting approval ";
+
+export function noticeDetail(out: { previewed?: boolean; approvalId?: string; reason: string }): string {
+  return out.previewed && out.approvalId ? `${AWAITING}${out.approvalId}: ${out.reason}` : out.reason;
+}
+
+/** The approval lane sent the email: its notice is now a recorded send, and a preview's card is stamped. */
+export async function previewReleased(env: Env, approvalId: string, cardId: string, cardKind: string | null): Promise<void> {
+  // A prefix match by instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes, and an approval id is longer than that.
+  await env.WP_OS_DB.prepare("UPDATE work_card_notice SET sent = 1 WHERE work_card_id = ?1 AND sent = 0 AND instr(detail, ?2) = 1")
+    .bind(cardId, `${AWAITING}${approvalId}:`).run();
+  if (cardKind === WEB_PROPERTY_CHANGE_KIND) await stampPreviewEmailed(env, cardId);
+}

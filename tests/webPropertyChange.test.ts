@@ -22,6 +22,7 @@ import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
 import { answerBlock, blockCard } from "../src/worker/services/blocks";
+import { decidePreview } from "../src/worker/services/previewApproval";
 import { handleInboundEmail, MAX_BODY_BYTES } from "../src/worker/effects/inboundEmail";
 import { comparableSubject } from "../src/worker/services/emailThread";
 import { readMail, requestAttachments } from "../src/worker/effects/mail";
@@ -1211,9 +1212,11 @@ describe("the developer may direct any job with a work instruction, and with not
   const door = (id: string, changes: string, identity: typeof MAC = MAC) =>
     handleDeveloperChanges({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-changes`, { method: "POST", body: JSON.stringify({ changes }) }), env, identity, params: { id } } as never);
 
-  async function atPreview(tag: string, partnerAddress: string): Promise<string> {
+  async function atPreview(tag: string, partnerAddress: string, asked = false): Promise<string> {
     const chiefId = await openAssignmentCard(env, { subject: `ventures refresh ${tag}`, partnerAddress, chiefOfStaff: "Walker", raw: `Hey Porter! Please refresh westpeek.ventures — package: https://drive.google.com/drive/folders/${FOLDER}${tag}`, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const id = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
+    // The partner asked to see it first: his approval releases the notice (the approval lane).
+    if (asked) await env.WP_OS_DB.prepare("UPDATE work_card SET preview_first = 1 WHERE id = ?1").bind(id).run();
     await tickFor(id);
     await macReports(id, { phase: "PLAN", status: "ok", accounting: [{ ask: "refresh the ventures site", how: "build", done_when: ["it works on the preview"] }], document: "# Plan\n\nnothing to ask", decided: ["as asked"], asks: [], publish_ready: true });
     await tickFor(id);
@@ -1328,7 +1331,7 @@ describe("the developer may direct any job with a work instruction, and with not
     expect(quiet.preview_emailed_at! > first.preview_emailed_at!, "his approval binds to the new build").toBe(true);
     const c = await card(id);
     expect([c.state, c.block_reason, c.block_who], "waiting on his word exactly as after a mailed preview").toEqual(["BLOCKED", "a_question_for_you", "SCOOTER"]);
-    const notice = await env.WP_OS_DB.prepare("SELECT sent FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND cause = ?2").bind(id, quiet.check_green_at).first<{ sent: number }>();
+    const notice = await env.WP_OS_DB.prepare("SELECT sent FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND cause = ?2").bind(id, "head:head-dev4b").first<{ sent: number }>();
     expect(notice?.sent, "the build is on the notice ledger, as not mailed").toBe(0);
 
     // A second instruction on top of the first: still the developer's, still the link he holds.
@@ -1350,6 +1353,57 @@ describe("the developer may direct any job with a work instruction, and with not
     await rebuilt(id, "dev4e", "work/wpc-dev4-launch");
     expect(previewMails(beforeMove), "a link he does not hold is mailed").toHaveLength(1);
     expect(previewMails(beforeMove)[0]!.text).toContain("https://work-wpc-dev4-launch.west-peek-ventures.pages.dev");
+  });
+
+  describe("a preview notice is keyed on the build and stamped only on a recorded send (26 Dec 2026)", () => {
+    beforeAll(ageEarlierCards);
+    afterAll(ageEarlierCards);
+
+    it("a rebuild on a new commit sends a new preview notice keyed on that commit (26 Dec 2026)", async () => {
+      const start = sent.length;
+      const id = await atPreview("nb1", SCOOTER);
+      expect((await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: put the founders photo on the home page" })).ok).toBe(true);
+      await rebuilt(id, "nb1b", "work/wpc-nb1");
+      expect(previewMails(start), "his round of changes is mailed").toHaveLength(2);
+
+      // The same job again: a new commit is a new build.
+      expect((await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: and make the button orange" })).ok).toBe(true);
+      await rebuilt(id, "nb1c", "work/wpc-nb1");
+      expect(previewMails(start), "a new commit is a new notice").toHaveLength(3);
+      const row = await env.WP_OS_DB.prepare("SELECT sent FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND cause = 'head:head-nb1c'").bind(id).first<{ sent: number }>();
+      expect(row?.sent, "the notice is keyed on the build's commit").toBe(1);
+    });
+
+    it("a preview notice skipped as already told writes an event (26 Dec 2026)", async () => {
+      const id = await atPreview("sk1", SCOOTER);
+      expect((await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: put the founders photo on the home page" })).ok).toBe(true);
+      await rebuilt(id, "sk1b", "work/wpc-sk1");
+      const skips = async () => (await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE event_type = 'work_card.partner_notice_skipped' AND object_id = ?1").bind(id).all<{ payload_json: string }>()).results ?? [];
+      expect(await skips(), "nothing skipped yet").toHaveLength(0);
+
+      // His next round comes back on the same commit: nothing new to mail, and that is on the record.
+      const before = sent.length;
+      expect((await answerBlock(env, id, "fu_scooter_taylor", { action: "ANSWER", text: "changes: and make the button orange" })).ok).toBe(true);
+      await rebuilt(id, "sk1b", "work/wpc-sk1");
+      expect(previewMails(before), "the same build is not mailed twice").toHaveLength(0);
+      const rows = await skips();
+      expect(rows.length, "the skip is recorded").toBeGreaterThan(0);
+      expect(rows[0]!.payload_json).toContain("head:head-sk1b");
+    });
+
+    it("an approval-lane preview is stamped emailed only once the approval releases it (26 Dec 2026)", async () => {
+      const start = sent.length;
+      const id = await atPreview("al1", SCOOTER, true);
+      expect(previewMails(start), "held for her yes").toHaveLength(0);
+      expect((await readWebPropertyChange(env, id))!.preview_emailed_at, "a held notice is not an emailed one").toBeNull();
+      const held = (await env.WP_OS_DB.prepare("SELECT id, owner_firm_user_id FROM preview_approval WHERE work_card_id = ?1").bind(id).first<{ id: string; owner_firm_user_id: string }>())!;
+      const out = await decidePreview(env, held.id, { action: "SEND", byFirmUserId: held.owner_firm_user_id, via: "HOME" });
+      expect(out, JSON.stringify(out)).toMatchObject({ sent: true });
+      expect(previewMails(start)).toHaveLength(1);
+      const notice = await env.WP_OS_DB.prepare("SELECT sent FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW'").bind(id).first<{ sent: number }>();
+      expect(notice?.sent).toBe(1);
+      expect((await readWebPropertyChange(env, id))!.preview_emailed_at, "recorded send, so it is stamped").toBeTruthy();
+    });
   });
 
   /**

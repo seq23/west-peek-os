@@ -382,7 +382,8 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
   });
   // A send the mail service refused is recorded as failed, so the same words can go again once it is fixed.
   const failed = !out.sent && !out.previewed;
-  await recordNotice(ctx.env, { cardId: card.id, kind: "PREVIEW", cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: `${failed ? SEND_FAILED : ""}${director.label}: ${out.reason}`.slice(0, 500), firmScope: card.firm_scope });
+  await recordNotice(ctx.env, { cardId: card.id, kind: "PREVIEW", cause, to, messageId: out.threadToken ?? null, sent: out.sent, detail: (failed ? `${SEND_FAILED}${director.label}: ${out.reason}` : noticeDetail({ ...out, reason: `${director.label}: ${out.reason}` })).slice(0, 500), firmScope: card.firm_scope });
+  await stampPreviewEmailed(ctx.env, card.id);
   const filed = files.files.map((f) => f.filename);
   await appendEvent(ctx.env, { eventType: "work_card.developer_email", actorType: "firm_user", actorId: ctx.identity.id, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { to, cc, subject, sent: out.sent, previewed: out.previewed, reason: out.reason, thread: out.threadToken ?? null, answering: threadId, attachments: filed, attachment_bytes: files.bytes, via: "partner tail (Claude)" } });
   return json({ ok: out.sent, previewed: out.previewed, to, cc, subject, detail: out.reason, thread: out.threadToken ?? null, answering: threadId, attachments: filed }, { status: out.sent || out.previewed ? 200 : 502 });
@@ -409,6 +410,7 @@ async function soleDeveloper(env: Env): Promise<Director | null> {
 // waits for the partner's next word; otherwise it goes back to the sweep with the note and those replies in front of it.
 
 import { TAKEN_OVER_PREFIX, isTakenOver } from "../../shared/work/takeover";
+import { noticeDetail, stampPreviewEmailed } from "./previewStamp";
 
 async function theDeveloper(env: Env): Promise<Director | null> {
   const dev = await env.WP_OS_DB.prepare(
