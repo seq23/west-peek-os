@@ -398,6 +398,8 @@ export interface SendOrPreviewOutcome {
   subject: string;
   /** The conversation token a reply carries back — the message id a person can find (21 Sep 2026). */
   threadToken?: string | null;
+  /** The send door turned down the words themselves (`PartnerEmailOutcome.wordsRefused`). */
+  wordsRefused?: true;
   approvalId?: string;
   /** The partner it is waiting on, when it went into the lane. */
   owner?: string;
@@ -445,7 +447,7 @@ export async function sendOrPreview(env: Env, input: SendOrPreviewInput): Promis
       ...(input.answering ? { answering: input.answering } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
-    return { sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null };
+    return { sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null, ...(out.wordsRefused ? { wordsRefused: true as const } : {}) };
   }
 
   const rendered = renderExecEmail(input.email);

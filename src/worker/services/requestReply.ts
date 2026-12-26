@@ -1,5 +1,5 @@
 import { isEmailSendEnabled } from "../effects/resendClient";
-import { etaDay, isFaultOnOurSide } from "../../shared/work/blocks";
+import { etaDay, isFaultOnOurSide, isOurSideReason, OUR_SIDE_NEEDED, PUSH_REFUSED_NEEDED } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import type { Env } from "../env";
@@ -276,7 +276,8 @@ export async function replyToRequester(
   // STUCK only when the block is a fault on our side (a lane refused, attempts spent, stopped part way)
   // — the same reading webPropertyChange's noticeFor uses; a question addressed to her is a question.
   const blockReason = outcome === "BLOCKED" ? (await env.WP_OS_DB.prepare("SELECT block_reason FROM work_card WHERE id = ?1").bind(card.id).first<{ block_reason: string | null }>())?.block_reason ?? null : null;
-  const stuck = outcome === "BLOCKED" && isFaultOnOurSide(blockReason);
+  const pushRefused = blockReason === "the_push_was_refused";
+  const stuck = outcome === "BLOCKED" && (isFaultOnOurSide(blockReason) || pushRefused);
   // A DAILY LIMIT IS NEITHER A QUESTION NOR A FAULT: nothing for the reader to decide, and "ask again tomorrow" is the whole reply.
   const limited = outcome === "BLOCKED" && blockReason === "daily_limit_reached";
   const previewSection = porter?.previewLine ? [{ label: "Current preview", bullets: [porter.previewLine] }] : [];
@@ -311,6 +312,9 @@ export async function replyToRequester(
                 ? ["Nothing, unless you want it taken further — reply and say how.", `Everything done on it is on the card: ${cardLink}`]
                 : limited
                   ? ["Nothing to decide. Ask again tomorrow and I will pick it up then."]
+                  : pushRefused || (stuck && isOurSideReason(blockReason))
+                  ? // Nothing he types clears these, so the email never asks for an answer.
+                    [pushRefused ? PUSH_REFUSED_NEEDED : OUR_SIDE_NEEDED]
                   : // R8 FOR EVERY KIND (0254): the way to clear it is a reply — never "on the card", never a link into the OS.
                   ["Reply to this email with your answer and I carry on — nothing else is needed."],
           },

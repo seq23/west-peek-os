@@ -111,6 +111,8 @@ export const BLOCK_REASONS = [
   // three times" and offers her answers that could not possibly have helped.
   "a_lane_refused_the_work",
   "no_lane_could_take_the_work",
+  // 25 Dec 2026: a refused push (#752) is a key the developer gives, not a fault a retry or a deploy clears.
+  "the_push_was_refused",
 ] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
@@ -142,7 +144,8 @@ export function isOurSideReason(reason: string | null | undefined): boolean {
   return OUR_SIDE_REASONS.includes((reason ?? "") as BlockReason);
 }
 
-const OUR_SIDE_NEEDED = "This stopped on our side and is ours to fix. Nothing is needed from you.";
+export const OUR_SIDE_NEEDED = "This stopped on our side and is ours to fix. Nothing is needed from you.";
+export const PUSH_REFUSED_NEEDED = "Give the Mac's GitHub key write access to that repository, then try it again.";
 
 const ANSWER = (label: string, hint: string, choices?: BlockAction["choices"]): BlockAction => ({ key: "ANSWER", label, hint, ...(choices ? { choices } : {}) });
 const CHANGE: BlockAction = { key: "CHANGE", label: "Change what you asked for", hint: "Rewrite the job. They start again from your new words." };
@@ -310,6 +313,13 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
 
   // `detail` names the limit in his words ("briefings", "outside email"). Nothing is asked of him: the shape is kept whole
   // by `blockWaitDetail`, so the email and the card say "ask again tomorrow", never "reply with your answer".
+  the_push_was_refused: (f) => ({
+    stopped: `${f.employee} did the work, and the code repository refused the push.`,
+    needed: PUSH_REFUSED_NEEDED,
+    who: "SEQUOIA",
+    actions: [RETRY, DROP],
+  }),
+
   daily_limit_reached: (f) => ({
     stopped: `${f.employee} stopped because today's limit on ${f.detail?.trim() || "this"} is used up.`,
     needed: `Waiting on: tomorrow, when the daily limit starts over. Why: ${f.employee} stopped because today's limit on ${f.detail?.trim() || "this"} is used up (what was asked for: ${f.trying.replace(/\s+/g, " ").trim().slice(0, 120)}). To clear it by email: nothing from you, ask again tomorrow.`,

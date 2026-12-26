@@ -10,7 +10,9 @@ import { loadRegistry, registerFromEmail, recordRepoFacts } from "../src/worker/
 import { readSecretLines, secretNameProblem, RESERVED_SECRET_NAMES } from "../src/worker/services/secretHandoff";
 import { outboundFilesFor } from "../src/worker/services/workCardFiles";
 import { DNS_RECHECK_MINUTES, recordDnsWaits, recordProblem, sweepDnsWaits } from "../src/worker/services/dnsWaits";
-import { missingSecretsOf, readWebPropertyChange } from "../src/worker/services/webPropertyChange";
+import { missingSecretsOf, readWebPropertyChange, resumeForSecret } from "../src/worker/services/webPropertyChange";
+import { createWorkCardInternal } from "../src/worker/services/workCards";
+import { sweepIdentity } from "../src/worker/services/workSweep";
 import { OS_PROPERTY, WEB_PROPERTIES, githubReposIn, hostsSentence, registrationsIn } from "../src/shared/intake/webPropertyChange";
 import { PORTER_WAITS, PORTER_WAIT_KINDS, SECRET_BY_EMAIL, WAIT_TEXT_FORBIDDEN, waitDetail } from "../src/shared/work/porterWaits";
 import { dueTimeIn } from "../src/shared/intake/dueTime";
@@ -289,6 +291,16 @@ describe("secrets by email (0253)", () => {
     expect(missingSecretsOf(row)).toEqual([]);
     expect(row.refresh_intent).toBe("CHANGES");
     expect(await everyTextColumn()).not.toContain("gphy_live_1234567890abcdef");
+  });
+
+  it("a job stopped as our fault over a missing key resumes too, when the key arrives", async () => {
+    const made = await createWorkCardInternal(env, sweepIdentity(), { title: "Build the tip jar", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
+    await blockCard(env, { id: made.id, title: "Build the tip jar", firm_scope: "west-peek" } as never, { reason: "tried_and_could_not_finish", trying: "Build the tip jar", employee: "Wyatt", who: "ENGINEER", detail: "the build stopped: SECRET_MISSING TIPJAR_API_KEY" });
+    const read = () => env.WP_OS_DB.prepare("SELECT state, block_needed FROM work_card WHERE id = ?1").bind(made.id).first<{ state: string; block_needed: string }>();
+    expect((await read())!.state).toBe("BLOCKED");
+    expect((await read())!.block_needed).not.toContain("TIPJAR_API_KEY");
+    expect(await resumeForSecret(env, { name: "TIPJAR_API_KEY", repo: "tip-jar", byFirmUserId: null })).toContain(made.id);
+    expect((await read())!.state).toBe("OPEN");
   });
 });
 

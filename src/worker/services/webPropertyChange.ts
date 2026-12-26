@@ -40,7 +40,7 @@ import { doneReplyLaneFor, isOn, previewAllPartnerEmailsIsOn, rulesFor, ON_OFF_R
 import { attachmentBytes, decodeHeader, readMail } from "../effects/mail";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import { strippedSubject } from "../../shared/intake/emailTriggers";
-import { etaDay, isFaultOnOurSide } from "../../shared/work/blocks";
+import { etaDay, isFaultOnOurSide, OUR_SIDE_REASONS } from "../../shared/work/blocks";
 import { INTAKE_JUDGMENT_STANDARD } from "../../shared/registry/aiEmployeePersonas";
 import { defaultGenerateBanterReply, replyToBanter, type BanterReplyGenerator } from "./banterReply";
 import { answerQuestionForCard, type QuestionAnswerer, type QuestionAnswerResult } from "./questionRouting";
@@ -2373,10 +2373,12 @@ export async function resumeForSecret(env: Env, input: { name: string; repo: str
     resumed.push(r.work_card_id);
   }
   // ALL KINDS (owner, 6 Oct 2026): any other employee's card blocked on this key by name is answered the same way.
+  // Under an our-side reason `block_needed` is the engineer's line, so the key's name is only in `block_raw`.
+  const ours = OUR_SIDE_REASONS.map((_, i) => `?${i + 3}`).join(", ");
   const others = await env.WP_OS_DB.prepare(
-    `SELECT id FROM work_card WHERE state = 'BLOCKED' AND (kind IS NULL OR kind != ?2) AND block_needed LIKE ?1`,
+    `SELECT id FROM work_card WHERE state = 'BLOCKED' AND (kind IS NULL OR kind != ?2) AND (block_needed LIKE ?1 OR (block_reason IN (${ours}) AND block_raw LIKE ?1))`,
   )
-    .bind(`%${input.name}%`, WEB_PROPERTY_CHANGE_KIND)
+    .bind(`%${input.name}%`, WEB_PROPERTY_CHANGE_KIND, ...OUR_SIDE_REASONS)
     .all<{ id: string }>();
   for (const o of others.results ?? []) {
     const words = `the key ${input.name} has arrived in the vault — carry on with what needed it`;

@@ -721,7 +721,7 @@ export async function runBlogHelpCard(
   }
   if (research.notes.length === 0 && needsSources) {
     const why = await blockCard(env, card, {
-      reason: "nothing_good_enough_to_send",
+      reason: "a_question_for_you",
       trying: card.title,
       employee: employee.name,
       detail: `Send a source or two to start from, or say what would count — nothing solid enough turned up to write ${describeModes(ask.modes)} on.`,

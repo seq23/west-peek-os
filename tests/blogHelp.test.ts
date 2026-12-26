@@ -318,14 +318,14 @@ describe("the runner: research judged, the piece written, filed, one email", () 
     expect(out.summary).toMatch(/is blocked: Waiting on: /);
     const blocked = await env.WP_OS_DB.prepare("SELECT next_action, block_who FROM work_card WHERE id = ?1").bind(out.card!.id).first<{ next_action: string; block_who: string }>();
     expect(blocked!.next_action).toMatch(/Send a source or two to start from/);
-    expect(blocked!.next_action).toMatch(/ Why: [^.]*looked and found nothing solid enough to put in front of you/);
+    expect(blocked!.next_action).toMatch(/ Why: [^.]*needs something from you before this can go any further/);
     expect(blocked!.next_action).toMatch(/ To clear it by email: reply to this email with your answer/);
     expect(blocked!.block_who).toBe("SEQUOIA");
     // The only email is the sweep's BLOCKED reply — a question back to her — never a piece.
     expect(sent).toHaveLength(before + 1);
     expect(sent[sent.length - 1]!.subject).toMatch(/^ACTION REQUIRED: Wren: a question — /);
     expect(sent[sent.length - 1]!.subject, "never \"blocked\" to a partner (23 Sep 2026)").not.toMatch(/blocked/i);
-    expect(sent[sent.length - 1]!.text).toMatch(/nothing solid enough to put in front of you/);
+    expect(sent[sent.length - 1]!.text).toMatch(/nothing solid enough turned up to write/);
     const dlv = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM deliverable WHERE source_type = 'work_card' AND source_id = ?1").bind(out.card!.id).first<{ n: number }>();
     expect(dlv!.n).toBe(0);
   });

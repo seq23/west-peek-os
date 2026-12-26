@@ -219,6 +219,8 @@ export interface PartnerEmailOutcome {
   subject: string;
   /** The conversation a reply to this message will be matched to. Null on the copy-to-self path. */
   threadToken?: string | null;
+  /** The door turned down the words themselves, so whoever asked can say it differently. Unset on every other failure. */
+  wordsRefused?: true;
 }
 
 /**
@@ -351,7 +353,7 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
   if (violations.length > 0) {
     const reason = `not sent — the email does not meet the format: ${violations.join("; ")}`;
     await record(env, actor, events.notSent, { to, subject: rendered.subject, detail: reason, provider_message_id: null, violations });
-    return { sent: false, to, reason, subject: rendered.subject };
+    return { sent: false, to, reason, subject: rendered.subject, wordsRefused: true };
   }
   // BEFORE THE THREAD IS MINTED. An unresolvable sender must not leave an `email_thread` row behind
   // pointing at a conversation that never happened — a reply matched to it would steer real work.

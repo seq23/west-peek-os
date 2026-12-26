@@ -330,7 +330,8 @@ export async function runPartnerMessageCard(
    */
   if (!mail.sent && !mail.previewed) {
     const blocked = await blockCard(env, card, {
-      reason: "tried_and_could_not_finish",
+      // Words the door turns down are the asker's to change, so they are asked. Anything else is our fault and ours to fix.
+      reason: mail.wordsRefused ? "a_question_for_you" : "tried_and_could_not_finish",
       trying: card.title,
       employee: employeeRow.name,
       detail: `The message to ${partner.firstName} was not sent: ${mail.reason}. Try it again, or say it differently.`.slice(0, 600),
