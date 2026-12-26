@@ -35,6 +35,7 @@ import { executeChiefReply, executeChiefRsvp } from "../effects/executor";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
+import { NEEDS_BOTH } from "./bothPartners";
 import { chiefAccountGate, chiefGoogleAccess } from "./chiefAccounts";
 import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
@@ -342,7 +343,8 @@ export async function decideRsvp(env: Env, approvalId: string, chief: string, ac
     }
     const changed = await executeChiefRsvp(env, chief, approvalId, invite.token, action.args.event_id, {
       email: invite.attendee, responseStatus: action.args.response, ...(action.args.note ? { comment: action.args.note } : {}),
-    }, invite.etag);
+    }, invite.etag, invite.event.summary ?? "(no title)");
+    if (changed === NEEDS_BOTH) return { ok: false, code: NEEDS_BOTH } as const;
     await changed?.body?.cancel();
     if (!changed?.ok) return { ok: false, code: "GOOGLE_COULD_NOT_CHANGE" } as const;
     await env.WP_OS_DB.prepare("UPDATE chief_action_approval SET status = 'USED', used_at = ?2 WHERE id = ?1 AND status = 'APPROVED'")

@@ -152,8 +152,30 @@ the one place that checks the claimer, the lease and the tool. That is where the
 Mac (`browser_open`, `browser_read`, `browser_act`, `worker_result`); they ask the Worker first through the `local_action` tool
 and report how they ended. `hand_to_worker` is already a Worker tool, so it is not wrapped again.
 
+**Who outranks whom (25 Dec 2026).** Wren is Walker's boss and may act on any turn, on either partner's cards, with the five
+card verbs (`retry_card`, `reopen_card`, `answer_block`, `abandon_run`, `file_repair`). Walker acts on email, page and schedule turns, and on
+the one card a stuck turn handed him. Walker's per-act Scooter yes is gone: an email or page turn binds his message, any other
+turn binds the card (the same act is refused in a second run), and the gates still apply.
+**Browser actions are the exception** (`chiefMayActInBrowser`): `browser_bind`, `browser_act`, `request_approval` and
+`use_approval` keep Walker's per-act Scooter yes (an email or page turn with his own ask), and his scheduled turns cannot act
+in a browser, because nothing reads a browser action for both partners yet.
+
+**The one stop that stays: both partners.** Money, lock-ins and the fund deck need BOTH partners. A model reads the content
+before it goes out. Yes, no model, or an error never goes on one partner's say.
+
+- **Mail** (`send_reply`, and new mail through `correspondence`) goes through the outbound gate (`src/worker/services/outboundGate.ts`, F6): for these the approval
+  email goes to both partners and the mail is sent on the second yes.
+- **Calendar invites, RSVPs and Google Workspace writes** are guarded at one effect boundary
+  (`src/worker/services/bothPartners.ts` called from `src/worker/effects/executor.ts`: `executeChiefWorkspaceWrite`,
+  `executeChiefUpload`, `executeChiefRsvp`), refused with `NEEDS_BOTH_PARTNERS`. There is no two-tap path for these, so they are
+  refused, not queued. The tools that reach them: `write_workspace` (calendar, docs, sheets, drive, Gmail drafts and labels; also
+  reached by `scripts/chiefs/workspace-mcp.mjs`), `upload_file` and `calendar_rsvp`, including an RSVP approved by tap.
+
+Not covered: browser actions, and the words inside an uploaded PDF or image (the name and type are read).
+
 **The check.** `checkChiefToolCall` is the one shared function. Rule order: unknown tool (400), the other partner's turn,
-Wren-only tools (`approve`, `change_agent_limits`, `land_pr`, `land_status`), tools that need a partner yes on a schedule turn. A refusal carries a named
+Wren-only tools (`approve`, `change_agent_limits`, `land_pr`, `land_status`), tools that need a partner yes on a schedule turn
+(Wren's five card verbs skip the first and last). A refusal carries a named
 reason (`UNKNOWN_TOOL`, `OTHER_PARTNERS_TURN`, `TEAM_MANAGER_REQUIRED`, `PARTNER_YES_REQUIRED`, `CHIEF_LEASE_ENDED`) and is logged.
 Rules that depend on the arguments (a path, a size, an account) stay in the tool and run after the check.
 `src/shared/chiefs/toolKinds.ts` lists every tool as read, internal or outward; a test fails when a tool is added without a kind.

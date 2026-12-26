@@ -36,7 +36,7 @@ import { confidentialSeatRead } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
+import { isFaultOnOurSide, isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
 
 /**
  * The sweep that works the cards employees own (14 Sep 2026).
@@ -492,6 +492,7 @@ export async function handStuckToChief(
   now: Date,
 ): Promise<boolean> {
   const reason = blockReasonKey(a);
+  const repairId = a.repairId ?? (await ourSideRepair(env, card));
   // A preview wait is a quiet watch, never read as stuck work (#823); anything stuck is read for whose it is.
   const chief = a.after ? "aie_wren" : a.partnerWait ? stuckChiefFor(card) : await chiefForStuckCard(env, card, { why: a.why, detail: a.detail, reason });
   const words = a.partnerWait ? partnerWaitWords(card, a.employee, a.partnerWait) : [
@@ -502,6 +503,7 @@ export async function handStuckToChief(
     `What the card says: ${a.why}`,
     a.refusal ? `It stopped on a fixed refusal (${a.refusal}): trying it again unchanged will fail the same way.` : "",
     a.repairId ? `Repair record ${a.repairId}: a fault in our code or setup, which another try or a partner cannot fix. Cards stopped by the same fault share this id.` : "",
+    repairId && !a.repairId ? `Repair record ${repairId} is open for Porter: it stopped on our side. Clear it yourself where you can; what you cannot clear is fixed under this id.` : "",
     a.detail ? `What the last try reported:\n${a.detail.slice(0, 3000)}` : "",
     chief === "aie_walker"
       ? `Do this: it is Scooter's work, so you tail it. Find the cause; send a fault in the repository's code to Porter with file_repair (hand_to_chief passes Wren what you cannot do), or fix it yourself where it needs nothing of Scooter's accounts;`
@@ -533,7 +535,7 @@ export async function handStuckToChief(
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { to: chief, at: now.toISOString(), reason, ok: out.ok, ...(a.after ? { backstop: true } : {}), ...(a.partnerWait ? { partner_wait: a.partnerWait } : {}), ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
+    payload: { to: chief, at: now.toISOString(), reason, ok: out.ok, ...(repairId ? { repair_id: repairId } : {}), ...(a.after ? { backstop: true } : {}), ...(a.partnerWait ? { partner_wait: a.partnerWait } : {}), ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
   }).catch(() => undefined);
   return out.ok;
 }
@@ -646,6 +648,17 @@ async function openPorterRepair(env: Env, card: SweepCard, fault: DeterministicF
   } catch {
     return null;
   }
+}
+
+/**
+ * EVERY CARD STOPPED ON OUR SIDE HAS A REPAIR ID FROM ITS FIRST HAND-OFF (D1, 25 Dec 2026): what a chief cannot clear
+ * is already Porter's repair in the same tick, never a session parked on the developer. A partner's question is not a fault.
+ */
+async function ourSideRepair(env: Env, card: SweepCard): Promise<string | null> {
+  const row = await env.WP_OS_DB.prepare("SELECT state, block_reason FROM work_card WHERE id = ?1")
+    .bind(card.id).first<{ state: string; block_reason: string | null }>().catch(() => null);
+  if (row?.state !== "BLOCKED" || !isFaultOnOurSide(row.block_reason)) return null;
+  return openPorterRepair(env, card, { name: "a card that stopped on our side", signature: `stopped on our side: ${card.id}`, step: "sweep", side: "worker" });
 }
 
 /** What the card and its last try say about why it stopped. */

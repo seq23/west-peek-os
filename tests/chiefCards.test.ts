@@ -186,16 +186,24 @@ describe("who may change which card", () => {
     const handed = await blocked("stopped_part_way", "SEQUOIA");
     const other = await blocked("stopped_part_way", "SEQUOIA");
     const session = await turn("aie_walker", "SCHEDULE", [handed]);
-    expect((await retry(session, other)).body.code).toBe("NOT_THE_STUCK_CARD");
+    // Walker acts on a scheduled turn (D1), and still moves only Scooter's cards and the one she was handed.
+    expect((await retry(session, other)).body.code).toBe("NOT_THIS_CHIEFS_CARD");
     expect((await read(other))!.state).toBe("BLOCKED");
     const out = await retry(session, handed);
     expect(out.status, JSON.stringify(out.body)).toBe(200);
   });
 
-  it("refuses a change on a scheduled turn that was handed nothing", async () => {
-    const stuck = await blocked("stopped_part_way", "SCOOTER", { asker: scooter.email });
-    expect((await retry(await turn("aie_walker", "SCHEDULE"), stuck)).status).toBe(403);
-    expect((await read(stuck))!.state).toBe("BLOCKED");
+  it("lets Walker's scheduled turn move Scooter's card, and refuses the same change on a hand-off", async () => {
+    const own = await blocked("stopped_part_way", "SCOOTER", { asker: scooter.email });
+    const handoff = await turn("aie_walker", "PAGE");
+    await appendEvent(env, {
+      eventType: "chief.handoff", actorType: "ai_employee", actorId: "aie_wren", objectType: "work_card",
+      objectId: handoff.cardId, firmScope: "west-peek", payload: {},
+    });
+    expect((await retry(handoff, own)).status).toBe(403);
+    expect((await read(own))!.state).toBe("BLOCKED");
+    const out = await retry(await turn("aie_walker", "SCHEDULE"), own);
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
   });
 });
 

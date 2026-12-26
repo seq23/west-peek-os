@@ -22,6 +22,7 @@ import type { RouteContext } from "../router";
 import { formatExternalEmailApproval, sendPartnerEmail } from "./execEmail";
 import { resolveFirmUser } from "../auth";
 import { escapeHtml, htmlPage } from "./previewApproval";
+import { BOTH_WHY, NEEDS_BOTH } from "./bothPartners";
 
 export const APPROVAL_KINDS = ["send", "post", "pay", "delete", "accept_terms", "account_settings", "site_action", "agent_limits"] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
@@ -232,6 +233,7 @@ export async function handleDecideChiefApproval(ctx: RouteContext): Promise<Resp
     if (status === "DECLINED") return htmlPage("Declined", "<h1>Declined</h1><p>Your calendar response was left as it was.</p>");
     const { decideRsvp } = await import("./chiefReplies");
     const result = await decideRsvp(ctx.env, row.id, row.chief_id, row.action_json);
+    if (!result.ok && result.code === NEEDS_BOTH) return htmlPage("Not sent", `<h1>Not sent</h1><p>Your calendar response was left as it was: ${escapeHtml(BOTH_WHY)}.</p>`, 409);
     return result.ok ? htmlPage("Response saved", "<h1>Response saved</h1><p>Google Calendar recorded your response.</p>")
       : htmlPage("Response unconfirmed", `<h1>Response unconfirmed</h1><p>${escapeHtml(result.code)}</p>`, 502);
   }

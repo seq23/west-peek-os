@@ -136,7 +136,7 @@ export async function chiefReopenCard(env: Env, chief: ChiefActor, args: { card_
   if (card.kind === WEB_PROPERTY_CHANGE_KIND) return no("WEBSITE_JOB_NEEDS_ITS_OWN_DOOR");
   const before = await snapshot(env, card.id);
   if (!(await requeue(env, card.id, "DONE", `Reopened by ${chief.name}: ${args.reason}`.slice(0, 900)))) return no("CARD_MOVED_FIRST");
-  await logged(env, chief, "chief.card_reopened", card, { reason: args.reason, before, after: await snapshot(env, card.id) });
+  await logged(env, chief, "chief.card_reopened", card, { reason: args.reason, before, after: await snapshot(env, card.id), cleared_by: chief.id });
   return { status: 200, body: { ok: true, card_id: card.id, state: "OPEN" } };
 }
 
@@ -232,7 +232,7 @@ export async function chiefAbandonRun(env: Env, chief: ChiefActor, args: { card_
   if (!run || run.work_card_id !== card.id || args.run_id === ownRunId) return no("RUN_NOT_ON_THIS_CARD", 404);
   if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM partner_session WHERE current_run_id = ?1").bind(args.run_id).first()) return no("RUN_IS_A_PARTNERS_CONVERSATION");
   if (!(await abandonRun(env, args.run_id, `Abandoned by ${chief.name}, chief of staff: ${args.reason}`))) return no("RUN_ALREADY_OVER");
-  await logged(env, chief, "chief.run_abandoned", card, { run_id: args.run_id, reason: args.reason, before: { status: run.status, claimed_by: run.claimed_by, attempt_count: run.attempt_count }, after: { status: "ABANDONED" } });
+  await logged(env, chief, "chief.run_abandoned", card, { run_id: args.run_id, reason: args.reason, before: { status: run.status, claimed_by: run.claimed_by, attempt_count: run.attempt_count }, after: { status: "ABANDONED" }, cleared_by: chief.id });
   return { status: 200, body: { ok: true, card_id: card.id, run_id: args.run_id } };
 }
 

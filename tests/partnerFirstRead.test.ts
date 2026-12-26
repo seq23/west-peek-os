@@ -280,7 +280,7 @@ describe("the reader ladder, through the real router", () => {
     expect(ai.run, "Workers AI was never asked").not.toHaveBeenCalled();
   });
 
-  it("Scooter's mail is read as Walker, who may read and route but needs his typed yes for anything outward", async () => {
+  it("Scooter's mail is read as Walker, who may read and route and does what he asks without a second yes", async () => {
     await lever("MODERATE");
     onTestFinished(async () => { await lever("FREE_ONLY"); });
     const api = claude(() => firstRead({ asks: ["Book the Top Barz room."] }));
@@ -288,7 +288,7 @@ describe("the reader ladder, through the real router", () => {
       const out = await understand(withClaude(), { subject: "room", written: "Book the Top Barz room.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: SCOOTER });
       expect((await runRow(out.runIds[0]!))!.chief).toBe("aie_walker");
       expect(api.bodies[0]).toMatch(/You are Walker/);
-      expect(api.bodies[0]).toMatch(/Scooter's typed yes/);
+      expect(api.bodies[0]).toMatch(/without asking him for a second yes/);
     } finally { api.restore(); }
   });
 
