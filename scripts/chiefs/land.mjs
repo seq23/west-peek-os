@@ -1,9 +1,10 @@
 /**
- * WREN LANDS A GREEN PULL REQUEST (F7; her words: "wren is walker's boss if scooter needs to be answered she should do
+ * A CHIEF LANDS A GREEN PULL REQUEST (F7; her words: "wren is walker's boss if scooter needs to be answered she should do
  * it and i wnat my full agnts to be albe to publish and send", "keep going and land each one as it's green").
  *
- * The Worker has already decided that she may (services/chiefTools.ts `land_pr`: Wren only, a turn a partner wrote, and
- * the words are that partner's own). Here the Mac runs the developer's own ~/bin/land, which keeps every one of its
+ * The Worker has already decided that they may (services/chiefTools.ts `land_pr`: Wren on a turn a partner wrote, Walker
+ * on Scooter's own email or page turn, and the words are that partner's own). Here the Mac runs the developer's own
+ * ~/bin/land, which keeps every one of its
  * stops (CI, the safety stops, the deploy, the live check). This file only adds stops in front of it:
  *   · the PR is open, not a draft, and every check on it is green (an unread check is not green);
  *   · its Review class is `none` or `outreach`: money, private data, deleting, a store or a launch wait for her;

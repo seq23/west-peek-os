@@ -1,8 +1,8 @@
 /**
- * WHOSE WORDS LAND A PULL REQUEST (F7). Wren lands a green PR with a partner's own words, never her own: the words she
- * hands to `~/bin/land --owner` must be words that partner wrote to her on this card (their email or page message, or
- * their answer or correction). Whether those words ask for a landing is Wren's reading; this only proves the partner
- * typed them. Anything quoted from an earlier message, and every line the system wrote itself, is not theirs.
+ * WHOSE WORDS LAND A PULL REQUEST (F7). A chief (Wren, or Walker on Scooter's turn) lands a green PR with a partner's own
+ * words, never the chief's: the words handed to `~/bin/land --owner` must be words that partner wrote on this card (their
+ * email or page message, or their answer or correction). Whether those words ask for a landing is the chief's reading;
+ * this only proves the partner typed them. Anything quoted from an earlier message, and every line the system wrote itself, is not theirs.
  */
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { splitQuoted } from "../../shared/intake/replyBody";
