@@ -232,6 +232,8 @@ describe("the same words to the same person about one card go once", () => {
     const preview = { ...env, [PREVIEW_ENV_KEY]: { id: "p1", what: "fixture", requestedByEmail: owner.email } } as Env;
     expect(await chiefCorrespondence(preview, WREN, c, { op: "send", id })).toMatchObject({ ok: false, code: "DELIVERY_REFUSED" });
     expect(sentTo(to)).toHaveLength(0);
+    // Given back: nothing is held, so either chief may still send them.
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS held FROM outside_email_once").first<number>("held")).toBe(0);
     expect(await send(c, id)).toMatchObject({ ok: true, sent: true });
     expect(sentTo(to)).toHaveLength(1);
     expect(await walkerClaims(c, to)).toBe("ALREADY_SENT");
@@ -240,6 +242,7 @@ describe("the same words to the same person about one card go once", () => {
   it("counts one chief's signature or another's as the same words, and never keys mail to a partner", async () => {
     expect(await wordsKey("Hello.\nI am Wren, an AI member of the West Peek team."))
       .toBe(await wordsKey("Hello.  I am Walker, an AI member of the West Peek team."));
+    expect(await wordsKey("Would Tuesday\nat 10   work?")).toBe(await wordsKey("Would Tuesday at 10 work?"));
     const c = await card();
     const toPartner = async (rowId: string) =>
       claimOutsideOnce(env, { chiefId: WREN, cardId: c, rowId, recipients: [owner.email], wordsKey: await wordsKey(WORDS) });
