@@ -26,8 +26,8 @@ export const STATES = Object.freeze(["have", "missing", "her_ruling"]);
  */
 export const PINNED = Object.freeze({
   held: Object.freeze(["first_read", "web_search", "browser", "signed_in_browser", "email", "google_workspace", "calendar",
-    "files", "github", "shell", "schedule", "daily_wake", "partner_memory", "helpers", "second_model", "two_lanes", "card_tools"]),
-  owed: Object.freeze(["memory", "tail_powers", "any_turn", "send_publish", "land_deploy", "live_data_write"]),
+    "files", "github", "shell", "schedule", "daily_wake", "partner_memory", "helpers", "second_model", "two_lanes", "card_tools", "live_data_write"]),
+  owed: Object.freeze(["memory", "tail_powers", "any_turn", "send_publish", "land_deploy"]),
 });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const LOOP_ID = /^[a-z0-9]{6}$/;
