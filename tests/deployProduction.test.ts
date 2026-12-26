@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +43,24 @@ describe("the production deploy script", () => {
     expect(r.stderr).toContain(reason);
     expect(r.stderr).toContain(`exit code ${code}`);
     expect(r.stdout).not.toContain("deployed and verified");
+  });
+
+  it("the deploy names what it carries on each side: the scripts/ tree and the Worker's code", () => {
+    const dir = stubs("none" as never);
+    const log = join(dir, "npx.log");
+    writeFileSync(join(dir, "npx"), `#!/bin/sh\necho "$*" >> ${log}\necho "No migrations to apply"\n`);
+    const root = join(__dirname, "..");
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CLOUDFLARE_ACCOUNT_ID: "8d147e242033699dd37c6f5a451f48d2" },
+    });
+    expect(r.status).toBe(0);
+    const scripts = spawnSync("git", ["rev-parse", "HEAD:scripts"], { cwd: root, encoding: "utf8" }).stdout.trim();
+    const deploy = readFileSync(log, "utf8").split("\n").find((l) => l.startsWith("wrangler deploy")) ?? "";
+    expect(scripts).toMatch(/^[0-9a-f]{40}$/);
+    expect(deploy).toContain(`--var WP_OS_MAC_CODE:${scripts}`);
+    expect(deploy).toMatch(/--var WP_OS_WORKER_CODE:[0-9a-f]{40}/);
   });
 
   it("a clean run reaches the end and exits 0 (the stubs are not failing by accident)", () => {

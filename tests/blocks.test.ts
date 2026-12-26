@@ -395,3 +395,126 @@ describe("a card our own fault stopped is tried once after the next deploy", () 
     expect((await row(wired.id)).state).not.toBe("BLOCKED");
   });
 });
+
+/**
+ * A DEPLOY RETRIES ONLY WHAT IT COULD HAVE FIXED (25 Dec 2026). An unrelated Worker deploy reopened a card whose Mac
+ * git step had failed; it failed the same way and pinged a partner again.
+ */
+describe("the after-deploy retry reopens a card only when the part that failed changed", () => {
+  const GIT = "Command failed: git worktree add /tmp/w origin/main\nfatal: '/tmp/w' already exists";
+  const SCHEMA = "D1_ERROR: no such column: work_card.porter_repair_id";
+  const at = (mac: string | undefined, worker: string | undefined, year = 2099): Env => ({
+    ...env,
+    WP_OS_MAC_CODE: mac,
+    WP_OS_WORKER_CODE: worker,
+    WP_OS_VERSION_METADATA: { id: "v", tag: "", timestamp: `${year}-01-01T00:00:00.000Z` },
+  });
+  // Its own employee: the block above has nearly used Parker's twenty cards an hour.
+  const mine = (title: string) => card(title, "aie_wyatt");
+  const stop = async (e: Env, c: Awaited<ReturnType<typeof card>>, detail: string, reason: "stopped_part_way" | "a_lane_refused_the_work" = "stopped_part_way") =>
+    blockCard(e, c, { reason, trying: c.title, employee: "Parker", who: "SEQUOIA", detail, ...(reason === "a_lane_refused_the_work" ? { laneKey: "claude_seat", lane: "Claude" } : {}) });
+  const retried = async (e: Env) => {
+    const { retryFaultBlocksAfterDeploy } = await import("../src/worker/services/blocks");
+    return retryFaultBlocksAfterDeploy(e);
+  };
+  const failed = (id: string) =>
+    env.WP_OS_DB.prepare("SELECT failing_side AS side, failing_step AS step, failing_code AS code FROM work_card WHERE id = ?1")
+      .bind(id)
+      .first<{ side: string | null; step: string | null; code: string | null }>();
+
+  it("0353 adds the three columns and records itself once", async () => {
+    const columns = (await env.WP_OS_DB.prepare("SELECT name FROM pragma_table_info('work_card')").all<{ name: string }>()).results!.map((c) => c.name);
+    expect(columns).toEqual(expect.arrayContaining(["failing_side", "failing_step", "failing_code"]));
+    const n = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM schema_version WHERE migration = '0353_block_failing_side'").first<{ n: number }>();
+    expect(n!.n).toBe(1);
+  });
+
+  it("records which side failed, at which step, and the code of that side", async () => {
+    const e = at("m1", "w1");
+    const mac = await mine("Side: mac git");
+    const worker = await mine("Side: worker schema");
+    const push = await mine("Side: push refused");
+    const lane = await mine("Side: lane");
+    const question = await mine("Side: a question");
+    const unknown = await mine("Side: unclassified");
+    await stop(e, mac, GIT);
+    await stop(e, worker, SCHEMA);
+    await blockCard(e, push, { reason: "the_push_was_refused", trying: push.title, employee: "Parker", who: "SEQUOIA", detail: "The push was refused." });
+    await stop(e, lane, "The model refused.", "a_lane_refused_the_work");
+    await blockCard(e, question, { reason: "a_question_for_you", trying: question.title, employee: "Parker", who: "SEQUOIA", detail: "Which page?" });
+    await stop(e, unknown, "It stopped part way through the job.");
+
+    expect(await failed(mac.id)).toEqual({ side: "mac", step: "worktree", code: "m1" });
+    expect(await failed(worker.id)).toEqual({ side: "worker", step: "sweep", code: "w1" });
+    expect(await failed(push.id)).toEqual({ side: "mac", step: "push", code: "m1" });
+    expect(await failed(lane.id)).toEqual({ side: "lane", step: "claude_seat", code: "w1/m1" });
+    expect(await failed(question.id)).toEqual({ side: "partner", step: null, code: null });
+    expect(await failed(unknown.id)).toEqual({ side: null, step: null, code: null });
+    // Out of the later tests' way: held cards are never retried.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET held_at = blocked_at, held_reason = 'out of the way of the later tests' WHERE id IN (?1, ?2, ?3, ?4, ?5, ?6)")
+      .bind(mac.id, worker.id, push.id, lane.id, question.id, unknown.id)
+      .run();
+  });
+
+  it("a Worker deploy never reopens a Mac fault; a change to the Mac script reopens it once", async () => {
+    const c = await mine("Mac git fault");
+    await stop(at("m1", "w1"), c, GIT);
+
+    expect(await retried(at("m1", "w2")), "only the Worker changed").not.toContain(c.id);
+    expect((await row(c.id)).state).toBe("BLOCKED");
+    expect(await retried(at("m2", "w2")), "the Mac script changed").toContain(c.id);
+    expect((await row(c.id)).state).toBe("OPEN");
+
+    await stop(at("m2", "w2"), c, GIT);
+    expect(await retried(at("m3", "w2", 2100)), "once per card, ever").not.toContain(c.id);
+  });
+
+  it("a Worker fault waits for the Worker's own code; a model route takes either", async () => {
+    const worker = await mine("Worker schema fault");
+    const lane = await mine("Lane fault");
+    await stop(at("m1", "w1"), worker, SCHEMA);
+    await stop(at("m1", "w1"), lane, "The model refused.", "a_lane_refused_the_work");
+
+    const same = await retried(at("m1", "w1"));
+    expect(same).not.toContain(worker.id);
+    expect(same).not.toContain(lane.id);
+    const macOnly = await retried(at("m2", "w1"));
+    expect(macOnly).not.toContain(worker.id);
+    expect(macOnly).toContain(lane.id);
+    expect(await retried(at("m2", "w2"))).toContain(worker.id);
+  });
+
+  it("unknown code is never a change: none recorded, or none deployed", async () => {
+    const blind = await mine("Blocked with no code recorded");
+    const sighted = await mine("Deployed with no code");
+    await stop(at(undefined, undefined), blind, GIT);
+    await stop(at("m1", "w1"), sighted, GIT);
+
+    // The Mac code is the same here, so `sighted` stays stopped for the two checks below.
+    expect(await retried(at("m1", "w9")), "nothing to compare with").not.toContain(blind.id);
+    expect(await retried(at(undefined, "w9")), "this build does not say what it carries").not.toContain(sighted.id);
+    expect(await retried(at("", "w9")), "an empty string is not a commit").not.toContain(sighted.id);
+  });
+
+  it("a card the chief or the developer holds is theirs: a deploy never reopens it under them", async () => {
+    const { appendEvent } = await import("../src/worker/events");
+    const hold = (c: { id: string; firm_scope: string }, eventType: string, payload: Record<string, unknown>) =>
+      appendEvent(env, { eventType, actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: c.id, firmScope: c.firm_scope, payload });
+    const chief = await mine("Held by the chief");
+    const developer = await mine("Held for the developer");
+    const unsent = await mine("The hand-off failed");
+    const earlier = await mine("Handed over for an earlier stop");
+    await hold(earlier, "work_card.stuck_chief_handed", { at: "2020-01-01T00:00:00.000Z", ok: true });
+    for (const c of [chief, developer, unsent, earlier]) await stop(at("m1", "w1"), c, GIT);
+    const now = new Date(Date.now() + 1000).toISOString();
+    await hold(chief, "work_card.stuck_chief_handed", { at: now, to: "aie_wren", ok: true });
+    await hold(developer, "work_card.stuck_developer_held", { at: now });
+    await hold(unsent, "work_card.stuck_chief_handed", { at: now, to: "aie_wren", ok: false });
+
+    const out = await retried(at("m2", "w1"));
+    expect(out).not.toContain(chief.id);
+    expect(out).not.toContain(developer.id);
+    expect(out, "nobody took it").toContain(unsent.id);
+    expect(out, "that hand-off was for an older stop").toContain(earlier.id);
+  });
+});

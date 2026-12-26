@@ -37,7 +37,17 @@
     "WP_OS_VERSION_METADATA": {
       "kind": "binding",
       "required": false,
-      "purpose": "Cloudflare version metadata (the id of the running deploy), so a card blocked by a fault on our side is retried once after the next production deploy. Unset means no automatic retry."
+      "purpose": "Cloudflare version metadata (the id of the running deploy), so a card blocked by a fault on our side is retried once after the next production deploy (only when the failed side changed: WP_OS_MAC_CODE, WP_OS_WORKER_CODE). Unset means no automatic retry."
+    },
+    "WP_OS_MAC_CODE": {
+      "kind": "var",
+      "required": false,
+      "purpose": "Git tree hash of scripts/ at the deployed commit, set by scripts/deploy/production.mjs. A card a Mac-side fault stopped is retried only when it changes. Unset means such a card is not retried."
+    },
+    "WP_OS_WORKER_CODE": {
+      "kind": "var",
+      "required": false,
+      "purpose": "Hash of src, migrations, wrangler.toml and package-lock.json at the deployed commit, set by scripts/deploy/production.mjs. A card a Worker-side fault stopped is retried only when it changes. Unset means such a card is not retried."
     },
     "AI": {
       "kind": "binding",

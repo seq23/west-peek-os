@@ -30,6 +30,7 @@ import {
   type BlockReason,
 } from "../../shared/work/blocks";
 import { blockWaitDetail, isFaultOnOurSide, isOurSideReason, OUR_SIDE_REASONS, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
+import { deterministicFault } from "../../shared/work/stuckAlarm";
 import { ASKS_HIM_NOTHING, type PorterWaitKind } from "../../shared/work/porterWaits";
 export { PARTNER_ANSWER_MAX };
 
@@ -130,6 +131,29 @@ export async function requesterProvider(env: Env, cardId: string): Promise<Block
   return (BLOCK_PROVIDERS as readonly string[]).includes(provider) ? (provider as BlockProvider) : undefined;
 }
 
+/** Which part failed: the Mac runner (scripts/), the Worker, a model route, or a person being waited on. */
+type FailingSide = "mac" | "worker" | "lane" | "partner";
+
+function failingPart(input: BlockCardInput, block: { who: string }): { side: FailingSide | null; step: string | null } {
+  if (input.reason === "the_push_was_refused") return { side: "mac", step: "push" };
+  if (isTechnicalBlock(input.reason)) return { side: "lane", step: input.laneKey ?? null };
+  if (!isFaultOnOurSide(input.reason) && block.who !== "ENGINEER") return { side: "partner", step: null };
+  const fault = deterministicFault(input.raw || input.detail);
+  return { side: fault?.side ?? null, step: fault?.step ?? null };
+}
+
+/**
+ * The code of that side that is deployed now (`scripts/deploy/production.mjs` sets both). A model route is carried by
+ * the Worker and by the Mac runner, so either one changing counts. Null is unknown, and unknown is never retried.
+ */
+function deployedCode(env: Env, side: FailingSide | null): string | null {
+  const mac = env.WP_OS_MAC_CODE || null;
+  const worker = env.WP_OS_WORKER_CODE || null;
+  if (side === "mac") return mac;
+  if (side === "worker") return worker;
+  return side === "lane" && mac && worker ? `${worker}/${mac}` : null;
+}
+
 /**
  * Put a card down with a reason a partner can read and act on.
  *
@@ -147,9 +171,11 @@ export async function blockCard(env: Env, card: BlockedCard, input: BlockCardInp
   }
 
   const sentence = blockSentence(block);
+  const failing = failingPart(input, block);
   await env.WP_OS_DB.prepare(
     `UPDATE work_card
         SET state = 'BLOCKED',
+            failing_side = ?15, failing_step = ?16, failing_code = ?17,
             next_action = ?2,
             block_reason = ?3, block_trying = ?4, block_stopped = ?5, block_needed = ?6,
             block_who = ?7, block_actions_json = ?8,
@@ -170,6 +196,7 @@ export async function blockCard(env: Env, card: BlockedCard, input: BlockCardInp
       now.toISOString(), nagAt(now, block.reason),
       input.laneKey ?? null, input.lane ?? null, (input.raw ?? (isOurSideReason(input.reason) ? input.detail ?? "" : "")).slice(0, 900) || null,
       input.context?.slice(0, 400) ?? null,
+      failing.side, failing.step, deployedCode(env, failing.side),
     )
     .run();
 
@@ -405,6 +432,10 @@ export async function releaseSpendSettingBlocks(env: Env, now: Date = new Date()
  * A CARD OUR CODE OR RUNNER STOPPED IS TRIED ONCE MORE BY ITSELF AFTER THE NEXT DEPLOY (24 Dec 2026). The fix is
  * usually what shipped, and waiting for a person to press "try it again" is how a partner's request sat. Once per
  * card ever: a second failure stays stopped and goes the ordinary way. No version to read → nothing is retried.
+ *
+ * ONLY WHEN THE PART THAT FAILED CHANGED (25 Dec 2026). An unrelated Worker deploy reopened a card whose Mac git step
+ * had failed; it failed the same way and pinged the partner again. A card with a recorded side waits for new code on
+ * that side. A card with none keeps the rule above. A card the chief or the developer holds is theirs, never this's.
  */
 export async function retryFaultBlocksAfterDeploy(env: Env): Promise<string[]> {
   const shipped = Date.parse(env.WP_OS_VERSION_METADATA?.timestamp ?? "");
@@ -413,6 +444,9 @@ export async function retryFaultBlocksAfterDeploy(env: Env): Promise<string[]> {
   const marks = faults.map((_, i) => `?${i + 2}`).join(", ");
   // A stop under one of our-side reasons that still names a partner was a question to them (before 25 Dec 2026): a deploy must not run it and ask again.
   const ours = OUR_SIDE_REASONS.map((_, i) => `?${faults.length + i + 2}`).join(", ");
+  const code = faults.length + OUR_SIDE_REASONS.length + 2;
+  // Filtered in the query, before LIMIT, so held cards never crowd out the ones due. NULL in the CASE comparison
+  // (no code recorded, none deployed, or a person's side) is not true: unknown never reopens.
   const rows =
     (
       await env.WP_OS_DB.prepare(
@@ -421,9 +455,15 @@ export async function retryFaultBlocksAfterDeploy(env: Env): Promise<string[]> {
             AND (c.block_who = 'ENGINEER' OR c.block_reason NOT IN (${ours}))
             AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
                               AND e.event_type = 'work_card.auto_released' AND e.payload_json LIKE '%"after_deploy"%')
+            AND (c.failing_side IS NULL
+                 OR c.failing_code <> CASE c.failing_side WHEN 'mac' THEN ?${code} WHEN 'worker' THEN ?${code + 1} WHEN 'lane' THEN ?${code + 2} END)
+            AND NOT EXISTS (SELECT 1 FROM event_record h WHERE h.object_type = 'work_card' AND h.object_id = c.id
+                              AND h.event_type IN ('work_card.stuck_chief_handed', 'work_card.stuck_developer_held')
+                              AND json_extract(h.payload_json, '$.at') >= c.blocked_at
+                              AND COALESCE(json_extract(h.payload_json, '$.ok'), 1) != 0)
           LIMIT 20`,
       )
-        .bind(new Date(shipped).toISOString(), ...faults, ...OUR_SIDE_REASONS)
+        .bind(new Date(shipped).toISOString(), ...faults, ...OUR_SIDE_REASONS, deployedCode(env, "mac"), deployedCode(env, "worker"), deployedCode(env, "lane"))
         .all<{ id: string; firm_scope: string }>()
     ).results ?? [];
   const released: string[] = [];

@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A deploy reopens a stopped card only when the part that failed changed (2026-12-25)
+
+- Stuck cards, D4: an unrelated Worker deploy reopened a card stopped by a Mac git step; it failed the same way and
+  pinged the partner again. Migration 0353 adds `work_card.failing_side`, `failing_step`, `failing_code`.
+- `blockCard` records the side and step (`deterministicFault`, a refused push, the model lane, or a person's question)
+  and the deployed code of that side. `retryFaultBlocksAfterDeploy` retries only when that code differs, once, and
+  never a card the chief or the developer holds for this stop.
+- `scripts/deploy/production.mjs` sets `WP_OS_MAC_CODE` and `WP_OS_WORKER_CODE` with `wrangler deploy --var`.
+- A card with no recorded side (older rows, unclassified faults) keeps the earlier rule.
+- Proven on a local D1 (`tests/blocks.test.ts`, `tests/deployProduction.test.ts`). UNPROVEN in production: no deploy
+  has set the two values or retried a card yet.
+
 ## A stop on our side asks a partner for nothing (2026-12-25)
 
 - Stuck cards, D2: `tried_and_could_not_finish`, `stopped_part_way`, `nothing_good_enough_to_send` and

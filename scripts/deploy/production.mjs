@@ -19,6 +19,7 @@
 
 import { appendFileSync } from "node:fs";
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { applySeatLifecycle } from "./seatLifecycle.mjs";
 
 const run = (cmd, opts = {}) => execSync(cmd, { stdio: "pipe", encoding: "utf8", ...opts });
@@ -86,7 +87,11 @@ say("     clean");
 say("3/5  building and deploying…");
 try {
   run("npm run build");
-  const out = run("npx wrangler deploy --env production");
+  // What this deploy carries on each side, so a card stopped by a fault is retried only when that side changed
+  // (retryFaultBlocksAfterDeploy). Git's own hashes: the same code hashes the same, whatever commit it came in.
+  const macCode = run("git rev-parse HEAD:scripts").trim();
+  const workerCode = createHash("sha1").update(run("git rev-parse HEAD:src HEAD:migrations HEAD:wrangler.toml HEAD:package-lock.json")).digest("hex");
+  const out = run(`npx wrangler deploy --env production --var WP_OS_MAC_CODE:${macCode} --var WP_OS_WORKER_CODE:${workerCode}`);
   const version = out.match(/Current Version ID:\s*([0-9a-f-]+)/)?.[1];
   say(`     deployed ${version ?? "(version id not reported)"}`);
 } catch (err) {
