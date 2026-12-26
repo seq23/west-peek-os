@@ -93,7 +93,7 @@ export async function browserOutward(env: Env, input: OutwardStep, now = new Dat
     const tap = whyTap({ autoSend: await autoSendOn(env, input.chief), aboutLpOrBrokerage: false, lpNamed, lpListReadable: lps.readable,
       words: all, gate, kindApproved: await kindApproved(env, input.chief, gate.kind) });
     const both = !gate.read || gate.both || before.some((row) => row.who !== OWNER_EMAIL);
-    if (!both && !tap.lpOrBrokerage && tap.why.length === 0) {
+    if (!both && tap.why.length === 0) {
       await appendEvent(env, { eventType: "chief.browser_gate_passed", actorType: "ai_employee", actorId: input.chief, objectType: "chief_browser_step",
         objectId: (await hashFor(OWNER_EMAIL)).slice(0, 32), payload: { kind: input.kind, gateKind: gate.kind, site: input.action.origin } });
       return { ok: true, how: "gate" } as const;
@@ -104,6 +104,8 @@ export async function browserOutward(env: Env, input: OutwardStep, now = new Dat
 
   let first: string | null = null;
   for (const approver of needs) {
+    // Who already said yes is not asked again while the other yes is still out.
+    if (mine.some((one) => one.email === approver && one.rows.some((row) => row.status === "APPROVED" && live(row)))) continue;
     const asked = await requestChiefApproval(env, { chief: input.chief, cardId: input.cardId, kind, action: actionFor(approver),
       what: input.what, messageId, approver }, now);
     if (!asked.ok) return { ok: false, code: "APPROVAL_COULD_NOT_ASK" } as const;
