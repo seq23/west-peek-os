@@ -29,6 +29,8 @@ import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
+import { partnerWrote } from "./chiefLand";
+import { OS_REPO, WEB_PROPERTIES } from "@shared/intake/webPropertyChange";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
 import { passStuckCard } from "./workSweep";
@@ -122,6 +124,10 @@ const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.o
 const browserSitesSchema = leaseSchema.extend({ tool: z.literal("browser_sites"), args: z.object({}).strict().optional() }).strict();
 const browserUsedSchema = leaseSchema.extend({ tool: z.literal("browser_used"), args: z.object({ origin: z.string().url().max(300) }).strict() }).strict();
 const workerSchema = leaseSchema.extend({ tool: z.literal("hand_to_worker"), args: z.object({ task: z.string().trim().min(3).max(8000) }).strict() }).strict();
+const LAND_REPOS = [OS_REPO, ...WEB_PROPERTIES.map((site) => site.repo)] as [string, ...string[]];
+// Wren lands a green pull request with the partner's own words (F7). The Worker decides whether she may; the Mac's
+// scripts/chiefs/land.mjs runs ~/bin/land, which still holds every one of its own stops.
+const landSchema = leaseSchema.extend({ tool: z.literal("land_pr"), args: z.object({ pr: z.number().int().positive().max(1_000_000), words: z.string().trim().min(3).max(600), repo: z.enum(LAND_REPOS).optional() }).strict() }).strict();
 // The file's bytes ride in as base64; the type and size are decided on those bytes (effects/chiefDriveUpload.ts).
 const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: z.object({
   account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
@@ -179,7 +185,7 @@ const fileRepairSchema = leaseSchema.extend({ tool: z.literal("file_repair"), ar
   repair_key: z.string().regex(/^[0-9a-f]{24}$/).optional() }).strict() }).strict();
 const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
 
-const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -204,9 +210,10 @@ async function chiefOnLease(env: Env, input: Lease) {
  * card's requester; the session itself stays filed under the chief's own partner, so its lease is unchanged), so
  * nothing of this chief's own partner may reach the answer: the turn keeps only its own progress record (save_ask) and
  * the firm-only note to the partners (tell_partner). Every account, mail, calendar, Drive, browser, team and worker
- * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply.
+ * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply. Landing a pull request
+ * reads nothing of anyone's (the repo is public), so a partner who asks Wren to ship gets it shipped (F7).
  */
-export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails", "remember_fact", "live_data_add"];
+export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails", "remember_fact", "live_data_add", "land_pr", "land_status"];
 async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
   const row = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
     .bind(input.run_id).first<{ requested_by_email: string | null }>();
@@ -611,6 +618,16 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       await appendEvent(ctx.env, { eventType: "chief.worker_task", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
         objectId: input.run_id, payload: { chars: task.length, private: isPrivate } });
       return reply({ ok: true, private: isPrivate });
+    }
+    if (input.tool === "land_pr") {
+      // Wren only and never a hand-off (checkChiefToolCall). Here: a turn a partner wrote, and their own words.
+      const { pr, words, repo = OS_REPO } = input.args as { pr: number; words: string; repo?: string };
+      if (words.split(/\s+/).length < 3) return refused("LAND_WORDS_TOO_SHORT", 400);
+      if (!(await turnPartner(ctx.env, input, chief))) return refused("LAND_NEEDS_PARTNER_TURN", 403);
+      if (!(await partnerWrote(ctx.env, input.run_id, words))) return refused("LAND_WORDS_NOT_THEIRS", 403);
+      await appendEvent(ctx.env, { eventType: "chief.land_requested", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
+        objectId: input.run_id, payload: { pr, words, repo } });
+      return reply({ ok: true });
     }
     if (input.tool === "browser_used") {
       return reply({ ok: await markSiteUsed(ctx.env, chief, (input.args as { origin: string }).origin) });
