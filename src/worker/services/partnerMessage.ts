@@ -213,7 +213,7 @@ export async function runPartnerMessageCard(
   const instruction = (card.prompt ?? "").trim() || (card.next_action ?? "").trim();
   if (!instruction) {
     const blocked = await blockCard(env, card, {
-      reason: "the_brief_is_missing",
+      reason: "a_question_for_you",
       trying: card.title,
       employee: employeeRow.name,
       detail: `There is nothing to say — say in your own words what ${employeeRow.name} should tell ${partner.firstName}.`,
@@ -330,7 +330,8 @@ export async function runPartnerMessageCard(
    */
   if (!mail.sent && !mail.previewed) {
     const blocked = await blockCard(env, card, {
-      reason: "tried_and_could_not_finish",
+      // Words the door turns down are the asker's to change, so they are asked. Anything else is our fault and ours to fix.
+      reason: mail.wordsRefused ? "a_question_for_you" : "tried_and_could_not_finish",
       trying: card.title,
       employee: employeeRow.name,
       detail: `The message to ${partner.firstName} was not sent: ${mail.reason}. Try it again, or say it differently.`.slice(0, 600),

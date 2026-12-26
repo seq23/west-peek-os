@@ -36,7 +36,7 @@ import { confidentialSeatRead } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { isTechnicalBlock } from "../../shared/work/blocks";
+import { isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
 
 /**
  * The sweep that works the cards employees own (14 Sep 2026).
@@ -710,7 +710,7 @@ export async function announceOutcome(
   outcome: "DONE" | "BLOCKED" | "HANDED_ON",
   detail: string,
   /** A fault the requester cannot clear though its block reason is not a lane's (a refused push, #752): told like a technical block. */
-  opts: { technical?: boolean; partnerTold?: boolean } = {},
+  opts: { technical?: boolean; partnerTold?: boolean; asksToTell?: string } = {},
 ): Promise<{ emailed: string | null }> {
   if (card.kind === PARTNER_SESSION_KIND) {
     const session = await (await import("./partnerSession")).readSession(env, card.id);
@@ -842,9 +842,13 @@ export async function announceOutcome(
   const addressee = blockRow?.block_who && blockRow.block_who !== "ENGINEER" ? PARTNERS.find((p) => p.firstName.toUpperCase() === blockRow.block_who) : null;
   // 7 Oct 2026: an ENGINEER stop (an employee's ask the owner-ask gate refused at its last step) is a
   // gap on our side. It shows on the Work page and in the health board; it is never a partner's email.
-  if (outcome === "BLOCKED" && blockRow?.block_who === "ENGINEER" && blockRow.block_reason === "asked_for_something_this_work_cannot_do") {
+  // 25 Dec 2026: nor are the four OUR_SIDE_REASONS — Porter repairs them; Scooter has nothing to tell him.
+  // One thing still goes out: an emailed ask that stopped tells him where each thing he asked stands (card unchanged, no doors).
+  if (outcome === "BLOCKED" && blockRow?.block_who === "ENGINEER" && (blockRow.block_reason === "asked_for_something_this_work_cannot_do" || (isOurSideReason(blockRow.block_reason) && !opts.asksToTell))) {
     return { emailed: null };
   }
+  // The block's own text is ours to fix and names none of them, so the asks travel with it.
+  if (outcome === "BLOCKED" && opts.asksToTell) detail = `${detail}\n\nWhere each ask stands:\n${opts.asksToTell}`;
   if (outcome === "BLOCKED" && addressee) {
     const requester = (card.requested_by_email ?? "").trim().toLowerCase();
     const noRequesterToTell = !requester;
@@ -972,7 +976,6 @@ export async function settleAbandonedCards(env: Env, now: Date): Promise<SweepCa
       reason: "stopped_part_way",
       trying: card.title,
       employee: await employeeName(env, card.owner_id),
-      who: isProductionsKind(card.kind) ? "SCOOTER" : "SEQUOIA",
       /*
        * WHAT THE LAST ATTEMPT SAID, CARRIED RATHER THAN REPLACED. `work_last_failure` is written
        * on every failed attempt and is already phrased for a partner; inventing a fresh generic
@@ -1268,7 +1271,7 @@ export async function sweepOnce(
     artifact?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     partnerMessage?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; detail: string }>;
-    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; stoppedReply?: { text: string; asker: string }; waitUntil?: string; detail: string }>;
+    partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; asksToTell?: string; stoppedReply?: { text: string; asker: string }; waitUntil?: string; detail: string }>;
   } = {},
   options: { leaseRenewMs?: number; housekeeping?: boolean } = {},
 ): Promise<SweepResult> {
@@ -1309,6 +1312,7 @@ export async function sweepOnce(
   let progressed = false;
   let handedOn = false;
   let partnerTold = false;
+  let asksToTell: string | undefined;
   let stoppedReply: { text: string; asker: string } | null = null;
   // A card the Mac holds is left alone for HELD_MINUTES so the next card gets the tick.
   let held = false;
@@ -1329,6 +1333,7 @@ export async function sweepOnce(
       finished = out.finished;
       blocked = out.blocked;
       partnerTold = out.partnerTold === true;
+      asksToTell = out.asksToTell;
       stoppedReply = out.stoppedReply ?? null;
       progressed = out.progressed;
       held = out.held === true;
@@ -1511,7 +1516,7 @@ export async function sweepOnce(
       const { blockedEmailDetail } = await import("./webPropertyChange");
       question = (await blockedEmailDetail(env, card.id)) ?? question;
     }
-    await announceOutcome(env, card, "BLOCKED", question, { partnerTold });
+    await announceOutcome(env, card, "BLOCKED", question, { partnerTold, asksToTell });
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" is blocked: ${question.slice(0, 160)}`, card, outcome: "BLOCKED" };
   }
 
@@ -1726,9 +1731,8 @@ export async function sweepOnce(
      * engineer can find it; what the partner reads is a sentence and four buttons.
      */
     await appendFailureNote(env, card.id, detail);
-    // A search no route could do is a fault in the routes, which Scooter cannot clear: it names who runs them.
-    // A seat that never answered is the same: a fault in the Mac's seats, never the partner's to clear.
-    // A refused push is a key or lane fault (#752): hers, like a seat.
+    // A search no route could do, or a seat that never answered, is our fault: the engineer's, never the partner's.
+    // A refused push is a key the developer gives (#752): her block, with its own reason.
     const pushRefused = isPushRefused(`${lane.raw} ${detail}`);
     const who = isProductionsKind(card.kind) && !searchStopped && !seatTrouble && !pushRefused ? ("SCOOTER" as const) : ("SEQUOIA" as const);
     const employee = await employeeName(env, card.owner_id);
@@ -1758,10 +1762,10 @@ export async function sweepOnce(
             vendorWords: lane.failure.vendorWords,
             raw: lane.raw,
           }
-        : { reason: "tried_and_could_not_finish", trying: card.title, employee, who, attempts: card.work_attempts },
+        : { reason: pushRefused ? "the_push_was_refused" : "tried_and_could_not_finish", trying: card.title, employee, who, attempts: card.work_attempts, raw: detail },
       now,
     );
-    // A Productions notice goes to Scooter's desk; a seat that never answered is not his to clear, so it stays on hers (the block).
+    // A Productions notice goes to Scooter's desk; neither a seat that never answered nor a refused push is his to clear.
     if (!((seatTrouble || pushRefused) && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why, { technical: pushRefused });
     // Walker and Wren first; the developer is alarmed when their time has passed, once per block (sendHeldStuckAlarms).
     await holdOrEmailDeveloper(env, card, { employee, why, detail, refusal }, now).catch(() => undefined);

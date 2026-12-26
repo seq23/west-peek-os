@@ -95,6 +95,8 @@ export interface SessionOutcome {
   waitUntil?: string;
   /** The partner was already emailed why this stopped (a failed briefing's own email): the sweep sends no second one. */
   partnerTold?: boolean;
+  /** An emailed ask stopped with nothing finished: each ask and where it stands, which he is still told whoever the block is on. */
+  asksToTell?: string;
   /** A stopped session's own reply and who it answers: `detail` is then the block, so the sweep reads dated deferrals here. */
   stoppedReply?: { text: string; asker: string };
   detail: string;
@@ -519,7 +521,7 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     row = (await readSession(env, card.id))!;
   }
   if (chiefSessionFor(card.owner_id)?.principal.email !== row.requested_by) {
-    return stopSession(env, card, "the_brief_is_missing", "Open the session from the chief’s employee page or from their partner’s verified email.");
+    return stopSession(env, card, "a_question_for_you", "Open the session from the chief’s employee page or from their partner’s verified email.");
   }
   const held = (detail: string, minutes = 6): SessionOutcome => ({ finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + minutes * 60_000).toISOString(), detail });
 
@@ -557,7 +559,8 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string): Promise<SessionOutcome> {
   const report = savedSessionReport(row);
   if (!report.asks?.some((ask) => ask.status === "DONE")) {
-    return stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000), row);
+    const out = await stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000), row);
+    return row.source === "EMAIL" && report.asks?.length ? { ...out, asksToTell: report.asks.map(askLine).join("\n") } : out;
   }
   const asks = stopOpenAsks(report.asks, why);
   // The card's own record says the same as his reply: written before the card is done, so a failed write leaves it open.
@@ -883,7 +886,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
   if (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE")) {
-    return stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", (await readSession(env, card.id)) ?? row);
+    const out = await stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", (await readSession(env, card.id)) ?? row);
+    return row.source === "EMAIL" && report.asks.length ? { ...out, asksToTell: report.asks.map(askLine).join("\n") } : out;
   }
   // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
   // only to the chief's own partner, once per run, through the same partner-only reply path.

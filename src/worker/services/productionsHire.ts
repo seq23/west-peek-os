@@ -1202,7 +1202,6 @@ async function sendHireNote(env: Env, card: SweepCard, note: HireNote): Promise<
         reason: "stopped_part_way",
         trying: card.title,
         employee: "Walker",
-        who: "SEQUOIA",
         detail: `The hire note for ${note.week} is written and on Scooter's Home, but its email to him did not go after ${MAX_WORK_ATTEMPTS} tries: ${
           refusedKey ? "the email service refused the firm's sending key" : "the email service would not take it"
         }. Once sending works again, trying again sends the same note without searching again.`,
@@ -1257,7 +1256,6 @@ async function sendHireNote(env: Env, card: SweepCard, note: HireNote): Promise<
       reason: "nothing_good_enough_to_send",
       trying: card.title,
       employee: "Walker",
-      who: "SEQUOIA",
       detail: `The hire search for ${note.week} did not reach its standard on any route (${note.nearest[0] ?? "see the note"}). ${mail.sent ? "Scooter was sent the nearest misses" : "The nearest misses are on Scooter's Home"}, labelled as that, not a shortlist. Say where Walker should look, or leave it until next week.`,
     });
     return { finished: false, blocked: true, detail: blocked };

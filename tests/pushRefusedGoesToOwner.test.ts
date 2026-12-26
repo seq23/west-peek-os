@@ -73,8 +73,9 @@ describe("a push the repo refused", () => {
     expect(got.to).toContain(SEQUOIA);
   });
 
-  it("while an ordinary dead end still goes to the partner who asked (the control)", async () => {
+  it("while an ordinary dead end is ours to fix, and he is not written to (the control)", async () => {
     const got = await failUntilBlocked("wc_t_plain", "the employee did not choose a usable action");
-    expect(got.to).toContain(SCOOTER);
+    expect(got.who).toBe("ENGINEER");
+    expect(got.to).not.toContain(SCOOTER);
   });
 });

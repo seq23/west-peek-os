@@ -500,7 +500,7 @@ describe("a quiet seat at Free only is a wait, not a spend question", () => {
     }
     c = await row(id);
     expect(c.state).toBe("BLOCKED");
-    expect(c.block_who, "a seat that never answered is not the partner's to clear").toBe("SEQUOIA");
+    expect(c.block_who, "a seat that never answered is not the partner's to clear").toBe("ENGINEER");
     const mailed = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'deliverable.emailed_to_partner'").bind(id).first<{ n: number }>();
     expect(Number(mailed?.n), "no partner is emailed").toBe(0);
     const told = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND firm_user_id = 'fu_scooter_taylor'").bind(id).first<{ n: number }>().catch(() => ({ n: 0 }));

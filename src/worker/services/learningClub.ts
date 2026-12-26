@@ -2205,7 +2205,7 @@ async function finish(env: Env, cardId: string, finding: string): Promise<void> 
 }
 
 async function nothingGood(env: Env, card: SweepCard, employee: "Parker" | "Wynn", detail: string): Promise<TlcRunResult> {
-  const why = await blockCard(env, card, { reason: "nothing_good_enough_to_send", trying: card.title, employee, detail });
+  const why = await blockCard(env, card, { reason: "a_question_for_you", trying: card.title, employee, detail });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }
 

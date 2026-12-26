@@ -3,6 +3,23 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A stop on our side asks a partner for nothing (2026-12-25)
+
+- Stuck cards, D2: `tried_and_could_not_finish`, `stopped_part_way`, `nothing_good_enough_to_send` and
+  `the_brief_is_missing` block `who=ENGINEER`, offer a plain retry only and send no partner email, whatever the caller
+  says. The diagnosis is kept in `block_raw` for the Work page.
+- Callers that asked a partner a real question under one of these reasons (blog help, partner message, artifacts,
+  partner session, Walker's press round, Parker and Wynn) now block `a_question_for_you`, which keeps Answer, Change
+  and Drop. Every other stop under the four goes to the engineer.
+- A push the repo refused has its own reason (`the_push_was_refused`): Sequoia's, with the fix (write access) and
+  Retry or Drop, and no deploy re-runs it. A message the send door refuses for its words still asks the asker.
+- An emailed chief session that finished nothing still tells the partner where each ask stands; the card stays on the
+  engineer with no partner doors. A card waiting on a key still resumes when the key arrives.
+- Rows already blocked keep what they stored. A deploy re-runs one only when it is blocked on the engineer. One still
+  naming a partner is no longer re-asked by email; its buttons stay on the card.
+- Proven in `tests/stuckOurSideReasons.test.ts` on a local D1 with a stand-in for mail. UNPROVEN in production.
+- Not in this pass: no retries for deterministic errors (D3) and release only when the failing side changed (D4).
+
 ## A job folder that holds the branch is moved, not added again (2026-12-25)
 
 - Stuck cards, D6: a re-planned Porter card failed on `git worktree add` because its old folder held the branch.

@@ -6,6 +6,7 @@ import { MAX_WORK_ATTEMPTS, claimNextCard, settleAbandonedCards, sweepIdentity, 
 import { runDueJobs } from "../src/worker/services/jobs";
 import { STEPS_PER_TICK } from "../src/shared/work/employeeLoop";
 import { blockCard } from "../src/worker/services/blocks";
+import { OUR_SIDE_NEEDED } from "../src/shared/work/blocks";
 
 /**
  * The sweep that works the cards employees own — proven without a model.
@@ -171,7 +172,7 @@ describe("assignment causes work", () => {
     expect(next.card?.id).not.toBe(id);
   });
 
-  it("a third attempt killed mid-run (lease expired, cap reached, still IN_PROGRESS) is settled BLOCKED on the next sweep, and the partners told", async () => {
+  it("a third attempt killed mid-run (lease expired, cap reached, still IN_PROGRESS) is settled BLOCKED on the next sweep, filed as ours with the last failure kept", async () => {
     const id = await card("Deal flow: Helios Grid (killed)");
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', work_attempts = ?2, lease_until = ?3 WHERE id = ?1")
       .bind(id, MAX_WORK_ATTEMPTS, new Date(NOW.getTime() - 60_000).toISOString())
@@ -191,10 +192,13 @@ describe("assignment causes work", () => {
     expect(s.state).toBe("BLOCKED");
     expect(s.lease_until).toBeNull();
     expect(s.next_action).toMatch(/used every attempt on this and it stopped without reporting/);
-    const stored = await env.WP_OS_DB.prepare("SELECT block_needed, block_stopped FROM work_card WHERE id = ?1")
+    const stored = await env.WP_OS_DB.prepare("SELECT block_needed, block_stopped, block_who, block_raw FROM work_card WHERE id = ?1")
       .bind(id)
-      .first<{ block_needed: string; block_stopped: string }>();
-    expect(stored!.block_needed).toContain("run out of credit");
+      .first<{ block_needed: string; block_stopped: string; block_who: string; block_raw: string }>();
+    // Ours to fix (25 Dec 2026): the reader is told nothing is needed, and the engineer keeps the failure.
+    expect(stored!.block_who).toBe("ENGINEER");
+    expect(stored!.block_needed).toBe(OUR_SIDE_NEEDED);
+    expect(stored!.block_raw).toContain("run out of credit");
     // …and the one-sentence standard still holds on the sentence itself.
     expect(stored!.block_stopped.match(/[.!?]\s+[A-Z]/)).toBeNull();
     expect((await notices(id))[0]!.title).toMatch(/is blocked on/);
@@ -420,15 +424,17 @@ describe("a card that has spent every attempt", () => {
     const s = await state(id);
     expect(s.state).toBe("BLOCKED");
     const stored = await env.WP_OS_DB.prepare(
-      "SELECT block_stopped, block_needed, block_who, block_actions_json, block_nag_at FROM work_card WHERE id = ?1",
+      "SELECT block_stopped, block_needed, block_who, block_raw, block_actions_json, block_nag_at FROM work_card WHERE id = ?1",
     )
       .bind(id)
-      .first<{ block_stopped: string; block_needed: string; block_who: string; block_actions_json: string; block_nag_at: string }>();
-    // #94's machinery now applies to it: a reason, the doors, and a nag.
+      .first<{ block_stopped: string; block_needed: string; block_who: string; block_raw: string; block_actions_json: string; block_nag_at: string }>();
+    // #94's machinery now applies to it: a reason, the doors, and a nag. Ours to fix, so no partner doors.
     expect(stored!.block_stopped).toContain("used every attempt");
-    expect(stored!.block_needed).toContain("run out of credit");
-    expect(stored!.block_who).toBe("SEQUOIA");
+    expect(stored!.block_needed).toBe(OUR_SIDE_NEEDED);
+    expect(stored!.block_raw).toContain("run out of credit");
+    expect(stored!.block_who).toBe("ENGINEER");
     expect(JSON.parse(stored!.block_actions_json).length).toBeGreaterThan(0);
+    expect(stored!.block_actions_json).not.toMatch(/"(ANSWER|CHANGE|DROP)"/);
     expect(stored!.block_nag_at).not.toBeNull();
   });
 

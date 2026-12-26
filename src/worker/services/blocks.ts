@@ -29,7 +29,7 @@ import {
   type BlockProvider,
   type BlockReason,
 } from "../../shared/work/blocks";
-import { blockWaitDetail, isFaultOnOurSide, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
+import { blockWaitDetail, isFaultOnOurSide, isOurSideReason, OUR_SIDE_REASONS, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
 import { ASKS_HIM_NOTHING, type PorterWaitKind } from "../../shared/work/porterWaits";
 export { PARTNER_ANSWER_MAX };
 
@@ -168,7 +168,7 @@ export async function blockCard(env: Env, card: BlockedCard, input: BlockCardInp
       block.reason, block.trying.slice(0, 400), block.stopped, block.needed.slice(0, 900),
       block.who, JSON.stringify(block.actions),
       now.toISOString(), nagAt(now, block.reason),
-      input.laneKey ?? null, input.lane ?? null, (input.raw ?? "").slice(0, 900) || null,
+      input.laneKey ?? null, input.lane ?? null, (input.raw ?? (isOurSideReason(input.reason) ? input.detail ?? "" : "")).slice(0, 900) || null,
       input.context?.slice(0, 400) ?? null,
     )
     .run();
@@ -411,16 +411,19 @@ export async function retryFaultBlocksAfterDeploy(env: Env): Promise<string[]> {
   if (!Number.isFinite(shipped)) return [];
   const faults = RETRYABLE_BLOCK_REASONS.filter(isFaultOnOurSide);
   const marks = faults.map((_, i) => `?${i + 2}`).join(", ");
+  // A stop under one of our-side reasons that still names a partner was a question to them (before 25 Dec 2026): a deploy must not run it and ask again.
+  const ours = OUR_SIDE_REASONS.map((_, i) => `?${faults.length + i + 2}`).join(", ");
   const rows =
     (
       await env.WP_OS_DB.prepare(
         `SELECT c.id, c.firm_scope FROM work_card c
           WHERE c.state = 'BLOCKED' AND c.held_at IS NULL AND c.blocked_at IS NOT NULL AND c.blocked_at < ?1 AND c.block_reason IN (${marks})
+            AND (c.block_who = 'ENGINEER' OR c.block_reason NOT IN (${ours}))
             AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
                               AND e.event_type = 'work_card.auto_released' AND e.payload_json LIKE '%"after_deploy"%')
           LIMIT 20`,
       )
-        .bind(new Date(shipped).toISOString(), ...faults)
+        .bind(new Date(shipped).toISOString(), ...faults, ...OUR_SIDE_REASONS)
         .all<{ id: string; firm_scope: string }>()
     ).results ?? [];
   const released: string[] = [];

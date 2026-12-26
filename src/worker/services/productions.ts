@@ -1231,7 +1231,7 @@ export async function runProductionsCard(
 
   if (count === 0) {
     const why = await blockCard(env, card, {
-      reason: "nothing_good_enough_to_send",
+      reason: "a_question_for_you",
       trying: card.title,
       employee: "Walker",
       who: "SCOOTER",

@@ -677,7 +677,7 @@ export async function runArtifactCard(env: Env, sweepCard: { id: string }, deps:
     const about = await aboutForCard(env, card);
     if (Object.keys(about).length === 0) {
       const why = await blockCard(env, card, {
-        reason: "the_brief_is_missing",
+        reason: "a_question_for_you",
         trying: card.title,
         employee: name,
         detail: `Say which company, deal, fund, LP or meeting this ${KIND_WORDS[ask.kind].label.toLowerCase()} is about — ${name} keeps it there so it can be found again.`,
@@ -698,7 +698,7 @@ export async function runArtifactCard(env: Env, sweepCard: { id: string }, deps:
         firmScope: card.firm_scope,
       });
     } catch (err) {
-      const why = await blockCard(env, card, { reason: "the_brief_is_missing", trying: card.title, employee: name, detail: err instanceof ArtifactError ? err.message : `${name} could not open the build: ${String(err).slice(0, 160)}` });
+      const why = await blockCard(env, card, { reason: err instanceof ArtifactError && err.code !== "forbidden" ? "a_question_for_you" : "the_brief_is_missing", trying: card.title, employee: name, detail: err instanceof ArtifactError ? err.message : `${name} could not open the build: ${String(err).slice(0, 160)}` });
       return { finished: false, blocked: true, detail: why, artifact_id: null };
     }
   } else if (isTerminal(row.state) && row.state === "FAILED") {

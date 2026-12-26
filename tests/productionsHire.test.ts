@@ -28,6 +28,7 @@ import { JOB_FACTS, cadenceInWords } from "../src/shared/work/scheduledWork";
 import { DELIVERABLE_KINDS, kindDef } from "../src/shared/deliverables/deliverable";
 import { steersWith } from "./helpers/interpret";
 import { lintExecEmail, renderExecEmail } from "../src/shared/email/execEmail";
+import { OUR_SIDE_NEEDED } from "../src/shared/work/blocks";
 
 /**
  * Walker's WEEKLY hire search for West Peek Productions (16 Sep 2026), proven offline.
@@ -674,7 +675,7 @@ describe("the note reaches his inbox or the card says it did not", () => {
       productionsHire: (e: Env, card: Parameters<typeof runHireSearchCard>[1]) =>
         runHireSearchCard(e, card, { search: async () => ((searches += 1), { ok: true, text: searchJson, detail: "ok" }), judge, urlStatus: statusOf, now: at }),
     };
-    const cardRow = async () => (await env.WP_OS_DB.prepare("SELECT state, block_reason, block_who, block_needed FROM work_card WHERE id = ?1").bind(opened.cardId).first<Record<string, string | null>>())!;
+    const cardRow = async () => (await env.WP_OS_DB.prepare("SELECT state, block_reason, block_who, block_needed, block_raw, block_actions_json FROM work_card WHERE id = ?1").bind(opened.cardId).first<Record<string, string | null>>())!;
     const go = async (minutes: number) => {
       await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(opened.cardId).run();
       return sweepOnce(withMail, new Date(at.getTime() + minutes * 60_000), runners);
@@ -693,8 +694,10 @@ describe("the note reaches his inbox or the card says it did not", () => {
       // The last go: a named stop, on who can repair the sending, the same day.
       expect((await go(15)).outcome).toBe("BLOCKED");
       const blocked = await cardRow();
-      expect(blocked).toMatchObject({ state: "BLOCKED", block_reason: "stopped_part_way", block_who: "SEQUOIA" });
-      expect(String(blocked.block_needed)).toMatch(/email to him did not go after 3 tries: the email service refused the firm's sending key/);
+      expect(blocked).toMatchObject({ state: "BLOCKED", block_reason: "stopped_part_way", block_who: "ENGINEER" });
+      expect(String(blocked.block_needed)).toBe(OUR_SIDE_NEEDED);
+      expect(String(blocked.block_actions_json)).not.toMatch(/ANSWER|CHANGE|DROP/);
+      expect(String(blocked.block_raw)).toMatch(/email to him did not go after 3 tries: the email service refused the firm's sending key/);
       expect(sends).toHaveLength(0);
       // Sending repaired and the card tried again: ONE email, the note written on the first go, still no second search.
       mailWorks = true;
@@ -797,7 +800,7 @@ describe("the floor: a shortlist, or the nearest misses by that name (owner, 13 
     expect(held).toEqual({ outcome: "REJECTED", task_kind: "search" });
   });
 
-  it("no route reaches the floor: Scooter gets ONE note that calls itself nearest misses, never a shortlist, and the card stops by name on Sequoia that day", async () => {
+  it("no route reaches the floor: Scooter gets ONE note that calls itself nearest misses, never a shortlist, and the card stops that day, ours to repair", async () => {
     // The keep-going question was already asked, so this note does not ask it again (employeesActLikeAgents.test.ts proves that).
     await env.WP_OS_DB.prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json, created_at) VALUES ('ev_asked_already', 'productions.hire_keep_going_asked', 'ai_employee', 'aie_walker', 'work_card', 'wc_earlier', 'west-peek', '{}', '2026-11-23T12:00:00.000Z')").run();
     const opened = await fresh("2026-11-24T15:00:00.000Z");
@@ -814,8 +817,10 @@ describe("the floor: a shortlist, or the nearest misses by that name (owner, 13 
     expect(searches, "every route had its go").toBe(HIRE_SEARCH_ROUTES);
     expect(out.outcome).toBe("BLOCKED");
     const card = await cardOf(opened.cardId);
-    expect(card).toMatchObject({ state: "BLOCKED", block_reason: "nothing_good_enough_to_send", block_who: "SEQUOIA" });
-    expect(String(card.block_needed)).toMatch(/did not reach its standard on any route \(0 of 6 met the standard; a shortlist needs at least 3\)\. The nearest misses are on Scooter's Home, labelled as that, not a shortlist/);
+    expect(card).toMatchObject({ state: "BLOCKED", block_reason: "nothing_good_enough_to_send", block_who: "ENGINEER" });
+    expect(String(card.block_needed)).toBe(OUR_SIDE_NEEDED);
+    expect(String(card.block_actions_json)).not.toMatch(/ANSWER|CHANGE|DROP/);
+    expect(String(card.block_raw)).toMatch(/did not reach its standard on any route \(0 of 6 met the standard; a shortlist needs at least 3\)\. The nearest misses are on Scooter's Home, labelled as that, not a shortlist/);
     const dlv = await env.WP_OS_DB.prepare("SELECT title, body FROM deliverable WHERE source_id = ?1").bind(opened.cardId).first<{ title: string; body: string }>();
     expect(dlv!.title).toBe("Hire search 2026-W48: nearest misses (6), not a shortlist, for senior experiential producer, freelance");
     expect(dlv!.body).toMatch(/did NOT reach the standard, so this is not a shortlist: these 6 are the NEAREST MISSES/);

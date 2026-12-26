@@ -266,8 +266,24 @@ describe("runPartnerMessageCard — the real send door", () => {
     const row = await cardRow(card.id);
     expect(row.state).toBe("BLOCKED");
     expect(String(row.block_reason ?? "") + String(row.next_action ?? "") + String(row.block_context ?? "") + String(row.description ?? "")).toMatch(/not sent/);
+    // The words were turned down, so it is a question for whoever asked, with a way to answer.
+    expect(row.block_reason).toBe("a_question_for_you");
+    expect(row.block_who).toBe("SEQUOIA");
+    expect(String(row.block_actions_json)).toContain("ANSWER");
     const ev = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_id = ?1 AND event_type = 'partner_message.delivered'").bind(card.id).first();
     expect(ev).toBeNull();
+  });
+
+  it("a mail provider that fails is our fault: the card blocks on an engineer and asks the partner for nothing", async () => {
+    vi.stubGlobal("fetch", async () => new Response("upstream is down", { status: 503 }));
+    const card = await makeCard({ ownerId: "aie_walker", resultRecipient: "Scooter", prompt: "the packet is filed", requestedByEmail: SEQUOIA_EMAIL });
+    const out = await runPartnerMessageCard(env, card, { interpret: saidNothing, compose: compose("The Q3 packet is filed and ready for you to look at.") });
+    expect(out.finished).toBe(false);
+    const row = await cardRow(card.id);
+    expect(row.state).toBe("BLOCKED");
+    expect(row.block_who).toBe("ENGINEER");
+    expect(String(row.block_actions_json)).not.toMatch(/ANSWER|CHANGE|DROP/);
+    expect(String(row.block_raw)).toMatch(/not sent/);
   });
 
   it("BLOCKS, and sends nothing, when the named employee does not exist", async () => {

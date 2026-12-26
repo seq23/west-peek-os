@@ -370,7 +370,7 @@ describe("3. door B — a work card: her words become an ARTIFACT card, the same
     expect(out.outcome).toBe("BLOCKED");
     const blocked = await t.db.prepare("SELECT state, block_reason, block_needed FROM work_card WHERE id = ?1").bind(card.id).first<{ state: string; block_reason: string; block_needed: string }>();
     expect(blocked?.state).toBe("BLOCKED");
-    expect(blocked?.block_reason).toBe("the_brief_is_missing");
+    expect(blocked?.block_reason).toBe("a_question_for_you");
     expect(blocked?.block_needed).toMatch(/Say which company, deal, fund, LP or meeting/);
   });
 
