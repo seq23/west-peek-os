@@ -702,7 +702,7 @@
       },
       "send_publish": {
         "state": "have",
-        "note": "New mail, replies and a browser press that sends, posts or accepts terms go through the outgoing gate, on any turn of the chief's own (not a hand-off). The auto-send switch ships off, so today each still waits for one tap; money, a lock-in or the fund deck needs both partners either way. Not yet proven by a real post",
+        "note": "New mail, replies and a browser press that sends, posts or accepts terms go through the outgoing gate. Mail can go from any turn of his own (not a hand-off); a browser press only on a turn from Scooter's own email or page, never a scheduled one. The auto-send switch ships off, so today each still waits for one tap; money, a lock-in or the fund deck needs both partners either way. Not yet proven by a real post",
         "proof": [
           { "path": "src/worker/services/outboundGate.ts", "shows": "export async function readOutbound" },
           { "path": "src/worker/services/chiefNewMail.ts", "shows": "export async function readNewMail" },
