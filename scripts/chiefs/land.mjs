@@ -7,6 +7,7 @@
  * stops (CI, the safety stops, the deploy, the live check). This file only adds stops in front of it:
  *   · the PR is open, not a draft, and every check on it is green (an unread check is not green);
  *   · its Review class is `none` or `outreach`: money, private data, deleting, a store or a launch wait for her;
+ *   · it changes nothing under .github/ and its branch is not noelle/...: those are owner-only;
  *   · `land --check` is clean (run first by the detached half, so a chief's short tool call never cuts it off);
  *   · one land at a time, from its own detached checkout, never from the developer's main checkout.
  * The land itself runs detached, because it takes longer than a chief's tool call: `land_status` reads the result.
@@ -128,8 +129,21 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     return "";
   }
 
+  /**
+   * `--owner` clears land's own owner-only path stop, so it is held here: a noelle/ branch or any change under
+   * .github/ (a rename out of it included) waits for a partner. A file list that cannot be read is refused.
+   */
+  async function ownerOnly(pr, repo, branch) {
+    const listed = await exec("gh", ["api", "--paginate", `repos/${LAND_OWNER}/${repo}/pulls/${pr}/files`, "--jq", ".[] | .filename, (.previous_filename // empty)"]);
+    if (listed.code !== 0) return refused("PR_UNREAD", tail(listed.stderr));
+    const names = listed.stdout.split("\n").filter(Boolean);
+    if (!names.length || typeof branch !== "string") return refused("PR_UNREAD");
+    const held = branch.startsWith("noelle/") || names.length >= 3000 || names.some((name) => name.startsWith(".github/"));
+    return held ? refused("WAITS_FOR_OWNER", "It is an owner-only change (.github or a noelle/ branch): a partner lands it.") : null;
+  }
+
   async function checks(pr, repo, paths) {
-    const view = await exec("gh", ["pr", "view", String(pr), "--repo", `${LAND_OWNER}/${repo}`, "--json", "state,isDraft,statusCheckRollup,body"]);
+    const view = await exec("gh", ["pr", "view", String(pr), "--repo", `${LAND_OWNER}/${repo}`, "--json", "state,isDraft,statusCheckRollup,body,headRefName"]);
     if (view.code !== 0) return refused("PR_UNREAD", tail(view.stderr));
     let found;
     try {
@@ -141,6 +155,8 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     if (found.isDraft !== false) return refused("PR_DRAFT");
     if (!allGreen(found.statusCheckRollup)) return refused("PR_NOT_GREEN");
     if (!agentMayLand(found.body)) return refused("WAITS_FOR_OWNER", "Its Review class is not `none` or `outreach`: a partner lands it.");
+    const owned = await ownerOnly(pr, repo, found.headRefName);
+    if (owned) return owned;
     const trouble = await ownCheckout(paths);
     return trouble ? refused(trouble) : null;
   }

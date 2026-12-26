@@ -171,6 +171,21 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
     fund deck (`NEEDS_BOTH_PARTNERS`) or about an investor (`ABOUT_AN_INVESTOR`). A model reads the words on the
     first-read lanes (never a free model); with no reading nothing is saved (`NOT_READ`), and an unreadable LP list
     saves nothing (`LP_LIST_UNREADABLE`).
+- **Wren lands a green pull request (26 Dec 2026; `services/chiefLand.ts`, `scripts/chiefs/land.mjs`).** `land_pr`
+  takes a PR number, a repo (this one by default, or a West Peek site in `LAND_REPOS`) and at least three words the
+  partner wrote in the current message, which go to `~/bin/land <pr> --owner=<words>`.
+  - The Worker refuses Walker (`TEAM_MANAGER_REQUIRED`), a turn no partner asked for, and words the partner did not
+    write (`LAND_WORDS_NOT_THEIRS`): quoted earlier mail and the system's own lines do not count. Each yes is a
+    `chief.land_requested` event.
+  - The Mac then refuses a PR that is closed, a draft, has no checks or a check not green, or whose body is not
+    `Review class: none` or `outreach` (money, private data, delete, store and launch wait for a partner). A change
+    under `.github/`, a `noelle/` branch, or a file list it cannot read waits for a partner too. It runs
+    `land --check` first and lands only if that passes, detached, one at a time, from
+    `~/GitHub/.wt-chief-land-<repo>`, never the main checkout. A checkout holding changes is left alone.
+  - `land_status` reads `~/Work/tasks/logs/chief-land-<repo>-<pr>.log`: landed, failed, running or unknown.
+  - Limits: it works only on the turn that carries the words, so a PR still running its checks is landed on a later
+    turn of the same card. Mac only. The helper's shell is told not to run `~/bin/land` (a command-name deny list,
+    not a sandbox; the Codex helper seat does not read it). Not yet proven by a real land.
 - **Reply matching.** Gmail replies carry only the SES Message-ID, so the `Re:`-subject fallback is
   the path that actually matches them.
 - **The weekly brand finder looks past the open months (25 Dec 2026; `runBrandBatch` in `services/learningClub.ts`).**
