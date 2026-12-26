@@ -5,8 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentMayLand, allGreen, createChiefLand, landPaths, LAND_REPOS, runLand } from "../scripts/chiefs/land.mjs";
 import { HELPER_DENY, HELPER_RULES } from "../scripts/chiefs/helper.mjs";
 import { chiefToolCall } from "../scripts/duties/partner-session.mjs";
-import { OS_REPO } from "../src/shared/intake/webPropertyChange";
-import { WEB_PROPERTIES } from "../src/shared/registry/webProperties";
+import { OS_REPO, WEB_PROPERTIES } from "../src/shared/intake/webPropertyChange";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
@@ -26,13 +25,13 @@ let env: Env;
 let tmp: string;
 
 beforeAll(async () => {
-  t = await createTestDb("chief-land-");
-  env = makeTestEnv(t);
+  t = await createTestDb();
+  env = makeTestEnv(t.db);
   tmp = mkdtempSync(path.join(tmpdir(), "chief-land-home-"));
-  await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE ai_employee_id IN ('aie_wren', 'aie_walker')").run();
+  await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
 });
-afterAll(() => {
-  disposeTestDb(t);
+afterAll(async () => {
+  await disposeTestDb(t);
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -48,11 +47,10 @@ async function session(chief: "wren" | "walker", user: string, message: string, 
   const said = await request(`/api/workforce/employees/aie_${chief}/messages`, user, { message });
   expect(said.status).toBeLessThan(300);
   const { id } = (await said.json()) as { id: string };
-  const run = await parkRun(env, {
+  const runId = await parkRun(env, {
     seat: "claude_code", runKind: "LOCAL_JOB", taskClass: "partner-session", purpose: "test turn", prompt: "test turn",
     modelAccess: "PUBLIC_MODEL_APPROVED", aiEmployeeId: `aie_${chief}`, workCardId: id, firmScope: "west-peek", maxSeconds: 600,
   });
-  const runId = (run as { id: string }).id;
   await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1")
     .bind(runId, device, new Date().toISOString()).run();
   await env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id = ?2, source = ?3 WHERE work_card_id = ?1").bind(id, runId, source).run();
@@ -65,13 +63,14 @@ async function tool(run: string, name: string, args: unknown): Promise<{ status:
   return { status: res.status, body: (await res.json()) as { ok?: boolean; code?: string } };
 }
 
-const landed = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE type = 'chief.land_requested'").first<{ n: number }>())!.n;
+const landed = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'chief.land_requested'").first<{ n: number }>())!.n;
 
 describe("the Worker decides who may land, and on whose words", () => {
   const ASK = "Please ship the speaker page fix to the site today";
 
-  it("lets Wren land on the words a partner wrote this turn, and records it", async () => {
-    const run = await session("wren", scooter, ASK);
+  it("lets Wren land on the words Scooter wrote to her this turn, and records it", async () => {
+    // Her page takes only her own partner's messages, so Scooter reaches Wren by email: the card's asker is him.
+    const run = await session("wren", owner, ASK, "EMAIL", scooter);
     const before = await landed();
     const res = await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix", repo: "westpeek-live" });
     expect(res).toMatchObject({ status: 200, body: { ok: true } });
@@ -103,8 +102,11 @@ describe("the Worker decides who may land, and on whose words", () => {
     const run = await session("walker", scooter, ASK);
     const before = await landed();
     expect((await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).body.code).toBe("TEAM_MANAGER_REQUIRED");
-    expect((await tool(run, "land_status", { pr: 12 })).body.code).toBe("TEAM_MANAGER_REQUIRED");
+    const status = { action: "land_status", phase: "check" };
+    expect((await tool(run, "local_action", status)).body.code).toBe("TEAM_MANAGER_REQUIRED");
     expect(await landed()).toBe(before);
+    const wren = await session("wren", owner, ASK);
+    expect((await tool(wren, "local_action", status)).body.ok).toBe(true);
   });
 
   it("refuses a turn no partner asked for", async () => {
@@ -156,8 +158,8 @@ function mac(view: object | null, { fail = "", dirty = "", pid = 4242 as number 
       if (fail && args.includes(fail)) return { code: 1, stdout: "", stderr: "boom" };
       return { code: 0, stdout: args.includes("status") ? dirty : "", stderr: "" };
     },
-    spawn: (_file: string, args: string[], options: { cwd: string; detached: boolean }) => {
-      spawned.push({ args, options });
+    spawn: (_file: string, args: string[], options: Record<string, unknown>) => {
+      spawned.push({ args, options: options as { cwd: string; detached: boolean } });
       return { pid, unref() {}, on() {} };
     },
   });
@@ -237,14 +239,14 @@ describe("the Mac lands only a green, open PR from its own checkout", () => {
     const m = mac(green);
     const paths = landPaths(m.home, "westpeek-live");
     mkdirSync(paths.logs, { recursive: true });
-    const state = () => m.lander.status({ pr: 12, repo: "westpeek-live" }).state;
-    expect(state()).toBe("none");
+    const state = async () => (await m.lander.status({ pr: 12, repo: "westpeek-live" })).state;
+    expect(await state()).toBe("none");
     writeFileSync(paths.log(12), "checking\n");
-    expect(state()).toBe("unknown");
+    expect(await state()).toBe("unknown");
     writeFileSync(paths.log(12), "NAMED STOP\nCHIEF_LAND_EXIT 1\n");
-    expect(state()).toBe("failed");
+    expect(await state()).toBe("failed");
     writeFileSync(paths.log(12), "merged\nCHIEF_LAND_EXIT 0\n");
-    expect(state()).toBe("landed");
+    expect(await state()).toBe("landed");
   });
 });
 
@@ -287,8 +289,8 @@ describe("the two roads into the command", () => {
   it("asks the Worker before the Mac lands anything", async () => {
     const asked: Array<[string, unknown]> = [];
     const m = mac(green);
-    const call = (answer: object) => chiefToolCall(async (name: string, args: unknown) => { asked.push([name, args]); return answer; }, { aiEmployeeId: "aie_wren", workCardId: "wc_1" },
-      {}, undefined, undefined, undefined, undefined, undefined, { land: { home: m.home, exec: async () => ({ code: 1, stdout: "", stderr: "" }) } });
+    const call = (answer: object) => chiefToolCall(async (name: string, args: unknown) => { asked.push([name, args]); return answer; }, { card: { id: "wc_1" }, employee: { name: "Wren" } },
+      {}, new AbortController().signal, undefined, undefined, undefined, undefined, { land: { home: m.home, exec: async () => ({ code: 1, stdout: "", stderr: "" }) } });
     expect(await call({ ok: false, code: "LAND_WORDS_NOT_THEIRS" })("land_pr", ARGS)).toMatchObject({ code: "LAND_WORDS_NOT_THEIRS" });
     expect(await call({ ok: true })("land_pr", ARGS)).toMatchObject({ code: "PR_UNREAD" });
     expect(asked.map(([name]) => name)).toEqual(["land_pr", "land_pr"]);
