@@ -27,6 +27,7 @@ import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
 import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
+import { createChiefLand } from "../chiefs/land.mjs";
 import { drainBriefings, settleBriefings } from "../chiefs/briefing.mjs";
 import { readBriefingContext } from "../chiefs/briefing-context.mjs";
 import { claudeSpentUsage, codexSpentUsage } from "./web-property-change.mjs";
@@ -313,7 +314,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy",
   "send_reply", "calendar_rsvp", "reminders", "brand_emails", "remember_fact", "live_data_add", "chief_asks", "schedule_work",
   "hand_to_chief", "daily_mail", "daily_brief", "briefing", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
-  "hand_to_worker", "worker_result", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair"]);
+  "hand_to_worker", "worker_result", "land_pr", "land_status", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -389,6 +390,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     runAgy: workerDeps.runClaude || workerDeps.runCodex ? undefined : spawnAgy,
     brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, root, workspace: (tool, args) => workspace(tool, args, signal) });
   const work = () => worker ??= newWorker();
+  let lander = null;
+  const land = () => lander ??= createChiefLand(workerDeps.land);
   // ON-DEMAND BRIEFINGS: the chief's `briefing` tool only starts a row; the ids are kept here and run by drain() after the
   // chief's turn ends, while this tool server and the job's lease are still live (scripts/chiefs/briefing.mjs).
   const briefings = [];
@@ -447,6 +450,13 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "file_repair") return fileRepair(args, { workspace, signal, env, repair: workerDeps.repair ?? NIGHT_REPAIR });
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
+    // The Worker decides who and on whose words (Wren, a partner's turn, quoted words); only then does the Mac land.
+    if (tool === "land_pr") {
+      const allowed = await workspace("land_pr", args ?? {}, signal);
+      if (allowed?.ok !== true) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+      return land().start({ pr: args?.pr, words: args?.words, repo: args?.repo });
+    }
+    if (tool === "land_status") return checkedLocal(tool, () => land().status({ pr: args?.pr, repo: args?.repo }));
     // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
     if (tool === "upload_file") return uploadFromWorkingFolder(workerDeps.root, args, (file) => workspace("upload_file", file, signal));
     if (tool === "approve") {

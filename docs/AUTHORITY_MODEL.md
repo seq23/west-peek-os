@@ -115,6 +115,13 @@ send. Anything else waits for a partner. Money or lock-ins need both partners' y
 and a declined draft never goes. No model reading means it waits for both. The partner gets the words and how to stop
 the next one; a sent email cannot be recalled.
 
+### A chief's land (Wren only, 26 Dec 2026)
+
+`land_pr` merges and deploys through `~/bin/land` with a partner's own words as `--owner`; the chief's words are never
+the yes. Wren only, on a partner's email or page turn, and the words must be in that partner's current message. The Mac
+lands only a green, open PR of review class `none` or `outreach`; every other class waits for a partner, and so does
+a change under `.github/` or a `noelle/` branch. The refusals and limits are in `docs/OPERATIONS.md`. It does not change `approve_pull_request`, which still needs a partner's yes.
+
 ## Privacy visibility
 
 `RESTRICTED`, `LP_PRIVATE`, `MNPI_SENSITIVE`, `BANKING_RESTRICTED` captures and work
@@ -167,8 +174,8 @@ before it goes out. Yes, no model, or an error never goes on one partner's say.
 Not covered: browser actions, and the words inside an uploaded PDF or image (the name and type are read).
 
 **The check.** `checkChiefToolCall` is the one shared function. Rule order: unknown tool (400), the other partner's turn,
-Wren-only tools (`approve`, `change_agent_limits`), tools that need a partner yes on a schedule turn (Wren's five card verbs
-skip the first and last). A refusal carries a named
+Wren-only tools (`approve`, `change_agent_limits`, `land_pr`, `land_status`), tools that need a partner yes on a schedule turn
+(Wren's five card verbs skip the first and last). A refusal carries a named
 reason (`UNKNOWN_TOOL`, `OTHER_PARTNERS_TURN`, `TEAM_MANAGER_REQUIRED`, `PARTNER_YES_REQUIRED`, `CHIEF_LEASE_ENDED`) and is logged.
 Rules that depend on the arguments (a path, a size, an account) stay in the tool and run after the check.
 `src/shared/chiefs/toolKinds.ts` lists every tool as read, internal or outward; a test fails when a tool is added without a kind.

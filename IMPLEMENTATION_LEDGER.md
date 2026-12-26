@@ -8485,3 +8485,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   Porter; a Porter repair id for a card that is waiting on a partner's answer (a question is not a fault); the
   both-partners read of browser actions; reading the words inside an uploaded PDF or image.
 - UNPROVEN: the real reader and a live chief turn have not run.
+
+## F7: Wren lands a green pull request on a partner's words (26 Dec 2026)
+
+- Her ask: "wren is walker's boss if scooter needs to be answered she should do it and i wnat my full agnts to be albe
+  to publish and send" and "keep going and land each one as it's green".
+- Built: `land_pr` and `land_status` (`src/worker/services/chiefLand.ts`, `chiefTools.ts`, `scripts/chiefs/land.mjs`),
+  the helper's deny lines, tests (`tests/chiefLand.test.ts`), Wren's `land_deploy` marked have. A change under
+  `.github/`, a `noelle/` branch or an unreadable file list waits for a partner.
+- Not built: the outgoing gate on `browser_act` and social posts, so `send_publish` stays owed; Walker cannot land, so
+  `land_deploy` stays owed; no check of the live site after a land beyond what `~/bin/land` itself does.
+- UNPROVEN: no chief has landed a real pull request with it.

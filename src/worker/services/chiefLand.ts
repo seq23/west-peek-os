@@ -1,0 +1,43 @@
+/**
+ * WHOSE WORDS LAND A PULL REQUEST (F7). Wren lands a green PR with a partner's own words, never her own: the words she
+ * hands to `~/bin/land --owner` must be words that partner wrote to her on this card (their email or page message, or
+ * their answer or correction). Whether those words ask for a landing is Wren's reading; this only proves the partner
+ * typed them. Anything quoted from an earlier message, and every line the system wrote itself, is not theirs.
+ */
+import { HOME_FIRM_SCOPE } from "./authorize";
+import { splitQuoted } from "../../shared/intake/replyBody";
+import type { Env } from "../env";
+
+/** The inbound fallback brief and the finish check are the system's words, filed in the same columns. */
+const SYSTEM_WORDS = ["Read the stored email ", "Before this is finished"];
+
+const flat = (text: string) => text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+
+/** `quote` appears in `text` as whole words, so "ship" inside "do not reship" is not a quote of "ship". */
+export function quotedWhole(text: string, quote: string): boolean {
+  const hay = flat(text), needle = flat(quote);
+  if (!needle) return false;
+  const inWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + 1)) {
+    if (!inWord(hay[at - 1]) && !inWord(hay[at + needle.length])) return true;
+  }
+  return false;
+}
+
+function strings(json: string | null | undefined): string[] {
+  try {
+    const value: unknown = JSON.parse(json ?? "[]");
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function partnerWrote(env: Env, runId: string, words: string): Promise<boolean> {
+  const row = await env.WP_OS_DB.prepare("SELECT request_text, answers_json, corrections_json FROM partner_session WHERE current_run_id = ?1 AND firm_scope = ?2")
+    .bind(runId, HOME_FIRM_SCOPE).first<{ request_text: string | null; answers_json: string | null; corrections_json: string | null }>();
+  if (!row) return false;
+  return [row.request_text ?? "", ...strings(row.answers_json), ...strings(row.corrections_json)]
+    .filter((text) => !SYSTEM_WORDS.some((start) => text.startsWith(start)))
+    .some((text) => quotedWhole(splitQuoted(text).written, words));
+}

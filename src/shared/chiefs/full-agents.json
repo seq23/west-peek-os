@@ -383,10 +383,22 @@
         "why": "A reply goes out only on a partner's email or page turn or a watch turn, a first email to someone new is held for a partner, and no quality or legal gate stands in for that yes."
       },
       "land_deploy": {
-        "state": "missing",
-        "due": "2027-01-08",
-        "loop_title": "Wren and Walker: land and deploy a green pull request themselves (F7)",
-        "why": "The worker's instructions name ~/bin/land on the Mac, but nothing proves a chief has landed and checked a deploy, approve_pull_request still waits for a partner's yes, and a run on GitHub has no ~/bin/land."
+        "state": "have",
+        "note": "land_pr, on a partner's turn with that partner's words as the yes. Mac only, review class none or outreach only, not yet proven by a real land",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "tool: z.literal(\"land_pr\")"
+          },
+          {
+            "path": "src/worker/services/chiefLand.ts",
+            "shows": "export async function partnerWrote"
+          },
+          {
+            "path": "scripts/chiefs/land.mjs",
+            "shows": "export function createChiefLand"
+          }
+        ]
       },
       "live_data_write": {
         "state": "have",
