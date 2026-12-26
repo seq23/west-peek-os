@@ -30,7 +30,7 @@ import {
   type BlockProvider,
   type BlockReason,
 } from "../../shared/work/blocks";
-import { blockWaitDetail, isFaultOnOurSide, isOurSideReason, OUR_SIDE_REASONS, PARTNER_ANSWER_MAX, reAskEmail } from "../../shared/work/blocks";
+import { blockWaitDetail, isFaultOnOurSide, isOurSideReason, OUR_SIDE_REASONS, PARTNER_ANSWER_MAX, reAskEmail, faultStatusEmail, isStatusFault } from "../../shared/work/blocks";
 import { deterministicFault } from "../../shared/work/stuckAlarm";
 import { ASKS_HIM_NOTHING, type PorterWaitKind } from "../../shared/work/porterWaits";
 export { PARTNER_ANSWER_MAX };
@@ -587,6 +587,7 @@ export const BLOCK_COLUMNS =
  */
 export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredBlock[]> {
   await closeReplacedRunBlocks(env, now);
+  await retryFailedStatusLines(env, now);
   const rows = (
     await env.WP_OS_DB.prepare(
       `SELECT ${BLOCK_COLUMNS} FROM work_card
@@ -653,6 +654,7 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
     await env.WP_OS_DB.prepare("UPDATE work_card SET block_nags = ?2, block_nag_at = ?3 WHERE id = ?1")
       .bind(row.id, nags, nagAt(now, row.block_reason, nags))
       .run();
+    await keepStatusClock(env, row.id, now);
   }
   return rows;
 }
@@ -702,6 +704,81 @@ export function waitAsksHimNothing(blockContext: string | null | undefined): boo
 }
 
 /**
+ * D5 (25 Dec 2026): ONE HONEST STATUS LINE FOR A FAULT. The partner who asked hears who has it and when he hears next,
+ * once per reason; `followUp` is the one 24 h update, sent only where the first line was. No question, no doors, never
+ * held for a yes. Null where no status line is owed: then the card's ordinary mail applies.
+ */
+export async function tellFaultStatus(
+  env: Env,
+  cardId: string,
+  opts: { followUp?: boolean; asksToTell?: string; now?: Date } = {},
+): Promise<{ sent: boolean; settled: boolean; to: string | null; reason: string } | null> {
+  const card = await env.WP_OS_DB.prepare(
+    "SELECT id, title, kind, requested_by_email, firm_scope, owner_id, preview_first, preview_owner_id, assigned_from_card_id, block_reason, block_who FROM work_card WHERE id = ?1",
+  ).bind(cardId).first<{ id: string; title: string; kind: string | null; requested_by_email: string | null; firm_scope: string; owner_id: string | null; preview_first: number | null; preview_owner_id: string | null; assigned_from_card_id: string | null; block_reason: string | null; block_who: string | null }>();
+  if (!card) return null;
+  const reason = card.block_reason ?? "";
+  const asker = partnerByEmail(card.requested_by_email)?.firstName.toUpperCase();
+  // Only a partner who asked. A stop its own asker can clear, or one that is Scooter's to answer, keeps its own mail.
+  if (!isStatusFault(reason) || !asker || asker === card.block_who || card.block_who === "SCOOTER") return null;
+  const now = opts.now ?? new Date();
+  const notice = (cause: string) =>
+    env.WP_OS_DB.prepare("SELECT sent, sent_at FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'STUCK' AND cause = ?2")
+      .bind(cardId, cause)
+      .first<{ sent: number; sent_at: string }>();
+  const followUp = opts.followUp === true;
+  // With a chief's reminders off no update follows, so the first line promises no time.
+  let quiet = false;
+  if (card.owner_id === "aie_wren" || card.owner_id === "aie_walker") {
+    const { remindersOff } = await import("./chiefReplies");
+    quiet = await remindersOff(env, card.owner_id);
+  }
+  if (followUp) {
+    if (quiet) return null;
+    // The update follows a first line that went: a card that stopped before status lines existed gets none.
+    if (!(await notice(`status:${reason}`))?.sent || (await notice(`followup:${reason}`))?.sent) return null;
+  }
+  const email = faultStatusEmail({ title: card.title, reason, blockWho: card.block_who, cardId, followUp, quiet, now });
+  const asks = opts.asksToTell ? [{ label: "Where each ask stands", bullets: opts.asksToTell.split("\n").filter(Boolean) }] : [];
+  const { replyToRequester } = await import("./requestReply");
+  const out = await replyToRequester(env, card, "BLOCKED", await employeeName(env, card.owner_id), "", { kind: "STUCK", cause: `${followUp ? "followup" : "status"}:${reason}` }, { ...email, sections: [...asks, ...email.sections], tldrBullets: [], statusLine: true });
+  // A card stopped again past its update time is overdue: the next sweep sends it.
+  if (!followUp) await keepStatusClock(env, cardId, now, { overdueToo: true });
+  return { sent: out.sent, settled: out.sent || !out.failed, to: out.sent ? out.to : null, reason: out.reason };
+}
+
+/** A first status line the mail service refused goes on the next sweep: its card's own clock may be days away. */
+async function retryFailedStatusLines(env: Env, now: Date): Promise<void> {
+  const { SEND_FAILED } = await import("./requestReply");
+  const failed = await env.WP_OS_DB.prepare(
+    `SELECT c.id FROM work_card c
+       JOIN work_card_notice n ON n.work_card_id = c.id AND n.kind = 'STUCK' AND n.cause = 'status:' || c.block_reason AND n.sent = 0 AND n.detail LIKE ?1
+      WHERE c.state = 'BLOCKED' AND c.held_at IS NULL AND c.block_answered_at IS NULL
+      ORDER BY c.blocked_at ASC LIMIT 5`,
+  ).bind(`${SEND_FAILED}%`).all<{ id: string }>();
+  for (const card of failed.results ?? []) await tellFaultStatus(env, card.id, { now });
+}
+
+/**
+ * THE CLOCK KEEPS THE PROMISE: the 24 h update is due a day after the first line went, whatever else set the card's
+ * clock. From the sweep only a time still ahead is written, so a re-ask that sends nothing cannot ring every sweep.
+ */
+async function keepStatusClock(env: Env, cardId: string, now: Date, opts: { overdueToo?: boolean } = {}): Promise<void> {
+  const first = await env.WP_OS_DB.prepare(
+    `SELECT n.sent_at FROM work_card c
+       JOIN work_card_notice n ON n.work_card_id = c.id AND n.kind = 'STUCK' AND n.cause = 'status:' || c.block_reason AND n.sent = 1
+      WHERE c.id = ?1
+        AND NOT EXISTS (SELECT 1 FROM work_card_notice f WHERE f.work_card_id = c.id AND f.kind = 'STUCK' AND f.cause = 'followup:' || c.block_reason AND f.sent = 1)`,
+  ).bind(cardId).first<{ sent_at: string }>();
+  if (!first) return;
+  const due = Date.parse(first.sent_at) + 24 * 3_600_000;
+  if (due <= now.getTime() && !opts.overdueToo) return;
+  await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = ?2 WHERE id = ?1 AND state = 'BLOCKED'")
+    .bind(cardId, new Date(Math.max(now.getTime(), due)).toISOString())
+    .run();
+}
+
+/**
  * THE RE-ASK BY EMAIL, FOR EVERY EMPLOYEE'S CARD THAT WAITS ON A PARTNER (her ruling 21 Nov 2026). It goes to the partner
  * the card waits on (`block_who`), on the card's thread, in the card's own employee's name. Porter's site job asked for by
  * that partner reuses his stage notice (the preview, the plan) through his own sender; every other card goes through the
@@ -710,7 +787,12 @@ export function waitAsksHimNothing(blockContext: string | null | undefined): boo
  */
 async function remindRequester(env: Env, row: StoredBlock, nags: number, now: Date): Promise<{ sent: boolean; settled: boolean; reason: string } | null> {
   const partner = partnerByName(row.block_who ?? "");
-  // A fault on our side (a lane refused, the Mac, attempts spent) waits on no partner's answer: its in-app ring is enough.
+  // D5: the one 24 h status update to the partner who asked (once: the notice ledger holds it). It asks nothing.
+  if (isStatusFault(row.block_reason)) {
+    const update = await tellFaultStatus(env, row.id, { followUp: true, now });
+    if (update && (!partner || isFaultOnOurSide(row.block_reason))) return update;
+  }
+  // A fault on our side (a lane refused, the Mac, attempts spent) waits on no partner's answer: there is nothing to re-ask.
   if (!partner || isFaultOnOurSide(row.block_reason)) return null;
   /*
    * A WAIT THAT CLEARS ITSELF IS NOT HIS TO ANSWER (23 Nov 2026, wc_59ef2d40). A build the sleeping Mac never claimed was

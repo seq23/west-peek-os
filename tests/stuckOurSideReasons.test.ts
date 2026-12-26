@@ -2,29 +2,37 @@
  * OUR OWN FAULTS NEVER LAND ON A PARTNER (25 Dec 2026).
  *
  * Scooter emailed an ask, the Mac step failed on `git worktree add`, and he was told to "tell Porter what to do
- * differently". The four reasons that mean the system fell short stop on our side: no partner door, no partner email.
+ * differently". The four reasons that mean the system fell short stop on our side: no partner door, no question.
+ *
+ * D5: the partner who asked still hears, once, in one plain line: who has it and when he hears next, with one update at
+ * 24 hours.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { blockCard, retryFaultBlocksAfterDeploy } from "../src/worker/services/blocks";
+import { blockCard, resurfaceStaleBlocks, retryFaultBlocksAfterDeploy } from "../src/worker/services/blocks";
+import { setChiefSwitch } from "../src/worker/services/chiefReplies";
 import { MAX_WORK_ATTEMPTS, announceOutcome, sweepIdentity, sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
-import { OUR_SIDE_REASONS } from "../src/shared/work/blocks";
+import { OUR_SIDE_REASONS, STATUS_FAULT_REASONS, faultStatusEmail } from "../src/shared/work/blocks";
 
 let t: TestDb;
 let env: Env;
-const sent: Array<{ to: string; text: string }> = [];
+let mailDown = false;
+const sent: Array<{ to: string; subject: string; text: string }> = [];
 const NOW = new Date("2026-09-14T12:00:00.000Z");
 const GIT = "Command failed: git worktree add /tmp/w origin/main\nfatal: '/tmp/w' already exists";
+const SCOOTER = "scooter@westpeek.ventures";
+const HOUR = 3_600_000;
 
 beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
-      const body = JSON.parse(String(init?.body)) as { to: string[]; text: string };
-      sent.push({ to: body.to[0]!, text: body.text });
+      if (mailDown) return new Response("down", { status: 500 });
+      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+      sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
     throw new Error(`unexpected fetch in test: ${String(url)}`);
@@ -35,22 +43,35 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
-async function scootersCard(title: string): Promise<SweepCard> {
-  const made = await createWorkCardInternal(env, sweepIdentity(), { title, owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
-  await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = 'scooter@westpeek.ventures' WHERE id = ?1").bind(made.id).run();
+async function scootersCard(title: string, owner = "aie_wyatt"): Promise<SweepCard> {
+  const made = await createWorkCardInternal(env, sweepIdentity(), { title, owner_type: "AI", owner_id: owner, firm_scope: "west-peek" });
+  await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(made.id, SCOOTER).run();
   return (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(made.id).first<SweepCard>())!;
 }
 
 async function stored(id: string) {
-  return (await env.WP_OS_DB.prepare("SELECT state, block_reason, block_who, block_needed, block_actions_json, next_action, block_raw FROM work_card WHERE id = ?1")
+  return (await env.WP_OS_DB.prepare("SELECT state, block_reason, block_who, block_needed, block_actions_json, next_action, block_raw, block_nag_at FROM work_card WHERE id = ?1")
     .bind(id)
-    .first<{ state: string; block_reason: string; block_who: string; block_needed: string; block_actions_json: string; next_action: string; block_raw: string | null }>())!;
+    .first<{ state: string; block_reason: string; block_who: string; block_needed: string; block_actions_json: string; next_action: string; block_raw: string | null; block_nag_at: string | null }>())!;
 }
 
 const doors = (json: string): string[] => (JSON.parse(json) as Array<{ key: string }>).map((a) => a.key);
+const toScooter = (from: number) => sent.slice(from).filter((m) => m.to === SCOOTER);
+const PROMISE = /next update by (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2} (AM|PM) CT/;
+
+/** Nothing else is waiting, so the sweep's five-at-a-time pick is the card under test. */
+const settleOthers = () => env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state IN ('OPEN','IN_PROGRESS','BLOCKED')").run();
+
+/** When the status line for this card went, by the send ledger. */
+async function statusSentAt(cardId: string): Promise<number> {
+  const row = await env.WP_OS_DB.prepare("SELECT sent_at FROM work_card_notice WHERE work_card_id = ?1 AND cause LIKE 'status:%' AND sent = 1")
+    .bind(cardId)
+    .first<{ sent_at: string }>();
+  return Date.parse(row!.sent_at);
+}
 
 describe("a fault on our side is never the requester's to clear", () => {
-  it.each([...OUR_SIDE_REASONS])("%s: ENGINEER, a plain retry only, no partner email", async (reason) => {
+  it.each([...OUR_SIDE_REASONS])("%s: ENGINEER, a plain retry only, one status line and no question", async (reason) => {
     const card = await scootersCard(`Our fault: ${reason}`);
     const before = sent.length;
     // An explicit partner `who` does not hand our fault to them either.
@@ -61,10 +82,16 @@ describe("a fault on our side is never the requester's to clear", () => {
     expect(doors(row.block_actions_json)).toEqual(["RETRY"]);
     expect(row.block_needed).toMatch(/Nothing is needed from you/);
     expect(row.block_raw, "the diagnosis is kept for whoever repairs it").toContain("git worktree add");
-    expect(sent.slice(before)).toHaveLength(0);
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    const mails = sent.slice(before);
+    expect(mails.map((m) => m.to)).toEqual([SCOOTER]);
+    expect(mails[0]!.text).toContain("Porter");
+    expect(mails[0]!.text).toMatch(PROMISE);
+    expect(mails[0]!.text).not.toContain("?");
+    expect(mails[0]!.text).not.toContain("git worktree");
   });
 
-  it("a failing Mac command found by the sweep blocks on our side and Scooter gets no mail", async () => {
+  it("a failing Mac command found by the sweep blocks on our side and Scooter gets one status line", async () => {
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state IN ('OPEN','IN_PROGRESS')").run();
     const card = await scootersCard("Add the new page");
     const before = sent.length;
@@ -75,7 +102,10 @@ describe("a fault on our side is never the requester's to clear", () => {
     expect(row.block_who).toBe("ENGINEER");
     expect(doors(row.block_actions_json)).toEqual(["RETRY"]);
     expect(row.next_action).not.toMatch(/differently/);
-    expect(sent.slice(before).filter((m) => m.to === "scooter@westpeek.ventures")).toHaveLength(0);
+    const mails = toScooter(before);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.text).toMatch(PROMISE);
+    expect(mails[0]!.text).not.toContain("?");
   });
 
   it("a real question to a partner still offers Answer", async () => {
@@ -95,5 +125,117 @@ describe("a fault on our side is never the requester's to clear", () => {
     const released = await retryFaultBlocksAfterDeploy({ ...env, WP_OS_VERSION_METADATA: { id: "v", tag: "", timestamp: "2099-01-01T00:00:00.000Z" } });
     expect(released).toContain(ours.id);
     expect(released).not.toContain(asked.id);
+  });
+});
+
+describe("the status line for a fault", () => {
+  it("names who has it and when he hears next, for every fault reason", () => {
+    const lines = STATUS_FAULT_REASONS.map(
+      (reason) => faultStatusEmail({ title: "Add the new page", reason, blockWho: reason === "the_push_was_refused" ? "SEQUOIA" : "ENGINEER", cardId: "wc_1", followUp: false, now: NOW }).tldr,
+    );
+    expect(lines).toMatchInlineSnapshot(`
+      [
+        "The tool doing the work turned it down. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "None of our tools was free to take it on. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "The work was tried and did not finish. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "The work stopped part way. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "What came out was not good enough to send. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "A note the work needs from our side is missing. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "The finished work could not be saved. Sequoia is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "The finished file would not open correctly. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+      ]
+    `);
+    for (const line of lines) expect(line).not.toContain("?");
+  });
+
+  it.each([...STATUS_FAULT_REASONS])("%s: the partner who asked gets one mail", async (reason) => {
+    const card = await scootersCard(`Stopped: ${reason}`);
+    const before = sent.length;
+    await blockCard(env, card, { reason, trying: card.title, employee: "Wyatt", detail: GIT });
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    const mails = toScooter(before);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.subject).toContain("we're on it");
+    expect(mails[0]!.text).toMatch(PROMISE);
+    expect(mails[0]!.text).not.toContain("?");
+  });
+
+  it("is followed by one update at 24 hours and nothing after it", async () => {
+    await settleOthers();
+    const card = await scootersCard("Follow up once");
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    const at = await statusSentAt(card.id);
+    expect(Date.parse((await stored(card.id)).block_nag_at!)).toBe(at + 24 * HOUR);
+    const before = sent.length;
+    await resurfaceStaleBlocks(env, new Date(at + 23 * HOUR));
+    expect(toScooter(before)).toHaveLength(0);
+    await resurfaceStaleBlocks(env, new Date(at + 25 * HOUR));
+    expect(toScooter(before)).toHaveLength(1);
+    expect(toScooter(before)[0]!.text).toContain("Porter is still fixing it");
+    expect(toScooter(before)[0]!.text).not.toContain("?");
+    for (const days of [3, 8, 15, 40]) await resurfaceStaleBlocks(env, new Date(at + days * 24 * HOUR));
+    expect(toScooter(before)).toHaveLength(1);
+  });
+
+  it("sends nothing late for a card that stopped before status lines existed", async () => {
+    await settleOthers();
+    const card = await scootersCard("An old stop");
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    const before = sent.length;
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = ?2 WHERE id = ?1").bind(card.id, NOW.toISOString()).run();
+    await resurfaceStaleBlocks(env, new Date(NOW.getTime() + HOUR));
+    expect(toScooter(before)).toHaveLength(0);
+  });
+
+  it("tries a failed first line again, and times the update from the send that went", async () => {
+    await settleOthers();
+    const card = await scootersCard("Mail was down");
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    const before = sent.length;
+    mailDown = true;
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    mailDown = false;
+    expect(toScooter(before)).toHaveLength(0);
+    // The failed try is made a day old: the update must not be timed from it.
+    await env.WP_OS_DB.prepare("UPDATE work_card_notice SET sent_at = '2026-01-01T00:00:00.000Z' WHERE work_card_id = ?1").bind(card.id).run();
+    const retried = Date.now();
+    await resurfaceStaleBlocks(env, new Date(retried));
+    expect(toScooter(before)).toHaveLength(1);
+    expect(toScooter(before)[0]!.text).toMatch(PROMISE);
+    expect(await statusSentAt(card.id)).toBeGreaterThanOrEqual(retried - 60_000);
+    await resurfaceStaleBlocks(env, new Date(retried + HOUR));
+    expect(toScooter(before)).toHaveLength(1);
+  });
+
+  it("keeps the update on time when the card stops again the same way", async () => {
+    await settleOthers();
+    const card = await scootersCard("Stopped twice");
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    const at = await statusSentAt(card.id);
+    const before = sent.length;
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    expect(toScooter(before)).toHaveLength(0);
+    expect(Date.parse((await stored(card.id)).block_nag_at!)).toBe(at + 24 * HOUR);
+  });
+
+  it("promises no time when the chief's reminders are off, and sends no update", async () => {
+    await settleOthers();
+    await setChiefSwitch(env, "aie_walker", "reminders_off", true, "test");
+    try {
+      const card = await scootersCard("Quiet chief", "aie_walker");
+      const before = sent.length;
+      await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Walker", detail: GIT });
+      await announceOutcome(env, card, "BLOCKED", GIT);
+      expect(toScooter(before)).toHaveLength(1);
+      expect(toScooter(before)[0]!.text).not.toMatch(PROMISE);
+      await resurfaceStaleBlocks(env, new Date((await statusSentAt(card.id)) + 25 * HOUR));
+      expect(toScooter(before)).toHaveLength(1);
+    } finally {
+      await setChiefSwitch(env, "aie_walker", "reminders_off", false, "test");
+    }
   });
 });

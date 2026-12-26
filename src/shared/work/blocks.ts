@@ -616,6 +616,55 @@ export function isFaultOnOurSide(reason: string | null | undefined): boolean {
   return isTechnicalBlock(reason) || isOurSideReason(reason);
 }
 
+/**
+ * THE ONE HONEST LINE (D5, stuck-cards plan 25 Dec 2026). A partner waiting on an emailed ask that stopped on our side
+ * is told what broke, who has it and when he hears next, and asked nothing. It promises a time, never an outcome.
+ */
+const WHAT_BROKE: ReadonlyMap<BlockReason, string> = new Map<BlockReason, string>([
+  ["a_lane_refused_the_work", "The tool doing the work turned it down"],
+  ["no_lane_could_take_the_work", "None of our tools was free to take it on"],
+  ["tried_and_could_not_finish", "The work was tried and did not finish"],
+  ["stopped_part_way", "The work stopped part way"],
+  ["nothing_good_enough_to_send", "What came out was not good enough to send"],
+  ["the_brief_is_missing", "A note the work needs from our side is missing"],
+  ["the_push_was_refused", "The finished work could not be saved"],
+  ["the_file_would_not_build", "The finished file would not open correctly"],
+]);
+
+export const STATUS_FAULT_REASONS: ReadonlyArray<BlockReason> = [...WHAT_BROKE.keys()];
+
+/** A stop with an honest status line: ours to fix, nothing for the reader to answer. */
+export function isStatusFault(reason: string | null | undefined): boolean {
+  return WHAT_BROKE.has((reason ?? "") as BlockReason);
+}
+
+/** The next-update time a status line promises: past the 24 h follow-up, on the next whole hour, Central. Pure. */
+export function nextUpdateBy(now: Date): string {
+  const hour = 3_600_000;
+  const at = new Date(Math.ceil((now.getTime() + 25 * hour) / hour) * hour);
+  const day = at.toLocaleDateString("en-US", { weekday: "long", timeZone: "America/Chicago" });
+  return `${day} ${at.toLocaleTimeString("en-US", { hour: "numeric", timeZone: "America/Chicago" })} CT`;
+}
+
+/**
+ * The status email. The first one names a time the 24 h follow-up keeps; the follow-up is the last scheduled one, so
+ * it promises no clock time that nothing would keep.
+ */
+export function faultStatusEmail(input: { title: string; reason: string; blockWho: string | null; cardId: string; followUp: boolean; quiet?: boolean; now: Date }): ReAskStage {
+  const owner = input.blockWho === "SEQUOIA" ? "Sequoia" : "Porter";
+  const broke = WHAT_BROKE.get(input.reason as BlockReason) ?? "The work stopped on our side";
+  const when = "you will hear as soon as it is fixed or anything changes";
+  const promise = input.followUp
+    ? `${owner} is still fixing it; ${when}`
+    : `${owner} is fixing it; ${input.quiet ? when : `next update by ${nextUpdateBy(input.now)}`}`;
+  const tldr = `${broke}. ${promise}. Nothing for you to do.`;
+  return {
+    what: `${input.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || input.title}: we're on it`,
+    tldr,
+    sections: [{ label: "On the card", bullets: [`https://os.joinwestpeek.com/#/work (card ${input.cardId})`] }],
+  };
+}
+
 /** The day a partner is told to expect it: two working days on, named in Central time. Pure. */
 export function etaDay(now: Date): string {
   const day = (d: Date) => d.toLocaleDateString("en-US", { weekday: "long", timeZone: "America/Chicago" });
