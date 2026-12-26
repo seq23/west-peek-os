@@ -181,6 +181,13 @@ it("holds a reply no model could read, or one the check failed, whatever the swi
   expect(sends).toHaveLength(0);
 });
 
+it("holds a reply that passes every gate once auto-send is switched off again", async () => {
+  await approveOneOfKind();
+  await setChiefSwitch(env, wren, "auto_send", false, owner.firmUserId);
+  expect(await chiefReply(env, wren, "switched-off", reply)).toMatchObject({ sent: false, why: ["auto-send is off"] });
+  expect(sends).toHaveLength(0);
+});
+
 it("sends money, a lock-in or the fund deck only on BOTH partners' yes", async () => {
   await approveOneOfKind();
   read.verdict = { ...CLEAN, money_or_lock_in: true };
