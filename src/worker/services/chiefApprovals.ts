@@ -107,7 +107,9 @@ export async function requestChiefApproval(env: Env, input: ApprovalRequest, now
   const pay = input.kind === "pay";
   const preview = input.effect?.kind === "chief_reply" ? input.effect.preview : null;
   const laidOut = preview ? formatExternalEmailApproval(preview) : null;
-  const previewText = laidOut ? `${name} asks you to approve this exact reply. Review and approve, or decline: ${link}\n\n${laidOut.block}` : "";
+  // A new email shares the reply's layout; its action names the correspondence row.
+  const noun = (input.action as { correspondence?: unknown } | null)?.correspondence ? "new email" : "reply";
+  const previewText = laidOut ? `${name} asks you to approve this exact ${noun}. Review and approve, or decline: ${link}\n\n${laidOut.block}` : "";
   const out = await sendPartnerEmail(env, {
     to: approver.email, objectType: "chief_action_approval", objectId: id, firmScope: "west-peek", actorId: input.chief,
     ...(preview ? { externalEmailApproval: preview } : {}),
@@ -122,7 +124,7 @@ export async function requestChiefApproval(env: Env, input: ApprovalRequest, now
           : [`Approve, once: ${link}`, "Opening the link changes nothing; the button on the page does. It works once and for 72 hours."] },
       ],
       details: actionJson,
-      ...(laidOut ? { laidOut: { subject: laidOut.subject.slice(0, 140), text: previewText, html: `<pre>${escapeHtml(previewText)}</pre><p><a href="${escapeHtml(link)}">Review reply</a></p>` } } : {}),
+      ...(laidOut ? { laidOut: { subject: laidOut.subject.slice(0, 140), text: previewText, html: `<pre>${escapeHtml(previewText)}</pre><p><a href="${escapeHtml(link)}">Review ${noun}</a></p>` } } : {}),
     },
   });
   if (!out.sent) {
@@ -205,6 +207,16 @@ export async function handleDecideChiefApproval(ctx: RouteContext): Promise<Resp
   await appendEvent(ctx.env, { eventType: pay && choice === "APPROVE" ? "chief.approval_pay_refused" : `chief.approval_${status.toLowerCase()}`,
     actorType: "firm_user", actorId: tapper.firmUserId, objectType: "chief_action_approval", objectId: row.id, payload: { kind: row.kind, chief: row.chief_id } });
   const name = chiefSessionFor(row.chief_id)?.employee.name ?? "Your chief of staff";
+  // A NEW EMAIL (chiefNewMail.ts): each partner taps their own link; it goes with the last yes that is needed.
+  if (row.effect_kind === "chief_reply" && JSON.parse(row.action_json).correspondence) {
+    const { decideNewMail } = await import("./chiefNewMail");
+    const result = await decideNewMail(ctx.env, row.action_json, status === "APPROVED");
+    if (result === "declined") return htmlPage("Declined", `<h1>Declined</h1><p>${escapeHtml(name)} will keep the email unsent.</p>`);
+    if (result === "waiting") return htmlPage("Recorded", "<h1>Recorded</h1><p>This one needs both partners. It goes when the other partner says yes.</p>");
+    if (result === "stale") return htmlPage("Nothing to do", "<h1>Nothing to do</h1><p>This draft was replaced or already sent. Your tap sent nothing.</p>", 409);
+    return result === "sent" ? htmlPage("Sent", "<h1>Sent</h1><p>The email was accepted for delivery.</p>")
+      : htmlPage("Send unconfirmed", "<h1>Send unconfirmed</h1><p>It could not be confirmed as sent. Check before anyone sends it again.</p>", 502);
+  }
   // A REPLY FROM THE PARTNER'S OWN MAILBOX (chiefReplies.ts) goes the moment it is approved: the tap is the send.
   if (row.effect_kind === "chief_reply") {
     const { decideReply } = await import("./chiefReplies");
