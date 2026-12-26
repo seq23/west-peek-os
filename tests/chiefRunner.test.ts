@@ -60,7 +60,13 @@ describe("chief runner", () => {
             const turn = new Client({ name: "chief-test-turn", version: "1.0.0" });
             await turn.connect(new StdioClientTransport({ command: process.execPath,
               args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
-            try { expect((await turn.listTools()).tools.map((tool) => tool.name)).toEqual([...tools, "browser_act"]); } finally { await turn.close(); }
+            try {
+              const offered = (await turn.listTools()).tools.map((tool) => tool.name);
+              expect(offered).toEqual([...tools, "browser_act"]);
+              // The session runs with dontAsk: a tool it is offered but not allowed is refused when it calls it.
+              const allowed: string[] = JSON.parse(args[args.indexOf("--settings") + 1]!).permissions.allow;
+              expect(offered.filter((name) => !allowed.includes(`mcp__chief__${name}`))).toEqual([]);
+            } finally { await turn.close(); }
             mayChange = false;
             mode = "ACT";
             const acting = new Client({ name: "chief-test-acting", version: "1.0.0" });
