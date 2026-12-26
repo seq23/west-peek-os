@@ -152,6 +152,11 @@ server.registerTool("abandon_run", {
   inputSchema: { card_id: z.string().max(90), run_id: z.string().max(90), reason: z.string().max(600) },
 }, (args) => request("abandon_run", args));
 
+server.registerTool("file_repair", {
+  description: "A card stuck on a fault in the code (a script, a route, a job) that no retry clears: file one repair for Porter. component is the repo file that is wrong (under src/, scripts/ or tests/), observed what happens, expected what should happen, proof what shows it (a log line, the card's error). No emails, links or card ids in them. It is taken up the same cycle and you follow the card daily until it is done; the card keeps its owner.",
+  inputSchema: { card_id: z.string().max(90), component: z.string().max(200), observed: z.string().max(600), expected: z.string().max(600), proof: z.string().max(600) },
+}, (args) => request("file_repair", args));
+
 server.registerTool("read_eml", {
   description: "Read the email a card came from, as the text the OS kept, with approval links and secrets hidden.",
   inputSchema: { card_id: z.string().max(90) },

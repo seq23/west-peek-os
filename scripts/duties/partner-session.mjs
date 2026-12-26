@@ -313,13 +313,70 @@ export function scooterWatchNote(dir, now = Date.now()) {
 export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy",
   "send_reply", "calendar_rsvp", "reminders", "brand_emails", "chief_asks", "schedule_work",
   "hand_to_chief", "daily_mail", "daily_brief", "briefing", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
-  "hand_to_worker", "worker_result", "upload_file"]);
+  "hand_to_worker", "worker_result", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "read_eml"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
 export function carriesSecret(text, env = process.env) {
   return Object.entries(env).some(([name, value]) => /(?:TOKEN|SECRET|KEY|PASSWORD)/.test(name) && typeof value === "string" &&
     value.length >= 12 && text.includes(value));
+}
+
+const nightRepairBin = () => path.join(homedir(), "bin", "night-repair");
+// night-repair is the Mac's own builder: it gets a plain environment, never this session's tokens.
+const plainEnv = () => Object.fromEntries(["HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL"].filter((key) => process.env[key]).map((key) => [key, process.env[key]]));
+export const NIGHT_REPAIR = Object.freeze({
+  run: async (args) => (await runFile(nightRepairBin(), args, { timeout: 60_000, env: plainEnv() })).stdout,
+  // Detached, as scooter-watch starts it: the repair outlives this turn and never merges.
+  start: () => {
+    if (!existsSync(nightRepairBin())) throw new Error("night-repair is not on this Mac");
+    const logs = path.join(homedir(), "Library", "Logs", "night-repair");
+    mkdirSync(logs, { recursive: true });
+    const log = openSync(path.join(logs, "partner-now.log"), "a");
+    const child = spawn(nightRepairBin(), ["partner-now"], { detached: true, stdio: ["ignore", log, log], env: plainEnv() });
+    child.on("error", () => {});
+    child.unref();
+    closeSync(log);
+  },
+});
+
+/** file_repair: the Worker checks the card and saves the follow-up, night-repair takes the note, the Worker records the
+ *  claim. `filed` is true only when night-repair said it has the note and the Worker saved that. */
+async function fileRepair(args, { workspace, signal, env, repair }) {
+  if (env?.WP_OS_JOBS_LANE === "github") {
+    return { ok: false, code: "REPAIR_MAC_ONLY", detail: "Only the Mac can start a repair. Say the repair waits for the Mac; nothing was filed." };
+  }
+  const fields = Object.fromEntries(["component", "observed", "expected", "proof"].map((key) => [key, String(args?.[key] ?? "").trim()]));
+  const note = { card_id: String(args?.card_id ?? ""), ...fields };
+  const asked = await workspace("file_repair", note, signal);
+  if (!asked?.ok) return asked ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
+  const dir = mkdtempSync(path.join(tmpdir(), "wpos-repair-"));
+  let said = "";
+  try {
+    const file = path.join(dir, "repair.json");
+    writeFileSync(file, JSON.stringify([fields]), { mode: 0o600 });
+    said = String(await repair.run(["enqueue-partner", file]));
+  } catch (error) {
+    said = String(error?.stdout ?? "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const taken = /West Peek engineering handoff (accepted|already handled): ([0-9a-f]{24})/.exec(said);
+  if (!taken) {
+    const why = said.split("\n").find((line) => line.startsWith("NAMED STOP")) ?? "night-repair did not take the note";
+    return { ok: false, code: "REPAIR_NOT_FILED", ask_id: asked.ask_id, detail: `${why.slice(0, 300)} The follow-up is saved; nothing was filed.` };
+  }
+  const handled = taken[1] === "already handled";
+  let started = false;
+  if (!handled) {
+    try { repair.start(); started = true; } catch { started = false; }
+  }
+  const recorded = await workspace("file_repair", { ...note, repair_key: taken[2] }, signal);
+  if (!recorded?.ok) {
+    return { ok: false, code: "REPAIR_NOT_RECORDED", night_repair_key: taken[2], detail: "night-repair has the note but the card's record was not saved. Call file_repair again with the same words." };
+  }
+  return { ...recorded, started, detail: handled ? "A builder already took this exact note, or its fix merged. If the card is still stuck, file what is still wrong with new proof."
+    : started ? "Queued and started." : "Queued; it did not start now, so the night run takes it." };
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
@@ -387,6 +444,7 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
       if (started?.ok === true && started.status === "started" && typeof started.id === "string" && !briefings.includes(started.id)) briefings.push(started.id);
       return started ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
     }
+    if (tool === "file_repair") return fileRepair(args, { workspace, signal, env, repair: workerDeps.repair ?? NIGHT_REPAIR });
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
     // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
