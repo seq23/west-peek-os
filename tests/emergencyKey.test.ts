@@ -232,6 +232,14 @@ describe("nothing unread is called off or done", () => {
     expect((await rows())[0]!.on_email_at).not.toBeNull();
   });
 
+  it("sends one on email when two ticks retry it at the same moment", async () => {
+    mailDown = true;
+    await call(DEV, "POST", { on: true });
+    mailDown = false;
+    await Promise.all([sweepEmergencyKey(env), sweepEmergencyKey(env)]);
+    expect(sent).toHaveLength(1);
+  });
+
   it("tries an off email again on the next tick when the send failed", async () => {
     await call(DEV, "POST", { on: true });
     sent.length = 0;
