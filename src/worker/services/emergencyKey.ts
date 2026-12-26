@@ -247,7 +247,7 @@ async function turnOn(env: Env, actor: Actor, now: number): Promise<SwitchResult
   return {
     ok: false,
     detail: typeof off === "object"
-      ? "Boss OS did not confirm a switch-on of 24 hours at most, so it was turned off again."
+      ? "Boss OS did not confirm a switch-on of 24 hours at most, so it is off."
       : `Boss OS did not answer, so it is not known whether the switch is on.${RETRYING}`,
   };
 }
