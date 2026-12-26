@@ -27,7 +27,7 @@ import { isPilot } from "../../shared/tlc/pilot";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
-import { chiefAbandonRun, chiefAnswerBlock, chiefReadEml, chiefReopenCard, chiefRetryCard, type ChiefActor } from "./chiefCards";
+import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
@@ -165,9 +165,14 @@ const answerBlockSchema = leaseSchema.extend({ tool: z.literal("answer_block"), 
   answer: z.string().trim().min(1).max(1000), ruling_card_id: cardId, quote: z.string().trim().min(12).max(500) }).strict() }).strict();
 const abandonRunSchema = leaseSchema.extend({ tool: z.literal("abandon_run"), args: z.object({ card_id: cardId,
   run_id: z.string().trim().min(1).max(200), reason: cardReason }).strict() }).strict();
+const repairText = z.string().trim().min(10).max(600);
+// repair_key is the Mac's (night-repair's own id for the note it took); workspace-mcp never offers it to the model.
+const fileRepairSchema = leaseSchema.extend({ tool: z.literal("file_repair"), args: z.object({ card_id: cardId,
+  component: z.string().trim().min(5).max(200), observed: repairText, expected: repairText, proof: repairText,
+  repair_key: z.string().regex(/^[0-9a-f]{24}$/).optional() }).strict() }).strict();
 const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
 
-const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -230,7 +235,7 @@ async function turnSource(env: Env, input: Lease) {
 /** What a chief may use to unstick a card on the turn the sweep opened for it: a draft pull request, a word to a
  *  partner, the repair passed to the other chief, and the card changes a developer makes by hand (chiefCards.ts).
  *  Everything else still needs the partner's yes. */
-const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief", "retry_card", "reopen_card", "answer_block", "abandon_run"];
+const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair"];
 
 /** The stuck cards the sweep opened this turn for. Read from the sweep's own event, never from the call. */
 async function stuckCardsOfTurn(env: Env, chief: string, input: Lease): Promise<string[]> {
@@ -471,7 +476,7 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   return { decision: "ALLOW", reason: "RULES_PASSED", status: 200, kind };
 }
 
-type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | typeof answerBlockSchema | typeof abandonRunSchema | typeof readEmlSchema>;
+type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | typeof answerBlockSchema | typeof abandonRunSchema | typeof fileRepairSchema | typeof readEmlSchema>;
 
 /** The card verbs (chiefCards.ts). A stuck turn may change only the cards the sweep handed to it. */
 async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: string): Promise<Response> {
@@ -490,13 +495,14 @@ async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: str
   const result = input.tool === "retry_card" ? await chiefRetryCard(ctx.env, actor, input.args)
     : input.tool === "reopen_card" ? await chiefReopenCard(ctx.env, actor, input.args)
     : input.tool === "answer_block" ? await chiefAnswerBlock(ctx.env, actor, input.args)
+    : input.tool === "file_repair" ? await chiefFileRepair(ctx.env, actor, input.args)
     : await chiefAbandonRun(ctx.env, actor, input.args, input.run_id);
   return reply(result.body, result.status);
 }
 
 async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief: string): Promise<Response> {
   try {
-    if (input.tool === "retry_card" || input.tool === "reopen_card" || input.tool === "answer_block" || input.tool === "abandon_run" || input.tool === "read_eml") {
+    if (input.tool === "retry_card" || input.tool === "reopen_card" || input.tool === "answer_block" || input.tool === "abandon_run" || input.tool === "file_repair" || input.tool === "read_eml") {
       return await chiefCardTool(ctx, input, chief);
     }
     if (input.tool === "list_accounts") {
@@ -891,6 +897,6 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     return reply({ ok: true, source: input.tool, evidence: hideApprovalLinks(redactInputs([evidence]).inputs[0]!) });
   } catch {
     return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED"
-      : ["retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml"].includes(input.tool) ? "CARD_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
+      : ["retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "read_eml"].includes(input.tool) ? "CARD_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
   }
 }

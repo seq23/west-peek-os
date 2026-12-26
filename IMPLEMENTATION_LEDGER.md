@@ -8430,6 +8430,13 @@ The approval screen ran the email into one paragraph and did not show the follow
   following it daily, Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
 - UNPROVEN: no live chief turn has used these tools.
 
+## A chief files the repair for a card she cannot clear, and follows it daily (25 Dec 2026)
+
+- Built: the `file_repair` tool (`scripts/duties/partner-session.mjs`, `src/worker/services/chiefCards.ts`), the daily
+  follow-up (`followChiefRepairs` in `src/worker/services/workSweep.ts`), tests in `tests/chiefCards.test.ts`.
+- Not built here: Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
+- UNPROVEN: no live chief turn has filed a repair; night-repair was not run against its real queue.
+
 ## A plan's yes and repos are read by a model before any keyword (25 Dec 2026)
 
 - Her ask: "figure out what just happened with teh tail and scooter's latest ask again ---and find a root fix for all

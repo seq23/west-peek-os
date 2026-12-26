@@ -504,8 +504,8 @@ export async function handStuckToChief(
     a.repairId ? `Repair record ${a.repairId}: a fault in our code or setup, which another try or a partner cannot fix. Cards stopped by the same fault share this id.` : "",
     a.detail ? `What the last try reported:\n${a.detail.slice(0, 3000)}` : "",
     chief === "aie_walker"
-      ? `Do this: it is Scooter's work, so you tail it. Find the cause; hand the fix to Wren for Porter (hand_to_chief), or fix it yourself where it needs nothing of Scooter's accounts;`
-      : `Do this: find the cause; route the fix to Porter (systems and site work) or do it yourself (take_over, then hand_back with the fix in your note);`,
+      ? `Do this: it is Scooter's work, so you tail it. Find the cause; send a fault in the repository's code to Porter with file_repair (hand_to_chief passes Wren what you cannot do), or fix it yourself where it needs nothing of Scooter's accounts;`
+      : `Do this: find the cause; a fault in the repository's code goes to Porter with file_repair; else route the fix to Porter (systems and site work) or do it yourself (take_over, then hand_back with the fix in your note);`,
     `clear any friction in the way (a gate, a missing line, a wrong repo, a seat out of usage); check the card again until it is DONE.`,
     chief === "aie_walker"
       ? `A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. Email Scooter only when the fix truly needs him (his accounts, his yes). You are the tail now.`
@@ -559,7 +559,7 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait)}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
     `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is ${card.state === "BLOCKED" ? "blocked" : "open and not moving"}.`,
     `Their note:\n${parsed.data.words}`,
-    "Find the cause, open the draft pull request for a code or setup fault, and tell the partner what is happening and when to expect it.",
+    "Find the cause, send a fault in the repository's code to Porter with file_repair, and tell the partner what is happening and when to expect it.",
   ].join("\n\n");
   const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope);
   if (!out.ok) return out;
@@ -722,6 +722,59 @@ async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: 
     if (err instanceof WorkCardError && (err.status === 409 || err.status === 403)) return { ok: false, code: "CHIEF_OFF" };
     throw err;
   }
+}
+
+/**
+ * A CHIEF'S REPAIR IS FOLLOWED UNTIL THE CARD IS DONE (25 Dec 2026, full-agents F3). Each open repair ask: a card that
+ * is DONE or CANCELLED closes it, with that as its proof; else, once a day, the chief who asked gets a stuck turn on the
+ * card. The card's owner is never changed and no Porter card is made.
+ */
+export async function followChiefRepairs(env: Env, now: Date): Promise<number> {
+  const { REPAIR_ASK_EVENT } = await import("./chiefCards");
+  const { completeChiefAsk } = await import("./chiefAsks");
+  const asks = await env.WP_OS_DB.prepare(
+    `SELECT a.id, a.chief, a.summary, c.id AS card_id, c.title, c.state, c.firm_scope FROM event_record e
+       JOIN chief_asks a ON a.id = json_extract(e.payload_json, '$.ask_id') JOIN work_card c ON c.id = e.object_id
+      WHERE e.object_type = 'work_card' AND e.event_type = ?1 AND a.status IN ('OPEN', 'WAITING')
+        AND (c.state IN ('DONE', 'CANCELLED') OR a.next_chase_at <= ?2)
+      ORDER BY a.next_chase_at`,
+  ).bind(REPAIR_ASK_EVENT, now.toISOString()).all<{ id: string; chief: string; summary: string; card_id: string; title: string; state: string; firm_scope: string }>();
+  const dayAgo = new Date(now.getTime() - 24 * 3600_000).toISOString();
+  let n = 0;
+  for (const ask of asks.results ?? []) {
+    const chief = `aie_${ask.chief}`;
+    if (ask.state === "DONE" || ask.state === "CANCELLED") {
+      await completeChiefAsk(env, chief, { id: ask.id, proof: `Card ${ask.card_id} is ${ask.state}.` }, now);
+      continue;
+    }
+    // The cap is on turns filed, never on asks read: skipped asks must not crowd out a due one.
+    if (n >= 20) continue;
+    // A stuck turn already open for this chief, or one handed in the last day, is today's follow-up.
+    const tailed = await env.WP_OS_DB.prepare(
+      `SELECT 1 AS x FROM event_record e LEFT JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
+        WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
+          AND (json_extract(e.payload_json, '$.at') > ?3
+            OR (json_extract(e.payload_json, '$.to') = ?2 AND t.state NOT IN ('DONE', 'CANCELLED'))) LIMIT 1`,
+    ).bind(ask.card_id, chief, dayAgo).first();
+    if (tailed) continue;
+    // Only waiting on a partner who already holds the preview email: a turn now would ask them a second time.
+    if (await (await import("./webPropertyChange")).previewAskStands(env, ask.card_id).catch(() => null)) continue;
+    const words = [
+      `REPAIR FOLLOW-UP — yours until the card is DONE. "${ask.title}" (${ask.card_id}) is ${ask.state === "BLOCKED" ? "still blocked" : "not done yet"}.`,
+      ask.summary,
+      "Do this: read the card. If the repair has landed, retry_card. If no repair id is named above, file it with file_repair. Never move the card to another owner.",
+    ].join("\n\n");
+    const out = await fileChiefTurnOnce(env, chief, `Repair: ${ask.title}`, words, ask.firm_scope);
+    if (!out.ok) continue;
+    await appendEvent(env, {
+      eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: ask.card_id,
+      firmScope: ask.firm_scope, payload: { to: chief, at: now.toISOString(), ok: true, chief_card: out.card, repair_ask: ask.id },
+    });
+    await env.WP_OS_DB.prepare("UPDATE chief_asks SET next_chase_at = ?2 WHERE id = ?1")
+      .bind(ask.id, new Date(now.getTime() + 24 * 3600_000).toISOString()).run();
+    n++;
+  }
+  return n;
 }
 
 async function employeeName(env: Env, id: string | null): Promise<string> {
@@ -1256,6 +1309,7 @@ export async function sweepTick(
   const started = clock();
   const sweep = { leaseRenewMs: options.leaseRenewMs };
   const results: SweepResult[] = [await sweepOnce(env, now, runners, sweep)];
+  await followChiefRepairs(env, now).catch((error: unknown) => console.error("work_sweep: chief repair follow-up failed", error));
   await ringChiefs(env, now).catch(() => 0);
   // A failed send of the held developer alarms is recorded, never swallowed: the nine-hour ceiling runs through it.
   await sendHeldStuckAlarms(env, now).catch(async (error: unknown) => {

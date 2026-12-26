@@ -12,6 +12,10 @@ import { appendEvent } from "../src/worker/events";
 import { blockCard } from "../src/worker/services/blocks";
 import { PARTNERS } from "../src/shared/registry/partners";
 import type { Env } from "../src/worker/env";
+import { followChiefRepairs } from "../src/worker/services/workSweep";
+import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { chiefToolCall } from "../scripts/duties/partner-session.mjs";
+import { readFileSync } from "node:fs";
 
 const sequoia = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
@@ -345,5 +349,230 @@ describe("read_eml", () => {
     const lost = await card();
     await mail(lost, scooter.email, "gone", { keep: false });
     expect(await call(session, "read_eml", { card_id: lost })).toMatchObject({ status: 502, body: { code: "EMAIL_COULD_NOT_BE_READ" } });
+  });
+});
+
+
+/** Full-agents F3: a card retry_card cannot clear becomes one repair, claimed at once and followed daily until DONE. */
+describe("file_repair and its follow-up", () => {
+  const words = {
+    component: "src/worker/services/workSweep.ts",
+    observed: "The card stops at the same step on every retry.",
+    expected: "The card finishes once the missing file is there.",
+    proof: "Card events show two retries and the same stop.",
+  };
+  const file = (session: Parameters<typeof call>[0], cardId: string, extra: Record<string, unknown> = {}) =>
+    call(session, "file_repair", { card_id: cardId, ...words, ...extra });
+  const later = (hours: number) => new Date(Date.now() + hours * 3600_000);
+  const asksFor = async (cardId: string) =>
+    (await env.WP_OS_DB.prepare("SELECT id, chief, status, next_chase_at FROM chief_asks WHERE work_card_id = ?1").bind(cardId)
+      .all<{ id: string; chief: string; status: string; next_chase_at: string }>()).results ?? [];
+  const porterCards = async () =>
+    (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE owner_id = 'aie_porter'").first<{ n: number }>())!.n;
+
+  it("saves one follow-up before anything is filed, however often it is called", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    const session = await turn();
+    const first = await file(session, stuck);
+    expect(first.body).toMatchObject({ ok: true, card_id: stuck, filed: false });
+    await file(session, stuck);
+    const asks = await asksFor(stuck);
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.id).toBe(first.body.ask_id);
+    expect(await events(stuck, "work_card.porter_repair_opened")).toHaveLength(0);
+  });
+
+  it("refuses a finished card and a component that is not a repo file", async () => {
+    const session = await turn();
+    const done = await card({ state: "DONE" });
+    expect((await file(session, done)).body.code).toBe("CARD_IS_NOT_STUCK");
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    for (const component of ["docs/OPERATIONS.md", "src/../etc/passwd"]) {
+      expect((await file(session, stuck, { component })).body.code).toBe("COMPONENT_NOT_A_REPO_FILE");
+    }
+    expect(await asksFor(stuck)).toHaveLength(0);
+    expect(await asksFor(done)).toHaveLength(0);
+  });
+
+  it("records the filing and the claim once, and the card keeps its owner", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    const session = await turn();
+    const before = await porterCards();
+    const key = "0123456789abcdef01234567";
+    const first = await file(session, stuck, { repair_key: key });
+    expect(first.body).toMatchObject({ ok: true, filed: true, repair_id: `rep_${key}`, night_repair_key: key });
+    await file(session, stuck, { repair_key: key });
+    expect(await events(stuck, "work_card.porter_repair_opened")).toHaveLength(1);
+    const claims = await events(stuck, "work_card.porter_repair_claimed");
+    expect(claims).toHaveLength(1);
+    expect(claims[0]!.payload).toMatchObject({ night_repair_key: key, claimed_by: "aie_wren" });
+    const owner = await env.WP_OS_DB.prepare("SELECT owner_id FROM work_card WHERE id = ?1").bind(stuck).first<{ owner_id: string }>();
+    expect(owner!.owner_id).toBe("aie_porter");
+    expect(await porterCards()).toBe(before);
+  });
+
+  it("follows the card daily with a turn that may retry it, until it is done", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    await file(await turn(), stuck);
+    const handed = () => events(stuck, "work_card.stuck_chief_handed");
+
+    await followChiefRepairs(env, later(1));
+    expect(await handed()).toHaveLength(0);
+
+    await followChiefRepairs(env, later(25));
+    const first = await handed();
+    expect(first).toHaveLength(1);
+    expect(first[0]!.payload).toMatchObject({ to: "aie_wren", repair_ask: (await asksFor(stuck))[0]!.id });
+    const chiefCard = first[0]!.payload.chief_card as string;
+
+    // The turn is still open a day later: no second one.
+    await followChiefRepairs(env, later(50));
+    expect(await handed()).toHaveLength(1);
+
+    // The real queueing step parks the turn, as the sweep does; only the Mac's claim is stood in for.
+    await runPartnerSessionCard(env, (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(chiefCard).first()) as never);
+    const own = await env.WP_OS_DB.prepare("SELECT current_run_id AS id FROM partner_session WHERE work_card_id = ?1").bind(chiefCard).first<{ id: string }>();
+    expect(own!.id).toBeTruthy();
+    await run("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1", own!.id, device, new Date().toISOString());
+    const out = await retry({ run_id: own!.id, device_id: device, attempt_count: 1 }, stuck);
+    expect(out.body.ok, JSON.stringify(out.body)).toBe(true);
+
+    await run("UPDATE work_card SET state = 'BLOCKED' WHERE id = ?1", stuck);
+    await run("UPDATE work_card SET state = 'DONE' WHERE id = ?1", chiefCard);
+    await followChiefRepairs(env, later(75));
+    expect(await handed()).toHaveLength(2);
+
+    await run("UPDATE work_card SET state = 'DONE' WHERE id = ?1", stuck);
+    await followChiefRepairs(env, later(100));
+    expect(["OPEN", "WAITING"]).not.toContain((await asksFor(stuck))[0]!.status);
+    expect(await handed()).toHaveLength(2);
+  });
+
+  it("follows a card that is stuck again after its first repair closed", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    const session = await turn();
+    const first = await file(session, stuck);
+    await run("UPDATE work_card SET state = 'DONE' WHERE id = ?1", stuck);
+    await followChiefRepairs(env, later(1));
+
+    await run("UPDATE work_card SET state = 'BLOCKED' WHERE id = ?1", stuck);
+    const again = await file(session, stuck);
+    expect(again.body.ask_id).not.toBe(first.body.ask_id);
+    await followChiefRepairs(env, later(25));
+    const handed = await events(stuck, "work_card.stuck_chief_handed");
+    expect(handed).toHaveLength(1);
+    expect(handed[0]!.payload).toMatchObject({ repair_ask: again.body.ask_id });
+  });
+
+  it("reaches a due repair behind twenty that are skipped", async () => {
+    const session = await turn();
+    const at = later(25);
+    for (let i = 0; i < 20; i++) {
+      const skipped = await blocked("stopped_part_way", "SEQUOIA");
+      await file(session, skipped);
+      await appendEvent(env, {
+        eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card",
+        objectId: skipped, firmScope: "west-peek", payload: { to: "aie_wren", ok: true, at: new Date(at.getTime() - 3600_000).toISOString() },
+      });
+    }
+    const due = await blocked("stopped_part_way", "SEQUOIA");
+    await file(session, due);
+    // Oldest first: the due one is read after all twenty skipped ones.
+    await run("UPDATE chief_asks SET next_chase_at = ?2 WHERE work_card_id = ?1", due, new Date(at.getTime() - 1000).toISOString());
+    await followChiefRepairs(env, at);
+    expect(await events(due, "work_card.stuck_chief_handed")).toHaveLength(1);
+  });
+
+  it("adds no follow-up while the card only waits on a partner who holds the preview email", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    await file(await turn(), stuck);
+    const green = new Date().toISOString();
+    await run("UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', block_reason = 'a_question_for_you', block_needed = 'PREVIEW READY. Look at it here.' WHERE id = ?1", stuck);
+    await run(
+      `INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, pr_url, branch, check_state, check_green_at, preview_url, publish_ready, preview_only)
+       VALUES (?1, 'fixture-site', 'example.com', 'a page', 'BUILD', 'https://example.com/pr/1', 'work/fixture', 'GREEN', ?2, 'https://example.com/preview', 0, 1)`,
+      stuck, green,
+    );
+    await run("INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, sent) VALUES (?1, ?2, 'PREVIEW', ?3, 'partner@example.com', 1)", `wcn_${stuck}`, stuck, green);
+
+    await followChiefRepairs(env, later(25));
+    expect(await events(stuck, "work_card.stuck_chief_handed")).toHaveLength(0);
+
+    // The send failed, so nobody was asked: the chief gets the follow-up.
+    await run("UPDATE work_card_notice SET sent = 0 WHERE work_card_id = ?1 AND kind = 'PREVIEW'", stuck);
+    await followChiefRepairs(env, later(26));
+    expect(await events(stuck, "work_card.stuck_chief_handed")).toHaveLength(1);
+  });
+
+  it("adds no follow-up when a stuck turn was already handed in the last day", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    await file(await turn(), stuck);
+    const at = later(25);
+    await appendEvent(env, {
+      eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card",
+      objectId: stuck, firmScope: "west-peek", payload: { to: "aie_wren", ok: true, at: new Date(at.getTime() - 3600_000).toISOString() },
+    });
+    await followChiefRepairs(env, at);
+    expect(await events(stuck, "work_card.stuck_chief_handed")).toHaveLength(1);
+  });
+
+  describe("on the Mac", () => {
+    const key = "89abcdef0123456789abcdef";
+    async function onMac(said: string, macEnv: Record<string, string> = {}, recordLost = false) {
+      const session = await turn();
+      const stuck = await blocked("stopped_part_way", "SEQUOIA");
+      const rows: unknown[] = [];
+      let started = 0;
+      const repair = {
+        run: (args: string[]) => {
+          expect(args[0]).toBe("enqueue-partner");
+          rows.push(JSON.parse(readFileSync(args[1]!, "utf8")));
+          return said;
+        },
+        start: () => { started += 1; },
+      };
+      const door = chiefToolCall(async (tool: string, a: unknown) => recordLost && (a as Record<string, unknown>).repair_key
+        ? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" }
+        : (await call(session, tool, a as Record<string, unknown>)).body,
+        { card: { id: stuck } }, macEnv, new AbortController().signal, undefined, undefined, undefined, undefined, { repair });
+      const out = (await door("file_repair", { card_id: stuck, ...words })) as Record<string, any>;
+      return { out, rows, started, stuck };
+    }
+
+    it("queues the note, starts the builder and records the key on the card", async () => {
+      const got = await onMac(`West Peek engineering handoff accepted: ${key}`);
+      expect(got.out).toMatchObject({ ok: true, filed: true, night_repair_key: key, started: true });
+      expect(got.rows).toEqual([[words]]);
+      expect(got.started).toBe(1);
+      expect(await events(got.stuck, "work_card.porter_repair_claimed")).toHaveLength(1);
+    });
+
+    it("does not start a builder for a note one already took", async () => {
+      const got = await onMac(`West Peek engineering handoff already handled: ${key}`);
+      expect(got.out).toMatchObject({ ok: true, filed: true, started: false });
+      expect(got.started).toBe(0);
+    });
+
+    it("says nothing was filed when night-repair refuses the note", async () => {
+      const got = await onMac("NAMED STOP [INVALID] proof is missing");
+      expect(got.out).toMatchObject({ ok: false, code: "REPAIR_NOT_FILED" });
+      expect(got.started).toBe(0);
+      expect(await events(got.stuck, "work_card.porter_repair_claimed")).toHaveLength(0);
+      expect(await asksFor(got.stuck)).toHaveLength(1);
+    });
+
+    it("does not say filed when night-repair has the note but the card's record was not saved", async () => {
+      const got = await onMac(`West Peek engineering handoff accepted: ${key}`, {}, true);
+      expect(got.out).toMatchObject({ ok: false, code: "REPAIR_NOT_RECORDED", night_repair_key: key });
+      expect(got.out.filed).toBeUndefined();
+      expect(await events(got.stuck, "work_card.porter_repair_claimed")).toHaveLength(0);
+      expect(await asksFor(got.stuck)).toHaveLength(1);
+    });
+
+    it("refuses on the GitHub runner, which has no night-repair", async () => {
+      const got = await onMac(`West Peek engineering handoff accepted: ${key}`, { WP_OS_JOBS_LANE: "github" });
+      expect(got.out).toMatchObject({ ok: false, code: "REPAIR_MAC_ONLY" });
+      expect(got.rows).toHaveLength(0);
+    });
   });
 });
