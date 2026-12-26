@@ -105,6 +105,16 @@ route through `authorize()`), self-tests its
 own detection against synthetic violations, and verifies the generated seed SQL is
 current.
 
+### A chief's new email (Wren and Walker, 25 Dec 2026)
+
+Real mail, not the simulated adapter: `chiefCorrespondence.ts` sends it through Gmail. A chief may prepare one from
+any turn. At prepare, a model reads it (`src/worker/services/chiefNewMail.ts`, `outboundGate.ts`). It goes with no tap
+only when the read says it passed, it is not money or a lock-in, no LP is named or involved, it is not the first of its
+kind, and Auto-send is on for that chief; `authorize()` then writes the receipt from that read and checks it again at
+send. Anything else waits for a partner. Money or lock-ins need both partners' yes, the same partner twice counts once,
+and a declined draft never goes. No model reading means it waits for both. The partner gets the words and how to stop
+the next one; a sent email cannot be recalled.
+
 ## Privacy visibility
 
 `RESTRICTED`, `LP_PRIVATE`, `MNPI_SENSITIVE`, `BANKING_RESTRICTED` captures and work

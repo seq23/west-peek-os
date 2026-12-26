@@ -547,11 +547,10 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const source = await turnSource(ctx.env, input);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       const watch = source === "SCHEDULE" && await isWatchTurn(ctx.env, chief, card ?? null);
-      // A reply is written on the partner's ask (their email or page message), or by the watch they switched on, where
-      // the same sending policy applies. Never on a daily session, a hand-off or another agent's request.
-      if (!watch && (source !== "EMAIL" && source !== "PAGE")) return refused("PARTNER_TASK_REQUIRED", 403);
-      if (!watch && !chiefMayChange(chief, source)) return refused("PARTNER_YES_REQUIRED", 403);
-      const bound = watch ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { tool: "send_reply", message_id: input.args.message_id, body: await sha256(input.args.body) });
+      // Any turn may write a reply (her ruling, 25 Dec 2026): chiefReply's outgoing gates hold money, LPs and the first of
+      // each kind. On a partner's own ask (email or page), Walker's still spends Scooter's yes, once.
+      const asked = source === "EMAIL" || source === "PAGE";
+      const bound = !asked ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { tool: "send_reply", message_id: input.args.message_id, body: await sha256(input.args.body) });
       if (bound.refusal) return refused(bound.refusal, 403);
       if (!card) { await releaseYes(ctx.env, input, bound); return refused("PARTNER_TASK_REQUIRED", 403); }
       const result = await chiefReply(ctx.env, chief, card, input.args, { watch });
@@ -698,8 +697,9 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     }
     if (input.tool === "correspondence") {
       const source = await turnSource(ctx.env, input);
-      if (source !== "EMAIL" && source !== "PAGE") return refused("PARTNER_TASK_REQUIRED", 403);
-      const bound = await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
+      // New mail from any turn, gated in chiefCorrespondence; Walker's yes is spent only on a partner's own ask.
+      const asked = source === "EMAIL" || source === "PAGE";
+      const bound = !asked ? { messageId: null, refusal: null } : await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
       if (bound.refusal) return refused(bound.refusal, 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id=?1").bind(input.run_id).first<string>("work_card_id");
       if (!card) { await releaseYes(ctx.env, input, bound); return refused("PARTNER_TASK_REQUIRED", 403); }

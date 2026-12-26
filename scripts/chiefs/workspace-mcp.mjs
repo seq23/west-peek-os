@@ -207,7 +207,7 @@ server.registerTool("upload_file", {
 }, (args) => request("upload_file", args));
 
 server.registerTool("correspondence", {
-  description: "Prepare an email to somebody outside the firm, from the firm's info mailbox, for a partner-authorized task. To answer a message in that mailbox, give its Gmail message id as reply_to_message. Never request money, impersonate a partner, or send unrelated mail. prepare requires to, subject and text. The exact message waits for the existing approval and outside-email permissions. send uses the returned id after approval. A receipt with sent=true confirms delivery; DELIVERY_UNCONFIRMED requires investigation, never a replacement send.",
+  description: "Prepare an email to somebody outside the firm, from the firm's info mailbox, as part of your own work. To answer a message in that mailbox, give its Gmail message id as reply_to_message. Never request money, impersonate a partner, or send unrelated mail. prepare requires to, subject and text. The outgoing gates decide: it goes on send if they pass and Auto-send is on; otherwise it waits for a partner, and money or lock-ins need both. send uses the returned id. A receipt with sent=true confirms delivery; DELIVERY_UNCONFIRMED requires investigation, never a replacement send.",
   inputSchema: {
     op: z.enum(["prepare", "send"]),
     to: z.string().email().optional(), subject: z.string().max(160).optional(),

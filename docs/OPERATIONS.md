@@ -295,6 +295,11 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - A run whose `attachments_json` cannot be read is UNKNOWN: never stamped cleared, never offered to a device, skipped
   by the sweep; the lifecycle rule removes its files.
 
+- **A chief's new email** (`docs/AUTHORITY_MODEL.md`): held or sent by the outgoing check, logged in the partner's daily
+  "email sent today" note, and stopped by turning off Auto-send replies on the chief's page. It reuses the
+  `chief_reply` effect kind in the gate's records; the gate's answer is kept on `chief_correspondence`
+  (`migrations/0356_chief_new_mail_gate.sql`). `state` stays `PREPARED` while it waits.
+
 ## Tests
 
 - **Wall-clock fixtures.** `inQuietHours` (`services/notifications.ts`) treats `end` as exclusive,
