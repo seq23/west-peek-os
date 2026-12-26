@@ -280,7 +280,7 @@
         "state": "missing",
         "due": "2027-01-15",
         "loop_title": "Wren and Walker: write new facts to the company brains",
-        "why": "They keep notes about each partner (partner_memory) and read a brain briefing; neither chief can write a new fact to a company brain."
+        "why": "remember_fact now keeps an add-only company fact inside West Peek OS and both chiefs read it, but it is not in the company brain: the brains live in Boss OS and West Peek OS has no door that writes to them."
       },
       "partner_memory": {
         "state": "have",
@@ -377,10 +377,22 @@
         "why": "The worker's instructions name ~/bin/land on the Mac, but nothing proves a chief has landed and checked a deploy, approve_pull_request still waits for a partner's yes, and a run on GitHub has no ~/bin/land."
       },
       "live_data_write": {
-        "state": "missing",
-        "due": "2027-01-15",
-        "loop_title": "Wren and Walker: a listed, add-only write tool for live data",
-        "why": "No tool of theirs adds rows to live data through a listed, add-only door."
+        "state": "have",
+        "note": "live_data_add, on a partner's turn only: one kind of row so far (a sponsor lead). It only inserts, never changes a row",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefWrites.ts",
+            "shows": "export const LIVE_DATA_KINDS"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "tool: z.literal(\"live_data_add\")"
+          },
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"live_data_add\""
+          }
+        ]
       }
     },
     "Walker": {
@@ -563,7 +575,7 @@
         "state": "missing",
         "due": "2027-01-15",
         "loop_title": "Wren and Walker: write new facts to the company brains",
-        "why": "They keep notes about each partner (partner_memory) and read a brain briefing; neither chief can write a new fact to a company brain."
+        "why": "remember_fact now keeps an add-only company fact inside West Peek OS and both chiefs read it, but it is not in the company brain: the brains live in Boss OS and West Peek OS has no door that writes to them."
       },
       "partner_memory": {
         "state": "have",
@@ -660,10 +672,22 @@
         "why": "The worker's instructions name ~/bin/land on the Mac, but nothing proves a chief has landed and checked a deploy, approve_pull_request still waits for a partner's yes, and a run on GitHub has no ~/bin/land."
       },
       "live_data_write": {
-        "state": "missing",
-        "due": "2027-01-15",
-        "loop_title": "Wren and Walker: a listed, add-only write tool for live data",
-        "why": "No tool of theirs adds rows to live data through a listed, add-only door."
+        "state": "have",
+        "note": "live_data_add, on a partner's turn only: one kind of row so far (a sponsor lead). It only inserts, never changes a row",
+        "proof": [
+          {
+            "path": "src/worker/services/chiefWrites.ts",
+            "shows": "export const LIVE_DATA_KINDS"
+          },
+          {
+            "path": "src/worker/services/chiefTools.ts",
+            "shows": "tool: z.literal(\"live_data_add\")"
+          },
+          {
+            "path": "scripts/duties/partner-session.mjs",
+            "shows": "\"live_data_add\""
+          }
+        ]
       }
     }
   }

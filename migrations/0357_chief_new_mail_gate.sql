@@ -11,4 +11,4 @@ ALTER TABLE chief_correspondence ADD COLUMN auto_effect_id TEXT;
 ALTER TABLE chief_correspondence ADD COLUMN needs_yes TEXT;
 ALTER TABLE chief_correspondence ADD COLUMN sent_at TEXT;
 
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0356_chief_new_mail_gate');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0357_chief_new_mail_gate');
