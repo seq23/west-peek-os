@@ -314,6 +314,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   it is held open for a day, and each new ring of the same wait starts a fresh session on it
   (`services/workSweep.ts` `handStuckToChief`). Every STUCK alert to the developer also gives Wren a full turn
   (`stuckAlarmReachesWren`), except about a turn of Wren's own.
+- **A merged pull request releases its blocked card in any phase** (26 Dec 2026; `releaseMergedLandings`,
+  `services/webPropertyChange.ts`). Every work sweep asks GitHub about up to 50 blocked, unheld, green web-change
+  cards. A card whose record can take the merge (a partner's yes or force, or a publish-ready change with no preview
+  step, `recordCanTakeMerge`) is re-opened and finished. A card without one is never given a made-up yes: the chief of
+  staff is handed it once (event `web_property_change.merged_without_yes`) to check it is live and close it with a
+  hand-back naming the pull request, the merge commit and the partner whose words took it live. A card outside the
+  landing step with a partner's change still to be built is left alone.
 - **The chiefs' daily check (`prepareChiefWatch`, `src/worker/services/chiefWatch.ts`).** Before Wren's and Walker's daily session, code reads the records and puts them in the session input: sponsor emails owed and unsent with the true cause (`judgeSponsor`, `src/shared/work/chiefWatch.ts`), every paused job with its reason, who and since when (none on record is a fault to fix that day), whether Walker ran on the last working day, the partners' open asks, and on the first session of the month the hostile review of every running plan. A read that fails is a named stop (`[SPONSOR_STATE_UNREAD]`, `[ASKS_UNREAD]`), never "fine".
 - **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.
 - **Walker's daily check runs with reminders off.** Migration `0346` switches the job on; the reminder switch is separate and stays off.
