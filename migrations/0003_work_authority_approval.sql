@@ -194,6 +194,8 @@ INSERT OR IGNORE INTO action_type (key, name, description, is_external_effect, i
   ('ai_employee.tool_scope.grant', 'Grant AI tool scope', 'Grant a tool to an AI employee. An employee can never grant scope to itself.', 0, 0),
   ('ai_output.accept', 'Accept quarantined AI output', 'Promote a quarantined external-provider AI output into governed state (human only).', 0, 0),
   ('image.generate', 'Generate an image', 'Turn a prompt into a picture and file it in Documents. Nothing leaves the firm but the prompt; publishing the result is a separate, approved act.', 0, 0),
+  ('emergency_key.turn_on', 'Turn on the emergency Claude key', 'Ask Boss OS to allow West Peek OS to use the developer''s own Claude key, 24 hours at most. The developer only, acting herself; never an AI or system actor.', 0, 0),
+  ('emergency_key.turn_off', 'Turn off the emergency Claude key', 'Ask Boss OS to stop West Peek OS using the developer''s own Claude key. Open to the system tick, so it can always be switched off.', 0, 0),
   ('deliverable.deliver', 'Hand over a deliverable', 'Record something an employee produced — a brief, a review, a research packet — and file a copy in Documents.', 0, 0),
   ('deliverable.email_self', 'Email a deliverable to a partner', 'Send a deliverable to a Managing Partner''s own registered address. Cannot reach any address outside the firm.', 0, 0),
   ('document.upload', 'Upload document', 'Store a governed document binary in R2 with D1 metadata/provenance and a SHA-256 version row.', 0, 0),
