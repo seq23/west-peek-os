@@ -4,7 +4,9 @@ import { parseDecision } from "../src/shared/work/employeeLoop";
 import type { Env } from "../src/worker/env";
 import { chiefAccountGate, chiefAccountList, chiefGoogleAccess } from "../src/worker/services/chiefAccounts";
 import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence";
-import { chiefRetryCard } from "../src/worker/services/chiefCards";
+import { ANSWERED_CARD_EVENT, closeAnsweredEmailCards } from "../src/worker/services/answeredEmailCards";
+import { chiefReopenCard, chiefRetryCard } from "../src/worker/services/chiefCards";
+import { sweepWaitsOnTick } from "../src/worker/services/jobs";
 import { STOP_LINE, asksUsToStop } from "../src/worker/services/outsideStop";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { decideApproval } from "../src/worker/services/approvals";
@@ -72,7 +74,7 @@ beforeAll(async () => {
       const matches = mailbox.filter((m) => !query?.startsWith("rfc822msgid:") || query === `rfc822msgid:${headersOf(m)["Message-ID"]}`);
       return Response.json({ messages: matches.sort((a, b) => b.at - a.at).map((m) => ({ id: m.id, threadId: `thread-${m.id}` })) });
     }
-    if (path === "threads/thread-capture-01" && url.searchParams.get("format") === "metadata" && threadMetadata) {
+    if (/^threads\/thread-(?:capture|refused)-\d+$/.test(path) && url.searchParams.get("format") === "metadata" && threadMetadata) {
       return Response.json(threadMetadata);
     }
     const m = mailbox.find((x) => `messages/${x.id}` === path);
@@ -242,6 +244,110 @@ it("flags an exact reply from the info mailbox for review when an unclear email 
   });
   expect(await t.db.prepare("SELECT state FROM work_card WHERE id = ?1").bind(card.id).first("state")).toBe("BLOCKED");
   expect(sent).toHaveLength(0);
+});
+
+describe("an unclear email card whose sender already has our reply closes itself", () => {
+  const domain = owner.email.split("@")[1]!;
+  const refused = `mx.google.com; dkim=fail header.i=@${domain}; spf=fail smtp.mailfrom=${scooter.email}; dmarc=fail header.from=${domain}`;
+  const wren = { id: "aie_wren", name: "Wren", firmScope: "west-peek", onlyFor: null, stuckCards: [] };
+  const listed = (fields: Record<string, string>) => Object.entries(fields).map(([name, value]) => ({ name, value }));
+  const meta = (m: Fake) => ({ id: m.id, internalDate: String(m.at), payload: { headers: listed(headersOf(m)) } });
+  const reply = (id: string, answers: string, more: Record<string, string> = {}, label = "SENT") => ({
+    id, labelIds: [label], internalDate: String(Date.now()),
+    payload: { headers: listed({ From: front, To: `Scooter <${scooter.email}>`, "In-Reply-To": answers, ...more }) },
+  });
+  const state = (id: string) => t.db.prepare("SELECT state FROM work_card WHERE id = ?1").bind(id).first<string>("state");
+  const block = async (id: string) => {
+    const c = (await t.db.prepare("SELECT id, title, firm_scope, owner_id FROM work_card WHERE id = ?1").bind(id).first<{ id: string; title: string; firm_scope: string; owner_id: string }>())!;
+    await blockCard(env, c, { reason: "a_question_for_you", trying: "Route the message", employee: "Porter", who: "SEQUOIA", detail: "Who should handle this?" });
+  };
+  const pass = () => closeAnsweredEmailCards(env, NOW);
+  /** Through the real door: a partner's email that fails the sender check, so nothing of it is stored. */
+  const arrive = async (...mails: Array<{ id: string; subject: string }>) => {
+    const start = Date.now();
+    kv.set("info_inbox:cursor_ms", String(start - 1000));
+    mailbox = mails.map((m, i) => ({ ...m, at: start + i, from: scooter.email, body: "Can you confirm the room?", extra: { "Authentication-Results": refused } }));
+    expect((await sweepInfoInbox(env, NOW)).map((o) => o.did)).toEqual(mails.map(() => "worked"));
+    const made = (await t.db.prepare("SELECT id FROM work_card WHERE title = ?1 ORDER BY created_at, id").bind(`Unclear email: ${mails[0]!.subject}`).all<{ id: string }>()).results!;
+    for (const c of made) {
+      expect(await t.db.prepare("SELECT 1 AS x FROM inbound_message WHERE work_card_id = ?1").bind(c.id).first(), "a refused email is never stored").toBeNull();
+      await block(c.id);
+    }
+    return made.map((c) => c.id);
+  };
+
+  it("closes on the exact sent reply though the email was never stored, and on nothing less", async () => {
+    const [card] = await arrive({ id: "refused-01", subject: "Room for the panel" });
+    const original = mailbox[0]!;
+    const originalId = headersOf(original)["Message-ID"]!;
+    const stays = async (why: string, ...others: unknown[]) => {
+      threadMetadata = { messages: [meta(original), ...others] };
+      expect(await pass(), why).toEqual({ closed: [], unread: [] });
+      expect(await state(card!), why).toBe("BLOCKED");
+    };
+    await stays("no reply at all");
+    await stays("a draft", reply("draft-02", originalId, {}, "DRAFT"));
+    await stays("a reply to another message", reply("other-02", "<other@example.test>"));
+    await stays("a note about it to somebody else", reply("aside-02", originalId, { To: owner.email }));
+    await stays("an automatic reply", reply("robot-02", originalId, { "Auto-Submitted": "auto-replied" }));
+
+    threadMetadata = { messages: [meta(original), reply("aside-02", originalId, { To: owner.email }), reply("answer-02", originalId)] };
+    googleDown = true;
+    expect((await pass()).unread, "Google down is not 'no reply'").toEqual([expect.stringContaining("503")]);
+    googleDown = false;
+    await t.db.prepare("UPDATE work_card SET held_at = '2026-12-14T00:00:00.000Z', held_by = 'fu_sequoia_taylor', held_reason = 'Fixture hold' WHERE id = ?1").bind(card).run();
+    expect((await pass()).closed, "a held card is left alone").toEqual([]);
+    await t.db.prepare("UPDATE work_card SET held_at = NULL, held_by = NULL, held_reason = NULL WHERE id = ?1").bind(card).run();
+
+    const results: Array<{ job_key: string; status: string; summary: string }> = [];
+    await sweepWaitsOnTick(env, NOW, results);
+    expect(results.find((r) => r.job_key === "_answered_email_cards")).toMatchObject({ status: "SWEPT", summary: expect.stringContaining(card!) });
+    expect(await state(card!)).toBe("DONE");
+    const event = await t.db.prepare("SELECT payload_json FROM event_record WHERE object_id = ?1 AND event_type = ?2").bind(card, ANSWERED_CARD_EVENT).first<string>("payload_json");
+    expect(JSON.parse(event!)).toMatchObject({ proofs: [{ source: "info_mailbox", reply_id: "answer-02", thread_id: "thread-refused-01", original_stored: false }], before: { block_reason: "a_question_for_you" } });
+    expect(await t.db.prepare("SELECT description FROM work_card WHERE id = ?1").bind(card).first("description")).toContain("Gmail message answer-02");
+    expect(sent).toHaveLength(0);
+
+    expect((await chiefReopenCard(env, wren, { card_id: card!, reason: "It asked for more." })).status).toBe(200);
+    await block(card!);
+    expect((await pass()).closed, "a card somebody reopened is not closed over them").toEqual([]);
+  });
+
+  it("stays blocked when a second unkept email joined the card and only one was answered", async () => {
+    const cards = await arrive({ id: "refused-11", subject: "Quick question" }, { id: "refused-12", subject: "Quick question" });
+    expect(cards, "the second email joined the first one's card").toHaveLength(1);
+    threadMetadata = { messages: [meta(mailbox[0]!), reply("answer-11", headersOf(mailbox[0]!)["Message-ID"]!)] };
+    expect(await pass()).toEqual({ closed: [], unread: [] });
+  });
+
+  it("closes on a chief's reply recorded as sent, never on one still waiting", async () => {
+    const [card] = await arrive({ id: "refused-21", subject: "Guest list" });
+    await t.db.prepare(`INSERT INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json, to_json, cc_json, subject, body, state, gmail_id)
+      VALUES ('crp_fixture', 'aie_wren', 'wc_other', ?1, 'gm-21', 'gt-21', ?2, '[]', ?3, '[]', 'Re: Guest list', 'Confirmed.', 'WAITING', NULL)`)
+      .bind(owner.email, headersOf(mailbox[0]!)["Message-ID"], JSON.stringify([scooter.email])).run();
+    expect((await pass()).closed).toEqual([]);
+    await t.db.prepare("UPDATE chief_reply SET state = 'SENT', gmail_id = 'gm-22', sent_at = ?1 WHERE id = 'crp_fixture'").bind(new Date().toISOString()).run();
+    expect((await pass()).closed).toEqual([card]);
+  });
+
+  it("closes a stored email's card the same way, but never a tagged one", async () => {
+    const original: Fake = { id: "capture-31", at: Date.now() - 60_000, from: scooter.email, subject: "Venue", body: "Which one?" };
+    mailbox = [original];
+    threadMetadata = { messages: [meta(original), reply("answer-31", headersOf(original)["Message-ID"]!)] };
+    const card = await cardOf("wc_info_stored", "aie_porter");
+    const why = (line: string) => t.db.prepare("UPDATE work_card SET title = 'Unclear email: Venue', description = ?2 WHERE id = ?1").bind(card.id, `${line}\n--- the message ---\nNo recognised tag`).run();
+    await why("Tagged for deal flow, but no company name could be read out of it.");
+    await t.db.prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, received_at, work_card_id) VALUES ('fixture-stored', 'capture-31@fixture.test', 'fixture-31.eml', ?1, ?2, ?3, ?4)")
+      .bind(original.from, front, new Date().toISOString(), card.id).run();
+    await block(card.id);
+    expect((await pass()).closed).toEqual([]);
+    await why("No recognised tag, so nothing could route it automatically.");
+    await t.db.prepare("INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, received_at, work_card_id) VALUES ('fixture-older', 'capture-30@fixture.test', 'fixture-30.eml', ?1, ?2, '2026-12-01T00:00:00.000Z', ?3)")
+      .bind(original.from, front, card.id).run();
+    expect((await pass()).closed, "another email on the card has no reply").toEqual([]);
+    await t.db.prepare("DELETE FROM inbound_message WHERE id = 'fixture-older'").run();
+    expect((await pass()).closed).toEqual([card.id]);
+  });
 });
 
 describe("any employee writes from it, on one partner's yes", () => {
