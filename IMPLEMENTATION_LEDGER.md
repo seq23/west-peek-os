@@ -8607,3 +8607,13 @@ The approval screen ran the email into one paragraph and did not show the follow
   unreadable list sends nothing. Tests in `tests/chiefNewMail.test.ts` and `tests/chiefMailboxReplies.test.ts`.
 - Not built here: keys for a click-in-browser send and for brand mail that goes as Wynn.
 - UNPROVEN: no live email has been refused by this yet.
+
+## A chief's new finding on a stuck card reaches the other chief and the developer (26 Dec 2026)
+
+- Cause: `passStuckCard` answered `already` for any open turn and dropped the new words; `tell_partner` on Walker's stuck
+  turn was refused `REMINDERS_OFF` even when it was addressed to the developer only.
+- Built: `addChiefNote` (`src/worker/services/partnerSession.ts`) adds the words to the open turn and queues a session with
+  them, or the caller gets `NOT_DELIVERED`; `stuckNoticeToDeveloper` (`chiefTools.ts`) lets a stuck turn write to the
+  developer alone. Scooter's reminders stay off. Tests in `tests/chiefsPhases1to5.test.ts`.
+- Words refused as `NOT_DELIVERED` are not sent later by themselves: the chief passes them again or tells the developer.
+- UNPROVEN: no live chief turn has used either route yet.

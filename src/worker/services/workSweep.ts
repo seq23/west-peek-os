@@ -586,6 +586,7 @@ export async function handStuckToChief(
  * A STUCK CARD'S REPAIR PASSED TO THE OTHER CHIEF (24 Dec 2026). A hand_to_chief note carries no power to change
  * anything, so a stuck card passed that way could only be talked about. From a stuck turn it opens the other chief's
  * own stuck turn for that one card: the sweep's event names the card, so nothing the caller writes can widen it.
+ * A turn already open for that chief gets the new words (`addChiefNote`), or the answer is NOT_DELIVERED with why.
  */
 export async function passStuckCard(env: Env, from: string, cardId: string, raw: unknown, now: Date) {
   const parsed = handArgs.safeParse(raw);
@@ -596,9 +597,13 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   const open = await env.WP_OS_DB.prepare(
     `SELECT json_extract(e.payload_json, '$.chief_card') AS id FROM event_record e JOIN work_card t ON t.id = json_extract(e.payload_json, '$.chief_card')
       WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'
-        AND json_extract(e.payload_json, '$.to') = ?2 AND t.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`,
+        AND json_extract(e.payload_json, '$.to') = ?2 AND t.state NOT IN ('DONE', 'CANCELLED') ORDER BY e.created_at DESC LIMIT 1`,
   ).bind(cardId, to).first<{ id: string }>();
-  if (open?.id) return { ok: true, card: open.id, already: true } as const;
+  if (open?.id) {
+    const added = await (await import("./partnerSession")).addChiefNote(env, open.id, chiefSessionFor(from)?.employee.name ?? "the other chief", parsed.data.words);
+    if (!added.ok) return { ok: false, code: "NOT_DELIVERED", card: open.id, reason: `Your words were not delivered. ${added.reason}` } as const;
+    return added.already ? { ok: true, card: open.id, already: true } as const : { ok: true, card: open.id, added: true } as const;
+  }
   const wait = await (await import("./webPropertyChange")).previewAskStands(env, cardId);
   const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait, await otherOpenAsks(env, cardId, wait))}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
     `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is ${card.state === "BLOCKED" ? "blocked" : "open and not moving"}.`,

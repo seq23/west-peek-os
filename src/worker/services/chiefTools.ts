@@ -25,7 +25,7 @@ import { isPilot } from "../../shared/tlc/pilot";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
-import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, type ChiefActor } from "./chiefCards";
+import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, developers, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { partnerWrote } from "./chiefLand";
 import { OS_REPO, WEB_PROPERTIES } from "@shared/intake/webPropertyChange";
@@ -291,6 +291,18 @@ async function stuckCardsOfTurn(env: Env, chief: string, input: Lease): Promise<
 
 async function stuckCardOfTurn(env: Env, chief: string, input: Lease): Promise<string | null> {
   return (await stuckCardsOfTurn(env, chief, input))[0] ?? null;
+}
+
+/**
+ * A STUCK-CARD NOTICE TO THE DEVELOPER IS NOT A REMINDER (26 Dec 2026). The reminders switch silences what a chief sends
+ * its own partner. Walker's stuck turn is told to tell the developer, and the switch refused that too. True only on a
+ * stuck turn, when every address is a developer's and none is this chief's own partner's.
+ */
+async function stuckNoticeToDeveloper(env: Env, chief: string, input: Lease, to: unknown): Promise<boolean> {
+  if (!Array.isArray(to) || !to.length || !await stuckCardOfTurn(env, chief, input)) return false;
+  const own = chiefSessionFor(chief)?.principal.email.toLowerCase();
+  const allowed = (await developers(env)).map((p) => p.email).filter((email) => email !== own);
+  return to.every((address) => allowed.includes(String(address).trim().toLowerCase()));
 }
 
 async function sha256(text: string) {
@@ -797,7 +809,8 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       // Telling a partner is how a hand-off is acted on: the partner decides.
       const source = await turnSource(ctx.env, input);
       if (source !== "HANDOFF" && !chiefMayChange(chief, source) && !await stuckCardOfTurn(ctx.env, chief, input)) return refused("PARTNER_YES_REQUIRED", 403);
-      if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off) return refused("REMINDERS_OFF", 403);
+      if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off
+        && !await stuckNoticeToDeveloper(ctx.env, chief, input, input.args.to)) return refused("REMINDERS_OFF", 403);
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       // The preview email already asked this partner: a turn watching that wait never sends the question again.
       const asked = card ? await (await import("./webPropertyChange")).partnerAlreadyAsked(ctx.env, card) : null;
