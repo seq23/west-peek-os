@@ -13,6 +13,7 @@ import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { SPEND_SETTING_LANE, SPEND_SETTING_NAME, blockCard, resurfaceStaleBlocks, retryFaultBlocksAfterDeploy } from "../src/worker/services/blocks";
 import { setChiefSwitch } from "../src/worker/services/chiefReplies";
+import { openWebPropertyChange } from "../src/worker/services/webPropertyChange";
 import { MAX_WORK_ATTEMPTS, announceOutcome, sweepIdentity, sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
 import { OUR_SIDE_REASONS, STATUS_FAULT_REASONS, faultStatusEmail } from "../src/shared/work/blocks";
 
@@ -255,5 +256,64 @@ describe("the status line for a fault", () => {
     } finally {
       await setChiefSwitch(env, "aie_walker", "reminders_off", false, "test");
     }
+  });
+
+  /** A card of the given kind, re-read so the in-memory card carries it. */
+  async function ofKind(title: string, kind: string): Promise<SweepCard> {
+    const card = await scootersCard(title);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET kind = ?2 WHERE id = ?1").bind(card.id, kind).run();
+    return (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(card.id).first<SweepCard>())!;
+  }
+
+  it("never holds the status line for her preview: it is not a deliverable", async () => {
+    await settleOthers();
+    const card = await scootersCard("Preview first site fix");
+    // Her tick on his card: a held copy would go to her, and he would hear nothing.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET preview_first = 1, preview_owner_id = 'fu_sequoia_taylor' WHERE id = ?1").bind(card.id).run();
+    const held = { ...card, preview_first: 1, preview_owner_id: "fu_sequoia_taylor" };
+    const before = sent.length;
+    await blockCard(env, held, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    await announceOutcome(env, held, "BLOCKED", GIT);
+    expect(toScooter(before)).toHaveLength(1);
+    expect(plain(toScooter(before)[0]!.text)).toMatch(PROMISE);
+  });
+
+  it("carries none of a site job's missing keys on the status line", async () => {
+    await settleOthers();
+    const card = await ofKind("Site fix waiting on a key", "WEB_PROPERTY_CHANGE");
+    const ask = { target_repo: "seq23/west-peek-os", property_host: null, drive_folder_id: null, drive_folder_url: null, ask: "Fix the page" };
+    await openWebPropertyChange(env, { cardId: card.id, ask: ask as never, firmScope: "west-peek" });
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET missing_secrets_json = ?2 WHERE work_card_id = ?1")
+      .bind(card.id, JSON.stringify([{ name: "DROPBOX_APP_KEY", vendor_url: null, searched: [] }]))
+      .run();
+    const before = sent.length;
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Porter", detail: GIT });
+    await announceOutcome(env, card, "BLOCKED", GIT);
+    expect(toScooter(before)).toHaveLength(1);
+    expect(toScooter(before)[0]!.text).not.toMatch(/Being set up on our side|DROPBOX_APP_KEY/);
+  });
+
+  it("tells him once for a Productions job stopped by our fault", async () => {
+    await settleOthers();
+    const card = await ofKind("Press list", "PRODUCTIONS_PRESS");
+    const before = sent.length;
+    await blockCard(env, card, { reason: "stopped_part_way", trying: card.title, employee: "Wyatt", detail: GIT });
+    const told = await announceOutcome(env, card, "BLOCKED", GIT);
+    expect(told.emailed).toBe(SCOOTER);
+    expect(toScooter(before)).toHaveLength(1);
+    expect(plain(toScooter(before)[0]!.text)).toMatch(PROMISE);
+  });
+
+  it("tells him once when the sweep finds a Productions job failing on our side", async () => {
+    await settleOthers();
+    const card = await ofKind("Press follow ups", "PRODUCTIONS_PRESS");
+    const before = sent.length;
+    const failing = async () => ({ finished: false, blocked: false, detail: GIT, progressed: false });
+    for (let i = 0; i < MAX_WORK_ATTEMPTS; i++) await sweepOnce(env, new Date(NOW.getTime() + i * 60_000), { productions: failing });
+    const row = await stored(card.id);
+    expect(row.state).toBe("BLOCKED");
+    expect(row.block_who).toBe("ENGINEER");
+    expect(toScooter(before)).toHaveLength(1);
+    expect(plain(toScooter(before)[0]!.text)).toMatch(PROMISE);
   });
 });

@@ -654,7 +654,6 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
     await env.WP_OS_DB.prepare("UPDATE work_card SET block_nags = ?2, block_nag_at = ?3 WHERE id = ?1")
       .bind(row.id, nags, nagAt(now, row.block_reason, nags))
       .run();
-    await keepStatusClock(env, row.id, now);
   }
   return rows;
 }
@@ -746,8 +745,7 @@ export async function tellFaultStatus(
   const asks = opts.asksToTell ? [{ label: "Where each ask stands", bullets: opts.asksToTell.split("\n").filter(Boolean) }] : [];
   const { replyToRequester } = await import("./requestReply");
   const out = await replyToRequester(env, card, "BLOCKED", await employeeName(env, card.owner_id), "", { kind: "STUCK", cause: `${followUp ? "followup" : "status"}:${reason}` }, { ...email, sections: [...asks, ...email.sections], tldrBullets: [], statusLine: true });
-  // A card stopped again past its update time is overdue: the next sweep sends it.
-  if (!followUp) await keepStatusClock(env, cardId, now, { overdueToo: true });
+  if (!followUp) await keepStatusClock(env, cardId, now);
   return { sent: out.sent, settled: out.sent || !out.failed, to: out.sent ? out.to : null, reason: out.reason };
 }
 
@@ -765,9 +763,9 @@ async function retryFailedStatusLines(env: Env, now: Date): Promise<void> {
 
 /**
  * THE CLOCK KEEPS THE PROMISE: the 24 h update is due a day after the first line went, whatever else set the card's
- * clock. From the sweep only a time still ahead is written, so a re-ask that sends nothing cannot ring every sweep.
+ * clock. A card stopped again past that time is due now, so the next sweep sends the update it is still owed.
  */
-async function keepStatusClock(env: Env, cardId: string, now: Date, opts: { overdueToo?: boolean } = {}): Promise<void> {
+async function keepStatusClock(env: Env, cardId: string, now: Date): Promise<void> {
   const first = await env.WP_OS_DB.prepare(
     `SELECT n.sent_at FROM work_card c
        JOIN work_card_notice n ON n.work_card_id = c.id AND n.kind = 'STUCK' AND n.cause = 'status:' || c.block_reason AND n.sent = 1
@@ -776,7 +774,6 @@ async function keepStatusClock(env: Env, cardId: string, now: Date, opts: { over
   ).bind(cardId).first<{ sent_at: string }>();
   if (!first) return;
   const due = Date.parse(first.sent_at) + 24 * 3_600_000;
-  if (due <= now.getTime() && !opts.overdueToo) return;
   await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = ?2 WHERE id = ?1 AND state = 'BLOCKED'")
     .bind(cardId, new Date(Math.max(now.getTime(), due)).toISOString())
     .run();
