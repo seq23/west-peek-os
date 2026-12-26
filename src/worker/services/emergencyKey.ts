@@ -9,6 +9,7 @@
  * Nothing unread is ever called off: a read that failed is "unknown", and spend that could not be read is NULL.
  */
 import type { Env } from "../env";
+import { askHerKeySwitch, type HerKeyState } from "../ai/providers/claudePool";
 import { json, type RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE, actorFromIdentity } from "./authorize";
@@ -19,48 +20,19 @@ import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
 
 /** The longest one turn-on lasts. Boss OS sets the end; a longer answer than this is not believed. */
 export const EMERGENCY_MAX_MS = 24 * 3_600_000;
-const POOL = "https://boss-os/api/boss/model-ledger/claude-api";
-const TIMEOUT_MS = 5_000;
 /** An off email that would not send is tried again on the next ticks for this long, then left as recorded. */
-const OFF_EMAIL_RETRY_MS = 15 * 60_000;
+const EMAIL_RETRY_MS = 15 * 60_000;
 /** Boss OS answers spend for at most the last 7 days. */
 const SINCE_MAX_MS = 7 * 86_400_000 - 60_000;
 
-export interface HerKeyState { on: boolean | null; until: number | null; cents: number | null }
-
 interface LogRow {
   id: string; turned_on_at: number; until_ms: number; turned_on_by: string; ended_at: number | null;
-  end_reason: string | null; spent_cents: number | null; off_email_at: number | null;
-}
-
-function readState(body: unknown): HerKeyState | null {
-  const e = (body as { ok?: unknown; data?: { emergency?: Record<string, unknown> } } | null);
-  const s = e && e.ok === true ? e.data?.emergency : undefined;
-  if (!s || typeof s !== "object" || typeof s.on !== "boolean") return null;
-  const until = typeof s.until === "number" && Number.isFinite(s.until) ? s.until : null;
-  const cents = typeof s.cents === "number" && Number.isFinite(s.cents) ? s.cents : null;
-  return { on: s.on, until, cents };
-}
-
-/** `state` null = not read; `refused` = Boss OS answered no, so nothing changed there. */
-async function askBoss(env: Env, path: string, init: RequestInit = {}): Promise<{ state: HerKeyState | null; refused: boolean }> {
-  const binding = env.WP_OS_BOSS_LEDGER;
-  const token = env.WP_OS_BOSS_LEDGER_TOKEN?.trim();
-  if (!binding || !token) return { state: null, refused: true };
-  try {
-    const res = await binding.fetch(`${POOL}${path}`, {
-      ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) return { state: null, refused: true };
-    return { state: readState(await res.json().catch(() => null)), refused: false };
-  } catch {
-    return { state: null, refused: false };
-  }
+  end_reason: string | null; spent_cents: number | null; on_email_at: number | null; off_email_at: number | null;
 }
 
 export async function readHerKey(env: Env, since?: number): Promise<HerKeyState | null> {
   const from = since === undefined ? "" : `&since=${Math.max(Math.floor(since), Date.now() - SINCE_MAX_MS)}`;
-  return (await askBoss(env, `?scope=west-peek${from}`)).state;
+  return (await askHerKeySwitch(env, `?scope=west-peek${from}`)).state;
 }
 
 const CENTRAL = new Intl.DateTimeFormat("en-US", {
@@ -79,7 +51,7 @@ async function notice(env: Env, objectId: string, subject: string, lines: string
 
 async function event(env: Env, eventType: string, actorId: string, objectId: string, payload: Record<string, unknown>): Promise<void> {
   await appendEvent(env, {
-    eventType, actorType: actorId === "work_sweep" ? "system" : "human", actorId,
+    eventType, actorType: actorId === "work_sweep" ? "system" : "firm_user", actorId,
     objectType: "emergency_key", objectId, firmScope: HOME_FIRM_SCOPE, payload,
   });
 }
@@ -92,13 +64,21 @@ async function recordOn(env: Env, until: number, by: string, now: number): Promi
   ).bind(id, now, until, by).run();
   if (!inserted.meta.changes) return;
   await event(env, "emergency_key.turned_on", by, id, { until });
-  const sent = await notice(env, id, "West Peek OS is now allowed to use your Claude key (24 hours at most)", [
-    `The emergency switch went on at ${CENTRAL.format(now)}.`,
-    `It turns itself off at ${CENTRAL.format(until)}.`,
+  await sendOnEmail(env, { id, turned_on_at: now, until_ms: until }, now);
+}
+
+/** Claimed before it is sent, so two ticks never send two; a failed send gives the claim back for the next tick. */
+async function sendOnEmail(env: Env, row: Pick<LogRow, "id" | "turned_on_at" | "until_ms">, now: number): Promise<void> {
+  const claimed = await env.WP_OS_DB.prepare("UPDATE emergency_key_log SET on_email_at = ?2 WHERE id = ?1 AND on_email_at IS NULL")
+    .bind(row.id, now).run();
+  if (!claimed.meta.changes) return;
+  const sent = await notice(env, row.id, "West Peek OS is now allowed to use your Claude key (24 hours at most)", [
+    `The emergency switch went on at ${CENTRAL.format(row.turned_on_at)}.`,
+    `It turns itself off at ${CENTRAL.format(row.until_ms)}.`,
     "West Peek's own Claude is still asked first. Your key's own cap still applies.",
     "To turn it off sooner: West Peek OS, Settings, Emergency Claude key.",
   ]);
-  if (sent) await env.WP_OS_DB.prepare("UPDATE emergency_key_log SET on_email_at = ?2 WHERE id = ?1").bind(id, now).run();
+  if (!sent) await env.WP_OS_DB.prepare("UPDATE emergency_key_log SET on_email_at = NULL WHERE id = ?1").bind(row.id).run();
 }
 
 async function sendOffEmail(env: Env, row: LogRow, now: number): Promise<void> {
@@ -135,7 +115,7 @@ export type SwitchResult = { ok: true; state: HerKeyState } | { ok: false; detai
 export async function setHerKey(env: Env, on: boolean, by: string, now = Date.now()): Promise<SwitchResult> {
   // A run that already ran out is closed first, so its spend is not counted into the next one.
   for (const row of await openRows(env)) if (row.until_ms <= now) await close(env, row, "expired", "work_sweep", now);
-  const answer = await askBoss(env, "/emergency", { method: "POST", body: JSON.stringify({ on }) });
+  const answer = await askHerKeySwitch(env, "/emergency", { method: "POST", body: JSON.stringify({ on }) });
   // A lost answer may still have changed the switch, so it is read back before anything is said.
   const state = answer.state ?? (answer.refused ? null : await readHerKey(env));
   if (!state || state.on !== on) {
@@ -158,8 +138,8 @@ export async function setHerKey(env: Env, on: boolean, by: string, now = Date.no
 }
 
 /**
- * The every-minute tick: end a run whose time passed (or that was turned off in Boss OS itself), and send an off email
- * that did not go. No open run and nothing unsent: nothing is asked of Boss OS.
+ * The every-minute tick: end a run whose time passed (or that was turned off in Boss OS itself), and send an on or off
+ * email that did not go. No open run and nothing unsent: nothing is asked of Boss OS.
  */
 export async function sweepEmergencyKey(env: Env, now = Date.now()): Promise<{ ended: number }> {
   let ended = 0;
@@ -168,12 +148,15 @@ export async function sweepEmergencyKey(env: Env, now = Date.now()): Promise<{ e
   for (const row of open) {
     if (row.until_ms <= now) await close(env, row, "expired", "work_sweep", now);
     else if (live?.on === false) await close(env, row, "switched_off", "work_sweep", now);
-    else continue;
+    else {
+      if (row.on_email_at === null && row.turned_on_at > now - EMAIL_RETRY_MS) await sendOnEmail(env, row, now);
+      continue;
+    }
     ended++;
   }
   const unsent = await env.WP_OS_DB.prepare(
     "SELECT * FROM emergency_key_log WHERE ended_at IS NOT NULL AND off_email_at IS NULL AND ended_at > ?1",
-  ).bind(now - OFF_EMAIL_RETRY_MS).all<LogRow>();
+  ).bind(now - EMAIL_RETRY_MS).all<LogRow>();
   for (const row of unsent.results ?? []) await sendOffEmail(env, row, now);
   return { ended };
 }

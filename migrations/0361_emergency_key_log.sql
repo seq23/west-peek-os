@@ -5,6 +5,7 @@
 -- her key while it was on, and whether the one email each way went out.
 --
 --   spent_cents   NULL means the spend could not be read. It is never written as a made-up 0.
+--   on_email_at   set once, when the on email goes out; an open row with it NULL is tried again for 15 minutes.
 --   off_email_at  set once, when the off email goes out; a row with it NULL and ended_at set is tried again.
 --
 -- Additive: one new table.

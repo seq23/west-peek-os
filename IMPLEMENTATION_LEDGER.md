@@ -8607,3 +8607,12 @@ The approval screen ran the email into one paragraph and did not show the follow
   unreadable list sends nothing. Tests in `tests/chiefNewMail.test.ts` and `tests/chiefMailboxReplies.test.ts`.
 - Not built here: keys for a click-in-browser send and for brand mail that goes as Wynn.
 - UNPROVEN: no live email has been refused by this yet.
+
+## Developer-only emergency switch for her own Claude key (26 Dec 2026)
+
+- Her ask: "i fel like i want to have an emergency switch in the UX to use my personal claude key ---if needed".
+- Built: the Settings card, `/api/developer/emergency-key`, `emergency_key_log` (migration 0361), one email on and one
+  off, the tick that closes a run (`src/worker/services/emergencyKey.ts`, tests in `tests/emergencyKey.test.ts`).
+  It needs the Boss OS door (boss-os branch work/herkey-machine-door); until that is live a press says nothing changed.
+- Not built here: the chiefs calling her key while it is on (Worker chief turns and the Mac lane).
+- UNPROVEN: never pressed against the live Boss OS.

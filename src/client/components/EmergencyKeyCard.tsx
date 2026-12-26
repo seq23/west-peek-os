@@ -65,12 +65,15 @@ export function EmergencyKeyCard() {
         Lets West Peek OS use your own Claude key when West Peek's Claude is out. West Peek's is still asked first. It
         turns itself off after 24 hours. Only you see this.
       </p>
+      <p className="wc-quiet" data-testid="emergency-key-not-yet">
+        Wren, Walker and first reads do not use your key yet, even while this is on.
+      </p>
       <p data-testid="emergency-key-state" role="status">
         {state === "unknown" && "Could not read the switch, so it is not known whether it is on."}
         {state === "off" && "Off. Your key is not used."}
         {state === "on" && data?.until != null && (
           <>
-            <strong>On.</strong> Turns itself off {at(data.until)} (in {timeLeft(data.until - (clock + skew))}). Spent on
+            <strong>On.</strong> Turns itself off {at(data.until)} (in {timeLeft(data.until - Math.max(data.now, clock + skew))}). Spent on
             your key so far: {money(data.spentCents)}.
           </>
         )}

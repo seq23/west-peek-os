@@ -111,3 +111,37 @@ export function readAnswer(body: { ok?: unknown; data?: Record<string, unknown> 
   for (const k of ["westpeek", "seq"] as const) if (!keys[k]) stops[k] = typeof keyStates[k]?.stop === "string" ? String(keyStates[k]!.stop) : "not allowed";
   return { allow: true, keys, stops };
 }
+
+/** Her emergency switch as Boss OS reports it. `on` null is what a caller says when it could not be read. */
+export interface HerKeyState { on: boolean | null; until: number | null; cents: number | null }
+
+function readHerKeyState(body: unknown): HerKeyState | null {
+  const e = body as { ok?: unknown; data?: { emergency?: Record<string, unknown> } } | null;
+  const s = e && e.ok === true ? e.data?.emergency : undefined;
+  if (!s || typeof s !== "object" || typeof s.on !== "boolean") return null;
+  const until = typeof s.until === "number" && Number.isFinite(s.until) ? s.until : null;
+  const cents = typeof s.cents === "number" && Number.isFinite(s.cents) ? s.cents : null;
+  return { on: s.on, until, cents };
+}
+
+/**
+ * The switch's door on the same pool, over the same binding and token: a read, or on/off. It moves no prompt and
+ * calls no model. `state` null = not read; `refused` = Boss OS answered no, so nothing changed there.
+ */
+export async function askHerKeySwitch(
+  env: LedgerEnv, path: string, init: { method?: "POST"; body?: string } = {},
+): Promise<{ state: HerKeyState | null; refused: boolean }> {
+  const binding = env.WP_OS_BOSS_LEDGER;
+  const token = env.WP_OS_BOSS_LEDGER_TOKEN?.trim();
+  if (!binding || !token) return { state: null, refused: true };
+  try {
+    const res = await binding.fetch(`${POOL_ORIGIN}${POOL_PATH}${path}`, {
+      ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(POOL_TIMEOUT_MS),
+    });
+    // A 5xx may come after the write, so only a 4xx is a plain no.
+    if (!res.ok) return { state: null, refused: res.status < 500 };
+    return { state: readHerKeyState(await res.json().catch(() => null)), refused: false };
+  } catch {
+    return { state: null, refused: false };
+  }
+}

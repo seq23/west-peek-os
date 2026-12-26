@@ -21,7 +21,7 @@ let mailDown = false;
 const boss = {
   until: 0,
   cents: 137 as number | null,
-  mode: "ok" as "ok" | "down" | "refused" | "lost_answer" | "too_long",
+  mode: "ok" as "ok" | "down" | "refused" | "lost_answer" | "crashed" | "too_long",
   posts: [] as unknown[],
   reads: [] as string[],
   binding: {
@@ -36,6 +36,7 @@ const boss = {
         // On while on keeps the end, as Boss OS does.
         boss.until = body.on ? (boss.until > Date.now() ? boss.until : Date.now() + (boss.mode === "too_long" ? 48 : 24) * HOUR) : 0;
         if (boss.mode === "lost_answer") throw new Error("the answer was lost");
+        if (boss.mode === "crashed") return new Response("boom", { status: 500 });
         return Response.json({ ok: true, data: state() });
       }
       boss.reads.push(url);
@@ -187,10 +188,17 @@ describe("nothing unread is called off or done", () => {
 
   it("reads back a lost answer before saying anything", async () => {
     boss.mode = "lost_answer";
-    const read = boss.binding.fetch;
     // Only the POST's answer is lost: the read-back reaches Boss OS.
     const out = await call(DEV, "POST", { on: true });
-    expect(read).toBe(boss.binding.fetch);
+    expect(out.status).toBe(200);
+    expect(out.body.state).toBe("on");
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it("never says nothing changed when Boss OS failed after it may have written", async () => {
+    boss.mode = "crashed";
+    const out = await call(DEV, "POST", { on: true });
+    // The change did land in Boss OS, and the read-back finds it.
     expect(out.status).toBe(200);
     expect(out.body.state).toBe("on");
     expect(await rows()).toHaveLength(1);
@@ -211,6 +219,17 @@ describe("nothing unread is called off or done", () => {
     expect((await rows())[0]!.spent_cents).toBeNull();
     expect(sent[0]!.subject).toContain("could not be read");
     expect(sent[0]!.subject).not.toContain("$0.00");
+  });
+
+  it("tries an on email again on the next tick when the send failed", async () => {
+    mailDown = true;
+    await call(DEV, "POST", { on: true });
+    expect((await rows())[0]!.on_email_at).toBeNull();
+    mailDown = false;
+    await sweepEmergencyKey(env);
+    await sweepEmergencyKey(env);
+    expect(sent).toHaveLength(1);
+    expect((await rows())[0]!.on_email_at).not.toBeNull();
   });
 
   it("tries an off email again on the next tick when the send failed", async () => {
