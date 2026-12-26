@@ -104,8 +104,8 @@ describe("chief runner", () => {
         },
       });
       expect(result.status).toBe("ok");
-      // Six tool calls, plus each MCP server asking for the chief's sites once at its start.
-      expect(workspace).toHaveBeenCalledTimes(9);
+      // Eight tool calls, plus each MCP server asking for the chief's sites once at its start.
+      expect(workspace).toHaveBeenCalledTimes(11);
       expect(workspace).toHaveBeenCalledWith("brand_emails", { op: "off" }, expect.any(AbortSignal));
       expect(workspace).toHaveBeenCalledWith("browser_sites", {}, expect.anything());
       expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));

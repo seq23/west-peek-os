@@ -385,8 +385,9 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     card: { id: card.id, title: clean(card.title), requested_by: asker },
     other_partner: otherPartner,
     // MEMORY FIRST (step 6): the standing practices, his holds and his profile, read fresh for every run.
-    memory: await Promise.all([practicesForCard(env, card.id, card.firm_scope, asker), companyFactsBlock(env, card.firm_scope)])
-      .then((parts) => clean(parts.filter(Boolean).join("\n\n"))),
+    // The company facts a partner told either chief (chiefWrites) ride the same field as the standing practices.
+    memory: await practicesForCard(env, card.id, card.firm_scope, asker)
+      .then(async (practices) => clean([practices, await companyFactsBlock(env, card.firm_scope)].filter(Boolean).join("\n\n"))),
     employee: { name: chief.employee.name, persona: personaPrompt(chief.employee.name, chief.employee.role) },
     source: row.source,
     request: clean(row.request_text),

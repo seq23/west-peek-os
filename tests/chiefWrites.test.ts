@@ -1,6 +1,6 @@
 // THE TWO ADD-ONLY WRITES A CHIEF HAS (remember_fact, live_data_add), driven through the real chief-tool door.
 // Fixture names and words only; nothing from a brain, real mail or D1.
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
@@ -131,15 +131,19 @@ it("refuses money, lock-ins and the fund deck, investors, secrets and LP names, 
 it("refuses when the investor list cannot be read", async () => {
   const run = await session("wren", owner.email);
   const before = (await facts()).length;
-  const prepare = env.WP_OS_DB.prepare.bind(env.WP_OS_DB);
-  const broken = vi.spyOn(env.WP_OS_DB, "prepare").mockImplementation((sql: string) => {
-    if (sql.includes("FROM lp_record")) throw new Error("fixture: the investor tables are unreadable");
-    return prepare(sql);
-  });
+  // The test database is a Miniflare proxy, which ignores a spy: the request gets a wrapper instead.
+  const whole = env;
+  env = { ...whole, WP_OS_DB: {
+    prepare: (sql: string) => {
+      if (sql.includes("FROM lp_record")) throw new Error("fixture: the investor tables are unreadable");
+      return whole.WP_OS_DB.prepare(sql);
+    },
+    batch: (statements: D1PreparedStatement[]) => whole.WP_OS_DB.batch(statements),
+  } as unknown as D1Database };
   try {
     expect(await remember(run, "Fixture words, list unreadable.")).toMatchObject({ status: 503, body: { code: "LP_LIST_UNREADABLE" } });
   } finally {
-    broken.mockRestore();
+    env = whole;
   }
   expect(await facts()).toHaveLength(before);
 });
