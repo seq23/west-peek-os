@@ -8429,3 +8429,16 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: the five tools, their gate, tests (`tests/chiefCards.test.ts`). Not built here: filing a Porter repair and
   following it daily, Wren as Walker's boss, the replay of stuck cards, directing a website job's changes.
 - UNPROVEN: no live chief turn has used these tools.
+
+## A chief's new email goes through the outgoing gate (25 Dec 2026)
+
+- Her ask: "wren is walker's boss if scooter needs to be answered she should do it and i wnat my full agnts to be albe
+  to publish and send".
+- Wren and Walker may write and send a new email from any turn (`correspondence` and `send_reply` no longer refuse a
+  turn for its source). The same gate as replies reads it first (`src/worker/services/chiefNewMail.ts`,
+  `migrations/0356_chief_new_mail_gate.sql`, `docs/AUTHORITY_MODEL.md`, `docs/OPERATIONS.md`): the first of each kind
+  waits for a tap, money, lock-in or the fund deck needs both partners, and no reading means both.
+- A gated send is listed in the partner's daily sent note with how to stop the next one. A sent email cannot be recalled.
+- Built: the above, tests (`tests/chiefNewMail.test.ts`). Not built here: the Mac helper running `~/bin/land`,
+  `browser_act` and social posts behind the gates, so `send_publish` and `land_deploy` stay `missing`.
+- UNPROVEN: no live chief turn has used this. The auto-send switch is a partner's and this change does not turn it on.
