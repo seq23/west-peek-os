@@ -714,13 +714,17 @@ export async function tellFaultStatus(
   opts: { followUp?: boolean; asksToTell?: string; now?: Date } = {},
 ): Promise<{ sent: boolean; settled: boolean; to: string | null; reason: string } | null> {
   const card = await env.WP_OS_DB.prepare(
-    "SELECT id, title, kind, requested_by_email, firm_scope, owner_id, preview_first, preview_owner_id, assigned_from_card_id, block_reason, block_who FROM work_card WHERE id = ?1",
-  ).bind(cardId).first<{ id: string; title: string; kind: string | null; requested_by_email: string | null; firm_scope: string; owner_id: string | null; preview_first: number | null; preview_owner_id: string | null; assigned_from_card_id: string | null; block_reason: string | null; block_who: string | null }>();
+    "SELECT id, title, kind, requested_by_email, firm_scope, owner_id, preview_first, preview_owner_id, assigned_from_card_id, block_reason, block_who, block_lane FROM work_card WHERE id = ?1",
+  ).bind(cardId).first<{ id: string; title: string; kind: string | null; requested_by_email: string | null; firm_scope: string; owner_id: string | null; preview_first: number | null; preview_owner_id: string | null; assigned_from_card_id: string | null; block_reason: string | null; block_who: string | null; block_lane: string | null }>();
   if (!card) return null;
   const reason = card.block_reason ?? "";
   const asker = partnerByEmail(card.requested_by_email)?.firstName.toUpperCase();
   // Only a partner who asked. A stop its own asker can clear, or one that is Scooter's to answer, keeps its own mail.
-  if (!isStatusFault(reason) || !asker || asker === card.block_who || card.block_who === "SCOOTER") return null;
+  // A lane that failed on Scooter's card is named to him by the catalogue, but there is nothing for him to clear: it is
+  // ours. A spend-setting stop is a real money question and keeps its own mail, whoever it names.
+  const laneOfOurs = isTechnicalBlock(reason) && asker === "SCOOTER";
+  if (!isStatusFault(reason) || !asker || card.block_lane === SPEND_SETTING_LANE) return null;
+  if (!laneOfOurs && (asker === card.block_who || card.block_who === "SCOOTER")) return null;
   const now = opts.now ?? new Date();
   const notice = (cause: string) =>
     env.WP_OS_DB.prepare("SELECT sent, sent_at FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'STUCK' AND cause = ?2")

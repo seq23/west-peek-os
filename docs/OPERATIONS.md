@@ -39,7 +39,13 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   attempts end it BLOCKED. The cron runs one due job per tick (`runDueJobs`, `limit` 1).
 - **Stops on our side** (`OUR_SIDE_REASONS`, `src/shared/work/blocks.ts`): `tried_and_could_not_finish`,
   `stopped_part_way`, `nothing_good_enough_to_send`, `the_brief_is_missing` block `who=ENGINEER` whatever the caller
-  says, offer a plain retry only and send no partner email. The diagnosis stays in `block_raw` on the Work page.
+  says and offer a plain retry only. The diagnosis stays in `block_raw` on the Work page, never in a partner's mail.
+- **The status line for a fault** (`tellFaultStatus`, `src/worker/services/blocks.ts`): a partner whose emailed ask
+  stopped on our side (`STATUS_FAULT_REASONS`: the four above, a refused or busy lane, a refused save, a file that
+  would not build) gets one mail: what broke, who has it, the next update time, nothing to answer. One follow-up 24 h
+  later, then no more (none when that chief's reminders are off). A lane fault on Scooter's card counts as ours. A
+  spend-setting stop, and a stop only the asker can clear, keep their own mail. A status line the mail service refused
+  goes on the next sweep (`work_card_notice`, causes `status:<reason>` and `followup:<reason>`).
 - **A fault another try cannot change** (`deterministicFault`, `src/shared/work/stuckAlarm.ts`): a failed git or
   worktree command, a missing file or program (ENOENT) and a schema error block on the first try. A 429, a 5xx, a
   timeout, a lost connection and a held git lock are still tried three times. A push the repository refused also

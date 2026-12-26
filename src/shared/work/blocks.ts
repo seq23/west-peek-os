@@ -658,10 +658,15 @@ export function faultStatusEmail(input: { title: string; reason: string; blockWh
     ? `${owner} is still fixing it; ${when}`
     : `${owner} is fixing it; ${input.quiet ? when : `next update by ${nextUpdateBy(input.now)}`}`;
   const tldr = `${broke}. ${promise}. Nothing for you to do.`;
+  const asked = input.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || input.title;
+  // Two labelled parts: the one sender refuses a partner email with fewer (`lintExecEmail`), and it then sends nothing.
   return {
-    what: `${input.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || input.title}: we're on it`,
+    what: `${asked}: we're on it`,
     tldr,
-    sections: [{ label: "On the card", bullets: [`https://os.joinwestpeek.com/#/work (card ${input.cardId})`] }],
+    sections: [
+      { label: "What you asked", bullets: [asked] },
+      { label: "On the card", bullets: [`https://os.joinwestpeek.com/#/work (card ${input.cardId})`] },
+    ],
   };
 }
 
