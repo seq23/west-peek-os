@@ -50,7 +50,7 @@ describe("chief runner", () => {
           await client.connect(new StdioClientTransport({ command: process.execPath,
             args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
           try {
-            const tools = ["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "send_reply", "calendar_rsvp", "reminders", "brand_emails",
+            const tools = ["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy", "send_reply", "calendar_rsvp", "reminders", "brand_emails", "remember_fact", "live_data_add",
               "chief_asks", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "read_eml", "schedule_work", "hand_to_chief", "hand_to_worker", "worker_result", "upload_file", "correspondence", "daily_mail", "daily_brief", "briefing", "tell_partner",
               "open_pull_request", "change_agent_limits", "approve_pull_request", "browser_open", "browser_read"];
             // Read-only sites on a turn that may not change things get no click or type tool; a turn that may change
@@ -87,6 +87,8 @@ describe("chief runner", () => {
               },
               reminders: { op: "stop" },
               brand_emails: { op: "off" },
+              remember_fact: { brain: "west-peek", fact: "Sponsor calls land best on Thursdays." },
+              live_data_add: { kind: "sponsor_lead", name: "Example Co" },
             };
             const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]!);
             for (const [name, parameters] of Object.entries(mailboxActions)) {
@@ -102,8 +104,8 @@ describe("chief runner", () => {
         },
       });
       expect(result.status).toBe("ok");
-      // Six tool calls, plus each MCP server asking for the chief's sites once at its start.
-      expect(workspace).toHaveBeenCalledTimes(9);
+      // Eight tool calls, plus each MCP server asking for the chief's sites once at its start.
+      expect(workspace).toHaveBeenCalledTimes(11);
       expect(workspace).toHaveBeenCalledWith("brand_emails", { op: "off" }, expect.any(AbortSignal));
       expect(workspace).toHaveBeenCalledWith("browser_sites", {}, expect.anything());
       expect(workspace).toHaveBeenCalledWith("list_accounts", undefined, expect.any(AbortSignal));

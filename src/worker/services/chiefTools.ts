@@ -35,6 +35,7 @@ import { passStuckCard } from "./workSweep";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
+import { FACT_BRAINS, liveDataAdd, rememberFact } from "./chiefWrites";
 import { FIRM_ACCOUNT_REF, chiefAccountGate, chiefAccountList, chiefGoogleAccess, firmSortToken } from "./chiefAccounts";
 import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
@@ -156,6 +157,12 @@ const localActionSchema = leaseSchema.extend({
 // TLC brand emails: a chief may read the switch and turn it OFF for a partner who says so (owner ruling 25 Dec 2026).
 // There is no "on": turning brand emails on stays the partner's own switch on the Learning Club page.
 const brandEmailsSchema = leaseSchema.extend({ tool: z.literal("brand_emails"), args: z.object({ op: z.enum(["off", "status"]) }).strict() }).strict();
+// Add-only writes (chiefWrites.ts): a dated company fact, and one row of a short list of live data.
+const rememberFactSchema = leaseSchema.extend({ tool: z.literal("remember_fact"), args: z.object({ brain: z.enum(FACT_BRAINS), fact: z.string().trim().min(3).max(500) }).strict() }).strict();
+const liveDataSchema = leaseSchema.extend({ tool: z.literal("live_data_add"), args: z.object({ kind: z.enum(["sponsor_lead"]), name: z.string().trim().min(2).max(160),
+  category: z.enum(["CLOUD", "FINTECH_SPEND", "EQUITY_CAPTABLE", "LEGAL", "PAYROLL_HR", "BANKING", "HOSPITALITY", "RECRUITING", "OTHER"]).optional(),
+  contact_name: z.string().trim().max(160).optional(), contact_email: z.string().trim().max(200).optional(),
+  source_url: z.string().trim().max(500).optional(), note: z.string().trim().max(1000).optional() }).strict() }).strict();
 // The card changes a developer makes by hand, as the chief's own tools (stuck-cards plan F2, her yes 25 Dec 2026).
 const cardId = z.string().trim().min(1).max(90);
 const cardReason = z.string().trim().min(10).max(500);
@@ -172,7 +179,7 @@ const fileRepairSchema = leaseSchema.extend({ tool: z.literal("file_repair"), ar
   repair_key: z.string().regex(/^[0-9a-f]{24}$/).optional() }).strict() }).strict();
 const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
 
-const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -199,7 +206,7 @@ async function chiefOnLease(env: Env, input: Lease) {
  * the firm-only note to the partners (tell_partner). Every account, mail, calendar, Drive, browser, team and worker
  * tool is refused, so Walker answering Sequoia can never read Scooter's mail into her reply.
  */
-export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails"];
+export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails", "remember_fact", "live_data_add"];
 async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
   const row = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
     .bind(input.run_id).first<{ requested_by_email: string | null }>();
@@ -230,6 +237,16 @@ async function turnSource(env: Env, input: Lease) {
     WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count)
     .first<{ source: string; handoff: number }>();
   return !row ? "" : row.handoff ? "HANDOFF" : row.source;
+}
+
+/** The partner whose own email or page message this turn answers; null on a scheduled turn, a hand-off or anyone else's. */
+async function turnPartner(env: Env, input: Lease, chief: string) {
+  const source = await turnSource(env, input);
+  if (source !== "EMAIL" && source !== "PAGE") return null;
+  const card = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
+    .bind(input.run_id).first<string>("requested_by_email");
+  const asker = (card ?? "").trim().toLowerCase() || chiefSessionFor(chief)!.principal.email.toLowerCase();
+  return PARTNERS.find((p) => p.email.toLowerCase() === asker) ?? null;
 }
 
 /** What a chief may use to unstick a card on the turn the sweep opened for it: a draft pull request, a word to a
@@ -532,16 +549,20 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     if (input.tool === "brand_emails") {
       if (input.args.op === "off") {
         // A partner's own email or page message only: never a scheduled turn or the other chief's hand-off.
-        const source = await turnSource(ctx.env, input);
-        const card = await ctx.env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
-          .bind(input.run_id).first<string>("requested_by_email");
-        const asker = (card ?? "").trim().toLowerCase() || chiefSessionFor(chief)!.principal.email.toLowerCase();
-        const partner = PARTNERS.find((p) => p.email.toLowerCase() === asker);
-        if ((source !== "EMAIL" && source !== "PAGE") || !partner) return refused("PARTNER_TASK_REQUIRED", 403);
+        const partner = await turnPartner(ctx.env, input, chief);
+        if (!partner) return refused("PARTNER_TASK_REQUIRED", 403);
         await turnBrandSendingOff(ctx.env, partner.firmUserId);
       }
       const off = await brandOffLine(ctx.env);
       return reply({ ok: true, brand_emails: off ? "off" : "on", line: off ?? "Brand emails are on." });
+    }
+    if (input.tool === "remember_fact" || input.tool === "live_data_add") {
+      const partner = await turnPartner(ctx.env, input, chief);
+      if (!partner) return refused("PARTNER_TASK_REQUIRED", 403);
+      const run = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      const by = { chief, partnerEmail: partner.email, cardId: run ?? null, runId: input.run_id };
+      const done = input.tool === "remember_fact" ? await rememberFact(ctx.env, by, input.args.brain, input.args.fact) : await liveDataAdd(ctx.env, by, input.args);
+      return done.ok ? reply(done) : refused(done.code, done.status);
     }
     if (input.tool === "send_reply") {
       const source = await turnSource(ctx.env, input);
