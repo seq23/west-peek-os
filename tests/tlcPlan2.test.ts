@@ -125,7 +125,11 @@ describe("her yes is for email 1 only; follow-ups are held for Wren", () => {
     expect((await card(id, 1))!, "held for Wren, with nothing for anyone to approve").toMatchObject({ state: "HELD", held_reason: WHY_FOLLOW_UP_WAITS, card: null });
     await pass(14);
     await pass(21);
-    expect(to("quill").map((s) => s.text.replace(/\r\n/g, "\n"))).toEqual([footered(BODY("Quill", 1))]);
+    // The one-click link is added as the email sends; every other word is exactly what she approved.
+    const sent = to("quill").map((s) => s.text.replace(/\r\n/g, "\n"));
+    const link = /\n\nUnsubscribe: https:\/\/os\.joinwestpeek\.com\/api\/tlc-pitch\/leave\/[0-9a-f]{32}(?=\n\n)/;
+    expect(sent[0]).toMatch(link);
+    expect(sent.map((text) => text.replace(link, ""))).toEqual([footered(BODY("Quill", 1))]);
     expect(to("quill").map((s) => s.subject)).toEqual(["A made-up question for Quill"]);
     expect((await card(id, 1))!, "after day 14 it stays held and says why it never goes").toMatchObject({ state: "HELD", held_reason: DRIP_PAST_DAY_14, card: null });
   });
