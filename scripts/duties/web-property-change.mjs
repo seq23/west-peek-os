@@ -3007,7 +3007,7 @@ async function runSeveral(job, ctx) {
         joinPartReport(joined, p.repo, r);
         if (r.change_name) changeNames.add(r.change_name);
         if (r.notes) notes.push(`${p.repo}: ${r.notes}`);
-        reports.push({ repo: p.repo, pr_url: r.pr_url, pr_number: r.pr_number, branch: r.branch, check_state: r.check_state, check_url: r.check_url, preview_url: r.preview_url, changed_files: r.changed_files, proof: r.proof || undefined });
+        reports.push({ repo: p.repo, pr_url: r.pr_url, pr_number: r.pr_number, branch: r.branch, check_state: r.check_state, check_url: r.check_url, preview_url: r.preview_url, changed_files: r.changed_files, proof: r.proof || undefined, head_sha: r.head_sha });
         continue;
       }
       let pr;

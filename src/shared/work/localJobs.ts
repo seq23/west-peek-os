@@ -305,6 +305,8 @@ export interface LocalJobPart {
 /** One repo's result inside a multi-repo report. */
 export interface LocalJobPartReport {
   repo: string;
+  /** The head commit this repo's build pushed: what its preview email is keyed on. */
+  head_sha?: string;
   pr_url?: string;
   pr_number?: number;
   branch?: string;
@@ -687,6 +689,7 @@ function readPartReports(v: unknown[]): LocalJobPartReport[] {
       preview_url: str(p.preview_url),
       ...(Array.isArray(p.changed_files) ? { changed_files: p.changed_files.map((x) => String(x).trim()).filter(Boolean).slice(0, 500) } : {}),
       proof: str(p.proof),
+      ...(str(p.head_sha) ? { head_sha: str(p.head_sha) } : {}),
       merge_sha: str(p.merge_sha),
       live_proof: str(p.live_proof),
     });

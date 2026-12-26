@@ -8540,3 +8540,19 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Not built: a default on specialised cards (a bare "yes" there approves something else); a note on a card no model can
   read, unless money is already known.
 - UNPROVEN: no real card has had the note; the model's read has not run live.
+
+## A preview email is stamped only after a send for that build (26 Dec 2026)
+
+- Her ask: "why ddint porter send to scooter? ... all scooter's asks shouljd be taken care of asap and no waiting".
+- Cause: a part already green kept its old green time, so a rebuild had the same notice key; the "already sent" answer
+  came back with no event and the card was still stamped "preview emailed".
+- Built: the preview notice is keyed on the build's head commit (`migrations/0359_preview_notice_per_build.sql`,
+  `web_property_change.head_sha`); `preview_emailed_at` is written only where a send for that build is on record
+  (`src/worker/services/previewStamp.ts`); a notice skipped as already told writes `work_card.partner_notice_skipped`;
+  an approval-lane preview is marked sent and stamped when the approval releases it. Tests in
+  `tests/webPropertyChange.test.ts`.
+- Behaviour kept: a row with no head commit keeps the green-time key (no resend); a rebuild on the same commit sends no
+  second email.
+- Not built here: the partner-wait hand-off and `land_pr` on a stored land-it email, the land-it card, the re-sweep
+  script, the job descriptions, the proof-gated card close and the STUCK turn for Wren.
+- UNPROVEN: no live card has rebuilt under the new key.
