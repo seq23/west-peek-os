@@ -31,6 +31,62 @@ export function fixedRefusal(detail: string | null | undefined): string | null {
   return FIXED_REFUSALS.find((f) => f.re.test(d))?.name ?? null;
 }
 
+/*
+ * A FAULT IN OUR CODE OR SETUP FAILS THE SAME WAY EVERY TIME (25 Dec 2026). A `git worktree add` failed three tries
+ * running and a partner was then asked what to do differently. A git command error, a missing file or program, a
+ * worktree that cannot be used and a schema that does not match are blocked on the first try and opened as one Porter
+ * repair. A passing fault (a timeout, a 503, a rate limit, a dropped connection, a held lock) is read FIRST and keeps
+ * its retries, and so does anything this does not recognise.
+ */
+const PASSING_FAULT =
+  /\b(?:429|502|503|504|529)\b|rate.?limit|overloaded|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|could not resolve host|failed to connect|connection (?:reset|refused|closed|lost)|socket hang up|RPC failed|early EOF|fetch failed|network connection lost|network (?:is )?unreachable|unable to access|SSL_ERROR|SSL (?:connect|read|write|error)|could not read from remote repository|remote end hung up|SQLITE_BUSY|\.lock['"]?: File exists/i;
+
+// Not commit, apply, am, merge, rebase, cherry-pick, pull or push: what those refuse depends on the files a try wrote, so
+// a fresh try can clear it. The fatal:/error: line is required, so a command killed with no message is tried again.
+const GIT_FAULT =
+  /Command failed: git (?:-[Cc] \S+ )*(?!(?:commit|apply|am|merge|rebase|cherry-pick|pull|push)(?![\w-]))([a-z][a-z-]*)[\s\S]*?\b((?:fatal|error): [^\n]*)/;
+const WORKTREE_FAULT = /\b(WORKTREE_[A-Z_]+):/;
+const MISSING_FAULT = /(ENOENT: no such file or directory[^\n]*|spawn \S+ ENOENT)/;
+const SCHEMA_FAULT = /((?:no such (?:table|column)|has no column named)[^\n]*)/i;
+
+export interface DeterministicFault {
+  /** What kind of fault, in plain words. */
+  name: string;
+  /** The same fault on any card gives the same text: paths, ids and numbers are taken out. */
+  signature: string;
+  /** The step it failed at. */
+  step: string;
+  /** Where the broken thing is: the Mac that runs the job, or the Worker's database. */
+  side: "mac" | "worker";
+}
+
+function sameEveryTime(line: string): string {
+  return line
+    .toLowerCase()
+    .replace(/'[^'\n]*'|"[^"\n]*"/g, "?")
+    .replace(/\S*\/\S+/g, "?")
+    .replace(/\bwc_[a-z0-9-]+|\b[0-9a-f]{7,}\b|\d+/g, "?")
+    .trim()
+    .slice(0, 200);
+}
+
+/** The fault a retry cannot clear, or null when another try may. Pure. */
+export function deterministicFault(detail: string | null | undefined): DeterministicFault | null {
+  const d = detail ?? "";
+  if (PASSING_FAULT.test(d)) return null;
+  const phase = /^([A-Z_]+) (?:failed|could not)/.exec(d)?.[1];
+  const git = GIT_FAULT.exec(d);
+  const made = (name: string, key: string, side: "mac" | "worker" = "mac"): DeterministicFault => ({ name, signature: `${name}: ${key}`, step: phase ?? git?.[1] ?? "sweep", side });
+  const worktree = WORKTREE_FAULT.exec(d);
+  if (worktree) return made("a worktree it could not use", worktree[1]!);
+  if (git) return made("a git command that failed", `${git[1]!} ${sameEveryTime(git[2]!)}`);
+  const missing = MISSING_FAULT.exec(d);
+  if (missing) return made("a file or program that is not there", sameEveryTime(missing[1]!));
+  const schema = SCHEMA_FAULT.exec(d);
+  if (schema) return made("a database schema that does not match", sameEveryTime(schema[1]!), "worker");
+  return null;
+}
+
 /** Who the stuck alarm goes to: the developer's two inboxes (her words, 14 Dec 2026). */
 export const DEVELOPER_ALARM_TO: readonly string[] = ["seq.taylor@gmail.com", partnerByName("Sequoia")!.email];
 
@@ -71,7 +127,7 @@ export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: st
   const tried = a.tried ?? [];
   const whyLabel = review ? "What it needs:" : "What the card says:";
   const stopLine = a.refusal
-    ? `Stopped after ${tries}: "${a.refusal}" is a refusal another try cannot clear, so it was not retried.`
+    ? `Stopped after ${tries}: "${a.refusal}" fails the same way on another try, so it was not retried.`
     : `Stopped after ${tries}.`;
   const last = a.lastFailure.trim().slice(0, 1500);
   const text = [

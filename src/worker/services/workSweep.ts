@@ -10,7 +10,7 @@ import { deferCard } from "./deferredWork";
 import type { RouteContext } from "../router";
 import type { FirmUserIdentity } from "../auth";
 import { appendEvent } from "../events";
-import { DEVELOPER_ALARM_TO, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail } from "../../shared/work/stuckAlarm";
+import { DEVELOPER_ALARM_TO, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail, deterministicFault, type DeterministicFault } from "../../shared/work/stuckAlarm";
 import { CHIEF_NAME } from "../../shared/work/supervision";
 import { builtAt } from "../../shared/work/porterNotices";
 import { centralDay } from "../../shared/centralDay";
@@ -488,7 +488,7 @@ export async function handStuckToChief(
    * `after`: what the first chief was handed and reported; the turn is Wren's as the backstop.
    * `quiet`: the day nothing last moved on a card that is open, not blocked.
    */
-  a: { employee: string; why: string; detail: string; refusal: string | null; partnerWait?: string | null; after?: string; quiet?: string },
+  a: { employee: string; why: string; detail: string; refusal: string | null; repairId?: string | null; partnerWait?: string | null; after?: string; quiet?: string },
   now: Date,
 ): Promise<boolean> {
   const reason = blockReasonKey(a);
@@ -501,6 +501,7 @@ export async function handStuckToChief(
       : `STUCK CARD — yours to tail until it is DONE. "${card.title}" (${card.id}, owner ${a.employee}) is blocked after ${card.work_attempts} tr${card.work_attempts === 1 ? "y" : "ies"}.`,
     `What the card says: ${a.why}`,
     a.refusal ? `It stopped on a fixed refusal (${a.refusal}): trying it again unchanged will fail the same way.` : "",
+    a.repairId ? `Repair record ${a.repairId}: a fault in our code or setup, which another try or a partner cannot fix. Cards stopped by the same fault share this id.` : "",
     a.detail ? `What the last try reported:\n${a.detail.slice(0, 3000)}` : "",
     chief === "aie_walker"
       ? `Do this: it is Scooter's work, so you tail it. Find the cause; hand the fix to Wren for Porter (hand_to_chief), or fix it yourself where it needs nothing of Scooter's accounts;`
@@ -618,14 +619,43 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
   return n;
 }
 
+/**
+ * ONE PORTER REPAIR PER FAULT (25 Dec 2026). The record, not a second card: an open Porter card would read as fixed to the
+ * sweep, and the stuck card keeps its owner. A card stopped by a fault another open card already recorded joins that id.
+ * Null when it could not be recorded, so nothing names a repair that does not exist.
+ */
+async function openPorterRepair(env: Env, card: SweepCard, fault: DeterministicFault): Promise<string | null> {
+  try {
+    const open = await env.WP_OS_DB.prepare(
+      `SELECT json_extract(e.payload_json, '$.repair_id') AS id FROM event_record e JOIN work_card c ON c.id = e.object_id
+        WHERE e.object_type = 'work_card' AND e.event_type = 'work_card.porter_repair_opened' AND json_extract(e.payload_json, '$.signature') = ?1
+          AND c.firm_scope = ?2 AND c.state NOT IN ('DONE', 'CANCELLED') ORDER BY e.created_at LIMIT 1`,
+    ).bind(fault.signature, card.firm_scope).first<{ id: string }>();
+    if (open?.id) return open.id;
+    const repairId = `rep_${crypto.randomUUID()}`;
+    await appendEvent(env, {
+      eventType: "work_card.porter_repair_opened",
+      actorType: "system",
+      actorId: "work_sweep",
+      objectType: "work_card",
+      objectId: card.id,
+      firmScope: card.firm_scope,
+      payload: { repair_id: repairId, signature: fault.signature, card: card.id, side: fault.side, step: fault.step },
+    });
+    return repairId;
+  } catch {
+    return null;
+  }
+}
+
 /** What the card and its last try say about why it stopped. */
 async function stuckFacts(env: Env, card: SweepCard & { block_raw: string | null; block_reason: string | null }) {
   const last = await env.WP_OS_DB.prepare(
-    "SELECT json_extract(payload_json, '$.detail') AS d FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.swept' ORDER BY created_at DESC LIMIT 1",
-  ).bind(card.id).first<{ d: string | null }>();
+    "SELECT json_extract(payload_json, '$.detail') AS d, json_extract(payload_json, '$.stopped') AS stopped, json_extract(payload_json, '$.repair_id') AS repair FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.swept' ORDER BY created_at DESC LIMIT 1",
+  ).bind(card.id).first<{ d: string | null; stopped: string | null; repair: string | null }>();
   const detail = last?.d ?? card.block_raw ?? "";
   const why = card.next_action ?? card.block_reason ?? "it is blocked";
-  return { employee: await employeeName(env, card.owner_id), why, detail, refusal: fixedRefusal(detail) };
+  return { employee: await employeeName(env, card.owner_id), why, detail, refusal: last?.stopped ?? fixedRefusal(detail), repairId: last?.repair ?? null };
 }
 
 type StoppedCard = SweepCard & { block_raw: string | null; block_reason: string | null; blocked_at: string | null; since: string };
@@ -1706,7 +1736,13 @@ export async function sweepOnce(
   // A FIXED REFUSAL BLOCKS ON THE FIRST TRY (owner, 14 Dec 2026: "fix the root"). A wrong repo, an unchecked-out repo, a
   // private-document stop or a land gate's refusal says the same thing on every try; trying again only burns tries.
   const refusal = fixedRefusal(detail);
-  const allowed = refusal ? Math.min(attemptsAllowedFor(lane.failure, MAX_WORK_ATTEMPTS), card.work_attempts) : attemptsAllowedFor(lane.failure, MAX_WORK_ATTEMPTS);
+  // So does a fault in our code or setup, and a push the repo refused (25 Dec 2026). The fault also opens one Porter repair.
+  const pushRefused = isPushRefused(`${lane.raw} ${detail}`);
+  const fault = !refusal && !pushRefused && !searchStopped && !seatTrouble && !isLaneFailure(lane.failure) ? deterministicFault(detail) : null;
+  const oneTry = refusal !== null || fault !== null || pushRefused;
+  const allowed = oneTry ? Math.min(attemptsAllowedFor(lane.failure, MAX_WORK_ATTEMPTS), card.work_attempts) : attemptsAllowedFor(lane.failure, MAX_WORK_ATTEMPTS);
+  const repairId = fault ? await openPorterRepair(env, card, fault) : null;
+  const stopped = refusal ?? fault?.name ?? (pushRefused ? "the repo refused the push" : null);
   await noteFailedAttempt(env, card, attemptLine(card, lane.failure, lane.name, allowed), now);
   // EVERY TRY THAT DID NOT FINISH IS ON THE CARD'S RECORD (1 Oct 2026), including the last one — written before the exhaustion branch,
   // which blocks the card and returns, so the final try is not the one missing from "What has happened". `detail` is the runner's sentence.
@@ -1717,7 +1753,7 @@ export async function sweepOnce(
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { outcome: "FAILED", attempt: card.work_attempts, detail: detail.slice(0, 240) },
+    payload: { outcome: "FAILED", attempt: card.work_attempts, detail: detail.slice(0, 240), ...(stopped ? { stopped } : {}), ...(repairId ? { repair_id: repairId } : {}) },
   }).catch(() => undefined);
 
   if (card.work_attempts >= allowed) {
@@ -1733,7 +1769,6 @@ export async function sweepOnce(
     await appendFailureNote(env, card.id, detail);
     // A search no route could do, or a seat that never answered, is our fault: the engineer's, never the partner's.
     // A refused push is a key the developer gives (#752): her block, with its own reason.
-    const pushRefused = isPushRefused(`${lane.raw} ${detail}`);
     const who = isProductionsKind(card.kind) && !searchStopped && !seatTrouble && !pushRefused ? ("SCOOTER" as const) : ("SEQUOIA" as const);
     const employee = await employeeName(env, card.owner_id);
     /*
@@ -1765,10 +1800,10 @@ export async function sweepOnce(
         : { reason: pushRefused ? "the_push_was_refused" : "tried_and_could_not_finish", trying: card.title, employee, who, attempts: card.work_attempts, raw: detail },
       now,
     );
-    // A Productions notice goes to Scooter's desk; neither a seat that never answered nor a refused push is his to clear.
-    if (!((seatTrouble || pushRefused) && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why, { technical: pushRefused });
+    // A Productions notice goes to Scooter's desk; a seat that never answered, a refused push and our own fault are not his to clear.
+    if (!((seatTrouble || pushRefused || fault) && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why, { technical: pushRefused });
     // Walker and Wren first; the developer is alarmed when their time has passed, once per block (sendHeldStuckAlarms).
-    await holdOrEmailDeveloper(env, card, { employee, why, detail, refusal }, now).catch(() => undefined);
+    await holdOrEmailDeveloper(env, card, { employee, why, detail, refusal: stopped }, now).catch(() => undefined);
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" blocked after ${card.work_attempts} failed attempt(s) and handed to you: ${detail.slice(0, 140)}`, card, outcome: "BLOCKED" };
   }
   // THE SWEEP RAN; THE CARD IS NOT DONE YET. Reporting this as a failed RUN painted "FAILED" on the
