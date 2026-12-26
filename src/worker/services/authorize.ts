@@ -383,16 +383,23 @@ export async function authorize(
   // grant is the mailbox owner's live auto-send setting for replies which passed the send holds.
   if (objectRef.objectType === "chief_reply" && actionKey === "effect.email.send" && objectRef.objectId && actor.aiEmployeeId) {
     const row = await env.WP_OS_DB.prepare(`SELECT r.why_tap, r.watch, a.status AS approval_status,
-        a.expires_at, a.effect_kind, s.value AS auto_send, w.value AS watch_on
+        a.expires_at, a.effect_kind, s.value AS auto_send, w.value AS watch_on, g.both, g.passed,
+        (SELECT COUNT(DISTINCT COALESCE(y.approver_email, 'owner')) FROM chief_action_approval y
+          WHERE y.effect_kind = 'chief_reply' AND y.status = 'APPROVED' AND y.chief_id = r.chief_id
+            AND json_extract(y.action_json, '$.reply') = r.id AND y.expires_at > ?3) AS yeses
       FROM chief_reply r LEFT JOIN chief_action_approval a ON a.id = r.approval_id AND a.chief_id = r.chief_id
+      LEFT JOIN chief_gate g ON g.id = r.id
       LEFT JOIN chief_setting s ON s.chief_id = r.chief_id AND s.key = 'auto_send'
       LEFT JOIN chief_setting w ON w.chief_id = r.chief_id AND w.key = 'watch'
       WHERE r.id = ?1 AND r.chief_id = ?2 AND r.state = 'SENDING'`)
-      .bind(objectRef.objectId, actor.aiEmployeeId).first<{ why_tap: string | null; watch: number; approval_status: string | null;
-        expires_at: string | null; effect_kind: string | null; auto_send: string | null; watch_on: string | null }>();
+      .bind(objectRef.objectId, actor.aiEmployeeId, new Date().toISOString()).first<{ why_tap: string | null; watch: number;
+        approval_status: string | null; expires_at: string | null; effect_kind: string | null; auto_send: string | null;
+        watch_on: string | null; both: number | null; passed: number | null; yeses: number }>();
+    // Money, a lock-in or the fund deck: both partners' standing yes, and never the auto-send grant.
+    if (row?.both && row.yeses < 2) return { decision: "REQUIRE_APPROVAL", reason: "mailbox_reply_needs_both_partners" };
     if (row?.effect_kind === "chief_reply" && row.approval_status === "APPROVED" && row.expires_at &&
         row.expires_at > new Date().toISOString()) return { decision: "ALLOW", reason: "mailbox_effect_approved" };
-    if (row && !row.why_tap && row.auto_send === "1" && (!row.watch || row.watch_on === "1")) {
+    if (row && !row.why_tap && !row.both && row.passed === 1 && row.auto_send === "1" && (!row.watch || row.watch_on === "1")) {
       return { decision: "ALLOW", reason: "mailbox_owner_auto_send" };
     }
     return { decision: "REQUIRE_APPROVAL", reason: "mailbox_reply_needs_owner_consent" };
