@@ -102,6 +102,12 @@ it("requires the mailbox owner's tap by default and sends the approved message o
   expect(raw).toContain("In-Reply-To: <previous@example.test>");
   expect(raw).toContain("References: <previous@example.test>");
   expect(raw).toContain(reply.body);
+  // A reply carries what new mail does: the AI line once, the way to stop, and the one-click headers.
+  expect(raw).toContain("I am Wren, an AI member of the West Peek team.");
+  expect(raw.match(/\ban AI\b/g)).toHaveLength(1);
+  expect(raw).toContain("/api/tlc-pitch/leave/");
+  expect(raw).toMatch(/\r\nList-Unsubscribe: <https:\/\/[^>]+\/api\/tlc-pitch\/leave\/[0-9a-f]{32}>\r\n/);
+  expect(raw).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
 });
 
 it("auto-sends an eligible reply, keeping the first of a kind, held and protected replies behind a tap", async () => {
@@ -176,6 +182,32 @@ async function approveOneOfKind() {
   await tap(owner.email);
   sends.length = 0;
 }
+
+const askedToStop = () => db.db.prepare("INSERT INTO outside_email_stop (address, message_id) VALUES ('contact@example.test', 'fixture-stop')").run();
+const forgetStop = () => db.db.prepare("DELETE FROM outside_email_stop WHERE address = 'contact@example.test'").run();
+
+it("drafts no reply to a person who asked us to stop", async () => {
+  await askedToStop();
+  try {
+    expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+    expect(notices).toHaveLength(0);
+    expect(sends).toHaveLength(0);
+  } finally {
+    await forgetStop();
+  }
+});
+
+it("sends no approved reply to a person who asked to stop after it was drafted", async () => {
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: true, sent: false });
+  await askedToStop();
+  try {
+    expect((await decide(owner.email)).status).toBe(502); // the tap page says it did not go
+    expect(sends).toHaveLength(0);
+    expect(await db.db.prepare("SELECT state, failure FROM chief_reply").first()).toMatchObject({ state: "FAILED", failure: "RECIPIENT_ASKED_TO_STOP" });
+  } finally {
+    await forgetStop();
+  }
+});
 
 it("holds a reply no model could read, or one the check failed, whatever the switch says", async () => {
   await approveOneOfKind();

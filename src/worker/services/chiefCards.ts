@@ -24,6 +24,7 @@ import { appendEvent } from "../events";
 import { answerBlock } from "./blocks";
 import { logChiefAsk } from "./chiefAsks";
 import { DEVELOPER_ROLE, TAIL_PREFIX } from "./developerDirection";
+import { sentInfoReply } from "./firmMailbox";
 
 /** The role a chief's card change is recorded under, beside DEVELOPER (migration 0354). */
 export const CHIEF_ROLE = "CHIEF";
@@ -114,7 +115,18 @@ export async function chiefRetryCard(env: Env, chief: ChiefActor, args: { card_i
   const words = `${args.what_changed} (${chief.name}, chief of staff)`;
   if (card.state === "BLOCKED") {
     // A question, a permission or a spent budget is not something a second go fixes.
-    if (!(RETRYABLE_BLOCK_REASONS as readonly string[]).includes(card.block_reason ?? "")) return no("NOT_RETRYABLE");
+    if (!(RETRYABLE_BLOCK_REASONS as readonly string[]).includes(card.block_reason ?? "")) {
+      if (card.title.startsWith("Unclear email: ")) {
+        const original = await env.WP_OS_DB.prepare(
+          `SELECT message_id, from_address, to_address FROM inbound_message
+            WHERE work_card_id = ?1 AND firm_scope = ?2
+            ORDER BY received_at DESC, id DESC LIMIT 1`,
+        ).bind(card.id, card.firm_scope).first<{ message_id: string; from_address: string; to_address: string | null }>();
+        const reply = original && await sentInfoReply(env, original);
+        if (reply) return { status: 409, body: { ok: false, code: "INFO_REPLY_FOUND_REVIEW_FOR_CLOSURE", reply } };
+      }
+      return no("NOT_RETRYABLE");
+    }
     const out = await answerBlock(env, card.id, chief.id, { action: "RETRY", text: words });
     if (!out.ok) return no("CARD_MOVED_FIRST");
   } else if (card.state === "OPEN") {

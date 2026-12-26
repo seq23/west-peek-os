@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { markActionSubject } from "../../shared/email/partnerAction";
+import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
 
 /**
  * Every outbound call to Google, in one file (P51).
@@ -354,6 +355,8 @@ export function gmailRaw(message: GmailMessage): string {
     `Subject: ${encodedWord(clean(message.subject))}`,
     ...(message.messageId ? [`Message-ID: ${clean(message.messageId)}`] : []),
     ...(message.inReplyTo ? [`In-Reply-To: <${bare(message.inReplyTo)}>`, `References: ${[...new Set([...(message.references ?? []).map(bare), bare(message.inReplyTo)])].filter((x) => /^[^\s<>]{3,300}$/.test(x)).map((x) => `<${x}>`).join(" ")}`] : []),
+    // RFC 8058, read from the message's own link line: outside mail from an employee gets the mail app's button.
+    ...Object.entries(unsubscribeHeaders(message.text) ?? {}).map(([k, v]) => `${k}: ${v}`),
     "MIME-Version: 1.0",
   ];
   const attachments = message.attachments ?? [];

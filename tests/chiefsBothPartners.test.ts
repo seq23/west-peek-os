@@ -11,6 +11,7 @@ import { parkRun } from "../src/worker/ai/subscriptionSeats";
 import { blockCard } from "../src/worker/services/blocks";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { setBothReader } from "../src/worker/services/bothPartners";
+import { DEVELOPER_ALARM_TO } from "../src/shared/work/stuckAlarm";
 import { chiefReply, chiefRsvp } from "../src/worker/services/chiefReplies";
 import { ringChiefs } from "../src/worker/services/workSweep";
 import type { Env } from "../src/worker/env";
@@ -29,7 +30,7 @@ let env: Env;
 let writes: { method: string; url: string }[] = [];
 let sends: string[] = [];
 let patches: string[] = [];
-let notices: { to?: string | string[]; text?: string }[] = [];
+let notices: { to?: string | string[]; subject?: string; text?: string }[] = [];
 let read: string[] = [];
 let n = 0;
 
@@ -275,7 +276,11 @@ describe("money, lock-ins and the fund deck need both partners at every Google w
   it("an email reply no model can read is never sent on one partner's say", async () => {
     const held = await chiefReply(env, "aie_wren", "card1", { account: owner.email, message_id: "message1", body: ORDINARY, about_lp_or_brokerage: false });
     expect(held).toMatchObject({ sent: false });
-    const taps = notices.map((n) => ({ to: String([n.to].flat()[0]).toLowerCase(), token: n.text!.match(/\/api\/chief-approve\/([^\s]+)/)![1]! }));
+    // Besides the two approval mails, a gate that could not read tells the developer it is stuck.
+    const asks = notices.filter((n) => n.text?.includes("/api/chief-approve/"));
+    const alarms = notices.filter((n) => !asks.includes(n));
+    expect(alarms.map((n) => ({ to: [n.to].flat(), stuck: n.subject?.includes("STUCK") }))).toEqual([{ to: DEVELOPER_ALARM_TO, stuck: true }]);
+    const taps = asks.map((n) => ({ to: String([n.to].flat()[0]).toLowerCase(), token: n.text!.match(/\/api\/chief-approve\/([^\s]+)/)![1]! }));
     expect(taps.map((t) => t.to).sort()).toEqual([owner.email, scooter.email].map((e) => e.toLowerCase()).sort());
     const approve = (t: { to: string; token: string }) => handleRequest(
       new Request(`https://fixture.example/api/chief-approve/${t.token}/decide`, { method: "POST", headers: { "x-wpos-dev-user": t.to }, body: new URLSearchParams({ action: "APPROVE" }) }),

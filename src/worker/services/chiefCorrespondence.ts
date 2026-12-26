@@ -11,7 +11,8 @@ import { EffectError, executeExternalEffect } from "../effects/executor";
 import { requestApproval } from "./approvals";
 import { HOME_FIRM_SCOPE, verifyAuthorizationReceipt, type Actor } from "./authorize";
 import { outsideEmailAllowed } from "./outsideEmail";
-import { asFirstEmail, hasAskedToStop, STOP_LINE } from "./outsideStop";
+import { hasAskedToStop, STOP_LINE } from "./outsideStop";
+import { outsideBody } from "./outsideFooter";
 import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
 import { notifyQuietly } from "./notifications";
 import { PARTNERS } from "../../shared/registry/partners";
@@ -63,8 +64,11 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
     const from = info ?? employeeSenderAddress(name);
     // Who is writing is said in the email itself, and the partner approves it with the rest of the words.
     const said = `I am ${name}, an AI member of the West Peek team.`;
-    const signed = args.text.includes(said) ? args.text : `${args.text}\n\n${said}`;
-    const text = args.reply_to_message ? signed : asFirstEmail(signed);
+    // One AI line either way, as on replies: the unapproved line says it on mail no partner saw.
+    const body = (line: string | null) => outsideBody(env, { words: args.text, to: [args.to], said: line ? null : said, unapproved: line });
+    const text = await body(null);
+    const unapproved = seat ? await body(unapprovedLine(chief, seat.principal.firstName)) : text;
+    if (text === null || unapproved === null) return { ok: false, code: "UNSUBSCRIBE_LINK_UNAVAILABLE" };
     const thread = args.reply_to_message ? await infoThread(env, args.reply_to_message).catch(() => null) : null;
     if (args.reply_to_message && !thread) return { ok: false, code: "MESSAGE_TO_ANSWER_NOT_FOUND" };
     const build = (body: string) => JSON.stringify({ subject: args.subject, text: body, ...(info ? { mailbox: "info" } : {}), ...(thread ?? {}) });
@@ -73,7 +77,6 @@ export async function chiefCorrespondence(env: Env, chief: string, card: string,
       .bind(chief, card, args.to).first<Row & { payload_json: string }>();
     // A chief's words go through the outgoing gate, once per draft. What goes with no tap says no partner approved it.
     const before = await find();
-    const unapproved = seat ? `${text}\n\n${unapprovedLine(chief, seat.principal.firstName)}` : text;
     const same = before && (before.payload_json === build(text) || before.payload_json === build(unapproved))
       && (!before.auto_effect_id || (await autoSendOn(env, chief)));
     const read = seat && !same && (!before || before.state === "PREPARED") ? await readNewMail(env, chief, args.to, args.subject, text) : null;

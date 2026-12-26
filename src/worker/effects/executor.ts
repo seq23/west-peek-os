@@ -25,6 +25,7 @@ import { NEEDS_BOTH, needsBothPartners } from "../services/bothPartners";
 import PostalMime from "postal-mime";
 import { serviceAccountToken } from "./googleWorkspaceClient";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
+import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
 import {
   cloudflareEmailBlockedReason,
   isCloudflareEmailEnabled,
@@ -333,9 +334,11 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
       }
     }
 
+    const headers = unsubscribeHeaders(message.text);
+    const firm = headers ? { ...message, headers } : message;
     result ??= cloudflareReady
-      ? await sendViaCloudflare(env, message)
-      : await sendViaResend(env, message);
+      ? await sendViaCloudflare(env, firm)
+      : await sendViaResend(env, firm);
     return {
       simulated: !result.sent,
       channel: "email",

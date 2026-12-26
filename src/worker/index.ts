@@ -174,6 +174,7 @@ import { handleOutsideEmailAllow, handleOutsideEmailCard, handleOutsideEmailMode
 import { handleMustPitchAdd, handleMustPitchOverview, handleMustPitchRemove, handleWayInContact, handleWayInHide } from "./services/tlcMustPitch";
 import { handleTlcSamplesPreview } from "./services/tlcSamples";
 import { handleTlcDraftPage, handleTlcReplyPage } from "./services/tlcBrandReply";
+import { handleOutsideLeave } from "./services/outsideStop";
 import { handleTlcApprove, handleTlcDeal, handleTlcIdeaAdd, handleTlcIdeaNote, handleTlcIdeaStatus, handleTlcResearchLinkAdd, handleTlcOnePager, handleTlcOverview, handleTlcPitchPublic, handleTlcPlan, handleTlcTicket } from "./services/learningClub";
 import { handleTlcV2Cancel, handleTlcV2KillDraft, handleTlcV2ReplyDecide, handleTlcV2Lock, handleTlcV2Overview, handleTlcV2Unlock } from "./services/tlcOutreach";
 import { handleRoomsPartners } from "./services/partnersPanel";
@@ -1116,6 +1117,9 @@ const router = new Router()
   .get("/api/tlc-pitch/draft/:token", handleTlcDraftPage, { auth: false })
   // The brand's readable reply page (7 Nov 2026): behind the firm's sign-in, like every page but the public pitch.
   .get("/tlc/:brand/reply", handleTlcReplyPage)
+  // The unsubscribe link on an employee's outside email: the random token is the credential.
+  .get("/api/tlc-pitch/leave/:token", handleOutsideLeave, { auth: false })
+  .post("/api/tlc-pitch/leave/:token", handleOutsideLeave, { auth: false })
   .get("/api/tlc-pitch/:token", handleTlcPitchPublic, { auth: false })
   .get("/api/tlc-pitch/:token/pdf", handleTlcPitchPublic, { auth: false })
   .get("/api/rooms/partners", handleRoomsPartners)

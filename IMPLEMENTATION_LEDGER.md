@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A chief can see when the info mailbox already replied to a blocked email (2026-12-26)
+
+- On a retry of a non-retryable routing card, the existing chief tool reports a later direct reply when Gmail's
+  Sent metadata links it to the card's original message. The result includes message and thread references for
+  closure review. Looking up the evidence leaves the card blocked and sends no email.
+- Tested with synthetic D1 and Gmail data in `tests/firmMailbox.test.ts`. Live mailbox behavior is UNPROVEN.
+
 ## Every full-agent power is proven for Wren and Walker, or owed by a date (2026-12-25)
 
 - Her ask: "i wnat my full agnts to be albe to publish and send"; "do all of this now that is still to build". The
@@ -8617,6 +8624,28 @@ The approval screen ran the email into one paragraph and did not show the follow
   developer alone. Scooter's reminders stay off. Tests in `tests/chiefsPhases1to5.test.ts`.
 - Words refused as `NOT_DELIVERED` are not sent later by themselves: the chief passes them again or tells the developer.
 - UNPROVEN: no live chief turn has used either route yet.
+
+## Every outside email from a chief says who wrote it and how to stop (26 Dec 2026)
+
+- Her ask: "i wnat my full agnts to be albe to publish and send".
+- Gap: a chief's outside email had no unsubscribe link, and a reply had no AI line or postal address.
+- Built (`src/worker/services/outsideFooter.ts`, `src/shared/email/unsubscribe.ts`, migration 0361): one AI line, the
+  stop line, a one-click unsubscribe link and headers, and the postal address on new mail and replies from Wren and
+  Walker; partners and os@ get none. A link that cannot be saved drafts nothing. Tests in `tests/chiefNewMail.test.ts`
+  and `tests/chiefMailboxReplies.test.ts`.
+- A stop also holds Wynn's brand mail where it leaves (`src/worker/services/tlcSendGuard.ts`, `tlc_unsubscribed`), so the
+  page's "West Peek's assistants will not email you again" is true of her too.
+- Not built here: the footer on drafts written before this shipped, or on brand mail that goes as Wynn.
+- UNPROVEN: no live email has carried it yet, and DKIM coverage of the two headers is unchecked.
+
+## A send gate that cannot be read alarms instead of going quiet (26 Dec 2026)
+
+- Gap: an unreadable send gate refused every send and told nobody, which looks like a quiet day.
+- Built (`src/worker/services/gateAlarm.ts`): the outside-email switch and allow list, the outgoing check, the stop
+  list and the unsubscribe link each file a turn for Wren and email the developer through the stuck alarm, once in 24
+  hours per gate. Each still refuses. Tests in `tests/gateAlarm.test.ts`.
+- "Gate file" in the plan is read as "gate a send depends on": this repo has no gate files.
+- UNPROVEN: no live gate has failed since, so no live alarm has been sent.
 
 ## Developer-only emergency switch for her own Claude key (26 Dec 2026)
 

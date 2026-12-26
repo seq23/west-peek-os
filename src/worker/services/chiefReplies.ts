@@ -25,6 +25,7 @@
 import { z } from "zod";
 import { addressParser } from "postal-mime";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
+import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
 import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
@@ -41,6 +42,7 @@ import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
 import { notifyQuietly } from "./notifications";
 import { hasAskedToStop } from "./outsideStop";
+import { outsideBody } from "./outsideFooter";
 import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
 
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
@@ -202,7 +204,11 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
 
   const id = `crp_${crypto.randomUUID()}`;
   const forWhom = PARTNERS.find((p) => p.email.toLowerCase() === own)?.firstName ?? OWNER.firstName;
-  const body = tap.why.length ? args.body : `${args.body}\n\n${unapprovedLine(chief, forWhom)}`;
+  // One AI line either way: the unapproved line says it on mail no partner saw, the employee's own on the rest.
+  const unapproved = tap.why.length ? null : unapprovedLine(chief, forWhom);
+  const body = await outsideBody(env, { words: args.body, to: [...to, ...cc], unapproved,
+    said: unapproved ? null : `I am ${CHIEF_NAME[chief as Chief] ?? "an assistant"}, an AI member of the West Peek team.` });
+  if (body === null) return { ok: false, code: "UNSUBSCRIBE_LINK_UNAVAILABLE" } as const;
   const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
       to_json, cc_json, subject, body, why_tap, watch, words_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`)
     .bind(id, chief, card, own, args.message_id, got.threadId, messageId, JSON.stringify(references), JSON.stringify(to), JSON.stringify(cc),
