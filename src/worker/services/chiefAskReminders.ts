@@ -5,7 +5,7 @@
  * stay on top of him about completing it and offering to help get suff started".
  *
  * So an ASSIGNED ask (it came from a partner's mail, `asked_by` or `thread_key` set) is reminded on day 3, 7 and 14,
- * then weekly, to the chief's own partner only, even while that partner's general reminders are off. An unassigned
+ * then weekly (Walker to Scooter stops at day 14: the 25 Dec ruling names 3, 7 and 14 only), to the chief's own partner only, even while that partner's general reminders are off. An unassigned
  * row (nobody asked the chief for it) is never mailed here. There is no daily list of open asks: the days above are
  * the only unprompted mail this file sends.
  *
@@ -67,12 +67,12 @@ function daysBetween(from: string, to: string): number {
 
 /**
  * The reminder day this ask has reached, or null when none is due yet. Days are counted from the ask (3, 7, 14, then
- * every 7). An ask with `nudge_from` gets its first reminder then (day 0) and counts 3, 7, 14 from that day.
+ * every 7 for Wren; Walker stops at 14). An ask with `nudge_from` gets its first reminder then (day 0) and counts 3, 7, 14 from that day.
  */
-export function reminderStep(ask: { created_at: string; nudge_from: string | null }, now: Date): number | null {
+export function reminderStep(ask: { chief: string; created_at: string; nudge_from: string | null }, now: Date): number | null {
   if (ask.nudge_from && now.getTime() < Date.parse(ask.nudge_from)) return null;
   const days = daysBetween(centralDay(new Date(ask.nudge_from ?? ask.created_at)), centralDay(now));
-  if (days >= 14) return 14 + Math.floor((days - 14) / 7) * 7;
+  if (days >= 14) return ask.chief === "walker" ? 14 : 14 + Math.floor((days - 14) / 7) * 7;
   if (days >= 7) return 7;
   if (days >= 3) return 3;
   return ask.nudge_from && days >= 0 ? 0 : null;

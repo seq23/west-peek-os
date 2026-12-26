@@ -304,6 +304,19 @@ export async function partnerAlreadyAsked(env: Env, chiefCardId: string): Promis
   return row.state === "BLOCKED" ? previewAskStands(env, row.card) : row.asked;
 }
 
+/**
+ * THE PARTNER WAIT THIS CHIEF'S TURN IS STILL WATCHING, or null (26 Dec 2026). A turn handed a partner wait cannot close
+ * while the card still sits on that partner: "All fine" is not proof. Null once the card moved on (they replied, or it
+ * stopped on something else).
+ */
+export async function watchedPartnerWait(env: Env, chiefCardId: string): Promise<{ title: string; asked: string } | null> {
+  return env.WP_OS_DB.prepare(
+    `SELECT c.title, json_extract(e.payload_json, '$.partner_wait') AS asked FROM event_record e JOIN work_card c ON c.id = e.object_id
+      WHERE e.event_type = 'work_card.stuck_chief_handed' AND e.object_type = 'work_card' AND json_extract(e.payload_json, '$.chief_card') = ?1
+        AND json_extract(e.payload_json, '$.partner_wait') IS NOT NULL AND c.state = 'BLOCKED' AND c.block_reason = 'a_question_for_you' LIMIT 1`,
+  ).bind(chiefCardId).first<{ title: string; asked: string }>();
+}
+
 /** One short email through the lane, recorded as a notice; never twice for the same cause. */
 /**
  * A STAGED DEVELOPER REBUILD NEVER MAILS THE PARTNER (owner, 14 Nov 2026: no email to Scooter about the

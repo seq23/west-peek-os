@@ -8556,3 +8556,18 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Not built here: the partner-wait hand-off and `land_pr` on a stored land-it email, the land-it card, the re-sweep
   script, the job descriptions, the proof-gated card close and the STUCK turn for Wren.
 - UNPROVEN: no live card has rebuilt under the new key.
+
+## A chief never stands down on a partner wait (26 Dec 2026)
+
+- Her ask: "walker and wren never stand down they ar always on 24/7 and checking everyone's work and getting alerts" and
+  "go and update job descriptoins".
+- Built: Wren's and Walker's job text; Walker's reminders on a handed ask are days 3, 7 and 14 and then stop (fund brain
+  25 Dec), Wren still goes weekly; a chief's watch turn cannot close while the card still has an open partner wait
+  (`src/worker/services/partnerSession.ts`, `watchedPartnerWait` in `webPropertyChange.ts`), and a new ring re-arms the
+  same turn (`workSweep.ts`); the STUCK developer alert also reaches Wren as a full turn, and the partner-wait ring no
+  longer says to stand down. Tests `tests/stuckAlarm.test.ts`, `tests/chiefCcAsks.test.ts`.
+- Already true before this: a chief ask closes only with proof (`completeChiefAsk`, PROOF_REQUIRED), and no chief tool
+  sets a work card DONE.
+- Not built here: the partner-wait hand-off re-send, `land_pr` on a stored land-it email, the land-it card and the
+  re-sweep script.
+- UNPROVEN: no live chief turn has been held open yet.
