@@ -8596,3 +8596,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   questions on the card. Tests `tests/previewResend.test.ts`.
 - Not built here: `land_pr` on a stored land-it email, the land-it card, the re-sweep script.
 - UNPROVEN: no live preview has been re-sent by this.
+
+## The same words to the same person about one card go once (26 Dec 2026)
+
+- Her ask: "i wnat my full agnts to be albe to publish and send"; "be honest about any gaps they found and fix them".
+- Gap: each send path claimed only its own row, so the other chief, or the other path, could send one person the same
+  words about one card again.
+- Built (`src/worker/services/outsideOnce.ts`, migration 0360): one key per card, recipient and words, taken just before
+  the send in `chiefCorrespondence.ts` and `chiefReplies.ts`; given back only when the send certainly did not leave; an
+  unreadable list sends nothing. Tests in `tests/chiefNewMail.test.ts` and `tests/chiefMailboxReplies.test.ts`.
+- Not built here: keys for a click-in-browser send and for brand mail that goes as Wynn.
+- UNPROVEN: no live email has been refused by this yet.

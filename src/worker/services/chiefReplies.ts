@@ -41,6 +41,7 @@ import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
 import { notifyQuietly } from "./notifications";
 import { hasAskedToStop } from "./outsideStop";
+import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
 
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const email = z.string().trim().email().max(254).transform((address) => address.toLowerCase());
@@ -203,9 +204,9 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   const forWhom = PARTNERS.find((p) => p.email.toLowerCase() === own)?.firstName ?? OWNER.firstName;
   const body = tap.why.length ? args.body : `${args.body}\n\n${unapprovedLine(chief, forWhom)}`;
   const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
-      to_json, cc_json, subject, body, why_tap, watch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`)
+      to_json, cc_json, subject, body, why_tap, watch, words_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`)
     .bind(id, chief, card, own, args.message_id, got.threadId, messageId, JSON.stringify(references), JSON.stringify(to), JSON.stringify(cc),
-      subject, body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0).run();
+      subject, body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0, await wordsKey(args.body)).run();
   if (!added.meta.changes) return { ok: false, code: "REPLY_ALREADY_PREPARED" } as const;
   await recordGate(env, id, chief, "reply", gate);
 
@@ -240,7 +241,7 @@ export async function yesCount(env: Env, id: string): Promise<number> {
 }
 
 type ReplyRow = { id: string; chief_id: string; mailbox: string; thread_id: string; in_reply_to: string; references_json: string; to_json: string;
-  cc_json: string; subject: string; body: string; state: string; approval_id: string | null };
+  cc_json: string; subject: string; body: string; state: string; approval_id: string | null; work_card_id: string; words_key: string | null };
 
 /** Send a written reply, once. A send whose outcome is unknown is never retried blind. */
 export async function sendReply(env: Env, id: string) {
@@ -260,13 +261,20 @@ export async function sendReply(env: Env, id: string) {
   for (const address of [...to, ...cc]) if (await hasAskedToStop(env, address)) return fail("RECIPIENT_ASKED_TO_STOP");
   const box = await ownMailbox(env, claimed.chief_id, claimed.mailbox);
   if ("refusal" in box) return fail(box.refusal ?? "GOOGLE_ACCOUNT_OFF");
+  // The same words to the same person about this card never go twice, whichever chief or path sent them first.
+  const once = await claimOutsideOnce(env, { chiefId: claimed.chief_id, cardId: claimed.work_card_id, rowId: id, recipients: [...to, ...cc],
+    wordsKey: claimed.words_key ?? await wordsKey(claimed.body) });
+  if (once !== "CLAIMED") return fail(once === "ALREADY_SENT" ? once : "SENT_LIST_UNREADABLE");
   try {
     const out = await executeChiefReply(env, claimed.chief_id, id, box.token, {
       from: claimed.mailbox, to: to.join(", "), ...(cc.length ? { cc } : {}),
       subject: claimed.subject, text: claimed.body, inReplyTo: claimed.in_reply_to,
       references: (JSON.parse(claimed.references_json) as string[]).filter((r) => r !== claimed.in_reply_to), threadId: claimed.thread_id,
     });
-    if (out === null) return fail("DELIVERY_REFUSED");
+    if (out === null) {
+      await releaseOutsideOnce(env, id);
+      return fail("DELIVERY_REFUSED");
+    }
     if (!out) return fail("DELIVERY_UNCONFIRMED");
     await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'SENT', gmail_id = ?2, sent_at = ?3 WHERE id = ?1")
       .bind(id, out.id, new Date().toISOString()).run();
