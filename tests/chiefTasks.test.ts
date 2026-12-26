@@ -4,6 +4,14 @@
 import { DAILY_MAIL_PAGES } from "../src/worker/services/chiefDailyMail";
 import { employeeSenderAddress } from "../src/shared/registry/employeeMail";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+// A chief's new email is read by the outgoing gate first. Here the reader is a stub that finds plain scheduling words,
+// so these tests stay on the one-partner approval card; what the gate holds is proven in chiefNewMail.test.ts.
+vi.mock("../src/worker/services/partnerUnderstood", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/worker/services/partnerUnderstood")>(),
+  FIRST_READERS: [{ name: "FIXTURE", read: async () => ({ ok: true, text: JSON.stringify({ quality_ok: true, buyer_ok: true,
+    legal_ok: true, kind: "meeting_scheduling", money_or_lock_in: false, fund_deck: false, lp_or_brokerage: false, why: "plain scheduling" }) }) }],
+}));
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
