@@ -8380,3 +8380,16 @@ The approval screen ran the email into one paragraph and did not show the follow
   `work_card.porter_repair_opened` event per signature; the chief ring names its id. No Productions partner notice.
 - Built: the record. Not built: anything that works the record by itself.
 - Tests: `tests/stuckDeterministicFault.test.ts` (fake sweep runners, fake mail). Not proven on a live card.
+
+## A several-repo build has a test, and a duty script cannot name what does not exist (25 Dec 2026)
+
+- Her ask: "find a root fix for all of it so one day we wont need the tail and the chief of staff can handle and or
+  porter can handle". Every several-repo BUILD had crashed on `changeNames is not defined` (#844): no test drove one,
+  and `tsc --noEmit` reads no `.mjs`.
+- `tests/severalReposFirstBuild.test.ts`: the duty's real `run()` on a card re-planned from one repo to two, real git
+  over local bare remotes, stand-ins for `claude` and `gh`. It asserts both repos build first try and the unsaved
+  work of the one-repo folder is pushed.
+- `scripts/validate/no-undefined-names.mjs` (`validate:duty-names`, in ci.yml's `typecheck` job): TypeScript's checker
+  over `scripts/duties/**/*.mjs`, reporting only names that do not exist, with its own self-test.
+- Built: the test and the check. Not built: the same check for the other `.mjs` folders.
+- Not proven on a live card.

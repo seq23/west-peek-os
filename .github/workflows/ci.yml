@@ -109,6 +109,10 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # `tsc --noEmit` reads no .mjs, and an undefined name in a duty script only fails when its line runs (#844).
+      - name: No undefined name in a duty script
+        run: npm run validate:duty-names
+
   # THE PR LANE (27 Nov 2026). Seven runners, two test files in flight on each: measured on the
   # full suite (runs 46053107632 and 46053110876, all 340 files green twice) two in flight took the
   # ten shards from 200–370s to 127–233s. Two, not more: past ~8 Miniflares in flight a runner

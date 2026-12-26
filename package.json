@@ -72,6 +72,7 @@
     "validate:shards": "node scripts/ci/shard-tests.mjs --check 10 && node scripts/ci/shard-tests.mjs --check 7 --lane pr && node scripts/ci/shard-tests.mjs --self-test",
     "timings:refresh": "node scripts/ci/shard-tests.mjs --from-run",
     "validate:green-means-something": "node scripts/validate/a-green-run-means-something.mjs && node scripts/validate/a-green-run-means-something.mjs --self-test",
+    "validate:duty-names": "node scripts/validate/no-undefined-names.mjs && node scripts/validate/no-undefined-names.mjs --self-test",
     "validate:owner-ask-gate": "node scripts/validate/owner-ask-gate.mjs && node scripts/validate/owner-ask-gate.mjs --self-test",
     "validate:companies-in-pipeline": "node scripts/validate/every-company-is-in-the-pipeline.mjs && node scripts/validate/every-company-is-in-the-pipeline.mjs --self-test",
     "validate:weekly-review-archived": "node scripts/validate/an-archived-lane-stays-archived.mjs && node scripts/validate/an-archived-lane-stays-archived.mjs --self-test",
