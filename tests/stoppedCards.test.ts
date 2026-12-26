@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
@@ -80,6 +80,12 @@ function refusedRunner(cardId: string, failureReason: string, providerId = "prov
     await recordRefusedRun(cardId, failureReason, providerId);
     return { finished: false, blocked: false, detail: failureReason, steps: [{ action: "failed", detail: failureReason }] };
   };
+}
+
+// Every STUCK alert an earlier test sent also filed Wren a turn about that card (26 Dec 2026). A test that asks which
+// card the sweep picks clears those turns first, so it is asking about its own card.
+async function clearChiefTurns(): Promise<void> {
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE kind = 'PARTNER_SESSION' AND state NOT IN ('DONE','CANCELLED')").run();
 }
 
 beforeAll(async () => {
@@ -774,6 +780,7 @@ describe("a search no route could do is a named stop the same day, never 'put mo
     const T0 = new Date("2026-11-10T15:01:00.000Z");
     await env.WP_OS_DB.prepare("DELETE FROM subscription_seat_device").run();
     await seat(new Date(T0.getTime() - 5 * 60_000));
+    await clearChiefTurns();
     const id = await card("Walker: West Peek Productions hire search (2026-W47)", "aie_walker");
     await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'PRODUCTIONS_HIRE_SEARCH' WHERE id = ?1").bind(id).run();
     const runner = refusedRunner(id, `the live search failed: ${STOP}`, "prov_free_search");
@@ -804,6 +811,7 @@ describe("a card whose seats are all spent sleeps until the reset", () => {
   const SEAT_WAIT = "seat_wait_important_work:this is real LP data (the LP row: Claude Code seat, then Codex, then free lanes on masked text only) and neither seat is free right now. Purpose: Preston working.";
   // Real time, so "the wake moved waiting_until to now" can never pass only because the clock passed the reset.
   const T0 = new Date(Math.floor(Date.now() / 60_000) * 60_000);
+  beforeEach(clearChiefTurns);
   async function spent(seat: string, untilHours: number): Promise<void> {
     await env.WP_OS_DB.prepare(
       `INSERT INTO subscription_seat_device (seat, device_id, hostname, agent_version, last_seen_at, capabilities_json, first_seen_at, exhausted_until, exhausted_reason)
