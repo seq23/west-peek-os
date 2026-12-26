@@ -113,6 +113,21 @@ describe("the one-click proof send", () => {
     }
     expect([...gmail, ...resend]).toHaveLength(0);
   });
+
+  it("never says sent when the mail service refuses, on either door", async () => {
+    const stubbed = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const host = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).host;
+      return host === "gmail.googleapis.com" || host === "api.resend.com" ? Response.json({ error: "down" }, { status: 503 }) : stubbed(input, init);
+    });
+    const events = "SELECT COUNT(*) AS n FROM event_record WHERE event_type IN ('email.outside_test_sent','gate.alarm_sent')";
+    const before = await count(events);
+    const email = await post(EMAIL_DOOR, SUBSCRIPTION_CLAIMER_EMAIL);
+    expect(email.status).toBe(409);
+    expect(await email.json()).toMatchObject({ error: "not_sent" });
+    expect(await (await post(ALARM_DOOR, SUBSCRIPTION_CLAIMER_EMAIL)).json()).toMatchObject({ ok: false, sent_now: false });
+    expect(await count(events)).toBe(before);
+  });
 });
 
 describe("the gate alarm, tripped on purpose", () => {
