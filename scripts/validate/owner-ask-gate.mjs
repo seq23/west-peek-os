@@ -94,7 +94,13 @@ export function check(src, otherWorkerFiles) {
   if (untagged === -1 || !inbound.slice(untagged, untagged + 900).includes("deal.corroborated")) {
     problems.push("the inbound door refuses an untagged forward even when its original corroborates the company");
   }
-  if (!/block_who === "ENGINEER"[\s\S]{0,200}return \{ emailed: null \}/.test(stripComments(src.sweep))) {
+  // 25 Dec 2026 (D5): the asker gets ONE status line for a fault (tellFaultStatus); the block's own text never goes.
+  const sweep = stripComments(src.sweep);
+  if (
+    !/block_who === "ENGINEER"[\s\S]{0,200}return \{ emailed: status\?\.to \?\? null \}/.test(sweep) ||
+    !/const status = outcome === "BLOCKED" \? await tellFaultStatus\(/.test(sweep) ||
+    !/if \(status\) return \{ emailed: status\.to \};/.test(sweep)
+  ) {
     problems.push("an ENGINEER stop can still reach a partner's inbox");
   }
   return problems;
@@ -123,6 +129,9 @@ if (process.argv.includes("--self-test")) {
     ["forward quote-stripped", { ...src, intake: src.intake.replace("!isReplyMessage(headers)", "false") }, others],
     ["corroborated forward refused", { ...src, inbound: src.inbound.replace(/else if \(deal\.corroborated\)/, "else if (false)").replace(/deal\.corroborated/g, "deal.nope") }, others],
     ["engineer stop emails", { ...src, sweep: src.sweep.replace('block_who === "ENGINEER"', 'block_who === "NOBODY"') }, others],
+    ["engineer stop falls through to the block text", { ...src, sweep: src.sweep.replace("return { emailed: status?.to ?? null };", "detail = why;") }, others],
+    ["the status line is some other mail", { ...src, sweep: src.sweep.replace('const status = outcome === "BLOCKED" ? await tellFaultStatus(', 'const status = outcome === "BLOCKED" ? await replyToRequester(') }, others],
+    ["block text mailed beside the status line", { ...src, sweep: src.sweep.replace("if (status) return { emailed: status.to };", "") }, others],
     ["ungated ask elsewhere", src, [...others, ["src/worker/services/fake.ts", 'await blockCard(env, card, { reason: "a_question_for_you", detail: decision.needs });']]],
   ];
   let failed = 0;
