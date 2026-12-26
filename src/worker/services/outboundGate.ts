@@ -12,6 +12,7 @@ import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
 import type { Env } from "../env";
 import { readStructuredText, structuredOutput } from "../ai/structuredOutput";
+import { alarmGateUnreadable } from "./gateAlarm";
 import { FIRST_READERS, type Reader } from "./partnerUnderstood";
 
 export const GATE_KINDS = ["sponsor_follow_up", "sponsor_pitch", "meeting_scheduling", "information_answer", "introduction",
@@ -89,6 +90,7 @@ export async function readOutbound(env: Env, mail: OutboundMail, firmScope: stri
     return { read: true, passed: v.quality_ok && v.buyer_ok && v.legal_ok, kind: v.kind, both: v.money_or_lock_in || v.fund_deck,
       lpOrBrokerage: v.lp_or_brokerage, why: v.why };
   }
+  await alarmGateUnreadable(env, "outgoing_check", "no reader answered with a reading", firmScope);
   return UNREAD;
 }
 

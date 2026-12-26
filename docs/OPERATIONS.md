@@ -386,6 +386,24 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   refused as `ALREADY_SENT`; a list that cannot be read or written sends nothing (`SENT_LIST_UNREADABLE`). The key is
   given back only when the send certainly did not leave. Partners are not keyed. Not covered: a send made by a click
   in a browser, and brand mail that goes as Wynn.
+- **Every email a chief sends outside carries who wrote it, how to stop and where we are**
+  (`services/outsideFooter.ts`), new mail and replies, Wren and Walker: one AI line (the "I am ..., an AI member" line,
+  or the "sent this for" line when no partner saw it, never both), "Reply stop and we will not write again.", an
+  unsubscribe link, and the postal address in `BRAND_MAILING_ADDRESS` (`src/shared/tlc/brandFooter.ts`). Partners and
+  os@ get none of it. The footer is written with the draft, so the words a partner approves are the words that go.
+  The link is `/api/tlc-pitch/leave/<token>` (no sign-in; opening it changes nothing, pressing the button or a mail
+  app's one-click POST stops it), also sent as `List-Unsubscribe` and `List-Unsubscribe-Post` headers
+  (`migrations/0361_outside_email_unsubscribe.sql`). One link stops every outside recipient of that message. A stop is
+  read at draft and again at send. A link that cannot be saved drafts nothing (`UNSUBSCRIBE_LINK_UNAVAILABLE`). Not
+  covered: drafts written before this shipped, brand mail that goes as Wynn, and no live check yet that the DKIM
+  signature covers the two headers (RFC 8058). A stop does hold Wynn's brand mail where it leaves
+  (`services/tlcSendGuard.ts`, `tlc_unsubscribed`; an unreadable stop list holds it).
+- **A send gate that cannot be read says so** (`services/gateAlarm.ts`). Four gates an outside email depends on refuse
+  when they cannot be read: the outside-email switch and allow list (a missing switch row counts), the check every
+  chief's outgoing email passes, the list of people who asked us to stop, and the unsubscribe link. Each refusal now
+  also files a "Stuck: ... cannot be read" turn for Wren and sends the developer the stuck alarm, each at most once in
+  24 hours per gate; an alarm email that did not go is tried again on the next refusal. The gate's answer does not
+  change. Not covered: with the whole database down, the once-a-day memory lasts only as long as the Worker instance.
 
 ## Tests
 
