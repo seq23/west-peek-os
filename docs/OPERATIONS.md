@@ -393,6 +393,12 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   read at draft and again at send. A link that cannot be saved drafts nothing (`UNSUBSCRIBE_LINK_UNAVAILABLE`). Not
   covered: drafts written before this shipped, brand mail that goes as Wynn, and no live check yet that the DKIM
   signature covers the two headers (RFC 8058).
+- **A send gate that cannot be read says so** (`services/gateAlarm.ts`). Four gates an outside email depends on refuse
+  when they cannot be read: the outside-email switch and allow list (a missing switch row counts), the check every
+  chief's outgoing email passes, the list of people who asked us to stop, and the unsubscribe link. Each refusal now
+  also files a "Stuck: ... cannot be read" turn for Wren and sends the developer the stuck alarm, each at most once in
+  24 hours per gate; an alarm email that did not go is tried again on the next refusal. The gate's answer does not
+  change. Not covered: with the whole database down, the once-a-day memory lasts only as long as the Worker instance.
 
 ## Tests
 

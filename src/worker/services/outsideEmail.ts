@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import type { RouteContext } from "../router";
 import { json } from "../router";
 import { appendEvent } from "../events";
+import { alarmGateUnreadable } from "./gateAlarm";
 import {
   OUTSIDE_EMAIL_JOBS,
   breakGlassPulled,
@@ -31,10 +32,12 @@ import {
 export async function outsideEmailState(env: Env): Promise<OutsideEmailState & { modeChangedBy: string | null; modeChangedAt: string | null }> {
   const modeRow = await env.WP_OS_DB.prepare("SELECT mode, changed_by, changed_at FROM outside_email_mode WHERE id = 1")
     .first<{ mode: string; changed_by: string; changed_at: string }>()
-    .catch(() => null);
+    .catch(async (e) => { await alarmGateUnreadable(env, "outside_email_switch", e); return undefined; });
+  // The row is seeded by migration 0265: gone is as much a fault as unreadable. Both still read as Off.
+  if (modeRow === null) await alarmGateUnreadable(env, "outside_email_switch", "the mode row is missing");
   const rows = (await env.WP_OS_DB.prepare("SELECT item_type, item_id FROM outside_email_allow WHERE allowed = 1")
     .all<{ item_type: string; item_id: string }>()
-    .catch(() => ({ results: [] as Array<{ item_type: string; item_id: string }> }))).results ?? [];
+    .catch(async (e) => { await alarmGateUnreadable(env, "outside_email_switch", e); return { results: [] as Array<{ item_type: string; item_id: string }> }; })).results ?? [];
   return {
     breakGlass: breakGlassPulled(env as unknown as Record<string, unknown>),
     mode: readMode(modeRow?.mode),

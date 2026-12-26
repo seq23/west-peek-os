@@ -8618,3 +8618,12 @@ The approval screen ran the email into one paragraph and did not show the follow
   and `tests/chiefMailboxReplies.test.ts`.
 - Not built here: the footer on drafts written before this shipped, or on brand mail that goes as Wynn.
 - UNPROVEN: no live email has carried it yet, and DKIM coverage of the two headers is unchecked.
+
+## A send gate that cannot be read alarms instead of going quiet (26 Dec 2026)
+
+- Gap: an unreadable send gate refused every send and told nobody, which looks like a quiet day.
+- Built (`src/worker/services/gateAlarm.ts`): the outside-email switch and allow list, the outgoing check, the stop
+  list and the unsubscribe link each file a turn for Wren and email the developer through the stuck alarm, once in 24
+  hours per gate. Each still refuses. Tests in `tests/gateAlarm.test.ts`.
+- "Gate file" in the plan is read as "gate a send depends on": this repo has no gate files.
+- UNPROVEN: no live gate has failed since, so no live alarm has been sent.

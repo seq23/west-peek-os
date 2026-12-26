@@ -3,6 +3,7 @@ import { PARTNERS } from "../../shared/registry/partners";
 import { replyAsksToStop, theirNewText } from "../../shared/tlc/brandReply";
 import { stripUnsubscribeLines } from "../../shared/email/unsubscribe";
 import { HOME_FIRM_SCOPE } from "./authorize";
+import { alarmGateUnreadable } from "./gateAlarm";
 import { notifyQuietly } from "./notifications";
 import type { RouteContext } from "../router";
 
@@ -20,7 +21,12 @@ export function asksUsToStop(text: string): boolean {
 }
 
 export async function hasAskedToStop(env: Env, address: string): Promise<boolean> {
-  return Boolean(await env.WP_OS_DB.prepare("SELECT 1 FROM outside_email_stop WHERE address = ?1").bind(address.trim().toLowerCase()).first());
+  try {
+    return Boolean(await env.WP_OS_DB.prepare("SELECT 1 FROM outside_email_stop WHERE address = ?1").bind(address.trim().toLowerCase()).first());
+  } catch (e) {
+    await alarmGateUnreadable(env, "stop_list", e);
+    throw e;
+  }
 }
 
 /** Puts an outside sender who asks us to stop on the list, and tells the owner once. True when they asked. */

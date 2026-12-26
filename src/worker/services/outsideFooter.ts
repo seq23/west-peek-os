@@ -4,6 +4,7 @@ import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { stripUnsubscribeLines, unsubscribeLine } from "../../shared/email/unsubscribe";
 import { STOP_LINE } from "./outsideStop";
+import { alarmGateUnreadable } from "./gateAlarm";
 
 /**
  * WHAT EVERY OUTSIDE EMAIL FROM AN EMPLOYEE CARRIES (26 Dec 2026), new mail and replies both: one plain line saying an
@@ -37,7 +38,8 @@ export async function outsideBody(env: Env, m: { words: string; to: readonly str
     const link = unsubscribeLine(await tokenFor(env, JSON.stringify(outside)));
     if (!text.includes(STOP_LINE)) text += `\n\n${STOP_LINE}`;
     return withBrandFooter(`${text}\n${link}`);
-  } catch {
+  } catch (e) {
+    await alarmGateUnreadable(env, "unsubscribe_link", e);
     return null;
   }
 }
