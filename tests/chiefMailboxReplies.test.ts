@@ -183,6 +183,32 @@ async function approveOneOfKind() {
   sends.length = 0;
 }
 
+const askedToStop = () => db.db.prepare("INSERT INTO outside_email_stop (address, message_id) VALUES ('contact@example.test', 'fixture-stop')").run();
+const forgetStop = () => db.db.prepare("DELETE FROM outside_email_stop WHERE address = 'contact@example.test'").run();
+
+it("drafts no reply to a person who asked us to stop", async () => {
+  await askedToStop();
+  try {
+    expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+    expect(notices).toHaveLength(0);
+    expect(sends).toHaveLength(0);
+  } finally {
+    await forgetStop();
+  }
+});
+
+it("sends no approved reply to a person who asked to stop after it was drafted", async () => {
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: true, sent: false });
+  await askedToStop();
+  try {
+    expect((await decide(owner.email)).status).toBe(502); // the tap page says it did not go
+    expect(sends).toHaveLength(0);
+    expect(await db.db.prepare("SELECT state, failure FROM chief_reply").first()).toMatchObject({ state: "FAILED", failure: "RECIPIENT_ASKED_TO_STOP" });
+  } finally {
+    await forgetStop();
+  }
+});
+
 it("holds a reply no model could read, or one the check failed, whatever the switch says", async () => {
   await approveOneOfKind();
   read.verdict = null;
