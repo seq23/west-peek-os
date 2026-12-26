@@ -133,7 +133,7 @@ import {
 } from "./services/aiRuns";
 import { handleGetPartnerProfile, handlePutPartnerProfile } from "./services/partnerProfile";
 import { handleGetRequestAttachment, handleFinishOriginalAsk, handleGetWebPropertyChange, handleMaterialsAdded, handleResendPreview, handleReingestStoredEmail, handleSetWorkKindRule, handleWorkKindRules } from "./services/webPropertyChange";
-import { handleDeveloperChanges, handleDeveloperEmail, handleDeveloperHandBack, handleDeveloperTakeover } from "./services/developerDirection";
+import { handleDeveloperChanges, handleDeveloperEmail, handleDeveloperGateAlarmTest, handleDeveloperHandBack, handleDeveloperOutsideEmailTest, handleDeveloperTakeover } from "./services/developerDirection";
 import { handleListWebProperties } from "./services/webPropertyRegistry";
 import { handlePendingSecretHandoffs, handleSecretHandoffStored } from "./services/secretHandoff";
 import { handleGetWorkCardFile, handleListWorkCardFiles, handlePutWorkCardFile } from "./services/workCardFiles";
@@ -1487,6 +1487,8 @@ const router = new Router()
   .post("/api/workforce/employees/:id/chief-settings", handleChiefSettings)
   .get("/api/developer/emergency-key", handleEmergencyKey)
   .post("/api/developer/emergency-key", handleEmergencyKey)
+  .post("/api/developer/outside-email-test", handleDeveloperOutsideEmailTest)
+  .post("/api/developer/gate-alarm-test", handleDeveloperGateAlarmTest)
   // The sites a chief may use, with their modes (her yes, 28 Nov 2026). services/chiefSites.ts.
   .get("/api/workforce/employees/:id/sites", handleChiefSites)
   .post("/api/workforce/employees/:id/sites", handleChiefSites)

@@ -15,6 +15,8 @@ export const GATE_NAMES = {
   outgoing_check: "the check every chief's outgoing email passes",
   stop_list: "the list of people who asked us to stop",
   unsubscribe_link: "the unsubscribe link every outside email carries",
+  // The developer's own trip, to see the alarm arrive: its own name, so it never silences a real gate for a day.
+  test_gate: "the TEST gate (tripped on purpose, nothing is broken)",
 } as const;
 export type GateName = keyof typeof GATE_NAMES;
 
@@ -55,7 +57,7 @@ export async function alarmGateUnreadable(env: Env, gate: GateName, error: unkno
   const why = `Nothing that needs ${name} is sent until it can be read again.`;
   let card = "";
   try {
-    if (!(await doneLately(env, firmScope, "gate.alarm_turn", gate))) {
+    if (gate !== "test_gate" && !(await doneLately(env, firmScope, "gate.alarm_turn", gate))) {
       try {
         const { fileChiefTurn } = await import("./partnerSession");
         const { sweepIdentity } = await import("./workSweep");
@@ -69,7 +71,7 @@ export async function alarmGateUnreadable(env: Env, gate: GateName, error: unkno
     if (await doneLately(env, firmScope, "gate.alarm_sent", gate)) return;
     const { sendDeveloperAlarm } = await import("./execEmail");
     const rendered = stuckAlarmEmail({
-      employee: CHIEF_NAME.aie_wren, title: `Read ${name}`, attempts: 1, why, lastFailure: detail, refusal: null,
+      employee: CHIEF_NAME.aie_wren, title: `${gate === "test_gate" ? "TEST: " : ""}Read ${name}`, attempts: 1, why, lastFailure: detail, refusal: null,
       cardUrl: `https://os.joinwestpeek.com/#/work${card ? `/${encodeURIComponent(card)}` : ""}`,
     });
     // Held from before the send: if the database is down, the send can go out and only its record fail, and the

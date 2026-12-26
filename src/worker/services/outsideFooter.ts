@@ -3,6 +3,7 @@ import { isPartnerEmail } from "../../shared/registry/partners";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { withBrandFooter, withoutBrandFooter } from "../../shared/tlc/brandFooter";
 import { stripUnsubscribeLines, unsubscribeLine } from "../../shared/email/unsubscribe";
+import { hasAiLine } from "../../shared/email/aiLine";
 import { STOP_LINE } from "./outsideStop";
 import { alarmGateUnreadable } from "./gateAlarm";
 
@@ -50,12 +51,15 @@ export async function outsideBody(env: Env, m: { words: string; to: readonly str
  * THE FOOTER AT THE SEND (26 Dec 2026). A draft written before the footer shipped, and brand mail signed by Wynn, get
  * the one-click link and the address here; on a draft that already has them the words come out unchanged. Brand mail
  * keeps her ruling (its soft P.S., no "reply unsubscribe" line), so it gets the link only. It throws when the link
- * cannot be made: the email is then not sent.
+ * cannot be made: the email is then not sent. `said` is an employee's AI line, added when the words have none.
  */
-export async function footerAtSend(env: Env, m: { words: string; to: readonly string[]; brand: boolean }): Promise<string> {
+export async function footerAtSend(env: Env, m: { words: string; to: readonly string[]; brand: boolean; said?: string }): Promise<string> {
   const outside = outsideRecipients(m.to);
   if (!outside.length) return m.brand ? withBrandFooter(m.words) : m.words;
   let text = stripUnsubscribeLines(withoutBrandFooter(m.words)).trimEnd();
+  const said = m.said && !hasAiLine(text) ? m.said : null;
+  // Above the "reply stop" line, where a draft written today carries it.
+  if (said) text = text.includes(STOP_LINE) ? text.replace(STOP_LINE, () => `${said}\n\n${STOP_LINE}`) : `${text}\n\n${said}`;
   try {
     const link = unsubscribeLine(await tokenFor(env, JSON.stringify(outside)));
     if (!m.brand && !text.includes(STOP_LINE)) text += `\n\n${STOP_LINE}`;

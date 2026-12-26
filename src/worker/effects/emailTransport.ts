@@ -246,7 +246,7 @@ export function applyPreviewBoundary(env: unknown, payload: EmailPayload): Email
  */
 export const APPROVED_SEND_ENV_KEY = "__wpApprovedSend";
 
-/** Set only by `sendDeveloperAlarm`. It widens the lane to `DEVELOPER_ALARM_TO` (fixed in code) and nothing else. */
+/** Set only by the developer-only sends (stuck alarm, developer notice, the one-click TEST send). It widens the lane to `DEVELOPER_ALARM_TO` (fixed in code) and nothing else. */
 export const DEVELOPER_ALARM_ENV_KEY = "__wpDeveloperAlarm";
 
 function isDeveloperAlarm(env: unknown): boolean {
