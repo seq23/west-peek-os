@@ -1,0 +1,349 @@
+/**
+ * The chief's card verbs (full-agents F2/F4, 25 Dec 2026), proven through the real Mac route
+ * `/api/subscription-seats/chief-tool` on a claimed chief session: who may change which card, what is never touched,
+ * where an answer may come from, and what each change leaves on the event spine.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { handleRequest } from "../src/worker/index";
+import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
+import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import { appendEvent } from "../src/worker/events";
+import { blockCard } from "../src/worker/services/blocks";
+import { PARTNERS } from "../src/shared/registry/partners";
+import type { Env } from "../src/worker/env";
+
+const sequoia = PARTNERS.find((p) => p.firstName === "Sequoia")!;
+const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
+const device = "mac-chief-cards";
+type Chief = "aie_wren" | "aie_walker";
+type Source = "EMAIL" | "PAGE" | "SCHEDULE";
+
+let db: TestDb;
+let env: Env;
+let files: Map<string, string>;
+let storeDown = false;
+
+beforeAll(async () => {
+  db = await createTestDb();
+  await db.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
+});
+afterAll(async () => {
+  await disposeTestDb(db);
+});
+beforeEach(() => {
+  files = new Map();
+  storeDown = false;
+  env = makeTestEnv(db.db, {
+    WP_OS_AI_EMAIL_PARTNERS: "true",
+    WP_OS_DOCUMENTS: {
+      get: async (key: string) => {
+        if (storeDown) throw new Error("storage down");
+        const value = files.get(key);
+        return value === undefined ? null : { text: async () => value };
+      },
+    } as unknown as R2Bucket,
+  });
+});
+
+const id = (prefix: string) => `${prefix}_${crypto.randomUUID().slice(0, 10)}`;
+const run = (sql: string, ...binds: unknown[]) => env.WP_OS_DB.prepare(sql).bind(...binds).run();
+
+async function card(opts: { state?: string; title?: string; asker?: string | null; kind?: string; owner?: string } = {}): Promise<string> {
+  const cardId = id("wc");
+  const now = new Date().toISOString();
+  await run(
+    `INSERT INTO work_card (id, firm_scope, title, kind, state, owner_id, created_by, requested_by_email, created_at, updated_at)
+     VALUES (?1, 'west-peek', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
+    cardId, opts.title ?? "Fixture job", opts.kind ?? "WORK", opts.state ?? "OPEN", opts.owner ?? "aie_porter",
+    sequoia.email, opts.asker === undefined ? sequoia.email : opts.asker, now,
+  );
+  return cardId;
+}
+
+async function blocked(reason: string, who: "SEQUOIA" | "SCOOTER" | "ENGINEER", opts: Parameters<typeof card>[0] = {}): Promise<string> {
+  const cardId = await card(opts);
+  await blockCard(env, { id: cardId, title: "Fixture job", firm_scope: "west-peek", owner_id: "aie_porter" },
+    { reason, trying: "finish the fixture job", employee: "Porter", who, question: "Which colour is the button?", page: "https://example.com/page" } as never);
+  return cardId;
+}
+
+async function park(cardId: string, chief: string): Promise<string> {
+  return parkRun(env, {
+    seat: "claude_code", purpose: "partner-session test", prompt: "test", modelAccess: "PRIVATE_MODEL_ONLY", workCardId: cardId,
+    aiEmployeeId: chief, taskClass: "partner-session", firmScope: "west-peek", runKind: "LOCAL_JOB", maxSeconds: 3600,
+  });
+}
+
+/** A claimed chief session, as the Mac holds one. A SCHEDULE turn may be handed stuck cards by the sweep. */
+async function turn(chief: Chief = "aie_wren", source: Source = "EMAIL", stuck: string[] = []) {
+  const partner = chief === "aie_wren" ? sequoia : scooter;
+  const cardId = await card({ state: "IN_PROGRESS", kind: "PARTNER_SESSION", owner: chief, asker: partner.email, title: "Chief session" });
+  const runId = await park(cardId, chief);
+  const claimedAt = new Date().toISOString();
+  await run("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2, claimed_at = ?3, attempt_count = 1 WHERE id = ?1", runId, device, claimedAt);
+  await run(
+    `INSERT INTO partner_session (work_card_id, firm_scope, requested_by, request_text, current_run_id, source, created_at, updated_at)
+     VALUES (?1, 'west-peek', ?2, 'Fixture request', ?3, ?4, ?5, ?5)`,
+    cardId, partner.email, runId, source, claimedAt,
+  );
+  if (source === "EMAIL") await mail(cardId, partner.email, "Please look.", { at: new Date(Date.parse(claimedAt) - 1000).toISOString() });
+  for (const stuckId of stuck) {
+    await appendEvent(env, {
+      eventType: "work_card.stuck_chief_handed", actorType: "system", actorId: "work_sweep", objectType: "work_card",
+      objectId: stuckId, firmScope: "west-peek", payload: { to: chief, ok: true, chief_card: cardId },
+    });
+  }
+  return { run_id: runId, device_id: device, attempt_count: 1, cardId };
+}
+
+async function mail(cardId: string, from: string, body: string, opts: { at?: string; passed?: boolean; keep?: boolean } = {}) {
+  const key = `inbound/${id("fx")}.eml`;
+  if (opts.keep !== false) files.set(key, `From: ${from}\r\nTo: os@joinwestpeek.com\r\nSubject: Note\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`);
+  await run(
+    `INSERT INTO inbound_message (id, firm_scope, from_address, to_address, subject, message_id, r2_key, work_card_id, received_at, mail_authority_json)
+     VALUES (?1, 'west-peek', ?2, 'os@joinwestpeek.com', 'Note', ?3, ?4, ?5, ?6, ?7)`,
+    id("inb"), from, `<${id("m")}@example.com>`, key, cardId, opts.at ?? new Date().toISOString(), JSON.stringify({ passed: opts.passed !== false }),
+  );
+}
+
+async function call(session: { run_id: string; device_id: string; attempt_count: number }, tool: string, args: Record<string, unknown>) {
+  const res = await handleRequest(new Request("https://os.joinwestpeek.com/api/subscription-seats/chief-tool", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-wpos-dev-user": SUBSCRIPTION_CLAIMER_EMAIL },
+    body: JSON.stringify({ run_id: session.run_id, device_id: session.device_id, attempt_count: session.attempt_count, tool, args }),
+  }), env);
+  return { status: res.status, body: (await res.json()) as Record<string, any> };
+}
+
+const read = (cardId: string) =>
+  env.WP_OS_DB.prepare("SELECT state, block_answer, block_answered_by, work_attempts, work_steps FROM work_card WHERE id = ?1").bind(cardId)
+    .first<{ state: string; block_answer: string | null; block_answered_by: string | null; work_attempts: number; work_steps: number }>();
+
+async function events(cardId: string, type: string) {
+  const rows = await env.WP_OS_DB.prepare("SELECT actor_type, actor_id, payload_json FROM event_record WHERE object_id = ?1 AND event_type = ?2")
+    .bind(cardId, type).all<{ actor_type: string; actor_id: string; payload_json: string }>();
+  return (rows.results ?? []).map((r) => ({ ...r, payload: JSON.parse(r.payload_json) as Record<string, any> }));
+}
+
+const why = "The missing file has been added since.";
+const retry = (session: Parameters<typeof call>[0], cardId: string) => call(session, "retry_card", { card_id: cardId, what_changed: why });
+
+describe("retry_card", () => {
+  it("clears a stopped card under the chief's own name, with the old values kept", async () => {
+    const stuck = await blocked("stopped_part_way", "SEQUOIA");
+    const out = await retry(await turn(), stuck);
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect((await read(stuck))!.state).toBe("OPEN");
+    const [event] = await events(stuck, "chief.card_retried");
+    expect(event).toMatchObject({ actor_type: "ai_employee", actor_id: "aie_wren" });
+    expect(event!.payload).toMatchObject({ actor_role: "CHIEF", cleared_by: "aie_wren", before: { state: "BLOCKED", block_reason: "stopped_part_way" }, after: { state: "OPEN" } });
+  });
+
+  it("puts an open card with spent attempts back in the queue, and leaves a finished one alone", async () => {
+    const spent = await card();
+    await run("UPDATE work_card SET work_attempts = 2, work_steps = 9 WHERE id = ?1", spent);
+    const session = await turn();
+    expect((await retry(session, spent)).status).toBe(200);
+    expect(await read(spent)).toMatchObject({ state: "OPEN", work_attempts: 0, work_steps: 0 });
+    const done = await card({ state: "DONE" });
+    expect((await retry(session, done)).body.code).toBe("CARD_IS_NOT_STUCK");
+  });
+
+  it("does not retry a question, a held card or a partner decision", async () => {
+    const session = await turn();
+    const asked = await blocked("a_question_for_you", "SEQUOIA");
+    expect((await retry(session, asked)).body.code).toBe("NOT_RETRYABLE");
+    expect((await read(asked))!.state).toBe("BLOCKED");
+
+    const held = await blocked("stopped_part_way", "SEQUOIA");
+    await run("UPDATE work_card SET held_at = ?2, held_reason = 'fixture hold' WHERE id = ?1", held, new Date().toISOString());
+    expect((await retry(session, held)).body.code).toBe("CARD_IS_ON_HOLD");
+
+    const decision = await blocked("stopped_part_way", "SEQUOIA");
+    const event = id("tlc");
+    await run("INSERT INTO tlc_event (id, month, event_date, slot, topic, status) VALUES (?1, '2027-04', '2027-04-12', 'EVENING', 'Fixture', 'TOPIC_READY')", event);
+    await run("INSERT INTO tlc_deal (id, event_id, brand, contact_email, contact_source_url, decision_card_id) VALUES (?1, ?2, 'Fixture Brand', 'brand@example.com', 'https://example.com', ?3)", id("deal"), event, decision);
+    expect((await retry(session, decision)).body.code).toBe("CARD_IS_A_PARTNER_DECISION");
+  });
+});
+
+describe("who may change which card", () => {
+  it("keeps Walker to Scooter's cards on his own turn, and lets Wren act on his", async () => {
+    const hers = await blocked("stopped_part_way", "SEQUOIA");
+    const out = await retry(await turn("aie_walker", "EMAIL"), hers);
+    expect(out).toMatchObject({ status: 403, body: { code: "NOT_THIS_CHIEFS_CARD" } });
+
+    const his = await blocked("stopped_part_way", "SCOOTER", { asker: scooter.email });
+    expect((await retry(await turn("aie_wren", "EMAIL"), his)).status).toBe(200);
+  });
+
+  it("lets a stuck turn change the card it was handed, and no other", async () => {
+    const handed = await blocked("stopped_part_way", "SEQUOIA");
+    const other = await blocked("stopped_part_way", "SEQUOIA");
+    const session = await turn("aie_walker", "SCHEDULE", [handed]);
+    expect((await retry(session, other)).body.code).toBe("NOT_THE_STUCK_CARD");
+    expect((await read(other))!.state).toBe("BLOCKED");
+    const out = await retry(session, handed);
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+  });
+
+  it("refuses a change on a scheduled turn that was handed nothing", async () => {
+    const stuck = await blocked("stopped_part_way", "SCOOTER", { asker: scooter.email });
+    expect((await retry(await turn("aie_walker", "SCHEDULE"), stuck)).status).toBe(403);
+    expect((await read(stuck))!.state).toBe("BLOCKED");
+  });
+});
+
+describe("reopen_card", () => {
+  const reopen = (session: Parameters<typeof call>[0], cardId: string) => call(session, "reopen_card", { card_id: cardId, reason: "The page it built is still wrong." });
+
+  it("reopens a finished card and records what it was", async () => {
+    const done = await card({ state: "DONE" });
+    expect((await reopen(await turn(), done)).status).toBe(200);
+    expect((await read(done))!.state).toBe("OPEN");
+    const [event] = await events(done, "chief.card_reopened");
+    expect(event!.payload).toMatchObject({ actor_role: "CHIEF", before: { state: "DONE" }, after: { state: "OPEN" } });
+  });
+
+  it("never reopens a cancelled card or a finished website job", async () => {
+    const session = await turn();
+    const cancelled = await card({ state: "CANCELLED" });
+    expect((await reopen(session, cancelled)).body.code).toBe("CARD_WAS_CANCELLED");
+    const site = await card({ state: "DONE", kind: "WEB_PROPERTY_CHANGE" });
+    expect((await reopen(session, site)).body.code).toBe("WEBSITE_JOB_NEEDS_ITS_OWN_DOOR");
+    expect((await read(site))!.state).toBe("DONE");
+  });
+});
+
+describe("answer_block answers only from the developer's recorded words", () => {
+  const quote = "the button is always West Peek orange";
+  const answer = (session: Parameters<typeof call>[0], cardId: string, rulingCard: string, q = quote) =>
+    call(session, "answer_block", { card_id: cardId, answer: "Orange.", ruling_card_id: rulingCard, quote: q });
+  async function answeredBy(who: string): Promise<string> {
+    const ruled = await card({ state: "DONE" });
+    await run("UPDATE work_card SET block_answer = ?2, block_answered_by = ?3, block_answered_at = '2026-12-20T10:00:00Z' WHERE id = ?1", ruled, `Yes, ${quote}.`, who);
+    return ruled;
+  }
+
+  it("answers from her answer on a card, quoting it with its date", async () => {
+    const ruled = await answeredBy(sequoia.firmUserId);
+    const asked = await blocked("a_question_for_you", "ENGINEER");
+    const out = await answer(await turn(), asked, ruled);
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    const after = await read(asked);
+    expect(after!.state).toBe("OPEN");
+    expect(after!.block_answer).toContain(`from the ruling of 2026-12-20 on card ${ruled}: "${quote}"`);
+    const text = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = ?1").bind(asked).first<{ description: string }>();
+    expect(text!.description).toContain(quote);
+    const [event] = await events(asked, "chief.block_answered");
+    expect(event!.payload.ruling).toMatchObject({ card_id: ruled, quote, source: "card_answer" });
+    expect(event!.payload.before).toMatchObject({ state: "BLOCKED", block_reason: "a_question_for_you" });
+  });
+
+  it("refuses words she did not say, the other partner's and the tail's", async () => {
+    const session = await turn();
+    const asked = await blocked("a_question_for_you", "ENGINEER");
+    expect((await answer(session, asked, await answeredBy(sequoia.firmUserId), "make the button bright blue")).body.code).toBe("NO_RECORDED_RULING");
+    expect((await answer(session, asked, await answeredBy(scooter.firmUserId))).body.code).toBe("NO_RECORDED_RULING");
+    expect((await answer(session, asked, await answeredBy(`tail:${sequoia.firmUserId}`))).body.code).toBe("NO_RECORDED_RULING");
+    expect((await read(asked))!.state).toBe("BLOCKED");
+  });
+
+  it("never answers Scooter's question or gives a permission", async () => {
+    const ruled = await answeredBy(sequoia.firmUserId);
+    const session = await turn();
+    const his = await blocked("a_question_for_you", "SCOOTER", { asker: scooter.email });
+    expect((await answer(session, his, ruled)).body.code).toBe("NOT_A_QUESTION_A_CHIEF_MAY_ANSWER");
+    const permission = await blocked("permission_to_open_a_page", "SEQUOIA");
+    expect((await answer(session, permission, ruled)).body.code).toBe("A_PERMISSION_IS_A_PARTNERS");
+    expect((await read(permission))!.state).toBe("BLOCKED");
+  });
+
+  it("takes her own authenticated email, never the text it quotes, and says when it cannot read it", async () => {
+    const session = await turn();
+    const ruled = await card({ state: "DONE" });
+    await run(
+      "INSERT INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source, created_at, updated_at) VALUES (?1, 'west-peek', ?2, 'x', 'EMAIL', ?3, ?3)",
+      ruled, sequoia.email, new Date().toISOString(),
+    );
+    await mail(ruled, sequoia.email, `Sure, ${quote}.\r\n\r\nOn Monday someone wrote:\r\n> ship the purple one tonight`);
+    const asked = await blocked("a_question_for_you", "ENGINEER");
+    expect((await answer(session, asked, ruled, "ship the purple one tonight")).body.code).toBe("NO_RECORDED_RULING");
+    storeDown = true;
+    expect(await answer(session, asked, ruled)).toMatchObject({ status: 502, body: { code: "RULING_COULD_NOT_BE_CHECKED" } });
+    storeDown = false;
+    expect((await answer(session, asked, ruled)).status).toBe(200);
+  });
+
+  it("does not count an email that failed authentication", async () => {
+    const ruled = await card({ state: "DONE" });
+    await run(
+      "INSERT INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source, created_at, updated_at) VALUES (?1, 'west-peek', ?2, 'x', 'EMAIL', ?3, ?3)",
+      ruled, sequoia.email, new Date().toISOString(),
+    );
+    await mail(ruled, sequoia.email, `Sure, ${quote}.`, { passed: false });
+    const asked = await blocked("a_question_for_you", "ENGINEER");
+    expect((await answer(await turn(), asked, ruled)).body.code).toBe("NO_RECORDED_RULING");
+  });
+
+  it("takes her own message to a chief from the page, and not a brief with another title", async () => {
+    const session = await turn();
+    async function message(title: string) {
+      const c = await card({ state: "DONE", owner: "aie_wren", title });
+      await run(
+        "INSERT INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source, created_at, updated_at) VALUES (?1, 'west-peek', ?2, ?3, 'PAGE', ?4, ?4)",
+        c, sequoia.email, `Remember: ${quote}.`, new Date().toISOString(),
+      );
+      return c;
+    }
+    const asked = await blocked("a_question_for_you", "ENGINEER");
+    expect((await answer(session, asked, await message("Composed brief"))).body.code).toBe("NO_RECORDED_RULING");
+    const wren = await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = 'aie_wren'").first<{ name: string }>();
+    expect((await answer(session, asked, await message(`Message to ${wren!.name}`))).status).toBe(200);
+  });
+});
+
+describe("abandon_run", () => {
+  const abandon = (session: Parameters<typeof call>[0], cardId: string, runId: string) =>
+    call(session, "abandon_run", { card_id: cardId, run_id: runId, reason: "The run is dead." });
+
+  it("abandons a dead run on the card, once", async () => {
+    const session = await turn();
+    const stuck = await card({ state: "IN_PROGRESS" });
+    const dead = await park(stuck, "aie_porter");
+    expect((await abandon(session, stuck, dead)).status).toBe(200);
+    const [event] = await events(stuck, "chief.run_abandoned");
+    expect(event!.payload).toMatchObject({ actor_role: "CHIEF", run_id: dead, before: { status: "QUEUED" } });
+    expect((await abandon(session, stuck, dead)).body.code).toBe("RUN_ALREADY_OVER");
+  });
+
+  it("refuses another card's run, its own run and a partner's conversation", async () => {
+    const session = await turn();
+    const stuck = await card({ state: "IN_PROGRESS" });
+    const elsewhere = await park(await card(), "aie_porter");
+    expect((await abandon(session, stuck, elsewhere)).body.code).toBe("RUN_NOT_ON_THIS_CARD");
+    expect((await abandon(session, session.cardId, session.run_id)).body.code).toBe("RUN_NOT_ON_THIS_CARD");
+    const conversation = await turn("aie_wren", "PAGE");
+    expect((await abandon(session, conversation.cardId, conversation.run_id)).body.code).toBe("RUN_IS_A_PARTNERS_CONVERSATION");
+  });
+});
+
+describe("read_eml", () => {
+  it("returns the stored email behind a card and records the read", async () => {
+    const c = await card();
+    await mail(c, scooter.email, "The nye page is still blank.");
+    const out = await call(await turn(), "read_eml", { card_id: c });
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect(JSON.stringify(out.body.evidence)).toContain("The nye page is still blank.");
+    expect(await events(c, "chief.eml_read")).toHaveLength(1);
+  });
+
+  it("refuses when there is no email or the store has lost it, never an empty one", async () => {
+    const session = await turn();
+    expect((await call(session, "read_eml", { card_id: await card() })).body.code).toBe("NO_EMAIL_ON_THIS_CARD");
+    const lost = await card();
+    await mail(lost, scooter.email, "gone", { keep: false });
+    expect(await call(session, "read_eml", { card_id: lost })).toMatchObject({ status: 502, body: { code: "EMAIL_COULD_NOT_BE_READ" } });
+  });
+});

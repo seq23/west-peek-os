@@ -131,6 +131,32 @@ server.registerTool("chief_asks", {
   },
 }, (args) => request("chief_asks", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
 
+// Your card verbs: what the developer's tail does to a stuck card, each logged under your name with the old values.
+server.registerTool("retry_card", {
+  description: "Run a stuck card again once what stopped it has changed. what_changed says what is different now; an unchanged card only fails the same way.",
+  inputSchema: { card_id: z.string().max(90), what_changed: z.string().max(600) },
+}, (args) => request("retry_card", args));
+
+server.registerTool("reopen_card", {
+  description: "Reopen a finished card whose work was not delivered. reason says what is missing. A cancelled card and a website job are refused.",
+  inputSchema: { card_id: z.string().max(90), reason: z.string().max(600) },
+}, (args) => request("reopen_card", args));
+
+server.registerTool("answer_block", {
+  description: "Answer the question a card is waiting on, ONLY from a ruling a partner already recorded: ruling_card_id is the card holding it and quote is their words, copied exactly. No ruling, no answer: the card stays and you ask one plain question. A question for a particular partner is theirs.",
+  inputSchema: { card_id: z.string().max(90), answer: z.string().max(2000), ruling_card_id: z.string().max(90), quote: z.string().max(600) },
+}, (args) => request("answer_block", args));
+
+server.registerTool("abandon_run", {
+  description: "Stop a run that is stuck on a card (run_id is that run, never your own), so the card can be run again.",
+  inputSchema: { card_id: z.string().max(90), run_id: z.string().max(90), reason: z.string().max(600) },
+}, (args) => request("abandon_run", args));
+
+server.registerTool("read_eml", {
+  description: "Read the email a card came from, as the text the OS kept, with approval links and secrets hidden.",
+  inputSchema: { card_id: z.string().max(90) },
+}, (args) => request("read_eml", args));
+
 server.registerTool("schedule_work", {
   description: "Your own recurring work. op list shows your jobs (and, for Wren, the jobs of the agents you manage). op add with words, every (day, week or month), at (HH:MM Central), weekday (0 Sunday … 6 Saturday) for week, day (1-28) for month: each run is a session like this one, and setting email_partner true in its result emails your partner. op pause or resume with job_key and reason: your own jobs, and for Wren the jobs of the agents you manage. Wren also: op rerun (job_key, reason) runs a job now; op reschedule (job_key, every, at, weekday/day, reason) changes its schedule; op merge (job_key, into, reason) retires a duplicate of another job for the same agent; op start (for, words, every, at, weekday/day) starts a missing job for an agent you manage; op take_over (card_id, reason) holds a managed agent's card and opens your own session on it; op hand_back (card_id, note) gives it back. A job someone else paused (the owner most of all) is never rerun, rescheduled, merged or resumed by you. Daily wakes are the owner's to switch.",
   inputSchema: {
