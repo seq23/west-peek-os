@@ -47,13 +47,13 @@ async function card(title: string, kind?: string): Promise<string> {
 }
 
 /** Sweep `times` hours running, every run failing with `detail`; returns how many runs there were. */
-async function sweepFailing(detail: string, times = 3): Promise<number> {
+async function sweepFailing(detail: string, times = 3, on: Env = env): Promise<number> {
   let runs = 0;
   const fail = async () => {
     runs += 1;
     return { finished: false, blocked: false, detail, steps: [{ action: "failed", detail }] };
   };
-  for (let i = 1; i <= times; i += 1) await sweepOnce(env, new Date(NOW.getTime() + i * 3_600_000), { general: fail, productionsHire: fail } as never);
+  for (let i = 1; i <= times; i += 1) await sweepOnce(on, new Date(NOW.getTime() + i * 3_600_000), { general: fail, productionsHire: fail } as never);
   return runs;
 }
 
@@ -119,6 +119,28 @@ describe("a deterministic fault gets one try and one repair", () => {
       "SELECT s.request_text FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'",
     ).bind(id).first<{ request_text: string }>();
     expect(turn?.request_text).toContain(`Repair record ${repair!.repair_id}`);
+  });
+
+  it("a repair that could not be recorded is not named, and the card still stops once", async () => {
+    const id = await card("Change the header");
+    const db = env.WP_OS_DB;
+    let refused = 0;
+    // A wrapper, not a spy: the test database is a proxy that ignores a replaced method.
+    const broken = {
+      prepare: (sql: string) => {
+        if (sql.includes("work_card.porter_repair_opened")) {
+          refused += 1;
+          throw new Error("D1_ERROR: database is locked");
+        }
+        return db.prepare(sql);
+      },
+      batch: db.batch.bind(db),
+    } as unknown as D1Database;
+    expect(await sweepFailing(GIT, 3, { ...env, WP_OS_DB: broken })).toBe(1);
+    expect(refused).toBe(1);
+    expect((await stored(id)).state).toBe("BLOCKED");
+    expect(await repairs(id)).toEqual([]);
+    expect(await sweptRepairId(id)).toBeNull();
   });
 
   it("a push the repo refused blocks on the first try, with no repair record", async () => {
