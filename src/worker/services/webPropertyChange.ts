@@ -2786,20 +2786,41 @@ export async function releaseMacAsleepBlocks(env: Env, now: Date = new Date()): 
 }
 
 /**
- * A BLOCKED LANDING THAT HAPPENED ANYWAY is re-opened for the sweep, which finishes it (settleIfAlreadyMerged).
- * BLOCKED cards are not swept, so nothing else would ever look at GitHub for them.
+ * CAN THE RECORD TAKE A MERGE? The database refuses a merge on a change that is seen before it lands, or not
+ * publish-ready, until a partner's yes (or force) is on the row (migration 0220). Such a card is never re-opened
+ * for the sweep to finish: the write would be refused and the sweep would build a merged change again.
+ */
+export function recordCanTakeMerge(row: Pick<WebPropertyChangeRow, "land_approved_at" | "forced_by" | "publish_ready" | "preview_only">): boolean {
+  return Boolean(row.land_approved_at || row.forced_by) || (row.publish_ready === 1 && row.preview_only !== 1);
+}
+
+const MERGED_WHY = "the pull request is already merged, so there is nothing left to approve";
+
+/**
+ * A MERGED PR RELEASES ITS BLOCKED CARD, IN ANY PHASE (26 Dec 2026). Only LAND-phase cards were looked at, so a
+ * change merged by hand while its card waited in BUILD stayed blocked. BLOCKED cards are not swept, so nothing else
+ * would ever look at GitHub for them. Where the record can take the merge, the card is re-opened and the sweep
+ * finishes it (settleIfAlreadyMerged). Where it cannot (no partner's yes on record), no yes is made up: the chief
+ * of staff is handed it once, to check it is live and close it through a hand-back that names whose word took it live.
  */
 export async function releaseMergedLandings(env: Env, now: Date = new Date()): Promise<string[]> {
   const { results } = await env.WP_OS_DB.prepare(
     `SELECT c.id, c.firm_scope FROM work_card c JOIN web_property_change w ON w.work_card_id = c.id
-      WHERE c.kind = ?1 AND c.state = 'BLOCKED' AND c.held_at IS NULL AND w.phase = 'LAND' AND w.pr_url IS NOT NULL AND w.check_state = 'GREEN' LIMIT 50`,
+      WHERE c.kind = ?1 AND c.state = 'BLOCKED' AND c.held_at IS NULL AND w.phase <> 'DONE' AND w.pr_url IS NOT NULL AND w.check_state = 'GREEN'
+        AND (w.phase = 'LAND' OR w.refresh_intent IS NULL)
+      ORDER BY c.updated_at LIMIT 50`,
   )
     .bind(WEB_PROPERTY_CHANGE_KIND)
     .all<{ id: string; firm_scope: string }>();
   const released: string[] = [];
   for (const card of results ?? []) {
     const row = await readWebPropertyChange(env, card.id);
-    if (!row || !(await mergedOnGitHub(env, row, await readParts(env, card.id)))) continue;
+    const merged = row ? await mergedOnGitHub(env, row, await readParts(env, card.id)) : null;
+    if (!row || !merged) continue;
+    if (!recordCanTakeMerge(row)) {
+      await handMergedToChief(env, card.id, merged, now);
+      continue;
+    }
     const changed = await env.WP_OS_DB.prepare(
       `UPDATE work_card SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, work_last_failure = NULL, work_last_failure_at = NULL,
               next_action = 'Already merged on GitHub: finishing it.', block_answer = 'AUTO-RETRY: the PR is merged on GitHub', block_answered_by = 'work_sweep',
@@ -2814,6 +2835,20 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
     released.push(card.id);
   }
   return released;
+}
+
+/** Once per card: the chief closes it, so a second hand-off after her turn is done would only be noise. */
+async function handMergedToChief(env: Env, cardId: string, merged: readonly { merge_sha: string }[], now: Date): Promise<void> {
+  const told = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'web_property_change.merged_without_yes' LIMIT 1").bind(cardId).first();
+  if (told) return;
+  const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL").bind(cardId).first<SweepCard>();
+  if (!card) return;
+  const { handStuckToChief } = await import("./workSweep");
+  const shas = merged.map((m) => m.merge_sha.slice(0, 7)).join(", ");
+  const detail = `The change is merged on GitHub (${shas}) but no partner's yes is on its record, so the database will not take the merge. Check it is live. Then close the card with hand_back, giving landed with the pull request, the merge commit and the partner whose own words took it live. Send nothing about a preview.`;
+  if (!(await handStuckToChief(env, card, { employee: "Porter", why: MERGED_WHY, detail, refusal: null }, now))) return;
+  await appendFinding(env, card.id, "The PR is merged on GitHub, but no partner's yes is on record: handed to the chief of staff to close with proof.");
+  await appendEvent(env, { eventType: "web_property_change.merged_without_yes", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { merge: shas } });
 }
 
 async function proceedWithoutAsking(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow): Promise<RunOutcome> {
@@ -3893,7 +3928,9 @@ async function applyLand(env: Env, card: WebPropertyChangeCard, row: WebProperty
  * never "merged".
  */
 async function mergedOnGitHub(env: Env, row: WebPropertyChangeRow, parts: readonly WebPropertyChangePart[]): Promise<{ repo: string; merge_sha: string }[] | null> {
-  if (row.phase !== "LAND" || row.check_state !== "GREEN" || !row.check_green_at) return null;
+  // Any phase but DONE: merged is merged. Outside LAND a change a partner asked for is still to be built, so the old
+  // merge says nothing about it.
+  if (row.phase === "DONE" || (row.phase !== "LAND" && row.refresh_intent) || row.check_state !== "GREEN" || !row.check_green_at) return null;
   if (parts.some((p) => !p.merge_sha && !(p.pr_url && p.check_state === "GREEN"))) return null;
   const open = parts.length ? parts.filter((p) => !p.merge_sha) : [{ repo: "", pr_url: row.pr_url }];
   const out: { repo: string; merge_sha: string }[] = [];
@@ -4485,7 +4522,7 @@ export async function runWebPropertyChangeCard(
   }
 
   // 2 · No live run. Decide the next phase from the row.
-  if (row.phase === "LAND") {
+  if (row.phase === "LAND" || recordCanTakeMerge(row)) {
     const landedElsewhere = await settleIfAlreadyMerged(env, card, row);
     if (landedElsewhere) return landedElsewhere;
   }

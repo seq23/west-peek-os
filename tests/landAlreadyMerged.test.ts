@@ -169,6 +169,49 @@ describe("a land job the Mac never picked up, on a PR already merged", () => {
   });
 });
 
+describe("a merged PR on a card blocked outside the landing step", () => {
+  /** Merged by hand while the card waited in BUILD (the change is seen before it lands, or already publish-ready). */
+  async function buildCard(over: string): Promise<string> {
+    const id = await landCard("BLOCKED");
+    await env.WP_OS_DB.prepare(`UPDATE web_property_change SET phase = 'BUILD', ${over} WHERE work_card_id = ?1`).bind(id).run();
+    github = "MERGED";
+    return id;
+  }
+  const chiefTurns = async (id: string) =>
+    (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'web_property_change.merged_without_yes'").bind(id).first<{ n: number }>())!.n;
+
+  it("releases an approved card still in BUILD and finishes it, with no build queued over the merge", async () => {
+    const id = await buildCard("preview_only = 0");
+    expect(await releaseMergedLandings(env)).toEqual([id]);
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect((await change(id)).merge_sha).toBe(SHA);
+    expect(await jobs(id)).toHaveLength(0);
+  });
+
+  it("with no partner's yes on record: makes none up, hands the chief the card once and leaves it blocked", async () => {
+    const id = await buildCard("preview_only = 1, land_approved_at = NULL, land_approved_by = NULL");
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect(await chiefTurns(id)).toBe(1);
+    expect((await card(id)).state).toBe("BLOCKED");
+    expect((await change(id)).merge_sha).toBeNull();
+    expect((await change(id)).land_approved_at).toBeNull();
+    const rung = await env.WP_OS_DB.prepare(
+      `SELECT c.state FROM event_record e JOIN work_card c ON c.id = json_extract(e.payload_json, '$.chief_card')
+        WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'`,
+    ).bind(id).all<{ state: string }>();
+    expect(rung.results, "one open turn for a chief").toEqual([{ state: "OPEN" }]);
+  });
+
+  it("leaves a card alone while a change the partner asked for is still to be built", async () => {
+    const id = await buildCard("preview_only = 0, refresh_intent = 'CHANGES'");
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect(await chiefTurns(id)).toBe(0);
+    expect((await card(id)).state).toBe("BLOCKED");
+  });
+});
+
 describe("a PR that is not known to be merged", () => {
   it("unread is not merged: a blocked card stays blocked and nothing is called live", async () => {
     const id = await landCard("BLOCKED");
