@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { isPartnerEmail } from "../../shared/registry/partners";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
-import { withBrandFooter } from "../../shared/tlc/brandFooter";
+import { withBrandFooter, withoutBrandFooter } from "../../shared/tlc/brandFooter";
 import { stripUnsubscribeLines, unsubscribeLine } from "../../shared/email/unsubscribe";
 import { STOP_LINE } from "./outsideStop";
 import { alarmGateUnreadable } from "./gateAlarm";
@@ -9,7 +9,9 @@ import { alarmGateUnreadable } from "./gateAlarm";
 /**
  * WHAT EVERY OUTSIDE EMAIL FROM AN EMPLOYEE CARRIES (26 Dec 2026), new mail and replies both: one plain line saying an
  * AI wrote it, how to stop more (reply "stop", or one link), and the firm's postal address. It is built when the email
- * is drafted, so what a partner approves is exactly what goes. A partner and the firm's intake box are not outside.
+ * is drafted, so what a partner approves is exactly what goes; `footerAtSend` adds the link and address at the send for
+ * a draft written before them, and for brand mail, which is signed by Wynn and carries no "reply stop" line.
+ * A partner and the firm's intake box are not outside.
  */
 export function outsideRecipients(to: readonly string[]): string[] {
   const bare = to.map((a) => (/<([^<>]+)>/.exec(a)?.[1] ?? a).trim().toLowerCase());
@@ -30,7 +32,7 @@ async function tokenFor(env: Env, addresses: string): Promise<string> {
  */
 export async function outsideBody(env: Env, m: { words: string; to: readonly string[]; said: string | null; unapproved: string | null }): Promise<string | null> {
   const outside = outsideRecipients(m.to);
-  let text = stripUnsubscribeLines(m.words).trimEnd();
+  let text = stripUnsubscribeLines(withoutBrandFooter(m.words)).trimEnd();
   if (m.said && !text.includes(m.said)) text += `\n\n${m.said}`;
   if (m.unapproved) text += `\n\n${m.unapproved}`;
   if (!outside.length) return text;
@@ -41,5 +43,25 @@ export async function outsideBody(env: Env, m: { words: string; to: readonly str
   } catch (e) {
     await alarmGateUnreadable(env, "unsubscribe_link", e);
     return null;
+  }
+}
+
+/**
+ * THE FOOTER AT THE SEND (26 Dec 2026). A draft written before the footer shipped, and brand mail signed by Wynn, get
+ * the one-click link and the address here; on a draft that already has them the words come out unchanged. Brand mail
+ * keeps her ruling (its soft P.S., no "reply unsubscribe" line), so it gets the link only. It throws when the link
+ * cannot be made: the email is then not sent.
+ */
+export async function footerAtSend(env: Env, m: { words: string; to: readonly string[]; brand: boolean }): Promise<string> {
+  const outside = outsideRecipients(m.to);
+  if (!outside.length) return m.brand ? withBrandFooter(m.words) : m.words;
+  let text = stripUnsubscribeLines(withoutBrandFooter(m.words)).trimEnd();
+  try {
+    const link = unsubscribeLine(await tokenFor(env, JSON.stringify(outside)));
+    if (!m.brand && !text.includes(STOP_LINE)) text += `\n\n${STOP_LINE}`;
+    return withBrandFooter(`${text}${m.brand ? "\n\n" : "\n"}${link}`);
+  } catch (e) {
+    await alarmGateUnreadable(env, "unsubscribe_link", e);
+    throw new Error("UNSUBSCRIBE_LINK_UNAVAILABLE: the email was not sent without its opt-out link");
   }
 }

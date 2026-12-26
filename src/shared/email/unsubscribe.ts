@@ -15,8 +15,11 @@ const OWN_LINE = new RegExp(`^Unsubscribe: (${REPLY_PAGE_ORIGIN.replaceAll(".", 
 export const stripUnsubscribeLines = (text: string): string =>
   text.replace(/^[> \t]*Unsubscribe: <?https:\/\/\S+\/api\/tlc-pitch\/leave\/\S*[ \t\r]*(\n|$)/gm, "");
 
+/** Our own link, when the text carries it on its own line. */
+export const ownUnsubscribeUrl = (text: string): string | undefined => [...text.matchAll(OWN_LINE)].at(-1)?.[1];
+
 /** The two headers for a message whose text carries our own link; nothing for any other message. */
 export function unsubscribeHeaders(text: string): Record<string, string> | undefined {
-  const url = [...text.matchAll(OWN_LINE)].at(-1)?.[1];
+  const url = ownUnsubscribeUrl(text);
   return url ? { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : undefined;
 }

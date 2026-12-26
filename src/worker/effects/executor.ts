@@ -16,7 +16,8 @@ import { OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, is
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
-import { brandEmailHtml, withBrandFooter } from "../../shared/tlc/brandFooter";
+import { brandEmailHtml } from "../../shared/tlc/brandFooter";
+import { footerAtSend } from "../services/outsideFooter";
 import { TLC_OWNER } from "../../shared/tlc/learningClub";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailMessage } from "./googleClient";
 import { chiefCalendarEventRequest, uploadToDrive, writeChiefWorkspace, type workspaceWriteRequest } from "./chiefGoogleWorkspace";
@@ -295,6 +296,14 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
       ...(typeof payload.in_reply_to === "string" && /^[^\s<>]{3,300}$/.test(payload.in_reply_to) ? { inReplyTo: payload.in_reply_to } : {}),
       ...(Array.isArray(payload.references) ? { references: payload.references.filter((x): x is string => typeof x === "string" && /^[^\s<>]{3,300}$/.test(x)).slice(-30) } : {}),
     };
+    // Reply-all to a brand (2 Nov 2026): the copied addresses go only on her own-mailbox lane, never another transport.
+    const cc = (Array.isArray((payload as { cc?: unknown }).cc) ? (payload as { cc: unknown[] }).cc : [])
+      .map((a) => String(a).trim().toLowerCase()).filter((a) => /^[^\s@<>,]+@[^\s@<>,]+\.[a-z]{2,}$/.test(a));
+    // THE FOOTER GOES ON AT THE SEND (26 Dec 2026), so a draft filed before it existed, and a brand email that goes as
+    // Wynn, still carry a working unsubscribe link. A partner's own words are theirs and are left as typed.
+    if (ownerSigned || request.requested_by_type === "AI") {
+      message.text = await footerAtSend(env, { words: message.text, to: [request.destination, ...(ownerSigned ? cc : [])], brand: ownerSigned });
+    }
     // THROUGH THE PARTNER'S OWN GMAIL WHEN THEY HAVE GRANTED IT. Mail sent under a partner's address
     // via the firm transport is legitimate and arrives, but Gmail has never heard of it — so it is
     // absent from their Sent folder and a reply threads against nothing. Sent through Gmail it
@@ -310,11 +319,7 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
         ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(message.references ? { references: message.references } : {}) });
       result = { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} from the info mailbox` };
     } else if (ownerSigned) {
-      // The backstop: a brand email filed before the footer existed still ends with it (owner, 1 Nov 2026).
-      // Reply-all to a brand (2 Nov 2026): the copied addresses go only on her own-mailbox lane, never another transport.
-      const cc = (Array.isArray((payload as { cc?: unknown }).cc) ? (payload as { cc: unknown[] }).cc : [])
-        .map((a) => String(a).trim().toLowerCase()).filter((a) => /^[^\s@<>,]+@[^\s@<>,]+\.[a-z]{2,}$/.test(a));
-      result = await brandMailAsOwner(env, request.id, receiptId, { ...message, ...(cc.length ? { cc } : {}), text: withBrandFooter(message.text) });
+      result = await brandMailAsOwner(env, request.id, receiptId, { ...message, ...(cc.length ? { cc } : {}) });
     } else if (requestedBy && from && from !== env.WP_OS_EMAIL_FROM) {
       try {
         const gmail = await trySendAsPartner(env, requestedBy, { ...message, from });

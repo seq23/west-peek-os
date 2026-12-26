@@ -8647,6 +8647,18 @@ The approval screen ran the email into one paragraph and did not show the follow
 - "Gate file" in the plan is read as "gate a send depends on": this repo has no gate files.
 - UNPROVEN: no live gate has failed since, so no live alarm has been sent.
 
+## The footer is added as a message sends, Wynn's brand mail included (26 Dec 2026)
+
+- Closes the two gaps in the outside-footer entry above.
+- Built: `footerAtSend` (`src/worker/services/outsideFooter.ts`) adds the footer once, as the message sends, to a
+  chief's draft or mailbox answer that has none, and the one-click link to brand mail that goes as Wynn
+  (`src/worker/effects/executor.ts`, `src/worker/services/chiefReplies.ts`). No link saved means nothing is sent.
+- A stop now holds brand mail when the stopped address is on `cc`, not only when it is the `to`.
+- Tests in `tests/chiefNewMail.test.ts`, `tests/chiefMailboxReplies.test.ts` and `tests/tlcBrandReply.test.ts`.
+- UNPROVEN: DKIM coverage of the two headers on a live message, and no live gate alarm yet.
+- Docs: https://datatracker.ietf.org/doc/html/rfc8058 and
+  https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business
+
 ## Developer-only emergency switch for her own Claude key (26 Dec 2026)
 
 - Her ask: "i fel like i want to have an emergency switch in the UX to use my personal claude key ---if needed".

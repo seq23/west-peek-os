@@ -8,8 +8,11 @@
  * worker/services/tlcBrandReply.ts), every place a brand email is filed for approval, the weekly approval email's
  * previews and the executor's brand lane all go through `withBrandFooter`, so what she approves is what goes out and
  * nothing copies the address. It is idempotent: a body that already ends with the footer is returned unchanged.
- * The HTML part (`brandEmailHtml`) is the same text with the footer set small and grey.
+ * The one-click unsubscribe line is put on as the email sends (worker/services/outsideFooter.ts, `footerAtSend`), above
+ * the address. The HTML part (`brandEmailHtml`) is the same text with both set small and grey, the link as one word.
  */
+import { ownUnsubscribeUrl, stripUnsubscribeLines } from "../email/unsubscribe";
+
 export const BRAND_MAILING_ADDRESS = "2055 Lombard St #471024, San Francisco, CA 94147";
 
 /**
@@ -47,9 +50,10 @@ const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"
  * so it reads like a person's email), then the address small and muted.
  */
 export function brandEmailHtml(text: string): string {
-  const body = withoutBrandFooter(text)
+  const link = ownUnsubscribeUrl(text);
+  const body = withoutBrandFooter(stripUnsubscribeLines(text))
     .split(/\n{2,}/)
     .map((p) => `<p style="margin:0 0 1em">${esc(p).replace(/\n/g, "<br>")}</p>`)
     .join("\n");
-  return `<div>\n${body}\n<p style="margin:1.5em 0 0;font-size:11px;line-height:1.4;color:#9a9a9a">${esc(BRAND_MAILING_ADDRESS)}</p>\n</div>`;
+  return `<div>\n${body}\n<p style="margin:1.5em 0 0;font-size:11px;line-height:1.4;color:#9a9a9a">${esc(BRAND_MAILING_ADDRESS)}${link ? `<br><a href="${esc(link)}" style="color:#9a9a9a">Unsubscribe</a>` : ""}</p>\n</div>`;
 }

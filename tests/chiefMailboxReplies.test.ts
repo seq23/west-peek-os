@@ -10,6 +10,8 @@ import { setBothReader } from "../src/worker/services/bothPartners";
 import { claimOutsideOnce, wordsKey } from "../src/worker/services/outsideOnce";
 import { PREVIEW_ENV_KEY } from "../src/worker/effects/emailTransport";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { STOP_LINE } from "../src/worker/services/outsideStop";
+import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 
 vi.mock("../src/worker/services/chiefAccounts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/worker/services/chiefAccounts")>(),
@@ -106,6 +108,19 @@ it("requires the mailbox owner's tap by default and sends the approved message o
   expect(raw).toContain("I am Wren, an AI member of the West Peek team.");
   expect(raw.match(/\ban AI\b/g)).toHaveLength(1);
   expect(raw).toContain("/api/tlc-pitch/leave/");
+  expect(raw).toMatch(/\r\nList-Unsubscribe: <https:\/\/[^>]+\/api\/tlc-pitch\/leave\/[0-9a-f]{32}>\r\n/);
+  expect(raw).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+});
+
+it("adds the footer when an answer drafted before the footer shipped goes out", async () => {
+  await chiefReply(env, wren, "card1", reply);
+  // A draft as it was stored before the footer: the words alone, no stop line, link or address.
+  await db.db.prepare("UPDATE chief_reply SET body = ?1 WHERE state = 'WAITING'").bind(reply.body).run();
+  expect((await decide(owner.email)).status).toBe(200);
+  const raw = Buffer.from(sends[0]!.raw, "base64url").toString();
+  expect(raw).toContain(reply.body);
+  expect(raw).toContain(STOP_LINE);
+  expect(raw).toContain(BRAND_MAILING_ADDRESS);
   expect(raw).toMatch(/\r\nList-Unsubscribe: <https:\/\/[^>]+\/api\/tlc-pitch\/leave\/[0-9a-f]{32}>\r\n/);
   expect(raw).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
 });

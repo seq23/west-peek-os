@@ -391,13 +391,16 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   or the "sent this for" line when no partner saw it, never both), "Reply stop and we will not write again.", an
   unsubscribe link, and the postal address in `BRAND_MAILING_ADDRESS` (`src/shared/tlc/brandFooter.ts`). Partners and
   os@ get none of it. The footer is written with the draft, so the words a partner approves are the words that go.
+  A draft or answer with no footer yet (one filed before it shipped) gets it as it sends (`footerAtSend`), once; the
+  approval preview of such a draft does not show the added lines.
   The link is `/api/tlc-pitch/leave/<token>` (no sign-in; opening it changes nothing, pressing the button or a mail
   app's one-click POST stops it), also sent as `List-Unsubscribe` and `List-Unsubscribe-Post` headers
   (`migrations/0361_outside_email_unsubscribe.sql`). One link stops every outside recipient of that message. A stop is
-  read at draft and again at send. A link that cannot be saved drafts nothing (`UNSUBSCRIBE_LINK_UNAVAILABLE`). Not
-  covered: drafts written before this shipped, brand mail that goes as Wynn, and no live check yet that the DKIM
-  signature covers the two headers (RFC 8058). A stop does hold Wynn's brand mail where it leaves
-  (`services/tlcSendGuard.ts`, `tlc_unsubscribed`; an unreadable stop list holds it).
+  read at draft and again at send. A link that cannot be saved drafts or sends nothing
+  (`UNSUBSCRIBE_LINK_UNAVAILABLE`). Brand mail that goes as Wynn gets the one-click link and both headers as it
+  sends, on a line before the postal address, with no "reply stop" line and no AI line. A stop holds Wynn's brand
+  mail where it leaves (`services/tlcSendGuard.ts`, `tlc_unsubscribed`, the `cc` included; an unreadable stop list
+  holds it). Not covered: no live check yet that the DKIM signature covers the two headers (RFC 8058).
 - **A send gate that cannot be read says so** (`services/gateAlarm.ts`). Four gates an outside email depends on refuse
   when they cannot be read: the outside-email switch and allow list (a missing switch row counts), the check every
   chief's outgoing email passes, the list of people who asked us to stop, and the unsubscribe link. Each refusal now
