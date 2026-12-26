@@ -18,7 +18,7 @@ import { sendDeveloperAlarm } from "./execEmail";
 import { notifyPartners, notifyQuietly } from "./notifications";
 import { deckStillBeingRead, workCard } from "./employeeWork";
 import { runBeganAt } from "./liveSearch";
-import { SEAT_WAIT_MINUTES, SEAT_WAIT_PREFIX, SPEND_SETTING_LANE, SPEND_SETTING_NAME, blockCard, currentSpendState, isSearchCallRefusal, releaseSpendSettingBlocks, resurfaceStaleBlocks, seatToWaitFor, spendStateJson, type StoredBlock } from "./blocks";
+import { SEAT_WAIT_MINUTES, SEAT_WAIT_PREFIX, SPEND_SETTING_LANE, SPEND_SETTING_NAME, blockCard, currentSpendState, isSearchCallRefusal, releaseSpendSettingBlocks, resurfaceStaleBlocks, seatToWaitFor, spendStateJson, tellFaultStatus, type StoredBlock } from "./blocks";
 import { resurfaceStalePreviews } from "./previewApproval";
 import { isLpSeatWait, isSeatWait } from "../../shared/ai/seatOrder";
 import { SEAT_UNAVAILABLE } from "../ai/subscriptionSeats";
@@ -843,7 +843,7 @@ export async function announceOutcome(
       dedupeKey: `work_card:${card.id}:${outcome}:${card.work_attempts}`,
       firmScope: card.firm_scope,
     });
-    return { emailed: null };
+    return { emailed: outcome === "BLOCKED" ? ((await tellFaultStatus(env, card.id, { asksToTell: opts.asksToTell }))?.to ?? null) : null };
   }
   /*
    * ONE COMPLETE FINAL REPLY (14 Nov 2026, plan step 7). Every ask the partner made on this card (partner_ask, 0306) is
@@ -891,6 +891,8 @@ export async function announceOutcome(
       return { emailed: null };
     }
   }
+  // D5 (25 Dec 2026): a fault is one honest status line to the partner who asked, never the block's raw text.
+  const status = outcome === "BLOCKED" ? await tellFaultStatus(env, card.id, { asksToTell: opts.asksToTell }) : null;
   /*
    * "I GOT AN EMAIL I CAN'T PLACE" (9 Oct 2026). A routing card's question is never the model's essay:
    * the plain shape from services/emailRouting.ts — the fact first, at most three replies, the original
@@ -938,10 +940,10 @@ export async function announceOutcome(
   const addressee = blockRow?.block_who && blockRow.block_who !== "ENGINEER" ? PARTNERS.find((p) => p.firstName.toUpperCase() === blockRow.block_who) : null;
   // 7 Oct 2026: an ENGINEER stop (an employee's ask the owner-ask gate refused at its last step) is a
   // gap on our side. It shows on the Work page and in the health board; it is never a partner's email.
-  // 25 Dec 2026: nor are the four OUR_SIDE_REASONS — Porter repairs them; Scooter has nothing to tell him.
-  // One thing still goes out: an emailed ask that stopped tells him where each thing he asked stands (card unchanged, no doors).
+  // 25 Dec 2026: nor are the OUR_SIDE_REASONS as a block — Porter repairs them and the asker gets only the D5 status line.
+  // Where a status line is not owed, an emailed ask that stopped still tells him where each thing he asked stands.
   if (outcome === "BLOCKED" && blockRow?.block_who === "ENGINEER" && (blockRow.block_reason === "asked_for_something_this_work_cannot_do" || (isOurSideReason(blockRow.block_reason) && !opts.asksToTell))) {
-    return { emailed: null };
+    return { emailed: status?.to ?? null };
   }
   // The block's own text is ours to fix and names none of them, so the asks travel with it.
   if (outcome === "BLOCKED" && opts.asksToTell) detail = `${detail}\n\nWhere each ask stands:\n${opts.asksToTell}`;
@@ -959,9 +961,11 @@ export async function announceOutcome(
         notice ?? { kind: "STUCK", cause: `blocked:${card.work_attempts}` },
         composed,
       );
-      return { emailed: reply.sent ? reply.to : null };
+      return { emailed: reply.sent ? reply.to : status?.to ?? null };
     }
   }
+  // The status line is all the requester hears of a fault: the raw block text below is never mailed beside it.
+  if (status) return { emailed: status.to };
   if (asks?.ok && asks.section) {
     const askSection = asks.section;
     composed = composed
@@ -1869,6 +1873,7 @@ export async function sweepOnce(
     );
     // A Productions notice goes to Scooter's desk; a seat that never answered, a refused push and our own fault are not his to clear.
     if (!((seatTrouble || pushRefused || fault) && isProductionsKind(card.kind))) await announceOutcome(env, card, "BLOCKED", why, { technical: pushRefused });
+    else await tellFaultStatus(env, card.id);
     // Walker and Wren first; the developer is alarmed when their time has passed, once per block (sendHeldStuckAlarms).
     await holdOrEmailDeveloper(env, card, { employee, why, detail, refusal: stopped }, now).catch(() => undefined);
     return { status: "SUCCEEDED", summary: `"${card.title.slice(0, 60)}" blocked after ${card.work_attempts} failed attempt(s) and handed to you: ${detail.slice(0, 140)}`, card, outcome: "BLOCKED" };

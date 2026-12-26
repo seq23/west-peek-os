@@ -83,7 +83,7 @@ export async function recordNotice(
   await env.WP_OS_DB.prepare(
     `INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, message_id, sent, detail, firm_scope)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-     ON CONFLICT (work_card_id, kind, cause) DO UPDATE SET sent_to = excluded.sent_to, message_id = excluded.message_id, sent = excluded.sent, detail = excluded.detail
+     ON CONFLICT (work_card_id, kind, cause) DO UPDATE SET sent_to = excluded.sent_to, message_id = excluded.message_id, sent = excluded.sent, detail = excluded.detail, sent_at = excluded.sent_at
        WHERE work_card_notice.sent = 0 AND work_card_notice.detail LIKE '${SEND_FAILED}%'`,
   )
     .bind(`wcn_${crypto.randomUUID()}`, input.cardId, input.kind, input.cause.slice(0, 400), input.to, input.messageId, input.sent ? 1 : 0, (input.detail ?? "").slice(0, 400) || null, input.firmScope)
@@ -203,7 +203,7 @@ export async function replyToRequester(
    * "blocked". Everything else about the send (the lane, the cc, the thread, once per cause) is this
    * function's, unchanged.
    */
-  composed?: { what: string; tldr: string; tldrBullets: readonly string[]; sections: ReadonlyArray<{ label: string; bullets: string[] }>; details?: string | null; ask?: import("../../shared/email/execEmail").ActionAsk | null; chiefSpendSummary?: string | null; weeklyLearnLines?: readonly string[] | null; runLogLines?: readonly string[] | null } | null,
+  composed?: { what: string; tldr: string; tldrBullets: readonly string[]; sections: ReadonlyArray<{ label: string; bullets: string[] }>; details?: string | null; ask?: import("../../shared/email/execEmail").ActionAsk | null; chiefSpendSummary?: string | null; weeklyLearnLines?: readonly string[] | null; runLogLines?: readonly string[] | null; /** D5: the one-line status goes as written: no files or keys, never held for a yes. */ statusLine?: boolean } | null,
 ): Promise<{ sent: boolean; to: string | null; reason: string; failed?: boolean }> {
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   if (!to) return { sent: false, to: null, reason: "the card was not asked for by email" };
@@ -325,7 +325,7 @@ export async function replyToRequester(
   // 0253: a site job's files ride on DONE and PREVIEW (attached under the cap, listed always), and the
   // keys it still lacks ride on every email with the exact SECRET line that sends one.
   // ALL KINDS (owner, 6 Oct 2026): a file any employee put on the card rides on its DONE email; a Porter card adds its missing keys.
-  const extras = await (await import("./webPropertyChange")).porterEmailExtras(env, card.id, outcome === "DONE" || notice?.kind === "PREVIEW");
+  const extras = composed?.statusLine ? null : await (await import("./webPropertyChange")).porterEmailExtras(env, card.id, outcome === "DONE" || notice?.kind === "PREVIEW");
   if (extras?.sections.length) {
     const at = email.sections.findIndex((s) => s.label === "Your call" || /^On the card/i.test(s.label));
     email.sections = at < 0 ? [...email.sections, ...extras.sections] : [...email.sections.slice(0, at), ...extras.sections, ...email.sections.slice(at)];
@@ -341,8 +341,8 @@ export async function replyToRequester(
     replyOnThread,
     // 0239: a finished email — or a site change's preview — copies the partners the requester asked to cc.
     finished: outcome === "DONE" || notice?.kind === "PREVIEW",
-    cardAsked: lane.cardAsked,
-    becauseOfRule: lane.becauseOfRule,
+    cardAsked: composed?.statusLine ? null : lane.cardAsked,
+    becauseOfRule: composed?.statusLine ? false : lane.becauseOfRule,
     tickedByFirmUserId: lane.tickedByFirmUserId,
     requestedByEmail: card.requested_by_email ?? null,
     firmScope: card.firm_scope,

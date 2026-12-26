@@ -86,7 +86,9 @@ describe("a deterministic fault gets one try and one repair", () => {
     expect(opened).toHaveLength(1);
     expect(opened[0]).toMatchObject({ card: id, side: "mac", step: "worktree" });
     expect(opened[0]!.repair_id).toMatch(/^rep_/);
-    expect(sent.filter((m) => m.to.startsWith("scooter")), "Scooter is never asked what Porter should do differently").toEqual([]);
+    const his = sent.filter((m) => m.to.startsWith("scooter"));
+    expect(his, "one status line (D5), never a second").toHaveLength(1);
+    expect(his[0]!.text, "Scooter is never asked what Porter should do differently").toContain("Nothing for you to do");
   });
 
   it("a 503 is tried again", async () => {
@@ -164,9 +166,12 @@ describe("a deterministic fault gets one try and one repair", () => {
 
   it("our own fault on a Productions card is not put on Scooter's desk", async () => {
     const id = await card("Find a hire", "PRODUCTIONS_HIRE_SEARCH");
+    const before = sent.length;
     expect(await sweepFailing(GIT)).toBe(1);
     expect(await stored(id)).toMatchObject({ state: "BLOCKED", block_who: "ENGINEER" });
-    expect(sent.filter((m) => m.to.startsWith("scooter"))).toEqual([]);
+    const his = sent.slice(before).filter((m) => m.to.startsWith("scooter"));
+    expect(his).toHaveLength(1);
+    expect(his[0]!.text).toContain("Nothing for you to do");
     const desk = await env.WP_OS_DB.prepare("SELECT title FROM notification WHERE object_id = ?1 AND firm_user_id = 'fu_scooter_taylor' AND title LIKE '%is blocked on%'")
       .bind(id)
       .all<{ title: string }>();

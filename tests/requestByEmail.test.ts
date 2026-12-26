@@ -261,7 +261,7 @@ describe("Sequoia emails a request", () => {
    * happened to request the work, and previously fell through to `replyToRequester`'s ordinary path
    * — mailing the requester a stop they have no way to act on.
    */
-  it("a technical block (a lane refused the work) reaches the owner of the lane, not the requester, on a general card too", async () => {
+  it("a technical block (a lane refused the work) sends the full block to the owner of the lane and one status line to the requester, on a general card too", async () => {
     const card = await env.WP_OS_DB.prepare(
       "INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, requested_by_email, created_by) VALUES ('wc_t_blocked_lane', 'Draft the investor update', 'x', 'AI', 'aie_wesley', 'OPEN', 'NORMAL', 'INTERNAL', 'west-peek', 'scooter@westpeek.ventures', 'test')",
     ).run();
@@ -282,9 +282,12 @@ describe("Sequoia emails a request", () => {
         return { finished: false, blocked: true, detail: "the lane is out of credit", steps: [{ action: "blocked", detail: "the lane is out of credit" }] };
       },
     });
-    expect(sent.length).toBe(before + 1);
-    const last = sent[sent.length - 1]!;
-    expect(last.to, "Scooter asked for this, but he cannot fix a dead lane — Sequoia can, so she is told").toBe("sequoia@westpeek.ventures");
+    const mails = sent.slice(before);
+    expect(mails.map((m) => m.to).sort(), "Sequoia can fix a dead lane; Scooter asked, so he gets the one status line").toEqual(["scooter@westpeek.ventures", "sequoia@westpeek.ventures"]);
+    const his = mails.find((m) => m.to === "scooter@westpeek.ventures")!;
+    expect(his.subject).toBe("Wesley: Draft the investor update: we're on it");
+    // The fixture's card id says "blocked", so it is taken out before the words are judged.
+    expect(`${his.subject}\n${his.text}`.replaceAll("wc_t_blocked_lane", "")).not.toMatch(/blocked|stuck|ACTION REQUIRED|out of credit/i);
   });
 });
 

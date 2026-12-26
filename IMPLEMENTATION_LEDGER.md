@@ -8448,6 +8448,18 @@ The approval screen ran the email into one paragraph and did not show the follow
   here: the one-line status for faults (D5) and the 24 h re-ask (D7), the next changes.
 - UNPROVEN: no live partner email has been read this way.
 
+## One honest status line for a fault on our side (25 Dec 2026)
+
+- Her ask: "figure out what just happened with teh tail and scooter's latest ask again ---and find a root fix for all
+  of it"; stuck-cards plan approved 25 Dec (panel row D5).
+- A partner whose emailed ask stops on our side gets one line: what broke, who has it, when he hears next, nothing
+  to answer. One follow-up at 24 h. The raw block text is no longer mailed beside it (`docs/OPERATIONS.md` § How
+  work moves).
+- A lane that failed on Scooter's card is treated as ours; a spend-setting stop keeps its own mail.
+- Built: the line, the follow-up, the retry of a refused send, tests (`tests/stuckOurSideReasons.test.ts`). Not built
+  here: the 24 h re-ask of a question only he can answer (D7), the next change.
+- UNPROVEN: no live partner has been sent a status line.
+
 ## A chief's new email goes through the outgoing gate (25 Dec 2026)
 
 - Her ask: "wren is walker's boss if scooter needs to be answered she should do it and i wnat my full agnts to be albe
