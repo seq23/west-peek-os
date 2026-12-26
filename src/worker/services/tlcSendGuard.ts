@@ -87,7 +87,10 @@ export async function brandMailRefusal(
 ): Promise<BrandMailRefusal | null> {
   try {
     // An address that pressed Unsubscribe on an assistant's email, or replied stop, gets no brand mail either.
-    if (await hasAskedToStop(env, request.destination)) return { code: "tlc_unsubscribed", reason: "they asked us to stop emailing, so nothing goes to them" };
+    const cc: unknown = (JSON.parse(request.payload_json || "{}") as { cc?: unknown }).cc;
+    for (const address of [request.destination, ...(Array.isArray(cc) ? cc.filter((a): a is string => typeof a === "string") : [])]) {
+      if (await hasAskedToStop(env, address)) return { code: "tlc_unsubscribed", reason: "they asked us to stop emailing, so nothing goes to them" };
+    }
     const link = await env.WP_OS_DB.prepare(
       `SELECT 'DRIP' AS kind, deal_id, state FROM tlc_drip_message WHERE effect_request_id = ?1
        UNION ALL SELECT 'PITCH', deal_id, state FROM tlc_pitch_followup WHERE effect_request_id = ?1

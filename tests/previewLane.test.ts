@@ -22,6 +22,7 @@ import {
   previewFirstFor,
   readApprovalToken,
 } from "../src/shared/work/previewLane";
+import { recordStop } from "../src/worker/services/outsideStop";
 import { PARTNERS, PARTNER_EMAILS, PREVIEW_PARTNER, partnerByFirmUserId } from "../src/shared/registry/partners";
 import { SCOOTER_EMAIL } from "../src/worker/services/productions";
 import { DEVELOPER_ALARM_TO } from "../src/shared/work/stuckAlarm";
@@ -215,7 +216,7 @@ describe("send it", () => {
     return { row: filed.approval, sent };
   }
 
-  it("delivers the employee's text UNCHANGED, from the employee, to the named recipient", async () => {
+  it("delivers the employee's text UNCHANGED, with only the opt-out footer after it, to the named recipient", async () => {
     const { row, sent } = await fileOne();
 
     /*
@@ -244,7 +245,9 @@ describe("send it", () => {
      * subject stamp, her name in the signature, a normalised line ending.
      */
     expect(wire.subject).toBe(row.subject);
-    expect(wire.text).toBe(row.body_text);
+    // Her words first and unaltered; the only thing added is what an outside email must carry.
+    expect(wire.text.startsWith(row.body_text.trimEnd())).toBe(true);
+    expect(wire.text.slice(row.body_text.trimEnd().length)).toContain("/api/tlc-pitch/leave/");
     // HIS ADDRESS. The producer replies to Walker, not to her and not to a generic firm mailbox.
     expect(wire.from).toContain("walker@joinwestpeek.com");
     expect(wire.text).not.toMatch(/sequoia/i);
@@ -262,6 +265,17 @@ describe("send it", () => {
       decidePreview(env, row.id, { action: "SEND", byFirmUserId: "fu_sequoia_taylor", via: "HOME" }),
     ).rejects.toThrow(/already/);
     expect(sent, "the second tap put nothing on the wire").toHaveLength(1);
+  });
+
+  it("sends nothing to an address that asked us to stop", async () => {
+    const { row } = await fileOne();
+    const sent: Sent[] = [];
+    captureFetch(sent);
+    expect(await recordStop(env, { from: "asked.to.stop@producer.example", text: "stop", messageId: "m-preview-stop" })).toBe(true);
+    const out = await decidePreview(env, row.id, { action: "SEND", byFirmUserId: "fu_sequoia_taylor", via: "HOME", recipient: "asked.to.stop@producer.example" });
+    expect(out.sent).toBe(false);
+    expect(out.detail).toContain("asked us to stop");
+    expect(sent).toHaveLength(0);
   });
 
   it("takes her recipient over the employee's, and the boundary follows her", async () => {
@@ -355,7 +369,9 @@ describe("the doors", () => {
     expect(done.status).toBe(200);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toEqual(["jordan@producer.example"]);
-    expect(sent[0]!.text).toBe("the body");
+    expect(sent[0]!.text.startsWith("the body\n")).toBe(true);
+    expect(sent[0]!.text).toContain("/api/tlc-pitch/leave/");
+    expect((sent[0] as { headers?: Record<string, string> }).headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
 
     // AND THE LINK IS SPENT. The same URL again does nothing.
     const replay = await handleRequest(

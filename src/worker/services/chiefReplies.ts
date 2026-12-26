@@ -44,6 +44,7 @@ import { notifyQuietly } from "./notifications";
 import { hasAskedToStop } from "./outsideStop";
 import { outsideBody } from "./outsideFooter";
 import { claimOutsideOnce, releaseOutsideOnce, wordsKey } from "./outsideOnce";
+import { footerAtSend } from "./outsideFooter";
 
 const OWNER = PARTNERS.find((partner) => partner.firstName === "Sequoia")!;
 const email = z.string().trim().email().max(254).transform((address) => address.toLowerCase());
@@ -267,6 +268,13 @@ export async function sendReply(env: Env, id: string) {
   for (const address of [...to, ...cc]) if (await hasAskedToStop(env, address)) return fail("RECIPIENT_ASKED_TO_STOP");
   const box = await ownMailbox(env, claimed.chief_id, claimed.mailbox);
   if ("refusal" in box) return fail(box.refusal ?? "GOOGLE_ACCOUNT_OFF");
+  // The footer is put on as it sends, so an answer drafted before the footer shipped still carries it.
+  let text: string;
+  try {
+    text = await footerAtSend(env, { words: claimed.body, to: [...to, ...cc], brand: false });
+  } catch {
+    return fail("UNSUBSCRIBE_LINK_UNAVAILABLE");
+  }
   // The same words to the same person about this card never go twice, whichever chief or path sent them first.
   const once = await claimOutsideOnce(env, { chiefId: claimed.chief_id, cardId: claimed.work_card_id, rowId: id, recipients: [...to, ...cc],
     wordsKey: claimed.words_key ?? await wordsKey(claimed.body) });
@@ -274,7 +282,7 @@ export async function sendReply(env: Env, id: string) {
   try {
     const out = await executeChiefReply(env, claimed.chief_id, id, box.token, {
       from: claimed.mailbox, to: to.join(", "), ...(cc.length ? { cc } : {}),
-      subject: claimed.subject, text: claimed.body, inReplyTo: claimed.in_reply_to,
+      subject: claimed.subject, text, inReplyTo: claimed.in_reply_to,
       references: (JSON.parse(claimed.references_json) as string[]).filter((r) => r !== claimed.in_reply_to), threadId: claimed.thread_id,
     });
     if (out === null) {
