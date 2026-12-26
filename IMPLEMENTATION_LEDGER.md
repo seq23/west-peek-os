@@ -8667,3 +8667,12 @@ The approval screen ran the email into one paragraph and did not show the follow
   It needs the Boss OS door (boss-os branch work/herkey-machine-door); until that is live a press says nothing changed.
 - Not built here: the chiefs calling her key while it is on (Worker chief turns and the Mac lane).
 - UNPROVEN: never pressed against the live Boss OS.
+
+## The emergency key switch records first and goes through authorize() (26 Dec 2026)
+
+- Gaps (review of #873): the switch changed without `authorize()`; a turn-on whose reply and read-back both failed
+  left no record.
+- Built (`src/worker/services/emergencyKey.ts`, migration 0363): both presses go through `authorize()`; the run is
+  recorded as `unsure` before Boss OS is asked; an unconfirmed on or off alarms the developer and the minute tick asks
+  for off until Boss OS confirms it. Tests in `tests/emergencyKey.test.ts`.
+- UNPROVEN: never pressed against the live Boss OS; no live alarm has been sent.
