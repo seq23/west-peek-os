@@ -290,6 +290,38 @@ export function gate({ site, lane, kind, effect = "ordinary", mayChange = false 
   return { ok: true };
 }
 
+/** The steps that put something in the world: these pass the outgoing gate. */
+const OUTWARD_KINDS = Object.freeze(["send", "post", "accept_terms"]);
+
+// What an outward step would put in the world, read in the page itself, never from the model's `what`. A message or
+// post is read from the form that holds its writing box; a signature, or a button with no such form, reads the whole
+// page. `unread` is true when some of it cannot be read this way (a frame, a canvas, a chosen file, a shadow tree),
+// so the outgoing gate asks both partners.
+function outwardWords(el, signing) {
+  const form = el.form ?? el.closest("form, dialog, [role=dialog]");
+  const writes = form?.querySelector("textarea, [contenteditable]:not([contenteditable=false])");
+  const root = !signing && writes ? form : document.body;
+  const fields = new Set([...root.querySelectorAll("input, textarea, select"), ...(root.elements ?? [])]);
+  const lines = [root.innerText ?? ""];
+  let unread = el.getRootNode() !== document;
+  for (const field of fields) {
+    const type = String(field.type ?? "").toLowerCase();
+    const auto = String(field.getAttribute("autocomplete") ?? "").toLowerCase();
+    if (type === "file") { unread ||= (field.files?.length ?? 0) > 0; continue; }
+    if (type === "password" || auto.startsWith("cc-") || auto.includes("password") || auto === "one-time-code") continue;
+    if ((type === "checkbox" || type === "radio") && !field.checked) continue;
+    const value = field.tagName === "SELECT" ? [...field.selectedOptions].map((option) => option.text).join(", ") : String(field.value ?? "");
+    // A hidden value with no space in it is a token, not writing.
+    if (type === "hidden" && !/\s/.test(value.trim())) continue;
+    if (value.trim()) lines.push(`${field.name || type}: ${value}`);
+  }
+  const shown = (node) => { const box = node.getBoundingClientRect(); return box.width > 50 && box.height > 20; };
+  unread ||= [...root.querySelectorAll("iframe, frame, embed, object, canvas")].some(shown);
+  unread ||= [...root.querySelectorAll("*")].some((node) => node.shadowRoot && (node.shadowRoot.querySelector("input, textarea, [contenteditable]") !== null
+    || (signing && [...node.shadowRoot.children].some((child) => !["STYLE", "SCRIPT"].includes(child.tagName) && child.textContent.trim() !== ""))));
+  return { words: lines.join("\n").slice(0, 20_000), unread };
+}
+
 /** Runs in the page: what the element is, from its own attributes (never the page's other text). */
 function describeElement(el) {
   const attr = (name) => String(el.getAttribute?.(name) ?? "");
@@ -335,7 +367,8 @@ const refused = (code, extra = {}) => ({ ok: false, code, ...extra });
 
 /**
  * One browser per chief session, opened on first use and closed with the session.
- *   worker(tool, args)  the lease-checked door to the Worker (browser_sites, browser_used, request_approval, use_approval)
+ *   worker(tool, args)  the lease-checked door to the Worker (browser_sites, browser_used, request_approval, use_approval,
+ *                       browser_outward, browser_bind)
  *   lane()              the seat holding the turn now (claude_code | codex | …)
  *   deps.launch         (dir, options) → a Playwright BrowserContext; deps.upstream(route) answers a request in tests
  */
@@ -593,13 +626,32 @@ export function createChiefBrowser({ chief, worker, lane }, deps = {}) {
         if (site?.publicVenue) {
           return refused("NEEDS_YOUR_TAP", { detail: "This action on a public venue page (e.g. accepting terms or submitting) requires partner confirmation." });
         }
-        let used;
-        try { used = await worker("use_approval", { kind, action: record }); } catch { used = null; }
-        if (!used?.ok) {
-          let asked;
-          try { asked = await worker("request_approval", { kind, action: record, what: String(what ?? "").slice(0, 300) }); } catch { asked = null; }
-          return asked?.ok ? refused("WAITING_FOR_YOUR_TAP", { approval: asked.approval, detail: "The owner has a one-tap email for this exact action." })
-            : refused("APPROVAL_COULD_NOT_ASK");
+        // Something that goes out (a send, a post, a signature), on a site the chief may act on, passes the mail's
+        // outgoing gate instead of a tap per act. A judge that did not answer, or that calls it a delete or an account
+        // change, keeps the per-act tap below; so does a site the owner set to ask first.
+        const outward = site?.mode === "ACT" && OUTWARD_KINDS.includes(kind) && (second === "ordinary" || OUTWARD_KINDS.includes(second));
+        if (outward) {
+          const step = kind === "accept_terms" || second === "accept_terms" ? "accept_terms" : kind;
+          let seen;
+          try { seen = await locator.evaluate(outwardWords, step === "accept_terms"); } catch { return refused("BROWSER_COULD_NOT_CHECK"); }
+          const typed = action === "type" || action === "select" ? String(value ?? "") : "";
+          let passed;
+          try {
+            passed = await worker("browser_outward", { kind: step, action: record, what: String(what ?? "").slice(0, 300),
+              words: [seen.words, typed].filter(Boolean).join("\n"), unread: seen.unread });
+          } catch { passed = null; }
+          if (!passed?.ok) {
+            return refused(passed?.code ?? "APPROVAL_COULD_NOT_ASK", passed?.approval ? { approval: passed.approval, detail: "A partner has a one-tap email for this exact action." } : {});
+          }
+        } else {
+          let used;
+          try { used = await worker("use_approval", { kind, action: record }); } catch { used = null; }
+          if (!used?.ok) {
+            let asked;
+            try { asked = await worker("request_approval", { kind, action: record, what: String(what ?? "").slice(0, 300) }); } catch { asked = null; }
+            return asked?.ok ? refused("WAITING_FOR_YOUR_TAP", { approval: asked.approval, detail: "The owner has a one-tap email for this exact action." })
+              : refused("APPROVAL_COULD_NOT_ASK");
+          }
         }
       }
       // Walker's actions are bound to Scooter's one email for this turn (the Worker refuses a replay under it).

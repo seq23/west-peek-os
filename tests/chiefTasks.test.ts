@@ -850,6 +850,23 @@ it("browser: Walker's scheduled turn may not act, and no action goes without Sco
   expect((await tool(asked, "browser_bind", { action: click })).body.ok).toBe(true);
 });
 
+it("a press that sends or publishes reaches the outgoing gate through the tool door: a site that allows actions, and Walker only on Scooter's ask", async () => {
+  await db.db.batch([db.db.prepare("DELETE FROM chief_site"),
+    db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_o1', 'aie_wren', 'https://crm.example.com', 'ACT', 0, 'fu_fixture'), ('cst_o2', 'aie_wren', 'https://read.example.com', 'READ', 0, 'fu_fixture'), ('cst_o3', 'aie_wren', 'https://ask.example.com', 'ASK', 0, 'fu_fixture'), ('cst_o4', 'aie_walker', 'https://crm.example.com', 'ACT', 1, 'fu_fixture')")]);
+  // Too long to check is the gate's own answer, so it proves the page's words arrived there (no model is needed).
+  const press = (origin: string) => ({ kind: "post", action: { origin, path: "/new", action: "click" }, what: "fixture post", words: "w".repeat(12_000), unread: false });
+  const code = async (run: string, origin: string) => (await tool(run, "browser_outward", press(origin))).body.code;
+  const wren = await session("aie_wren", owner.email);
+  expect(await code(wren, "https://crm.example.com")).toBe("TOO_LONG_TO_CHECK");
+  for (const origin of ["https://read.example.com", "https://ask.example.com", "https://elsewhere.example.com"]) expect(await code(wren, origin)).toBe("NOT_ON_YOUR_SITES");
+  expect(await code(await session("aie_walker", scooter.email, "SCHEDULE"), "https://crm.example.com")).toBe("PARTNER_YES_REQUIRED");
+  const unasked = await session("aie_walker", scooter.email);
+  const card = await db.db.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(unasked).first<string>("work_card_id");
+  await db.db.prepare("UPDATE partner_session SET source = 'EMAIL' WHERE work_card_id = ?1").bind(card).run();
+  expect(await code(unasked, "https://crm.example.com")).toBe("NO_SCOOTER_YES");
+  expect(await code(await session("aie_walker", scooter.email), "https://crm.example.com")).toBe("TOO_LONG_TO_CHECK");
+});
+
 it("approvals through the tool door: a listed acting site only, a turn that may change, and limits only by Wren for an agent she manages", async () => {
   await db.db.batch([db.db.prepare("DELETE FROM chief_site"), db.db.prepare("DELETE FROM chief_action_approval"),
     db.db.prepare("INSERT INTO chief_site (id, chief_id, origin, mode, private, created_by) VALUES ('cst_a', 'aie_wren', 'https://crm.example.com', 'ACT', 0, 'fu_fixture'), ('cst_b', 'aie_wren', 'https://read.example.com', 'READ', 0, 'fu_fixture'), ('cst_c', 'aie_walker', 'https://crm.example.com', 'ACT', 0, 'fu_fixture')")]);

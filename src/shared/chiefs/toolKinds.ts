@@ -16,7 +16,7 @@ export const CHIEF_TOOL_KINDS = Object.freeze({
   browser_open: "read", browser_read: "read", worker_result: "read", read_eml: "read", land_status: "read",
   // the agent's own record
   save_ask: "internal", briefing: "internal", briefing_pipeline: "internal", schedule_work: "internal", hand_to_chief: "internal", browser_used: "internal", browser_bind: "internal",
-  request_approval: "internal", use_approval: "internal", reminders: "internal", brand_emails: "internal", remember_fact: "internal", live_data_add: "internal", hand_to_worker: "internal", chief_asks: "internal",
+  request_approval: "internal", use_approval: "internal", browser_outward: "internal", reminders: "internal", brand_emails: "internal", remember_fact: "internal", live_data_add: "internal", hand_to_worker: "internal", chief_asks: "internal",
   // her card verbs: undoable writes to the board, each event carrying the old values (chiefCards.ts)
   retry_card: "internal", reopen_card: "internal", answer_block: "internal", abandon_run: "internal",
   file_repair: "internal",
@@ -35,7 +35,7 @@ export const WREN_ONLY_TOOLS: readonly string[] = ["approve", "change_agent_limi
 
 /** Refused on a hand-off (PARTNER_YES_REQUIRED, chiefMayChange; docs/AUTHORITY_MODEL.md). Wren's card verbs are hers on any turn (audit F5). */
 export const PARTNER_YES_TOOLS: readonly string[] = [
-  "browser_bind", "browser_act", "request_approval", "use_approval", "change_agent_limits", "approve", "github", "upload_file",
+  "browser_bind", "browser_act", "browser_outward", "request_approval", "use_approval", "change_agent_limits", "approve", "github", "upload_file",
   "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "land_pr",
 ];
 

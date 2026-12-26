@@ -32,6 +32,8 @@ export interface OutwardStep {
   /** The browser's record of the step: origin, path, action, target, value, effect. */
   action: { origin: string; path: string } & Record<string, unknown>;
   what: string; words: string; messageId?: string | null;
+  /** Part of the page could not be read (a frame, a shadow root): the words are not the whole of it. */
+  unread?: boolean;
 }
 
 const OWNER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Sequoia")!.email.toLowerCase();
@@ -85,8 +87,8 @@ export async function browserOutward(env: Env, input: OutwardStep, now = new Dat
     const lps = await committedLps(env, HOME_FIRM_SCOPE).catch(() => ({ readable: false as const, names: [] as string[] }));
     const all = `${input.what}\n${input.words}\n${input.action.origin}${input.action.path}`;
     const lpNamed = lps.readable ? committedLpNamedIn([all], lps.names) !== null : false;
-    // No words to read is not "nothing to worry about": it is unread, and unread needs both.
-    const gate = input.words.trim()
+    // No words, or only some of them, is not "nothing to worry about": it is unread, and unread needs both.
+    const gate = input.words.trim() && !input.unread
       ? await readOutbound(env, { chief: input.chief, to: [input.action.origin], subject: input.what, body: input.words,
         via: { site: `${input.action.origin}${input.action.path}`, step: OUTWARD_STEPS[input.kind] } }, HOME_FIRM_SCOPE)
       : UNREAD;

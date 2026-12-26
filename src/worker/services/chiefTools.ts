@@ -40,6 +40,7 @@ import { FIRM_ACCOUNT_REF, chiefAccountGate, chiefAccountList, chiefGoogleAccess
 import { OPERATIONS_ENABLED } from "./chiefControls";
 import { chiefSitesFor, markSiteUsed } from "./chiefSites";
 import { approvalArgs, requestChiefApproval, useChiefApproval } from "./chiefApprovals";
+import { browserOutward } from "./chiefBrowserGate";
 import { chiefDailyBrief } from "./chiefBrief";
 import { briefingStep, startBriefing } from "./briefings";
 import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
@@ -118,6 +119,11 @@ const githubSchema = leaseSchema.extend({ tool: z.literal("github"),
     limits_approval: z.string().regex(/^cap_[0-9a-f-]{36}$/).optional() }).strict().optional() }).strict();
 const bindSchema = leaseSchema.extend({ tool: z.literal("browser_bind"), args: z.object({ action: z.record(z.unknown()) }).strict() }).strict();
 const approvalToolSchema = leaseSchema.extend({ tool: z.enum(["request_approval", "use_approval"]), args: approvalArgs }).strict();
+/** A press on a web page that sends, publishes or accepts terms, with the page's own words for the outgoing gate. */
+const outwardSchema = leaseSchema.extend({ tool: z.literal("browser_outward"), args: z.object({
+  kind: z.enum(["send", "post", "accept_terms"]), action: z.object({ origin: z.string(), path: z.string() }).passthrough(), what: z.string().max(300),
+  words: z.string().max(60_000), unread: z.boolean(),
+}).strict() }).strict();
 const limitsSchema = leaseSchema.extend({ tool: z.literal("change_agent_limits"),
   args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/), change: z.string().trim().min(3).max(1000), patch: z.string().min(1).max(220_000) }).strict() }).strict();
 const approveSchema = leaseSchema.extend({ tool: z.literal("approve"), args: z.object({ agent: z.string().regex(/^aie_[a-z0-9_]{1,60}$/) }).strict() }).strict();
@@ -185,7 +191,7 @@ const fileRepairSchema = leaseSchema.extend({ tool: z.literal("file_repair"), ar
   repair_key: z.string().regex(/^[0-9a-f]{24}$/).optional() }).strict() }).strict();
 const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
 
-const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, limitsSchema,
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, outwardSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -223,13 +229,13 @@ async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<b
   return asker !== "" && asker !== chiefSessionFor(chief)?.principal.email.toLowerCase();
 }
 
-/** The browser tools: a press on an outside page can accept terms or post, and nothing reads it for both partners yet. */
-const BROWSER_CHANGE_TOOLS = ["browser_bind", "browser_act", "request_approval", "use_approval"];
+/** The browser tools: a press on an outside page can accept terms or post. */
+const BROWSER_CHANGE_TOOLS = ["browser_bind", "browser_act", "browser_outward", "request_approval", "use_approval"];
 
 /**
- * Walker's browser stays as it was: a turn from Scooter's own email or page only, never the schedule, and each action is
- * bound to that one yes (browser_bind). Money, lock-ins and the fund deck need BOTH partners, and no browser action is
- * read for them; widening this waits for that reader (chiefs-full-agents f5b).
+ * Walker's browser: a turn from Scooter's own email or page only, never the schedule, and each action is bound to that
+ * one yes (browser_bind). A press that sends, publishes or accepts terms is read by the outgoing gate first, the same
+ * read as mail, so money, a lock-in or the fund deck goes to BOTH partners (browser_outward, chiefBrowserGate.ts).
  */
 export function chiefMayActInBrowser(chief: string, source: string): boolean {
   return chiefMayChange(chief, source) && !(chief === "aie_walker" && source === "SCHEDULE");
@@ -674,6 +680,18 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const out = input.tool === "use_approval"
         ? await useChiefApproval(ctx.env, { chief, kind: args.kind, action: args.action, messageId })
         : await requestChiefApproval(ctx.env, { chief, cardId: card ?? null, kind: args.kind, action: args.action, what: args.what ?? "an action on " + site.origin, messageId });
+      return reply(out, out.ok ? 200 : 409);
+    }
+    if (input.tool === "browser_outward") {
+      const args = input.args as z.infer<typeof outwardSchema>["args"];
+      // Only a site that allows actions goes without a tap of its own; an Ask-me-first site keeps request_approval.
+      const site = (await chiefSitesFor(ctx.env, chief)).find((row) => row.origin === args.action.origin);
+      if (!site || site.mode !== "ACT") return refused("NOT_ON_YOUR_SITES", 403);
+      const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+      const messageId = chief === "aie_walker" ? await scootersYes(ctx.env, input) : null;
+      if (chief === "aie_walker" && !messageId) return refused("NO_SCOOTER_YES", 403);
+      const out = await browserOutward(ctx.env, { chief, cardId: card ?? null, kind: args.kind, action: args.action,
+        what: args.what || "an action on " + site.origin, words: args.words, unread: args.unread, messageId });
       return reply(out, out.ok ? 200 : 409);
     }
     if (input.tool === "change_agent_limits") {
