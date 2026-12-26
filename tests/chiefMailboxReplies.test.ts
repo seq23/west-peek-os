@@ -30,7 +30,6 @@ const scooter = PARTNERS.find((person) => person.firstName === "Scooter")!;
 const reply = { account: owner.email, message_id: "message1", body: "Thursday works for me.", about_lp_or_brokerage: false };
 let db: TestDb;
 let env: Env;
-let known: boolean;
 let patches: unknown[];
 let sends: { raw: string; threadId: string }[];
 let notices: { text: string; to: string[]; subject: string }[];
@@ -47,7 +46,6 @@ beforeEach(async () => {
   env = makeTestEnv(db.db, { WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)), WP_OS_AI_EMAIL_PARTNERS: "enabled",
     WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_fixture", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
   read.verdict = { ...CLEAN };
-  known = true;
   patches = [];
   sends = [];
   notices = [];
@@ -61,7 +59,6 @@ beforeEach(async () => {
       sends.push(JSON.parse(String(init?.body)));
       return Response.json({ id: "gmail-sent", threadId: "fixture-thread" });
     }
-    if (url.pathname.endsWith("/messages")) return Response.json({ messages: known ? [{ id: "previous" }] : [] });
     if (url.pathname.includes("/messages/")) return Response.json({ threadId: "fixture-thread", payload: { headers: [
       { name: "From", value: '"do-not-send@example.test" <contact@example.test>' },
       { name: "Subject", value: "Will Thursday work?" },
@@ -102,7 +99,7 @@ it("requires the mailbox owner's tap by default and sends the approved message o
   expect(raw).toContain(reply.body);
 });
 
-it("auto-sends only an eligible reply, keeping first-contact and protected replies behind a tap", async () => {
+it("auto-sends an eligible reply, keeping the first of a kind, held and protected replies behind a tap", async () => {
   await setChiefSwitch(env, wren, "auto_send", true, owner.firmUserId);
   // The first of a kind waits for a yes; the tapped one carries no AI line.
   expect(await chiefReply(env, wren, "first", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("first")] });
@@ -110,12 +107,13 @@ it("auto-sends only an eligible reply, keeping first-contact and protected repli
   expect(Buffer.from(sends[0]!.raw, "base64url").toString()).not.toContain("an AI assistant, sent this");
   expect(await chiefReply(env, wren, "auto", reply)).toMatchObject({ sent: true });
   expect(Buffer.from(sends[1]!.raw, "base64url").toString()).toContain("Wren, an AI assistant, sent this for Sequoia.");
-  known = false;
-  expect(await chiefReply(env, wren, "new", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("first email")] });
-  known = true;
+  // A kind already approved is still held when the legal check fails.
+  read.verdict = { ...CLEAN, legal_ok: false };
+  expect(await chiefReply(env, wren, "held", reply)).toMatchObject({ sent: false, why: [expect.stringContaining("held it")] });
+  read.verdict = { ...CLEAN };
   expect(await chiefReply(env, "aie_walker", "protected", { ...reply, account: scooter.email, about_lp_or_brokerage: true })).toMatchObject({ sent: false });
   expect(notices.at(-1)?.to).toEqual([owner.email]);
-  expect(sends).toHaveLength(1);
+  expect(sends).toHaveLength(2);
 });
 
 it("uses the exact event approval and patches only the responding attendee", async () => {
