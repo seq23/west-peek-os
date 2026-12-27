@@ -4,7 +4,9 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error — plain .mjs scripts with no type declarations.
 import { CANARY, CASES } from "../scripts/chiefs/eval-cases.mjs";
+// @ts-expect-error — the same.
 import { fingerprint, judge, promptFor, RECORDINGS } from "../scripts/chiefs/eval.mjs";
 
 const recorded: Record<string, { fingerprint: string; result: string }> = existsSync(RECORDINGS) ? JSON.parse(readFileSync(RECORDINGS, "utf8")) : {};
