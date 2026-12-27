@@ -62,10 +62,10 @@ export async function handleOutsideLeave(ctx: RouteContext): Promise<Response> {
       ? await ctx.env.WP_OS_DB.prepare("SELECT addresses FROM outside_email_unsubscribe WHERE token = ?1").bind(token).first<string>("addresses") : null;
     if (!addresses) return leavePage(404, "<p>This unsubscribe link is not one of ours. Reply \"stop\" to the email instead.</p>");
     if (ctx.request.method !== "POST") {
-      return leavePage(200, `<p>Stop emails from West Peek's assistants?</p><form method="post"><button type="submit">Unsubscribe</button></form>`);
+      return leavePage(200, `<p>Stop getting these emails from West Peek?</p><form method="post"><button type="submit">Unsubscribe</button></form>`);
     }
     for (const address of JSON.parse(addresses) as string[]) await stopAddress(ctx.env, address, "unsubscribe-link");
-    return leavePage(200, "<p>Done. West Peek's assistants will not email you again.</p>");
+    return leavePage(200, "<p>Done. You are off this list and will get no more of these emails.</p>");
   } catch {
     return leavePage(503, "<p>That did not save. Please try again, or reply \"stop\" to the email.</p>");
   }
