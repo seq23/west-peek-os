@@ -182,6 +182,52 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
     expect(alarms()).toHaveLength(1);
   });
 
+  it("two ticks at the same moment, with the ladder already over, send one email", async () => {
+    door = () => said({ error: "no" }, 400);
+    await pastWren("Refused card");
+    mailStatus = 500;
+    await sendHeldStuckAlarms(env, at(AFTER_WREN));
+    mailStatus = 200;
+    // Both ticks now reach the send itself, with no rung left to make one of them wait.
+    const later = new Date(Date.now() + 2 * HOUR);
+    await Promise.all([sendHeldStuckAlarms(env, later), sendHeldStuckAlarms(env, later)]);
+    await sendHeldStuckAlarms(env, new Date(later.getTime() + HOUR));
+    expect(alarms()).toHaveLength(1);
+  });
+
+  it("a tick while the first send is still on its way sends nothing more", async () => {
+    door = () => said({ error: "no" }, 400);
+    await pastWren("Refused card");
+    const mail = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let calls = 0;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com") && calls++ === 0) await gate;
+      return mail(url, init);
+    });
+    const first = sendHeldStuckAlarms(env, at(AFTER_WREN));
+    await vi.waitFor(() => expect(calls, "the first send is in flight").toBe(1));
+    await sendHeldStuckAlarms(env, at(AFTER_WREN + MINUTE));
+    release();
+    await first;
+    expect(alarms()).toHaveLength(1);
+  });
+
+  it("does not wait on her when the ask cannot be made: names that cannot be read send the email at once", async () => {
+    await pastWren("Refused card");
+    const real = env.WP_OS_DB.prepare.bind(env.WP_OS_DB);
+    const broken = vi.spyOn(env.WP_OS_DB, "prepare").mockImplementation((sql: string) => {
+      if (sql.includes("FROM lp_record r WHERE")) throw new Error("D1 unavailable");
+      return real(sql);
+    });
+    await sendHeldStuckAlarms(env, at(AFTER_WREN));
+    broken.mockRestore();
+    expect(asks(), "nothing crosses to her door unmasked").toHaveLength(0);
+    expect(alarms()).toHaveLength(1);
+    expect(alarms()[0]!.text).toContain("Simone's step could not run (SIMONE_ASK_NAMES_UNREADABLE)");
+  });
+
   it("a send that failed is tried again, not dropped", async () => {
     door = () => said({ error: "no" }, 400);
     await pastWren("Refused card");
@@ -324,6 +370,13 @@ describe("the Friday note", () => {
     await sendFridayNote(env, new Date(FRIDAY.getTime() + HOUR));
     await tick(FRIDAY.getTime() + 2 * HOUR - NOW.getTime());
     expect(sent.map((m) => m.subject)).toEqual(["This week: 2 pieces of work finished"]);
+  });
+
+  it("sends one note when two ticks arrive at the same moment", async () => {
+    await held("h1", "wc_a", "2026-12-21T10:00:00.000Z");
+    const both = await Promise.all([sendFridayNote(env, FRIDAY), sendFridayNote(env, FRIDAY)]);
+    expect(both.filter(Boolean)).toHaveLength(1);
+    expect(sent.map((m) => m.subject)).toEqual(["This week: 1 piece of work finished"]);
   });
 
   it("sends nothing when there was nothing", async () => {
