@@ -8846,3 +8846,21 @@ has not landed a one-part pull request.
 - UNPROVEN until merged and deployed: a real Monday note written by a model and read by Wren; a real held note; a real
   reply.
 - Docs: https://developers.cloudflare.com/d1/worker-api/d1-database/
+
+## Honest landing: published means read live, and words approve only their change (26 Dec 2026)
+
+Three of PR 891's unbuilt review notes.
+
+- **#826 note 51.** A card is no longer finished because its pull request is merged. It is queued for a live check, and
+  a partner reads "published" only with a proof read from production; without one the card says "merged, not read
+  live". The landing's expert, buyer and lawyer lines are a model's reading of that pull request's diff
+  (`landingReads`), never fixed sentences; with no reading the landing stops (`NO_REAL_READING`).
+- **#860 note 28.** A partner's words authorize a pull request only when a model reads the whole message as a yes to
+  that change (`src/worker/services/landWords.ts`). The review class is judged from the diff
+  (`scripts/chiefs/land.mjs`), and a `review-required` label counts even after it is removed. A chief's own ordinary
+  repair needs no new approval.
+- **#845 note 36.** A blocked card owned by Wren or Walker that nothing has recorded goes on the stuck ladder
+  (`ladderChiefsOwnStops` in `services/workSweep.ts`), whoever blocked it.
+- PROVEN: the tests (model, GitHub and mail stubbed).
+- UNPROVEN until merged and deployed: a real live check after a merge; a real model reading of a partner's words and of
+  a diff.

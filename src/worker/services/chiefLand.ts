@@ -1,8 +1,8 @@
 /**
  * WHOSE WORDS LAND A PULL REQUEST (F7). A chief (Wren, or Walker on Scooter's turn) lands a green PR with a partner's own
  * words, never the chief's: the words handed to `~/bin/land --owner` must be words that partner wrote on this card (their
- * email or page message, or their answer or correction). Whether those words ask for a landing is the chief's reading;
- * this only proves the partner typed them. Anything quoted from an earlier message, and every line the system wrote itself, is not theirs.
+ * email or page message, or their answer or correction). This only proves the partner typed them; whether they are a yes
+ * for the pull request asked for is read by a model (landWords.ts). Anything quoted from an earlier message, and every line the system wrote itself, is not theirs.
  */
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { splitQuoted } from "../../shared/intake/replyBody";
@@ -33,13 +33,18 @@ function strings(json: string | null | undefined): string[] {
   }
 }
 
-export async function partnerWrote(env: Env, runId: string, words: string): Promise<boolean> {
+/** What the partner themselves wrote on this turn's card, quoted earlier mail and our own lines left out. */
+export async function partnerSaid(env: Env, runId: string): Promise<string[]> {
   const row = await env.WP_OS_DB.prepare("SELECT request_text, answers_json, corrections_json FROM partner_session WHERE current_run_id = ?1 AND firm_scope = ?2")
     .bind(runId, HOME_FIRM_SCOPE).first<{ request_text: string | null; answers_json: string | null; corrections_json: string | null }>();
-  if (!row) return false;
+  if (!row) return [];
   return [row.request_text ?? "", ...strings(row.answers_json), ...strings(row.corrections_json)]
-    .filter((text) => !SYSTEM_WORDS.some((start) => text.startsWith(start)))
-    .some((text) => quotedWhole(splitQuoted(text).written, words));
+    .filter((text) => text && !SYSTEM_WORDS.some((start) => text.startsWith(start)))
+    .map((text) => splitQuoted(text).written);
+}
+
+export async function partnerWrote(env: Env, runId: string, words: string): Promise<boolean> {
+  return (await partnerSaid(env, runId)).some((text) => quotedWhole(text, words));
 }
 
 /**

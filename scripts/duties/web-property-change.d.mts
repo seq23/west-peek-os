@@ -121,7 +121,12 @@ export function splitMaterial(m: unknown): unknown;
 export declare const PUSH_REFUSED_STOP: string;
 /** D7: the given PR when it is OPEN, else a new one made by `create` and re-read; throws when no open one can be made. */
 export function openPrOnly<T extends { number: number; state: string }>(pr: T, create: (old: T) => Promise<unknown>, view: () => Promise<T>): Promise<T>;
-export function landReads(job: { property_host?: string | null; card?: { id?: string | null } | null } | null | undefined, pr: { number?: number | string | null }): string;
+export function landReading(said: unknown): { ok: true; reads: string } | { ok: false; why: string };
+export type LandingReading = { ok: boolean; reads?: string; reason?: string; waits_seconds?: number };
+export function landingReads(
+  input: { job: { property_host?: string | null; request?: string | null; model?: string | null }; pr: { number: number; url?: string }; cwd: string; jobDir: string; ctx: { signal?: AbortSignal; progress?: (line: string) => void } },
+  deps?: { diff?: () => Promise<string>; turn?: (prompt: string, outPath: string) => Promise<{ said: unknown; spent: { reason: string; waits_seconds?: number } | null }> },
+): Promise<LandingReading>;
 export function landOne(input: {
   land: string;
   pr: { number: number; url: string };
@@ -129,4 +134,5 @@ export function landOne(input: {
   jobDir: string;
   ctx: { land?: Record<string, unknown>; progress?: (line: string) => void; signal?: AbortSignal };
   job: { property_host?: string | null; card?: { id?: string | null } | null };
-}): Promise<{ ok: boolean; output?: string; merge_sha?: string; reason?: string }>;
+  read?: (input: unknown) => Promise<LandingReading>;
+}): Promise<{ ok: boolean; output?: string; merge_sha?: string; reason?: string; waits_seconds?: number }>;
