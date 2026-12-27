@@ -24,8 +24,9 @@ else:
     f.write_text(s.replace(a, b))
     tests = [test]
 run = subprocess.run(["npx", "vitest", "run", "--no-file-parallelism", *tests], capture_output=True, text=True)
-out = run.stdout + run.stderr
-failed = sorted({l.strip()[:200] for l in out.splitlines() if l.strip().startswith("FAIL ")})
+import re
+out = re.sub(r"\x1b\[[0-9;]*m", "", run.stdout + run.stderr)
+failed = sorted({l.strip()[:200] for l in out.splitlines() if (l.strip().startswith("FAIL ") or l.strip().startswith("× "))})
 print("\n".join(failed[:8]))
 print("RED" if run.returncode else "STILL GREEN", row, len(failed))
 sys.exit(0 if run.returncode and failed else 1)
