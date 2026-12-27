@@ -8993,3 +8993,10 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
   and a worker's non-JSON answer came back as only "not JSON". Both fixed here. PROVEN by tests with agy's call shape;
   UNPROVEN: a live turn after the merge.
 
+
+## A closed card's question is the model's call (27 Dec 2026)
+
+- On a reply to a closed card, a model's reading decides whether a question was asked. The written-words check
+  (`containsGenuineQuestion`) is used only when no model read the reply.
+- A reply on a chief's own finished note is new work for that chief (the section above), not this path.
+- PROVEN by tests with synthetic mail and a stand-in reader. UNPROVEN: a live reply.

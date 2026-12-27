@@ -427,6 +427,17 @@ describe("a reply asking for a finished Productions note to be redone reopens it
     expect((await noteFor(CARD_ID)).some((n) => /asking for it to be redone/.test(n.body)), "no rework note").toBe(false);
   });
 
+  it.each([
+    { said: "Leave the title as ‘What next?’", question: null, kind: "CONTINUE" as const },
+    { said: "I wonder when the draft will be ready", question: "When will the draft be ready?", kind: "QUESTION" as const },
+  ])("the model's reading, not the punctuation, decides whether a question was asked: $said", async ({ said, question, kind }) => {
+    const id = `wc_done_model_${kind}`;
+    await doneCard(id, "Example monthly note", KIND);
+    const answerer: QuestionAnswerer = vi.fn(async () => ({ confident: true, answer: "The draft will be ready on Tuesday.", reason: "test", aiRunId: null }));
+    await replyOn(id, { kind, question, nothing: !question }, said, answerer);
+    expect(answerer).toHaveBeenCalledTimes(question ? 1 : 0);
+  });
+
   it("a thank-you leaves the note done", async () => {
     const CARD_ID = "wc_done_monthly_thanks";
     await doneCard(CARD_ID, "Walker: West Peek Productions this month (2026-11)", KIND);
