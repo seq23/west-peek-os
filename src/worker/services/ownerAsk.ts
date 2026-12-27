@@ -28,7 +28,7 @@ const HELD = {
   already_live: "asking whether she approved, or wants to keep, something that is already live or already done",
 } as const;
 const NOT_AN_ASK = "not_an_ask";
-export const OWNER_ASK_KINDS = [...Object.keys(REACHES_HER), ...Object.keys(HELD), NOT_AN_ASK] as [string, ...string[]];
+export const OWNER_ASK_KINDS: [string, ...string[]] = [NOT_AN_ASK, ...Object.keys(REACHES_HER), ...Object.keys(HELD)];
 
 /** The codes a chief reads back. Each one says what to do instead. */
 export const ASK_REVERSIBLE = "TAKE_YOUR_RECOMMENDED_OPTION_AND_LOG_IT";
