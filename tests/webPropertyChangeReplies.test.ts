@@ -1224,6 +1224,24 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(sent.slice(from).filter((m) => m.to === SCOOTER && /preview ready/i.test(m.subject)), "one preview").toHaveLength(1);
   });
 
+  it("LAND ONE PART NOW (26 Dec 2026): his yes for one part never approves the preview it sits on; the part is its own job", async () => {
+    const p = await atPreview("preview part now");
+    await replyFrom(SCOOTER, "Ship just the orange now", await p.token());
+    const mail = { id: `inm_${crypto.randomUUID()}` };
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, work_card_id, firm_scope) VALUES (?1, ?2, 'inbound/x', ?3, 'os@joinwestpeek.com', 'Re: Porter: blocked', ?4, 1, ?5, ?6, 'west-peek')",
+    )
+      .bind(mail.id, `${mail.id}@mail.gmail.com`, SCOOTER, new Date().toISOString(), JSON.stringify({ partner: SCOOTER }), p.id)
+      .run();
+    const brief = JSON.stringify({ decision: { kind: "approve", property: null, handOffTo: null, planApproved: null, holds: [], changes: false, landNow: { part: "the orange" } } });
+    await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, firm_scope, brief_json) VALUES (?1, ?2, ?3, 'SENT', 'west-peek', ?4)").bind(mail.id, p.id, SCOOTER, brief).run();
+    await tickFor(p.id);
+    expect((await readWebPropertyChange(env, p.id))!.land_approved_at, "the preview he did not approve").toBeFalsy();
+    const part = await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM work_card_land_now WHERE source_card_id = ?1").bind(p.id).first<{ id: string }>();
+    expect(part?.id, "a job holding only that part").toBeTruthy();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(part!.id).run();
+  });
+
   it("ONE ROUND, EVERY REPLY (15 Nov 2026, wc_c548d043): replies while the rebuild is queued or on the Mac are all built before any preview, and the one preview marks every ask, whole", async () => {
     const p = await atPreview("preview round");
     const token = await p.token();
