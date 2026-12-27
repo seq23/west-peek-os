@@ -4,8 +4,8 @@
  *
  * Every notice that can be addressed to the owner is one of these kinds, named by the code that writes it. The lane
  * decides where it goes: `inbox` is emailed as before; `page` is recorded on the Notifications page and not emailed;
- * `friday` is recorded the same way (the Friday note that would count it is not built). A kind that is not here is treated as `page`
- * and rung to Wren. The gate is services/ownerMailGate.ts; nothing here ever changes what a partner other than the
+ * `friday` is recorded the same way and counted in one note on Friday (services/stuckLadder.ts). A kind that is not here is
+ * treated as `page` and rung to Wren. The gate is services/ownerMailGate.ts; nothing here ever changes what a partner other than the
  * owner receives.
  */
 import { partnerByName } from "../registry/partners";
@@ -27,6 +27,7 @@ export const OWNER_MAIL = {
   request_result: { lane: "inbox", why: "The finished result of something the owner wrote in for, once." },
   partner_message: { lane: "inbox", why: "A partner's own words to the owner: a message they asked to be sent, their reply, or a job they hand over." },
   standing_request: { lane: "inbox", why: "Something the owner asked to be sent on a schedule: the Monday club roundup." },
+  friday_note: { lane: "inbox", why: "One short count, Friday at 16:00 Central, of the finished work that was not emailed." },
   owner_step: { lane: "inbox", why: "A step in the world only the owner may take, that the work waits on: asking a venue in the club's name." },
 
   receipt: { lane: "page", why: "Got it, received." },

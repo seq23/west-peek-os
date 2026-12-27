@@ -113,11 +113,19 @@ function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/** A title marked TEST or [TEST] at its front, behind a chief's own "Stuck:", "Watching:" or "Quiet:". */
+export const TEST_MARK = /^((?:(?:Stuck|Watching|Quiet):\s*)*)(?:\[TEST\]|TEST\b)\s*[:\-]?\s*/;
+
 /** The alarm, laid out: a glaring subject, a red banner, the cause, the link. Pure. */
 export function stuckAlarmEmail(a: StuckAlarmInput): { subject: string; text: string; html: string } {
-  const title = a.title.replace(/[\r\n]+/g, " ").trim();
-  const room = 100 - STUCK_SUBJECT_PREFIX.length - 1;
-  const subject = `${STUCK_SUBJECT_PREFIX} ${title.length > room ? `${title.slice(0, room - 1)}…` : title}`;
+  // A marked test says TEST first, so nobody reads it as a real alarm (26 Dec 2026). The mark is the one a test is
+  // already filed with, at the front of its title, behind a chief's own "Stuck:" where the turn is about one.
+  const given = a.title.replace(/[\r\n]+/g, " ").trim();
+  const mark = TEST_MARK.exec(given);
+  const title = mark ? `${mark[1]}${given.slice(mark[0].length)}` : given;
+  const prefix = `${mark ? "TEST " : ""}${STUCK_SUBJECT_PREFIX}`;
+  const room = 100 - prefix.length - 1;
+  const subject = `${prefix} ${title.length > room ? `${title.slice(0, room - 1)}…` : title}`;
   const tries = a.attempts === 1 ? "1 try" : `${a.attempts} tries`;
   // A PR waiting on its review is finished work: the alarm says that, and never repeats the card's "could not get this done".
   const review = a.refusal === WAITS_ON_REVIEW;
