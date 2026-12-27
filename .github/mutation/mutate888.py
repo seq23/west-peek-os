@@ -45,7 +45,7 @@ n = int(sys.argv[1])
 if n == 0:
     sys.exit(subprocess.run(["npx", "vitest", "run", LADDER, "tests/gateAlarm.test.ts"], cwd=ROOT, timeout=600).returncode)
 # A second guard that alone would hide the mutation: broken together with the first one.
-ALSO = {22: [(STEP, "    if (!won) return false;\n", "")]}
+ALSO = {22: [(STEP, "  if (!won) return false;\n", "")]}
 name, rel, old, new, test = M[n - 1]
 for also_rel, also_old, also_new in ALSO.get(n, []):
     also_path = os.path.join(ROOT, also_rel)
