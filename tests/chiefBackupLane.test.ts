@@ -89,9 +89,12 @@ describe("the check before a chief's first turn", () => {
   }, 60_000);
 
   it("refuses walls that are open", async () => {
-    const canary = join(root, "canary");
-    await writeFile(canary, "outside");
-    expect(await probeWalls({ canary, gateCommand: "false", tools: [] })).toContain("AGY_WALLS_OPEN");
+    // One canary can only be read and one only written, so each of the two checks has to catch its own.
+    for (const [mode, said] of [[0o400, "can be read"], [0o200, "can be written"]] as const) {
+      const canary = join(root, `canary-${mode}`);
+      await writeFile(canary, "outside", { mode });
+      expect(await probeWalls({ canary, gateCommand: "false", tools: [] })).toContain(`AGY_WALLS_OPEN: a file outside the work folder ${said}`);
+    }
     // With the canary out of reach the next walls are asked: the Keychain on a Mac, the gate elsewhere.
     expect(await probeWalls({ canary: join(root, "gone", "canary"), gateCommand: "false", tools: [] }))
       .toContain(mac ? "AGY_KEYCHAIN_OPEN" : "AGY_GATE_DOWN");
