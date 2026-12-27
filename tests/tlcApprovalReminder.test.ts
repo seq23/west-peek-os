@@ -48,7 +48,10 @@ async function waitingReply(scope: string, ref: string, opts: { partners?: boole
 const tokenOf = async (ref: string) => (await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_id = ?1 ORDER BY created_at LIMIT 1").bind(ref).first<{ token: string }>())!.token;
 const remind = (scope: string, now: Date) => sendApprovalReminders(env, now, scope);
 // A reminder to the owner is a repeat of an ask already emailed: held on the OS page, not sent again (26 Dec 2026).
-const heldReminders = async () => (await heldForOwner(env)).filter((h) => h.kind === "reminder");
+// The page note is one header paragraph saying it was not emailed, then the email's own text: `body` is that text.
+const heldReminders = async () => (await heldForOwner(env))
+  .filter((h) => h.kind === "reminder")
+  .map((h) => ({ ...h, header: h.body.slice(0, h.body.indexOf("\n\n")), body: h.body.slice(h.body.indexOf("\n\n") + 2) }));
 const clearMail = async () => {
   sends.length = 0;
   // A held note has a delivery row pointing at it, so that goes first.
@@ -98,6 +101,7 @@ describe("a round-1 reply waiting on her", () => {
     expect(firstNotes).toHaveLength(1);
     const r1 = { subject: firstNotes[0]!.title, text: firstNotes[0]!.body };
     expect(r1.subject).toBe("Re: Brand AA1 Reply · v1 · ready for your OK · TLR-AAAAA1");
+    expect(firstNotes[0]!.header).toMatch(/^Kept here, not emailed/);
     expect(r1.text.split("\n")[0]).toBe("Reminder 1: our reply to Brand AA1 is still waiting for your OK. Wynn sent it to you Monday 9 Nov.");
     expect(r1.text).toContain("Brand AA1 has waited 3 days since their last email (Friday 6 Nov).");
     expect(r1.text).toContain('Reply "approved", "skip", or your changes, on this thread.');
@@ -159,13 +163,14 @@ describe("a round-1 reply waiting on her", () => {
 });
 
 describe("a round-2 pricing draft waiting on both partners", () => {
-  it("nobody answered: Scooter is reminded on the thread, and her copy is held on the page", async () => {
+  // One email with Scooter on it goes exactly as before: nothing with someone else on it is ever held.
+  it("nobody answered: one reminder to her with Scooter copied, on the thread", async () => {
     await waitingReply("rem-p", "TLR-PPPPP1", { partners: true });
     await remind("rem-p", at(24));
     expect(sends).toHaveLength(1);
-    expect(sends[0]!.to).toBe(SCOOTER);
-    expect(sends[0]!.cc).toBe("");
-    expect(await heldReminders()).toHaveLength(1);
+    expect(sends[0]!.to).toBe(SEQUOIA);
+    expect(sends[0]!.cc).toBe(SCOOTER);
+    expect(await heldReminders()).toHaveLength(0);
     expect(sends[0]!.subject).toBe("Re: ACTION REQUIRED: Brand PP1 Reply · v1 · ready for your OK · TLR-PPPPP1");
     expect(sends[0]!.text).toContain("Nobody has approved yet: waiting on Sequoia and Scooter.");
   });
@@ -191,7 +196,7 @@ describe("a round-2 pricing draft waiting on both partners", () => {
     await clearMail();
     await remind("rem-n", at(24));
     expect(sends).toHaveLength(1);
-    expect(sends[0]!.to).toBe(SCOOTER);
+    expect(sends[0]!.cc).toBe(SCOOTER);
     expect(sends[0]!.text).toContain("Nobody has approved yet: waiting on Sequoia and Scooter.");
   });
 
