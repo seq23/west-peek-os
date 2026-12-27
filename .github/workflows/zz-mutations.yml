@@ -1,0 +1,38 @@
+name: zz mutations (throwaway, never merged)
+on:
+  push:
+    branches: [throwaway/mutations-honest]
+permissions:
+  contents: read
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        row:
+          - revert-worker-landing
+          - finish-without-live-proof
+          - reopen-every-tick
+          - unread-notice-says-live
+          - thin-reading-accepted
+          - land-runs-without-a-reading
+          - unjudged-class-lands
+          - review-label-ignored
+          - judged-class-ignored
+          - words-tied-to-anything
+          - tie-answer-ignored
+          - chief-stop-not-laddered
+          - chief-stop-no-age-limit
+          - chief-stop-rung-every-tick
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: python3 scripts/zz-mutate.py "${{ matrix.row }}"
