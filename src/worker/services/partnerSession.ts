@@ -813,6 +813,10 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       routing: [...routing, `The session stopped part way (${cause.slice(0, 80)}); the ${asks.length} ask(s) it saved were kept.`].slice(-12) };
   }
   report.routing = [...(read.report?.status === "ok" ? (earlier.routing ?? []) : []), ...(report.routing ?? [])].slice(-12);
+  // The workspace limit resets on a new run. Keep those asks open for the existing continuation path.
+  report.asks = report.asks.map((ask) => ask.status === "NOT_DONE" && ask.why === "CHIEF_TOOL_LIMIT"
+    ? { ...ask, status: "IN_PROGRESS" }
+    : ask);
   // THE DAILY NOTE NEVER CALLS AN UNREAD INBOX CLEAR (chiefs step 5): an inbox the daily wake did not read is named
   // first, and the partner is emailed even when the session had nothing else to say.
   if (row.source === "SCHEDULE" && / daily session$/.test(card.title) && card.owner_id) {

@@ -3,6 +3,14 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief sessions pick up work after the workspace tool limit (2026-12-27)
+
+- An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
+  continuation before sending a final reply, subject to the existing run ceiling.
+- The session prompt names the 40-call ceiling and tells the chief to prioritize essential writes and save unfinished
+  asks. The broker reports the remaining count from five down to zero. Waiting on a worker still spends no calls.
+- PROVEN on synthetic data in `tests/partnerSession.test.ts` and `tests/chiefTasks.test.ts`. UNPROVEN on a live session.
+
 ## An older daily session closes once a newer day's has finished (2026-12-27)
 
 A chief's daily session that stopped on a limit, or was left open, stayed open and rang again after later days had run:
