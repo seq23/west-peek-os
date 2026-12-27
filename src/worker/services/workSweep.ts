@@ -574,6 +574,17 @@ export function blockReasonKey(a: { why: string; refusal: string | null }): stri
 }
 
 /**
+ * A BRIEF NEVER ASKS FOR A NOTE THE SWITCH REFUSES (27 Dec 2026). Walker's stuck turns told him to email Scooter while
+ * Scooter's reminders were off: 12 REMINDERS_OFF in two days. Read per brief, so his switching back on changes it at once.
+ */
+async function emailScooter(env: Env, otherwise: string): Promise<string> {
+  const { chiefSwitches } = await import("./chiefReplies");
+  return (await chiefSwitches(env, "aie_walker")).reminders_off
+    ? "Scooter has reminders switched off, so a note to him from this turn is refused: tell the developer (tell_partner to only their address) what only he can do."
+    : otherwise;
+}
+
+/**
  * A CARD WAITING ON A PARTNER'S PREVIEW APPROVAL IS NOT STUCK (25 Dec 2026). It went to the chief as a STUCK CARD, and the
  * chief emailed the partner a second request for the approval the preview email had already asked for. The chief still
  * watches it; the turn says what it is, and `partnerAlreadyAsked` refuses the second email.
@@ -627,7 +638,7 @@ export async function handStuckToChief(
       : `Do this: find the cause; a fault in the repository's code goes to Porter with file_repair; else route the fix to Porter (systems and site work) or do it yourself (take_over, then hand_back with the fix in your note);`,
     `clear any friction in the way (a gate, a missing line, a wrong repo, a seat out of usage); check the card again until it is DONE.`,
     chief === "aie_walker"
-      ? `A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. Email Scooter only when the fix truly needs him (his accounts, his yes). You are the tail now.`
+      ? `A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. ${await emailScooter(env, "Email Scooter only when the fix truly needs him (his accounts, his yes).")} You are the tail now.`
       : `Email Sequoia only when the fix truly needs her (money, her accounts, a legal call). You are the tail now.`,
   ].filter(Boolean).join("\n\n");
   // A FULL TURN, NOT A HAND-OFF NOTE (14 Dec 2026): a chief.handoff turn has no change power (it may only answer), so
@@ -692,7 +703,7 @@ export async function passStuckCard(env: Env, from: string, cardId: string, raw:
   const words = wait ? `${partnerWaitWords({ id: cardId, title: card.title }, "Porter", wait, await otherOpenAsks(env, cardId, wait))}\n\nPassed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"}. Their note:\n${parsed.data.words}` : [
     `STUCK CARD passed to you by ${chiefSessionFor(from)?.employee.name ?? "the other chief"} — yours to tail until it is DONE. "${card.title}" (${cardId}) is ${card.state === "BLOCKED" ? "blocked" : "open and not moving"}.`,
     `Their note:\n${parsed.data.words}`,
-    "Find the cause, send a fault in the repository's code to Porter with file_repair, and tell the partner what is happening and when to expect it.",
+    `Find the cause, send a fault in the repository's code to Porter with file_repair, and ${to === "aie_walker" ? await emailScooter(env, "tell the partner what is happening and when to expect it.") : "tell the partner what is happening and when to expect it."}`,
   ].join("\n\n");
   const out = await fileChiefTurnOnce(env, to, `${wait ? "Watching" : "Stuck"}: ${card.title}`, words, card.firm_scope);
   if (!out.ok) return out;
@@ -756,7 +767,7 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
       `A SCHEDULED JOB STOPPED — yours to tail until it runs clean. "${run.name}" (run ${run.id}) ended ${run.status}.`,
       `What it reported:\n${(run.error ?? run.outcome_summary ?? "").slice(0, 3000)}`,
       chief === "aie_walker"
-        ? `Do this: it is Scooter's work, so you tail it. Find the cause; hand the fix to Wren for Porter (hand_to_chief), or fix it yourself where it needs nothing of Scooter's accounts; check its next run until it succeeds. A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. Email Scooter only when the fix truly needs him.`
+        ? `Do this: it is Scooter's work, so you tail it. Find the cause; hand the fix to Wren for Porter (hand_to_chief), or fix it yourself where it needs nothing of Scooter's accounts; check its next run until it succeeds. A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. ${await emailScooter(env, "Email Scooter only when the fix truly needs him.")}`
         : `Do this: find the cause; route the fix to Porter (systems work) or fix it yourself; check its next run until it succeeds. Email Sequoia only when the fix truly needs her.`,
     ].join("\n\n");
     const out = await fileChiefTurnOnce(env, chief, `Job stopped: ${run.name}`, words, run.firm_scope).catch(() => ({ ok: false as const, code: "ERROR" }));

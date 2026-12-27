@@ -312,6 +312,20 @@ async function stuckNoticeToDeveloper(env: Env, chief: string, input: Lease, to:
   return to.every((address) => allowed.includes(String(address).trim().toLowerCase()));
 }
 
+/**
+ * REMINDERS_OFF SAYS WHAT STILL GOES (27 Dec 2026). The refusal is right, the partner's setting is never overridden;
+ * answered with the bare code, a chief sent the same note again. A stuck notice to the developer is the one note left.
+ */
+async function remindersOffNextStep(env: Env, chief: string, input: Lease): Promise<string> {
+  const off = "Your own partner has reminders switched off, so this note is not sent. That is their setting: do not send it again.";
+  if (!await stuckCardOfTurn(env, chief, input)) {
+    return `${off} Put what you found in your report. What they ask you themselves is answered on that turn.`;
+  }
+  const own = chiefSessionFor(chief)?.principal.email.toLowerCase();
+  const to = (await developers(env)).map((p) => p.email).filter((email) => email !== own);
+  return `${off} On this stuck card: ${to.length ? `send it with to set to only ${to.join(" and ")} (the developer), or ` : ""}pass the fix on with hand_to_chief.`;
+}
+
 async function sha256(text: string) {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -358,6 +372,10 @@ async function releaseYes(env: Env, input: Lease, bound: { messageId: string | n
 
 const reply = (body: unknown, status = 200) => json(body, { status, headers: { "cache-control": "no-store" } });
 const refused = (code: string, status: number) => reply({ ok: false, code }, status);
+
+const googleNextStep = (tool: string) => tool === "docs"
+  ? "Do not repeat this call. Read the Google Doc through drive instead: tool drive, path files/{documentId}/export, query mimeType=text/plain. A file that is not a Google Doc is read with path files/{id}, query alt=media."
+  : "Nothing was read, so report it as not checked. Check the path and the ID before trying once more.";
 
 /**
  * WHAT THE TEAM'S WORK PRODUCED, beside how busy it was (13 Dec 2026, her words: "parker and wynn should have a boss ...
@@ -837,7 +855,9 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const source = await turnSource(ctx.env, input);
       if (source !== "HANDOFF" && !chiefMayChange(chief, source) && !await stuckCardOfTurn(ctx.env, chief, input)) return refused("PARTNER_YES_REQUIRED", 403);
       if (source === "SCHEDULE" && (await chiefSwitches(ctx.env, chief)).reminders_off
-        && !await stuckNoticeToDeveloper(ctx.env, chief, input, input.args.to)) return refused("REMINDERS_OFF", 403);
+        && !await stuckNoticeToDeveloper(ctx.env, chief, input, input.args.to)) {
+        return reply({ ok: false, code: "REMINDERS_OFF", reason: await remindersOffNextStep(ctx.env, chief, input) }, 403);
+      }
       const card = await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
       // The preview email already asked this partner: a turn watching that wait never sends the question again.
       const asked = card ? await (await import("./webPropertyChange")).partnerAlreadyAsked(ctx.env, card) : null;
@@ -1032,7 +1052,13 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     if (!await stillAllowed()) return refused("CHIEF_ACCESS_ENDED", 409);
     const response = await readChiefWorkspace(resource, tokens.access);
     const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-    if (!response.ok || !mediaType || !resource.mediaTypes.includes(mediaType)) {
+    // Google's own answer is kept in the code (the action log records codes only): three refused Docs reads on 26 and 27
+    // Dec 2026 left no status anywhere, so their cause could not be read back.
+    if (!response.ok) {
+      await response.body?.cancel();
+      return reply({ ok: false, code: `GOOGLE_ANSWERED_${response.status}`, reason: googleNextStep(read.tool) }, 502);
+    }
+    if (!mediaType || !resource.mediaTypes.includes(mediaType)) {
       await response.body?.cancel();
       return refused("GOOGLE_COULD_NOT_CHECK", 502);
     }

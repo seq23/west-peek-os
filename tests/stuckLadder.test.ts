@@ -125,6 +125,36 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
     expect(asks(), "she is asked once").toHaveLength(1);
   });
 
+  const setRaw = (id: string, raw: string) => env.WP_OS_DB.prepare("UPDATE work_card SET block_raw = ?2 WHERE id = ?1").bind(id, raw).run();
+
+  it("sends her the card's own error text, with names and addresses masked", async () => {
+    const c = await pastWren("Refused card");
+    await setRaw(c.id, "E_PAGE_BLANK while reading the page for Robin Ashgrove <robin@example.com>");
+    await tick(AFTER_WREN);
+    const proof = String(asks()[0]!.body!.proof);
+    expect(proof).toContain("The card's own error text: E_PAGE_BLANK while reading the page for");
+    expect(proof).not.toContain("Ashgrove");
+    expect(proof).not.toContain("robin@example.com");
+  });
+
+  it("sends the facts line alone for a card with no error text", async () => {
+    const c = await pastWren("Refused card");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_raw = NULL WHERE id = ?1").bind(c.id).run();
+    await tick(AFTER_WREN);
+    expect(String(asks()[0]!.body!.proof)).toMatch(/^Work card wc_\S+, \d+ tries, block reason [a-z_]+\.$/);
+  });
+
+  it("still sends the report when the sender will not carry the error text, and says why", async () => {
+    await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lp_quill', 'Quillfeather Family Office', 'FAMILY_OFFICE', 'COMMITTED', 'fu_pat_example')").run();
+    const c = await pastWren("Refused card");
+    await setRaw(c.id, "E_PAGE_BLANK on the pack for Quillfeather Family Office");
+    await tick(AFTER_WREN);
+    expect(asks()).toHaveLength(1);
+    expect(String(asks()[0]!.body!.proof)).toContain("The card's own error text was left out: SIMONE_ASK_NAMES_AN_LP.");
+    expect(JSON.stringify(asks()[0]!.body)).not.toContain("Quillfeather");
+    expect(alarms(), "her step still runs").toHaveLength(0);
+  });
+
   it.each([
     ["her door does not answer", (() => { throw new Error("connection refused"); }) as Door, "her door is not answering"],
     ["her door refuses the ask", (() => said({ error: "not a kind I take" }, 400)) as Door, "Simone could not take it: not a kind I take"],

@@ -164,7 +164,10 @@ describe("retry_card", () => {
   it("does not retry a question, a held card or a partner decision", async () => {
     const session = await turn();
     const asked = await blocked("a_question_for_you", "SEQUOIA");
-    expect((await retry(session, asked)).body.code).toBe("NOT_RETRYABLE");
+    const refused = (await retry(session, asked)).body;
+    expect(refused.code).toBe("NOT_RETRYABLE");
+    expect(refused.reason).toContain("Blocked as a_question_for_you, waiting on SEQUOIA. Do not retry it.");
+    expect(refused.reason).toContain("answer_block");
     expect((await read(asked))!.state).toBe("BLOCKED");
 
     const held = await blocked("stopped_part_way", "SEQUOIA");
@@ -419,7 +422,23 @@ describe("read_eml", () => {
 
   it("refuses when there is no email or the store has lost it, never an empty one", async () => {
     const session = await turn();
-    expect((await call(session, "read_eml", { card_id: await card() })).body.code).toBe("NO_EMAIL_ON_THIS_CARD");
+    const bare = (await call(session, "read_eml", { card_id: await card() })).body;
+    expect(bare.code).toBe("NO_EMAIL_ON_THIS_CARD");
+    expect(bare.reason).toContain("Do not call read_eml for it again");
+    // A card handed on from the one holding the email is told which card that is.
+    const source = await card();
+    await mail(source, scooter.email, "the ask itself");
+    const handed = await card();
+    await run("UPDATE work_card SET assigned_from_card_id = ?1 WHERE id = ?2", source, handed);
+    expect((await call(session, "read_eml", { card_id: handed })).body).toMatchObject({ code: "NO_EMAIL_ON_THIS_CARD", reason: expect.stringContaining(`It came from card ${source}`) });
+    // Never across reach: Walker is not pointed at the other partner's card.
+    const hers = await card();
+    await mail(hers, sequoia.email, "hers");
+    const his = await card({ asker: scooter.email });
+    await run("UPDATE work_card SET assigned_from_card_id = ?1 WHERE id = ?2", hers, his);
+    const walker = await call(await turn("aie_walker"), "read_eml", { card_id: his });
+    expect(walker.body.code).toBe("NO_EMAIL_ON_THIS_CARD");
+    expect(JSON.stringify(walker.body)).not.toContain(hers);
     const lost = await card();
     await mail(lost, scooter.email, "gone", { keep: false });
     expect(await call(session, "read_eml", { card_id: lost })).toMatchObject({ status: 502, body: { code: "EMAIL_COULD_NOT_BE_READ" } });

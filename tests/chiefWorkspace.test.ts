@@ -344,6 +344,11 @@ it("reads connected secondary calendars and Drive text while refusing indirect a
   expect((await tool(runId, "drive", { ...exported, query: { mimeType: "application/pdf" } })).status).toBe(400);
   onRead = async () => new Response("<script>fixture</script>", { headers: { "content-type": "text/html" } });
   expect(await (await tool(runId, "drive", text)).json()).toEqual({ ok: false, code: "GOOGLE_COULD_NOT_CHECK" });
+
+  // Google's own status is kept, and a refused Docs read names the drive export that works.
+  onRead = async () => new Response("{}", { status: 403, headers: { "content-type": "application/json" } });
+  expect(await (await tool(runId, "docs", { account: personal, path: "fixture" })).json())
+    .toMatchObject({ ok: false, code: "GOOGLE_ANSWERED_403", reason: expect.stringContaining("files/{documentId}/export") });
 });
 
 it("drops data if the account or lease changes during a read and withholds credentials echoed by the provider", async () => {

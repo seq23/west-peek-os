@@ -30,6 +30,7 @@ import { buildSessionPrompt } from "../scripts/duties/partner-session.mjs";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
 import { setBothReader } from "../src/worker/services/bothPartners";
 import { appendEvent } from "../src/worker/events";
+import { handStuckToChief, passStuckCard } from "../src/worker/services/workSweep";
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
@@ -715,14 +716,57 @@ describe("A stuck-card turn can act on the card it was handed, and on nothing el
     expect(off).toBe("1");
     const note = (to: string[]) => ({ to, what: "Synthetic stuck build", summary: "The plan step fails on a code fault.", points: ["The token expired."] });
     const { turn } = await stuckTurn();
-    expect((await callTool(turn, "tell_partner", note([scooter.email]))).body.code).toBe("REMINDERS_OFF");
+    const toHim = (await callTool(turn, "tell_partner", note([scooter.email]))).body;
+    expect(toHim.code).toBe("REMINDERS_OFF");
+    // The refusal names the two things that still work from here.
+    expect(toHim.reason).toContain(`to set to only ${owner.email}`);
+    expect(toHim.reason).toContain("hand_to_chief");
     expect((await callTool(turn, "tell_partner", note([owner.email, scooter.email]))).body.code).toBe("REMINDERS_OFF");
     // Past the switch to the partner email lane, which has its own switch.
     env.WP_OS_AI_EMAIL_PARTNERS = "false";
     expect((await callTool(turn, "tell_partner", note([owner.email]))).body).toMatchObject({ code: "NOT_SENT", reason: expect.stringContaining("WP_OS_AI_EMAIL_PARTNERS is off") });
     // A scheduled turn with no stuck card is as silent as before.
     const plain = await openChiefSession("aie_walker", "SCHEDULE");
-    expect((await callTool(plain, "tell_partner", note([owner.email]))).body.code).toBe("REMINDERS_OFF");
+    const quiet = (await callTool(plain, "tell_partner", note([owner.email]))).body;
+    expect(quiet.code).toBe("REMINDERS_OFF");
+    expect(quiet.reason).toContain("Put what you found in your report");
+    expect(quiet.reason).not.toContain("hand_to_chief");
+  });
+
+  it("a card passed back to Walker does not ask him to write to a partner whose reminders are off, and does once they are on", async () => {
+    for (const off of ["1", "0"]) {
+      await env.WP_OS_DB.prepare("UPDATE chief_setting SET value = ?1 WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").bind(off).run();
+      const stuckId = `wc_${crypto.randomUUID().slice(0, 10)}`;
+      const now = new Date().toISOString();
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO work_card (id, firm_scope, title, kind, state, owner_id, created_by, created_at, updated_at)
+         VALUES (?1, 'west-peek', ?2, 'WORK', 'OPEN', 'aie_porter', ?3, ?4, ?4)`,
+      ).bind(stuckId, `Passed back ${off}`, owner.email, now).run();
+      const passed = await passStuckCard(env, "aie_wren", stuckId, { to: "aie_walker", words: "His calendar share is his to switch on." }, new Date());
+      expect(passed.ok, JSON.stringify(passed)).toBe(true);
+      const words = (await env.WP_OS_DB.prepare(
+        "SELECT s.request_text FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = ?1 AND json_extract(e.payload_json, '$.passed_by') = 'aie_wren'",
+      ).bind(stuckId).first<string>("request_text"))!;
+      expect(words.includes("tell the partner what is happening")).toBe(off === "0");
+      expect(words.includes("Scooter has reminders switched off")).toBe(off === "1");
+    }
+    await env.WP_OS_DB.prepare("UPDATE chief_setting SET value = '1' WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").run();
+  });
+
+  it("Walker's own stuck brief follows the same switch", async () => {
+    const id = `wc_${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO work_card (id, firm_scope, title, kind, state, owner_id, created_by, requested_by_email, created_at, updated_at)
+       VALUES (?1, 'west-peek', 'His stuck job', 'WORK', 'OPEN', 'aie_porter', ?2, ?2, ?3, ?3)`,
+    ).bind(id, scooter.email, now).run();
+    const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    expect(await handStuckToChief(env, card, { employee: "Porter", why: "the share is off", detail: "the share is off", refusal: null }, new Date())).toBe(true);
+    const words = (await env.WP_OS_DB.prepare(
+      "SELECT s.request_text FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'",
+    ).bind(id).first<string>("request_text"))!;
+    expect(words).toContain("Scooter has reminders switched off");
+    expect(words).not.toContain("Email Scooter only");
   });
 
   // The turn the OS files itself has no requester (the helpers above give theirs one), so it is claimed as it was

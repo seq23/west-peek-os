@@ -280,6 +280,9 @@ describe("Walker first: a model read says whose stopped work it is", () => {
       "SELECT s.request_text AS words FROM event_record e JOIN partner_session s ON s.work_card_id = json_extract(e.payload_json, '$.chief_card') WHERE e.object_id = 'jr_w1' AND e.event_type = 'job_run.chief_rung'",
     ).first<{ words: string }>();
     expect(turn?.words).toContain("hand review is Sequoia's to read: tell her, never ask Scooter");
+    // His reminders are off, so the brief never asks for a note the switch refuses.
+    expect(turn?.words).toContain("Scooter has reminders switched off");
+    expect(turn?.words).not.toContain("Email Scooter only");
   });
 });
 

@@ -36,7 +36,7 @@ function technicalFault(card: LadderCard, held: { detail: string; refusal: strin
   const codes = [...new Set(held.detail.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g) ?? [])].slice(0, 8);
   const wrongPlace = /WRONG_TARGET_REPO|is not checked out/.test(`${held.refusal ?? ""} ${held.detail}`);
   if (!fault && !wrongPlace && !isFaultOnOurSide(card.block_reason)) return null;
-  // No card title and none of the failure's prose: partner and investor words never cross to her door.
+  // No card title in these two lines. The card's own error text rides in the proof, under the sender's masking.
   const noAddresses = (text: string) => text.replace(/\S+@\S+/g, "[address]");
   if (fault) return { component: noAddresses(fault.name).slice(0, 120), observed: noAddresses(fault.signature).slice(0, 1000) };
   return {
@@ -44,6 +44,9 @@ function technicalFault(card: LadderCard, held: { detail: string; refusal: strin
     observed: `Blocked: ${card.block_reason ?? "no reason recorded"}.${codes.length ? ` Codes reported: ${codes.join(", ")}.` : ""}`,
   };
 }
+
+/** The sender's refusals of what a text says: the report then goes without the error text, never not at all. */
+const TEXT_REFUSED = /^SIMONE_ASK_(HAS_A_SECRET|HAS_A_SUM|NAMES_AN_LP|NOT_MASKED|TOO_LONG)$/;
 
 async function repoOf(env: Env, cardId: string): Promise<string> {
   const { readWebPropertyChange } = await import("./webPropertyChange");
@@ -100,14 +103,20 @@ export async function simoneStep(
 
   let said: { ok?: boolean; code?: string; ask?: { id?: string } };
   try {
-    said = (await askSimone(env, "aie_wren", `ladder_${card.id}`, {
+    // What the failure itself said: without it she cannot find the cause (27 Dec 2026).
+    const raw = (await env.WP_OS_DB.prepare("SELECT block_raw FROM work_card WHERE id = ?1").bind(card.id).first<string>("block_raw"))?.trim();
+    const repo = await repoOf(env, card.id);
+    const facts = `Work card ${card.id}, ${card.work_attempts} tries, block reason ${card.block_reason ?? "none"}.`;
+    const ask = async (proof: string) => (await askSimone(env, "aie_wren", `ladder_${card.id}`, {
       kind: "repair",
-      repo: await repoOf(env, card.id),
+      repo,
       component: fault.component,
       observed: fault.observed,
       expected: "The work runs to the end. Fix the fault in the code or setup, or answer CANNOT with why.",
-      proof: `Work card ${card.id}, ${card.work_attempts} tries, block reason ${card.block_reason ?? "none"}.`,
+      proof,
     }, a.now)).body as typeof said;
+    said = await ask(raw ? `${facts} The card's own error text: ${raw}` : facts);
+    if (raw && TEXT_REFUSED.test(said.code ?? "")) said = await ask(`${facts} The card's own error text was left out: ${said.code}.`);
   } catch {
     said = { ok: false, code: "SIMONE_ASK_FAILED" };
   }
