@@ -391,11 +391,15 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   previews, work cards): sender, subject and title, never a mail body. Walker's model writes it, or finds nothing
   worth his time; Wren's model reads it before it goes. No read means held and tried again an hour later, three times,
   then the owner is told on Notifications.
+- **Waiting on him means it.** A stopped card is shown as his only while its preview email to him still stands and its
+  pull request is open; one already merged, closed or stopped on our side is left out, and a pull request that cannot
+  be read holds the note. Each such line keeps its preview link whole.
 - **The limits are on the server.** `chief_look_ahead` holds one row per chief per Central day, claimed before any
   send. A send that broke part way is marked `UNKNOWN`, never sent again, and the owner is told.
 - **Its own switch.** `chief_look_ahead_switch`, on by the owner's words (26 Dec). General reminders
   (`reminders_off`) are a different switch and stay as they are. "Stop" in any wording ends the note at once, with one
-  line back to him and a notice to the owner; "less of this" stops that kind; "more of this" or "start" brings it back.
+  line back to him and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
+  a model reads); "less of this" stops that kind; "more of this" or "start" brings it back.
   A reply no model can read holds every later note until one has read it. Only the partner it is for, or the owner,
   can change it.
 - **Non-urgent mail waits for 4 pm.** For the partner who is not the owner, `chiefMailBundle.ts` holds a progress
