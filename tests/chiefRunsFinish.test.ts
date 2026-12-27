@@ -14,7 +14,7 @@ import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { partnerByName, PARTNERS } from "../src/shared/registry/partners";
 import { askKey, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { centralDay, centralDayBounds } from "../src/shared/centralDay";
-import { resurfaceStaleBlocks } from "../src/worker/services/blocks";
+import { answerBlock, resurfaceStaleBlocks } from "../src/worker/services/blocks";
 import { sweepOnce } from "../src/worker/services/workSweep";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
@@ -656,4 +656,39 @@ it.each(["Sequoia", "Scooter"])("%s's chief keeps a reset wait open at the execu
   expect((await runsOf(id)).at(-1)!.status).toBe("QUEUED");
   expect((await sessionRow(id)).run_count).toBe(MAX_SESSION_RUNS);
   expect((await sweepCard(id)).state).not.toBe("DONE");
+});
+
+it("a card that used every run really runs again when it is sent back, and keeps its limit until then", async () => {
+  const { id, runId } = await wrenTurn();
+  await lastRun(id);
+  await macReports(runId, limitHit);
+  expect((await sweep(id)).blocked).toBe(true);
+  expect((await sweepCard(id)).state).toBe("BLOCKED");
+  const before = (await runsOf(id)).length;
+
+  expect((await answerBlock(env, id, "fu_sequoia_taylor", { action: "RETRY" } as never)).ok).toBe(true);
+  const again = await sweep(id);
+  expect(again).toMatchObject({ blocked: false, held: true });
+  expect(await runsOf(id)).toHaveLength(before + 1);
+  expect((await runsOf(id)).at(-1)!.status).toBe("QUEUED");
+  expect((await sessionRow(id)).run_count).toBe(1);
+  expect((await sessionRow(id)).report.zero_runs).toBeUndefined();
+
+  // One send-back is one fresh start: the new run's own limit still stops the card.
+  const second = await claimLatest(id);
+  await lastRun(id);
+  await macReports(second, limitHit);
+  expect((await sweep(id)).blocked).toBe(true);
+  expect(await runsOf(id)).toHaveLength(before + 1);
+});
+
+it("a card nobody stopped or sent back keeps its count of runs", async () => {
+  const { id, runId } = await wrenTurn();
+  await lastRun(id);
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED' WHERE id = ?1").bind(runId),
+    env.WP_OS_DB.prepare("UPDATE work_card SET blocked_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1").bind(id),
+  ]);
+  expect((await sweep(id)).blocked).toBe(true);
+  expect(await runsOf(id)).toHaveLength(1);
 });
