@@ -8861,6 +8861,9 @@ Three of PR 891's unbuilt review notes.
   repair needs no new approval.
 - **#845 note 36.** A blocked card owned by Wren or Walker that nothing has recorded goes on the stuck ladder
   (`ladderChiefsOwnStops` in `services/workSweep.ts`), whoever blocked it.
+- **Found on the way (a random red on CI, older than this change).** The "no sums of money" check on an ask to Boss OS
+  read a card's UUID as money when its hex spelled `cad` beside a digit, so that card's ask was refused. UUIDs and
+  40-character commit shas are now left out of that one check (`services/simoneAsk.ts`); sums are still refused.
 - PROVEN: the tests (model, GitHub and mail stubbed).
 - UNPROVEN until merged and deployed: a real live check after a merge; a real model reading of a partner's words and of
   a diff.

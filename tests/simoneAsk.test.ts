@@ -148,6 +148,12 @@ describe("no investor, partner or deal detail crosses", () => {
     expect((await ask({ observed: "Exit 1 $PATH was empty; 3 of 20 runs failed after 45 minutes" })).body).toMatchObject({ ok: true });
   });
 
+  it("does not take a card's id or a commit for a sum, and still refuses a sum beside one", async () => {
+    const [ids, sha] = [["wc_00000000-cad4-4000-8000-000000000000", "wc_00001cad-0000-4000-8000-000000000000"], `cad4${"0".repeat(36)}`];
+    await refused({ observed: `card ${ids[0]} shows CAD 4000` }, "SIMONE_ASK_HAS_A_SUM");
+    expect((await ask({ component: `card ${ids[0]} work`, proof: `Work card ${ids[1]} at ${sha}.` })).body).toMatchObject({ ok: true });
+  });
+
   it("refuses when the LP names cannot be read", async () => {
     const blind = {
       ...env,
