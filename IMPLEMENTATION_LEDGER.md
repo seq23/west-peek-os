@@ -8716,3 +8716,10 @@ The approval screen ran the email into one paragraph and did not show the follow
 - UNPROVEN until deployed: a held note on the live page, and the model's read of a live chief's note.
 - Not built: the Simone step of the stuck ladder, the tail's hand-over door, TEST marking, the Friday note.
 - Docs: https://developers.cloudflare.com/d1/worker-api/
+
+## Mail a partner typed goes without the outside footer (26 Dec 2026)
+
+- The owner's ruling: a partner's own one-to-one email leaves exactly as typed. AI-drafted, brand and chief mail keep the footer.
+- Built: `src/worker/effects/executor.ts` looks up who filed the request. Before, a request a machine login filed was
+  recorded as HUMAN and also skipped the footer; now only a partner's does.
+- Tests in `tests/partnerTypedFooter.test.ts`, through the real routes. UNPROVEN until deployed: no real email sent.
