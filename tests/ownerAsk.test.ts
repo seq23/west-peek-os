@@ -156,6 +156,10 @@ describe("tell_partner: a note to her that asks for permission is held", () => {
     const walker = await emailed(SCOOTER, "Walker");
     expect((await tool(walker.runId, "tell_partner", note(SCOOTER, REVERSIBLE.words))).body).toMatchObject({ ok: true });
     expect(asked).toEqual([]);
+    // A preview question to both of them is Scooter's to answer too: it goes.
+    const both = await tool(walker.runId, "tell_partner", { ...note(SCOOTER, REVERSIBLE.words), to: [SCOOTER, SEQUOIA] });
+    expect(both.body, JSON.stringify(both.body)).toMatchObject({ ok: true });
+    expect(asked).toEqual([]);
   });
 
   it("a stuck notice to the developer goes even when no model can read it", async () => {

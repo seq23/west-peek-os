@@ -823,7 +823,8 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       if (said.length && await asksToTurnBrandSendingOn(ctx.env, { words: said.join("\n") })) return refused(BRAND_ASK_REFUSED, 409);
       // A note to Sequoia that asks for permission is read the same way as a question (ownerAsk.ts). A stuck notice to
       // the developer is not a permission ask and always goes, model or no model.
-      if (said.length && Array.isArray(to) && to.some(asksTheOwner) && !await stuckNoticeToDeveloper(ctx.env, chief, input, to)) {
+      // A note that also goes to Scooter is his ask too, so it is never held: he gets previews first.
+      if (said.length && Array.isArray(to) && to.every(asksTheOwner) && !await stuckNoticeToDeveloper(ctx.env, chief, input, to)) {
         const held = await ownerAskRefusal(ctx.env, { words: said.join("\n") }, { chief, objectType: "subscription_seat_run", objectId: input.run_id });
         if (held) return refused(held, 409);
       }
