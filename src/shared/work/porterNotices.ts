@@ -539,15 +539,21 @@ export function stuckNotice(input: { title: string; blockedBy: string; next: str
 }
 
 /** DONE — it is live; where, and anything still missing. Proof stays on the card. Pure. */
-export function doneNotice(input: { title: string; liveUrls: readonly string[]; merged?: readonly string[]; forced?: string | null; missing: readonly string[]; previewLine?: string | null; cardId: string }): NoticeEmail {
-  const sections: NoticeEmail["sections"] = [...(input.merged?.length
-      ? listSections("What went live", input.merged)
+export function doneNotice(input: { title: string; proven?: boolean; liveUrls: readonly string[]; merged?: readonly string[]; forced?: string | null; missing: readonly string[]; previewLine?: string | null; cardId: string }): NoticeEmail {
+  // No live check on the record (a developer landed it by hand): the email says merged, never published.
+  const unread = input.proven === false || Boolean(input.merged?.length);
+  const sections: NoticeEmail["sections"] = [...(unread
+      ? listSections("What was merged", input.merged?.length ? input.merged : ["The change is merged."])
       : listSections("Live now", input.liveUrls.length ? input.liveUrls : ["Merged and deployed; the live check is on the card."]))];
   if (input.previewLine) sections.push({ label: "Last preview", bullets: [input.previewLine] });
   if (input.forced) sections.push({ label: "Published with placeholders", bullets: [input.forced] });
   if (input.missing.length) sections.push(...listSections(STILL_MISSING, input.missing, ["Add them to Drive or attach them to a reply any time and I'll fill them in."]));
   sections.push(ON_THE_CARD(input.cardId));
-  return { what: stageSubject(input.title, STAGE.DONE), tldr: `${STAGE.DONE}: your change is published.`, tldrBullets: [], sections };
+  return {
+    what: stageSubject(input.title, unread ? "Merged" : STAGE.DONE),
+    tldr: unread ? "Merged: your change is merged. I have not checked it on the live site." : `${STAGE.DONE}: your change is published.`,
+    tldrBullets: [], sections,
+  };
 }
 
 /** The live URLs a LAND's curl proof names, in order, deduped. Pure. */

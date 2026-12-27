@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentMayLand, allGreen, createChiefLand, landPaths, LAND_REPOS, runLand } from "../scripts/chiefs/land.mjs";
 import { HELPER_DENY, HELPER_RULES } from "../scripts/chiefs/helper.mjs";
 import { chiefToolCall } from "../scripts/duties/partner-session.mjs";
@@ -9,6 +9,7 @@ import { OS_REPO, WEB_PROPERTIES } from "../src/shared/intake/webPropertyChange"
 import { PARTNERS } from "../src/shared/registry/partners";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
+import { setLandWordsReader } from "../src/worker/services/landWords";
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -24,13 +25,39 @@ let t: TestDb;
 let env: Env;
 let tmp: string;
 
+/** The fake model and the fake GitHub the Worker's tie reads. */
+let reads: boolean | null | "throws" = true;
+let githubDown = false;
+const prompts: string[] = [];
+const realFetch = globalThis.fetch;
+
+beforeEach(() => {
+  reads = true;
+  githubDown = false;
+  prompts.length = 0;
+});
+
 beforeAll(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db);
   tmp = mkdtempSync(path.join(tmpdir(), "chief-land-home-"));
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_wren', 'aie_walker')").run();
+  setLandWordsReader(async (_env, prompt) => {
+    prompts.push(prompt);
+    if (reads === "throws") throw new Error("no lane");
+    return reads;
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://api.github.com/")) return realFetch(input, init);
+    if (githubDown) return new Response("down", { status: 503 });
+    if (url.includes("/files?")) return Response.json([{ filename: "src/client/Speaker.tsx", changes: 2 }]);
+    return Response.json({ title: "Fix the speaker page heading", body: "Review class: none" });
+  });
 });
 afterAll(async () => {
+  setLandWordsReader(null);
+  vi.unstubAllGlobals();
   await disposeTestDb(t);
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -156,6 +183,46 @@ describe("the Worker decides who may land, and on whose words", () => {
     expect(await landed()).toBe(before);
   });
 
+  it("lands nothing when the partner's words were about a different change", async () => {
+    const run = await session("wren", owner, ASK);
+    reads = false;
+    const before = await landed();
+    expect(await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).toMatchObject({ status: 403, body: { code: "LAND_WORDS_NOT_FOR_THIS_CHANGE" } });
+    expect(await landed()).toBe(before);
+  });
+
+  it("lands nothing when no model can read the words, or the pull request cannot be read", async () => {
+    const run = await session("wren", owner, ASK);
+    const before = await landed();
+    for (const answer of [null, "throws"] as const) {
+      reads = answer;
+      expect(await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).toMatchObject({ status: 409, body: { code: "LAND_WORDS_NOT_READ" } });
+    }
+    reads = true;
+    githubDown = true;
+    expect(await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix" })).toMatchObject({ status: 409, body: { code: "PR_UNREAD" } });
+    expect(await landed()).toBe(before);
+  });
+
+  it("gives the model the message, the pull request and the cards that hold it, and Scooter's preview rule on his turns only", async () => {
+    const run = await session("wren", owner, ASK);
+    const holder = await session("wren", owner, "The sponsor page rebuild card");
+    const card = await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM subscription_seat_run WHERE id = ?1").bind(holder).first<string>("id");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET title = 'The sponsor page rebuild' WHERE id = ?1").bind(card).run();
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, pr_url) VALUES (?1, 'westpeek-live', 'westpeek.live', 'the sponsor page', 'BUILD', 'https://github.com/seq23/westpeek-live/pull/12')",
+    ).bind(card).run();
+    await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix", repo: "westpeek-live" });
+    expect(prompts).toHaveLength(1);
+    for (const part of [ASK, '"ship the speaker page fix"', "Fix the speaker page heading", "src/client/Speaker.tsx", '"number":12', "The sponsor page rebuild"]) {
+      expect(prompts[0]).toContain(part);
+    }
+    expect(prompts[0]).not.toContain("is shown a preview before anything he asked for goes live");
+    const his = await session("walker", scooter, ASK);
+    await tool(his, "land_pr", { pr: 12, words: "ship the speaker page fix" });
+    expect(prompts[1]).toContain("Scooter is shown a preview before anything he asked for goes live");
+  });
+
   it("refuses a repo off the list", async () => {
     const run = await session("wren", owner, ASK);
     const res = await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix", repo: "boss-os" });
@@ -167,23 +234,38 @@ describe("the Worker decides who may land, and on whose words", () => {
 type Call = { file: string; args: string[] };
 
 /** A Mac home with the land command and one checkout per listed repo; git and gh are played, never run. */
-function mac(view: object | null, { fail = "", dirty = "", pid = 4242 as number | undefined, alive = () => false as boolean } = {}) {
+const NOTHING_HELD = '{"money":false,"private_data":false,"deletes":false,"store":false,"launch":false}';
+const DIFF = "diff --git a/src/client/Speaker.tsx b/src/client/Speaker.tsx\n-<h1>Speakers</h1>\n+<h1>Our speakers</h1>\n";
+const HEAD = "a".repeat(40);
+
+type MacOpts = {
+  fail?: string; dirty?: string; pid?: number; alive?: () => boolean;
+  labels?: string | null; diff?: string | null; heads?: string[];
+  judge?: ((prompt: string) => Promise<string | null>) | null;
+};
+
+function mac(view: object | null, { fail = "", dirty = "", pid = 4242, alive = () => false, labels = "", diff = DIFF, heads = [], judge = async () => NOTHING_HELD }: MacOpts = {}) {
   const home = mkdtempSync(path.join(tmp, "h-"));
   mkdirSync(path.join(home, "bin"), { recursive: true });
   writeFileSync(path.join(home, "bin", "land"), "");
   for (const repo of LAND_REPOS) mkdirSync(path.join(home, "GitHub", repo, ".git"), { recursive: true });
   const calls: Call[] = [];
   const spawned: Array<{ args: string[]; options: { cwd: string; detached: boolean } }> = [];
+  const prompts: string[] = [];
+  const later = [...heads];
   const lander = createChiefLand({
     home,
     alive,
+    judge: judge && (async (prompt: string) => (prompts.push(prompt), judge(prompt))),
     exec: async (file: string, args: string[]) => {
       calls.push({ file, args });
       if (file === "gh") {
         if (!view) return { code: 1, stdout: "", stderr: "no network" };
         const files = (view as { files?: string[] | null }).files;
+        if (args.some((a) => a.endsWith("/events"))) return labels === null ? { code: 1, stdout: "", stderr: "no events" } : { code: 0, stdout: labels, stderr: "" };
         if (args[0] === "api") return files ? { code: 0, stdout: files.join("\n"), stderr: "" } : { code: 1, stdout: "", stderr: "no list" };
-        return { code: 0, stdout: JSON.stringify(view), stderr: "" };
+        if (args[1] === "diff") return diff === null ? { code: 1, stdout: "", stderr: "no diff" } : { code: 0, stdout: diff, stderr: "" };
+        return { code: 0, stdout: JSON.stringify(later.length ? { ...view, headRefOid: later.shift() } : view), stderr: "" };
       }
       if (fail && args.includes(fail)) return { code: 1, stdout: "", stderr: "boom" };
       return { code: 0, stdout: args.includes("status") ? dirty : "", stderr: "" };
@@ -193,10 +275,10 @@ function mac(view: object | null, { fail = "", dirty = "", pid = 4242 as number 
       return { pid, unref() {}, on() {} };
     },
   });
-  return { home, lander, calls, spawned };
+  return { home, lander, calls, spawned, prompts };
 }
 
-const green = { state: "OPEN", isDraft: false, headRefName: "speaker-fix", files: ["src/client/Speaker.tsx"], body: "Review class: none — a copy fix", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] };
+const green = { state: "OPEN", isDraft: false, headRefName: "speaker-fix", headRefOid: HEAD, title: "Fix the speaker page heading", files: ["src/client/Speaker.tsx"], body: "Review class: none — a copy fix", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] };
 const ARGS = { pr: 12, words: "ship the speaker page fix", repo: "westpeek-live" };
 
 describe("the Mac lands only a green, open PR from its own checkout", () => {
@@ -314,6 +396,38 @@ describe("the two roads into the command", () => {
   it("keeps the helper's shell off ~/bin/land", () => {
     for (const d of ["Bash(*bin/land*)", "Bash(*land --owner*)", "Bash(land:*)", "Bash(*chiefs/land.mjs*)"]) expect(HELPER_DENY).toContain(d);
     expect(HELPER_RULES.join(" ")).toMatch(/you never land or merge/i);
+  });
+
+  it("judges the class from what the change does, not from what its body says", async () => {
+    const m = mac(green, { judge: async () => '{"money":true,"private_data":false,"deletes":false,"store":false,"launch":false}' });
+    expect(await m.lander.start(ARGS)).toMatchObject({ ok: false, code: "WAITS_FOR_OWNER" });
+    expect(m.prompts[0]).toContain("Our speakers");
+    expect(m.spawned).toHaveLength(0);
+  });
+
+  it.each([
+    ["no judge on this Mac", { judge: null }, "LAND_CLASS_UNJUDGED"],
+    ["a model that answered nothing", { judge: async () => null }, "LAND_CLASS_UNJUDGED"],
+    ["an answer that leaves a class out", { judge: async () => '{"money":false}' }, "LAND_CLASS_UNJUDGED"],
+    ["a model that failed", { judge: async () => { throw new Error("no lane"); } }, "LAND_CLASS_UNJUDGED"],
+    ["a diff nobody could read", { diff: null }, "PR_UNREAD"],
+    ["an empty diff", { diff: "" }, "PR_UNREAD"],
+    ["a diff too large to judge whole", { diff: `diff --git a/src/a.ts b/src/a.ts\n${"+x\n".repeat(80_000)}` }, "WAITS_FOR_OWNER"],
+    ["labels nobody could read", { labels: null }, "PR_UNREAD"],
+    ["a PR labelled review-required, even if it was taken off", { labels: "ci\nreview-required\n" }, "WAITS_FOR_OWNER"],
+    ["new commits while it was read", { heads: [HEAD, "b".repeat(40)] }, "PR_MOVED"],
+  ] as Array<[string, MacOpts, string]>)("lands nothing on %s", async (_name, opts, code) => {
+    const m = mac(green, opts);
+    expect((await m.lander.start(ARGS)).code).toBe(code);
+    expect(m.spawned).toHaveLength(0);
+  });
+
+  it("leaves a lockfile out of the diff it judges, so a real change still fits", async () => {
+    const lock = `diff --git a/package-lock.json b/package-lock.json\n${"+x\n".repeat(80_000)}`;
+    const m = mac(green, { diff: lock + DIFF });
+    expect(await m.lander.start(ARGS)).toMatchObject({ ok: true });
+    expect(m.prompts[0]).toContain("Our speakers");
+    expect(m.prompts[0]).not.toContain("package-lock.json");
   });
 
   it("asks the Worker before the Mac lands anything", async () => {

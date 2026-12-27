@@ -281,6 +281,53 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
   });
 });
 
+describe("a stop raised outside the sweep on a chief's own card", () => {
+  /** Blocked the way a service blocks it: no sweep ran the card. */
+  async function stoppedElsewhere(title: string, owner: "aie_wren" | "aie_walker", reason: "a_lane_refused_the_work" | "stopped_part_way", when = NOW) {
+    const c = await createWorkCardInternal(env, sweepIdentity(), { title, description: "test", owner_type: "AI", owner_id: owner, firm_scope: "west-peek" });
+    const { blockCard } = await import("../src/worker/services/blocks");
+    await blockCard(env, { id: c.id, title, firm_scope: "west-peek", owner_id: owner }, { reason, trying: title, employee: owner === "aie_wren" ? "Wren" : "Walker", who: "ENGINEER", detail: REFUSED }, when);
+    return c;
+  }
+  const reachedBy = async (id: string) => [
+    ...(await events("work_card.stuck_developer_held", id)),
+    ...(await events("work_card.stuck_developer_emailed", id)),
+    ...(await events("work_card.stuck_developer_email_failed", id)),
+  ];
+
+  it("Walker's own stop goes to Wren, once", async () => {
+    const c = await stoppedElsewhere("Walker stopped elsewhere", "aie_walker", "a_lane_refused_the_work");
+    await ringChiefs(env, at(MINUTE), 10);
+    await ringChiefs(env, at(2 * MINUTE), 10);
+    expect(await events("work_card.stuck_developer_held", c.id), "held once for the ladder").toHaveLength(1);
+    await tick(3 * MINUTE);
+    expect((await events("work_card.stuck_chief_handed", c.id)).map((h) => h.to)).toEqual(["aie_wren"]);
+  });
+
+  it("Wren's own fault is held for the ladder, and one that is not a fault reaches the developer at once", async () => {
+    const fault = await stoppedElsewhere("Wren's fault", "aie_wren", "a_lane_refused_the_work");
+    const other = await stoppedElsewhere("Wren's other stop", "aie_wren", "stopped_part_way");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_raw = NULL WHERE id = ?1").bind(other.id).run();
+    await ringChiefs(env, at(MINUTE), 10);
+    await ringChiefs(env, at(2 * MINUTE), 10);
+    expect(await events("work_card.stuck_developer_held", fault.id)).toHaveLength(1);
+    expect((await reachedBy(other.id)).length, "she heard").toBeGreaterThan(0);
+    expect((await events("work_card.stuck_chief_handed")).filter((h) => h.to === "aie_wren")).toEqual([]);
+  });
+
+  it("an old stop is a backlog, not a new alarm", async () => {
+    const c = await stoppedElsewhere("Last week's stop", "aie_walker", "a_lane_refused_the_work", at(-8 * 24 * HOUR));
+    await ringChiefs(env, at(MINUTE), 10);
+    expect(await reachedBy(c.id)).toEqual([]);
+  });
+
+  it("a stop just inside the week still reaches someone", async () => {
+    const c = await stoppedElsewhere("Six days old", "aie_walker", "a_lane_refused_the_work", at(-6 * 24 * HOUR));
+    await ringChiefs(env, at(MINUTE), 10);
+    expect((await reachedBy(c.id)).length).toBeGreaterThan(0);
+  });
+});
+
 describe("the partner tail hands a finding to Wren", () => {
   const MAC = { id: "fu_subscription_claimer", email: SUBSCRIPTION_CLAIMER_EMAIL, fullName: "Mac", status: "ACTIVE", roles: [] as string[], authorityScopes: [] as string[] };
   const FINDING = { id: "tail-2026-12-26-a", line: "A job stopped on a missing file", report: "Synthetic report: the file is gone." };

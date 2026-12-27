@@ -399,7 +399,8 @@ function list(json: string | null | undefined): string[] {
 export function standing(card: Pick<CardRow, "state" | "held_at" | "block_needed">, row: WebPropertyChangeRow | null): string {
   if (card.held_at) return "Held: nothing is built or landed until you say otherwise.";
   if (row) {
-    if (row.merge_sha) return "Live: it has landed.";
+    if (row.live_proof?.trim()) return "Live: it has landed.";
+    if (row.merge_sha) return "Merged; the live site has not been checked yet.";
     if (row.pr_url && row.check_state === "GREEN" && needsPreview(row) && !row.land_approved_at && !row.forced_by) return "The preview is ready and waiting for your approval to go live.";
     if (row.pr_url && row.check_state !== "GREEN") return "Built; the checks are running on the change.";
     if (row.plan_approved_at) return "The plan is approved and it is being built.";

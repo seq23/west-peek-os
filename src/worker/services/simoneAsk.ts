@@ -86,10 +86,13 @@ function view(row: AskRow) {
 const readRow = (env: Env, id: string) =>
   env.WP_OS_DB.prepare("SELECT * FROM chief_simone_ask WHERE id = ?1 AND firm_scope = ?2").bind(id, HOME_FIRM_SCOPE).first<AskRow>();
 
+/** A card's UUID and a commit's sha are hex, and hex can spell a currency ("-cad4"): they are not read as money. */
+const RECORD_ID = /(?<![0-9a-f])(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{40})(?![0-9a-f])/giu;
+
 /** Names masked, or a named refusal. Nothing is stored or sent from a refused text. */
 async function masked(env: Env, fields: string[]): Promise<{ fields: string[] } | { code: string }> {
   if (scrubInputs(fields).blocked) return { code: "SIMONE_ASK_HAS_A_SECRET" };
-  if (fields.some((text) => SUM.test(text))) return { code: "SIMONE_ASK_HAS_A_SUM" };
+  if (fields.some((text) => SUM.test(text.replace(RECORD_ID, "id")))) return { code: "SIMONE_ASK_HAS_A_SUM" };
   const lps = await committedLps(env, HOME_FIRM_SCOPE);
   if (!lps.readable) return { code: "SIMONE_ASK_NAMES_UNREADABLE" };
   if (committedLpNamedIn(fields, lps.names, lps.surnames) !== null) return { code: "SIMONE_ASK_NAMES_AN_LP" };

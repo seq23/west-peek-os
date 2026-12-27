@@ -6,7 +6,8 @@ import { closeMergedOutside, releaseMergedLandings, runWebPropertyChangeCard } f
 import worker from "../src/worker/index";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
-import { landOne } from "../scripts/duties/web-property-change.mjs";
+import { landingReads, landOne } from "../scripts/duties/web-property-change.mjs";
+import { readsProblem } from "./fixtures/landReadsRule.mjs";
 import { developerDirector, handBackCard, takeOverCard } from "../src/worker/services/developerDirection";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,62 +117,109 @@ async function macFails(id: string): Promise<void> {
   expect(out.accepted).toBe(true);
 }
 
+const PROOF = "https://joinwestpeek.com/ -> 200, the new How this works copy is on the page";
+
+/** The Mac's live check reports the landing done; `proof` is what it read on the live site, if anything. */
+async function macLands(id: string, proof: string | undefined): Promise<void> {
+  const run = (await jobs(id)).find((r) => r.status === "QUEUED")!;
+  expect(run, "a land job was queued for the Mac").toBeTruthy();
+  await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = attempt_count + 1 WHERE id = ?1")
+    .bind(run.id, new Date().toISOString())
+    .run();
+  const out = await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify({ phase: "LAND", status: "ok", merge_sha: SHA, ...(proof ? { live_proof: proof } : {}) }) });
+  expect(out.accepted).toBe(true);
+}
+
+/** Ticks until the live check is queued for the Mac. */
+async function untilQueued(id: string): Promise<void> {
+  for (let i = 0; i < 4 && !(await jobs(id)).some((r) => r.status === "QUEUED"); i++) await tick();
+  expect((await jobs(id)).filter((r) => r.status === "QUEUED"), "the live check is queued").toHaveLength(1);
+}
+
+const saidLive = () => sent.filter((m) => m.to.includes(SCOOTER) && /What went live|is live|published/i.test(m.text));
+
 describe("a PR already merged on GitHub", () => {
-  it("is finished as live: no land job, no STUCK, and the partner is told", async () => {
+  it("is not finished on GitHub's word: the live site is read before the partner is told it is live", async () => {
     const id = await landCard("OPEN");
     github = "MERGED";
+    await untilQueued(id);
+    expect((await card(id)).state).not.toBe("DONE");
+    expect(saidLive(), "nothing is called live before production is read").toHaveLength(0);
+    await macLands(id, PROOF);
     await tick();
     expect((await card(id)).state).toBe("DONE");
     expect((await change(id)).merge_sha).toBe(SHA);
-    expect(await jobs(id)).toHaveLength(0);
     expect(stuck()).toHaveLength(0);
-    const toPartner = sent.filter((m) => m.to.includes(SCOOTER) && m.text.includes("What went live"));
+    const toPartner = saidLive();
     expect(toPartner, "the partner who asked hears it is live, once").toHaveLength(1);
-    expect(toPartner[0]!.text).toContain(SHA.slice(0, 7));
-    expect(toPartner[0]!.text.split("What went live")).toHaveLength(2);
+    expect(toPartner[0]!.text).toContain("Live now");
+    expect(toPartner[0]!.text).toContain("https://joinwestpeek.com/");
   });
 
-  it("releases a card already blocked over it, then finishes it", async () => {
+  it("is never finished by a check that reports no live proof", async () => {
+    const id = await landCard("OPEN");
+    github = "MERGED";
+    await untilQueued(id);
+    await macLands(id, undefined);
+    await tick();
+    await tick();
+    expect((await card(id)).state).not.toBe("DONE");
+    expect(saidLive()).toHaveLength(0);
+  });
+
+  it("releases a card already blocked over it once, for the live check", async () => {
     const id = await landCard("BLOCKED");
     github = "MERGED";
     expect(await releaseMergedLandings(env)).toEqual([id]);
     expect((await card(id)).state).toBe("OPEN");
-    await tick();
-    expect((await card(id)).state).toBe("DONE");
-    expect(await jobs(id)).toHaveLength(0);
+    await untilQueued(id);
+    expect((await card(id)).state).not.toBe("DONE");
     expect(stuck()).toHaveLength(0);
+    // Blocked a second time, it stays with the chief the block rang: no re-open loop.
+    await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'BLOCKED', block_who = 'SEQUOIA', block_needed = 'the live check', block_reason = 'a_question_for_you',
+              block_stopped = 'the live check never reported', block_trying = 'read the live site', block_actions_json = '[{"key":"ANSWER","label":"Answer"}]', blocked_at = ?2
+        WHERE id = ?1`,
+    ).bind(id, new Date(clock).toISOString()).run();
+    expect(await releaseMergedLandings(env)).toEqual([]);
+    expect((await card(id)).state).toBe("BLOCKED");
   });
 
   it("the sweep itself releases the blocked card", async () => {
     const id = await landCard("BLOCKED");
     github = "MERGED";
-    await tick();
-    await tick();
-    expect((await card(id)).state).toBe("DONE");
+    await untilQueued(id);
+    expect((await card(id)).state).not.toBe("BLOCKED");
   });
 
-  it("merged while the Mac was landing: its failed report finishes the card, not an alarm", async () => {
+  it("merged while the Mac was landing: its failed report is not 'live', the live check is run again", async () => {
     const id = await landCard("OPEN");
     await tick();
     github = "MERGED";
     await macFails(id);
+    await untilQueued(id);
+    expect((await card(id)).state).not.toBe("DONE");
+    expect(saidLive()).toHaveLength(0);
+    expect(stuck()).toHaveLength(0);
+    await macLands(id, PROOF);
     await tick();
     expect((await card(id)).state).toBe("DONE");
-    expect(await jobs(id), "no retry was queued").toHaveLength(1);
-    expect(stuck()).toHaveLength(0);
+    expect(saidLive()).toHaveLength(1);
   });
 });
 
 describe("a land job the Mac never picked up, on a PR already merged", () => {
-  it("is finished as live, never blocked over a sleeping Mac", async () => {
+  it("waits for the Mac to read the live site: not finished, nothing called live", async () => {
     const id = await landCard("OPEN");
     await tick();
     github = "MERGED";
     const run = (await jobs(id)).find((r) => r.status === "QUEUED")!;
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'queue ceiling' WHERE id = ?1").bind(run.id).run();
     await tick();
-    expect((await card(id)).state).toBe("DONE");
-    expect(stuck()).toHaveLength(0);
+    const after = await card(id);
+    expect(after.state).not.toBe("DONE");
+    expect(String(after.block_context ?? ""), "it waits for the Mac, and is released when the Mac is back").toContain("MAC_ASLEEP");
+    expect(saidLive()).toHaveLength(0);
   });
 });
 
@@ -186,13 +234,17 @@ describe("a merged PR on a card blocked outside the landing step", () => {
   const chiefTurns = async (id: string) =>
     (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'web_property_change.merged_without_yes'").bind(id).first<{ n: number }>())!.n;
 
-  it("releases an approved card still in BUILD and finishes it, with no build queued over the merge", async () => {
+  it("releases an approved card still in BUILD for the live check, with no build queued over the merge", async () => {
     const id = await buildCard("preview_only = 0");
     expect(await releaseMergedLandings(env)).toEqual([id]);
+    await untilQueued(id);
+    expect((await change(id)).phase).toBe("LAND");
+    expect((await card(id)).state).not.toBe("DONE");
+    await macLands(id, PROOF);
     await tick();
     expect((await card(id)).state).toBe("DONE");
     expect((await change(id)).merge_sha).toBe(SHA);
-    expect(await jobs(id)).toHaveLength(0);
+    expect(await jobs(id), "no build ran over the merge").toHaveLength(1);
   });
 
   it("with no partner's yes on record: makes none up, hands the chief the card once and leaves it blocked", async () => {
@@ -216,11 +268,13 @@ describe("a merged PR on a card blocked outside the landing step", () => {
       .bind(crypto.randomUUID(), JSON.stringify({ pr, repo: "join-west-peek-main", words: "land the copy change", partner: "fu_scooter_taylor", ...over }), at).run();
   const waitingOn = (pr: number) => `preview_only = 1, land_approved_at = NULL, land_approved_by = NULL, pr_url = 'https://github.com/seq23/join-west-peek-main/pull/${pr}'`;
 
-  it("a partner's yes to their chief of staff landed it: that yes is recorded and the card finishes (27 Dec 2026)", async () => {
+  it("a partner's yes to their chief of staff landed it: that yes is recorded and the live check finishes the card (27 Dec 2026)", async () => {
     const id = await buildCard(waitingOn(701));
     await toldChief(701, "2026-12-25T13:00:00.000Z");
     expect(await releaseMergedLandings(env)).toEqual([id]);
     expect(await change(id)).toMatchObject({ phase: "LAND", land_approved_by: "fu_scooter_taylor", land_approved_at: "2026-12-25T13:00:00.000Z" });
+    await untilQueued(id);
+    await macLands(id, PROOF);
     await tick();
     expect((await card(id)).state).toBe("DONE");
     expect((await change(id)).merge_sha).toBe(SHA);
@@ -349,7 +403,16 @@ describe("a PR that is not known to be merged", () => {
 });
 
 describe("the Mac's call to ~/bin/land", () => {
-  it("passes the --reads land requires: expert, buyer and lawyer", async () => {
+  const SAID = {
+    expert: "swaps one paragraph of copy and touches no script",
+    buyer: "Scooter gets the new How this works words he asked for",
+    lawyer: "n/a: the new words make no offer or claim",
+  };
+  const DIFF = "diff --git a/index.html b/index.html\n-<p>Old words</p>\n+<p>The new How this works words</p>\n";
+  const job = { card: { id: "wc_1" }, property_host: "joinwestpeek.com", ask: "replace the How this works copy" };
+
+  /** One landing with gh and land stubbed: what land was called with, what came back, and what the reading turn was asked. */
+  async function land(state: "OPEN" | "MERGED", over: { diff?: () => Promise<string>; said?: object | null }) {
     const dir = mkdtempSync(path.join(tmpdir(), "land-reads-"));
     const argv = path.join(dir, "argv.txt");
     const stub = (name: string, body: string) => {
@@ -357,21 +420,60 @@ describe("the Mac's call to ~/bin/land", () => {
       chmodSync(path.join(dir, name), 0o755);
       return path.join(dir, name);
     };
-    stub("gh", `echo '{"state":"MERGED","mergeCommit":{"oid":"${SHA}"}}'`);
-    const land = stub("land", `printf '%s\\n' "$@" > '${argv}'`);
+    stub("gh", `echo '{"state":"${state}","mergeCommit":{"oid":"${SHA}"}}'`);
+    const bin = stub("land", `printf '%s\\n' "$@" > '${argv}'`);
     const before = process.env.PATH;
     process.env.PATH = `${dir}:${before}`;
+    const asked: string[] = [];
     try {
-      const job = { card: { id: "wc_1" }, property_host: "joinwestpeek.com" };
-      const out = await landOne({ land, pr: { number: 83, url: "https://github.com/seq23/join-west-peek-main/pull/83" }, cwd: dir, jobDir: dir, ctx: { land: {} }, job });
-      expect(out.ok).toBe(true);
-      const [number, reads, ...rest] = readFileSync(argv, "utf8").trim().split("\n");
-      expect(number).toBe("83");
-      expect(rest).toHaveLength(0);
-      expect(reads).toMatch(/^--reads=expert: .+ \| buyer: .+ \| lawyer: n\/a — .+$/);
+      const out = await landOne({
+        land: bin, pr: { number: 83, url: "https://github.com/seq23/join-west-peek-main/pull/83" }, cwd: dir, jobDir: dir, ctx: { land: {} }, job,
+        read: (input: Parameters<typeof landingReads>[0]) => landingReads(input, {
+          diff: over.diff ?? (async () => DIFF),
+          turn: async (prompt: string) => {
+            asked.push(prompt);
+            return { said: over.said === undefined ? SAID : over.said, spent: null };
+          },
+        }),
+      });
+      let called: string[] | null = null;
+      try {
+        called = readFileSync(argv, "utf8").trim().split("\n");
+      } catch {
+        called = null;
+      }
+      return { out, called, asked };
     } finally {
       process.env.PATH = before;
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  it("passes --reads made from a reading of this pull request's own diff", async () => {
+    const { out, called, asked } = await land("MERGED", {});
+    expect(out.ok).toBe(true);
+    expect(asked[0]).toContain("The new How this works words");
+    expect(called).toHaveLength(2);
+    expect(called![0]).toBe("83");
+    expect(called![1]).toBe(`--reads=expert: ${SAID.expert} | buyer: ${SAID.buyer} | lawyer: ${SAID.lawyer}`);
+    expect(readsProblem(called![1]!.slice("--reads=".length))).toBeFalsy();
+  });
+
+  it.each([
+    ["the diff cannot be read", { diff: async () => { throw new Error("gh down"); } }],
+    ["the diff is empty", { diff: async () => "" }],
+    ["the reading turn writes nothing", { said: null }],
+    ["a reader only says n/a", { said: { ...SAID, expert: "n/a" } }],
+    ["a reader says under four words", { said: { ...SAID, buyer: "looks fine" } }],
+  ])("lands nothing when %s", async (_name, over) => {
+    const { out, called } = await land("OPEN", over);
+    expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("NO_REAL_READING") });
+    expect(called, "land never ran").toBeNull();
+  });
+
+  it("a PR already merged goes on to the live check with no reading, and says land was not run", async () => {
+    const { out, called } = await land("MERGED", { said: null });
+    expect(out).toMatchObject({ ok: true, merge_sha: SHA, output: expect.stringContaining("~/bin/land WAS NOT RUN") });
+    expect(called).toBeNull();
   });
 });

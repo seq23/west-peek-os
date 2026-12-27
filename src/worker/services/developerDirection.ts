@@ -585,7 +585,7 @@ async function tellRequesterItIsLive(env: Env, card: { id: string; firm_scope: s
     ).bind(card.id, card.held_at ?? "", to).first<{ one: number }>();
     if (already) return { sent: false, to, detail: `Not sent again: a developer email already went to ${to} on this card during the takeover.` };
     const out = await (await import("./webPropertyChange")).tellLandedByHand(env, card.id, { prUrl: landed.prUrl.trim(), mergeSha: landed.mergeSha.trim(), approvedBy: approverNamedIn(landed.approvedBy)!.firstName });
-    told = out.sent ? { sent: true, to, detail: `${to} was emailed that it is live.` } : { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${out.reason}. The card is closed; tell him yourself.` };
+    told = out.sent ? { sent: true, to, detail: `${to} was emailed that it is done.` } : { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${out.reason}. The card is closed; tell him yourself.` };
   } catch (e) {
     told = { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${String(e).slice(0, 200)}. The card is closed; tell him yourself.` };
   }

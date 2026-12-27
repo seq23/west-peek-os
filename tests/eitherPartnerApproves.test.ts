@@ -176,7 +176,7 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     expect(both).not.toMatch(NOT_LIVE);
   });
 
-  it("merged, but the landing failed after it: said as live or about to be, once, and the landing is finished", async () => {
+  it("merged, but the landing failed after it: said as merged and not read yet, once, and the landing is finished", async () => {
     const id = await landing();
     const run = await claimed(id);
     await note(id, "fu_scooter_taylor", "stop");
@@ -184,8 +184,9 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     const from = sent.length;
     await report(run, { status: "failed", reason: "~/bin/land stopped: #21 IS MERGED, main is red", merged: "YES", merge_sha: "abc1234def" });
     await tick(id);
-    expect(told(from).scooter).toMatch(/is live or about to be/);
-    // He says it again after being told it is live: nothing new to say, and the landing is not stopped half done.
+    expect(told(from).scooter).toMatch(/already merged\. I have not read the live site yet/);
+    expect(told(from).scooter).not.toMatch(/so it is live|is live or about to be/);
+    // He says it again after being told it is merged: nothing new to say, and the landing is not stopped half done.
     const repeated = sent.length;
     await note(id, "fu_scooter_taylor", "stop");
     await tick(id);
@@ -222,7 +223,7 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     expect((await row(id)).land_approved_at).toBeNull();
   });
 
-  it("several repos, one already merged: both hear which is live and which is not", async () => {
+  it("several repos, one already merged: both hear which is merged and which is not", async () => {
     const id = await landing({ parts: ["join-west-peek-main", "westpeek-live"] });
     const run = await claimed(id);
     await note(id, "fu_sequoia_taylor", "stop");
@@ -231,7 +232,10 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     await report(run, { status: "failed", reason: "NAMED STOP [YES_TAKEN_BACK]", parts: [{ repo: "join-west-peek-main", merge_sha: "aaa1111bbb" }] });
     expect(await tick(id)).toMatchObject({ blocked: true });
     for (const who of [told(from).sequoia, told(from).scooter]) {
-      expect(who).toMatch(/Already live: join-west-peek-main\. Not live: westpeek-live/);
+      expect(who).toMatch(/Already merged: join-west-peek-main\. Not merged: westpeek-live/);
+      expect(who).not.toMatch(/Already live/);
+      expect(who).toMatch(/partly merged/i);
+      expect(who).not.toMatch(/partly live/i);
       expect(who).not.toMatch(NOT_LIVE);
     }
   });
@@ -585,7 +589,7 @@ describe("a button pressed while it lands is the same stop as a partner's word",
     expect((await card(id)).state).toBe("DONE");
   });
 
-  it("told it is live while the deploy is finished: pressing again is honest, and the finish is not stopped", async () => {
+  it("told it is merged while the deploy is finished: pressing again is honest, and the finish is not stopped", async () => {
     const id = await landing();
     const run = await claimed(id);
     await cancel(SCOOTER, id);
@@ -595,18 +599,19 @@ describe("a button pressed while it lands is the same stop as a partner's word",
     const again = await claimed(id);
     const from = sent.length;
     const res = await cancel(SCOOTER, id);
-    expect(res.body.said).toMatch(/already live/);
+    expect(res.body.said).toMatch(/already merged for joinwestpeek\.com/);
+    expect(res.body.said).not.toMatch(/live/);
     expect(res.body.said).toMatch(/undo this change on joinwestpeek\.com/);
     expect(sent.length).toBe(from);
     expect(await mayMergeNow(env, again)).toMatchObject({ answer: "YES" });
-    // The finish gave up: the card may be closed, and the screen still says the change is live.
+    // The finish gave up: the card may be closed, and the screen still says the change is merged.
     await report(again, { status: "failed", reason: "main is still red", merged: "YES", merge_sha: "abc1234def" });
     await db().prepare("UPDATE work_card SET work_attempts = 2, lease_until = NULL WHERE id = ?1").bind(id).run();
     await sweep();
     await db().prepare("UPDATE subscription_seat_run SET status = 'ABANDONED', resolution = 'test over' WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(id).run();
     await db().prepare("UPDATE web_property_change SET current_run_id = NULL WHERE work_card_id = ?1").bind(id).run();
     const closed = await cancel(SCOOTER, id);
-    expect(closed.body).toMatchObject({ state: "CANCELLED", said: expect.stringMatching(/already live/) });
+    expect(closed.body).toMatchObject({ state: "CANCELLED", said: expect.stringMatching(/already merged on joinwestpeek\.com/) });
   });
 
   it("closed by anything else while the Mac lands it: the run is not cut off, its report is read, and the card ends true", async () => {

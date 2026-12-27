@@ -564,8 +564,9 @@ export async function tellLandedByHand(env: Env, cardId: string, landed: { prUrl
   const email = card ? await porterNoticeEmail(env, cardId, "DONE") : null;
   if (!card || !email) return { sent: false, reason: "the job's record could not be read, so there was nothing to send" };
   // With no curl proof on the record there is no live link to name, and the email never claims a check nobody ran.
-  const sections = email.sections.filter((s) => s.label !== "What went live" && (!s.label.startsWith("Live now") || s.bullets.some((b) => b.includes("http"))));
-  sections.unshift({ label: "What went live", bullets: [`${landed.prUrl}, merged as ${landed.mergeSha.slice(0, 7)}`, `Approved by ${landed.approvedBy}.`] });
+  const sections = email.sections.filter((s) => s.label !== "What went live" && s.label !== "What was merged" && (!s.label.startsWith("Live now") || s.bullets.some((b) => b.includes("http"))));
+  const read = sections.some((s) => s.label.startsWith("Live now"));
+  sections.unshift({ label: read ? "What went live" : "What was merged", bullets: [`${landed.prUrl}, merged as ${landed.mergeSha.slice(0, 7)}`, `Approved by ${landed.approvedBy}.`] });
   return tellRequester(env, card, { kind: "DONE", cause: `${LANDED_BY_HAND}${landed.mergeSha}` }, { what: email.what, tldr: email.tldr, tldrBullets: email.tldrBullets, sections, ask: email.ask ?? null });
 }
 
@@ -1624,7 +1625,7 @@ export async function porterNoticeEmail(env: Env, cardId: string, kind: NoticeKi
     const merged = proof.trim()
       ? []
       : (parts.length ? parts : [row]).flatMap((p) => (p.merge_sha && p.pr_url ? [`${p.pr_url}, merged as ${p.merge_sha.slice(0, 7)}`] : []));
-    return doneNotice({ title: ctx.title, liveUrls: liveUrlsFrom(proof), merged, forced: forcedLine(row), missing: missing.map((m) => m.item), previewLine: ctx.previewLine, cardId });
+    return doneNotice({ title: ctx.title, proven: Boolean(proof.trim()), liveUrls: liveUrlsFrom(proof), merged, forced: forcedLine(row), missing: missing.map((m) => m.item), previewLine: ctx.previewLine, cardId });
   }
   return null;
 }
@@ -2969,21 +2970,20 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
       await handMergedToChief(env, card.id, merged, row.pr_url!, now);
       continue;
     }
-    // LAND IT NOW IS RE-OPENED ONCE (26 Dec 2026). A merge alone does not finish it, only a reported live check does, so a
-    // card whose check never reports would be re-opened after every block, for ever. After the second block it stays
-    // blocked, with the chief of staff the block rang.
-    const landNow = await (await import("./landNow")).isLandNow(env, card.id);
-    if (landNow && (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'web_property_change.land_now_reopened' LIMIT 1").bind(card.id).first())) continue;
+    // RE-OPENED ONCE (26 Dec 2026, every card since 27 Dec). A merge alone does not finish it, only a reported live check
+    // does, so a card whose check never reports would be re-opened after every block, for ever. After the second block it
+    // stays blocked, with the chief of staff the block rang. `land_now_reopened` is the older name of the same record.
+    if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type IN ('web_property_change.merged_reopened', 'web_property_change.land_now_reopened') LIMIT 1").bind(card.id).first()) continue;
     const changed = await env.WP_OS_DB.prepare(
       `UPDATE work_card SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, work_last_failure = NULL, work_last_failure_at = NULL,
-              next_action = 'Already merged on GitHub: finishing it.', block_answer = 'AUTO-RETRY: the PR is merged on GitHub', block_answered_by = 'work_sweep',
+              next_action = 'Already merged on GitHub: reading the live site.', block_answer = 'AUTO-RETRY: the PR is merged on GitHub', block_answered_by = 'work_sweep',
               block_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), block_nag_at = NULL, updated_at = ?2
         WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL`,
     )
       .bind(card.id, now.toISOString())
       .run();
     if (!changed.meta.changes) continue;
-    if (landNow) await appendEvent(env, { eventType: "web_property_change.land_now_reopened", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: {} });
+    await appendEvent(env, { eventType: "web_property_change.merged_reopened", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: {} });
     await appendFinding(env, card.id, "The PR is merged on GitHub, so this is no longer blocked.");
     await appendEvent(env, { eventType: "work_card.auto_released", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { why: "pr_already_merged" } });
     released.push(card.id);
@@ -3172,7 +3172,7 @@ const readSiteCard = (env: Env, cardId: string): Promise<WebPropertyChangeCard |
  * The partner's stop this landing still has to answer (a STOP outranks a change said beside it), and whether the last
  * one was already answered "it is live". Unreadable throws: the tick and the Mac both treat that as not known.
  */
-async function pendingStop(env: Env, cardId: string): Promise<{ stop: PendingStop | null; toldItIsLive: boolean }> {
+async function pendingStop(env: Env, cardId: string): Promise<{ stop: PendingStop | null; toldItIsLive: boolean; provenLive: boolean }> {
   const rows =
     (
       await env.WP_OS_DB.prepare(
@@ -3183,14 +3183,16 @@ async function pendingStop(env: Env, cardId: string): Promise<{ stop: PendingSto
         .all<{ event_type: string; actor_id: string | null; payload_json: string }>()
     ).results ?? [];
   const open: PendingStop[] = [];
-  const toldItIsLive = rows[0]?.event_type === LANDING_STOP_SETTLED && (JSON.parse(rows[0].payload_json) as { merged?: string }).merged === "YES";
+  const last = rows[0]?.event_type === LANDING_STOP_SETTLED ? (JSON.parse(rows[0].payload_json) as { merged?: string; proven?: boolean }) : null;
+  // `toldItIsLive`: the stop came too late. `provenLive`: and production was read, so "live" may be said.
+  const toldItIsLive = last?.merged === "YES";
   for (const r of rows) {
     if (r.event_type === LANDING_STOP_SETTLED) break;
     const p = JSON.parse(r.payload_json) as { what?: TakenBack; said?: string; then?: AfterStop | null; by_name?: string };
     const by: Stopper | null = approvingPartner(r.actor_id) ?? (p.by_name ? { firmUserId: r.actor_id ?? "", firstName: p.by_name, email: p.by_name } : null);
     if (by && p.what) open.push({ by, what: p.what, said: p.said ?? "", then: p.then ?? null });
   }
-  return { stop: open.find((x) => x.what === "STOP") ?? open[0] ?? null, toldItIsLive };
+  return { stop: open.find((x) => x.what === "STOP") ?? open[0] ?? null, toldItIsLive, provenLive: toldItIsLive && last?.proven === true };
 }
 
 /**
@@ -3348,12 +3350,14 @@ export async function pressStop(env: Env, cardId: string, pressedBy: string, the
   const where = row.property_host ?? row.target_repo;
   const undo = `To undo it, email os@joinwestpeek.com "undo this change on ${where}".`;
   const silent = async () => undefined;
-  const tooLate: PressedStop = { landing: true, said: `This is already live on ${where}, so it can't be stopped. ${undo}`, tell: silent };
+  const read = Boolean(row.live_proof?.trim()) || (await pendingStop(env, cardId)).provenLive;
+  const tooLate: PressedStop = { landing: true, said: `This is already ${read ? "live on" : "merged for"} ${where}, so it can't be stopped. ${undo}`, tell: silent };
   // It finished between the door reading the card and this: a live job is never written cancelled or held.
   if (row.phase === "DONE") return tooLate;
   // Both were told it is live and nothing is running any more: the card may be put away, and the screen says what stays true.
-  if (row.phase === "LAND" && !row.current_run_id && (await pendingStop(env, cardId)).toldItIsLive) {
-    return { landing: false, said: `Done, but the change itself is already live on ${where}. ${undo}`, tell: silent };
+  const settledStop = row.phase === "LAND" && !row.current_run_id ? await pendingStop(env, cardId) : null;
+  if (settledStop?.toldItIsLive) {
+    return { landing: false, said: `Done, but the change itself is already ${settledStop.provenLive ? "live" : "merged"} on ${where}. ${undo}`, tell: silent };
   }
   const taken = await takeBackTheYes(env, card, row, await whoPressed(env, pressedBy), "STOP", words, then);
   if (!taken) return null;
@@ -3482,6 +3486,8 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
   const whole = parts.length ? live.length === parts.length : Boolean(report?.merge_sha) || report?.merged === "YES";
   const merged = whole ? "YES" : live.length ? "PART" : report?.merged === "NO" ? "NO" : "UNKNOWN";
   if (merged === "UNKNOWN" && card.work_attempts < SETTLE_TRIES) return null;
+  // "Merged" is GitHub's answer; "live" is only ever production's.
+  const proven = report?.status === "ok" && Boolean(report.live_proof?.trim());
   const settled = (): Promise<void> =>
     appendEvent(env, {
       eventType: LANDING_STOP_SETTLED,
@@ -3490,7 +3496,7 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
       objectType: "work_card",
       objectId: card.id,
       firmScope: card.firm_scope,
-      payload: { by: by.firmUserId, what, merged, live_repos: live },
+      payload: { by: by.firmUserId, what, merged, live_repos: live, proven },
     }).then(() => undefined);
   const where = row.property_host ?? row.target_repo;
 
@@ -3498,11 +3504,11 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
     await settled();
     const words = what === "CHANGES" ? (await keptForNextBuild(env, card.id)) : null;
     const next = words?.words ? await deferWork(env, card, row, { ask: words.words, due_at: new Date().toISOString(), words: words.words, site_change: true }) : null;
-    if (next) await words!.take(`This went live before your change reached it. Your change is its own job now (${next}).`);
+    if (next) await words!.take(`This was ${proven ? "live" : "merged"} before your change reached it. Your change is its own job now (${next}).`);
     const change = what !== "CHANGES" ? "" : next ? " The change is not in it: I've started it as its own job, and a preview follows." : ` The change is not in it: email it to me as a new request and it is built on top.`;
     await tellBoth(
-      env, card, by, "It is live", "live already",
-      `${by.firstName} ${whatSaid(stop)}, but too late: this job on ${where} was already merged, so it ${report?.status === "ok" ? "is live" : "is live or about to be"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
+      env, card, by, proven ? "It is live" : "Already merged", proven ? "live already" : "merged already",
+      `${by.firstName} ${whatSaid(stop)}, but too late: this job on ${where} was already merged${proven ? ", so it is live" : ". I have not read the live site yet"}. It went on ${yesOf(row)} yes.${change} To undo it, email me "undo this change on ${where}" and I'll build the undo for either of you to approve.`,
       said,
     );
     return null;
@@ -3520,9 +3526,9 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
   }
   const line =
     merged === "PART"
-      ? `Only part of this stopped in time. Already live: ${live.join(", ")}. Not live: ${parts.filter((p) => !p.merge_sha).map((p) => p.repo).join(", ")}. The rest waits until one of you says go.`
+      ? `Only part of this stopped in time. Already merged: ${live.join(", ")}. Not merged: ${parts.filter((p) => !p.merge_sha).map((p) => p.repo).join(", ")}. The rest waits until one of you says go.`
       : `I could not confirm whether this went live before ${by.firstName}'s stop, so please look at ${where}. Nothing more happens on it until one of you says go.`;
-  await tellBoth(env, card, by, merged === "PART" ? "Partly live" : "Not sure", merged === "PART" ? "partly live" : "please look", line, said);
+  await tellBoth(env, card, by, merged === "PART" ? "Partly merged" : "Not sure", merged === "PART" ? "partly merged" : "please look", line, said);
   const detail = await blockCard(env, { ...card, ...open, id: card.id }, {
     reason: "a_question_for_you",
     trying: card.title,
@@ -4140,7 +4146,7 @@ async function applyLand(env: Env, card: WebPropertyChangeCard, row: WebProperty
     if (unmerged.length) return { finished: false, blocked: false, progressed: false, detail: `LAND came back without a merge for ${unmerged.join(", ")} — the card is not done until every repo has landed` };
     const agg = aggregateParts(parts);
     const now = new Date().toISOString();
-    if (!report.live_proof && (await (await import("./landNow")).isLandNow(env, card.id))) return { finished: false, blocked: false, progressed: false, detail: "merged, but the live check has not reported — not confirmed to anyone yet" };
+    if (!report.live_proof?.trim()) return { finished: false, blocked: false, progressed: false, detail: "merged, but the live check has not reported — not confirmed to anyone yet" };
     await update(env, card.id, { merge_sha: agg.merge_sha, landed_at: now, live_proof: (report.live_proof ?? "").slice(0, 8000) || null });
     const fresh: WebPropertyChangeRow = { ...row, merge_sha: agg.merge_sha, landed_at: now, live_proof: report.live_proof ?? null };
     const finding = await finishCard(env, card, fresh);
@@ -4148,7 +4154,7 @@ async function applyLand(env: Env, card: WebPropertyChangeCard, row: WebProperty
   }
   if (!report.merge_sha) return { finished: false, blocked: false, progressed: false, detail: "LAND came back without a merge SHA — nothing is recorded as landed" };
   const now = new Date().toISOString();
-  if (!report.live_proof && (await (await import("./landNow")).isLandNow(env, card.id))) return { finished: false, blocked: false, progressed: false, detail: "merged, but the live check has not reported — not confirmed to anyone yet" };
+  if (!report.live_proof?.trim()) return { finished: false, blocked: false, progressed: false, detail: "merged, but the live check has not reported — not confirmed to anyone yet" };
   await update(env, card.id, { merge_sha: report.merge_sha, landed_at: now, live_proof: (report.live_proof ?? "").slice(0, 8000) || null });
   const fresh: WebPropertyChangeRow = { ...row, merge_sha: report.merge_sha, landed_at: now, live_proof: report.live_proof ?? null };
   const finding = await finishCard(env, card, fresh);
@@ -4175,13 +4181,13 @@ async function mergedOnGitHub(env: Env, row: WebPropertyChangeRow, parts: readon
 }
 
 /**
- * ALREADY LANDED IS DONE (25 Dec 2026). A PR landed by hand was retried until the attempts ran out: two
- * "STUCK — NEEDS YOU" emails for a change that was live, and the partner who asked heard nothing. GitHub is read
- * before a landing is tried or a failure is counted, and a merged PR finishes the card the way a Mac landing does.
+ * A MERGE IS NOT PROOF IT IS LIVE (27 Dec 2026, note 51 of #826). A PR merged by hand, or a landing that stopped on a
+ * failed Cloudflare build after the merge, was finished as DONE and the partner told "your change is published". Only a
+ * landing whose live check read production finishes a card, so a merged PR is queued for one (`land` merges nothing
+ * twice). A merged PR is never built again: a live check that fails is retried, then blocks and rings like any
+ * landing, and one the Mac never picked up waits for the Mac.
  */
 async function settleIfAlreadyMerged(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow): Promise<RunOutcome | null> {
-  // A "land it now" closes only on a live check, so a merge by hand still goes through LAND (`landNow.ts`).
-  if (await (await import("./landNow")).isLandNow(env, card.id)) return null;
   const parts = await readParts(env, card.id);
   const merged = await mergedOnGitHub(env, row, parts);
   if (!merged) return null;
@@ -4189,18 +4195,11 @@ async function settleIfAlreadyMerged(env: Env, card: WebPropertyChangeCard, row:
   // A partner's "stop" that arrived too late is still answered.
   const stopped = await settleStop(env, card, row, { merge_sha: sha, parts: parts.length ? merged : undefined } as unknown as LocalJobReport);
   if (stopped) return stopped;
-  const now = new Date().toISOString();
-  try {
-    const mergeSha = parts.length ? aggregateParts(await recordPartReports(env, card.id, merged as LocalJobPartReport[], "LAND")).merge_sha : sha;
-    await update(env, card.id, { current_run_id: null, merge_sha: mergeSha, landed_at: now, live_proof: null });
-    await appendFinding(env, card.id, "GitHub says this is already merged, so it was not landed again.");
-    const finding = await finishCard(env, card, { ...row, merge_sha: mergeSha, landed_at: now, live_proof: null });
-    return { finished: true, blocked: false, progressed: true, detail: finding };
-  } catch (error) {
-    // The database's own gates (approvals, green checks) refused the record: say so and carry on as before.
-    await appendFinding(env, card.id, `Merged on GitHub, but the record refused it: ${String(error).slice(0, 300)}`);
-    return null;
-  }
+  // Already in LAND: the landing in hand (or the next one) is what reads production.
+  if (row.phase === "LAND") return null;
+  await update(env, card.id, { phase: "LAND", current_run_id: null });
+  await appendFinding(env, card.id, "GitHub says this is already merged. That is not proof it is live, so the live site is read before anyone is told.");
+  return { finished: false, blocked: false, progressed: true, detail: "Already merged on GitHub: the next turn reads the live site before anyone is told." };
 }
 
 // ── Catching banter and plain questions before they reach the Mac (Addendum 10, 22 Sep 2026) ────
