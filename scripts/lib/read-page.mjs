@@ -7,7 +7,7 @@
  *   node scripts/lib/read-page.mjs <https url> [--click "Next"] [--click "Step 2"] …
  *   node scripts/lib/read-page.mjs --self-test
  *
- * It only looks. Public https pages only (never a private or local address), a fresh profile with nobody signed in, no
+ * It only looks. Public https pages only (never a private or local address; nothing is read where a redirect lands on one), a fresh profile with nobody signed in, no
  * download, and every request that could change something (anything but GET, a socket) is stopped and counted.
  * Exit 0: every step was read. 2: the link was refused. 3: nothing to read, a step was not found, or no browser.
  */
@@ -30,9 +30,13 @@ async function openBrowser() {
 }
 
 /** The words on the screen, frames included, and what can be clicked. */
-async function screen(page) {
+async function screen(page, allowed) {
+  // A redirect is followed without asking the route again, so what ARRIVED is checked too: nothing is read from a frame
+  // that ended up anywhere the first address could not have been.
+  const readable = (address) => address === "about:blank" || address === "about:srcdoc" || allowed(address);
+  if (!readable(page.url())) return { text: "", buttons: [] };
   const texts = [];
-  for (const frame of page.frames()) texts.push(await frame.evaluate(() => document.body?.innerText ?? "").catch(() => ""));
+  for (const frame of page.frames().filter((f) => readable(f.url()))) texts.push(await frame.evaluate(() => document.body?.innerText ?? "").catch(() => ""));
   const buttons = await page.locator("button:visible, [role=button]:visible, [role=tab]:visible, a:visible, input[type=submit]:visible")
     .evaluateAll((all) => all.map((el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim()).filter(Boolean)).catch(() => []);
   const text = texts.map((t) => t.trim()).filter(Boolean).join("\n\n");
@@ -40,11 +44,11 @@ async function screen(page) {
 }
 
 /** Waits until the words stop changing, so a page that draws itself late is read after it has. */
-async function settled(page) {
+async function settled(page, allowed) {
   await page.waitForLoadState("networkidle", { timeout: STEP_MS }).catch(() => undefined);
   let last = null;
   for (let i = 0; i < 10; i += 1) {
-    const now = await screen(page);
+    const now = await screen(page, allowed);
     if (now.text && now.text === last?.text) return now;
     last = now;
     await page.waitForTimeout(300);
@@ -76,7 +80,7 @@ export async function readPage(url, clicks = [], { open = openBrowser, allowed =
     const answer = await page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
     if (!allowed(page.url())) return { ok: false, code: "NOT_A_PUBLIC_PAGE", steps, stopped };
     if (answer && !answer.ok()) return { ok: false, code: "PAGE_NOT_OPENED", detail: `it answered ${answer.status()}`, steps, stopped };
-    steps.push({ step: "opened", ...(await settled(page)) });
+    steps.push({ step: "opened", ...(await settled(page, allowed)) });
     for (const name of clicks) {
       const named = [page.getByRole("button", { name }), page.getByRole("link", { name }), page.getByRole("tab", { name }), page.getByText(name)];
       let hit = null;
@@ -87,7 +91,7 @@ export async function readPage(url, clicks = [], { open = openBrowser, allowed =
       } catch (error) {
         return { ok: false, code: "STEP_NOT_CLICKED", detail: `${name}: ${String(error?.message ?? error).split("\n")[0]}`, steps, stopped };
       }
-      steps.push({ step: `clicked "${name}"`, ...(await settled(page)) });
+      steps.push({ step: `clicked "${name}"`, ...(await settled(page, allowed)) });
     }
     if (steps.some((s) => !s.text)) return { ok: false, code: "NOTHING_TO_READ", steps, stopped };
     return { ok: true, steps, stopped };
@@ -115,8 +119,13 @@ const DRAWN = `<!doctype html><div id="app"></div><script>setTimeout(() => {
 
 async function selfTest() {
   let saved = 0;
+  // Another address the reader was never allowed: the page frames a link that hops there.
+  const private_ = createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end("<!doctype html><p>PRIVATE WORDS</p>"); });
+  await new Promise((done) => private_.listen(0, "127.0.0.1", done));
   const server = createServer((req, res) => {
     if (req.method !== "GET") saved += 1;
+    if (req.url === "/hop") { res.writeHead(302, { location: `http://127.0.0.1:${private_.address().port}/` }); return res.end(); }
+    if (req.url === "/framed") { res.setHeader("content-type", "text/html"); return res.end(`<!doctype html><p>Public words.</p><iframe src="/hop"></iframe>`); }
     res.setHeader("content-type", "text/html");
     res.end(req.url === "/empty" ? "<!doctype html><div></div>" : DRAWN);
   });
@@ -124,8 +133,9 @@ async function selfTest() {
   const site = `http://127.0.0.1:${server.address().port}`;
   const local = { allowed: (u) => u.startsWith(`${site}/`) };
   const plain = (await (await fetch(`${site}/`)).text()).replace(/<script>[\s\S]*<\/script>/, "").replace(/<[^>]+>/g, "").trim();
-  const [walked, lost, empty, refused] = await Promise.all([readPage(`${site}/`, ["Next"], local), readPage(`${site}/`, ["Pay now"], local), readPage(`${site}/empty`, [], local), readPage(`${site}/`)]);
+  const [framed, walked, lost, empty, refused] = await Promise.all([readPage(`${site}/framed`, [], local), readPage(`${site}/`, ["Next"], local), readPage(`${site}/`, ["Pay now"], local), readPage(`${site}/empty`, [], local), readPage(`${site}/`)]);
   server.close();
+  private_.close();
   const cases = [
     ["a plain fetch of the demo has no words in it", plain === ""],
     ["the browser reads what script drew", walked.steps[0]?.text.includes("First choose your stage.") === true && walked.steps[0].buttons.includes("Next")],
@@ -134,10 +144,11 @@ async function selfTest() {
     ["a step that is not there is said, never passed over", lost.code === "STEP_NOT_FOUND" && /NOT READ \[STEP_NOT_FOUND\] Pay now/.test(report("x", lost))],
     ["an empty page is said to be unread", empty.code === "NOTHING_TO_READ"],
     ["a local address is refused outside this test", refused.code === "NOT_A_PUBLIC_PAGE"],
+    ["a frame that redirects somewhere it may not go is not read", framed.steps[0]?.text.includes("Public words.") === true && !framed.steps[0].text.includes("PRIVATE WORDS")],
   ];
   const failed = cases.filter(([, ok]) => !ok);
   for (const [name, ok] of cases) console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
-  if (failed.length) console.log(JSON.stringify({ walked, lost, empty, refused }).slice(0, 1500));
+  if (failed.length) console.log(JSON.stringify({ framed, walked, lost, empty, refused }).slice(0, 1500));
   console.log(failed.length ? `READ-PAGE SELF-TEST FAILED: ${failed.length} of ${cases.length}` : `READ-PAGE SELF-TEST PASSED: ${cases.length} cases`);
   return failed.length ? 1 : 0;
 }
