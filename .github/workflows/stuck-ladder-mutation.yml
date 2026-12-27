@@ -1,0 +1,26 @@
+# Throwaway: PR 888's mutation proof. Lives only on work/stuck-ladder-mutation; nothing is merged from it.
+name: Stuck ladder mutation
+on:
+  push:
+    branches: [work/stuck-ladder-mutation]
+
+permissions:
+  contents: read
+
+jobs:
+  case:
+    name: case ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: python3 .github/mutation/mutate888.py ${{ matrix.case }}
