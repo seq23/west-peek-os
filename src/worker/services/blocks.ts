@@ -666,6 +666,7 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
  * "JOB") still waiting on a partner when its job has since opened a newer card of the same kind for the same employee is
  * last week's question: the newer run asks afresh. It is closed as replaced, with the newer card named on it and in the
  * log. Only that card's row changes: every week's results (deliverables, candidates, notes) stay as they are.
+ * A chief's daily session is not a recurring kind, so its own rule closes it (dailySessions.ts, 27 Dec 2026).
  */
 export async function closeReplacedRunBlocks(env: Env, now: Date = new Date()): Promise<string[]> {
   const rows = (
@@ -692,7 +693,8 @@ export async function closeReplacedRunBlocks(env: Env, now: Date = new Date()): 
     ).bind(r.id, line).run();
     await appendEvent(env, { eventType: "work_card.replaced_by_later_run", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: r.id, firmScope: r.firm_scope, payload: { later_card_id: r.later_id } });
   }
-  return rows.map((r) => r.id);
+  const { closeReplacedDailySessions } = await import("./dailySessions");
+  return [...rows.map((r) => r.id), ...(await closeReplacedDailySessions(env, now))];
 }
 
 /** The block's recorded cause is a Porter wait that asks the partner for nothing (`ASKS_HIM_NOTHING`). Unknown → false. */

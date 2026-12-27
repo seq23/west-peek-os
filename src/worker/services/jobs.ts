@@ -922,12 +922,14 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       const paused = await sendPauseLine(env, now).catch(() => "COULD NOT CHECK whether brand emails are paused for approval.");
       if (paused) request = `${request}\n\nSAY THIS FIRST IN YOUR NOTE, in these words: ${paused}`;
     }
-    // A daily session that stopped is picked up by the next one, never left for the owner to clear (27 Dec 2026).
-    const left = await env.WP_OS_DB.prepare(
-      `SELECT id, block_raw FROM work_card WHERE owner_id = ?1 AND firm_scope = ?2 AND state = 'BLOCKED' AND kind = 'PARTNER_SESSION'
-          AND title LIKE '% daily session' ORDER BY created_at DESC LIMIT 5`,
-    ).bind(employeeId, job.firm_scope).all<{ id: string; block_raw: string | null }>().then((r) => r.results ?? [], () => []);
-    if (left.length) request = `${request}\n\nYOUR EARLIER DAILY SESSIONS THAT STOPPED: ${left.map((c) => `${c.id} (${(c.block_raw ?? "no reason recorded").slice(0, 200)})`).join("; ")}. Do what they left undone in this session, then close each one naming this session. Nothing about them is a partner's to clear.`;
+    // A daily session that stopped is picked up by the next one, never left for the owner to clear (27 Dec 2026), and
+    // the open partner requests on it are carried here word for word (dailySessions.ts closes it once this one is done).
+    const { earlierDailySessions } = await import("./dailySessions");
+    const earlier = await earlierDailySessions(env, employeeId, job.firm_scope).catch((err: unknown) => {
+      console.error("earlier daily sessions not read", err instanceof Error ? err.message : String(err));
+      return "COULD NOT CHECK whether your earlier daily sessions finished (NAMED STOP [EARLIER_SESSIONS_UNREAD]). Nothing is proven; find why first.";
+    });
+    if (earlier) request = `${request}\n\n${earlier}`;
     const cardId = await openChiefTurn(env, sweepIdentity(job.firm_scope), employeeId, "SCHEDULE", request, job.firm_scope);
     await supervision?.filed(cardId);
     await watch?.filed();
