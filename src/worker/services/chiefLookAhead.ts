@@ -124,6 +124,12 @@ export async function applyNoteReply(env: Env, input: { chiefId: string; wish: N
 }
 
 /**
+ * A card title as he reads it. Titles are stored cut at a fixed length, so a link inside one may be half a link that
+ * opens nothing: links are left out of titles, and the only link on a waiting line is its preview.
+ */
+const titleOf = (title: string): string => title.replace(/https?:\/\/\S*/g, "").replace(/\s+/g, " ").replace(/[\s:;,-]+$/, "").trim();
+
+/**
  * A CARD WAITS ON HIM ONLY WHEN ITS PREVIEW ASK TO HIM STILL STANDS AND THE PULL REQUEST IS STILL OPEN (26 Dec 2026).
  * A blocked card can be stale (merged by hand while it still asks), and one blocked for any other reason is ours to fix,
  * so neither is shown as his. Nothing here writes. A pull request that cannot be read throws, so the note is held.
@@ -145,7 +151,7 @@ async function cardsAwaitingHim(env: Env, partner: Partner, cards: ReadonlyArray
     if (states.includes("CLOSED") || !states.includes("OPEN")) continue;
     const word = /your word to carry on/.test(card.block_needed ?? "") ? "your word to carry on" : "your word on the preview";
     const link = change.preview_url ?? change.pr_url;
-    lines.push(`${clip(card.title.replace(/\s+/g, " "), 70)}: ${word}${link ? `, look here: ${link}` : ""}`);
+    lines.push(`${clip(titleOf(card.title), 70)}: ${word}${link ? `, look here: ${link}` : ""}`);
   }
   return lines;
 }
@@ -198,10 +204,10 @@ export async function gatherFacts(env: Env, partner: Partner, sinceIso: string, 
     previewsWaiting: previews.map((p) => `${p.employee}: ${p.subject} (${p.what})`),
     cardsWaiting: await cardsAwaitingHim(env, partner, cards.filter((c) => c.state === "BLOCKED")),
     cardsDue: [
-      ...cards.filter((c) => c.state === "OPEN" || c.state === "IN_PROGRESS").map((c) => `${c.title} (due ${central(new Date(c.due_at!)).day})`),
+      ...cards.filter((c) => c.state === "OPEN" || c.state === "IN_PROGRESS").map((c) => `${titleOf(c.title)} (due ${central(new Date(c.due_at!)).day})`),
       ...open.filter(dueSoon).map((a) => `${a.subject} (due ${central(new Date(a.remind_at!)).day})`),
     ],
-    cardsDone: cards.filter((c) => c.state === "DONE").map((c) => c.title),
+    cardsDone: cards.filter((c) => c.state === "DONE").map((c) => titleOf(c.title)),
   };
 }
 

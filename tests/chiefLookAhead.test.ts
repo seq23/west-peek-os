@@ -280,7 +280,8 @@ describe("his stop", () => {
 
 describe("what is waiting on him", () => {
   const LINK = "https://claude-scooter-nye-page-next-version.joinwestpeek.pages.dev/nye?preview=1&build=8c1f2a7d";
-  const TITLE = "Change joinwestpeek.com: Here are some changes for the next version of /nye. Please send me the preview";
+  // Stored cut part way through a link, the way live titles are.
+  const TITLE = 'Change joinwestpeek.com: "Hey Porter! Here are some changes for the next version of https://joinwestpeek.com/a';
 
   async function waiting(id: string, pr: number, over: { reason?: string; askedOf?: string } = {}) {
     const at = "2026-12-27T17:00:00.000Z";
@@ -309,6 +310,8 @@ describe("what is waiting on him", () => {
     expect(line).toContain(`your word on the preview, look here: ${LINK}`);
     const title = line.split(": your word")[0]!.replace(/^-\s*/, "").replace(/…$|\.\.\.$/, "").trim();
     expect(`${TITLE} `).toContain(`${title} `);
+    // Half a link from a cut title would open nothing: the preview is the only link on the line.
+    expect(line).not.toContain("joinwestpeek.com/a");
     expect(toHim()[0]!.text).toContain(LINK);
   });
 
