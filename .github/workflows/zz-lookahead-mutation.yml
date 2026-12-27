@@ -1,0 +1,29 @@
+# THROWAWAY, this branch only. Never merged. No secrets, read-only token.
+name: look-ahead mutation (throwaway)
+on:
+  push:
+    branches: [work/chief-look-ahead-mutation]
+permissions:
+  contents: read
+jobs:
+  case:
+    name: ${{ matrix.row }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [diag]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          if [ "${{ matrix.row }}" = diag ]; then
+            npx vitest run tests/chiefLookAhead.test.ts tests/chiefMailBundle.test.ts
+          else
+            python3 .mutation/mutate_look.py "${{ matrix.row }}"
+          fi

@@ -132,5 +132,6 @@ export async function readChiefReminderReply(env: Env, input: {
       : { employee: stopped.chief.employee.name, what: stopped.note === "start" || stopped.note === "more" ? "Monday update on" : "Monday update off", tldr: stopped.detail, sections: [] },
     events: { sent: "chief.reminder_stop_confirmed", notSent: "chief.reminder_stop_confirmation_not_sent" },
   });
+  console.log("DBGCONF", JSON.stringify(confirmation).slice(0, 700));
   return { ...stopped, confirmed: confirmation.sent };
 }

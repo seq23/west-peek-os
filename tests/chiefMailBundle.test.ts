@@ -61,9 +61,10 @@ beforeEach(async () => {
 });
 
 let n = 0;
+async function debugSend(e: Env, i: Parameters<typeof sendPartnersLetter>[1]) { const r = await sendPartnersLetter(e, i); if (i.employee === "Parker") console.log("DBGPARKER", JSON.stringify(r).slice(0, 700)); return r; }
 async function send(over: { kind?: OwnerMailKind; to?: string; from?: string; subject?: string; text?: string; objectType?: string; objectId?: string } = {}) {
   n += 1;
-  return sendPartnersLetter(env, {
+  return debugSend(env, {
     kind: over.kind ?? "progress",
     to: [over.to ?? HIM],
     employee: over.from ?? "Walker",
