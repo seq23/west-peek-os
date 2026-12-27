@@ -4,7 +4,7 @@ import type { Env } from "../src/worker/env";
 import { claimEvent } from "../src/worker/events";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { ringChiefs, sendHeldStuckAlarms, stuckChiefByMeaning, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
+import { ringChiefs, sendHeldStuckAlarms, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
 import { handleTailFinding } from "../src/worker/services/tailFinding";
 import { lastFriday4pm, sendFridayNote } from "../src/worker/services/stuckLadder";
 import { STUCK_SUBJECT_PREFIX, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
@@ -325,42 +325,6 @@ describe("a stop raised outside the sweep on a chief's own card", () => {
     const c = await stoppedElsewhere("Six days old", "aie_walker", "a_lane_refused_the_work", at(-6 * 24 * HOUR));
     await ringChiefs(env, at(MINUTE), 10);
     expect((await reachedBy(c.id)).length).toBeGreaterThan(0);
-  });
-});
-
-describe("an alarm held for a card that then blocked again", () => {
-  /** A card of nobody's chief, held for an earlier block, now blocked again by something other than the sweep. */
-  async function reblocked(title: string, reason: "stopped_part_way" | "a_question_for_you", emailed = false) {
-    const c = await createWorkCardInternal(env, sweepIdentity(), { title, description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
-    const before = new Date(NOW.getTime() - 24 * HOUR).toISOString();
-    const event = (type: string, id: string) => env.WP_OS_DB.prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json, created_at) VALUES (?1, ?2, 'system', 'work_sweep', 'work_card', ?3, 'west-peek', ?4, ?5)")
-      .bind(id, type, c.id, JSON.stringify({ at: before, block: "earlier", employee: "Wyatt", why: "it stopped", detail: "the earlier stop", refusal: null }), before).run();
-    await event("work_card.stuck_developer_held", `evt_h_${c.id}`);
-    if (emailed) await event("work_card.stuck_developer_emailed", `evt_e_${c.id}`);
-    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'BLOCKED', block_reason = ?2, blocked_at = ?3, next_action = 'stopped again', block_trying = 'the work', block_stopped = 'it stopped again', block_needed = 'a look', block_who = 'ENGINEER', block_actions_json = '[\"answer\"]' WHERE id = ?1")
-      .bind(c.id, reason, NOW.toISOString()).run();
-    return c.id;
-  }
-  const holds = async (id: string) => (await events("work_card.stuck_developer_held", id)).length;
-
-  it("is held again for the new block, once", async () => {
-    const id = await reblocked("Lost alarm", "stopped_part_way");
-    await ringChiefs(env, at(MINUTE), 10);
-    await ringChiefs(env, at(2 * MINUTE), 10);
-    expect(await holds(id)).toBe(2);
-  });
-
-  it("is not carried onto a question for a partner, or once it was sent", async () => {
-    const asked = await reblocked("Now waiting on a partner", "a_question_for_you");
-    const told = await reblocked("Already told", "stopped_part_way", true);
-    await ringChiefs(env, at(MINUTE), 10);
-    expect(await holds(asked)).toBe(1);
-    expect(await holds(told)).toBe(1);
-  });
-
-  it("says so when the words chose the chief because no model answered", async () => {
-    expect(await stuckChiefByMeaning(env, { text: "Top Barz upload stopped", firmScope: "west-peek", ref: "wc_words" })).toBe("aie_walker");
-    expect(await events("work_card.stuck_chief_by_words", "wc_words")).toHaveLength(1);
   });
 });
 

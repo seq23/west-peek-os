@@ -8870,12 +8870,10 @@ Three of PR 891's unbuilt review notes.
 
 ## Honest landing, part two: unread and unwritten approvals refused, stops read by meaning (27 Dec 2026)
 
-Notes left from the reviews of PRs 836, 853, 858, 872 and 894.
+Notes 24, 29, 19, 35 and 31 from earlier PR reviews.
 
 - A preview whose email time is not on record counts from its green check, so his words are still heard
   (`services/webPropertyChange.ts`); a later answer or yes is never stamped over (`services/previewStamp.ts`).
-- An alarm held for a chief's card that then blocked again is held again for the new block
-  (`ladderChiefsOwnStops`, `services/workSweep.ts`).
 - A chief's emailed reply and the gate that records the approval are written together, and a failed row is revived
   (`services/outboundGate.ts`, `services/chiefReplies.ts`).
 - Whether someone outside asked us to stop is read by a model; a plain stop needs none; the word patterns answer only

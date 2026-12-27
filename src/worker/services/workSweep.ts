@@ -532,7 +532,7 @@ export function stuckChiefFor(card: Pick<SweepCard, "kind" | "requested_by_email
  * kind or who asked. Structure answers first (his agency's kind, his own request); otherwise a model reads the card or
  * the failed job, paid lanes before free ones. The brain's business words decide only when no model answers.
  */
-export async function stuckChiefByMeaning(env: Env, about: { text: string; firmScope: string; ref?: string }): Promise<"aie_wren" | "aie_walker"> {
+export async function stuckChiefByMeaning(env: Env, about: { text: string; firmScope: string }): Promise<"aie_wren" | "aie_walker"> {
   const read = await confidentialSeatRead(env, {
     prompt: [
       "West Peek has two partners. Scooter's own work is West Peek Productions (his agency), Top Barz, his own week and blog, and anything he asked for himself. Everything else is Sequoia's: the fund, the community, The Learning Club, West Peek OS and its systems, and every other site.",
@@ -546,13 +546,7 @@ export async function stuckChiefByMeaning(env: Env, about: { text: string; firmS
   });
   const word = read.ok ? /^\W*(SCOOTER|OTHER)\b/i.exec(read.text.trim())?.[1]?.toUpperCase() : undefined;
   if (word) return word === "SCOOTER" ? "aie_walker" : "aie_wren";
-  const to = businessesFor(about.text, "").some((h) => h === "Top Barz" || h === "West Peek Productions") ? "aie_walker" : "aie_wren";
-  // The words chose, not a model: said on the record, so a chief who got the wrong work can be traced to it.
-  await appendEvent(env, {
-    eventType: "work_card.stuck_chief_by_words", actorType: "system", actorId: "work_sweep", objectType: "work_sweep", objectId: about.ref ?? "stuck_chief", firmScope: about.firmScope,
-    payload: { to, model_answered: read.ok },
-  }).catch(() => undefined);
-  return to;
+  return businessesFor(about.text, "").some((h) => h === "Top Barz" || h === "West Peek Productions") ? "aie_walker" : "aie_wren";
 }
 
 /** The chief a stuck card goes to: structure, then the chief already chosen for this same block, then the read. */
@@ -565,7 +559,7 @@ async function chiefForStuckCard(env: Env, card: SweepCard, a: { why: string; de
   ).bind(card.id, a.reason).first<{ chief: string }>();
   if (before?.chief === "aie_wren" || before?.chief === "aie_walker") return before.chief;
   const row = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = ?1").bind(card.id).first<{ description: string | null }>();
-  return stuckChiefByMeaning(env, { text: [card.title, row?.description?.slice(0, 1200), a.why, a.detail.slice(0, 500)].filter(Boolean).join("\n"), firmScope: card.firm_scope, ref: card.id });
+  return stuckChiefByMeaning(env, { text: [card.title, row?.description?.slice(0, 1200), a.why, a.detail.slice(0, 500)].filter(Boolean).join("\n"), firmScope: card.firm_scope });
 }
 
 /**
@@ -754,7 +748,7 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
       ORDER BY r.started_at DESC LIMIT ?2`,
   ).bind(dayAgo, limit).all<{ id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
   for (const run of jobs.results ?? []) {
-    const chief = await stuckChiefByMeaning(env, { text: `${run.name}\n${(run.error ?? run.outcome_summary ?? "").slice(0, 1000)}`, firmScope: run.firm_scope, ref: run.id });
+    const chief = await stuckChiefByMeaning(env, { text: `${run.name}\n${(run.error ?? run.outcome_summary ?? "").slice(0, 1000)}`, firmScope: run.firm_scope });
     const words = [
       `A SCHEDULED JOB STOPPED — yours to tail until it runs clean. "${run.name}" (run ${run.id}) ended ${run.status}.`,
       `What it reported:\n${(run.error ?? run.outcome_summary ?? "").slice(0, 3000)}`,
@@ -834,15 +828,9 @@ const CHIEF_STOP_FRESH_MS = 7 * 24 * 3600_000;
  */
 async function ladderChiefsOwnStops(env: Env, now: Date): Promise<void> {
   const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
-  // Anyone else's card is here only when an alarm held for it never left and it has blocked again: the hold was for the
-  // earlier block, so without a new one that alarm is lost (#832 note 42).
   const rows = await env.WP_OS_DB.prepare(
     `SELECT c.* FROM work_card c
-      WHERE c.state = 'BLOCKED' AND c.blocked_at > ?1
-        AND (c.owner_id IN ('aie_wren', 'aie_walker') OR EXISTS (SELECT 1 FROM event_record h WHERE h.object_type = 'work_card' AND h.object_id = c.id
-              AND h.event_type = 'work_card.stuck_developer_held'
-              AND NOT EXISTS (SELECT 1 FROM event_record s WHERE s.object_type = 'work_card' AND s.object_id = c.id
-                    AND s.event_type = 'work_card.stuck_developer_emailed' AND s.created_at >= h.created_at)))
+      WHERE c.state = 'BLOCKED' AND c.owner_id IN ('aie_wren', 'aie_walker') AND c.blocked_at > ?1
         AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
               AND ((e.event_type IN ('work_card.stuck_developer_held', 'work_card.stuck_developer_emailed') AND e.created_at >= c.blocked_at)
                 OR (e.event_type = 'work_card.stuck_developer_email_failed' AND e.created_at > ?2)))
@@ -851,8 +839,6 @@ async function ladderChiefsOwnStops(env: Env, now: Date): Promise<void> {
   const { previewAskStands } = await import("./webPropertyChange");
   for (const card of rows.results ?? []) {
     try {
-      // Blocked again on a question for a partner is waiting, not stuck: only a fault carries the old alarm over.
-      if (card.owner_id !== "aie_wren" && card.owner_id !== "aie_walker" && !isFaultOnOurSide(card.block_reason)) continue;
       if (await previewAskStands(env, card.id).catch(() => null)) continue;
       await holdOrEmailDeveloper(env, card, await stuckFacts(env, card), now);
     } catch (error) {
