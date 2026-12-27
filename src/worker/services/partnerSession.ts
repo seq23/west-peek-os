@@ -50,6 +50,7 @@ import { alreadyTold, replyToRequester } from "./requestReply";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
+import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
@@ -278,6 +279,45 @@ export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employ
         .bind(`evt_${crypto.randomUUID()}`, handoff.from, cardId, firmScope,
           JSON.stringify({ to: employeeId, ...(handoff.fromCard ? { from_card: handoff.fromCard } : {}), ...(askedBy ? { asked_by: askedBy } : {}) }))] : []),
       ...(askedBy ? [env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(cardId, askedBy)] : []),
+    ],
+  });
+  if (!joined) await sessionOpened(env, session(card.id));
+  return { card: card.id, joined };
+}
+
+/**
+ * A REPLY ON A FINISHED CHIEF NOTE IS NEW WORK (27 Dec 2026, "make sure she handles everything that needs to be
+ * handled"). A partner's eight instructions on a DONE daily note were read as a question and went back to him as
+ * "with Sequoia"; the chief never got them. They now open one new session for that chief, on the same email thread,
+ * with his words in full. One message opens one session (`messageKey`). The chief's own partner asks with the
+ * chief's usual reach; the other partner's words are answered like his part of a new email: a chief.handoff mark
+ * leaves that turn no change power. Null when the card's owner is no chief. Throws when it cannot be opened.
+ */
+export async function openReplySession(
+  env: Env,
+  input: { from: { id: string; title: string; firm_scope: string; owner_id: string | null }; words: string; partner: { email: string; firstName: string; firmUserId: string }; thread: string; messageKey: string },
+): Promise<{ card: string; joined: boolean } | null> {
+  const chief = chiefSessionFor(input.from.owner_id);
+  if (!chief) return null;
+  const employeeId = input.from.owner_id as string; // chiefSessionFor matched this seat id
+  const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
+  if (seat?.status !== "ACTIVE") throw new WorkCardError(409, "inactive", `${chief.employee.name} is off.`);
+  const firmScope = input.from.firm_scope;
+  const own = input.partner.email.toLowerCase() === chief.principal.email.toLowerCase();
+  const request = `${input.partner.firstName} replied to your finished note "${input.from.title}" (card ${input.from.id}), on the same email thread. Their words, in full:\n\n${input.words}`;
+  const session = (cardId: string): SessionFiling =>
+    ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: "EMAIL", employeeId });
+  const event = (cardId: string, type: string, payload: Record<string, unknown>) =>
+    env.WP_OS_DB.prepare(`INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
+        SELECT ?1, ?2, 'firm_user', ?3, 'work_card', ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?4)`)
+      .bind(`evt_${crypto.randomUUID()}`, type, input.partner.firmUserId, cardId, firmScope, JSON.stringify(payload));
+  const { card, joined } = await fileWorkCard(env, systemIdentity(), { title: plainTitle(input.words), firm_scope: firmScope }, {
+    unless: { sql: "SELECT object_id AS id FROM event_record WHERE event_type = 'partner_session.reply_opened' AND json_extract(payload_json, '$.message_key') = ?1 LIMIT 1", binds: [input.messageKey] },
+    also: (cardId) => [
+      ...sessionStatements(env, session(cardId)),
+      env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(cardId, input.partner.email.toLowerCase()),
+      event(cardId, "partner_session.reply_opened", { from_card: input.from.id, thread_token: input.thread, message_key: input.messageKey }),
+      ...(own ? [] : [event(cardId, "chief.handoff", { to: employeeId, asked_by: input.partner.email.toLowerCase() })]),
     ],
   });
   if (!joined) await sessionOpened(env, session(card.id));

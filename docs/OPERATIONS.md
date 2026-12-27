@@ -72,7 +72,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   it, and the chief's stuck turn names the id. It is an event, not a card: it is worked only once a chief files it
   (next bullet). If it cannot be written the card still stops once and no id is named.
 - **The chief's card tools** (`src/worker/services/chiefCards.ts`): `retry_card`, `reopen_card`, `answer_block`,
-  `abandon_run`, `read_eml`. Each change writes a `chief.*` event under the chief's own id with
+  `abandon_run`, `close_card`, `read_eml`. Each change writes a `chief.*` event under the chief's own id with
   `actor_role: "CHIEF"` and what the card held before (that is how a change is undone, by hand: there is no undo
   button). Wren changes any card on any turn (25 Dec 2026). Walker changes on email, page and schedule turns, and on a
   stuck turn only the card it was handed. In a browser Walker still needs Scooter's own ask for each action, and his
@@ -83,6 +83,16 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   a page. A website job is not reopened or answered this way. `read_eml` reaches only the cards that chief may
   change. A refused `retry_card`, `read_eml`, `tell_partner` (reminders off) or `read_workspace` (Google refused) carries
   a `reason` naming what to do instead (27 Dec 2026).
+- **Closing a card** (`close_card`, 27 Dec 2026): `DONE` with a reason and proof, or `CANCELLED` as a duplicate that
+  names the card carrying the work. Wren closes any agent's card, Walker only his own. Refused: a partner's own card, a
+  card waiting on a partner, a card with an approval, a live run, a held card, and a partner's ask until the proof names
+  a delivery the OS recorded to them (the refusal lists them). A website job only as a duplicate, and not while it is on
+  its way live. Nothing is sent or deleted; the event is `chief.card_closed`.
+- **A reply on a finished note** (27 Dec 2026): a partner's authenticated reply on a `DONE` or `CANCELLED` daily or
+  emailed session card opens ONE new session for that chief (`openReplySession`), tied to the old card and thread, with
+  the words in full, one per email. A thanks or a stop opens nothing. A reader that cannot run means act. The other
+  partner's reply reaches the chief as a hand-off mark with no power to change anything. The "question after done"
+  email is not sent for these.
 - **Filing a repair** (`file_repair`): for a card `retry_card` cannot clear. The chief gives the repo file at fault,
   what was seen, what was expected and the proof. The Worker saves one `chief_asks` follow-up per card; the Mac then
   runs `night-repair enqueue-partner` (never `partner-now`), starts a builder for a new note, and records the
@@ -535,6 +545,19 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   one result file. No shell, no web search, no other MCP server, never the person's own `~/.gemini`. It needs its own
   sign-in once per Mac, `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`. It has no
   turn or token ceiling of its own, only the session's time limit. The GitHub runner (Linux) never runs it.
+- **The chiefs' agy seat reads its own long tool answers** (agy saves them under the turn's HOME, in
+  `brain/<conversation>/.system_generated/steps/<n>/output.txt`; only that shape). It has no shell, like the Claude
+  chief lane. A worker answer in a code fence is read; one that is not JSON comes back in the worker's own words.
+- **An agy seat that runs commands is guarded and walled** (`runAgyWorker`, the helper and web changes): agy's own
+  `PreToolUse` hook (`scripts/chiefs/agy-guard.mjs`) puts every command to the same command guard the Claude and Codex
+  seats use, plus the helper's refused shapes (and, for a web change, the model's refused tools); a guard that cannot
+  judge, or has not answered in 20 s, refuses (agy itself lets a call through when its hook
+  fails or times out). The walls let the turn write only its job folders, read the runner's checkout, and reach no key file,
+  Keychain tool, git data or the guard's own files. The seat is narrower than Claude's and Codex's (no `gh`, no
+  sign-ins, no worktree or PR; on a web build the runner does the git steps). No guard, no walls, no sign-in, or a work
+  folder with its own agy hooks file: skipped by name (`AGY_GUARD_MISSING`, `AGY_WALLS_UNAVAILABLE`,
+  `AGY_SIGNIN_NEEDED`, `AGY_WORKSPACE_HOOKS`, `AGY_GUARD_DOWN`). One limit: its shell shares the sandbox with agy, so
+  the walls cannot hide the lane's own sign-in from a command; only the guard's refused text does.
 - The shared mail masker stands in known committed-LP names and marked deal figures on the draft
   routes and restores them for the next seat. Everyday text keeps its wording. A failed LP lookup,
   unreadable material or a privacy hold keeps the draft on the subscription seats. The Workers AI

@@ -183,12 +183,18 @@ export const chiefFirstRead: SeatRead = async (env, input) => {
   if (input.outgoing) return { ...(await plainFirstRead(env, input, input.employeeId ?? undefined)), chief: null };
   const chief = chiefFor(input.from);
   let reason: string;
-  let chiefRunId: string | null = null;
+  const chiefRunIds: string[] = [];
   try {
     const preamble = await chiefPreamble(env, chief, input.firmScope);
-    const out = await plainFirstRead(env, { ...input, prompt: `${preamble}\n${input.prompt}`, employeeId: chief }, chief);
-    if (out.ok && out.text.trim()) return { ...out, chief };
-    chiefRunId = out.runId ?? null;
+    const ask = (again: string) => plainFirstRead(env, { ...input, prompt: `${preamble}\n${input.prompt}${again}`, employeeId: chief }, chief);
+    let out = await ask("");
+    // An answer in the wrong shape (an option outside the list) is asked for once more, told what was wrong.
+    if (out.ok && !out.text.trim() && failedOnShape(out.detail)) {
+      if (out.runId) chiefRunIds.push(out.runId);
+      out = await ask(`\n\nYour last answer was refused: ${out.detail.slice(0, 300)}. Answer again in exactly the shape asked, using only the listed options.`);
+    }
+    if (out.ok && out.text.trim()) return { ...out, chief, ...(chiefRunIds.length ? { earlierRunIds: chiefRunIds } : {}) };
+    if (out.runId) chiefRunIds.push(out.runId);
     reason = out.ok ? `unreadable: ${out.detail}` : out.detail;
   } catch (err) {
     reason = err instanceof Error ? err.message : String(err);
@@ -196,8 +202,8 @@ export const chiefFirstRead: SeatRead = async (env, input) => {
   // A dry run writes nothing: the fallback still shows in its readers_tried, never as an event.
   if (!input.dryRun) await appendEvent(env, { eventType: CHIEF_READ_FELL_BACK, actorType: "system", actorId: "first_read", objectType: "ai_employee", objectId: chief, firmScope: input.firmScope, payload: { chief, reason: reason.slice(0, 300), purpose: input.purpose } }).catch(() => undefined);
   console.warn(`${CHIEF_READ_FELL_BACK}: ${chief} (${reason.slice(0, 200)}); a plain Claude first read takes it`);
-  // The chief's failed run is still a run of this read: kept on the answer, so a dry run forgets it too.
-  return { ...(await plainFirstRead(env, input)), chief: null, ...(chiefRunId ? { earlierRunIds: [chiefRunId] } : {}) };
+  // The chief's failed runs are still runs of this read: kept on the answer, so a dry run forgets it too.
+  return { ...(await plainFirstRead(env, input)), chief: null, ...(chiefRunIds.length ? { earlierRunIds: chiefRunIds } : {}) };
 };
 
 export const FIRST_READERS: readonly Reader[] = [{ name: "FIRST_READ", read: chiefFirstRead }];

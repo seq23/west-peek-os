@@ -3,6 +3,7 @@ export declare function codexOnSubscription(authJsonText: string): boolean;
 export declare function codexSeatUsable(home?: string): { ok: boolean; why: string };
 export declare function codexExecArgs(addDirs?: string[]): string[];
 export declare const CODEX_BUILD_NOTE: string;
+export declare const AGY_BUILD_NOTE: string;
 export declare function isGitSandboxBlock(result: unknown): boolean;
 export interface SpawnLike { status: number | null; stdout?: string; stderr?: string }
 export declare function finishCodexBuild(args: {
@@ -12,6 +13,7 @@ export declare function finishCodexBuild(args: {
   run: (cmd: string, args: string[], opts: { cwd: string }) => SpawnLike;
   base?: string;
   stamp?: string | null;
+  editor?: "codex" | "agy";
 }): { ok: true; result: Record<string, unknown> & { status: "ok"; pr_url: string; pr_number: number; proof: string } } | { ok: false; tag: string; why: string };
 export declare function helpMentions(helpText: string | undefined, flag: string): boolean;
 export interface RunResult {

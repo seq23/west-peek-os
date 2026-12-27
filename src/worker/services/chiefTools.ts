@@ -25,7 +25,7 @@ import { isPilot } from "../../shared/tlc/pilot";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
-import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, developers, type ChiefActor } from "./chiefCards";
+import { chiefAbandonRun, chiefAnswerBlock, chiefCloseCard, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, developers, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { partnerAskedPr, partnerWrote } from "./chiefLand";
 import { wordsAreForThisChange } from "./landWords";
@@ -187,6 +187,7 @@ const cardId = z.string().trim().min(1).max(90);
 const cardReason = z.string().trim().min(10).max(500);
 const retryCardSchema = leaseSchema.extend({ tool: z.literal("retry_card"), args: z.object({ card_id: cardId, what_changed: cardReason }).strict() }).strict();
 const reopenCardSchema = leaseSchema.extend({ tool: z.literal("reopen_card"), args: z.object({ card_id: cardId, reason: cardReason }).strict() }).strict();
+const closeCardSchema = leaseSchema.extend({ tool: z.literal("close_card"), args: z.object({ card_id: cardId, reason: cardReason, proof: z.string().trim().min(10).max(1500), duplicate_of: cardId.optional() }).strict() }).strict();
 const answerBlockSchema = leaseSchema.extend({ tool: z.literal("answer_block"), args: z.object({ card_id: cardId,
   answer: z.string().trim().min(1).max(1000), ruling_card_id: cardId, quote: z.string().trim().min(12).max(500) }).strict() }).strict();
 const abandonRunSchema = leaseSchema.extend({ tool: z.literal("abandon_run"), args: z.object({ card_id: cardId,
@@ -198,7 +199,7 @@ const fileRepairSchema = leaseSchema.extend({ tool: z.literal("file_repair"), ar
   repair_key: z.string().regex(/^[0-9a-f]{24}$/).optional() }).strict() }).strict();
 const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
 
-const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, simoneSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, outwardSchema, limitsSchema,
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, closeCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, simoneSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, outwardSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -283,7 +284,7 @@ async function turnPartner(env: Env, input: Lease, chief: string) {
 /** What a chief may use to unstick a card on the turn the sweep opened for it: a draft pull request, a word to a
  *  partner, the repair passed to the other chief, and the card changes a developer makes by hand (chiefCards.ts).
  *  Everything else still needs the partner's yes. */
-const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair"];
+const STUCK_TURN_TOOLS = ["github", "tell_partner", "hand_to_chief", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "close_card"];
 
 /** The stuck cards the sweep opened this turn for. Read from the sweep's own event, never from the call. */
 async function stuckCardsOfTurn(env: Env, chief: string, input: Lease): Promise<string[]> {
@@ -572,9 +573,9 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
 }
 
 /** The verbs that move or repair a stuck card, which Wren holds on any turn. */
-const CARD_VERBS: readonly string[] = ["retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair"];
+const CARD_VERBS: readonly string[] = ["close_card", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair"];
 
-type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | typeof answerBlockSchema | typeof abandonRunSchema | typeof fileRepairSchema | typeof readEmlSchema>;
+type CardToolInput = z.infer<typeof retryCardSchema | typeof reopenCardSchema | typeof closeCardSchema | typeof answerBlockSchema | typeof abandonRunSchema | typeof fileRepairSchema | typeof readEmlSchema>;
 
 /** The card verbs (chiefCards.ts). A stuck turn may change only the cards the sweep handed to it. */
 async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: string): Promise<Response> {
@@ -599,6 +600,7 @@ async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: str
   }
   const result = input.tool === "retry_card" ? await chiefRetryCard(ctx.env, actor, input.args)
     : input.tool === "reopen_card" ? await chiefReopenCard(ctx.env, actor, input.args)
+    : input.tool === "close_card" ? await chiefCloseCard(ctx.env, actor, input.args)
     : input.tool === "answer_block" ? await chiefAnswerBlock(ctx.env, actor, input.args)
     : input.tool === "file_repair" ? await chiefFileRepair(ctx.env, actor, input.args)
     : await chiefAbandonRun(ctx.env, actor, input.args, input.run_id);
@@ -607,7 +609,7 @@ async function chiefCardTool(ctx: RouteContext, input: CardToolInput, chief: str
 
 async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief: string): Promise<Response> {
   try {
-    if (input.tool === "retry_card" || input.tool === "reopen_card" || input.tool === "answer_block" || input.tool === "abandon_run" || input.tool === "file_repair" || input.tool === "read_eml") {
+    if (input.tool === "retry_card" || input.tool === "reopen_card" || input.tool === "close_card" || input.tool === "answer_block" || input.tool === "abandon_run" || input.tool === "file_repair" || input.tool === "read_eml") {
       return await chiefCardTool(ctx, input, chief);
     }
     if (input.tool === "list_accounts") {
@@ -1083,6 +1085,6 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     return reply({ ok: true, source: input.tool, evidence: hideApprovalLinks(redactInputs([evidence]).inputs[0]!) });
   } catch {
     return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED"
-      : ["retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "read_eml"].includes(input.tool) ? "CARD_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
+      : ["close_card", "retry_card", "reopen_card", "answer_block", "abandon_run", "file_repair", "read_eml"].includes(input.tool) ? "CARD_COULD_NOT_CHECK" : "GOOGLE_COULD_NOT_CHECK", 502);
   }
 }

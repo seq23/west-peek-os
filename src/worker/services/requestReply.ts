@@ -182,6 +182,11 @@ export async function threadRootFor(env: Env, cardId: string): Promise<string | 
          FROM work_card_hand_off h JOIN work_card c ON c.id = h.work_card_id
         WHERE h.work_card_id = ?1 AND h.message_id IS NOT NULL AND h.message_id <> '' AND h.sent = 1
           AND lower(h.primary_email) = lower(COALESCE(c.requested_by_email, ''))
+       UNION ALL
+       -- A session opened by a reply on a finished note answers on that same thread (partnerSession.ts).
+       SELECT json_extract(e.payload_json, '$.thread_token'), e.created_at AS at, 2 AS src, e.rowid AS seq
+         FROM event_record e
+        WHERE e.object_type = 'work_card' AND e.object_id = ?1 AND e.event_type = 'partner_session.reply_opened'
      )
      ORDER BY at ASC, src ASC, seq ASC
      LIMIT 1`,

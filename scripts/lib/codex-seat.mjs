@@ -102,6 +102,26 @@ commits, pushes this branch and opens (or reuses) the pull request; it never mer
 does that, through the LAND phase, on green and an approved plan, as always.
 `;
 
+/** The same for an agy BUILD: its walls keep git data read only, so it edits and the runner does git. */
+export const AGY_BUILD_NOTE = `
+
+## YOU ARE ON THE WALLED ANTIGRAVITY SEAT — THE RUNNER DOES THE GIT STEPS
+
+Git data is read-only here and there is no gh sign-in, so \`git add\`, \`git commit\`, \`git push\` and \`gh pr create\`
+cannot work. Do not run them and do not report that as a block. You can write only in this worktree and the job's
+folders. Make the change and run the light validation you can (no heavy commands: CI runs them), leave every change
+UNCOMMITTED in this worktree, and write the result file as above with \`status: "ok"\`, \`proof\`, and \`pr_title\` /
+\`pr_body\` (the body names the change and every validator you ran with what it said, and the ones you could not
+run). Leave \`pr_url\` out. After you exit, the runner commits, pushes this branch and opens (or reuses) the pull
+request; it never merges — \`~/bin/land\` does that, through the LAND phase, on green and an approved plan.
+`;
+
+// Who edited, in the words the commit, the PR and the result carry.
+const EDITORS = {
+  codex: { name: "Codex", seat: "Codex (her ChatGPT seat)", on: "Codex on her ChatGPT seat", box: "Codex's sandbox" },
+  agy: { name: "agy", seat: "agy (her Google plan seat)", on: "agy on her Google plan seat", box: "agy's walls" },
+};
+
 /** A failure Codex wrote only because the sandbox would not let it commit — the runner can finish that. */
 export function isGitSandboxBlock(result) {
   if (!result || typeof result !== "object") return false;
@@ -121,11 +141,12 @@ const PROTECTED_BRANCHES = new Set(["main", "master", "HEAD", ""]);
  *   { ok: true, result }    the result with status "ok" and pr_url / pr_number filled in
  *   { ok: false, tag, why } a NAMED reason nothing was opened (no result, a real failure, no change, a git error)
  */
-export function finishCodexBuild({ cwd, branch, out, run, base = "main", stamp = null }) {
+export function finishCodexBuild({ cwd, branch, out, run, base = "main", stamp = null, editor = "codex" }) {
+  const by = EDITORS[editor] ?? EDITORS.codex;
   const o = out && typeof out === "object" ? { ...out } : null;
-  if (!o) return { ok: false, tag: "NO_RESULT_FILE", why: "Codex wrote no build result, so there is nothing the runner may commit for it." };
-  if (o.status === "needs_runs") return { ok: false, tag: "NOT_FINISHED", why: "Codex asked the script for runs; the build is not finished, so nothing is committed yet." };
-  if (o.status !== "ok" && !isGitSandboxBlock(o)) return { ok: false, tag: "CODEX_FAILED", why: "Codex reported its own failure; the runner does not commit over it." };
+  if (!o) return { ok: false, tag: "NO_RESULT_FILE", why: `${by.name} wrote no build result, so there is nothing the runner may commit for it.` };
+  if (o.status === "needs_runs") return { ok: false, tag: "NOT_FINISHED", why: `${by.name} asked the script for runs; the build is not finished, so nothing is committed yet.` };
+  if (o.status !== "ok" && !isGitSandboxBlock(o)) return { ok: false, tag: "CODEX_FAILED", why: `${by.name} reported its own failure; the runner does not commit over it.` };
   if (typeof o.pr_url === "string" && /^https?:\/\//.test(o.pr_url)) return { ok: true, result: o };
   const g = (...args) => run("git", args, { cwd });
   const head = String(g("rev-parse", "--abbrev-ref", "HEAD").stdout ?? "").trim();
@@ -142,11 +163,11 @@ export function finishCodexBuild({ cwd, branch, out, run, base = "main", stamp =
     }
     // A managed agent's commit carries its own stamp, so Wren's approval knows whose work it is.
     const trailer = typeof stamp === "string" && /^[A-Z][a-z]+ <[a-z]+@joinwestpeek\.com>$/.test(stamp) ? `\n\nCo-authored-by: ${stamp}` : "";
-    const c = g("commit", "-q", "-m", `${title}\n\nEdited by Codex (her ChatGPT seat); committed by the West Peek OS runner outside Codex's sandbox.${trailer}`);
+    const c = g("commit", "-q", "-m", `${title}\n\nEdited by ${by.seat}; committed by the West Peek OS runner outside ${by.box}.${trailer}`);
     if (c.status !== 0) return { ok: false, tag: "COMMIT_FAILED", why: `git commit failed: ${String(c.stderr || c.stdout || "").trim().slice(0, 300)}` };
   }
   const ahead = Number(String(g("rev-list", "--count", `origin/${base}..HEAD`).stdout ?? "0").trim() || 0);
-  if (!ahead) return { ok: false, tag: "NO_CHANGES", why: `Codex left nothing to commit and ${want} has no commits ahead of origin/${base}.` };
+  if (!ahead) return { ok: false, tag: "NO_CHANGES", why: `${by.name} left nothing to commit and ${want} has no commits ahead of origin/${base}.` };
   const push = g("push", "-q", "-u", "origin", `HEAD:refs/heads/${want}`);
   if (push.status !== 0) return { ok: false, tag: "PUSH_FAILED", why: `git push of ${want} failed: ${String(push.stderr ?? "").trim().slice(0, 300)}` };
   const view = run("gh", ["pr", "view", want, "--json", "url,number,state"], { cwd });
@@ -158,7 +179,7 @@ export function finishCodexBuild({ cwd, branch, out, run, base = "main", stamp =
     pr = null;
   }
   if (!pr) {
-    const body = String(o.pr_body ?? "").trim() || `${title}\n\nEdited by Codex on her ChatGPT seat; committed and opened by the West Peek OS runner. Lands only through ~/bin/land on green.\n\n${String(o.proof ?? "").slice(0, 4000)}`;
+    const body = String(o.pr_body ?? "").trim() || `${title}\n\nEdited by ${by.on}; committed and opened by the West Peek OS runner. Lands only through ~/bin/land on green.\n\n${String(o.proof ?? "").slice(0, 4000)}`;
     const made = run("gh", ["pr", "create", "--base", base, "--head", want, "--title", title, "--body", body], { cwd });
     const url = String(made.stdout ?? "").match(/https:\/\/github\.com\/\S+\/pull\/(\d+)/);
     if (made.status !== 0 || !url) return { ok: false, tag: "PR_NOT_OPENED", why: `gh pr create failed: ${String(made.stderr || made.stdout || "").trim().slice(0, 300)}` };
@@ -168,7 +189,7 @@ export function finishCodexBuild({ cwd, branch, out, run, base = "main", stamp =
   delete o.tag;
   delete o.pr_title;
   delete o.pr_body;
-  const proof = [String(o.proof ?? "").trim(), "Committed, pushed and opened by the West Peek OS runner, outside Codex's sandbox (Codex edited; git metadata is read-only to it)."].filter(Boolean).join("\n");
+  const proof = [String(o.proof ?? "").trim(), `Committed, pushed and opened by the West Peek OS runner, outside ${by.box} (${by.name} edited; git metadata is read-only to it).`].filter(Boolean).join("\n");
   return { ok: true, result: { ...o, status: "ok", pr_url: pr.url, pr_number: pr.number, proof } };
 }
 

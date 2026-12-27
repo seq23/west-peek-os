@@ -211,34 +211,6 @@ export function agyUsable(group, read = () => {
   return { ok: true, why: "" };
 }
 
-/**
- * Start one agy turn: `agy -p --model <model>` in the job's worktree, the prompt as the argument. A run that cannot
- * start (no binary, signed out) exits non-zero with nothing on stdout, and `runInOrder` hands the turn on.
- */
-export function spawnAgy({ prompt, model, cwd, addDirs = [], signal, env }) {
-  return new Promise((resolve) => {
-    const args = ["-p", String(prompt ?? ""), "--model", String(model), "--dangerously-skip-permissions", "--output-format", "text", ...addDirs.flatMap((d) => ["--add-dir", d])];
-    let out = "";
-    let err = "";
-    let child;
-    try {
-      child = spawn("agy", args, { cwd, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
-    } catch (e) {
-      resolve({ code: 1, out: "", err: String(e) });
-      return;
-    }
-    child.stdout.on("data", (d) => (out += String(d)));
-    child.stderr.on("data", (d) => (err += String(d)));
-    const onAbort = () => child.kill("SIGKILL");
-    signal?.addEventListener?.("abort", onAbort, { once: true });
-    child.on("error", (e) => resolve({ code: 1, out, err: `${err}\n${e}` }));
-    child.on("close", (code) => {
-      signal?.removeEventListener?.("abort", onAbort);
-      resolve({ code, out, err });
-    });
-  });
-}
-
 /** The limit notice a worker run carried, or null. `spent` reads the CLI's own words. */
 export function workerLimit(result, spent = () => null) {
   const text = `${result?.out ?? ""}\n${result?.err ?? ""}`;
@@ -298,6 +270,12 @@ export async function runInOrder({ route, runBrain, runWorker, runAgy, brainSpen
         continue;
       }
       const r = await runAgy(model);
+      // Never started: the command guard or the walls could not be proven (agy-lane.mjs). Skipped by name, nothing spent.
+      if (r.toolsMissing) {
+        said.push(`agy ${model} skipped: ${r.toolsMissing}.`);
+        failed(i, r.toolsMissing);
+        continue;
+      }
       const limit = agySpent(r) ?? (r.code !== 0 && !String(r.out ?? "").trim() ? `agy could not run (exit ${r.code})` : null);
       if (!limit) {
         if (route.held && agyGroupOf(model) === "Gemini Models") return { ...r, servedBy: "agy", role: route.role, heldForClaude: heldNote(`Gemini (${model}) via agy`), resetsInSeconds: resetsIn(notices) };

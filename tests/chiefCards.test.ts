@@ -669,3 +669,90 @@ describe("file_repair and its follow-up", () => {
     });
   });
 });
+
+describe("close_card closes only work that is over, with the proof on the card", () => {
+  const proof = "The page is on the site and was opened today.";
+  const close = (session: Parameters<typeof call>[0], cardId: string, extra: Record<string, unknown> = {}) =>
+    call(session, "close_card", { card_id: cardId, reason: "The work is finished.", proof, ...extra });
+  const nextAction = async (cardId: string) =>
+    (await env.WP_OS_DB.prepare("SELECT next_action, description, block_nag_at FROM work_card WHERE id = ?1").bind(cardId)
+      .first<{ next_action: string; description: string; block_nag_at: string | null }>())!;
+  async function delivered(cardId: string, to: string, sent = 1): Promise<string> {
+    const noticeId = id("wcn");
+    await run("INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, sent) VALUES (?1, ?2, 'DONE', ?3, ?4, ?5)", noticeId, cardId, noticeId, to, sent);
+    return noticeId;
+  }
+
+  it("marks an agent's finished card DONE, keeps reason and proof, and mails nobody", async () => {
+    const stuck = await blocked("stopped_part_way", "ENGINEER", { asker: null });
+    const sentBefore = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card_notice").first<{ n: number }>();
+    const res = await close(await turn(), stuck);
+    expect(res.body).toMatchObject({ ok: true, state: "DONE" });
+    expect((await read(stuck))!.state).toBe("DONE");
+    expect(await nextAction(stuck)).toMatchObject({ next_action: "Closed by Wren as done.", description: expect.stringContaining(proof), block_nag_at: null });
+    const [event] = await events(stuck, "chief.card_closed");
+    expect(event!.payload).toMatchObject({ actor_role: "CHIEF", reason: "The work is finished.", proof, state: "DONE", before: { state: "BLOCKED" }, after: { state: "DONE" } });
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card_notice").first<{ n: number }>()).toEqual(sentBefore);
+    expect((await close(await turn(), stuck)).body.code).toBe("CARD_ALREADY_CLOSED");
+  });
+
+  it("asks for proof", async () => {
+    const open = await card({ asker: null });
+    expect((await call(await turn(), "close_card", { card_id: open, reason: "The work is finished." })).status).toBe(400);
+    expect((await read(open))!.state).toBe("OPEN");
+  });
+
+  it("cancels a duplicate only when another live card carries the work", async () => {
+    const session = await turn();
+    const copy = await card({ asker: null });
+    for (const bad of [copy, "wc_nowhere", await card({ state: "CANCELLED", asker: null })]) {
+      expect((await close(session, copy, { duplicate_of: bad })).body.code).toBe("DUPLICATE_OF_DOES_NOT_CARRY_THE_WORK");
+    }
+    const carrier = await card({ asker: null });
+    expect((await close(session, copy, { duplicate_of: carrier })).body).toMatchObject({ ok: true, state: "CANCELLED" });
+    expect((await nextAction(copy)).next_action).toContain(carrier);
+    expect((await read(carrier))!.state).toBe("OPEN");
+  });
+
+  it("lets Walker close only a card he owns", async () => {
+    const session = await turn("aie_walker");
+    const porters = await card({ asker: scooter.email });
+    expect((await close(session, porters)).body.code).toBe("NOT_THIS_CHIEFS_CARD");
+    const his = await card({ owner: "aie_walker", asker: null });
+    expect((await close(session, his)).status).toBe(200);
+    expect((await read(porters))!.state).toBe("OPEN");
+  });
+
+  it("leaves a partner's card, a partner's question, an approval, a live run and a website job alone", async () => {
+    const session = await turn();
+    const theirs = await card({ asker: null, owner: sequoia.firmUserId });
+    const asked = await blocked("a_question_for_you", "SCOOTER", { asker: null });
+    const approval = await card({ asker: null });
+    await run(
+      `INSERT INTO chief_action_approval (id, work_card_id, chief_id, kind, action_hash, action_json, what, token_hash, expires_at)
+       VALUES (?1, ?2, 'aie_wren', 'post', 'h', '{}', 'post it', ?1, ?3)`, id("caa"), approval, new Date().toISOString());
+    const running = await card({ asker: null });
+    await park(running, "aie_wren");
+    const site = await card({ asker: null, kind: "WEB_PROPERTY_CHANGE" });
+    for (const [cardId, code] of [[theirs, "CARD_IS_NOT_AN_AGENTS"], [asked, "CARD_WAITS_ON_A_PARTNER"], [approval, "CARD_HAS_AN_APPROVAL"], [running, "CARD_RUN_IS_LIVE"], [site, "WEBSITE_JOB_NEEDS_ITS_OWN_DOOR"]] as const) {
+      const before = (await read(cardId))!.state;
+      expect((await close(session, cardId)).body.code).toBe(code);
+      expect((await read(cardId))!.state).toBe(before);
+    }
+  });
+
+  it("closes a partner's ask only when the proof names the delivery the OS recorded", async () => {
+    const session = await turn();
+    const ask = await card();
+    await delivered(ask, sequoia.email, 0);
+    await delivered(ask, scooter.email);
+    expect((await close(session, ask)).body.code).toBe("NO_DELIVERY_RECORDED");
+    const noticeId = await delivered(ask, sequoia.email);
+    const unnamed = await close(session, ask);
+    expect(unnamed.body.code).toBe("DELIVERY_NOT_NAMED");
+    expect(unnamed.body.reason).toContain(noticeId);
+    expect((await read(ask))!.state).toBe("OPEN");
+    expect((await close(session, ask, { proof: `Delivered in ${noticeId}.` })).status).toBe(200);
+    expect((await read(ask))!.state).toBe("DONE");
+  });
+});
