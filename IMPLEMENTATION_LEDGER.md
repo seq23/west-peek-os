@@ -8703,3 +8703,23 @@ The approval screen ran the email into one paragraph and did not show the follow
 - UNPROVEN until deployed and run: the DKIM signature covering the two headers on a received message, and the alarm
   email arriving once. Not covered at all: the Resend fallback lane.
 - Docs: https://datatracker.ietf.org/doc/html/rfc8058 and https://datatracker.ietf.org/doc/html/rfc6376#section-5.4
+
+## Mail a partner typed goes without the outside footer (26 Dec 2026)
+
+- The owner's ruling: a partner's own one-to-one email leaves exactly as typed. AI-drafted, brand and chief mail keep the footer.
+- Built: `src/worker/effects/executor.ts` looks up who filed the request. Before, a request a machine login filed was
+  recorded as HUMAN and also skipped the footer; now only a partner's does.
+- Tests in `tests/partnerTypedFooter.test.ts`, through the real routes. UNPROVEN until deployed: no real email sent.
+
+## Wren and Walker decide and log without asking (26 Dec 2026)
+
+- `src/worker/services/ownerAsk.ts`: a model reads every question saved for Sequoia and every `tell_partner` note to
+  her. A reversible choice or a "did you approve this live thing" is refused with what to do instead; no model means
+  nothing is saved or sent and the item stays not done. A note that also goes to Scooter and the developer stuck notice are not read.
+- `chief_asks` log, remind and done no longer need a turn that may change things (Walker on a handed-off turn);
+  cancel still does.
+- The standing instructions and Wren's persona lines say the same. Tests in `tests/ownerAsk.test.ts` use a stand-in
+  reader.
+- UNPROVEN: the real model's reading of a real ask has not been run live.
+- NOT BUILT: Wren publishing her own repair, the protected-file list, and the call to Simone.
+- Docs: https://zod.dev

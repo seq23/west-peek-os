@@ -554,16 +554,17 @@ describe("Phase 5 — Follow-through (chief_asks ledger + dated reminders + dail
       expect(done.ask.proof).toContain("UCHI-99201");
     }
 
-    // Walker via chief-tool: a mutating op on a hand-off is refused; on SCHEDULE and on Scooter's EMAIL it is allowed
+    // Walker via chief-tool: the follow-up log never waits on a partner's yes, a hand-off included (26 Dec 2026). Only
+    // dropping an ask is still refused on a hand-off, so a partner's request is not lost to the other chief's words.
     const handedOff = await openChiefSession("aie_walker", "PAGE");
     await markHandOff(handedOff.cardId);
-    const refusedSched = await callTool(handedOff, "chief_asks", {
-      op: "remind",
-      subject: "Follow up with venue",
-      remind_at: "2026-12-12",
-    });
-    expect(refusedSched.status).toBe(403);
-    expect(refusedSched.body.code).toBe("PARTNER_YES_REQUIRED");
+    const loggedHandOff = await callTool(handedOff, "chief_asks", { op: "log", subject: "Follow up with venue", next_chase_at: "2026-12-12" });
+    expect(loggedHandOff.status, JSON.stringify(loggedHandOff.body)).toBe(200);
+    const remindedHandOff = await callTool(handedOff, "chief_asks", { op: "remind", subject: "Venue reminder", remind_at: "2026-12-12" });
+    expect(remindedHandOff.status, JSON.stringify(remindedHandOff.body)).toBe(200);
+    const droppedHandOff = await callTool(handedOff, "chief_asks", { op: "cancel", id: (loggedHandOff.body as { ask: { id: string } }).ask.id });
+    expect(droppedHandOff.status).toBe(403);
+    expect(droppedHandOff.body.code).toBe("PARTNER_YES_REQUIRED");
 
     const walkerSched = await openChiefSession("aie_walker", "SCHEDULE");
     const allowedSched = await callTool(walkerSched, "chief_asks", { op: "remind", subject: "Confirm the venue", remind_at: "2026-12-12" });
