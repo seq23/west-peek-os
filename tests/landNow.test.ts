@@ -263,5 +263,6 @@ describe("land it now", () => {
     expect((await change(source)).landed_at).toBeNull();
     const rung = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(source).first<{ n: number }>();
     expect(rung!.n, "a chief of staff has it").toBeGreaterThan(0);
-  });
+    // 24 whole sweeps: 46 to 57 seconds on a GitHub runner (main, 27 Dec 2026), too close to the file-wide 60.
+  }, 150_000);
 });

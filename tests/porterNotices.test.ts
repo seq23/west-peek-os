@@ -153,6 +153,21 @@ describe("every notice names its stage, and no partner notice says \"Blocked\"",
   }
 });
 
+describe("merged is not said as live (#826 note 51)", () => {
+  const base = { title: "T", liveUrls: [], missing: [], previewLine: null, cardId: "wc_1" };
+  it("says live only when the live site was read, and otherwise says merged and that it was not checked", () => {
+    const read = render(doneNotice({ ...base, proven: true }));
+    expect(read.subject).toBe(`Porter: T: ${STAGE.DONE}`);
+    expect(read.text).toContain("your change is published");
+    for (const unread of [{ proven: false }, { merged: ["joinwestpeek.com: merged"] }]) {
+      const said = render(doneNotice({ ...base, ...unread }));
+      expect(said.subject).toBe("Porter: T: Merged");
+      expect(said.text).toContain("I have not checked it on the live site.");
+      expect(said.text).not.toContain("your change is published");
+    }
+  });
+});
+
 describe("the preview link: one per site the card changes, the branch alias, never a hash or another site", () => {
   const COMMENT = [
     "## Deploying with Cloudflare Pages",

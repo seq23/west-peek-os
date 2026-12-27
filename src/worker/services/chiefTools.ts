@@ -28,6 +28,7 @@ import { appendEvent } from "../events";
 import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, developers, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
 import { partnerAskedPr, partnerWrote } from "./chiefLand";
+import { wordsAreForThisChange } from "./landWords";
 import { askSimone, passedSecondRead, simoneAskArgs } from "./simoneAsk";
 import { OS_REPO, WEB_PROPERTIES } from "@shared/intake/webPropertyChange";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
@@ -695,6 +696,8 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       if (!partner) return refused("LAND_NEEDS_PARTNER_TURN", 403);
       if (chief !== "aie_wren" && partner.email.toLowerCase() !== SCOOTER_EMAIL) return refused("LAND_NEEDS_SCOOTERS_TURN", 403);
       if (!(await partnerWrote(ctx.env, input.run_id, words))) return refused("LAND_WORDS_NOT_THEIRS", 403);
+      const tie = await wordsAreForThisChange(ctx.env, { runId: input.run_id, partner, words, repo, pr });
+      if (!tie.ok) return refused(tie.code, tie.status);
       await appendEvent(ctx.env, { eventType: "chief.land_requested", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
         objectId: input.run_id, payload: { pr, words, repo, partner: partner.firmUserId } });
       return reply({ ok: true });

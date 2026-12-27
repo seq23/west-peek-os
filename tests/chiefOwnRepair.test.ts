@@ -60,6 +60,7 @@ interface MacOptions {
   views?: Array<Record<string, unknown>>;
   files?: Array<Record<string, string>>;
   diff?: string;
+  labels?: string;
   judge?: ((prompt: string) => Promise<string | null>) | null;
   now?: () => number;
 }
@@ -77,6 +78,7 @@ function mac(options: MacOptions = {}) {
   const exec = async (file: string, args: string[]) => {
     const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
     if (file !== "gh") return ok("");
+    if (args.some((a) => a.endsWith("/events"))) return ok(options.labels ?? "");
     if (args[0] === "api") return ok(files.map((entry) => JSON.stringify(entry)).join("\n"));
     if (args[1] === "diff") return ok(options.diff ?? "-const day = 1\n+const day = 2\n");
     return ok(JSON.stringify(views.length > 1 ? views.shift() : views[0]));
@@ -145,6 +147,12 @@ describe("the one list of what Wren may not publish by herself", () => {
 });
 
 describe("what the Mac refuses before it lands her own repair", () => {
+  it("holds a repair of hers that was ever labelled review-required: land's own stop is skipped by --owner", async () => {
+    const m = mac({ labels: "review-required\n" });
+    expect(await m.start()).toMatchObject({ ok: false, code: "WAITS_FOR_OWNER" });
+    expect(m.spawned).toHaveLength(0);
+  });
+
   it("lands a plain repair of hers: pinned to the head it judged, with no words and an undo", async () => {
     const m = mac();
     const out = await m.start();

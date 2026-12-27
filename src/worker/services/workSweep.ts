@@ -724,6 +724,8 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
     const partnerWait = await previewAskStands(env, card.id).catch(() => null);
     if (await handStuckToChief(env, card, { ...(await stuckFacts(env, card)), partnerWait }, now).catch(() => false)) n++;
   }
+  // A chief's own card is not rung above (she is never rung about herself); it goes on the ladder instead.
+  await ladderChiefsOwnStops(env, now).catch((error: unknown) => console.error("work_sweep: a chief's own stop could not be read", error));
   // The backstop and the quiet-card tail never stop with no record.
   n += await ringQuietAndBackstop(env, now, limit).catch(async (error: unknown) => {
     console.error("work_sweep: quiet card backstop failed", error);
@@ -812,6 +814,37 @@ async function stuckFacts(env: Env, card: SweepCard & { block_raw: string | null
   const detail = last?.d ?? card.block_raw ?? "";
   const why = card.next_action ?? card.block_reason ?? "it is blocked";
   return { employee: await employeeName(env, card.owner_id), why, detail, refusal: last?.stopped ?? fixedRefusal(detail), repairId: last?.repair ?? null };
+}
+
+/** Older than this is a backlog already on the chiefs' pages, not a new stop: no burst of alarms for it. */
+const CHIEF_STOP_FRESH_MS = 7 * 24 * 3600_000;
+
+/**
+ * A STOP ON WREN'S OR WALKER'S OWN CARD ALWAYS REACHES SOMEONE (#845 note 36, 26 Dec 2026). Only the sweep put its own
+ * stops on the ladder; a card blocked anywhere else and owned by a chief rang no one. Each one with nothing on record
+ * since it blocked goes the way the sweep's do (`holdOrEmailDeveloper`): Walker's to Wren, Wren's to Simone or the
+ * developer. A chief's turn that is only a rung of another card's ladder still sends nothing, so it cannot ring in a
+ * circle, and a card waiting on a partner's word is not stuck.
+ */
+async function ladderChiefsOwnStops(env: Env, now: Date): Promise<void> {
+  const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+  const rows = await env.WP_OS_DB.prepare(
+    `SELECT c.* FROM work_card c
+      WHERE c.state = 'BLOCKED' AND c.owner_id IN ('aie_wren', 'aie_walker') AND c.blocked_at > ?1
+        AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
+              AND ((e.event_type IN ('work_card.stuck_developer_held', 'work_card.stuck_developer_emailed') AND e.created_at >= c.blocked_at)
+                OR (e.event_type = 'work_card.stuck_developer_email_failed' AND e.created_at > ?2)))
+      ORDER BY c.blocked_at`,
+  ).bind(ago(CHIEF_STOP_FRESH_MS), ago(3600_000)).all<SweepCard & { block_raw: string | null; block_reason: string | null }>();
+  const { previewAskStands } = await import("./webPropertyChange");
+  for (const card of rows.results ?? []) {
+    try {
+      if (await previewAskStands(env, card.id).catch(() => null)) continue;
+      await holdOrEmailDeveloper(env, card, await stuckFacts(env, card), now);
+    } catch (error) {
+      console.error("work_sweep: a chief's own stop could not be put on the ladder", card.id, error);
+    }
+  }
 }
 
 type StoppedCard = SweepCard & { block_raw: string | null; block_reason: string | null; blocked_at: string | null; since: string };
