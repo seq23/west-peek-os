@@ -234,6 +234,8 @@ describe("a stop or a change while it lands: nothing is promised that is not cer
     for (const who of [told(from).sequoia, told(from).scooter]) {
       expect(who).toMatch(/Already merged: join-west-peek-main\. Not merged: westpeek-live/);
       expect(who).not.toMatch(/Already live/);
+      expect(who).toMatch(/partly merged/i);
+      expect(who).not.toMatch(/partly live/i);
       expect(who).not.toMatch(NOT_LIVE);
     }
   });

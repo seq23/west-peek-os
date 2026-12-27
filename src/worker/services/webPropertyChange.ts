@@ -3528,7 +3528,7 @@ async function settleStop(env: Env, card: WebPropertyChangeCard, row: WebPropert
     merged === "PART"
       ? `Only part of this stopped in time. Already merged: ${live.join(", ")}. Not merged: ${parts.filter((p) => !p.merge_sha).map((p) => p.repo).join(", ")}. The rest waits until one of you says go.`
       : `I could not confirm whether this went live before ${by.firstName}'s stop, so please look at ${where}. Nothing more happens on it until one of you says go.`;
-  await tellBoth(env, card, by, merged === "PART" ? "Partly live" : "Not sure", merged === "PART" ? "partly live" : "please look", line, said);
+  await tellBoth(env, card, by, merged === "PART" ? "Partly merged" : "Not sure", merged === "PART" ? "partly merged" : "please look", line, said);
   const detail = await blockCard(env, { ...card, ...open, id: card.id }, {
     reason: "a_question_for_you",
     trying: card.title,
