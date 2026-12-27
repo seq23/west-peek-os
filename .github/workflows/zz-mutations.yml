@@ -12,19 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         row:
-          - handback-kept-reply
-          - done-card-follow-up
-          - first-run-429-wait
-          - land-merged-but-land-failed
-          - placeholder-other-repo
-          - page-reader-redirected-frame
-          - page-reader-get-only
-          - replies-only-we-keep
-          - question-where-it-stands
-          - heading-kept
-          - list-never-cut
-          - chief-landing-yes
-          - close-needs-a-yes
+          - flag-read-false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

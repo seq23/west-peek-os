@@ -26,6 +26,7 @@ ROWS = {
     "list-never-cut": (UNDERSTOOD, "return { decision, asks, next:", "return { decision, asks: asks.slice(0, 12), next:", VITEST + ["tests/partnerUnderstood.test.ts"]),
     "chief-landing-yes": (CHANGE, "if (!yes || !approvingPartner(yes.partner)) return false;", "return false;", VITEST + ["tests/landAlreadyMerged.test.ts"]),
     "close-needs-a-yes": (CHANGE, 'if (!recordCanTakeMerge(row)) return { ok: false, detail: "this job previews', 'if (false) return { ok: false, detail: "this job previews', VITEST + ["tests/landAlreadyMerged.test.ts"]),
+    "flag-read-false": ("src/worker/services/questionRouting.ts", "...(read ? { asksWhereItStands: read.asks_where_it_stands } : {}),", "...(read?.asks_where_it_stands ? { asksWhereItStands: true } : {}),", VITEST + ["tests/intakeActionability.test.ts"]),
 }
 
 name = sys.argv[1]
