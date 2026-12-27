@@ -20,8 +20,9 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - **A website card merged by hand:** `POST /api/work-cards/:id/developer-close` closes it when the Mac has read
   the pull request as merged and the developer says the change is live. It records that no approval was given and
   sends no email; a preview-first card with no yes stays open. Not built: the sweep does not close one by itself.
-- **Where it stands:** a model reads whether a partner's question asks for the status or the preview address;
-  no word list decides it. Unread is treated as not asking.
+- **Where it stands:** a model reads whether a partner's question asks for the status or the preview address. A word
+  list is read only when no model reading exists (model down or reply unreadable), so "where can I see it?" still gets
+  the link.
 - Not built: landing one repo of a several-repo job first (0236 lands every part or none; the owner's rule).
 - Tested on synthetic data and a local page only. No live card, mailbox, model plan or preview has exercised it: UNPROVEN.
 

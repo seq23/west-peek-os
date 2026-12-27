@@ -7,6 +7,7 @@ import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 import {
+  asksWhereItStands,
   parseActionabilityVerdict,
   runWebPropertyChangeCard,
   type ActionabilityClassifier,
@@ -445,6 +446,13 @@ describe("parseQuestionAnswer — the bias toward not confident", () => {
     expect(parseQuestionAnswer(null).confident).toBe(false);
     expect(parseQuestionAnswer("I'm honestly not sure how to answer this one.").confident).toBe(false);
     expect(parseQuestionAnswer('[mock-local abc123] Deterministic local draft for purpose "x". No data left this system.').confident).toBe(false);
+  });
+
+  it("tells 'the model read it as not asking where it stands' from 'nothing was read', and only the second falls back to words", () => {
+    expect(parseQuestionAnswer(questionAnswer({ confident: false, asks_where_it_stands: false })).asksWhereItStands).toBe(false);
+    expect(parseQuestionAnswer("").asksWhereItStands).toBeUndefined();
+    for (const q of ["Do you know for certain where I can see it?", "where the dashboard is?", "is it live yet?"]) expect(asksWhereItStands(q), q).toBe(true);
+    expect(asksWhereItStands("How would you recognise a returning visitor?")).toBe(false);
   });
 
   it("treats a confident answer with no answer text as not confident", () => {
