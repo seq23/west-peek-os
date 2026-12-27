@@ -156,6 +156,9 @@ describe("partner messages", () => {
     const text = render(await read());
     expect(text).toMatch(/Needs a read: no saved reading says what it asks \(1\)\n- inm_no_card/);
     expect(text).toContain("never read (check if one looks missed): inm_unread_closed -> wc_landed");
+    // Each row says what the live system says now: the pull request, and what the changed page answers.
+    expect(text).toMatch(/- inm_live_unlanded .* · site#8 OPEN · site\.example: 1 of 1 changed pages, 1 answer 200 · next:/);
+    expect(text).toContain("wc_never (BLOCKED, 25 days)");
   });
 
   it("takes the meaning from the saved reading only", () => {

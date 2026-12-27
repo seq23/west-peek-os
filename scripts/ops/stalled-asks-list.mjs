@@ -154,6 +154,9 @@ export async function readStalled({ query, page, token, now = new Date() }) {
     return out;
   };
 
+  const pageCache = new Map();
+  const ask = (url) => (pageCache.has(url) ? pageCache.get(url) : pageCache.set(url, page(url)).get(url));
+
   /** What each site answers now for the changed pages (the front page when none is recorded). 200 is not proof of a change. */
   const sites = async (id) => {
     const rowsFor = partsOf(id).length ? partsOf(id) : [webById.get(id)].filter(Boolean);
@@ -164,7 +167,7 @@ export async function readStalled({ query, page, token, now = new Date() }) {
         const changed = list(row.changed_pages_json);
         const paths = changed.length ? changed.slice(0, 10) : ["/"];
         const statuses = [];
-        for (const path of paths) statuses.push(await page(`https://${host}${path.startsWith("/") ? path : `/${path}`}`));
+        for (const path of paths) statuses.push(await ask(`https://${host}${path.startsWith("/") ? path : `/${path}`}`));
         if (statuses.some((s) => s === null)) notRead.push(`${host}: the site could not be asked`);
         const tally = new Map();
         for (const s of statuses) tally.set(s ?? "NOT READ", (tally.get(s ?? "NOT READ") ?? 0) + 1);
@@ -194,7 +197,7 @@ export async function readStalled({ query, page, token, now = new Date() }) {
       status = "NOT_READ";
     }
     previewOf.set(id, status);
-    previews[status].push({ id, cardState: card.state });
+    previews[status].push({ id, cardState: card.state, age: days(card.created_at, now) });
   }
 
   // 2 · what each partner message asked, and whether anything followed it.
@@ -232,7 +235,7 @@ export async function readStalled({ query, page, token, now = new Date() }) {
     if (follow === "CLOSED_AFTER") asks.followed.push(item);
     else if (follow === "CARD_OPEN" && reading.verdict !== "PUT_LIVE") asks.openOther.push(item);
     else {
-      if (web) Object.assign(item, { prs: await prLine(card.id) });
+      if (web) Object.assign(item, { prs: await prLine(card.id), sites: await sites(card.id) });
       asks.waiting.push(item);
     }
   }
@@ -293,14 +296,14 @@ export function render({ notRead, open, previews, asks, now }) {
 
   out.push("", "## Previews on partner website changes not finished");
   for (const [status, items] of Object.entries(previews)) {
-    out.push(`- ${status}: ${items.length}${items.length ? ` · ${items.map((i) => `${i.id} (${i.cardState})`).join(", ")}` : ""}`);
+    out.push(`- ${status}: ${items.length}${items.length ? ` · ${items.map((i) => `${i.id} (${i.cardState}, ${i.age} days)`).join(", ")}` : ""}`);
   }
 
   const putLive = asks.waiting.filter((a) => a.verdict === "PUT_LIVE");
   const other = asks.waiting.filter((a) => a.verdict === "ASK");
   const unread = asks.waiting.filter((a) => a.verdict === "NEEDS_READ");
   const line = (a) =>
-    `- ${a.id} · ${a.partner} · ${a.received} (${a.age} days) · ${a.said} · acknowledgement ${a.ack} · ${FOLLOW[a.follow]}${a.card ? ` · ${a.card} ${a.cardState}` : ""}${a.prs?.length ? ` · ${prText(a.prs)}` : ""} · next: the system ${a.verdict === "NEEDS_READ" ? "reads it" : "acts on it or closes it with proof"}`;
+    `- ${a.id} · ${a.partner} · ${a.received} (${a.age} days) · ${a.said} · acknowledgement ${a.ack} · ${FOLLOW[a.follow]}${a.card ? ` · ${a.card} ${a.cardState}` : ""}${a.prs?.length ? ` · ${prText(a.prs)}` : ""}${a.sites?.length ? ` · ${a.sites.join("; ")}` : ""} · next: the system ${a.verdict === "NEEDS_READ" ? "reads it" : "acts on it or closes it with proof"}`;
   out.push("", `## Asked to put it live, not shown done (${putLive.length})`, ...putLive.map(line));
   out.push("", `## Other read asks with no open card and nothing closed after them (${other.length})`, ...other.map(line));
   out.push("", `## Needs a read: no saved reading says what it asks (${unread.length})`, ...unread.map(line));
