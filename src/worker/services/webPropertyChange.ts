@@ -4515,9 +4515,10 @@ const JOB_REPLY = "a reply on Porter's website job";
  * email, so the old preview landed without the change. An answer is read only if it came after both.
  */
 const previewShownAt = (row: Pick<WebPropertyChangeRow, "check_green_at" | "preview_emailed_at" | "refresh_requested_at">): string | null => {
-  // No email on record for this build (waiting to be released, failed or held): the card still shows the preview, so
-  // what he writes on it counts from the moment the build went green. It is never left unread for want of a stamp.
-  const shown = row.check_green_at && (!row.preview_emailed_at || row.preview_emailed_at < row.check_green_at) ? row.check_green_at : row.preview_emailed_at;
+  // A blank stamp only (no preview email ever recorded: waiting to be released, failed or held): the card still shows
+  // the preview, so what he writes on it counts from the moment the build went green. A stamp on record is never
+  // overridden: an answer after the email still counts, however the check's time sits.
+  const shown = row.preview_emailed_at ?? row.check_green_at;
   return shown && row.refresh_requested_at && row.refresh_requested_at > shown ? row.refresh_requested_at : shown;
 };
 
