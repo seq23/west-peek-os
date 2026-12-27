@@ -27,7 +27,8 @@ import { committedLps } from "../ai/committedLps";
 import { appendEvent } from "../events";
 import { chiefAbandonRun, chiefAnswerBlock, chiefFileRepair, chiefReadEml, chiefReopenCard, chiefRetryCard, developers, type ChiefActor } from "./chiefCards";
 import { chiefCorrespondence, correspondenceArgs } from "./chiefCorrespondence";
-import { partnerWrote } from "./chiefLand";
+import { partnerAskedPr, partnerWrote } from "./chiefLand";
+import { askSimone, passedSecondRead, simoneAskArgs } from "./simoneAsk";
 import { OS_REPO, WEB_PROPERTIES } from "@shared/intake/webPropertyChange";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
@@ -134,7 +135,10 @@ const workerSchema = leaseSchema.extend({ tool: z.literal("hand_to_worker"), arg
 const LAND_REPOS = [OS_REPO, ...WEB_PROPERTIES.map((site) => site.repo)] as [string, ...string[]];
 // A chief lands a green pull request with the partner's own words (F7). The Worker decides whether they may; the Mac's
 // scripts/chiefs/land.mjs runs ~/bin/land, which still holds every one of its own stops.
-const landSchema = leaseSchema.extend({ tool: z.literal("land_pr"), args: z.object({ pr: z.number().int().positive().max(1_000_000), words: z.string().trim().min(3).max(600), repo: z.enum(LAND_REPOS).optional() }).strict() }).strict();
+// own_repair (owner, 26 Dec 2026) is Wren landing a fix she opened herself: no partner's words, and never both.
+const landSchema = leaseSchema.extend({ tool: z.literal("land_pr"), args: z.object({ pr: z.number().int().positive().max(1_000_000), words: z.string().trim().min(3).max(600).optional(), own_repair: z.literal(true).optional(), repo: z.enum(LAND_REPOS).optional() }).strict()
+  .refine((a) => (a.words === undefined) === (a.own_repair === true), "words or own_repair, one of them") }).strict();
+const simoneSchema = leaseSchema.extend({ tool: z.literal("ask_simone"), args: simoneAskArgs }).strict();
 // The file's bytes ride in as base64; the type and size are decided on those bytes (effects/chiefDriveUpload.ts).
 const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: z.object({
   account: z.string().trim().email().max(254).transform((address) => address.toLowerCase()),
@@ -192,7 +196,7 @@ const fileRepairSchema = leaseSchema.extend({ tool: z.literal("file_repair"), ar
   repair_key: z.string().regex(/^[0-9a-f]{24}$/).optional() }).strict() }).strict();
 const readEmlSchema = leaseSchema.extend({ tool: z.literal("read_eml"), args: z.object({ card_id: cardId }).strict() }).strict();
 
-const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, outwardSchema, limitsSchema,
+const requestSchema = z.union([retryCardSchema, reopenCardSchema, answerBlockSchema, abandonRunSchema, fileRepairSchema, readEmlSchema, localActionSchema,sendReplySchema, rsvpSchema, remindersSchema, brandEmailsSchema, rememberFactSchema, liveDataSchema, correspondenceSchema, dailyMailSchema, saveAskSchema, freeBusySchema, dailyBriefSchema, briefingSchema, briefingPipelineSchema, chiefAsksSchema, workspaceSchema, workerSchema, landSchema, simoneSchema, uploadSchema, teamSchema, writeSchema, workSchema, githubSchema, approveSchema, browserSitesSchema, browserUsedSchema, bindSchema, approvalToolSchema, outwardSchema, limitsSchema,
   leaseSchema.extend({ tool: z.literal("list_accounts") }).strict()]);
 type Lease = z.infer<typeof leaseSchema>;
 
@@ -221,7 +225,7 @@ async function chiefOnLease(env: Env, input: Lease) {
  * reads nothing of anyone's (the repo is public), so a partner who asks Wren to ship gets it shipped (F7). Walker's
  * `land_pr` still refuses Sequoia's turn in its own case below.
  */
-export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails", "remember_fact", "live_data_add", "land_pr", "land_status"];
+export const OTHER_PARTNER_TOOLS: readonly string[] = ["save_ask", "tell_partner", "reminders", "brand_emails", "remember_fact", "live_data_add", "land_pr", "land_status", "ask_simone"];
 async function forOtherPartner(env: Env, chief: string, input: Lease): Promise<boolean> {
   const row = await env.WP_OS_DB.prepare("SELECT c.requested_by_email FROM subscription_seat_run r JOIN work_card c ON c.id = r.work_card_id WHERE r.id = ?1")
     .bind(input.run_id).first<{ requested_by_email: string | null }>();
@@ -501,7 +505,7 @@ async function checkedAndLogged(ctx: RouteContext, input: ChiefToolInput): Promi
     flagged.headers.set("x-action-log", "outcome-unwritten");
     return flagged;
   } catch {
-    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED" : "GOOGLE_COULD_NOT_CHECK", 502);
+    return refused(input.tool === "read_team" ? "TEAM_COULD_NOT_CHECK" : input.tool === "save_ask" ? "NOT_SAVED" : input.tool === "ask_simone" ? "SIMONE_NOT_ASKED" : "GOOGLE_COULD_NOT_CHECK", 502);
   }
 }
 
@@ -662,6 +666,22 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       await appendEvent(ctx.env, { eventType: "chief.worker_task", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
         objectId: input.run_id, payload: { chars: task.length, private: isPrivate } });
       return reply({ ok: true, private: isPrivate });
+    }
+    if (input.tool === "ask_simone") {
+      // Wren and Walker's direct line to Simone for a technical fault they cannot fix (simoneAsk.ts masks or refuses).
+      const out = await askSimone(ctx.env, chief, input.run_id, input.args);
+      return reply(out.body, out.status);
+    }
+    if (input.tool === "land_pr" && (input.args as { own_repair?: true }).own_repair) {
+      // OWN REPAIR (owner, 26 Dec 2026): Wren lands a fix she opened herself, on any turn, with no partner's words. A
+      // change a partner asked for is never one. What makes a PR hers and safe is checked again on the Mac, on the
+      // exact head (scripts/chiefs/land.mjs); here the Worker answers who asked and whether Simone passed that head.
+      const { pr, repo = OS_REPO } = input.args as { pr: number; repo?: string };
+      if (chief !== "aie_wren") return refused("OWN_REPAIR_IS_WRENS", 403);
+      if (await partnerAskedPr(ctx.env, repo, pr)) return refused("OWN_REPAIR_A_PARTNERS_CHANGE", 403);
+      await appendEvent(ctx.env, { eventType: "chief.own_repair_requested", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
+        objectId: input.run_id, payload: { pr, repo } });
+      return reply({ ok: true, second_read_head: await passedSecondRead(ctx.env, repo, pr) });
     }
     if (input.tool === "land_pr") {
       // Never a hand-off (checkChiefToolCall). Here: a turn a partner wrote, and their own words. Walker is Scooter's chief:

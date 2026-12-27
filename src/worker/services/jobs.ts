@@ -1381,6 +1381,7 @@ export async function runDueJobs(
   await sweepChiefDailyChaserOnTick(env, now, results);
   await sweepChiefAskRemindersOnTick(env, now, results);
   await sweepEmergencyKeyOnTick(env, now, results);
+  await sweepSimoneAsksOnTick(env, now, results);
   for (const job of dueFirst) {
     try {
       const { run } = await runJob(env, systemActor, job.id, { trigger: "SCHEDULED", now });
@@ -1473,6 +1474,7 @@ export async function runDueJobsAll(env: Env, now: Date): Promise<Array<{ job_ke
   await sweepChiefDailyChaserOnTick(env, now, results);
   await sweepChiefAskRemindersOnTick(env, now, results);
   await sweepEmergencyKeyOnTick(env, now, results);
+  await sweepSimoneAsksOnTick(env, now, results);
 
   const due = (
     await env.WP_OS_DB.prepare(
@@ -1647,6 +1649,21 @@ async function sweepEmergencyKeyOnTick(
     if (out.ended > 0) results.push({ job_key: "_emergency_key", status: "SWEPT", summary: `${out.ended} emergency key run(s) ended` });
   } catch (err) {
     results.push({ job_key: "_emergency_key", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/** Asks for Simone that did not reach her, and the answers still owed (simoneAsk.ts). Reports only when one was tried. */
+async function sweepSimoneAsksOnTick(
+  env: Env,
+  now: Date,
+  results: Array<{ job_key: string; status: string; summary: string }>,
+): Promise<void> {
+  try {
+    const { sweepSimoneAsks } = await import("./simoneAsk");
+    const out = await sweepSimoneAsks(env, now.getTime());
+    if (out.tried > 0) results.push({ job_key: "_simone_line", status: "SWEPT", summary: `${out.tried} ask(s) to Simone checked` });
+  } catch (err) {
+    results.push({ job_key: "_simone_line", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
   }
 }
 

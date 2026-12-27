@@ -8723,3 +8723,14 @@ The approval screen ran the email into one paragraph and did not show the follow
 - UNPROVEN: the real model's reading of a real ask has not been run live.
 - NOT BUILT: Wren publishing her own repair, the protected-file list, and the call to Simone.
 - Docs: https://zod.dev
+
+## Wren publishes her own repair, and the direct line to Simone (26 Dec 2026)
+
+- `land_pr` takes `own_repair` (Wren only, no words): `scripts/chiefs/land.mjs`, `own-repair.mjs`, the protected list
+  `own-repair-paths.mjs`, and `pinned-gh/gh`, which re-reads the head and checks at the merge itself.
+- `ask_simone` (Wren and Walker): `services/simoneAsk.ts`, migration 0365; queued and retried on the tick.
+- Instructions, the helper's rules and the authority model say the same.
+- UNPROVEN: no own repair has landed live and no ask has reached Boss OS from production (its receiver is a
+  separate change).
+- NOT BUILT: own repair from a chief's fork pull request; own repair for Walker.
+- Docs: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/

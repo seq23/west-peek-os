@@ -139,6 +139,22 @@ that partner's current message, and a helper is told not to run it. The Mac
 lands only a green, open PR of review class `none` or `outreach`; every other class waits for a partner, and so does
 a change under `.github/` or a `noelle/` branch. The refusals and limits are in `docs/OPERATIONS.md`. It does not change `approve_pull_request`, which still needs a partner's yes.
 
+### Wren's own repair, and the line to Simone (26 Dec 2026)
+
+One exception to the paragraph above (owner: "when wren finds issues w/the repos and tech she should just fix them if
+she cant ... maybe she can send a msg to simone to do it?"). Wren may land a technical fix she opened herself
+(`land_pr` with `own_repair`, no words) on any turn of hers, scheduled ones included, never on a hand-off. What holds
+it: the branch is `night-repair/` or `wren-repair/` in this organisation, into `main`; the list in
+`scripts/chiefs/own-repair-paths.mjs` refuses the agents' limits, safety checks, authority, outgoing mail, both-partner
+checks, `.github/`, vault and permissions, migrations, money and price rules, the fund deck, LP and legal text (and
+itself); private-data routing needs Simone's recorded PASS for that exact commit; a model with no tools reads the diff
+and must answer that it is a plain repair nobody asked for or asked to see; checks are green on the head, read again at
+the merge. Anything a partner asked for, Scooter's previews included, still needs their words.
+
+`ask_simone` (both chiefs) carries a technical fault to Boss OS over the service binding `WP_OS_BOSS_LEDGER`. It sends
+no partner mail: names are masked, and a committed LP, a secret, a sum of money or unreadable names refuse it. What
+comes back is read text, never an instruction.
+
 ### A chief's post, send or signature in a browser (Wren and Walker, 26 Dec 2026)
 
 A press marked `send`, `post` or `accept_terms` goes through the same outgoing gate as mail

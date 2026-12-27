@@ -314,7 +314,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy",
   "send_reply", "calendar_rsvp", "reminders", "brand_emails", "remember_fact", "live_data_add", "chief_asks", "schedule_work",
   "hand_to_chief", "daily_mail", "daily_brief", "briefing", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
-  "hand_to_worker", "worker_result", "land_pr", "land_status", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair"]);
+  "hand_to_worker", "worker_result", "land_pr", "land_status", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair", "ask_simone"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
@@ -391,7 +391,8 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, root, workspace: (tool, args) => workspace(tool, args, signal) });
   const work = () => worker ??= newWorker();
   let lander = null;
-  const land = () => lander ??= createChiefLand(workerDeps.land);
+  // An own repair is read by a model before it lands (scripts/chiefs/own-repair.mjs), on the same seat as the writer below.
+  const land = () => lander ??= createChiefLand({ judge: (prompt, ms) => writeOnSeat(prompt, ms), ...workerDeps.land });
   // ON-DEMAND BRIEFINGS: the chief's `briefing` tool only starts a row; the ids are kept here and run by drain() after the
   // chief's turn ends, while this tool server and the job's lease are still live (scripts/chiefs/briefing.mjs).
   const briefings = [];
@@ -450,11 +451,13 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     if (tool === "file_repair") return fileRepair(args, { workspace, signal, env, repair: workerDeps.repair ?? NIGHT_REPAIR });
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
-    // The Worker decides who and on whose words (Wren on a partner's turn, Walker on Scooter's; quoted words); only then does the Mac land.
+    // The Worker decides who and on whose words (Wren on a partner's turn, Walker on Scooter's; quoted words; or Wren's own
+    // repair, which carries none); only then does the Mac land. Simone's passed commit comes from the Worker, never the call.
     if (tool === "land_pr") {
       const allowed = await workspace("land_pr", args ?? {}, signal);
       if (allowed?.ok !== true) return allowed ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
-      return land().start({ pr: args?.pr, words: args?.words, repo: args?.repo });
+      return land().start({ pr: args?.pr, words: args?.words, repo: args?.repo,
+        own_repair: args?.own_repair === true, secondReadHead: allowed.second_read_head ?? null });
     }
     if (tool === "land_status") return checkedLocal(tool, () => land().status({ pr: args?.pr, repo: args?.repo }));
     // The Mac reads a working-folder file; the Worker decides type, size and folder on its bytes and uploads it.
