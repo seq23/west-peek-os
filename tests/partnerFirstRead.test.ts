@@ -307,9 +307,9 @@ describe("the reader ladder, through the real router", () => {
       expect((await runRow(out.runIds.at(-1)!))!.lane).toBe("anthropic");
       expect(await fellBack()).toMatch(/CHIEF_OFF/);
     } finally { api.restore(); await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_wren'").run(); }
-    // Bad output from the chief: the same mail is read again, plainly.
+    // Bad output from the chief twice (the read and its one repair): the same mail is read again, plainly.
     let n = 0;
-    api = claude(() => (n++ === 0 ? "Sure! I will handle it." : firstRead({ asks: ["Send the deck."] })));
+    api = claude(() => (n++ < 2 ? "Sure! I will handle it." : firstRead({ asks: ["Send the deck."] })));
     try {
       const out = await understand(withClaude({ AI: ai as unknown as Env["AI"] }), { subject: "deck", written: "Send the deck.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: "sequoia@westpeek.ventures" });
       expect(out.asks).toEqual(["Send the deck."]);
@@ -318,6 +318,23 @@ describe("the reader ladder, through the real router", () => {
     } finally { api.restore(); }
     expect(geminiCalls.length).toBe(before);
     expect(ai.run).not.toHaveBeenCalled();
+  });
+
+  it("a chief's answer in the wrong shape is asked for once more, so the chief still reads it", async () => {
+    await lever("MODERATE");
+    onTestFinished(async () => { await lever("FREE_ONLY"); });
+    const events = async () => (await t.db.prepare("SELECT COUNT(*) AS c FROM event_record WHERE event_type = 'CHIEF_READ_FELL_BACK'").first<{ c: number }>())!.c;
+    const before = await events();
+    let n = 0;
+    const api = claude(() => (n++ === 0 ? "Sure! I will handle it." : firstRead({ asks: ["Send the deck."] })));
+    try {
+      const out = await understand(withClaude(), { subject: "deck", written: "Send the deck.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: "sequoia@westpeek.ventures" });
+      expect(out.asks).toEqual(["Send the deck."]);
+      expect(api.bodies.length).toBe(2);
+      expect(api.bodies[1], "told what was wrong, still as the chief").toMatch(/last answer was refused/);
+      expect(api.bodies[1]).toMatch(/You are Wren/);
+      expect(await events()).toBe(before);
+    } finally { api.restore(); }
   });
 
   it("a plain first read (no chief) whose West Peek key is out of credit never sends seq.taylor's key", async () => {
