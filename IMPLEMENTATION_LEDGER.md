@@ -39,6 +39,13 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - Docs: https://developers.cloudflare.com/d1/worker-api/
   https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/
 
+## A merge seen before landing stands when GitHub cannot be read afterwards (2026-12-27)
+
+- `landWithTheYes` read the pull request again after `land`. When it was already merged and that second read failed, the
+  landing was reported as failed and spent a try. The merge seen first now stands and the live check decides.
+- `land` still runs on a merged pull request, because it does the deploy. Tested on synthetic data in
+  `tests/mergeGate.test.ts`; no live landing has exercised it: UNPROVEN.
+
 ## An unclear email card closes itself once its sender has our reply (2026-12-26)
 
 - An untagged "Unclear email" card stayed blocked after the email was answered: nothing closed it, and an email that

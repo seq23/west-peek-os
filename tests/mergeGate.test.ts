@@ -130,6 +130,14 @@ describe("landWithTheYes: refused, landed, or already merged", () => {
     const out = await landWithTheYes(base({ run: async () => ({ ok: false, output: "", tail: "merge failed" }), gate: () => ({ may: false, taken: true, why: "Scooter said stop" }) }) as never);
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("YES_TAKEN_BACK") });
   });
+
+  it("a merge seen before land ran still stands when GitHub cannot be read afterwards", async () => {
+    for (const ok of [true, false]) {
+      let reads = 0;
+      const out = await landWithTheYes(base({ state: async () => (reads++ ? null : { state: "MERGED", sha: "abc" }), run: async () => ({ ok, output: "", tail: "rate limit" }) }) as never);
+      expect(out).toMatchObject({ ok: true, merge_sha: "abc" });
+    }
+  });
 });
 
 describe("a landing that failed says what GitHub shows", () => {
