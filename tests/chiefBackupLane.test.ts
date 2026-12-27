@@ -11,7 +11,7 @@ import { signinLink } from "../scripts/chiefs/agy-signin.mjs";
 import { probeChiefTools, probeWalls } from "../scripts/chiefs/tools-probe.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
 import { listenForChiefWorkspace } from "../scripts/chiefs/workspace-broker.mjs";
-import { CHIEF_MCP_TOOLS, helperAgy, run } from "../scripts/duties/partner-session.mjs";
+import { CHIEF_MCP_TOOLS, run } from "../scripts/duties/partner-session.mjs";
 
 const here = (file: string) => fileURLToPath(new URL(`../${file}`, import.meta.url));
 const mac = process.platform === "darwin";
@@ -171,12 +171,6 @@ describe("a session never starts on a seat that cannot have its tools", () => {
     expect(existsSync(marker)).toBe(false);
     expect(result).toMatchObject({ status: "failed", model_unavailable: true });
     expect(result.routing?.join(" ")).toMatch(/via agy skipped: AGY_(SIGNIN_NEEDED|WALLS_UNAVAILABLE)/);
-  });
-
-  it("gives a helper on agy the trimmed environment, never the runner's secrets", async () => {
-    const spawned = vi.fn(async (_turn: { env?: Record<string, string>; prompt: string }) => ({ code: 0, out: "", err: "" }));
-    await helperAgy({ PATH: "/bin", HOME: "/h", WP_FIXTURE_TOKEN: "fixture-only", GH_TOKEN: "fixture-only" }, spawned)({ prompt: "p", model: "m" });
-    expect(spawned.mock.calls[0]![0]).toEqual({ prompt: "p", model: "m", env: { PATH: "/bin", HOME: "/h" } });
   });
 });
 

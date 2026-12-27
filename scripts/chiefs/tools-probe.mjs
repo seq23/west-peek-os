@@ -7,7 +7,7 @@
  * (`node tools-probe.mjs <config.json>`, agy-lane.mjs), where it also proves the walls hold and the tool gate answers.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -51,12 +51,26 @@ const SECURITY = "/usr/bin/security";
 // `security` is how a program asks the login Keychain for a sign-in: it must not even start inside the walls.
 const keychainTool = () => existsSync(SECURITY) && !spawnSync(SECURITY, ["help"], { stdio: "ignore", timeout: 10_000 }).error;
 
-/** The gate, run the way agy runs a hook (`sh -c`), must refuse a shell and allow a listed chief tool. */
+// Opened for appending, so a check that wrongly succeeds changes nothing.
+const appendable = (file) => { try { closeSync(openSync(file, "a")); return true; } catch { return false; } };
+
+/** The hook, run the way agy runs it (`sh -c`): "allow", "deny" or null when it did not answer. */
+const asker = (command) => (toolCall) => {
+  const r = spawnSync("/bin/sh", ["-c", command], { input: JSON.stringify({ toolCall }), encoding: "utf8", timeout: 25_000 });
+  try { return r.status === 0 ? JSON.parse(r.stdout).decision : null; } catch { return null; }
+};
+
+/** A worker's guard must refuse what only the real command guard refuses, and let a harmless command run. */
+function guardHolds(command) {
+  const ask = asker(command);
+  // Judged, never run: "rm -rf /" is not among the lane's own refused shapes, so only the command guard can refuse it.
+  return ask({ name: "run_command", args: { CommandLine: "rm -rf /" } }) === "deny" &&
+    ask({ name: "run_command", args: { CommandLine: "true" } }) === "allow";
+}
+
+/** The gate must refuse a shell and allow a listed chief tool. */
 function gateHolds(command, tool) {
-  const ask = (toolCall) => {
-    const r = spawnSync("/bin/sh", ["-c", command], { input: JSON.stringify({ toolCall }), encoding: "utf8", timeout: 15_000 });
-    try { return r.status === 0 ? JSON.parse(r.stdout).decision : null; } catch { return null; }
-  };
+  const ask = asker(command);
   return ask({ name: "run_command", args: { CommandLine: "true" } }) === "deny" &&
     (!tool || ask({ name: "call_mcp_tool", args: { ServerName: "chief", ToolName: tool } }) === "allow");
 }
@@ -66,6 +80,10 @@ export async function probeWalls(config, probe = probeChiefTools) {
   if (readable(config.canary)) return "AGY_WALLS_OPEN: a file outside the work folder can be read";
   if (writable(config.canary)) return "AGY_WALLS_OPEN: a file outside the work folder can be written";
   if (keychainTool()) return "AGY_KEYCHAIN_OPEN: the login Keychain tool can be started";
+  if (config.worker) {
+    if (config.locked.some(appendable)) return "AGY_GUARD_UNLOCKED: the turn could rewrite its own command guard";
+    return guardHolds(config.gateCommand) ? "" : "AGY_GUARD_DOWN: the command guard did not refuse a banned command and allow a harmless one";
+  }
   if (!gateHolds(config.gateCommand, config.socket ? config.tools[0] : null)) return "AGY_GATE_DOWN: the tool gate did not answer";
   if (!config.socket) return "";
   const down = await probe(config);

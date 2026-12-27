@@ -136,3 +136,8 @@ export function landOne(input: {
   job: { property_host?: string | null; card?: { id?: string | null } | null };
   read?: (input: Parameters<typeof landingReads>[0]) => Promise<LandingReading>;
 }): Promise<{ ok: boolean; output?: string; merge_sha?: string; reason?: string; waits_seconds?: number }>;
+export function spawnAgyWalled(
+  turn: { prompt: string; cwd?: string; addDirs?: readonly string[]; signal?: AbortSignal; phase?: string },
+  model: string,
+  run?: (turn: { prompt: string; model: string; cwd?: string; addDirs?: readonly string[]; signal?: AbortSignal }, options: { deny: string[] }) => Promise<{ code: number; out: string; err: string; toolsMissing?: string }>,
+): Promise<{ code: number; out: string; err: string; toolsMissing?: string }>;

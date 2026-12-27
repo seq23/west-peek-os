@@ -157,7 +157,7 @@ export function createChiefWorker(job, signal, deps) {
       if (r.stopped || live.aborted) return { status: "failed", reason: r.stopped ?? "the session ended before the worker finished" };
       if (r.servedBy === "none") return { status: "failed", reason: `neither Claude nor Codex could take it: ${String(r.err ?? "").trim().slice(0, 600)}` };
       if (r.servedBy === "claude" && deps.brainSpent?.(r)) return { status: "failed", reason: "Claude is out of usage and Codex could not take it" };
-      if (r.code !== 0) return { status: "failed", reason: `${r.servedBy === "codex" ? "Codex" : "Claude"} exited before producing an answer` };
+      if (r.code !== 0) return { status: "failed", reason: `${{ codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude"} exited before producing an answer` };
       const answer = readWorkerAnswer(deps.readResult(resultPath));
       return answer.status === "done" ? { ...answer, served_by: r.servedBy } : answer;
     }, () => ({ status: "failed", reason: "the worker stopped unexpectedly" }))
