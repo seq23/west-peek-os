@@ -257,6 +257,10 @@ export async function sweepInfoInbox(env: Env, now: Date, fetchImpl: typeof fetc
       try {
         await handleInboundEmail({ from: addressIn(meta.header("from")), to: own, headers, raw: new Blob([bytes as BlobPart]).stream(), rawSize: bytes.byteLength }, env, { fromFirmMailbox: true });
         out.push({ id: meta.id, did: "worked" });
+        // A partner's yes here approved nothing: they are told once (infoYesNotice.ts). Never holds up the mail.
+        await import("./infoYesNotice")
+          .then((m) => m.tellPartnerYesNotCounted(env, { headers, raw: seenByGoogle.raw, own }))
+          .catch((err) => console.error("the yes-not-counted notice failed; the email itself was worked", err));
       } catch (err) {
         // The door has already put it on the desk (`raiseUnreadMail`); one bad email never holds up the next.
         out.push({ id: meta.id, did: `could not be worked: ${err instanceof Error ? err.message.slice(0, 120) : "unknown"}` });
