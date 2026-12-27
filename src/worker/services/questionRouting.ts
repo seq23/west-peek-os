@@ -91,7 +91,8 @@ export function parseQuestionAnswer(outputText: string | null | undefined): { co
   if (!read || !read.confident) {
     return {
       confident: false,
-      ...(read?.asks_where_it_stands ? { asksWhereItStands: true } : {}),
+      // Read and said no is false; nothing read is absent, and only then does the caller fall back.
+      ...(read ? { asksWhereItStands: read.asks_where_it_stands } : {}),
       answer: null,
       reason: reason || (text ? `could not read a confident answer. Raw: "${text.slice(0, 200)}"` : "the model returned nothing"),
     };
@@ -193,5 +194,5 @@ export async function answerQuestionForCard(
     };
   }
   const out = await answer(env, { ...input, employee: emp });
-  return { employeeName: emp.name, employeeId: emp.id, confident: out.confident, answer: out.confident ? out.answer : null, reason: out.reason, aiRunId: out.aiRunId, asksWhereItStands: out.asksWhereItStands === true };
+  return { employeeName: emp.name, employeeId: emp.id, confident: out.confident, answer: out.confident ? out.answer : null, reason: out.reason, aiRunId: out.aiRunId, asksWhereItStands: out.asksWhereItStands };
 }

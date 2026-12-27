@@ -91,6 +91,8 @@ import { handleChiefAccounts, handleChiefGoogleCallback } from "./services/chief
 import { handleChiefSettings } from "./services/chiefSettingsRoute";
 import { handleEmergencyKey } from "./services/emergencyKey";
 import { handleChiefTool } from "./services/chiefTools";
+import { runMailBundle } from "./services/chiefMailBundle";
+import { runLookAhead } from "./services/chiefLookAhead";
 import { handleChiefSignInDone, handleChiefSites, handlePendingChiefSignIns } from "./services/chiefSites";
 import { handleDecideChiefApproval, handleOpenChiefApproval } from "./services/chiefApprovals";
 import { handleChiefMessages } from "./services/partnerSession";
@@ -1762,5 +1764,8 @@ export default {
           console.error("scheduled tick failed", err);
         }),
     );
+    // Each on its own branch (26 Dec 2026): neither waits for a job or a daily session to finish.
+    ctx.waitUntil(runMailBundle(env, new Date()).catch((err) => console.error("mail bundle tick failed", err)));
+    ctx.waitUntil(runLookAhead(env, new Date()).catch((err) => console.error("look-ahead tick failed", err)));
   },
 } satisfies ExportedHandler<Env>;
