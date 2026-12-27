@@ -216,13 +216,17 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
 
   it("does not wait on her when the ask cannot be made: names that cannot be read send the email at once", async () => {
     await pastWren("Refused card");
-    const real = env.WP_OS_DB.prepare.bind(env.WP_OS_DB);
-    const broken = vi.spyOn(env.WP_OS_DB, "prepare").mockImplementation((sql: string) => {
-      if (sql.includes("FROM lp_record r WHERE")) throw new Error("D1 unavailable");
-      return real(sql);
-    });
-    await sendHeldStuckAlarms(env, at(AFTER_WREN));
-    broken.mockRestore();
+    const blind = {
+      ...env,
+      WP_OS_DB: new Proxy(env.WP_OS_DB, {
+        get(target, key) {
+          if (key === "prepare") return (sql: string) => { if (sql.includes("FROM lp_record r WHERE")) throw new Error("table unreadable"); return target.prepare(sql); };
+          const value = Reflect.get(target, key) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    } as Env;
+    await sendHeldStuckAlarms(blind, at(AFTER_WREN));
     expect(asks(), "nothing crosses to her door unmasked").toHaveLength(0);
     expect(alarms()).toHaveLength(1);
     expect(alarms()[0]!.text).toContain("Simone's step could not run (SIMONE_ASK_NAMES_UNREADABLE)");
