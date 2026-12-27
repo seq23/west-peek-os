@@ -31,6 +31,7 @@ import { partnerWrote } from "./chiefLand";
 import { OS_REPO, WEB_PROPERTIES } from "@shared/intake/webPropertyChange";
 import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
+import { asksTheOwner, ownerAskRefusal } from "./ownerAsk";
 import { passStuckCard } from "./workSweep";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
@@ -820,6 +821,12 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const note = input.args as { what?: unknown; summary?: unknown; points?: unknown; details?: unknown };
       const said = [note.what, note.summary, ...(Array.isArray(note.points) ? note.points : []), note.details].filter((t): t is string => typeof t === "string" && !!t.trim());
       if (said.length && await asksToTurnBrandSendingOn(ctx.env, { words: said.join("\n") })) return refused(BRAND_ASK_REFUSED, 409);
+      // A note to Sequoia that asks for permission is read the same way as a question (ownerAsk.ts). A stuck notice to
+      // the developer is not a permission ask and always goes, model or no model.
+      if (said.length && Array.isArray(to) && to.some(asksTheOwner) && !await stuckNoticeToDeveloper(ctx.env, chief, input, to)) {
+        const held = await ownerAskRefusal(ctx.env, { words: said.join("\n") }, { chief, objectType: "subscription_seat_run", objectId: input.run_id });
+        if (held) return refused(held, 409);
+      }
       const result = await tellPartner(ctx.env, chief, card ?? input.run_id, input.args);
       return reply(result, result.ok ? 200 : 400);
     }
@@ -879,7 +886,9 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     if (input.tool === "chief_asks") {
       const mutating = input.args.op !== "list" && input.args.op !== "due";
       if (mutating) {
-        if (!chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
+        // A chief's own follow-up log never waits on a partner's yes (26 Dec 2026: "the log refused without a partner's
+        // yes"), a hand-off turn included. Dropping an ask still does: a hand-off must not lose a partner's request.
+        if (input.args.op === "cancel" && !chiefMayChange(chief, await turnSource(ctx.env, input))) return refused("PARTNER_YES_REQUIRED", 403);
         const bound = await bindYes(ctx.env, chief, input, { tool: "chief_asks", ...input.args });
         if (bound.refusal) return refused(bound.refusal, 403);
         const result = await handleChiefAsksOp(ctx.env, chief, input.args);

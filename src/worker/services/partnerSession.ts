@@ -54,6 +54,7 @@ import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine } from "./brandSendAsk";
+import { ASK_ALREADY_LIVE, ASK_UNREAD, asksTheOwner, ownerAskRefusal } from "./ownerAsk";
 import { chiefDailySpendSummary } from "./execEmail";
 import { companyFactsBlock } from "./chiefWrites";
 
@@ -160,9 +161,15 @@ export async function saveSessionAsk(env: Env, runId: string, input: { words: st
   if (status === "QUESTION" && options.length < 2) return { ok: false, code: "QUESTION_NEEDS_TWO_OPTIONS" };
   // Brand emails are on by default (brandSendAsk.ts): a question whose yes would turn them on is never saved.
   if (status === "QUESTION" && await asksToTurnBrandSendingOn(env, { words, why: input.why, options })) return { ok: false, code: BRAND_ASK_REFUSED };
-  const row = await env.WP_OS_DB.prepare("SELECT work_card_id, report_json FROM partner_session WHERE current_run_id = ?1")
-    .bind(runId).first<{ work_card_id: string; report_json: string | null }>();
+  const row = await env.WP_OS_DB.prepare(`SELECT s.work_card_id, s.report_json, s.source, s.requested_by, c.requested_by_email, c.owner_id
+      FROM partner_session s JOIN work_card c ON c.id = s.work_card_id WHERE s.current_run_id = ?1`)
+    .bind(runId).first<{ work_card_id: string; report_json: string | null; source: PartnerSessionRow["source"]; requested_by: string; requested_by_email: string | null; owner_id: string | null }>();
   if (!row) return { ok: false, code: "CHIEF_LEASE_ENDED" };
+  // What may still be asked of Sequoia is a model's reading (ownerAsk.ts). A held question is never saved.
+  if (status === "QUESTION" && asksTheOwner(sessionAsker(row, row))) {
+    const held = await ownerAskRefusal(env, { words, why: input.why, options }, { chief: row.owner_id ?? "chief", objectType: "work_card", objectId: row.work_card_id });
+    if (held) return { ok: false, code: held };
+  }
   let report: SavedSessionReport = {};
   try { report = JSON.parse(row.report_json ?? "{}") ?? {}; } catch { report = {}; }
   const asks = mergeAsks(report.asks ?? [], [{ words, status, why: (input.why ?? "").trim().slice(0, 900), options }]);
@@ -819,6 +826,25 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (off && !report.reply?.includes(off)) report.reply = [report.reply?.trim(), off].filter(Boolean).join("\n\n");
     // Nothing but the ruled question: a finished turn, so the card is not stopped for having no ask marked done.
     ruled = brandAsks.size === report.asks.length;
+  }
+  // NO PERMISSION QUESTION TO SEQUOIA (26 Dec 2026, ownerAsk.ts): a choice that can be undone, or "did you approve what
+  // is live", goes back to the session as its own work; unread, it is not sent and not done, and climbs from there.
+  if (asksTheOwner(sessionAsker(card, row))) {
+    const held = new Map<SessionAsk, string>();
+    for (const a of report.asks) {
+      if (a.status !== "QUESTION") continue;
+      const code = await ownerAskRefusal(env, a, { chief: card.owner_id ?? "chief", objectType: "work_card", objectId: card.id });
+      if (code) held.set(a, code);
+    }
+    report.asks = report.asks.map((a) => {
+      const code = held.get(a);
+      if (!code) return a;
+      if (code === ASK_UNREAD) return { ...a, status: "NOT_DONE" as const, why: "not sent: no model could read whether this needs a partner, so nothing was done", options: [] };
+      // This line is read by the next run and by the partner in the progress list, so it is written for both.
+      const how = code === ASK_ALREADY_LIVE ? "Checking the records: it stays live unless it is doing harm, and what was found gets logged."
+        : `Deciding this without asking (${a.options.join(" / ")}): the recommended option is taken and logged.`;
+      return { ...a, status: "IN_PROGRESS" as const, why: how.slice(0, 900), options: [] };
+    });
   }
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the

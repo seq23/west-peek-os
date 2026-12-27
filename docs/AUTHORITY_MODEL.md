@@ -105,6 +105,21 @@ route through `authorize()`), self-tests its
 own detection against synthetic violations, and verifies the generated seed SQL is
 current.
 
+### What still reaches Sequoia (both chiefs, 26 Dec 2026)
+
+Her ruling: Wren and Walker take care of things themselves. A question saved for her (`save_ask`, or `QUESTION` in the
+session report) and a `tell_partner` note to her are first read by a model (`src/worker/services/ownerAsk.ts`). It
+reaches her only for: money or deleting live records; a sign-in, password or code; a legal decision or LP or brokerage
+email; price talks, a brand lock-in or the fund deck; a change to the agents' own limits or safety checks; a security
+problem or a site that is down; a send that still needs her yes (the outgoing gates are unchanged). A choice that can
+be undone, or "did you approve this thing that is already live", is refused: the chief takes her own recommended
+option, or reads the records and keeps it live unless it does harm, and logs it. With no model reading, nothing is
+saved or sent and the item stays not done. Asks to Scooter are not read and not changed, and the stuck notice to the
+developer goes without a read. Each hold is recorded as `chief.owner_ask_held`.
+
+The chiefs' follow-up ledger (`chief_asks`) logs, reminds and completes on any turn, a scheduled or handed-off one
+included; only cancelling needs a partner's turn.
+
 ### A chief's new email (Wren and Walker, 25 Dec 2026)
 
 Real mail, not the simulated adapter: `chiefCorrespondence.ts` sends it through Gmail. A chief may prepare one from
