@@ -19,7 +19,7 @@ describe("the chiefs' recorded replies", () => {
   });
 
   it("covers both chiefs and builds each prompt the way a live turn does", () => {
-    expect([...new Set(CASES.map((c) => c.chief))].sort()).toEqual(["walker", "wren"]);
+    expect([...new Set(CASES.map((c: { chief: string }) => c.chief))].sort()).toEqual(["walker", "wren"]);
     for (const testCase of CASES) expect(promptFor(testCase)).toContain(testCase.request);
     expect(promptFor(CASES[0]!)).toContain(CASES[0]!.memory);
   });
