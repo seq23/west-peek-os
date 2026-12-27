@@ -64,6 +64,7 @@
     "vault:init": "node scripts/vault/vault.mjs init",
     "vault:remove": "node scripts/vault/vault.mjs remove",
     "vault:run": "node scripts/vault/vault.mjs run --",
+    "chiefs:eval:record": "node scripts/vault/vault.mjs run -- npx vite-node --config vitest.config.ts scripts/chiefs/eval.mjs record",
     "vault:set": "node scripts/vault/vault.mjs set",
     "vault:status": "node scripts/vault/vault.mjs status",
     "vault:sync:cloudflare": "node scripts/vault/vault.mjs sync:cloudflare",
