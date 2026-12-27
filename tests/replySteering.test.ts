@@ -8,6 +8,7 @@ import { standingSteer, startThread, steerFromReply } from "../src/worker/servic
 import { steerFor } from "../src/worker/services/instruction";
 import { INTAKE_MAILBOX, triggersIn } from "../src/shared/intake/emailTriggers";
 import type { Actor } from "../src/worker/services/authorize";
+import { appendEvent } from "../src/worker/events";
 
 /**
  * A REPLY STEERS THE WORK, AND A QUOTE STEERS NOTHING (17 Sep 2026).
@@ -471,26 +472,36 @@ describe("a voice note on a partner's reply is his words (wc_c548d043, 15 Nov 20
   });
 });
 
-describe("a partner is never left in silence on a long job (wc_bd8b68cb, 15 Nov 2026)", () => {
-  it("a reply that starts a run is told when to expect it, once per email, and told once more if that time passes", async () => {
-    const { tellSlipped } = await import("../src/worker/services/partnerProgress");
+describe("no 'started' or 'taking longer' note, and no record of one (owner, Dec 2026)", () => {
+  it("a reply that starts a run is kept once; no progress mail and no told record, and an old unsent record never brings a late note", async () => {
+    const { tellSlipped, tellStarted } = await import("../src/worker/services/partnerProgress");
     const cardId = "wc_progress_test";
     await env.WP_OS_DB.prepare("INSERT INTO work_card (id, title, kind, owner_type, owner_id, state, firm_scope, created_by) VALUES (?1, 'Walker: West Peek Productions this month (2099-02)', 'PROGRESS_TEST', 'AI', 'aie_walker', 'OPEN', 'west-peek', 'system:test')").bind(cardId).run();
     const { token } = await startThread(env, { objectType: "work_card", objectId: cardId, cardKind: "PROGRESS_TEST", employee: "Walker", to: "scooter@westpeek.ventures", subject: "Walker: November", firmScope: "west-peek" });
-    const reply = (messageId: string) => steerFromReply(env, { fromHeader: SCOOTER_FROM, authenticationResults: GOOD_AUTH, subject: "Re: Walker: November", raw: gmailReply("Can you check these 59 past clients today?", "the note"), inReplyTo: threadReference(token), references: null, emlKey: null, messageId });
+    // Mail that WOULD go: without this a "no mail" check passes on a switched-off mail door.
+    const sent: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(url).includes("resend.com")) return real(url, init);
+      sent.push(String((JSON.parse(String(init?.body)) as { subject: string }).subject));
+      return new Response(JSON.stringify({ id: "re_progress_test" }), { status: 200 });
+    }) as typeof fetch;
+    const mailOn = { ...env, WP_OS_AI_EMAIL_PARTNERS: "enabled", RESEND_API_KEY: "re_test", WP_OS_EMAIL_FROM: "os@joinwestpeek.com" } as Env;
+    const reply = (messageId: string) => steerFromReply(mailOn, { fromHeader: SCOOTER_FROM, authenticationResults: GOOD_AUTH, subject: "Re: Walker: November", raw: gmailReply("Can you check these 59 past clients today?", "the note"), inReplyTo: threadReference(token), references: null, emlKey: null, messageId });
     const count = async (type: string) => Number((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = ?2").bind(cardId, type).first<{ n: number }>())!.n);
-    await reply("progress-1@mail.gmail.com");
-    await reply("progress-1@mail.gmail.com");
-    expect(await count("work_card.partner_told_started"), "one note for the email he sent, however often it is read").toBe(1);
-    const started = JSON.parse((await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.partner_told_started'").bind(cardId).first<{ payload_json: string }>())!.payload_json) as { expect_by: string; thread: string };
-    expect(started.thread, "on his own thread").toBe(token);
-    // Before the promised time nothing more is said; after it, once.
-    await tellSlipped(env, new Date(Date.parse(started.expect_by) - 60_000));
-    expect(await count("work_card.partner_told_slipped")).toBe(0);
-    await tellSlipped(env, new Date(Date.parse(started.expect_by) + 60_000));
-    await tellSlipped(env, new Date(Date.parse(started.expect_by) + 120_000));
-    expect(await count("work_card.partner_told_slipped"), "one 'taking longer' note, never a stream").toBe(1);
-    // A finished card is not chased.
-    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(cardId).run();
+    try {
+      expect((await reply("progress-1@mail.gmail.com")).steered, "the work is taken").toBe(true);
+      await reply("progress-1@mail.gmail.com");
+      expect(await count("work_card.partner_told_started"), "no note was sent, so nothing says one was").toBe(0);
+      expect(await tellStarted(mailOn, { cardId, partnerEmail: "scooter@westpeek.ventures", thread: token, messageId: "progress-2@mail.gmail.com" })).toBe(false);
+      // A record from before this change: it says started, its time has just passed, and no mail ever went. The card is open.
+      await appendEvent(env, { eventType: "work_card.partner_told_started", actorType: "system", actorId: "partner_progress", objectType: "work_card", objectId: cardId, firmScope: "west-peek", payload: { key: "old", to: "scooter@westpeek.ventures", thread: token, expect_by: "2099-02-01T00:00:00.000Z", sent: false } });
+      expect(await tellSlipped(mailOn, new Date("2099-02-02T00:00:00Z"))).toBe(0);
+      expect(await count("work_card.partner_told_slipped"), "no catch-up note").toBe(0);
+      expect(sent, "no progress mail of either kind").toEqual([]);
+    } finally {
+      globalThis.fetch = real;
+      await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(cardId).run();
+    }
   });
 });

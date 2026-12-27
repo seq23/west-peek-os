@@ -348,7 +348,7 @@ async function resolveQuestion(env: Env, card: CardRow, actorId: string, how: st
 export async function tellPartner(
   env: Env,
   input: { kind: OwnerMailKind; cardId: string; to: Partner; label: string; line: string; subjectTail: string; onThread?: string | null },
-): Promise<{ sent: boolean; threadToken?: string | null }> {
+): Promise<{ sent: boolean; held?: true; threadToken?: string | null }> {
   const card = await readCard(env, input.cardId);
   if (!card) return { sent: false };
   return sendPartnerEmail(env, {

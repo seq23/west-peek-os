@@ -1087,15 +1087,18 @@ async function handleReplyOnClosedCard(
    */
   const askedForBuild = wordsRead?.source === "MODEL" && wordsRead.door === "BUILD" && wordsRead.kind !== "STOP";
   if (askedForBuild) {
-    await tellPartnerAboutClosedCard(env, card, partner, thread, "build");
+    const out = await tellPartnerAboutClosedCard(env, card, partner, thread, "build");
+    // Held for the Notifications page is not an email: only a note that left counts as telling them.
+    const told = out.sent && !out.held;
+    const how = told ? "partner told" : out.held ? "not emailed: the note to the partner is on the Notifications page" : "the note to the partner did NOT go";
     await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
-      .bind(`wcn_${crypto.randomUUID()}`, card.id, partner.firmUserId, keptWords(`[NEW REQUEST AFTER DONE — no build opened; partner told] ${written}`), card.firm_scope)
+      .bind(`wcn_${crypto.randomUUID()}`, card.id, partner.firmUserId, keptWords(`[NEW REQUEST AFTER DONE — no build opened; ${how}] ${written}`), card.firm_scope)
       .run();
     await notifyPartners(env, {
       kind: "MEETING",
       severity: "WARNING",
       title: `A new request arrived on "${card.title.slice(0, 60)}", which is already closed`,
-      body: `${partner.fullName} asked for new work on a finished card and no build could open from it: "${written.slice(0, 300)}". He has been told to send it as a new email.`,
+      body: `${partner.fullName} asked for new work on a finished card and no build could open from it: "${written.slice(0, 300)}". ${told ? "He has been told to send it as a new email." : "No email has told them to send it as a new email."}`,
       objectType: "work_card",
       objectId: card.id,
       dedupeKey: `work_card:${card.id}:request_after_done:${emlKey ?? thread.token}`,
@@ -1148,7 +1151,7 @@ async function handleReplyOnClosedCard(
         `wcn_${crypto.randomUUID()}`,
         card.id,
         partner.firmUserId,
-        `[Answered after DONE] ${routed.employeeName} replied directly, without reaching you again: "${routed.answer}"`.slice(0, 4000),
+        `${answeredNoteLead(routed.employeeName, sent)}: "${routed.answer}"`.slice(0, 4000),
         card.firm_scope,
       )
       .run();
@@ -1212,13 +1215,13 @@ async function handleReplyOnClosedCard(
  * THE ONE EMAIL BACK FOR A REPLY ON A FINISHED CARD THAT NOTHING COULD ACT ON (16 Nov 2026). Plain words: what
  * happened, and the one thing to do. A new email to the OS mailbox is the door that always opens a job.
  */
-async function tellPartnerAboutClosedCard(env: Env, card: ClosedCardRow, partner: Partner, thread: EmailThreadRow, why: "build" | "question"): Promise<void> {
+async function tellPartnerAboutClosedCard(env: Env, card: ClosedCardRow, partner: Partner, thread: EmailThreadRow, why: "build" | "question"): Promise<{ sent: boolean; held?: true }> {
   const job = card.title.replace(/^Change [^:]+:\s*/, "").replace(/^"|"$/g, "").slice(0, 70);
   const line =
     why === "build"
       ? `Your email came in as a reply to an older job ("${job}") that is already closed, so nothing started from it. To start it, send the same message as a new email to os@joinwestpeek.com (not a reply), and ${chiefOfStaffFor(partner.fullName)} will read it and get it to the right person. Sequoia has a copy too.`
       : `Your email came in as a reply to an older job ("${job}") that is already closed, and we could not answer it from that job, so Sequoia has it and will reply. If it is a new request, send it as a new email to os@joinwestpeek.com (not a reply) and it will start right away.`;
-  await (await import("./handOff")).tellPartner(env, { kind: "request_unplaced", cardId: card.id, to: partner, label: why === "build" ? "Not started yet" : "One question", line, subjectTail: why === "build" ? "send as a new email" : "with Sequoia", onThread: thread.token });
+  return (await import("./handOff")).tellPartner(env, { kind: "request_unplaced", cardId: card.id, to: partner, label: why === "build" ? "Not started yet" : "One question", line, subjectTail: why === "build" ? "send as a new email" : "with Sequoia", onThread: thread.token });
 }
 
 /** The marker a relayed partner-message reply carries on its card; the dedupe reads it. */
@@ -1327,7 +1330,7 @@ async function sendClosedCardAnswer(
   askedText: string,
   routed: QuestionAnswerResult,
   thread: EmailThreadRow,
-): Promise<{ sent: boolean; reason: string }> {
+): Promise<{ sent: boolean; held?: boolean; previewed?: boolean; reason: string }> {
   if (!routed.employeeName || !routed.answer) return { sent: false, reason: "nothing to send" };
 
   const routedBy = await routedByFor(env, card.assigned_from_card_id, routed.employeeName);
@@ -1362,7 +1365,15 @@ async function sendClosedCardAnswer(
     what,
     replyOnThread: thread.token,
   });
-  return { sent: out.sent, reason: out.reason };
+  return { sent: out.sent, held: out.held === true, previewed: out.previewed, reason: out.reason };
+}
+
+/** How the card's note opens: "replied" only when an email left (held for the Notifications page is not an email). */
+function answeredNoteLead(employee: string, out: { sent: boolean; held?: boolean; previewed?: boolean; reason: string }): string {
+  if (out.held) return `[Answer after DONE, not emailed] ${employee} answered; it is on the Notifications page`;
+  if (out.sent) return `[Answered after DONE] ${employee} replied directly, without reaching you again`;
+  if (out.previewed) return `[Answer after DONE, not sent yet] ${employee} answered; it is waiting for approval`;
+  return `[Answer after DONE, NOT sent] ${employee} answered, but no email went (${out.reason})`;
 }
 
 // ── The standing steer a recurring duty reads before it runs ──────────────────────────────────

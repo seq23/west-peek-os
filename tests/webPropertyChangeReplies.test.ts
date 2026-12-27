@@ -57,6 +57,8 @@ vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteS
 
 let t: TestDb;
 let env: Env;
+/** An address the stand-in mail door refuses, for the one test where his email does not go. */
+let failSendTo: string | null = null;
 const sent: Array<{ to: string; subject: string; text: string; toAll?: string[]; cc?: string[] }> = [];
 seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text, toAll: [n.to], cc: [] }));
 
@@ -212,6 +214,7 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string; cc?: string[] };
+      if (failSendTo && body.to.includes(failSendTo)) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: 500 });
       sent.push({ to: body.to[0]!, subject: body.subject, text: body.text, toAll: body.to, cc: body.cc ?? [] });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
@@ -1415,7 +1418,34 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     const hers = sent.slice(before).filter((m) => m.to === SEQUOIA);
     expect(hers).toHaveLength(1);
     expect(hers[0]!.text).toContain("Porter did not know and told him the answer would come by email. Nobody has answered it yet: please answer him directly.");
-    expect(String((await card(q.id)).description)).toMatch(/not answered: told it is still open, Sequoia was told/);
+    // Her notice is kept for the Notifications page, not emailed: the card says which, never "was told".
+    const recorded = String((await card(q.id)).description);
+    expect(recorded).toMatch(/not answered: told it is still open, it is on Sequoia's Notifications page, by email on the card's thread/);
+    expect(recorded).not.toMatch(/Sequoia was told/);
+  });
+
+  it("PREVIEW: when the email to him does not go, nothing says he was told (27 Dec 2026)", async () => {
+    await ageEarlierCards(); // the loop guard counts the cards this file opened in the last hour
+    const q = await atPreview("preview Q7 unsent");
+    const before = sent.length;
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'PAUSED' WHERE id IN ('aie_walker', 'aie_wren')").run();
+    failSendTo = SCOOTER;
+    try {
+      await replyFrom(SCOOTER, "How would you recognise a returning visitor, for certain?", await q.token());
+      await tickFor(q.id);
+    } finally {
+      failSendTo = null;
+      await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_walker', 'aie_wren')").run();
+    }
+    expect(sent.slice(before).filter((m) => m.to === SCOOTER), "nothing left for him").toHaveLength(0);
+    const hers = sent.slice(before).filter((m) => m.to === SEQUOIA);
+    expect(hers).toHaveLength(1);
+    expect(hers[0]!.text).toContain("Porter did not know, and no email has told him so.");
+    expect(hers[0]!.text).not.toMatch(/told him the answer would come/);
+    const said = String((await card(q.id)).description);
+    expect(said).toMatch(/not answered: still open, and no email has told them that, it is on Sequoia's Notifications page/);
+    expect(said).toContain("(the email did not go:");
+    expect(said).not.toMatch(/told it is still open|by email on the card's thread/);
   });
 
   it("PREVIEW: a question riding on changes is answered by email AND the rebuild is queued, never one without the other (18 Nov 2026)", async () => {

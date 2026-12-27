@@ -10,7 +10,14 @@ import { partnerByEmail } from "../../shared/registry/partners";
  * until the note. Now a reply that starts a run gets one short note on his own thread, "started, expect it by …",
  * and, if the card is still not finished then, one more saying it is taking longer and the new time. Never more:
  * the block email, the preview and the finished note are their own messages.
+ *
+ * RETIRED 27 Dec 2026 ("i do not want all these emails i want wren and walker to take care of things themselves").
+ * Neither note ever went out: each carried one section, the email check asks for two, and the card was still written
+ * as if the partner had been told. Both are off behind PROGRESS_NOTES_ON: nothing is sent and nothing is recorded,
+ * so old rows start no follow-up. Bringing them back means making them really send (two labelled sections,
+ * `shared/email/execEmail.ts`) and recording and following up only a note that was sent.
  */
+export const PROGRESS_NOTES_ON: boolean = false;
 
 /** How long a run a reply started is promised to take, and how much later the second promise is. */
 export const STARTED_EXPECT_HOURS = 2;
@@ -56,6 +63,7 @@ async function send(env: Env, cardId: string, to: Partner, line: string, thread:
 
 /** His reply started a run: one note on his thread, once per email. */
 export async function tellStarted(env: Env, input: { cardId: string; partnerEmail: string; thread: string | null; messageId: string | null; now?: Date }): Promise<boolean> {
+  if (!PROGRESS_NOTES_ON) return false;
   const partner = partnerByEmail(input.partnerEmail);
   if (!partner) return false;
   const key = input.messageId ?? `${input.cardId}:${(input.now ?? new Date()).toISOString().slice(0, 13)}`;
@@ -69,6 +77,7 @@ export async function tellStarted(env: Env, input: { cardId: string; partnerEmai
 
 /** A promised time passed with the card still running: one more note each, with the new time. Read by the sweep. */
 export async function tellSlipped(env: Env, now: Date): Promise<number> {
+  if (!PROGRESS_NOTES_ON) return 0;
   const due = (await env.WP_OS_DB.prepare(
     `SELECT e.id, e.object_id AS card_id, e.payload_json
        FROM event_record e JOIN work_card c ON c.id = e.object_id

@@ -3951,29 +3951,33 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       ? noBuild ? QUESTION_OPEN_NO_BUILD : QUESTION_STILL_OPEN
       : "Good question — I don't know that one for certain, so I've passed it to Sequoia rather than guess. The work carries on with my recommendations in the meantime; nothing goes live until you approve the preview.";
   const sent = await sendQuestionAnswer(env, card, question, { ...routed, employeeName: routed.employeeName ?? PORTER_NAME, answer }, standing.length || !row ? standing : [jobPhaseLine(row)], open);
+  // What is recorded follows what left: an email held for the Notifications page, or refused, told nobody by email.
+  const emailed = sent.sent && !sent.held;
+  let flagged = "";
   if (!known && !fromCard && (!open || (noBuild && !handed))) {
     // "PASSED TO SEQUOIA" MEANS SHE IS TOLD WHERE SHE READS: an email on the card, not only a line in the app
     // (13 Nov 2026: the in-app notice alone reached nobody). The partner named by the registry, never typed here.
-    await tellPartner(env, {
+    const out = await tellPartner(env, {
       kind: "question",
       cardId: card.id,
       to: PREVIEW_PARTNER,
       label: "A question Porter could not answer",
-      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know and told him ${open ? "the answer would come by email" : "it was passed to you"}. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
+      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know${emailed ? ` and told him ${open ? "the answer would come by email" : "it was passed to you"}` : ", and no email has told him so"}. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
       subjectTail: "question",
     });
+    flagged = out.held ? "it is on Sequoia's Notifications page" : out.sent ? "Sequoia was told" : "the email to Sequoia did not go";
     await notifyQuietly(env, {
       kind: "MEETING",
       severity: "INFO",
       title: `A question from ${card.requested_by_email ?? "a partner"} Porter could not answer`,
-      body: `On "${card.title.slice(0, 80)}": "${question.slice(0, 300)}". Porter told them he would pass it to you; the work carries on with the recommendations.`,
+      body: `On "${card.title.slice(0, 80)}": "${question.slice(0, 300)}". ${emailed ? "Porter told them he would pass it to you" : "No email has told them it is with you"}; the work carries on with the recommendations.`,
       objectType: "work_card",
       objectId: card.id,
       firmUserId: PREVIEW_PARTNER.firmUserId,
       dedupeKey: `work_card:${card.id}:question:${question.slice(0, 40)}`,
     });
   }
-  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? `not answered: told it is still open, ${handed ? "handed to the chief of staff to answer" : noBuild ? "Sequoia was told" : "it comes with the next preview"}` : "Porter could not answer with confidence; Sequoia was told"}${sent.sent ? ", by email on the card's thread" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
+  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? `not answered: ${emailed ? "told it is still open" : "still open, and no email has told them that"}, ${handed ? "handed to the chief of staff to answer" : noBuild ? flagged : "it comes with the next preview"}` : `Porter could not answer with confidence; ${flagged}`}${sent.held ? " (on the Notifications page, not emailed)" : sent.sent ? ", by email on the card's thread" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
   await appendEvent(env, {
     eventType: "work_card.question_answered_mid_flow",
     actorType: "ai_employee",
@@ -4393,7 +4397,12 @@ async function handleQuestionNeedsReply(
   }
 
   const sent = await sendQuestionAnswer(env, card, senderMessage, routed);
-  await appendFinding(env, card.id, `${routed.employeeName} answered your question directly, without reaching the Mac: "${routed.answer.slice(0, 300)}"`);
+  const answered = sent.held
+    ? "answered your question on the Notifications page (not emailed)"
+    : sent.sent
+      ? "answered your question directly, without reaching the Mac"
+      : `has an answer to your question, but no email went (${sent.reason}), so it has not reached you`;
+  await appendFinding(env, card.id, `${routed.employeeName} ${answered}: "${routed.answer.slice(0, 300)}"`);
   await env.WP_OS_DB.prepare(
     `UPDATE work_card
         SET state = 'CANCELLED', next_action = NULL, lease_until = NULL,
@@ -4444,7 +4453,7 @@ async function sendQuestionAnswer(
   routed: QuestionAnswerResult,
   standing: readonly string[] = [],
   stillOpen = false,
-): Promise<{ sent: boolean; reason: string; failed?: boolean }> {
+): Promise<{ sent: boolean; held?: boolean; reason: string; failed?: boolean }> {
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   const partner = to ? partnerByEmail(to) : null;
   if (!partner || !routed.employeeName || !routed.answer) {
@@ -4495,7 +4504,7 @@ async function sendQuestionAnswer(
     what: subject,
     replyOnThread,
   });
-  return { sent: out.sent, reason: out.reason };
+  return { sent: out.sent, held: out.held === true, reason: out.reason };
 }
 
 // ── The runner ────────────────────────────────────────────────────────────────────────────────

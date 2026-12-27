@@ -1,5 +1,5 @@
 import { replyIntent } from "./helpers/aiShapes";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
@@ -121,6 +121,31 @@ describe("a reply on a closed card always gets one email back", () => {
     const r = await replyOnClosedSite("CANCELLED", ask, reads("BUILD", "EXISTING"));
     expect(r.builds).toHaveLength(1);
     expect(r.notes.some((n) => /NEW REQUEST AFTER DONE/.test(n.body))).toBe(false);
+  });
+
+  it("a build was asked for and none opened: 'partner told' only when the note left; with mail off the card says it did not", async () => {
+    const porter = (status: string) => env.WP_OS_DB.prepare("UPDATE ai_employee SET status = ?1 WHERE id = 'aie_porter'").bind(status).run();
+    // Porter is paused after the card exists, so the hand-off refuses and no build opens.
+    const noBuild: ReplyIntentReader = async (e, input) => { await porter("PAUSED"); return reads("BUILD", "EXISTING")(e, input); };
+    const was = env;
+    env = { ...env, WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Env;
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ id: "re_stand_in" }), { status: 200 }));
+    try {
+      const on = await replyOnClosedSite("CANCELLED", "Can you make us something new for this?", noBuild);
+      expect(on.builds).toHaveLength(0);
+      expect(on.notes.map((n) => n.body).join("\n")).toContain("no build opened; partner told]");
+      await porter("ACTIVE");
+      env = { ...env, WP_OS_AI_EMAIL_PARTNERS: "disabled" } as Env;
+      const off = await replyOnClosedSite("CANCELLED", "Can you make us something new for this?", noBuild);
+      const said = off.notes.map((n) => n.body).join("\n");
+      expect(said).toContain("no build opened; ");
+      expect(said).not.toContain("partner told");
+      expect(said).toMatch(/the note to the partner did NOT go|not emailed: the note to the partner is on the Notifications page/);
+    } finally {
+      env = was;
+      vi.unstubAllGlobals();
+      await porter("ACTIVE");
+    }
   });
 
   it("a question nobody can answer on a cancelled card: exactly one email back to the partner; the card stays cancelled", async () => {

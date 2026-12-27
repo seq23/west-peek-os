@@ -1040,12 +1040,12 @@ async function saveBrief(env: Env, messageId: string, brief: Brief): Promise<voi
 export async function briefBlockFor(env: Env, cardId: string): Promise<string> {
   const rows = (
     await env.WP_OS_DB.prepare(
-      `SELECT u.inbound_message_id AS id, u.brief_json, u.reader, m.received_at FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id
+      `SELECT u.inbound_message_id AS id, u.brief_json, u.reader, u.state, m.received_at FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id
         WHERE u.work_card_id = ?1 AND u.brief_json IS NOT NULL AND json_extract(u.brief_json, '$.door') IS NULL ORDER BY m.received_at DESC LIMIT 3`,
     )
       .bind(cardId)
-      .all<{ id: string; brief_json: string; reader: string | null; received_at: string }>()
-      .catch(() => ({ results: [] as Array<{ id: string; brief_json: string; reader: string | null; received_at: string }> }))
+      .all<{ id: string; brief_json: string; reader: string | null; state: string | null; received_at: string }>()
+      .catch(() => ({ results: [] as Array<{ id: string; brief_json: string; reader: string | null; state: string | null; received_at: string }> }))
   ).results ?? [];
   const blocks: string[] = [];
   for (const r of rows.reverse()) {
@@ -1063,7 +1063,7 @@ export async function briefBlockFor(env: Env, cardId: string): Promise<string> {
     const files = brief.files ?? [];
     blocks.push(
       [
-        `THE FIRST READ of his email of ${r.received_at} (${r.reader && r.reader !== "OS" ? `read by ${r.reader}` : "the OS's own read: no reader was free"}). Work from this list; the Got it told him exactly these.`,
+        `THE FIRST READ of his email of ${r.received_at} (${r.reader && r.reader !== "OS" ? `read by ${r.reader}` : "the OS's own read: no reader was free"}). Work from this list; ${r.state === "SENT" ? "the Got it told him exactly these" : "no Got it listing these has reached him"}.`,
         ...(asks.length ? ["His asks, in his words:", ...asks.map((a, i) => `  ${i + 1}. ${a}`)] : ["He asked for nothing (a thank-you or an FYI)."]),
         ...(holds.length ? ["His holds (keep to every one):", ...holds.map((h) => `  - ${h}`), ...more(brief.more?.holds)] : []),
         ...(questions.length ? ["His questions (answer each in your result):", ...questions.map((q) => `  - ${q}`), ...more(brief.more?.questions)] : []),
@@ -1298,7 +1298,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
       kind: "EMPLOYEE_EXCEPTION",
       severity: "INFO",
       title: `${partner.firstName} replied on a card a developer has taken over`,
-      body: `Card ${row.card_id} ("${row.title.slice(0, 120)}"): his reply is filed on the card and nothing was started. He was told it starts once the current round is wrapped up.`,
+      body: `Card ${row.card_id} ("${row.title.slice(0, 120)}"): his reply is filed on the card and nothing was started.`,
       objectType: "work_card",
       objectId: row.card_id,
       dedupeKey: `reply_during_takeover:${row.id}`,
