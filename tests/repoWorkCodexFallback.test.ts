@@ -220,6 +220,21 @@ describe("Codex edits; the runner commits, pushes and opens the PR — never mer
     }
   });
 
+  it("says agy, never Codex, when the edit was made by the walled agy seat", () => {
+    const s = scratch();
+    try {
+      writeFileSync(path.join(s.wt, "fix.txt"), "the change");
+      const fin = finishCodexBuild({ cwd: s.wt, branch: "work/wpc-probe", out: { phase: "BUILD", status: "ok", pr_title: "Make the flyers scroll" }, run: s.run, editor: "agy" });
+      expect(fin.ok).toBe(true);
+      if (!fin.ok) return;
+      const said = `${git(s.wt, "log", "-1", "--format=%B")} ${fin.result.proof} ${JSON.stringify(s.gh)}`;
+      expect(said).toContain("agy on her Google plan seat");
+      expect(said).not.toContain("Codex");
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
   it("reuses the open PR on a rebuild instead of opening a second", () => {
     const s = scratch({ url: "https://github.com/seq23/probe/pull/3", number: 3 });
     try {

@@ -72,8 +72,10 @@ import { SEAT_TOKEN_MISSING_WHY, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatE
 import { plainText, privateDocsIn, privateProof, privateSentenceOf } from "../lib/private-proof.mjs";
 import { admittedScripts, keysReallyMissing, visiblePlaceholders, constraintsIn, generateRunbook, hostFromRoutes, isProductionRun, productionAsked, withPorterMayRun, likelySecrets, porterMayRun, readWranglerJson, readWranglerToml, runbookSecretNames, secretNamesInSource, vendorPageFor } from "./lib/runbook.mjs";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
-import { CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
-import { routeFor, runInOrder, spawnAgy } from "../lib/model-roles.mjs";
+import { AGY_BUILD_NOTE, CODEX_BUILD_NOTE, codexExecArgs, codexSeatUsable, finishCodexBuild, soonestReset } from "../lib/codex-seat.mjs";
+import { routeFor, runInOrder } from "../lib/model-roles.mjs";
+import { runAgyWorker } from "../chiefs/agy-lane.mjs";
+import { HELPER_DENY } from "../chiefs/helper.mjs";
 import { withSelfReviewFixed, writeSelfReview } from "../lib/pr-self-review.mjs";
 import { landLinesNote, parseLandCheck, sortCodes, writeLandLines } from "../lib/pr-land-lines.mjs";
 
@@ -790,7 +792,7 @@ export async function runModel(opts, deps = {}) {
     runWorker: deps.runWorker ?? (() => spawnCodex(opts)),
     // agy (her Google AI Pro plan) stands in the row where the chain list puts it; skipped by name at 0% (model plan draft 3).
     // A caller that injects its own Claude or Codex (a test, a dry run) never starts the real agy by accident.
-    runAgy: deps.runAgy ?? (deps.runBrain || deps.runWorker ? undefined : (model) => spawnAgy({ prompt: opts.prompt, model, cwd: opts.cwd, addDirs: opts.addDirs ?? [], signal: opts.signal })),
+    runAgy: deps.runAgy ?? (deps.runBrain || deps.runWorker ? undefined : (model) => spawnAgyWalled(opts, model)),
     agyReady: deps.agyReady,
     brainSpent,
     workerSpent: deps.workerSpent ?? codexSpentUsage,
@@ -1244,6 +1246,16 @@ export function cliResult(code, out, err, withheld) {
 }
 
 /** Run `codex exec` in the worktree with the same prompt on stdin, killable by the job's signal. */
+/*
+ * A turn agy takes runs under the command guard the Claude seat has, inside walls that keep it to this job's folders
+ * (scripts/chiefs/agy-lane.mjs); no guard or no walls and the seat is skipped by name. Like Codex it EDITS, and the
+ * runner does the git steps (finishIfCodex).
+ */
+export function spawnAgyWalled({ prompt, cwd, addDirs, signal, phase }, model, run = runAgyWorker) {
+  return run({ prompt: phase === "BUILD" ? `${prompt}${AGY_BUILD_NOTE}` : prompt, model, cwd, addDirs: addDirs ?? [], signal },
+    { deny: [...HELPER_DENY, ...MODEL_DENIED_TOOLS] });
+}
+
 async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
   // Only the job folders are added: NO git directory (31 Oct 2026). Codex's sandbox keeps git metadata
   // read-only even when it is named, so Codex EDITS and this script commits (finishIfCodex).
@@ -1279,7 +1291,9 @@ async function spawnCodex({ prompt, cwd, addDirs, signal, onLine, phase }) {
  * every other build. `validate:codex-lane` holds every BUILD model turn to this.
  */
 function finishIfCodex(claude, { phase, resultPath, worktree, branch, jobDir, progress }) {
-  if (phase !== "BUILD" || claude?.servedBy !== "codex") return null;
+  const editor = claude?.servedBy;
+  if (phase !== "BUILD" || (editor !== "codex" && editor !== "agy")) return null;
+  const who = editor === "agy" ? "agy" : "Codex";
   let out = null;
   try {
     out = existsSync(resultPath) ? JSON.parse(readFileSync(resultPath, "utf8")) : null;
@@ -1288,8 +1302,8 @@ function finishIfCodex(claude, { phase, resultPath, worktree, branch, jobDir, pr
   }
   // Porter's stamp on the runner's commit, on Porter's own branch: what Wren's approval checks.
   const fin = finishCodexBuild({ cwd: worktree, branch, out, run: (cmd, args, o) => spawnSync(cmd, args, { cwd: o.cwd, encoding: "utf8" }),
-    stamp: branch.startsWith("porter/") ? PORTER_STAMP : null });
-  const line = fin.ok ? `Codex edited; the runner committed, pushed ${branch} and opened ${fin.result.pr_url}` : `the runner did not open a PR for Codex's build: [${fin.tag}] ${fin.why}`;
+    stamp: branch.startsWith("porter/") ? PORTER_STAMP : null, editor });
+  const line = fin.ok ? `${who} edited; the runner committed, pushed ${branch} and opened ${fin.result.pr_url}` : `the runner did not open a PR for ${who}'s build: [${fin.tag}] ${fin.why}`;
   progress?.(line);
   appendFileSync(path.join(jobDir, "codex-finish.log"), `${new Date().toISOString()} ${line}\n`);
   if (fin.ok) writeFileSync(resultPath, JSON.stringify(fin.result, null, 2));

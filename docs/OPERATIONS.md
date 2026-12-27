@@ -545,6 +545,19 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   one result file. No shell, no web search, no other MCP server, never the person's own `~/.gemini`. It needs its own
   sign-in once per Mac, `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`. It has no
   turn or token ceiling of its own, only the session's time limit. The GitHub runner (Linux) never runs it.
+- **The chiefs' agy seat reads its own long tool answers** (agy saves them under the turn's HOME, in
+  `brain/<conversation>/.system_generated/steps/<n>/output.txt`; only that shape). It has no shell, like the Claude
+  chief lane. A worker answer in a code fence is read; one that is not JSON comes back in the worker's own words.
+- **An agy seat that runs commands is guarded and walled** (`runAgyWorker`, the helper and web changes): agy's own
+  `PreToolUse` hook (`scripts/chiefs/agy-guard.mjs`) puts every command to the same command guard the Claude and Codex
+  seats use, plus the helper's refused shapes (and, for a web change, the model's refused tools); a guard that cannot
+  judge, or has not answered in 20 s, refuses (agy itself lets a call through when its hook
+  fails or times out). The walls let the turn write only its job folders, read the runner's checkout, and reach no key file,
+  Keychain tool, git data or the guard's own files. The seat is narrower than Claude's and Codex's (no `gh`, no
+  sign-ins, no worktree or PR; on a web build the runner does the git steps). No guard, no walls, no sign-in, or a work
+  folder with its own agy hooks file: skipped by name (`AGY_GUARD_MISSING`, `AGY_WALLS_UNAVAILABLE`,
+  `AGY_SIGNIN_NEEDED`, `AGY_WORKSPACE_HOOKS`, `AGY_GUARD_DOWN`). One limit: its shell shares the sandbox with agy, so
+  the walls cannot hide the lane's own sign-in from a command; only the guard's refused text does.
 - The shared mail masker stands in known committed-LP names and marked deal figures on the draft
   routes and restores them for the next seat. Everyday text keeps its wording. A failed LP lookup,
   unreadable material or a privacy hold keeps the draft on the subscription seats. The Workers AI

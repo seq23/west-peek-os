@@ -6,12 +6,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer, decide } from "../scripts/chiefs/agy-gate.mjs";
-import { agyTokenFile, runAgyChief } from "../scripts/chiefs/agy-lane.mjs";
+import { agyTokenFile, prepareAgyHome, runAgyChief } from "../scripts/chiefs/agy-lane.mjs";
 import { signinLink } from "../scripts/chiefs/agy-signin.mjs";
 import { probeChiefTools, probeWalls } from "../scripts/chiefs/tools-probe.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
 import { listenForChiefWorkspace } from "../scripts/chiefs/workspace-broker.mjs";
-import { CHIEF_MCP_TOOLS, helperAgy, run } from "../scripts/duties/partner-session.mjs";
+import { CHIEF_MCP_TOOLS, run } from "../scripts/duties/partner-session.mjs";
 
 const here = (file: string) => fileURLToPath(new URL(`../${file}`, import.meta.url));
 const mac = process.platform === "darwin";
@@ -52,6 +52,31 @@ describe("the agy lane's tool gate", () => {
     expect(verdict(file("edit_file", join(root, "outside.txt")))).toBe("deny");
     await symlink(join(root, "outside.txt"), config.resultPath);
     expect(verdict(file("write_file", config.resultPath))).toBe("deny");
+  });
+
+  it("reads this turn's own long tool answers, and no other file of agy's", async () => {
+    const workDir = join(root, "work");
+    await mkdir(workDir);
+    const { home } = prepareAgyHome({ root, workDir, resultPath: join(workDir, "r.json"), socket: null, tools: [], token: join(root, "token") });
+    const config = await readFile(join(root, "gate.json"), "utf8");
+    // The shape agy really sends for a file read.
+    const read = (Path: string) => answer(JSON.stringify({ toolCall: { name: "read_file", args: { Path } } }), config).decision;
+    const brain = join(home, ".gemini", "antigravity-cli", "brain");
+    const spill = join(brain, "0f1e2d3c-turn", ".system_generated", "steps", "7", "output.txt");
+    const other = join(root, "other-turn", ".system_generated", "steps", "7", "output.txt");
+    for (const file of [spill, other, join(brain, "0f1e2d3c-turn", "notes.txt")]) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, "harmless");
+    }
+    const escape = join(brain, "0f1e2d3c-turn", ".system_generated", "steps", "8", "output.txt");
+    await mkdir(dirname(escape), { recursive: true });
+    await symlink(other, escape);
+
+    expect(read(spill)).toBe("allow");
+    expect(read(other)).toBe("deny");
+    expect(read(escape)).toBe("deny");
+    expect(read(`${brain}/../../../../../other-turn/.system_generated/steps/7/output.txt`)).toBe("deny");
+    expect(read(join(brain, "0f1e2d3c-turn", "notes.txt"))).toBe("deny");
   });
 
   it("refuses when it cannot read its own settings or the call", async () => {
@@ -171,12 +196,6 @@ describe("a session never starts on a seat that cannot have its tools", () => {
     expect(existsSync(marker)).toBe(false);
     expect(result).toMatchObject({ status: "failed", model_unavailable: true });
     expect(result.routing?.join(" ")).toMatch(/via agy skipped: AGY_(SIGNIN_NEEDED|WALLS_UNAVAILABLE)/);
-  });
-
-  it("gives a helper on agy the trimmed environment, never the runner's secrets", async () => {
-    const spawned = vi.fn(async (_turn: { env?: Record<string, string>; prompt: string }) => ({ code: 0, out: "", err: "" }));
-    await helperAgy({ PATH: "/bin", HOME: "/h", WP_FIXTURE_TOKEN: "fixture-only", GH_TOKEN: "fixture-only" }, spawned)({ prompt: "p", model: "m" });
-    expect(spawned.mock.calls[0]![0]).toEqual({ prompt: "p", model: "m", env: { PATH: "/bin", HOME: "/h" } });
   });
 });
 

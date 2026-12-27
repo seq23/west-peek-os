@@ -1024,18 +1024,62 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   return finish(env, card.id, report.reply, report.asks, row.source, now);
 }
 
+const NEEDS_YOU = "Needs you";
+
+/**
+ * The session's own headings stay headings. They used to be flattened into one list, so "What I verified" arrived as a
+ * bullet beside the things it was the heading for. A heading is a line of its own marked # or **bold**, or a short
+ * unbulleted line ending in a colon with a bullet under it. This reads layout, never meaning.
+ */
+function writtenSections(body: string, fallback: string): Array<{ label: string; bullets: string[] }> {
+  const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+  const bulleted = (line: string | undefined) => /^(?:[-•*]\s|\d+[.)]\s)/.test(line ?? "");
+  const out: Array<{ label: string; bullets: string[] }> = [];
+  const sectionFor = (label: string) => {
+    const known = out.find((s) => s.label.toLowerCase() === label.toLowerCase());
+    if (known) return known;
+    const made = { label, bullets: [] as string[] };
+    out.push(made);
+    return made;
+  };
+  let current: { label: string; bullets: string[] } | null = null;
+  lines.forEach((line, i) => {
+    const marked = /^#{1,6}\s+(.+)$/.exec(line)?.[1] ?? /^\*\*([^*]+)\*\*:?$/.exec(line)?.[1];
+    const plain = !bulleted(line) && line.length <= 60 && line.endsWith(":") && bulleted(lines[i + 1]) ? line : null;
+    const heading = (marked ?? plain)?.replace(/\*\*/g, "").replace(/:\s*$/, "").trim();
+    if (heading) { current = sectionFor(heading); return; }
+    current ??= sectionFor(fallback);
+    current.bullets.push(line.replace(/^(?:[-•*]\s+|\d+[.)]\s+)/, ""));
+  });
+  return out.filter((s) => s.bullets.length);
+}
+
 /**
  * The email a scheduled session sends: what it found, in its own words, under the job's title (review 3, finding 7:
  * "every Monday send me X" arrived as "Wren: done — Wren daily session"). The first paragraph is the TL;DR; the lines
  * after it are the points.
  */
 export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null, weeklyLearnLines?: string[] | null, runLogLines?: string[] | null, notCleared?: string[] | null) {
-  const [first = "", ...rest] = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
-  const points = rest.flatMap((part) => part.split("\n")).map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
-  const what = / daily session$/.test(title) ? "today's note" : title;
-  // The email lane needs two labelled sections: the job in its own words, then what the session found.
+  const daily = / daily session$/.test(title);
+  const parts = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  // A daily note that opens straight on a heading or a bullet has no first paragraph: nothing of it goes into the TL;DR.
+  const noOpening = daily && /^(?:#{1,6}\s|\*\*[^*\n]+\*\*:?\s*(?:\n|$)|[-•*]\s)/.test(parts[0] ?? "");
+  const [first = "", ...rest] = noOpening ? ["Here is today.", ...parts] : parts;
+  const what = daily ? "today's note" : title;
+  const written = writtenSections(rest.join("\n"), daily ? "Also today" : "What I found");
+  const stuck = notCleared?.length ? [{ label: "Not cleared by the team", bullets: notCleared }] : [];
+  // A DAILY NOTE ANSWERS NO QUESTION (owner, 27 Dec 2026: "the what i found section of tht email is stupid"). Nobody
+  // asked for it, so it never opens with "What you asked: today's note"; it opens with what needs her, or says nothing does.
+  const isNeeds = (s: { label: string }) => s.label.toLowerCase() === NEEDS_YOU.toLowerCase();
+  const sections = daily
+    ? [{ label: NEEDS_YOU, bullets: written.filter(isNeeds).flatMap((s) => s.bullets) }, ...written.filter((s) => !isNeeds(s)), ...stuck]
+        .map((s) => (s.label === NEEDS_YOU && !s.bullets.length ? { ...s, bullets: ["Nothing today."] } : s))
+    // The email lane needs two labelled sections: the job in its own words, then what the session found.
+    : [...stuck, { label: "What you asked", bullets: [what] }, ...(written.length ? written : [{ label: "What I found", bullets: [first.slice(0, 600)] }])];
+  // The email lane needs two labelled sections, so a truly quiet day says so.
+  if (sections.length < 2) sections.push({ label: "Also today", bullets: ["Nothing else to report."] });
   return { what, tldr: first.replace(/\s+/g, " ").slice(0, 600), tldrBullets: [] as string[],
-    sections: [...(notCleared?.length ? [{ label: "Not cleared by the team", bullets: notCleared }] : []), { label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
+    sections,
     details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}), ...(weeklyLearnLines?.length ? { weeklyLearnLines } : {}), ...(runLogLines?.length ? { runLogLines } : {}) };
 }
 

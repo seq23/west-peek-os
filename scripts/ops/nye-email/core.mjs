@@ -141,31 +141,21 @@ export const REASON = "You're getting this because you signed up for QuarantineC
 
 const link = (text, href = `https://${text}`) => ({ text, href });
 const NYE = link("joinwestpeek.com/nye");
-// The words are Scooter's plan, unchanged. A string is text; a link object shows as its own text.
+// The words are Scooter's own, from his reply of 27 Dec 2026; only "roomates" was spelled right. A string is text; a
+// link object shows as its own text.
 const BODY = [
   { p: ["Hi {first},"] },
-  { p: ["It's Scooter. The last time most of us were together was QuarantineCon in 2020, when thousands of us showed up online during the hardest year any of us can remember."] },
-  { p: ["I never stopped thinking about what happened in those rooms. Strangers helped each other land jobs, launch businesses and get through the year. It proved something I've always said: good people should meet good people."] },
-  { p: ["So I kept building it. It's called West Peek now: a community of good people helping each other make things happen."] },
-  { p: ["Before the year turns, I have one question for you:"] },
-  { p: ["What's one goal you want help with in 2027?"], bold: true },
-  { p: ["Big idea or small first step, put it into words here: ", NYE] },
-  { p: ["It takes a minute. Your goal goes up on our goal wall next to everyone else's, without your name. If you're open to helping someone else with theirs, say so too."] },
-  { p: ["In 2027 I'll be hosting workshops, dinners and small groups built around the goals people share, and making introductions where someone can help you."] },
+  { p: ["It's Scooter. Can you believe it's been almost seven years since QuarantineCon in 2020, when thousands of us showed up virtually during the pandemic?"] },
+  { p: ["I never stopped thinking about what happened in those rooms. Strangers helped each other land jobs, launch businesses and get through the year. Some people found roommates and lifelong friends. It proved something I've always said: good people should meet good people."] },
+  { p: ["So I kept building it. It's called West Peek now: a community for the world's top creatives, entrepreneurs and professionals to learn, partner and connect."] },
+  { p: ["I want you to be one of the first members of the community. To join, tell us:"] },
+  { p: ["What's one goal you want help achieving in 2027, and what specific help do you need?"], bold: true },
+  { p: ["Click here to tell us: ", NYE] },
+  { p: ["The cool part is that throughout the year, I'll host workshops, dinners and even small groups built around the goals people share. I'm even making introductions where someone can help you."] },
   { p: ["You were there at the start. I'd love to have you there for what's next."] },
   { p: ["Scooter\nWest Peek"] },
-  { button: { text: "Add my goal → joinwestpeek.com/nye", href: NYE.href } },
-  { p: ["P.S. Want to see what we've been up to? Start here:"] },
-  {
-    list: [
-      ["The West Peek community: ", link("joinwestpeek.com")],
-      ["My podcast, Good People Should Meet Good People: ", link("joinwestpeek.com/episodes")],
-      ["Watch on YouTube: ", link("youtube.com/@scootertaylor", "https://www.youtube.com/@scootertaylor")],
-      ["West Peek Productions, my events and storytelling studio: ", link("westpeekproductions.com")],
-    ],
-  },
 ];
-export const LINKS = [NYE.href, "https://joinwestpeek.com", "https://joinwestpeek.com/episodes", "https://www.youtube.com/@scootertaylor", "https://westpeekproductions.com"];
+export const LINKS = [NYE.href];
 
 export const PLACEHOLDERS = { first: "{first name}", unsubscribe: "{unsubscribe}" };
 
@@ -173,31 +163,23 @@ const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/
 
 export function renderText({ first, unsubscribe, address }) {
   const flat = (parts) => parts.map((x) => (typeof x === "string" ? x : x.text)).join("");
-  const blocks = BODY.map((b) => {
-    if (b.p) return flat(b.p).replace("{first}", () => first);
-    if (b.button) return b.button.text;
-    return b.list.map((item) => `- ${flat(item)}`).join("\n");
-  });
-  blocks.push(`${REASON} Unsubscribe in one click: ${unsubscribe} . West Peek, ${address}`);
+  const blocks = BODY.map((b) => flat(b.p).replace("{first}", () => first));
+  blocks.push(`${REASON} Unsubscribe here: ${unsubscribe} . West Peek, ${address}`);
   return `${blocks.join("\n\n")}\n`;
 }
 
 const STYLE = `body{margin:0;padding:0}a{color:#1a56c4}.fine{color:#666666}
-@media (prefers-color-scheme: dark){body{background:#121212;color:#ececec}a{color:#8ab4f8}a.btn{color:#ffffff}.fine{color:#a9a9a9}}`;
+@media (prefers-color-scheme: dark){body{background:#121212;color:#ececec}a{color:#8ab4f8}.fine{color:#a9a9a9}}`;
 const WRAP = "max-width:600px;margin:0 auto;padding:20px 16px;font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word";
 const anchor = (l) => `<a href="${escape(l.href)}">${escape(l.text)}</a>`;
 const inline = (parts) => parts.map((x) => (typeof x === "string" ? escape(x).replace(/\n/g, "<br>") : anchor(x))).join("");
 
 export function bodyHtml({ first, unsubscribe, address }) {
   const blocks = BODY.map((b) => {
-    if (b.p) {
-      const html = inline(b.p).replace("{first}", () => escape(first));
-      return `<p style="margin:0 0 16px">${b.bold ? `<strong>${html}</strong>` : html}</p>`;
-    }
-    if (b.button) return `<p style="margin:24px 0"><a class="btn" href="${escape(b.button.href)}" style="display:inline-block;background:#1a56c4;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:6px">${escape(b.button.text)}</a></p>`;
-    return `<ul style="margin:0 0 16px;padding-left:20px">${b.list.map((item) => `<li style="margin:0 0 6px">${inline(item)}</li>`).join("")}</ul>`;
+    const html = inline(b.p).replace("{first}", () => escape(first));
+    return `<p style="margin:0 0 16px">${b.bold ? `<strong>${html}</strong>` : html}</p>`;
   });
-  const stop = `<a href="${escape(unsubscribe)}">Unsubscribe in one click</a>.`;
+  const stop = `<a href="${escape(unsubscribe)}">Unsubscribe here</a>.`;
   blocks.push(`<p class="fine" style="margin:32px 0 0;font-size:13px;line-height:1.5">${escape(REASON)} ${stop} West Peek, ${escape(address)}</p>`);
   return blocks.join("\n");
 }

@@ -8966,3 +8966,22 @@ tools (and ran with `--dangerously-skip-permissions` in the person's HOME). Intr
 - PROVEN on the Mac: the real agy listed the chief tools and called one through a fake broker inside the walls, with a
   proof-only allowance for its sign-in. UNPROVEN: a signed-in turn with the walls exactly as shipped, which needs the
   one-time `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`.
+
+## An agy seat that runs commands has the command guard, or is not started (27 Dec 2026)
+
+Cause: the helper's and a web change's agy backup turns were started with `--dangerously-skip-permissions`, in the
+person's HOME, with no command guard and no walls. Found while fixing the chiefs' agy seat (above).
+
+- `runAgyWorker` (`scripts/chiefs/agy-lane.mjs`) is the only launcher for those turns; `spawnAgy` is deleted. It puts
+  the command guard on agy as a `PreToolUse` hook (`scripts/chiefs/agy-guard.mjs`) inside sandbox walls, proves before
+  the first model turn that the guard refuses a banned command and that the turn cannot rewrite it, and otherwise skips
+  the seat by name. The chiefs' one agy sign-in is reused; there is no second one.
+- A web build served by agy is committed and its PR opened by the runner, labelled agy.
+- PROVEN by tests on a Mac with a stand-in for agy: the walls and the hook. UNPROVEN: a signed-in turn with the walls exactly as shipped (it needs the one-time `npm run
+  chiefs:agy-signin`). A real agy turn under the walls and the real command guard did refuse a banned command and an
+  outside read, with one proof-only allowance so agy could use the sign-in already on that Mac.
+- Docs read: https://antigravity.google/docs/hooks (a hook that fails or times out does not block the call).
+- From Wren's first full turn on the chiefs' agy seat (27 Dec 2026): the gate refused agy's own saved long tool answers,
+  and a worker's non-JSON answer came back as only "not JSON". Both fixed here. PROVEN by tests with agy's call shape;
+  UNPROVEN: a live turn after the merge.
+

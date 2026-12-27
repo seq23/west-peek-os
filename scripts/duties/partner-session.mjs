@@ -17,17 +17,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
-import { agyGroupOf, agyUsable, chiefApiModel, chiefSeats, loadRoles, spawnAgy } from "../lib/model-roles.mjs";
+import { agyGroupOf, agyUsable, chiefApiModel, chiefSeats, loadRoles } from "../lib/model-roles.mjs";
 import { SEAT_TOKEN_MISSING_WHY, claudeApiEnv, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
-import { runAgyChief } from "../chiefs/agy-lane.mjs";
+import { runAgyChief, runAgyWorker } from "../chiefs/agy-lane.mjs";
 import { probeChiefTools } from "../chiefs/tools-probe.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
 import { createChiefBrowser } from "../chiefs/browser.mjs";
 import { createEffectJudge } from "../chiefs/effect-judge.mjs";
-import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
+import { HELPER_MAX_TOKENS, HELPER_MAX_TURNS, helperChildEnvironment, helperClaudeArgs, helperCheckout, helperCodexArgs, helperGuardMissing } from "../chiefs/helper.mjs";
 import { createChiefWorker } from "../chiefs/worker.mjs";
 import { createChiefLand } from "../chiefs/land.mjs";
 import { drainBriefings, settleBriefings } from "../chiefs/briefing.mjs";
@@ -382,9 +382,21 @@ async function fileRepair(args, { workspace, signal, env, repair }) {
     : started ? "Queued and started." : "Queued; it did not start now, so the night run takes it." };
 }
 
-/** A helper on agy gets the same trimmed environment as a helper on Claude or Codex, never the runner's own secrets. */
-export function helperAgy(env, spawnIt = spawnAgy) {
-  return (o) => spawnIt({ ...o, env: chiefSpawnBase(true, env) });
+/** What a walled helper turn is told first: it reaches less than the Claude or Codex helper, and it has to say so. */
+export const AGY_HELPER_NOTE = `## YOU ARE ON THE WALLED ANTIGRAVITY SEAT (this overrides the task where they differ)
+
+You can run commands and write files in your task folder only. The West Peek OS checkout is read only. There is no
+gh, no worktree, no pull request, no sign-in and no key here, and heavy commands must not run. If the task needs any
+of that, do not try to get round it: write your result with what you could not do and why.
+
+`;
+
+/**
+ * A helper on agy: the Claude helper's command guard, inside walls (agy-lane.mjs), with the same trimmed environment as
+ * a helper on Claude or Codex, never the runner's own secrets. No guard or no walls and the seat is skipped by name.
+ */
+export function helperAgy(env, runIt = runAgyWorker, checkout = helperCheckout({ repoRoot: REPO_ROOT })) {
+  return (o) => runIt({ ...o, prompt: `${AGY_HELPER_NOTE}${o.prompt}` }, { env: chiefSpawnBase(true, env), readOnly: [checkout] });
 }
 
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
