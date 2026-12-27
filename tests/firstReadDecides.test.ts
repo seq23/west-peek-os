@@ -171,7 +171,7 @@ async function replies(p: { id: string; token: string }, words: string, decision
   return inm;
 }
 
-beforeAll(async () => {
+const freshDb = async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, {
     WP_OS_AI_EMAIL_PARTNERS: "enabled",
@@ -189,7 +189,8 @@ beforeAll(async () => {
   });
   await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren')").run();
   await env.WP_OS_DB.prepare("INSERT INTO web_property_registry (id, host, repo, site, words_json) VALUES ('wpr_topbarz_test', 'voting.topbarz.xyz', 'topbarz-voting', '.', '[\"top barz\",\"topbarz\",\"the voting site\"]')").run();
-});
+};
+beforeAll(freshDb);
 
 afterAll(async () => {
   vi.unstubAllGlobals();
@@ -421,11 +422,23 @@ describe("a request naming two sites plans both (25 Dec, D9)", () => {
     expect(site).toMatchObject({ used: "READ_AGAIN" });
   });
 
-  it("a site we do not have is said on the card when no model can read the email again", async () => {
-    const id = await opened("two sites left out", `${BOTH}d`, readsSites(["westpeek.ventures"]));
-    await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: ["westpeek.ventures", "nowhere.example"], planApproved: true });
-    await tickFor(id);
-    expect(String((await card(id)).description).split("Left out of this plan, because it is no site on the registry: nowhere.example")).toHaveLength(2);
+  describe("with no model to read again", () => {
+    let shared: { t: typeof t; env: typeof env };
+    beforeAll(async () => {
+      shared = { t, env };
+      await freshDb();
+    });
+    afterAll(async () => {
+      await disposeTestDb(t);
+      ({ t, env } = shared);
+    });
+
+    it("a site we do not have is said on the card when no model can read the email again", async () => {
+      const id = await opened("two sites left out", `${BOTH}d`, readsSites(["westpeek.ventures"]));
+      await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: ["westpeek.ventures", "nowhere.example"], planApproved: true });
+      await tickFor(id);
+      expect(String((await card(id)).description).split("Left out of this plan, because it is no site on the registry: nowhere.example")).toHaveLength(2);
+    });
   });
 
   it("a first read naming a site we do not have is not trusted as the whole list: the model reads again", async () => {
