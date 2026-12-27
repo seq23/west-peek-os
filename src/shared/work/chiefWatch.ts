@@ -3,12 +3,13 @@
  * every day, and nobody was told the cause. So code reads the facts each morning and says: is it stopped, why, who
  * paused what, and did Walker run. PURE: services/chiefWatch.ts reads the database.
  */
+import { centralDay as centralDayOf } from "../centralDay";
 import { addWorkingDays } from "./owed";
 
 const DAY = 24 * 3_600_000;
 
-/** The calendar day in Central, near enough for morning and afternoon reads. */
-export const centralDay = (ms: number): string => new Date(ms - 6 * 3_600_000).toISOString().slice(0, 10);
+/** The calendar day in Central, daylight time included. */
+export const centralDay = (ms: number): string => centralDayOf(new Date(ms));
 
 export const dayName = (ms: number): string =>
   new Date(ms).toLocaleDateString("en-US", { timeZone: "America/Chicago", day: "numeric", month: "long" });
@@ -159,9 +160,10 @@ export interface WalkerFacts {
 
 /** The working day before this one, as a Central calendar day. */
 export function previousWorkingDay(now: number): string {
-  let at = now - DAY;
-  while ([0, 6].includes(new Date(at - 6 * 3_600_000).getUTCDay())) at -= DAY;
-  return centralDay(at);
+  // Stepped from noon of the calendar day, so a 23 or 25 hour day never skips or repeats one.
+  let at = Date.parse(`${centralDay(now)}T12:00:00Z`) - DAY;
+  while ([0, 6].includes(new Date(at).getUTCDay())) at -= DAY;
+  return new Date(at).toISOString().slice(0, 10);
 }
 
 export function walkerLine(w: WalkerFacts, now: number): string {
@@ -170,7 +172,9 @@ export function walkerLine(w: WalkerFacts, now: number): string {
     return `WALKER DID NOT RUN on the last working day (last daily session: ${last}; the job is ${w.jobActive ? "on" : "PAUSED"}). Find why today and fix it (NAMED STOP [WALKER_DID_NOT_RUN]).`;
   }
   const found = (w.findings ?? "").replace(/\s+/g, " ").trim();
-  const said = found ? (found.length > 900 ? `${found.slice(0, 899)}…` : found) : "nothing written yet: open the card and find out why";
+  // A card filed is not a session run: only what Walker wrote shows that.
+  if (!found) return `WALKER'S SESSION of ${dayName(w.lastAt)} was filed (card ${w.lastState ?? "state unknown"}) with nothing written yet, so it is not shown to have run: open the card and find out why.`;
+  const said = found.length > 900 ? `${found.slice(0, 899)}…` : found;
   return `Walker ran on ${dayName(w.lastAt)} (card ${w.lastState ?? "state unknown"}). What Walker found: ${said}`;
 }
 

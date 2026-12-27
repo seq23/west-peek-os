@@ -421,6 +421,13 @@ describe("a request naming two sites plans both (25 Dec, D9)", () => {
     expect(site).toMatchObject({ used: "READ_AGAIN" });
   });
 
+  it("a site we do not have is said on the card when no model can read the email again", async () => {
+    const id = await opened("two sites left out", `${BOTH}d`, readsSites(["westpeek.ventures"]));
+    await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: ["westpeek.ventures", "nowhere.example"], planApproved: true });
+    await tickFor(id);
+    expect(String((await card(id)).description).split("Left out of this plan, because it is no site on the registry: nowhere.example")).toHaveLength(2);
+  });
+
   it("a first read naming a site we do not have is not trusted as the whole list: the model reads again", async () => {
     const id = await opened("two sites unknown", `${BOTH}c`, readsSites(["westpeek.ventures"]));
     await hisEmail(id, new Date(Date.now() - 11 * 60_000).toISOString(), { sites: ["westpeek.ventures", "nowhere.example"], planApproved: true });

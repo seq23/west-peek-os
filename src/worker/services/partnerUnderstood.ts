@@ -50,7 +50,7 @@ export const UNDERSTOOD_PER_TICK = 2;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
 /** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
-export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null; dryRun?: boolean; expectedOutputTokens?: number }) => Promise<ReadOut>;
+export type SeatRead = (env: Env, input: { prompt: string; firmScope: string; employeeId: string | null; purpose: string; output?: StructuredOutput; confidential?: boolean; from?: string | null; dryRun?: boolean; expectedOutputTokens?: number; /** Our own outgoing words, to be judged: no chief's inbound brief goes before them. */ outgoing?: boolean }) => Promise<ReadOut>;
 /**
  * What one reader gave back. `reader` names who answered (CLAUDE, CODEX, WORKERS_AI, GEMINI). `out` says the reader
  * was not there to ask (usage spent, Mac asleep, no binding, the privacy router refused it): not a failed read, so
@@ -179,6 +179,8 @@ const plainFirstRead = (env: Env, input: Parameters<SeatRead>[1], aiEmployeeId?:
  * first read claude"). The fallback is the first_read kind too: never a free model.
  */
 export const chiefFirstRead: SeatRead = async (env, input) => {
+  // Outgoing words are judged, not routed: no chief's inbound brief, and the run stays the author's own.
+  if (input.outgoing) return { ...(await plainFirstRead(env, input, input.employeeId ?? undefined)), chief: null };
   const chief = chiefFor(input.from);
   let reason: string;
   let chiefRunId: string | null = null;
@@ -1236,7 +1238,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     let job: { cardId: string; folded: boolean } | null = null;
     try {
       const { takeLandNow } = await import("./landNow");
-      job = await takeLandNow(env, { partnerEmail: partner.email, words: written, part: understood.brief.decision.landNow.part, messageKey: row.id, cardId: movedTo ?? row.card_id, freshCard: !isReply });
+      job = await takeLandNow(env, { partnerEmail: partner.email, words: written, part: understood.brief.decision.landNow.part, messageKey: row.id, cardId: movedTo ?? row.card_id, freshCard: !isReply, sites: understood.brief.decision.sites ?? null });
     } catch (err) {
       /* Nothing may say "Got it" to a job that was not made: the email is read again next tick. */
       console.error("land now:", err);
@@ -1246,6 +1248,8 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     const to = job?.folded ? await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(job.cardId).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>() : null;
     if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
   }
+  /* Read after all, and it asks for no landing: the card the word list opened is closed onto this email's own. */
+  if (!understood.brief.decision?.landNow) await (await import("./landNow")).closeUnreadLandNow(env, row.id, row.card_id).catch((err) => console.error("land now, unread card:", err));
   await (await import("./firstReadDecides")).decideReplyWords(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => console.error("deciding a reply's words failed", err));
   if (understood.none) {
     await settle(env, row.id, "NOTHING_ASKED", understood.via, 0, understood.asks.length ? "he asked for nothing (a thank-you or an FYI)" : "no words to quote");

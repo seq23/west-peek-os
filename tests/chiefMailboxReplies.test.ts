@@ -265,6 +265,36 @@ it("a decline from either partner ends a two-partner reply", async () => {
   expect(await db.db.prepare("SELECT state FROM chief_reply WHERE id = ?1").bind(held.id).first("state")).toBe("DECLINED");
 });
 
+it("after one partner declined, the other is told so, not that the send is unconfirmed", async () => {
+  read.verdict = { ...CLEAN, money_or_lock_in: true };
+  const held = await chiefReply(env, wren, "declined", reply) as { id: string };
+  await tap(scooter.email, "DECLINE");
+  expect(await db.db.prepare("SELECT status, refused_reason FROM chief_action_approval WHERE status <> 'DECLINED'").first())
+    .toEqual({ status: "REFUSED", refused_reason: "OTHER_PARTNER_DECLINED" });
+  const late = await tap(owner.email);
+  expect(late.status).toBe(409);
+  expect(await late.text()).toContain("already declined");
+  // A tap that raced the decline, its own request still open, is told the same.
+  await db.db.prepare("UPDATE chief_action_approval SET status = 'PENDING', refused_reason = NULL WHERE refused_reason = 'OTHER_PARTNER_DECLINED'").run();
+  const raced = await tap(owner.email);
+  expect([raced.status, await raced.text()]).toEqual([409, expect.stringContaining("Already declined")]);
+  expect(await db.db.prepare("SELECT state FROM chief_reply WHERE id = ?1").bind(held.id).first("state")).toBe("DECLINED");
+  expect(sends).toHaveLength(0);
+});
+
+it("a claim that fails part way gives back what it took, so the same words can still go", async () => {
+  await db.db.prepare(`CREATE TRIGGER second_claim_fails BEFORE INSERT ON outside_email_once
+    WHEN (SELECT COUNT(*) FROM outside_email_once) >= 1 BEGIN SELECT RAISE(FAIL, 'disk'); END`).run();
+  const two = { chiefId: wren, cardId: "card1", rowId: "row-1", recipients: ["a@example.test", "b@example.test"], wordsKey: await wordsKey("Hello") };
+  try {
+    expect(await claimOutsideOnce(env, two)).toBe("UNREADABLE");
+  } finally {
+    await db.db.prepare("DROP TRIGGER second_claim_fails").run();
+  }
+  expect(await keysHeld()).toBe(0);
+  expect(await claimOutsideOnce(env, { ...two, rowId: "row-2" })).toBe("CLAIMED");
+});
+
 const keysHeld = async () => Number(await db.db.prepare("SELECT COUNT(*) AS n FROM outside_email_once").first("n"));
 type Sent = { ok: boolean; id: string; sent: boolean; code?: string };
 

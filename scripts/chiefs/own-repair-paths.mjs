@@ -34,8 +34,10 @@ const OS_FOLDERS = /^(?:scripts\/(?:chiefs|claimer|vault|validate|seed|lib|ci|de
  */
 export const OS_GATE_FILES = Object.freeze([
   "src/worker/index.ts", "src/worker/events.ts",
+  // Which tests run at all: a change to either can drop one from CI unseen.
+  "vitest.config.ts", "playwright.config.ts", "tests/lanes.json",
   ...["aiRuns", "browserTask", "capabilities", "communityActs", "connectors", "crossOffice", "dutyOverrides", "effects", "emergencyKey",
-    "googleConnect", "inboundRead", "instruction", "jobs", "kindRules", "learningClub", "networkAdapter", "notifications", "requestMessage",
+    "googleConnect", "inboundRead", "instruction", "jobs", "kindRules", "learningClub", "networkAdapter", "noActionPurge", "notifications", "requestMessage",
     "simoneAsk", "webPropertyChange", "workCards", "workforce"].map((name) => `src/worker/services/${name}.ts`),
 ]);
 /** The agents' own written limits and instructions. */

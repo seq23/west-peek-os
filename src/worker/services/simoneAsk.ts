@@ -32,7 +32,8 @@ const PER_TICK = 5;
 const LIMITS = { component: 120, observed: 1500, expected: 600, proof: 1500 } as const;
 const OPEN = ["UNSENT", "QUEUED", "RUNNING"];
 /** A sum of money reads as a deal term, and a tech fault report never needs one: refused, and she writes it again. */
-const SUM = /[$€£]\s?(?:\d{1,3}(?:,\d{3})+|\d{3,}|\d+(?:\.\d+)?\s?(?:k|m|mm|bn|million|billion)\b)/i;
+const MONEY = "(?:USD|EUR|GBP|CAD|AUD|CHF|JPY)";
+const SUM = new RegExp(`\\p{Sc}\\s?\\d|\\d\\s?\\p{Sc}(?![\\p{L}{(])|\\b${MONEY}\\s?\\d|\\d\\s?(?:k|m|mm|bn|million|billion)?\\s?(?:${MONEY}|dollars?|euros?|pounds?)\\b`, "iu");
 const ADDRESS = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/u;
 
 export const simoneAskArgs = z.union([

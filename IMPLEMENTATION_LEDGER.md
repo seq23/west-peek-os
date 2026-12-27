@@ -8647,8 +8647,8 @@ The approval screen ran the email into one paragraph and did not show the follow
 - Built: before a blocked preview card is handed to its chief, the sweep sends the preview email when no send is on
   record (`resendMissingPreview`, `src/worker/services/webPropertyChange.ts`, called from `workSweep.ts`). It sends
   nothing when one is on record, when the card is in `src/shared/hand-sent-previews.json` for that build, within 10
-  minutes of green, or when the pull request is not readable as open. The preview email now lists up to 10 other open
-  questions on the card. Tests `tests/previewResend.test.ts`.
+  minutes of green, or when the pull request is not readable as open. The chief's turn, not the preview
+  email, lists up to 10 of that partner's other open cards. Tests `tests/previewResend.test.ts`.
 - Not built here: `land_pr` on a stored land-it email, the land-it card, the re-sweep script.
 - UNPROVEN: no live preview has been re-sent by this.
 

@@ -67,8 +67,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   recorded side keeps the older rule (any newer build). A card the chief was handed, or one held for the developer,
   since it was blocked is never retried this way. Limits: the hash is of what was deployed, not of what the Mac has
   pulled; a fix only in `src/shared/` does not count as a Mac change.
-- **Porter's repair record**: one `work_card.porter_repair_opened` event per fault signature while a card carrying
-  it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
+- **Porter's repair record**: one `work_card.porter_repair_opened` event per fault signature while the card that
+  opened it is not DONE or CANCELLED (`{repair_id, signature, card, side, step}`); a second card with the same fault joins
   it, and the chief's stuck turn names the id. It is an event, not a card: it is worked only once a chief files it
   (next bullet). If it cannot be written the card still stops once and no id is named.
 - **The chief's card tools** (`src/worker/services/chiefCards.ts`): `retry_card`, `reopen_card`, `answer_block`,
@@ -345,7 +345,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   the send record has one (`previewSendOnRecord`) or when the card is listed in
   `src/shared/hand-sent-previews.json` for that build. A green check younger than 10 minutes waits for the normal send,
   and a pull request that is merged, closed or unreadable gets no email. Otherwise the preview email goes to the
-  requester through the usual route (which refuses a second copy), with the card's other open questions listed.
+  requester through the usual route (which refuses a second copy). The partner's other open cards (10 at most) go in
+  the chief's own turn (`otherOpenAsks`), not in that email.
   A send that fails leaves the card to the chief. **Add a preview sent by hand to that JSON file** (card id and the
   time sent), or the sweep cannot know it left.
 - **A merged pull request releases its blocked card in any phase** (26 Dec 2026; `releaseMergedLandings`,

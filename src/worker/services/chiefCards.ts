@@ -29,6 +29,10 @@ import { sentInfoReply } from "./firmMailbox";
 /** The role a chief's card change is recorded under, beside DEVELOPER (migration 0354). */
 export const CHIEF_ROLE = "CHIEF";
 
+/** How often the chiefs together may retry one card stopped for one reason inside the window. */
+export const RETRY_CAP = 3;
+const RETRY_WINDOW_MS = 7 * 24 * 3600_000;
+
 export interface ChiefActor {
   id: string;
   name: string;
@@ -76,7 +80,8 @@ async function changeable(env: Env, chief: ChiefActor, cardId: string): Promise<
   if (card.held_at) return no("CARD_IS_ON_HOLD");
   if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_deal WHERE decision_card_id = ?1").bind(cardId).first()) return no("CARD_IS_A_PARTNER_DECISION");
   const asker = (card.requested_by_email ?? "").trim().toLowerCase();
-  if (chief.onlyFor && asker && asker !== chief.onlyFor && !chief.stuckCards.includes(cardId)) return no("NOT_THIS_CHIEFS_CARD", 403);
+  // A card nobody is named on is not Scooter's by default: Walker reaches it only as his own or as one handed to him.
+  if (chief.onlyFor && asker !== chief.onlyFor && !(asker === "" && card.owner_id === chief.id) && !chief.stuckCards.includes(cardId)) return no("NOT_THIS_CHIEFS_CARD", 403);
   return card;
 }
 
@@ -127,6 +132,12 @@ export async function chiefRetryCard(env: Env, chief: ChiefActor, args: { card_i
       }
       return no("NOT_RETRYABLE");
     }
+    // The same stop, retried over and over, is a fault to repair: past the cap a chief files it (file_repair).
+    const tried = await env.WP_OS_DB.prepare(
+      `SELECT COUNT(*) AS n FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'chief.card_retried'
+          AND json_extract(payload_json, '$.before.block_reason') = ?2 AND created_at >= ?3`,
+    ).bind(card.id, card.block_reason, new Date(Date.now() - RETRY_WINDOW_MS).toISOString()).first<{ n: number }>();
+    if ((tried?.n ?? 0) >= RETRY_CAP) return no("RETRIED_TOO_OFTEN_FILE_A_REPAIR");
     const out = await answerBlock(env, card.id, chief.id, { action: "RETRY", text: words });
     if (!out.ok) return no("CARD_MOVED_FIRST");
   } else if (card.state === "OPEN") {

@@ -24,6 +24,7 @@ vi.mock("../src/worker/ai/runAi", async (real) => ({
 const { handleInboundEmail } = await import("../src/worker/effects/inboundEmail");
 const { sendUnderstoodReplies, briefBlockFor } = await import("../src/worker/services/partnerUnderstood");
 
+const { readOutbound } = await import("../src/worker/services/outboundGate");
 const { startThread } = await import("../src/worker/services/emailThread");
 const { threadReference } = await import("../src/shared/email/thread");
 
@@ -275,5 +276,18 @@ describe("a reply is read by the writer's own chief, whoever's card it is on", (
     const reads = asked.filter((a) => a.prompt.includes("change the heading") && a.prompt.includes("A Managing Partner of West Peek wrote"));
     expect(reads[0]!.prompt, "the first one asks whether it joins an open site job").toContain("who has open website jobs");
     for (const r of reads) expect(r.prompt).not.toContain("first_read");
+  });
+});
+
+describe("the check on a chief's outgoing mail", () => {
+  it.each(["aie_wren", "aie_walker"])("judges %s's mail with no chief's inbound brief before it, on that chief's own run", async (chief) => {
+    const verdict = { quality_ok: true, buyer_ok: true, legal_ok: true, kind: "thank_you", money_or_lock_in: false, fund_deck: false, lp_or_brokerage: false, why: "a plain thank-you" };
+    answer = () => JSON.stringify(verdict);
+    asked.length = 0;
+    expect(await readOutbound(env, { chief, to: ["pat@brand.example"], subject: "Thank you", body: "Thank you for coming." }, "west-peek")).toMatchObject({ read: true, passed: true });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.employee).toBe(chief);
+    expect(asked[0]!.prompt.startsWith("You check one email an AI chief of staff wrote")).toBe(true);
+    expect(asked[0]!.prompt).not.toContain("You read this email first");
   });
 });

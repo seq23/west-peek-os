@@ -69,7 +69,7 @@ const signed = (row: { id: string; chief_id: string; action_hash: string; expire
   new TextEncoder().encode(`${row.id}|${row.chief_id}|${row.action_hash}|${row.expires_at}|${token}`);
 
 interface Row { id: string; chief_id: string; work_card_id: string | null; kind: ApprovalKind; action_hash: string; action_json: string; what: string;
-  token_hash: string; expires_at: string; status: string; yes_message_id: string | null; approver_email?: string | null; effect_kind: "chief_reply" | "chief_calendar_rsvp" | null }
+  token_hash: string; expires_at: string; status: string; refused_reason?: string | null; yes_message_id: string | null; approver_email?: string | null; effect_kind: "chief_reply" | "chief_calendar_rsvp" | null }
 
 export interface ApprovalRequest { chief: string; cardId: string | null; kind: ApprovalKind; action: unknown; what: string; messageId?: string | null;
   /** Who taps: a partner's address (a reply from Scooter's mailbox asks Scooter). Absent: the owner, as before. */
@@ -160,6 +160,7 @@ export async function approvalByLink(env: Env, link: string, now = new Date()): 
   let valid = false;
   try { valid = await crypto.subtle.verify("HMAC", key, unb64url(signature) as unknown as BufferSource, signed(row, token)); } catch { valid = false; }
   if (!valid || (await hashApprovalToken(token)) !== row.token_hash) return { row: null, refusal: null };
+  if (row.refused_reason === "OTHER_PARTNER_DECLINED") return { row, refusal: "the other partner already declined this, so it was not sent." };
   if (row.status !== "PENDING") return { row, refusal: "this link has already been used." };
   if (row.expires_at <= now.toISOString()) return { row, refusal: "this link has expired. Nothing was done." };
   return { row, refusal: null };
@@ -224,6 +225,9 @@ export async function handleDecideChiefApproval(ctx: RouteContext): Promise<Resp
     const { decideReply } = await import("./chiefReplies");
     const result = await decideReply(ctx.env, row.id, status === "APPROVED");
     if (status === "DECLINED") return htmlPage("Declined", `<h1>Declined</h1><p>${escapeHtml(name)} will keep the reply unsent.</p>`);
+    if (result && "already_declined" in result) {
+      return htmlPage("Already declined", "<h1>Already declined</h1><p>The other partner declined this, so it was not sent.</p>", 409);
+    }
     if (result && "waiting_other" in result) {
       return htmlPage("Recorded", "<h1>Recorded</h1><p>This one needs both partners. It goes when the other partner says yes.</p>");
     }

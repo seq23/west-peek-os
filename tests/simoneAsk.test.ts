@@ -140,6 +140,14 @@ describe("no investor, partner or deal detail crosses", () => {
     await refused({ observed: "The total shows $250,000 twice" }, "SIMONE_ASK_HAS_A_SUM");
   });
 
+  it.each(["$50", "€9.99", "USD 250000", "50 dollars", "250 €", "2m USD"])("refuses a small sum, or one with a currency's name: %s", async (sum) => {
+    await refused({ observed: `The total shows ${sum} twice` }, "SIMONE_ASK_HAS_A_SUM");
+  });
+
+  it("does not take a count, a time or a shell name for a sum", async () => {
+    expect((await ask({ observed: "Exit 1 $PATH was empty; 3 of 20 runs failed after 45 minutes" })).body).toMatchObject({ ok: true });
+  });
+
   it("refuses when the LP names cannot be read", async () => {
     const blind = {
       ...env,

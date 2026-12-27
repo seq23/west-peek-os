@@ -343,11 +343,16 @@ describe("correcting a contact this run wrote, when the page prints another addr
     expect((await go({ rows, page: printed(NEW) })).text).toContain("nothing-to-do 1");
   });
 
-  it("takes the yes back from an unsent email to the old address", async () => {
-    await written();
+  /** An unsent email to the old address, already approved. */
+  const draft = async () => {
     await t.db.prepare("INSERT INTO external_effect_request (id, effect_type, destination, payload_json, state, requested_by_type, requested_by_id) VALUES ('eer_1','email.send',?1,'{}','APPROVED','SYSTEM','test')").bind(OLD).run();
     await t.db.prepare("INSERT INTO approval_card (id, action_key, object_type, object_id, title, requested_by_type, requested_by_id, required_approver_roles_json, state) VALUES ('apc_1', (SELECT key FROM action_type LIMIT 1), 'tlc_drip_message', 'tdm_1', 't', 'SYSTEM', 'test', '[]', 'approved')").run();
     await t.db.prepare("INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, effect_request_id, approval_card_id) VALUES ('tdm_1','tld_1',0,'s','b','AWAITING_APPROVAL','eer_1','apc_1')").run();
+  };
+
+  it("takes the yes back from an unsent email to the old address", async () => {
+    await written();
+    await draft();
     const out = await go({ rows, page: printed(NEW) });
     expect(out.text).toContain("1 unsent draft to the old address withdrawn");
     const [drip] = (await run("SELECT state, held_reason FROM tlc_drip_message")) as any[];
@@ -394,5 +399,14 @@ describe("correcting a contact this run wrote, when the page prints another addr
     const taken = await go({ rows, page: printed(NEW) });
     expect(taken.text).toContain("not written");
     expect(await email()).toBe(OLD);
+  });
+
+  it("a correction that cannot be written leaves the draft and its yes alone", async () => {
+    await written();
+    await draft();
+    await deal("tld_2", "Other Brand", { hold_reason: null, contact_email: NEW });
+    expect((await go({ rows, page: printed(NEW) })).text).toContain("already another brand's in that club");
+    expect(await run("SELECT state FROM tlc_drip_message")).toEqual([{ state: "AWAITING_APPROVAL" }]);
+    expect(await run("SELECT state FROM approval_card")).toEqual([{ state: "approved" }]);
   });
 });

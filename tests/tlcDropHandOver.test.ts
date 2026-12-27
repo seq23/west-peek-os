@@ -141,6 +141,30 @@ describe("a dropped month", () => {
     expect(dripHoldReason(await club("tlc_2027-03"), to, `${moved.subject}\n${moved.body}`)).not.toBeNull();
   }, 60_000);
 
+  it("a drop that fails part way is finished by the next daily run, once", async () => {
+    const goNo = goNoGoDate("2027-06-17");
+    await run("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, switch_deadline, go_no_go_date) VALUES ('tlc_2027-06', '2027-06', '2027-06-17', 'EVENING', 'Pasta Night', 'x', 'TOPIC_READY', '[]', ?1, '2027-01-15', ?2)", "202706".padEnd(32, "d"), goNo);
+    const talker = await deal("Halfway Co", "2027-06", { stage: "PITCHED", first_sent_at: BEFORE.toISOString(), next_send_at: null, replied_at: "2026-11-12T00:00:00.000Z", stop_reason: "REPLIED" });
+    const day = new Date(`${goNo}T12:00:00.000Z`);
+    const broken = { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, {
+      get(target, key) {
+        if (key === "prepare") return (sql: string) => { if (/dropped; |FROM tlc_deal WHERE event_id = \?1 ORDER BY created_at/.test(sql)) throw new Error("database busy"); return target.prepare(sql); };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    }) } as Env;
+    await expect(applyGoNoGo(broken, await club("tlc_2027-06"), day)).rejects.toThrow("database busy");
+    expect((await club("tlc_2027-06")).status).toBe("CANCELLED");
+    const marks = () => one<{ n: number }>("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'tlc.club_dropped' AND object_id = 'tlc_2027-06'");
+    expect((await marks())!.n).toBe(0);
+    expect((await dealRow(talker))!.decision_card_id).toBeNull();
+    await runTlcDaily(env, new Date(day.getTime() + 86_400_000));
+    expect((await cardsNaming("Halfway Co"))[0]!.description).toContain("June 2027 dropped; this conversation continues");
+    expect((await marks())!.n).toBe(1);
+    await runTlcDaily(env, new Date(day.getTime() + 2 * 86_400_000));
+    expect((await marks())!.n).toBe(1);
+  });
+
   it("a brand that answers is always put in front of someone", async () => {
     const id = await deal("Answer Co", "2027-04", { stage: "PITCHED", first_sent_at: "2026-11-10T00:00:00.000Z", next_send_at: null });
     await recordBrandReplyText(env, { from: "pat@answerco.example", subject: "Re: Learning Club", text: "Yes, tell me more about April. What does it cost?", now: AFTER });

@@ -26,6 +26,7 @@ export function ownRepairPrompt(change) {
     "- it adds no new feature, and changes no wording, design or content people see beyond restoring what was broken;",
     "- it is not something a person asked for, asked to preview, or asked to approve or look at before it goes live;",
     "- it removes, skips or weakens no test, check, gate, limit or safety rule, and widens nobody's access or powers;",
+    "- it deletes or changes no stored records, and changes no code that deletes or purges them;",
     "- it does not change what is sent to anyone, what anything costs, prices, money, the fund deck, investor matters,",
     "  legal or privacy text, or where private information goes.",
     "If any of these is false answer \"no\". If you cannot tell, answer \"unsure\".",

@@ -664,6 +664,19 @@ export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScop
   if (await sponsorCommitted(env, ev.id)) return false;
   const at = now.toISOString();
   await env.WP_OS_DB.prepare("UPDATE tlc_event SET status = 'CANCELLED', stage = 'CANCELLED', locked_at = NULL, dropped_at = ?2, dropped_reason = ?3, updated_at = ?2 WHERE id = ?1 AND dropped_at IS NULL").bind(ev.id, at, DROPPED_NO_SPONSOR).run();
+  await finishDrop(env, ev, now, firmScope);
+  return true;
+}
+
+/** How far back the daily run looks for a drop that stopped part way. */
+const UNFINISHED_DROP_DAYS = 30;
+
+/**
+ * THE REST OF A DROP. Every step may run twice, and `tlc.club_dropped`, written last, is the finish mark: a club dropped
+ * without it is taken up again by the next daily run, so a failure part way never leaves a brand or a draft behind.
+ */
+async function finishDrop(env: Env, ev: TlcEventRow, now: Date, firmScope: string): Promise<void> {
+  const at = now.toISOString();
   await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL, updated_at = ?2 WHERE event_id = ?1 AND stage IN ('PROSPECT','PITCHED')").bind(ev.id, at).run();
   // THE BRANDS HEAR NOTHING FROM A DROP (owner, 25 Dec 2026): an email still waiting for a yes loses its card and its
   // request, so nothing naming the dropped month can go later; a brand that moves on gets a fresh first email.
@@ -683,7 +696,6 @@ export async function applyGoNoGo(env: Env, ev: TlcEventRow, now: Date, firmScop
     await upsertIdea(env, { topic: ev.topic, origin: "SUGGESTED_LIST", suggestedBy: `Dropped club, ${monthWords(ev.month)}`, suggestedAt: at, status: "LATER", month: null, firmScope });
   }
   await appendEvent(env, { eventType: "tlc.club_dropped", actorType: "system", actorId: "tlc_daily", objectType: "tlc_event", objectId: ev.id, firmScope, payload: { month: ev.month, topic: ev.topic, go_no_go_date: goNoGoOf(ev), reason: DROPPED_NO_SPONSOR, next_month: next?.month ?? null, ...handOver } });
-  return true;
 }
 
 /** Hands-off mode is on: emails that ask nothing of her are not sent (16 Dec 2026). Read fresh each time. */
@@ -695,6 +707,12 @@ export async function quietForHer(env: Env): Promise<boolean> {
 export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"): Promise<DailyResult> {
   const out: DailyResult = { bookingPacksOpened: [], swapFlagged: [], goChecks: [], drip: emptyDrip(), failures: [] };
   const events = await eventsFrom(env, "SELECT * FROM tlc_event WHERE firm_scope = ?1 AND status NOT IN ('DONE','CANCELLED') ORDER BY month", firmScope);
+  const unfinished = await eventsFrom(env, `SELECT * FROM tlc_event e WHERE e.firm_scope = ?1 AND e.dropped_at IS NOT NULL
+      AND e.dropped_at >= '${new Date(now.getTime() - UNFINISHED_DROP_DAYS * 86_400_000).toISOString()}'
+      AND NOT EXISTS (SELECT 1 FROM event_record r WHERE r.object_id = e.id AND r.event_type = 'tlc.club_dropped') ORDER BY e.month`, firmScope);
+  for (const ev of unfinished) {
+    await finishDrop(env, ev, now, firmScope).catch((err) => out.failures.push(`${ev.month}, finishing its drop: ${err instanceof Error ? err.message : String(err)}`));
+  }
   for (const ev of events) {
     try {
       const days = daysUntil(ev.event_date, now);
