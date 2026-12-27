@@ -20,7 +20,7 @@ import { partnerByName } from "../src/shared/registry/partners";
 import { updateDue } from "../src/shared/work/lookAhead";
 import { applyNoteReply, readLookAheadSwitch, runLookAhead } from "../src/worker/services/chiefLookAhead";
 import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequests";
-import { threadReference } from "../src/worker/services/emailThread";
+import { threadReference } from "../src/shared/email/thread";
 
 const scooter = partnerByName("Scooter")!;
 /** Monday 28 Dec 2026, 9 am Central, two days after the owner's own roundup. */

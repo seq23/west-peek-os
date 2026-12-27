@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { seatId } from "../../shared/intake/emailTriggers";
 import { isReplyMessage, partnersOwnWords } from "../../shared/intake/replyBody";
-import { PARTNERS, partnerByEmail, type Partner } from "../../shared/registry/partners";
+import { PARTNERS, partnerByEmail, partnerByName, type Partner } from "../../shared/registry/partners";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { readStructured, structuredOutput } from "../ai/structuredOutput";
 import type { Env } from "../env";
