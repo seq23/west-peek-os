@@ -10,7 +10,7 @@ import { trySendAsPartner } from "../services/googleConnect";
 import { emailSendBlockedReason, isEmailSendEnabled, sendViaResend } from "./resendClient";
 import { aiOutboundSwitches, audienceOf, mayAiEmail } from "../../shared/policy/aiOutbound";
 import { outsideEmailAllowed } from "../services/outsideEmail";
-import { PARTNERS, PARTNER_EMAILS } from "../../shared/registry/partners";
+import { isPartnerEmail, PARTNERS, PARTNER_EMAILS } from "../../shared/registry/partners";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
 import { DEVELOPER_ALARM_ENV_KEY, OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, isPreviewEnv, type EmailAttachment, type EmailSendResult } from "./emailTransport";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
@@ -340,8 +340,12 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
     const cc = (Array.isArray((payload as { cc?: unknown }).cc) ? (payload as { cc: unknown[] }).cc : [])
       .map((a) => String(a).trim().toLowerCase()).filter((a) => /^[^\s@<>,]+@[^\s@<>,]+\.[a-z]{2,}$/.test(a));
     // THE FOOTER GOES ON AT THE SEND (26 Dec 2026), so a draft filed before it existed, and a brand email that goes as
-    // Wynn, still carry a working unsubscribe link. A partner's own words are theirs and are left as typed.
-    if (ownerSigned || request.requested_by_type === "AI") {
+    // Wynn, still carry a working unsubscribe link. Mail a partner typed is theirs and is left as typed (the owner's ruling,
+    // 26 Dec 2026); a request a machine login filed is recorded as HUMAN too, so the person is looked up.
+    const typedBy = request.requested_by_type === "HUMAN"
+      ? await env.WP_OS_DB.prepare("SELECT email FROM firm_user WHERE id = ?1").bind(request.requested_by_id).first<string>("email")
+      : null;
+    if (ownerSigned || !typedBy || !isPartnerEmail(typedBy)) {
       // A chief's draft filed before its AI line existed gets the line now (a failed read fails the send).
       const chief = ownerSigned ? null : await env.WP_OS_DB.prepare("SELECT chief_id FROM chief_correspondence WHERE effect_id = ?1")
         .bind(request.id).first<{ chief_id: string }>();
