@@ -137,6 +137,13 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
     expect(proof).not.toContain("robin@example.com");
   });
 
+  it("sends the facts line alone for a card with no error text", async () => {
+    const c = await pastWren("Refused card");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_raw = NULL WHERE id = ?1").bind(c.id).run();
+    await tick(AFTER_WREN);
+    expect(String(asks()[0]!.body!.proof)).toMatch(/^Work card wc_\S+, \d+ tries, block reason [a-z_]+\.$/);
+  });
+
   it("still sends the report when the sender will not carry the error text, and says why", async () => {
     await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lp_quill', 'Quillfeather Family Office', 'FAMILY_OFFICE', 'COMMITTED', 'fu_pat_example')").run();
     const c = await pastWren("Refused card");
