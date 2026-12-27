@@ -17,8 +17,26 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - **Got it:** an ask keeps its heading ("Remove: Totals line"), and every ask is listed and counted (the cap of 12 is gone).
 - **A chief's landing:** `chief.land_requested` records which partner's words they were. When that pull request is merged,
   the yes is put on the waiting card, only if it came after the build and preview it approves. Otherwise a person decides.
+- **A website card merged by hand:** `POST /api/work-cards/:id/developer-close` closes it when the Mac has read
+  the pull request as merged and the developer says the change is live. It records that no approval was given and
+  sends no email; a preview-first card with no yes stays open. Not built: the sweep does not close one by itself.
+- **Where it stands:** a model reads whether a partner's question asks for the status or the preview address;
+  no word list decides it. Unread is treated as not asking.
 - Not built: landing one repo of a several-repo job first (0236 lands every part or none; the owner's rule).
 - Tested on synthetic data and a local page only. No live card, mailbox, model plan or preview has exercised it: UNPROVEN.
+
+## Stuck work is tried by the chiefs and Simone before one email (2026-12-27)
+
+- A stuck job emailed the developer while the agents could still clear it. The alarm is now held: Wren (on Scooter's
+  work Walker first) has three hours, then Simone three hours for a fault in code or setup, then one email per block,
+  nine hours at the latest. A step that cannot run is recorded and passed over. Security and site-down alarms are unchanged.
+- Test alarms start with TEST. Finished-work notes are counted into one short Friday note.
+- `POST /api/chiefs/tail-finding` lets the partner tail hand a finding to Wren, once per id. The tail that calls it lives
+  in seq-bin.
+- At go-live the ladder acts only on a block that has a held alarm; a card blocked with none is left as it is
+  (read on the live database 27 Dec: 8 blocked cards, none with a held alarm).
+- Docs: https://developers.cloudflare.com/d1/worker-api/
+  https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/
 
 ## An unclear email card closes itself once its sender has our reply (2026-12-26)
 
