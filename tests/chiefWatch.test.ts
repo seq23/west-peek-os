@@ -10,7 +10,7 @@ vi.mock("../src/worker/services/chiefWatch", async (orig) => {
   };
 });
 
-import { alarmDue, judgeSponsor, pausedLines, sponsorAlarmEmail, walkerLine, type SponsorFacts } from "../src/shared/work/chiefWatch";
+import { alarmDue, centralDay, judgeSponsor, pausedLines, previousWorkingDay, sponsorAlarmEmail, walkerLine, type SponsorFacts } from "../src/shared/work/chiefWatch";
 import { DEVELOPER_ALARM_TO } from "../src/shared/work/stuckAlarm";
 import type { Env } from "../src/worker/env";
 import { prepareChiefWatch } from "../src/worker/services/chiefWatch";
@@ -112,6 +112,14 @@ describe("paused jobs and Walker's run", () => {
     expect(walkerLine({ ...base, lastAt: at("2027-01-07T16:30:00Z") }, MON.getTime())).toContain("WALKER_DID_NOT_RUN");
     expect(walkerLine({ ...base, lastAt: null, jobActive: false }, MON.getTime())).toContain("the job is PAUSED");
     expect(walkerLine({ ...base, lastAt: MON.getTime(), findings: null }, MON.getTime())).toContain("nothing written yet");
+    expect(walkerLine({ ...base, lastAt: MON.getTime(), findings: null }, MON.getTime()), "a card filed is not a session run").not.toContain("Walker ran on");
+  });
+
+  it("a day is the Central calendar's, daylight time included", () => {
+    expect(centralDay(at("2027-07-14T05:30:00Z")), "00:30 in July").toBe("2027-07-14");
+    expect(centralDay(at("2027-01-14T05:30:00Z")), "23:30 in January").toBe("2027-01-13");
+    expect(previousWorkingDay(at("2027-07-12T05:30:00Z")), "00:30 on a Monday").toBe("2027-07-09");
+    expect(previousWorkingDay(at("2027-03-15T05:30:00Z")), "the Monday after the clocks change").toBe("2027-03-12");
   });
 });
 

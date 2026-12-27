@@ -20,8 +20,11 @@ export async function claimOutsideOnce(env: Env, args: {
   chiefId: string; cardId: string; rowId: string; recipients: string[]; wordsKey: string;
 }): Promise<OutsideClaim> {
   const outside = [...new Set(args.recipients.map((r) => r.trim().toLowerCase()))].filter((r) => r && !isPartnerEmail(r));
+  const taken: string[] = [];
+  const giveBack = async () => {
+    for (const mine of taken) await env.WP_OS_DB.prepare("DELETE FROM outside_email_once WHERE key = ?1").bind(mine).run();
+  };
   try {
-    const taken: string[] = [];
     for (const recipient of outside) {
       const key = await sha256Hex([args.cardId, recipient, args.wordsKey].join("\n"));
       const made = await env.WP_OS_DB.prepare(
@@ -31,11 +34,13 @@ export async function claimOutsideOnce(env: Env, args: {
       const held = await env.WP_OS_DB.prepare("SELECT row_id FROM outside_email_once WHERE key = ?1").bind(key).first<{ row_id: string }>();
       if (held?.row_id === args.rowId) continue;
       // Another send holds these words for one of them: give back only what this call took.
-      for (const mine of taken) await env.WP_OS_DB.prepare("DELETE FROM outside_email_once WHERE key = ?1").bind(mine).run();
+      await giveBack();
       return "ALREADY_SENT";
     }
     return "CLAIMED";
   } catch {
+    // Nothing is sent on this answer, so what this call took must not block the same words later.
+    await giveBack().catch(() => undefined);
     return "UNREADABLE";
   }
 }

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { holdWidePart, isLandNow, soundsLikeLandNow, takeLandNow } from "../src/worker/services/landNow";
+import handSentPreviews from "../src/shared/hand-sent-previews.json";
+import { closeUnreadLandNow, holdWidePart, isLandNow, soundsLikeLandNow, takeLandNow } from "../src/worker/services/landNow";
 import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
 import { sweepTick, type SweepCard } from "../src/worker/services/workSweep";
@@ -92,6 +93,39 @@ describe("land it now", () => {
     expect(out.kind).toBe("chief");
     expect((await state(out.cardId)).owner_id).not.toBe("aie_porter");
     expect([(await change(a)).land_approved_at, (await change(b)).land_approved_at]).toEqual([null, null]);
+  });
+
+  it("one open preview and words that name no site: nothing goes live, a chief is asked; naming its site approves it", async () => {
+    const source = await job();
+    // Waiting for his word at the preview, not already on its way.
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET phase = 'BUILD' WHERE work_card_id = ?1").bind(source).run();
+    handSentPreviews.sent.push({ card_id: source, sent_at: "2027-01-01T00:00:00.000Z" } as never);
+    try {
+      const other = await job(99);
+      await env.WP_OS_DB.prepare("DELETE FROM web_property_change WHERE work_card_id = ?1").bind(other).run();
+      const about = (sites: string[] | null) =>
+        takeLandNow(env, { partnerEmail: SCOOTER, words: "publish it now", part: null, messageKey: `inm_${++n}`, cardId: other, sites });
+      for (const sites of [null, [], ["westpeek.ventures"]]) {
+        expect((await about(sites))!.kind).toBe("chief");
+        expect((await change(source)).land_approved_at).toBeNull();
+      }
+      expect((await about(["joinwestpeek.com"]))!).toMatchObject({ kind: "whole", cardId: source });
+      expect((await change(source)).land_approved_at).toBeTruthy();
+    } finally {
+      handSentPreviews.sent.pop();
+    }
+  });
+
+  it("no model: the card says to read the email first, and is closed when a later read finds no landing in it", async () => {
+    expect(soundsLikeLandNow("do not push it live yet")).toBe(true);
+    const own = await job();
+    const waiting = (await say(null, null, "unread:inm_not", { unread: true }))!;
+    const said = await env.WP_OS_DB.prepare("SELECT next_action, description FROM work_card WHERE id = ?1").bind(waiting.cardId).first<{ next_action: string; description: string }>();
+    expect(said!.next_action).toContain("Read his email before doing anything");
+    expect(`${said!.next_action} ${said!.description}`).not.toMatch(/asked for (?:this|something) to go live/);
+    await closeUnreadLandNow(env, "inm_not", own);
+    expect((await state(waiting.cardId)).state).toBe("CANCELLED");
+    expect((await change(own)).land_approved_at).toBeNull();
   });
 
   it("no model: the word list opens a chief's card only, and the later read takes it over", async () => {

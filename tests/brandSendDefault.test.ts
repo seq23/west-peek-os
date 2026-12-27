@@ -156,6 +156,14 @@ describe("a chief never asks a partner to turn brand emails on", () => {
     expect(mail).toHaveLength(0);
   });
 
+  it("tell_partner reads the note's Your call section too", async () => {
+    const { runId } = await emailedWren("Tell me about the sponsor list.");
+    const told = await tool(runId, "tell_partner", { to: [SEQUOIA], what: "March club", summary: "The list is ready.", yourCall: ["Shall I turn brand emails on?"] });
+    expect(told.body).toMatchObject({ ok: false, code: REFUSED });
+    expect(mail).toHaveLength(0);
+    expect(await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'chief.brand_ask_read_by_words'").first<number>("n"), "no model read it: the word list is on record").toBeGreaterThan(0);
+  });
+
   it("the model's reading decides when one answers: it lets a switch-named message through and stops one with no switch name", async () => {
     const { runId } = await emailedWren("Sponsor question.");
     setBrandAskReader(async () => false);

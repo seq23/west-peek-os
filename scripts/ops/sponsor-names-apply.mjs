@@ -160,7 +160,7 @@ async function one({ env, deal, r, apply, now, page, fetchImpl }) {
   const at = now.toISOString();
   await db.prepare("UPDATE tlc_deal SET name_checked_at = ?2 WHERE id = ?1").bind(deal.id, at).run();
   // The app's own write (applyNames). OR IGNORE: the address may already be another brand's in this club.
-  await db.prepare("UPDATE OR IGNORE tlc_deal SET contact_name = ?2, contact_email = ?3, contact_source_url = ?4, hold_reason = NULL, next_send_at = ?5, updated_at = ?5 WHERE id = ?1")
+  await db.prepare("UPDATE OR IGNORE tlc_deal SET contact_name = ?2, contact_email = ?3, contact_source_url = ?4, hold_reason = NULL, next_send_at = ?5, updated_at = ?5 WHERE id = ?1 AND hold_reason = 'NEEDS_NAME' AND stop_reason IS NULL AND first_sent_at IS NULL")
     .bind(deal.id, name, pick.email, source, at).run();
   const back = await db.prepare("SELECT contact_email, hold_reason FROM tlc_deal WHERE id = ?1").bind(deal.id).first();
   const differs = !printed && researched && pick.email !== researched
@@ -206,13 +206,17 @@ async function correct({ env, deal, r, apply, now, page, fetchImpl }) {
     return { outcome: "held", page: "pass", ...(pick.nb ? { address: printed, nb: pick.nb } : {}), why: `${pick.why}; ${keeps}` };
   }
 
+  // Checked before any draft is withdrawn: a correction that cannot be written must not cost the draft its yes.
+  const taken = await db.prepare("SELECT 1 AS x FROM tlc_deal o JOIN tlc_deal d ON d.event_id = o.event_id WHERE d.id = ?1 AND o.id <> ?1 AND o.contact_email = ?2 LIMIT 1").bind(deal.id, printed).first();
+  if (taken) return { outcome: "held", page: "pass", address: printed, nb: pick.nb, why: `not written: the address is already another brand's in that club; ${keeps}` };
+
   // Before the contact changes: stopped part way, the rerun still sees the old address and does both again.
   const drafts = (await db.prepare(
     "SELECT m.id, m.effect_request_id, m.approval_card_id, m.held_reason FROM tlc_drip_message m JOIN external_effect_request r ON r.id = m.effect_request_id WHERE m.deal_id = ?1 AND m.state <> 'SENT' AND r.executed_at IS NULL AND lower(trim(r.destination)) <> ?2",
   ).bind(deal.id, printed).all()).results.filter((m) => !/^(WITHDRAWN|KILLED)/.test(m.held_reason ?? ""));
   for (const m of drafts) await takeBack(env, { drip: m.id }, m, "the contact address was corrected to the one the source page prints", now);
 
-  // OR IGNORE: the address may already be another brand's in this club.
+  // OR IGNORE: another brand may have taken the address since it was checked above.
   await db.prepare("UPDATE OR IGNORE tlc_deal SET contact_email = ?2, updated_at = ?3 WHERE id = ?1 AND contact_email = ?4 AND first_sent_at IS NULL")
     .bind(deal.id, printed, now.toISOString(), was).run();
   const back = await db.prepare("SELECT contact_email FROM tlc_deal WHERE id = ?1").bind(deal.id).first();

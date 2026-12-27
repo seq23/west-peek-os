@@ -65,7 +65,10 @@ export function brandSwitchNamed(ask: BrandAsk): boolean {
 
 export async function asksToTurnBrandSendingOn(env: Env, ask: BrandAsk): Promise<boolean> {
   const read = await reader(env, ask).catch(() => null);
-  return read ?? brandSwitchNamed(ask);
+  if (read !== null) return read;
+  const named = brandSwitchNamed(ask);
+  await appendEvent(env, { eventType: "chief.brand_ask_read_by_words", actorType: "system", actorId: "brand_send_ask", objectType: "tlc_setting", objectId: BRAND_SEND_SETTING, payload: { refused: named } }).catch(() => undefined);
+  return named;
 }
 
 /** The one line a chief says instead of asking when the switch is not on; null when it is on. Never claims "on" unread. */

@@ -172,7 +172,31 @@ describe("retry_card", () => {
   });
 });
 
+describe("a card retried over and over", () => {
+  it("is refused after three goes at the same stop in a week, and told to file a repair", async () => {
+    const stuck = await card({ title: "Fixture loop", owner: "aie_wyatt" });
+    const stop = () => blockCard(env, { id: stuck, title: "Fixture loop", firm_scope: "west-peek", owner_id: "aie_wyatt" },
+      { reason: "stopped_part_way", trying: "finish it", employee: "Wyatt", who: "SEQUOIA", detail: "It stopped." } as never);
+    const session = await turn();
+    for (let go = 0; go < 3; go++) {
+      await stop();
+      expect((await retry(session, stuck)).status).toBe(200);
+    }
+    await stop();
+    expect((await retry(session, stuck)).body.code).toBe("RETRIED_TOO_OFTEN_FILE_A_REPAIR");
+    expect((await read(stuck))!.state).toBe("BLOCKED");
+  });
+});
+
 describe("who may change which card", () => {
+  it("a card nobody is named on is not Walker's, unless it is his own", async () => {
+    const nobodys = await blocked("stopped_part_way", "SEQUOIA", { asker: null });
+    expect((await retry(await turn("aie_walker", "EMAIL"), nobodys)).body.code).toBe("NOT_THIS_CHIEFS_CARD");
+    expect((await read(nobodys))!.state).toBe("BLOCKED");
+    const own = await blocked("stopped_part_way", "SEQUOIA", { asker: null, owner: "aie_walker" });
+    expect((await retry(await turn("aie_walker", "EMAIL"), own)).status).toBe(200);
+  });
+
   it("keeps Walker to Scooter's cards on his own turn, and lets Wren act on his", async () => {
     const hers = await blocked("stopped_part_way", "SEQUOIA");
     const out = await retry(await turn("aie_walker", "EMAIL"), hers);

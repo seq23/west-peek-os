@@ -26,6 +26,8 @@ let db: TestDb;
 let env: Env;
 let notices: Array<{ to: string | string[]; subject: string; text: string }> = [];
 let n = 0;
+/** Which partner's approval email the mail service refuses. */
+let refuse: string | null = null;
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -37,13 +39,16 @@ beforeEach(async () => {
   read.verdict = CLEAN;
   read.seen = [];
   notices = [];
+  refuse = null;
   for (const sql of ["DELETE FROM chief_browser_gate", "DELETE FROM chief_gate", "DELETE FROM chief_action_approval", "DELETE FROM chief_setting"]) {
     await env.WP_OS_DB.prepare(sql).run();
   }
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.host !== "api.resend.com") throw new Error(`unexpected fetch ${url.host}`);
-    notices.push(JSON.parse(String(init?.body)));
+    const mail = JSON.parse(String(init?.body));
+    if (refuse && [mail.to].flat().includes(refuse)) return new Response("no", { status: 500 });
+    notices.push(mail);
     return Response.json({ id: `notice-${++n}` });
   });
 });
@@ -141,6 +146,23 @@ describe("money, signing and anything unread wait for both partners", () => {
     const later = new Date(Date.now() + 40 * 86_400_000);
     expect(await browserOutward(env, post, later)).toMatchObject({ ok: false, code: "WAITING_FOR_YOUR_TAP" });
     expect(asks(other.email)).toHaveLength(2);
+  });
+
+  it.each([["Sequoia", owner.email, other.email], ["Scooter", other.email, owner.email]])("an approval email to %s that fails never leaves the other's yes as enough", async (_who, failed, asked) => {
+    await autoOn();
+    await seenTheKind();
+    read.verdict = { ...CLEAN, money_or_lock_in: true, why: "names a fee" };
+    const post = step("Our sponsorship is closed at the new fee.");
+    refuse = failed;
+    expect(await browserOutward(env, post)).toMatchObject({ ok: false, code: "APPROVAL_COULD_NOT_ASK" });
+    refuse = null;
+    // The retry reads clean, and still needs both.
+    read.verdict = CLEAN;
+    expect(await browserOutward(env, post)).toMatchObject({ ok: false, code: "WAITING_FOR_YOUR_TAP" });
+    await tap(asked, "APPROVE");
+    expect(await browserOutward(env, post)).toMatchObject({ ok: false, code: "WAITING_FOR_YOUR_TAP" });
+    await tap(failed, "APPROVE");
+    expect(await browserOutward(env, post)).toEqual({ ok: true, how: "approved" });
   });
 
   it("a page with no words to read is unread, so both", async () => {

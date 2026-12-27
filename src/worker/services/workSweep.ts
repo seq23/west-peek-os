@@ -724,7 +724,20 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
     const partnerWait = await previewAskStands(env, card.id).catch(() => null);
     if (await handStuckToChief(env, card, { ...(await stuckFacts(env, card)), partnerWait }, now).catch(() => false)) n++;
   }
-  n += await ringQuietAndBackstop(env, now, limit).catch(() => 0);
+  // The backstop and the quiet-card tail never stop with no record.
+  n += await ringQuietAndBackstop(env, now, limit).catch(async (error: unknown) => {
+    console.error("work_sweep: quiet card backstop failed", error);
+    await appendEvent(env, {
+      eventType: "work_sweep.quiet_backstop_failed",
+      actorType: "system",
+      actorId: "work_sweep",
+      objectType: "work_sweep",
+      objectId: "quiet_backstop",
+      firmScope: "west-peek",
+      payload: { at: now.toISOString(), error: String((error as Error)?.message ?? error).slice(0, 300) },
+    }).catch(() => undefined);
+    return 0;
+  });
   // A failed scheduled job is a stop too: the newest failures of the last day, once each.
   const jobs = await env.WP_OS_DB.prepare(
     `SELECT r.id, r.status, r.error, r.outcome_summary, r.firm_scope, j.name FROM job_run r JOIN scheduled_job j ON j.id = r.job_id

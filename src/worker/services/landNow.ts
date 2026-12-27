@@ -17,6 +17,8 @@ import { fileWorkCard } from "./workCards";
 import { mergeCard, SCRIPT_ACTOR } from "./mergeCards";
 import { answerBlock } from "./blocks";
 import { chiefFor } from "./partnerUnderstood";
+import { propertyNamed } from "./firstReadDecides";
+import { loadRegistry } from "./webPropertyRegistry";
 import { openWebPropertyChange, PORTER_ID, previewAskStands, previewSentByHand, readParts, readWebPropertyChange } from "./webPropertyChange";
 
 export interface LandNowInput {
@@ -31,6 +33,8 @@ export interface LandNowInput {
   cardId: string | null;
   /** The card was born from this very email, so it is folded into the job rather than worked twice. */
   freshCard?: boolean;
+  /** The sites the model read him as meaning. With no reply on the preview's own card, only these tie his words to it. */
+  sites?: readonly string[] | null;
   /** No model could read the email: it asks nothing and approves nothing, a chief reads it. */
   unread?: boolean;
 }
@@ -106,12 +110,14 @@ async function fold(env: Env, input: LandNowInput, into: string): Promise<boolea
 
 async function chiefCard(env: Env, partner: Partner, input: LandNowInput, why: string, source: Source | null): Promise<LandNowOutcome> {
   const made = await fileWorkCard(env, systemIdentity(), {
-    title: `Land now (${partner.firstName}, ${input.messageKey.slice(-8)}): work out what goes live`,
-    description: `${partner.firstName} asked for something to go live now. It was not started: ${why}.${source ? ` The job it looks to be about: ${source.id}.` : ""}\nHis words: ${input.words.slice(0, 2000)}`,
+    title: `Land now${input.unread ? "?" : ""} (${partner.firstName}, ${input.messageKey.slice(-8)}): work out what goes live`,
+    description: `${input.unread ? `${partner.firstName}'s email has words like "publish" or "live" in it, and ${why}. Nothing was started.` : `${partner.firstName} asked for something to go live now. It was not started: ${why}.`}${source ? ` The job it looks to be about: ${source.id}.` : ""}\nHis words: ${input.words.slice(0, 2000)}`,
     owner_type: "AI",
     owner_id: chiefFor(input.partnerEmail),
     firm_scope: source?.firm_scope ?? "west-peek",
-    next_action: "He asked for this to go live now. Find what he means, get it there, and close this only when it is live and he has heard.",
+    next_action: input.unread
+      ? "Read his email before doing anything: no model has. It may ask for nothing, or say not to publish. Land nothing unless his own words ask for it."
+      : "He asked for this to go live now. Find what he means, get it there, and close this only when it is live and he has heard.",
   });
   const id = made.card.id;
   await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(id, input.partnerEmail).run();
@@ -178,6 +184,17 @@ async function openPart(env: Env, partner: Partner, input: LandNowInput, source:
   return { kind: "part", cardId: id, partOf: source.id, folded: await fold(env, input, id) };
 }
 
+/** Did the model read him as meaning this job's site? A site we do not have, or none named, is no. */
+async function namesSource(env: Env, input: LandNowInput, source: Source): Promise<boolean> {
+  const row = await readWebPropertyChange(env, source.id);
+  const registry = await loadRegistry(env);
+  const hosts = String(row?.property_host ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+  return (input.sites ?? []).some((site) => {
+    const named = propertyNamed(site, registry);
+    return Boolean(named && hosts.includes(named.host.toLowerCase()));
+  });
+}
+
 async function route(env: Env, partner: Partner, input: LandNowInput): Promise<LandNowOutcome> {
   if (input.unread) return chiefCard(env, partner, input, "no model could read the email", null);
   const { source, why } = await findSource(env, partner, input);
@@ -188,6 +205,10 @@ async function route(env: Env, partner: Partner, input: LandNowInput): Promise<L
     const own = input.cardId && !input.freshCard ? await readWebPropertyChange(env, input.cardId) : null;
     if (own && !own.pr_url && !part) return { kind: "whole", cardId: input.cardId!, folded: false };
     return chiefCard(env, partner, input, why, null);
+  }
+  /* His one open preview is not proof he meant it: "publish it now" on another card put an unrelated site live. */
+  if (source.id !== input.cardId && source.phase !== "LAND" && !source.land_approved_at && !(await namesSource(env, input, source))) {
+    return chiefCard(env, partner, input, "his words do not say which job, and one of his previews is open", source);
   }
   if (part && (await readParts(env, source.id)).length > 1) return chiefCard(env, partner, input, "that job spans several repos, so one part cannot be cut out of it by rule", source);
   if (part && (await pullRead(env.WP_OS_RUNNER_DISPATCH_TOKEN, source.pr_url!)).state === "MERGED") {
@@ -220,6 +241,21 @@ export async function takeLandNow(env: Env, input: LandNowInput): Promise<LandNo
     /* A claim with no job would swallow the same reply for ever. */
     await env.WP_OS_DB.prepare("DELETE FROM work_card_land_now WHERE message_key = ?1").bind(input.messageKey).run();
     throw err;
+  }
+}
+
+/** A model has now read the email and it asks for no landing: the chief's card the word list opened is folded away. */
+export async function closeUnreadLandNow(env: Env, messageKey: string, intoCardId: string | null): Promise<void> {
+  const waited = await env.WP_OS_DB.prepare(
+    "SELECT w.id FROM work_card_land_now l JOIN work_card w ON w.id = l.work_card_id WHERE l.message_key = ?1 AND w.state NOT IN ('DONE','CANCELLED')",
+  ).bind(`unread:${messageKey}`).first<{ id: string }>();
+  if (!waited || waited.id === intoCardId) return;
+  const why = "The email was read after all: it asks for nothing to go live.";
+  const out = intoCardId ? await mergeCard(env, { fromCardId: waited.id, intoCardId, actor: SCRIPT_ACTOR, reason: why }) : null;
+  // Where it cannot be folded in, the instruction still must not stand.
+  if (!out?.ok) {
+    await env.WP_OS_DB.prepare(`UPDATE work_card SET state = 'CANCELLED', next_action = ?2, updated_at = ${NOW} WHERE id = ?1 AND state NOT IN ('DONE','CANCELLED')`).bind(waited.id, why).run();
+    await note(env, waited.id, why);
   }
 }
 

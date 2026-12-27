@@ -82,7 +82,7 @@ export async function readOutbound(env: Env, mail: OutboundMail, firmScope: stri
     `<answer>${mail.body}</answer>`,
   ].join("\n");
   for (const reader of readers) {
-    const out = await reader.read(env, { prompt, firmScope, employeeId: mail.chief, purpose: "chief_outbound_gate", output: GATE_OUTPUT }).catch(() => null);
+    const out = await reader.read(env, { prompt, firmScope, employeeId: mail.chief, purpose: "chief_outbound_gate", output: GATE_OUTPUT, outgoing: true }).catch(() => null);
     if (!out?.ok) continue;
     const got = readStructuredText(GATE_OUTPUT, out.text);
     if (!got.ok) continue;

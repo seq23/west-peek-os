@@ -310,10 +310,20 @@ export async function decideReply(env: Env, approvalId: string, approved: boolea
       JOIN chief_reply r ON r.id = json_extract(a.action_json, '$.reply') AND r.chief_id = a.chief_id
       LEFT JOIN chief_gate g ON g.id = r.id
       WHERE a.id = ?1 AND r.state = 'WAITING'`).bind(approvalId).first<{ id: string; both: number }>();
-  if (!found) return null;
+  if (!found) {
+    const declined = await env.WP_OS_DB.prepare(`SELECT r.id FROM chief_action_approval a
+        JOIN chief_reply r ON r.id = json_extract(a.action_json, '$.reply') AND r.chief_id = a.chief_id
+        WHERE a.id = ?1 AND r.state = 'DECLINED'`).bind(approvalId).first<{ id: string }>();
+    return declined ? { ok: true, id: declined.id, sent: false, already_declined: true } as const : null;
+  }
   const row = found.id;
   if (!approved) {
-    await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'DECLINED' WHERE id = ?1 AND state = 'WAITING'").bind(row).run();
+    // One no settles it: the other partner's open request closes with it, so nobody is left a link that can do nothing.
+    await env.WP_OS_DB.batch([
+      env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'DECLINED' WHERE id = ?1 AND state = 'WAITING'").bind(row),
+      env.WP_OS_DB.prepare(`UPDATE chief_action_approval SET status = 'REFUSED', refused_reason = 'OTHER_PARTNER_DECLINED'
+          WHERE status = 'PENDING' AND effect_kind = 'chief_reply' AND json_extract(action_json, '$.reply') = ?1`).bind(row),
+    ]);
     return { ok: true, id: row, sent: false, declined: true } as const;
   }
   if (found.both && await yesCount(env, row) < 2) return { ok: true, id: row, sent: false, waiting_other: true } as const;

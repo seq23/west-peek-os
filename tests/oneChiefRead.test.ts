@@ -24,6 +24,7 @@ vi.mock("../src/worker/ai/runAi", async (real) => ({
 const { handleInboundEmail } = await import("../src/worker/effects/inboundEmail");
 const { sendUnderstoodReplies, briefBlockFor } = await import("../src/worker/services/partnerUnderstood");
 
+const { readOutbound } = await import("../src/worker/services/outboundGate");
 const { startThread } = await import("../src/worker/services/emailThread");
 const { threadReference } = await import("../src/shared/email/thread");
 
@@ -44,7 +45,7 @@ async function deliver(subject: string, body: string, id: string = crypto.random
 }
 const cards = async (subject: string) => (await t.db.prepare("SELECT id, owner_id, state FROM work_card WHERE title LIKE ?1 OR description LIKE ?1 ORDER BY created_at").bind(`%${subject}%`).all<{ id: string; owner_id: string; state: string }>()).results;
 
-beforeAll(async () => {
+const freshDb = async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_DOCUMENTS: t.docs, WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
@@ -54,7 +55,8 @@ beforeAll(async () => {
     return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
   });
   await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren', 'aie_wynn')").run();
-});
+};
+beforeAll(freshDb);
 afterAll(async () => {
   vi.unstubAllGlobals();
   await disposeTestDb(t);
@@ -275,5 +277,50 @@ describe("a reply is read by the writer's own chief, whoever's card it is on", (
     const reads = asked.filter((a) => a.prompt.includes("change the heading") && a.prompt.includes("A Managing Partner of West Peek wrote"));
     expect(reads[0]!.prompt, "the first one asks whether it joins an open site job").toContain("who has open website jobs");
     for (const r of reads) expect(r.prompt).not.toContain("first_read");
+  });
+});
+
+describe("a land-now card opened while no model could read", () => {
+  // Its own database: the tests above have spent Walker's cards for the hour, and that limit stays as it is.
+  let shared: { t: TestDb; env: Env };
+  beforeAll(async () => {
+    shared = { t, env };
+    await freshDb();
+  });
+  afterAll(async () => {
+    await disposeTestDb(t);
+    ({ t, env } = shared);
+  });
+  // The retry asks for the first read alone, so that is all the stand-in answers.
+  const reading = (ask: string, decision: { kind: "question" } | null) => () => firstRead({ asks: [ask], decision });
+  const unread = async (subject: string) => (await t.db.prepare("SELECT w.state FROM work_card_land_now l JOIN work_card w ON w.id = l.work_card_id WHERE l.message_key LIKE 'unread:%' AND w.description LIKE ?1").bind(`%${subject}%`).first<{ state: string }>())?.state;
+
+  it.each([
+    ["a reading with no decision keeps it", "Glass page", null, false],
+    ["a reading that asks for no landing closes it", "Brick page", { kind: "question" }, true],
+  ] as const)("%s", async (_name, subject, decision, closed) => {
+    answer = () => "";
+    const line = `${subject}: do not push it live yet, when does it change?`;
+    await deliver(subject, line);
+    await sweep();
+    expect(await unread(subject), "the words opened a card").toBeTruthy();
+    answer = reading(line, decision);
+    await sweep();
+    const read = await t.db.prepare("SELECT u.reader FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id WHERE m.subject = ?1").bind(subject).first<string>("reader");
+    expect(read, "the model's reading was taken, so the card's fate is the reading's doing").toBe("FIRST_READ");
+    expect((await unread(subject)) === "CANCELLED").toBe(closed);
+  });
+});
+
+describe("the check on a chief's outgoing mail", () => {
+  it.each(["aie_wren", "aie_walker"])("judges %s's mail with no chief's inbound brief before it, on that chief's own run", async (chief) => {
+    const verdict = { quality_ok: true, buyer_ok: true, legal_ok: true, kind: "thank_you", money_or_lock_in: false, fund_deck: false, lp_or_brokerage: false, why: "a plain thank-you" };
+    answer = () => JSON.stringify(verdict);
+    asked.length = 0;
+    expect(await readOutbound(env, { chief, to: ["pat@brand.example"], subject: "Thank you", body: "Thank you for coming." }, "west-peek")).toMatchObject({ read: true, passed: true });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.employee).toBe(chief);
+    expect(asked[0]!.prompt.startsWith("You check one email an AI chief of staff wrote")).toBe(true);
+    expect(asked[0]!.prompt).not.toContain("You read this email first");
   });
 });

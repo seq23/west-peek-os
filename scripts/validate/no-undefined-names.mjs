@@ -47,8 +47,8 @@ export function undefinedNames(files) {
       found.push(`${where}: not read by the checker`);
       continue;
     }
-    // Either comment would hide every finding in the file, so neither is allowed here.
-    if (/^\s*\/[/*]\s*@ts-(nocheck|ignore)/m.test(readFileSync(file, "utf8"))) found.push(`${where}: @ts-nocheck or @ts-ignore hides an undefined name`);
+    // Each of these comments would hide a finding, so none is allowed here.
+    if (/^\s*\/[/*]\s*@ts-(nocheck|ignore|expect-error)/m.test(readFileSync(file, "utf8"))) found.push(`${where}: @ts-nocheck, @ts-ignore or @ts-expect-error hides an undefined name`);
     const broken = program.getSyntacticDiagnostics(source);
     const unknown = program.getSemanticDiagnostics(source).filter((d) => UNDEFINED_NAME.has(d.code));
     for (const d of [...broken, ...unknown]) {
@@ -70,6 +70,7 @@ function selfTest() {
       ["the #844 crash", "export function f(rows) {\n  const names = new Set();\n  for (const r of rows) changeNames.add(r);\n  return names;\n}\n", 1],
       ["a shorthand property", "export const f = () => ({ changeName });\n", 1],
       ["a hidden file", "// @ts-nocheck\nexport const f = () => nothing;\n", 1],
+      ["a line told to expect an error", "// @ts-expect-error\nexport const f = () => nothing;\n", 1],
       ["a clean script", "import path from 'node:path';\nexport const f = (x) => path.join(process.cwd(), String(x), new URL('file:///').href);\n", 0],
     ];
     let failed = 0;

@@ -841,8 +841,9 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       const to: unknown = input.args.to;
       if (asked && Array.isArray(to) && to.some((address) => String(address).trim().toLowerCase() === asked)) return refused("PARTNER_ALREADY_ASKED", 409);
       // A note that asks to turn brand emails on is an ask too (owner ruling, 25 Dec 2026: on by default).
-      const note = input.args as { what?: unknown; summary?: unknown; points?: unknown; details?: unknown };
-      const said = [note.what, note.summary, ...(Array.isArray(note.points) ? note.points : []), note.details].filter((t): t is string => typeof t === "string" && !!t.trim());
+      const note = input.args as { what?: unknown; summary?: unknown; points?: unknown; yourCall?: unknown; details?: unknown };
+      const lines = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+      const said = [note.what, note.summary, ...lines(note.points), ...lines(note.yourCall), note.details].filter((t): t is string => typeof t === "string" && !!t.trim());
       if (said.length && await asksToTurnBrandSendingOn(ctx.env, { words: said.join("\n") })) return refused(BRAND_ASK_REFUSED, 409);
       // A note to Sequoia that asks for permission is read the same way as a question (ownerAsk.ts). A stuck notice to
       // the developer is not a permission ask and always goes, model or no model.

@@ -39,25 +39,29 @@ export interface OutwardStep {
 const OWNER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Sequoia")!.email.toLowerCase();
 const EVERY_PARTNER = PARTNERS.map((partner) => partner.email.toLowerCase());
 
-interface Asked { hash: string; status: string; expires: string; who: string }
+interface Asked { hash: string; status: string; expires: string; who: string; both: number | null }
 
 /** Every approval the gate has ever asked for on these words on this site, whatever card or message asked. */
 async function askedBefore(env: Env, input: OutwardStep): Promise<Asked[]> {
-  const { results } = await env.WP_OS_DB.prepare(`SELECT a.action_hash AS hash, a.status, a.expires_at AS expires,
-        json_extract(a.action_json, '$.for') AS who
-      FROM chief_browser_gate b JOIN chief_action_approval a ON a.id = b.approval_id
-      WHERE b.chief_id = ?1 AND json_extract(a.action_json, '$.origin') = ?2 AND json_extract(a.action_json, '$.words') = ?3`)
+  // Read from the requests themselves, not chief_browser_gate: a request whose email failed never got a row there. Only
+  // this gate writes `for`, and a longer action elsewhere is stored cut, so what is no longer JSON is passed over.
+  const { results } = await env.WP_OS_DB.prepare(`SELECT hash, status, expires, json_extract(action, '$.for') AS who, json_extract(action, '$.needs_both') AS both
+      FROM (SELECT action_hash AS hash, status, expires_at AS expires, CASE WHEN json_valid(action_json) THEN action_json ELSE '{}' END AS action
+              FROM chief_action_approval WHERE chief_id = ?1 AND effect_kind IS NULL)
+      WHERE json_extract(action, '$.for') IS NOT NULL AND json_extract(action, '$.origin') = ?2 AND json_extract(action, '$.words') = ?3`)
     .bind(input.chief, input.action.origin, input.words).all<Asked>();
   return results;
 }
 
 export async function browserOutward(env: Env, input: OutwardStep, now = new Date()) {
   const full = { ...input.action, words: input.words };
-  if (canonical({ ...full, for: OWNER_EMAIL }).length > OUTWARD_LIMIT) return { ok: false, code: "TOO_LONG_TO_CHECK" } as const;
+  if (canonical({ ...full, for: OWNER_EMAIL, needs_both: true }).length > OUTWARD_LIMIT) return { ok: false, code: "TOO_LONG_TO_CHECK" } as const;
   const kind = input.kind as ApprovalKind;
   const messageId = input.messageId ?? null;
-  const actionFor = (email: string) => ({ ...full, for: email });
-  const hashFor = (email: string) => actionHash(input.chief, kind, actionFor(email), messageId);
+  // Whose yes a step needs is written on every request itself, before any email is tried: a second email that fails
+  // must not leave the first partner's tap reading as the whole answer.
+  const actionFor = (email: string, both: boolean) => ({ ...full, for: email, ...(both ? { needs_both: true } : {}) });
+  const hashFor = (email: string, both: boolean) => actionHash(input.chief, kind, actionFor(email, both), messageId);
 
   const before = await askedBefore(env, input);
   // A partner's no stands for these words on this site: the gate never talks its way past it.
@@ -65,24 +69,32 @@ export async function browserOutward(env: Env, input: OutwardStep, now = new Dat
 
   // Already asked about exactly this: whose yes it needs was fixed then. Every one of them, or none is spent.
   const mine = [];
+  let bothAsked = false;
   for (const email of EVERY_PARTNER) {
-    const hash = await hashFor(email);
-    const rows = before.filter((row) => row.hash === hash && row.status !== "REFUSED");
-    if (rows.length) mine.push({ email, rows });
+    for (const both of [true, false]) {
+      const hash = await hashFor(email, both);
+      const all = before.filter((row) => row.hash === hash);
+      if (both && all.length) bothAsked = true;
+      const rows = all.filter((row) => row.status !== "REFUSED");
+      if (rows.length) mine.push({ email, both, rows });
+    }
   }
+  if (bothAsked) mine.splice(0, mine.length, ...mine.filter((one) => one.both));
+  const everyoneAsked = !bothAsked || mine.length === EVERY_PARTNER.length;
   const live = (row: Asked) => row.expires > now.toISOString();
-  if (mine.length && mine.every((one) => one.rows.some((row) => row.status === "APPROVED" && live(row)))) {
+  if (mine.length && everyoneAsked && mine.every((one) => one.rows.some((row) => row.status === "APPROVED" && live(row)))) {
     for (const one of mine) {
-      const used = await useChiefApproval(env, { chief: input.chief, kind, action: actionFor(one.email), messageId }, now);
+      const used = await useChiefApproval(env, { chief: input.chief, kind, action: actionFor(one.email, one.both), messageId }, now);
       if (!used.ok) return { ok: false, code: used.code } as const;
     }
     return { ok: true, how: "approved" } as const;
   }
 
   let needs = mine.map((one) => one.email);
+  let needsBoth = bothAsked;
   let gateKind = "other";
   // Still waiting on a tap for this: ask nothing new (the request below returns the open one), read nothing again.
-  const waiting = mine.length > 0 && mine.every((one) => one.rows.some((row) => (row.status === "PENDING" || row.status === "APPROVED") && live(row)));
+  const waiting = mine.length > 0 && everyoneAsked && mine.every((one) => one.rows.some((row) => (row.status === "PENDING" || row.status === "APPROVED") && live(row)));
   if (!waiting) {
     const lps = await committedLps(env, HOME_FIRM_SCOPE).catch(() => ({ readable: false as const, names: [] as string[] }));
     const all = `${input.what}\n${input.words}\n${input.action.origin}${input.action.path}`;
@@ -94,21 +106,22 @@ export async function browserOutward(env: Env, input: OutwardStep, now = new Dat
       : UNREAD;
     const tap = whyTap({ autoSend: await autoSendOn(env, input.chief), aboutLpOrBrokerage: false, lpNamed, lpListReadable: lps.readable,
       words: all, gate, kindApproved: await kindApproved(env, input.chief, gate.kind) });
-    const both = !gate.read || gate.both || before.some((row) => row.who !== OWNER_EMAIL);
+    const both = !gate.read || gate.both || before.some((row) => row.both || row.who !== OWNER_EMAIL);
     if (!both && tap.why.length === 0) {
       await appendEvent(env, { eventType: "chief.browser_gate_passed", actorType: "ai_employee", actorId: input.chief, objectType: "chief_browser_step",
-        objectId: (await hashFor(OWNER_EMAIL)).slice(0, 32), payload: { kind: input.kind, gateKind: gate.kind, site: input.action.origin } });
+        objectId: (await hashFor(OWNER_EMAIL, false)).slice(0, 32), payload: { kind: input.kind, gateKind: gate.kind, site: input.action.origin } });
       return { ok: true, how: "gate" } as const;
     }
     needs = both ? EVERY_PARTNER : [OWNER_EMAIL];
+    needsBoth = both;
     gateKind = gate.kind;
   }
 
   let first: string | null = null;
   for (const approver of needs) {
     // Who already said yes is not asked again while the other yes is still out.
-    if (mine.some((one) => one.email === approver && one.rows.some((row) => row.status === "APPROVED" && live(row)))) continue;
-    const asked = await requestChiefApproval(env, { chief: input.chief, cardId: input.cardId, kind, action: actionFor(approver),
+    if (mine.some((one) => one.email === approver && one.both === needsBoth && one.rows.some((row) => row.status === "APPROVED" && live(row)))) continue;
+    const asked = await requestChiefApproval(env, { chief: input.chief, cardId: input.cardId, kind, action: actionFor(approver, needsBoth),
       what: input.what, messageId, approver }, now);
     if (!asked.ok) return { ok: false, code: "APPROVAL_COULD_NOT_ASK" } as const;
     first ??= asked.approval;

@@ -4,7 +4,7 @@ import type { Env } from "../src/worker/env";
 import { claimEvent } from "../src/worker/events";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { sendHeldStuckAlarms, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
+import { ringChiefs, sendHeldStuckAlarms, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
 import { handleTailFinding } from "../src/worker/services/tailFinding";
 import { lastFriday4pm, sendFridayNote } from "../src/worker/services/stuckLadder";
 import { STUCK_SUBJECT_PREFIX, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
@@ -242,6 +242,20 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
     // The failed row carries the database's own time, so the hour's pause is measured from the real clock.
     await sendHeldStuckAlarms(env, new Date(Date.now() + 2 * HOUR));
     expect(alarms()).toHaveLength(1);
+  });
+
+  it("a quiet-card backstop that fails is recorded", async () => {
+    // A stand-in binding, not a spy: the test database hands out a fresh `prepare` on every access.
+    const down = {
+      prepare: (sql: string) => {
+        if (sql.includes("c.owner_type = 'AI' AND c.state IN ('OPEN', 'IN_PROGRESS')")) throw new Error("the card read is down");
+        return env.WP_OS_DB.prepare(sql);
+      },
+      batch: (statements: D1PreparedStatement[]) => env.WP_OS_DB.batch(statements),
+    } as unknown as D1Database;
+    await ringChiefs({ ...env, WP_OS_DB: down }, NOW);
+    const row = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE event_type = 'work_sweep.quiet_backstop_failed'").first<{ payload_json: string }>();
+    expect(row?.payload_json).toContain("the card read is down");
   });
 
   it("Wren is never rung about her own stuck card: it goes straight to Simone", async () => {

@@ -4625,6 +4625,13 @@ async function retargetByFirstRead(env: Env, card: WebPropertyChangeCard, row: W
   // THE SITES ARE OPEN when no first read gave a list every entry of which is a site we have (25 Dec 2026, D9).
   const again = !first || first.includes(null) ? await planReadAgain(env, card, { messageId: read.messageId, text: `${row.request_text ?? ""}\n${row.ask ?? ""}`, read: readAgain }) : null;
   const chosen = (again ? sites(again.sites) : (first ?? [])).filter((p) => p !== null);
+  // With no second read, a site he named that we do not have is left out of the plan: said on the card, never in silence.
+  const leftOut = !again && read.state === "READ" ? (read.decision.sites ?? []).filter((s) => propertyNamed(s, registry) === null) : [];
+  if (leftOut.length) {
+    const line = `Left out of this plan, because it is no site on the registry: ${leftOut.join(", ").slice(0, 200)}. No model could read the email again to settle it.`;
+    const said = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = ?1").bind(card.id).first<string>("description");
+    if (!String(said ?? "").includes(line)) await appendFinding(env, card.id, line);
+  }
   const current = row.target_repo === UNRESOLVED_REPO ? "unresolved" : `${row.property_host ?? row.target_repo}`;
   const property = read.state === "READ" ? read.decision.property : null;
   const many = new Set(chosen.map((p) => p.repo)).size > 1;
