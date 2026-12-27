@@ -1,0 +1,46 @@
+name: zz mutations (throwaway, never merged)
+on:
+  push:
+    branches: [throwaway/mutations-loose2]
+permissions:
+  contents: read
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        row:
+          - "revert:scripts/chiefs/own-repair-paths.mjs"
+          - "revert:scripts/chiefs/own-repair.mjs"
+          - "revert:scripts/ops/sponsor-names-apply.mjs"
+          - "revert:scripts/validate/no-undefined-names.mjs"
+          - "revert:src/shared/work/chiefWatch.ts"
+          - "revert:src/worker/services/brandSendAsk.ts"
+          - "revert:src/worker/services/chiefApprovals.ts"
+          - "revert:src/worker/services/chiefBrowserGate.ts"
+          - "revert:src/worker/services/chiefCards.ts"
+          - "revert:src/worker/services/chiefReplies.ts"
+          - "revert:src/worker/services/chiefTools.ts"
+          - "revert:src/worker/services/landNow.ts"
+          - "revert:src/worker/services/learningClub.ts"
+          - "revert:src/worker/services/outboundGate.ts"
+          - "revert:src/worker/services/outsideOnce.ts"
+          - "revert:src/worker/services/partnerUnderstood.ts"
+          - "revert:src/worker/services/simoneAsk.ts"
+          - "revert:src/worker/services/webPropertyChange.ts"
+          - "revert:src/worker/services/workSweep.ts"
+          - "hand-cancel"
+          - "no-decision"
+          - "backstop-record"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: python3 scripts/zz-mutate.py "${{ matrix.row }}"
