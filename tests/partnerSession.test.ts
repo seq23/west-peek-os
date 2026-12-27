@@ -11,6 +11,7 @@ import { recordPartnerConstraints } from "../src/worker/services/partnerConstrai
 import { sweepOnce } from "../src/worker/services/workSweep";
 import { handleRequest } from "../src/worker/index";
 import { PARTNERS } from "../src/shared/registry/partners";
+import { readSessionWait, SESSION_WAIT_MAX_MS } from "../src/shared/work/localJobs";
 
 /**
  * EMAILING THE OS FEELS LIKE TYPING TO CLAUDE (14 Nov 2026), steps 2 to 6: an email no fixed door claims becomes ONE
@@ -728,6 +729,27 @@ describe("chief session waits", () => {
     expect(await runPartnerSessionCard(env, await card(id), now)).toMatchObject({ finished: false, blocked: false, waitUntil: until });
     expect(await runs(id)).toHaveLength(2);
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+  it.each([
+    { minutes: 2, runCount: 1 },
+    { minutes: 120, runCount: 0 },
+  ])("a $minutes-minute wait leaves the run count at $runCount, so short waits still meet the run limit", async ({ minutes, runCount }) => {
+    const words = `Check the sample in ${minutes} minutes.`;
+    const id = await openChiefTurn(env, systemIdentity(), "aie_walker", "SCHEDULE", words, "west-peek", `Sample check ${minutes}`);
+    const now = new Date();
+    const until = new Date(now.getTime() + minutes * 60_000).toISOString();
+    await runPartnerSessionCard(env, await card(id), now);
+    const [first] = await runs(id);
+    await macReports(first!.id, { phase: "SESSION", status: "ok", asks: [{ words, status: "WAITING", why: "Pending.", wait: { who: "event coordinator", until } }] });
+    expect(await runPartnerSessionCard(env, await card(id), now)).toMatchObject({ held: true, waitUntil: until });
+    expect(await env.WP_OS_DB.prepare("SELECT run_count FROM partner_session WHERE work_card_id = ?1").bind(id).first()).toEqual({ run_count: runCount });
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+  it("a wait dated years away is checked within 14 days", () => {
+    const wait = readSessionWait({ who: "event coordinator", until: "2127-01-04T15:00:00.000Z" });
+    expect(Date.parse(wait!.until)).toBeLessThanOrEqual(Date.now() + SESSION_WAIT_MAX_MS);
   });
 
 });

@@ -564,6 +564,9 @@ async function whoWorks(env: Env, ownerId: string | null): Promise<string> {
   return (await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(ownerId).first<{ name: string }>())?.name ?? "Your chief of staff";
 }
 
+/** A wait gives its run back only when the check is at least this far off: short waits in a row still meet MAX_SESSION_RUNS. */
+const WAIT_REFUND_MIN_MS = 3_600_000;
+
 function nextSessionWait(asks: readonly SessionAsk[]): SessionAsk["wait"] {
   return asks.flatMap((ask) => ask.status === "WAITING" && ask.wait ? [ask.wait] : [])
     .sort((a, b) => a.until.localeCompare(b.until))[0];
@@ -998,7 +1001,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (parked.parked) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 6 * 60_000).toISOString(), detail: "Queued to continue the open requests." };
   }
   if (wait && !going.length) {
-    return holdSessionWait(env, card.id, wait, wait.until > now.toISOString() ? run.id : undefined);
+    return holdSessionWait(env, card.id, wait, Date.parse(wait.until) - now.getTime() >= WAIT_REFUND_MIN_MS ? run.id : undefined);
   }
   if (wait) return { finished: false, blocked: false, progressed: true, held: true, detail: "Waiting to queue the runnable requests." };
   // Held for his answer only while a question he was actually sent is unanswered.

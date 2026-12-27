@@ -748,13 +748,17 @@ export interface PartnerSessionReport {
 /** How many asks one session may account for: the save_ask tool and the result-file reader keep the same bound. */
 export const SESSION_ASKS_MAX = 40;
 
+/** The longest one wait may run before its first re-check: a mistyped year never parks a request out of sight. */
+export const SESSION_WAIT_MAX_MS = 14 * 86_400_000;
+
 export function readSessionWait(value: unknown): SessionAsk["wait"] {
   if (!value || typeof value !== "object") return;
   const { who, until } = value as Record<string, unknown>;
   if (typeof who !== "string" || !who.trim() || typeof until !== "string") return;
   const time = new Date(until);
   if (!Number.isFinite(time.getTime()) || time.toISOString() !== until) return;
-  return { who: who.trim().slice(0, 300), until };
+  const latest = Date.now() + SESSION_WAIT_MAX_MS;
+  return { who: who.trim().slice(0, 300), until: time.getTime() > latest ? new Date(latest).toISOString() : until };
 }
 
 export function readPartnerSessionReport(text: string | null | undefined): { report: PartnerSessionReport | null; problem: string | null } {
