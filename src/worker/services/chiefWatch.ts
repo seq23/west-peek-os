@@ -6,7 +6,7 @@
  */
 import { TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
 import {
-  ALARM_SUBJECT_STEM, PLAN_REVIEW_LINE, WALKER_CHECK_LINE, alarmDue, centralDay, dayName, judgeSponsor, pausedLines,
+  ALARM_SUBJECT_STEM, ANTICIPATE_LINE, PLAN_REVIEW_LINE, WALKER_CHECK_LINE, alarmDue, centralDay, dayName, judgeSponsor, pausedLines,
   sponsorAlarmEmail, walkerLine, type PausedJob, type SponsorFacts,
 } from "../../shared/work/chiefWatch";
 import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
@@ -217,7 +217,7 @@ export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: strin
     }
   };
   const asks = await part("partners' open asks", "ASKS_UNREAD", () => openAsks(env, chief));
-  if (chief === "aie_walker") return { text: `${WALKER_CHECK_LINE}\n\n${asks}`, filed: async () => {} };
+  if (chief === "aie_walker") return { text: `${WALKER_CHECK_LINE}\n\n${ANTICIPATE_LINE}\n\n${asks}`, filed: async () => {} };
   const sponsors = await part("sponsor sending", "SPONSOR_UNREAD", () => watchSponsors(env, firmScope, now));
   const paused = await part("paused jobs and switches", "PAUSED_UNREAD", async () => {
     const lines = [...pausedLines(await pausedJobs(env, firmScope)), ...(await switchLines(env))];
@@ -233,7 +233,7 @@ export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: strin
     review = true;
   }
   return {
-    text: ["DAILY WATCH, read by code this morning. Act on each line.", sponsors, paused, walker, asks, ...(review ? [PLAN_REVIEW_LINE] : [])].join("\n\n"),
+    text: ["DAILY WATCH, read by code this morning. Act on each line.", sponsors, paused, walker, asks, ANTICIPATE_LINE, ...(review ? [PLAN_REVIEW_LINE] : [])].join("\n\n"),
     filed: async () => {
       if (review) await event(env, firmScope, "chief_watch.plan_review_due", "plan_review", now);
     },

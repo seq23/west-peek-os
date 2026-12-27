@@ -381,6 +381,32 @@ permission for all these typs of things".
   means email; no readable answer means the page and a turn for Wren, never an email asking permission.
 - **Not built yet:** the ladder through Simone, TEST marking, the Friday note (`finished_work` has no sender).
 
+## The Monday update and the afternoon bundle (26 Dec 2026)
+
+Her words: "can walker and wren anticipate our needs? like duet does for claude".
+
+- **One note he did not ask for.** `src/worker/services/chiefLookAhead.ts`, on every cron tick, the first working day
+  of the week between 8 am and 5 pm Central: Walker's Monday update to Scooter (what changed since the last roundup,
+  what is waiting on him, what is due). The facts come from this database only (mail already sent to him, asks,
+  previews, work cards): sender, subject and title, never a mail body. Walker's model writes it, or finds nothing
+  worth his time; Wren's model reads it before it goes. No read means held and tried again an hour later, three times,
+  then the owner is told on Notifications.
+- **The limits are on the server.** `chief_look_ahead` holds one row per chief per Central day, claimed before any
+  send. A send that broke part way is marked `UNKNOWN`, never sent again, and the owner is told.
+- **Its own switch.** `chief_look_ahead_switch`, on by the owner's words (26 Dec). General reminders
+  (`reminders_off`) are a different switch and stay as they are. "Stop" in any wording ends the note at once, with one
+  line back to him and a notice to the owner; "less of this" stops that kind; "more of this" or "start" brings it back.
+  A reply no model can read holds every later note until one has read it. Only the partner it is for, or the owner,
+  can change it.
+- **Non-urgent mail waits for 4 pm.** For the partner who is not the owner, `chiefMailBundle.ts` holds a progress
+  note, daily note, check-in or chief's note raised before 3 pm Central, only when a model answers LATER. It is on his
+  Notifications page at once, and goes in one email at 4 pm, or by itself if it is alone or the bundle does not send.
+  Answers, approvals, reminders, alarms, replies on his threads, brand mail and anything on a card he asked for are
+  never held. A held note sent by itself goes as plain text on its own thread.
+- **To see it:** `SELECT central_day, state, reason FROM chief_look_ahead` and
+  `SELECT state, attempts, subject FROM chief_mail_hold WHERE state <> 'BUNDLED'`.
+- **Not built:** Wren's own note to the owner, and any kind of note after the Monday update.
+
 ## The health board
 
 - Willow's "X is down" comes from `/api/diagnostics/health` (`services/health.ts`,

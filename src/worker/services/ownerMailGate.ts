@@ -3,6 +3,7 @@
  * Only a kind on the inbox lane (shared/email/ownerMail.ts) is emailed to them. Anything else is written to the
  * Notifications page and they are taken off the recipients; another partner's copy keeps its subject, words and
  * sender. It fails toward the notice being seen: when the page cannot be written, the email goes as before.
+ * One more thing it asks: whether a non-urgent note to the other partner waits for the afternoon bundle (26 Dec 2026).
  */
 import type { Env } from "../env";
 import { isOwnerAddress, ownerLane, type OwnerLane } from "../../shared/email/ownerMail";
@@ -80,6 +81,11 @@ export async function gateOwnerMail(env: Env, input: OwnerGateInput): Promise<Ow
   const to = [...input.to];
   const cc = [...(input.cc ?? [])];
   const unchanged = { to, cc, held: false };
+  // The other partner, alone on a note: it may wait for this afternoon's one email (chiefMailBundle.ts).
+  if (to.length === 1 && cc.length === 0 && !isOwnerAddress(to[0]!)) {
+    const { holdForBundle } = await import("./chiefMailBundle");
+    return (await holdForBundle(env, input, to[0]!)) ? { to: [], cc: [], held: true } : unchanged;
+  }
   // An email with anyone else on it, in To or Cc, goes exactly as written: nobody else's mail changes.
   if (![...to, ...cc].every(isOwnerAddress)) return unchanged;
 
