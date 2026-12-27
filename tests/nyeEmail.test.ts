@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  LINKS, REASONS, SUBJECT, TEST_TOP, UNSUB_BASE, WAVE_GAP_MS, buildAudience, checkResend, copyHash, firstName,
+  LINKS, REASON, SUBJECT, TEST_TOP, UNSUB_BASE, WAVE_GAP_MS, buildAudience, checkResend, copyHash, firstName,
   ledgerState, message, planDns, runWave, sheetRows, testMessage, testRecipients,
 } from "../scripts/ops/nye-email/core.mjs";
 import { clean } from "../scripts/ops/nye-email/clean.mjs";
@@ -141,6 +141,8 @@ describe("the other locks", () => {
     }
     const w = world();
     await expect(wave(1, w, memoryLedger(), { audience: { kind: "test", people: people(2) } })).rejects.toThrow("AUDIENCE");
+    const stale = [...people(2), { email: "web@example.com", first: "Jo", group: "join", updated: "2026-08-22" }];
+    await expect(wave(1, w, memoryLedger(), { audience: { kind: "network", people: stale } })).rejects.toThrow("not a QuarantineCon sign-up");
     expect(w.state.posts).toEqual([]);
   });
 
@@ -253,7 +255,7 @@ describe("who gets it", () => {
     expect(() => sheetRows([["name", "mail"], ["a", "b"]])).toThrow("SHEET_SHAPE");
   });
 
-  it("leaves each group out, counted, and keeps only an opt-in on record", () => {
+  it("leaves each group out, counted, and keeps only a QuarantineCon sign-up", () => {
     const rows = sheetRows([
       HEAD,
       row("Keep@Example.com", undefined, { updated: "2026-09-01" }),
@@ -274,9 +276,10 @@ describe("who gets it", () => {
       row(""),
     ]);
     const { people: kept, counts } = buildAudience(rows, { optOut: new Set(["stopped@example.com"]), lp: new Set(["lp@example.com"]), partners: new Set() });
-    expect(kept.map((p) => [p.email, p.group])).toEqual([["keep@example.com", "qc"], ["goal@example.com", "goal"], ["join@example.com", "join"]]);
+    expect(kept.map((p) => [p.email, p.group])).toEqual([["keep@example.com", "qc"]]);
+    expect(counts.kept).toBe(1);
     expect(counts.leftOut).toEqual({
-      "no usable email": 2, duplicate: 1, "website form that does not say we may email": 1, "no opt-in on record": 1,
+      "no usable email": 2, duplicate: 1, "came in through a website form, not QuarantineCon": 3, "no opt-in on record": 1,
       "test submission": 2, "role address": 1, "partner or own domain": 2, "opted out, asked to stop, bounced or complained": 1,
       "LP or LP prospect": 1, archived: 1,
     });
@@ -331,21 +334,21 @@ describe("NeverBounce", () => {
 });
 
 describe("the email", () => {
-  const m = message({ to: "a@example.com", first: "Jo", group: "qc", token: TOKEN, address: ADDRESS, replyTo: SCOOTER, wave: 1 });
+  const m = message({ to: "a@example.com", first: "Jo", token: TOKEN, address: ADDRESS, replyTo: SCOOTER, wave: 1 });
 
   it("carries one-click unsubscribe through the door West Peek OS already runs", () => {
     expect(UNSUB_BASE).toBe(`${REPLY_PAGE_ORIGIN}${UNSUBSCRIBE_PATH}`);
     expect(m.headers).toEqual({ "List-Unsubscribe": `<${UNSUB_BASE}/${TOKEN}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
     expect(m.html).toContain(`href="${UNSUB_BASE}/${TOKEN}">Unsubscribe in one click</a>`);
     expect(m.text).toContain(`${UNSUB_BASE}/${TOKEN}`);
-    expect(() => message({ to: "a@example.com", first: "Jo", group: "qc", token: undefined, address: ADDRESS, replyTo: SCOOTER, wave: 1 })).toThrow("NO_UNSUBSCRIBE_TOKEN");
-    expect(() => message({ to: "a@example.com", first: "Jo", group: "qc", token: TOKEN, address: " ", replyTo: SCOOTER, wave: 1 })).toThrow("NO_POSTAL_ADDRESS");
+    expect(() => message({ to: "a@example.com", first: "Jo", token: undefined, address: ADDRESS, replyTo: SCOOTER, wave: 1 })).toThrow("NO_UNSUBSCRIBE_TOKEN");
+    expect(() => message({ to: "a@example.com", first: "Jo", token: TOKEN, address: " ", replyTo: SCOOTER, wave: 1 })).toThrow("NO_POSTAL_ADDRESS");
   });
 
   it("is from Scooter, says why they got it, and links what it shows", () => {
     expect(m.from).toBe("Scooter at West Peek <scooter@news.joinwestpeek.com>");
     expect(m.reply_to).toBe(SCOOTER);
-    expect(m.text).toContain(REASONS.qc);
+    expect(m.text).toContain(REASON);
     for (const href of LINKS) expect(m.html).toContain(`href="${href}"`);
   });
 
@@ -355,10 +358,10 @@ describe("the email", () => {
     for (const body of [t.text, t.html]) {
       for (const line of TEST_TOP) expect(body).toContain(line);
       expect(body.indexOf(TEST_TOP[0]!)).toBeLessThan(body.indexOf("THE EMAIL STARTS BELOW"));
-      expect(body).toContain(REASONS.qc);
-      expect(body).toContain(REASONS.join);
+      expect(body.split("You're getting this because").length - 1).toBe(1);
     }
-    const real = message({ to: SCOOTER, first: "Scooter", group: "qc", token: TOKEN, address: ADDRESS, replyTo: SCOOTER, wave: 1 });
+    expect(t.text).toContain(REASON);
+    const real = message({ to: SCOOTER, first: "Scooter", token: TOKEN, address: ADDRESS, replyTo: SCOOTER, wave: 1 });
     expect(t.text).toContain(real.text.trimEnd());
   });
 });

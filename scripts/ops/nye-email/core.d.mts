@@ -12,7 +12,7 @@ export const WAVE_GAP_MS: number;
 export const PAUSE_MS: number;
 export const REPLAY_MS: number;
 export const LINKS: string[];
-export const REASONS: Record<"qc" | "join" | "goal", string>;
+export const REASON: string;
 export class Stop extends Error {
   constructor(code: string, message: string);
   code: string;

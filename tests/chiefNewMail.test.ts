@@ -357,9 +357,13 @@ describe("what every outside email carries: who wrote it, how to stop, and where
     const to = "leaving@brand.example";
     const p = await prepare(c, to);
     const token = [...(await drafted(p.id!)).matchAll(LINK)][0]![2]!;
-    expect((await leave(token, "GET")).status).toBe(200);
+    const ask = await leave(token, "GET");
+    expect(ask.status).toBe(200);
+    expect(await ask.text()).toContain("<p>Stop getting these emails from West Peek?</p>");
     expect(await hasAskedToStop(env, to)).toBe(false);
-    expect((await leave(token, "POST")).status).toBe(200);
+    const done = await leave(token, "POST");
+    expect(done.status).toBe(200);
+    expect(await done.text()).toContain("<p>Done. You are off this list and will get no more of these emails.</p>");
     expect(await hasAskedToStop(env, to)).toBe(true);
     await approveIt(p.id!, owner.email);
     expect(await send(c, p.id!)).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });

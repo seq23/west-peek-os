@@ -44,8 +44,6 @@ const domainOf = (email) => email.slice(email.lastIndexOf("@") + 1);
 const ADDRESS = /^[^\s@,;<>()"]+@[^\s@,;<>()"]+\.[^\s@,;<>()"]{2,}$/;
 const ROLE = new Set(["abuse", "admin", "billing", "careers", "contact", "events", "hello", "help", "hr", "info", "jobs", "marketing", "media", "noreply", "no-reply", "office", "postmaster", "press", "privacy", "sales", "security", "support", "team", "webmaster"]);
 const QC_IMPORT = "bulk_import_quarantinecon";
-// Website forms whose own page says West Peek may email the person (read 26 Dec 2026).
-const FORM_GROUP = { community_join: "join", community_join_home: "join", "nye-2027-goals": "goal" };
 const TITLES = new Set(["dr", "mr", "mrs", "ms", "miss", "mx", "prof", "rev", "sir"]);
 export const COLUMNS = ["status", "full_name", "email", "tags", "created_by", "updated_at"];
 const PARTNER_NAMES = new Set(["scooter taylor", "sequoia taylor"]);
@@ -83,7 +81,7 @@ const formOf = (createdBy) => {
  * everything, and any archived row leaves the address out.
  */
 export function buildAudience(rows, { optOut, lp, partners }) {
-  const counts = { rows: rows.length, withEmail: 0, leftOut: {}, kept: { qc: 0, join: 0, goal: 0 } };
+  const counts = { rows: rows.length, withEmail: 0, leftOut: {}, kept: 0 };
   const out = (why, n = 1) => { counts.leftOut[why] = (counts.leftOut[why] ?? 0) + n; };
   const byEmail = new Map();
   for (const row of rows) {
@@ -103,17 +101,15 @@ export function buildAudience(rows, { optOut, lp, partners }) {
     if (lp.has(email)) { out("LP or LP prospect"); continue; }
     if (all.some((r) => low(r.status) !== "active")) { out("archived"); continue; }
     const imported = real.find((r) => low(r.created_by).startsWith(QC_IMPORT));
-    const signup = real.find((r) => FORM_GROUP[formOf(r.created_by)?.form]);
-    const source = imported ?? signup;
-    if (!source) {
-      out(real.some((r) => formOf(r.created_by)) ? "website form that does not say we may email" : "no opt-in on record");
+    // The email says "you were there" about QuarantineCon, so only those sign-ups get it.
+    if (!imported) {
+      out(real.some((r) => formOf(r.created_by)) ? "came in through a website form, not QuarantineCon" : "no opt-in on record");
       continue;
     }
-    const group = imported ? "qc" : FORM_GROUP[formOf(source.created_by).form];
-    const name = source.full_name || real.map((r) => r.full_name).find(Boolean) || "";
+    const name = imported.full_name || real.map((r) => r.full_name).find(Boolean) || "";
     const updated = real.map((r) => r.updated_at).sort().at(-1) ?? "";
-    counts.kept[group]++;
-    people.push({ email, first: firstName(name), group, updated });
+    counts.kept++;
+    people.push({ email, first: firstName(name), group: "qc", updated });
   }
   return { people: sortAudience(people), counts };
 }
@@ -136,11 +132,7 @@ export function cleanAudience(people, results) {
 
 /* ---------------------------------------------------------------- what it says */
 
-export const REASONS = {
-  qc: "You're getting this because you signed up for QuarantineCon with Scooter Taylor.",
-  join: "You're getting this because you signed up to join West Peek on our website.",
-  goal: "You're getting this because you added a 2027 goal on our goal page.",
-};
+export const REASON = "You're getting this because you signed up for QuarantineCon with Scooter Taylor.";
 
 const link = (text, href = `https://${text}`) => ({ text, href });
 const NYE = link("joinwestpeek.com/nye");
@@ -174,15 +166,14 @@ export const PLACEHOLDERS = { first: "{first name}", unsubscribe: "{unsubscribe}
 
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function renderText({ first, group, unsubscribe, address }) {
-  if (!REASONS[group]) throw new Stop("NO_REASON_LINE", `no small-print line for the group ${group}`);
+export function renderText({ first, unsubscribe, address }) {
   const flat = (parts) => parts.map((x) => (typeof x === "string" ? x : x.text)).join("");
   const blocks = BODY.map((b) => {
     if (b.p) return flat(b.p).replace("{first}", () => first);
     if (b.button) return b.button.text;
     return b.list.map((item) => `- ${flat(item)}`).join("\n");
   });
-  blocks.push(`${REASONS[group]} Unsubscribe in one click: ${unsubscribe} . West Peek, ${address}`);
+  blocks.push(`${REASON} Unsubscribe in one click: ${unsubscribe} . West Peek, ${address}`);
   return `${blocks.join("\n\n")}\n`;
 }
 
@@ -192,8 +183,7 @@ const WRAP = "max-width:600px;margin:0 auto;padding:20px 16px;font:16px/1.55 -ap
 const anchor = (l) => `<a href="${escape(l.href)}">${escape(l.text)}</a>`;
 const inline = (parts) => parts.map((x) => (typeof x === "string" ? escape(x).replace(/\n/g, "<br>") : anchor(x))).join("");
 
-export function bodyHtml({ first, group, unsubscribe, address }) {
-  if (!REASONS[group]) throw new Stop("NO_REASON_LINE", `no small-print line for the group ${group}`);
+export function bodyHtml({ first, unsubscribe, address }) {
   const blocks = BODY.map((b) => {
     if (b.p) {
       const html = inline(b.p).replace("{first}", () => escape(first));
@@ -203,7 +193,7 @@ export function bodyHtml({ first, group, unsubscribe, address }) {
     return `<ul style="margin:0 0 16px;padding-left:20px">${b.list.map((item) => `<li style="margin:0 0 6px">${inline(item)}</li>`).join("")}</ul>`;
   });
   const stop = `<a href="${escape(unsubscribe)}">Unsubscribe in one click</a>.`;
-  blocks.push(`<p class="fine" style="margin:32px 0 0;font-size:13px;line-height:1.5">${escape(REASONS[group])} ${stop} West Peek, ${escape(address)}</p>`);
+  blocks.push(`<p class="fine" style="margin:32px 0 0;font-size:13px;line-height:1.5">${escape(REASON)} ${stop} West Peek, ${escape(address)}</p>`);
   return blocks.join("\n");
 }
 
@@ -217,22 +207,19 @@ ${inner}
 </div></body></html>
 `;
 
-/** What Scooter approves: subject, preview, sender and every body he is shown, merge fields unfilled. */
+/** What Scooter approves: subject, preview, sender and both bodies, merge fields unfilled. */
 export function copyHash(address) {
-  const variants = Object.keys(REASONS).sort().map((group) => {
-    const fill = { ...PLACEHOLDERS, group, address };
-    return { group, text: renderText(fill), html: bodyHtml(fill) };
-  });
-  return sha256(JSON.stringify({ from: FROM, subject: SUBJECT, preview: PREVIEW, variants }));
+  const fill = { ...PLACEHOLDERS, address };
+  return sha256(JSON.stringify({ from: FROM, subject: SUBJECT, preview: PREVIEW, text: renderText(fill), html: bodyHtml(fill) }));
 }
 
 const unsubHeaders = (url) => ({ "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
 
-export function message({ to, first, group, token, address, replyTo, wave }) {
+export function message({ to, first, token, address, replyTo, wave }) {
   if (!/^[0-9a-f]{32}$/.test(token ?? "")) throw new Stop("NO_UNSUBSCRIBE_TOKEN", "an address has no unsubscribe token; nothing is sent without one");
   if (!address?.trim()) throw new Stop("NO_POSTAL_ADDRESS", "private.json has no postal address");
   const unsubscribe = `${UNSUB_BASE}/${token}`;
-  const fill = { first, group, unsubscribe, address };
+  const fill = { first, unsubscribe, address };
   return {
     from: FROM,
     to: [to],
@@ -248,13 +235,11 @@ export function message({ to, first, group, token, address, replyTo, wave }) {
 /** The TEST a partner reads: the ask on top, then the exact email. */
 export function testMessage({ to, token, address, replyTo }) {
   const first = firstName(to.split("@")[0]);
-  const real = message({ to, first, group: "qc", token, address, replyTo, wave: "test" });
-  const fill = { first, group: "qc", unsubscribe: `${UNSUB_BASE}/${token}`, address };
-  const others = ["join", "goal"].map((g) => REASONS[g]);
-  const note = "A few people who came in through the website get the same email with only the first small-print sentence changed to one of these:";
+  const real = message({ to, first, token, address, replyTo, wave: "test" });
+  const fill = { first, unsubscribe: `${UNSUB_BASE}/${token}`, address };
   const bar = "================ THE EMAIL STARTS BELOW ================";
   const end = "================ THE EMAIL ENDS ABOVE ================";
-  const text = [...TEST_TOP, "", bar, `Subject: ${SUBJECT}`, `Preview line: ${PREVIEW}`, "", renderText(fill).trimEnd(), end, "", note, ...others.map((o) => `- ${o}`), ""].join("\n");
+  const text = [...TEST_TOP, "", bar, `Subject: ${SUBJECT}`, `Preview line: ${PREVIEW}`, "", renderText(fill).trimEnd(), end, ""].join("\n");
   const rule = (label) => `<p style="margin:20px 0;padding:8px 0;border-top:3px solid #888888;border-bottom:3px solid #888888;text-align:center;font-size:13px;font-weight:700">${label}</p>`;
   const inner = [
     ...TEST_TOP.map((t) => `<p style="margin:0 0 12px;font-weight:700">${escape(t)}</p>`),
@@ -262,7 +247,6 @@ export function testMessage({ to, token, address, replyTo }) {
     `<p class="fine" style="margin:0 0 20px;font-size:14px">Subject: ${escape(SUBJECT)}<br>Preview line: ${escape(PREVIEW)}</p>`,
     bodyHtml(fill),
     rule("THE EMAIL ENDS ABOVE"),
-    `<p class="fine" style="font-size:14px">${escape(note)}</p><ul class="fine" style="font-size:14px;padding-left:20px">${others.map((o) => `<li>${escape(o)}</li>`).join("")}</ul>`,
   ].join("\n");
   return {
     ...real,
@@ -371,7 +355,7 @@ export function ledgerState(records) {
 export async function runWave({ wave, audience, address, replyTo, scooter, approval, test, ledger, api, sleep, now = () => Date.now(), log = () => {} }) {
   if (![1, 2, 3].includes(wave)) throw new Stop("WAVE", "the wave is 1, 2 or 3");
   if (audience?.kind !== "network" || !audience.people?.length) throw new Stop("AUDIENCE", "the list is not the cleaned network list");
-  if (audience.people.some((p) => !REASONS[p.group])) throw new Stop("AUDIENCE", "the list holds someone with no opt-in group");
+  if (audience.people.some((p) => p.group !== "qc")) throw new Stop("AUDIENCE", "the list holds someone who is not a QuarantineCon sign-up");
 
   checkApproval({ approval, test, address, scooter });
   checkResend(await api.resend());
@@ -434,7 +418,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     for (let i = 0; i < batch.length; i += CALL) {
       const chunk = batch.slice(i, i + CALL);
       const tokens = await api.tokens(chunk.map((p) => p.email));
-      const messages = chunk.map((p) => message({ to: p.email, first: p.first, group: p.group, token: tokens.get(p.email), address, replyTo, wave }));
+      const messages = chunk.map((p) => message({ to: p.email, first: p.first, token: tokens.get(p.email), address, replyTo, wave }));
       const key = `${CAMPAIGN}/w${wave}/${sha256(chunk.map((p) => p.email).join("\n")).slice(0, 32)}`;
       ledger.saveCall(key, messages);
       ledger.append({ t: "intent", key, wave, emails: chunk.map((p) => p.email), at: new Date(now()).toISOString() });

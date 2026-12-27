@@ -14,7 +14,7 @@ async function main() {
   mkdirSync(at("render"), { recursive: true, mode: 0o700 });
   const emails = {
     test: testMessage({ to: scooter, token, address, replyTo }),
-    network: message({ to: "someone@example.com", first: "Jordan", group: "qc", token, address, replyTo, wave: 1 }),
+    network: message({ to: "someone@example.com", first: "Jordan", token, address, replyTo, wave: 1 }),
   };
   const browser = await chromium.launch();
   try {

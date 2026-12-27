@@ -8723,3 +8723,15 @@ The approval screen ran the email into one paragraph and did not show the follow
 - UNPROVEN: the real model's reading of a real ask has not been run live.
 - NOT BUILT: Wren publishing her own repair, the protected-file list, and the call to Simone.
 - Docs: https://zod.dev
+
+## The New Year goals email from Scooter, built and not sent (26 Dec 2026)
+
+- `scripts/ops/nye-email/` exports the network read only, drops opt-outs, LPs, partners, test rows and anyone whose
+  opt-in is not the QuarantineCon sign-up (website-form people get nothing), cleans with NeverBounce, and sends in
+  waves from news.joinwestpeek.com. A network wave is refused unless Resend is paid with the domain verified,
+  Scooter's approval of that exact copy is on record and the TEST reached both partners. No flag skips a lock.
+- The unsubscribe page (`src/worker/services/outsideStop.ts`) now says the person is off the list and will get no
+  more of these emails, without naming assistants.
+- Tests in `tests/nyeEmail.test.ts` and `tests/chiefNewMail.test.ts`, with stand-ins for Resend and NeverBounce.
+- UNPROVEN: no email sent, the TEST included. The sender is run by hand on the Mac; nothing schedules it.
+- Docs: https://resend.com/docs/api-reference/emails/send-batch-emails https://developers.neverbounce.com/

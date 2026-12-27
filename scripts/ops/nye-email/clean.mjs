@@ -43,10 +43,8 @@ async function main() {
     const nb = neverBounce();
     const store = { read: (name, fallback) => (name === "neverbounce-job.json" ? readJson(name, fallback) || null : readJson(name, fallback)), write: writeJson };
     const out = await clean({ people, nb, store, log: (line) => console.log(line) });
-    const groups = { qc: 0, join: 0, goal: 0 };
-    for (const p of out.people) groups[p.group]++;
     writeJson("audience.json", { kind: "network", at: new Date().toISOString(), counts: out.counts, people: out.people });
-    console.log(JSON.stringify({ checked: people.length, ...out.counts, kept: out.people.length, groups, creditsLeft: await nb.credits() }, null, 1));
+    console.log(JSON.stringify({ checked: people.length, ...out.counts, kept: out.people.length, creditsLeft: await nb.credits() }, null, 1));
     console.log(`saved ${at("audience.json")}`);
   } finally {
     release();
