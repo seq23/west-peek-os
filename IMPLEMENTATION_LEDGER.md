@@ -3,6 +3,23 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Partner website jobs: ten gaps closed (2026-12-27)
+
+- **Hand-back:** a reply kept for the next build before a takeover counts as owed until `covers` names its email.
+- **After DONE:** `developer-changes` on a finished website card opens one linked follow-up build; the card stays DONE.
+- **First run:** a 429 from the preview's own request cap is a wait. The finished build is kept (`first-run-wait-<repo>.json`)
+  and only its first run is tried again; any other failure still fails the build.
+- **Plans over repos:** a "placeholder" in a repo the job does not have is refused, and that repo joins the job.
+- **Script-drawn pages:** `scripts/lib/read-page.mjs` opens a public https page in headless Chromium, walks named steps and
+  prints the words. It stops every request that is not a GET. PLAN is told to use it (`READ_PAGE`) and to say what it saw.
+- **Replies offered:** an email never offers a reply that would publish one part alone; no such door exists.
+- **Questions:** one the preview does not answer is said to be still open, and the next build is handed it.
+- **Got it:** an ask keeps its heading ("Remove: Totals line"), and every ask is listed and counted (the cap of 12 is gone).
+- **A chief's landing:** `chief.land_requested` records which partner's words they were. When that pull request is merged,
+  the yes is put on the waiting card, only if it came after the build and preview it approves. Otherwise a person decides.
+- Not built: landing one repo of a several-repo job first (0236 lands every part or none; the owner's rule).
+- Tested on synthetic data and a local page only. No live card, mailbox, model plan or preview has exercised it: UNPROVEN.
+
 ## An unclear email card closes itself once its sender has our reply (2026-12-26)
 
 - An untagged "Unclear email" card stayed blocked after the email was answered: nothing closed it, and an email that

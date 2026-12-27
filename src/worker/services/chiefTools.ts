@@ -693,7 +693,7 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       if (chief !== "aie_wren" && partner.email.toLowerCase() !== SCOOTER_EMAIL) return refused("LAND_NEEDS_SCOOTERS_TURN", 403);
       if (!(await partnerWrote(ctx.env, input.run_id, words))) return refused("LAND_WORDS_NOT_THEIRS", 403);
       await appendEvent(ctx.env, { eventType: "chief.land_requested", actorType: "ai_employee", actorId: chief, objectType: "subscription_seat_run",
-        objectId: input.run_id, payload: { pr, words, repo } });
+        objectId: input.run_id, payload: { pr, words, repo, partner: partner.firmUserId } });
       return reply({ ok: true });
     }
     if (input.tool === "browser_used") {

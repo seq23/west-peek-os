@@ -329,6 +329,12 @@ jobs:
         timeout-minutes: 4
         run: node scripts/chiefs/browser-check.mjs
 
+      # A PLAN READS A PAGE DRAWN BY SCRIPT (27 Dec 2026): curl saw an empty demo and the plan went ahead without it.
+      # Real Chromium on a local page: its words are read, its steps are walked, and nothing that saves ever leaves.
+      - name: A page drawn by script is read, step by step
+        timeout-minutes: 2
+        run: node scripts/lib/read-page.mjs --self-test
+
       # A CHIEF'S BROWSER LANE PROOF NEVER PASSES ON NOTHING (12 Dec 2026): the real TEST run's verdict, with the session
       # faked. No page read, or a page read with no action, is a named stop (exit 3); a failed or crashed session is exit 1;
       # the TEST door refuses every tool that could send, save or change.

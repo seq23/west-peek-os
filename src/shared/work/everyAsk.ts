@@ -67,8 +67,25 @@ export function partnerDated(d: DeferredLine, partnerText: string): boolean {
   return SAYS_WHEN.test(String(d.words ?? "")) && partnerWrote(d.words, partnerText);
 }
 
-/** Why this plan cannot be accepted, in plain words; empty when it can. */
-export function planProblems(input: { partnerText: string; accounting?: readonly AskLine[] | null; asks?: ReadonlyArray<unknown> | null; deferred?: readonly DeferredLine[] | null }): string[] {
+/**
+ * WORK LEFT TO A REPO THIS JOB DOES NOT HAVE (27 Dec 2026). A plan marked an ask `build` and listed the same work as a
+ * placeholder "in another repo": it was accepted and BUILD started on a job that could never finish it. Each placeholder
+ * that names a registered repo outside the job, as a repo, with that repo. A placeholder that only waits on a file or a
+ * link names none. Pure.
+ */
+export function placeholdersInOtherRepos(placeholders: readonly string[] | null | undefined, otherRepos: readonly string[]): Array<{ placeholder: string; repo: string }> {
+  const out: Array<{ placeholder: string; repo: string }> = [];
+  for (const p of placeholders ?? []) {
+    for (const repo of otherRepos) {
+      const name = new RegExp(`(?<![\\w.-])${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi");
+      if (name.test(p) && /\brepo(?:s|sitory|sitories)?\b/i.test(p.replace(name, " "))) out.push({ placeholder: p, repo });
+    }
+  }
+  return out;
+}
+
+/** Why this plan cannot be accepted, in plain words; empty when it can. `otherRepos`: the registered repos this job does not have. */
+export function planProblems(input: { partnerText: string; accounting?: readonly AskLine[] | null; asks?: ReadonlyArray<unknown> | null; deferred?: readonly DeferredLine[] | null; placeholders?: readonly string[] | null; otherRepos?: readonly string[] | null }): string[] {
   const problems: string[] = [];
   const deferred = input.deferred ?? [];
   const undated = deferred.filter((d) => !partnerDated(d, input.partnerText));
@@ -93,6 +110,11 @@ export function planProblems(input: { partnerText: string; accounting?: readonly
       if ((input.asks ?? []).length === 0) problems.push(`${what} is marked as a question, but the plan asks the partner nothing`);
     } else if (how === "later") later++;
     else problems.push(`${what} is neither built in this job nor asked about (it says "${how.slice(0, 40) || "nothing"}")`);
+  }
+  if (lines.some((l) => String(l.how ?? "").toLowerCase() === "build")) {
+    for (const x of placeholdersInOtherRepos(input.placeholders, input.otherRepos ?? [])) {
+      problems.push(`it lists "${x.placeholder.slice(0, 120)}" as a placeholder in ${x.repo}, a repo this job did not have, so that work would never be built; ${x.repo} is part of the job now`);
+    }
   }
   if (later > datedCount) problems.push(`${later} ask${later === 1 ? " is" : "s are"} marked "later" without the partner's own dated words behind ${later === 1 ? "it" : "each"}`);
   return problems;

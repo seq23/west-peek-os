@@ -208,6 +208,35 @@ describe("a merged PR on a card blocked outside the landing step", () => {
     expect(rung.results, "one open turn for a chief").toEqual([{ state: "OPEN" }]);
   });
 
+  /** What `land_pr` writes down once it has checked the words are that partner's own. */
+  const toldChief = (pr: number, at: string, over: Record<string, unknown> = {}) =>
+    env.WP_OS_DB.prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, payload_json, firm_scope, created_at) VALUES (?1, 'chief.land_requested', 'ai_employee', 'aie_wren', 'subscription_seat_run', 'ssr_test', ?2, 'west-peek', ?3)")
+      .bind(crypto.randomUUID(), JSON.stringify({ pr, repo: "join-west-peek-main", words: "land the copy change", partner: "fu_scooter_taylor", ...over }), at).run();
+  const waitingOn = (pr: number) => `preview_only = 1, land_approved_at = NULL, land_approved_by = NULL, pr_url = 'https://github.com/seq23/join-west-peek-main/pull/${pr}'`;
+
+  it("a partner's yes to their chief of staff landed it: that yes is recorded and the card finishes (27 Dec 2026)", async () => {
+    const id = await buildCard(waitingOn(701));
+    await toldChief(701, "2026-12-25T13:00:00.000Z");
+    expect(await releaseMergedLandings(env)).toEqual([id]);
+    expect(await change(id)).toMatchObject({ phase: "LAND", land_approved_by: "fu_scooter_taylor", land_approved_at: "2026-12-25T13:00:00.000Z" });
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect((await change(id)).merge_sha).toBe(SHA);
+    expect(await chiefTurns(id), "no person is asked").toBe(0);
+  });
+
+  it("a yes to an older build, to another pull request, or with nobody's name on it is no yes", async () => {
+    const AFTER = "2026-12-25T13:00:00.000Z";
+    for (const [pr, told, at, over] of [[702, 702, "2026-12-25T11:00:00.000Z", {}], [703, 704, AFTER, {}], [705, 705, AFTER, { partner: null }], [706, 706, AFTER, { repo: "westpeek-live" }]] as const) {
+      const id = await buildCard(waitingOn(pr));
+      await toldChief(told, at, over);
+      expect(await releaseMergedLandings(env)).toEqual([]);
+      expect((await change(id)).land_approved_at).toBeNull();
+      expect(await chiefTurns(id)).toBe(1);
+      await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+    }
+  });
+
   it("tells the chief the door that does close it, and that door does", async () => {
     const id = await buildCard("preview_only = 1, land_approved_at = NULL, land_approved_by = NULL");
     await releaseMergedLandings(env);

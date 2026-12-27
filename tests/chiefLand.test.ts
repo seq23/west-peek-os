@@ -80,6 +80,8 @@ describe("the Worker decides who may land, and on whose words", () => {
     const res = await tool(run, "land_pr", { pr: 12, words: "ship the speaker page fix", repo: "westpeek-live" });
     expect(res).toMatchObject({ status: 200, body: { ok: true } });
     expect(await landed()).toBe(before + 1);
+    // Whose yes it was is written down, so the website card waiting on that pull request can take it.
+    expect(await env.WP_OS_DB.prepare("SELECT json_extract(payload_json, '$.partner') AS p FROM event_record WHERE event_type = 'chief.land_requested' AND object_id = ?1").bind(run).first("p")).toBe("fu_scooter_taylor");
   });
 
   it("refuses words the partner did not write, however close", async () => {

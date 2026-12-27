@@ -1451,6 +1451,26 @@ describe("the developer may direct any job with a work instruction, and with not
     expect((await door(plain, "and make the button orange")).status, "his own queued rebuild is never added to").toBe(409);
   });
 
+  it("the tail door on a DONE website job opens one linked follow-up build for the same employee; the finished card stays DONE and no partner is emailed", async () => {
+    const id = await atPreview("devdone", SCOOTER);
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = ?2, land_approved_by = 'fu_scooter_taylor', merge_sha = 'abc1234', landed_at = ?2, phase = 'DONE' WHERE work_card_id = ?1").bind(id, new Date(Date.now() + 60_000).toISOString()).run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE', block_reason = NULL, cc_emails = ?2 WHERE id = ?1").bind(id, JSON.stringify([SCOOTER])).run();
+    const from = sent.length;
+    const words = "put the opening hours in the footer. approved to production";
+    const res = await door(id, words);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const next = ((await res.json()) as { follow_up_card: string }).follow_up_card;
+    const c = (await env.WP_OS_DB.prepare("SELECT kind, state, owner_id, assigned_from_card_id, requested_by_email, cc_emails FROM work_card WHERE id = ?1").bind(next).first<Record<string, unknown>>())!;
+    expect(c).toMatchObject({ kind: "WEB_PROPERTY_CHANGE", state: "OPEN", owner_id: "aie_porter", assigned_from_card_id: id, requested_by_email: SEQUOIA, cc_emails: "[]" });
+    const before = (await readWebPropertyChange(env, id))!;
+    const row = (await readWebPropertyChange(env, next))!;
+    expect(row, "his site, her words whole, and no approval, force or skipped preview from them").toMatchObject({ target_repo: before.target_repo, property_host: before.property_host, request_text: words, preview_only: 1, pre_approved_phrase: null, force_phrase: null, forced_by: null, merge_sha: null });
+    expect((await card(id)).state).toBe("DONE");
+    expect(((await (await door(id, words)).json()) as { follow_up_card: string }).follow_up_card, "the same words twice are one build").toBe(next);
+    expect(sent.slice(from).filter((m) => m.toAll?.includes(SCOOTER) || m.cc?.includes(SCOOTER)), "nothing he did not write is mailed to him").toHaveLength(0);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(next).run();
+  });
+
   /** 14 Nov 2026: a retry rebuilt blind and failed the same way; now it is handed the refusal it must fix first. */
   it("a retry after a refused BUILD carries the refusal to the builder; the first attempt carries none", async () => {
     const id = await atPreview("dev9", SCOOTER);

@@ -4,6 +4,7 @@ import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
 import { developerDirector, handBackCard, takeOverCard } from "../src/worker/services/developerDirection";
+import { KEPT_FOR_NEXT_BUILD } from "../src/worker/services/webPropertyChange";
 import { startThread, steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
@@ -225,5 +226,41 @@ describe("a developer takeover", () => {
     const unlisted = await siteJob("unlisted");
     const back2 = await handBackCard(env, unlisted.w, { note: "Both photos render now.", allDone: true, by, enteredBy: "test", covers: ["inm_some_other_message"] });
     expect(back2.ok && back2.state, "a reply he was not told about still reopens the card").toBe("OPEN");
+  });
+
+  it("a reply kept for the next build before the takeover is still owed at an all-done landed hand-back, unless covers names its email", async () => {
+    const by = (await developerDirector(env, "tail:fu_sequoia_taylor"))!;
+    const words = "Put the opening hours in the footer.";
+    const siteJob = async (label: string) => {
+      const w = await card(`Porter: Change topbarz.com ${label}`);
+      await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE', state = 'IN_PROGRESS', requested_by_email = 'scooter@westpeek.ventures' WHERE id = ?1").bind(w).run();
+      await env.WP_OS_DB.prepare(
+        `INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, firm_scope, work_card_id)
+         VALUES (?1, ?2, ?3, ?4, 'os@joinwestpeek.com', 'Re: site', ?5, 10, '{}', 'west-peek', ?6)`,
+      ).bind(`inm_kept_${label}`, `kept-${label}@mail.test`, `inbound-email/kept-${label}.eml`, SCOOTER_FROM, new Date(Date.now() - 60_000).toISOString(), w).run();
+      const { token } = await startThread(env, { objectType: "work_card", objectId: w, cardKind: "WEB_PROPERTY_CHANGE", employee: "Porter", to: "scooter@westpeek.ventures", subject: `Porter: ${label}`, firmScope: "west-peek" });
+      const raw = [`From: ${SCOOTER_FROM}`, `To: ${INTAKE_MAILBOX}`, `Subject: Re: Porter: ${label}`, "", words].join("\n");
+      await steerFromReply(env, { fromHeader: SCOOTER_FROM, authenticationResults: GOOD_AUTH, subject: `Re: Porter: ${label}`, raw, inReplyTo: threadReference(token), references: null, emlKey: null, messageId: `kept-${label}@mail.test` });
+      // What the runner does with a note read while a build is on the Mac.
+      const kept = await env.WP_OS_DB.prepare("UPDATE work_card_note SET acknowledged_at = '2026-12-20T00:00:00Z', response = ?2 WHERE work_card_id = ?1").bind(w, KEPT_FOR_NEXT_BUILD).run();
+      expect(kept.meta.changes, "his reply is the one kept note").toBe(1);
+      await takeOverCard(env, w, { why: "building it by hand", by, enteredBy: "test" });
+      return w;
+    };
+    const back = (w: string, covers: string[]) => handBackCard(env, w, {
+      note: "Built by hand, merged and live.", allDone: true, by, enteredBy: "test", covers,
+      landed: { prUrl: "https://github.com/seq23/topbarz/pull/31", mergeSha: "abc1234def", checkGreenAt: "2026-12-20T15:00:00Z", approvedBy: "Scooter (reply inm_x)" },
+    });
+    const response = async (w: string) => (await env.WP_OS_DB.prepare("SELECT response FROM work_card_note WHERE work_card_id = ?1 AND body = ?2").bind(w, words).first<{ response: string }>())!.response;
+
+    const owed = await siteJob("owed");
+    const out = await back(owed, ["inm_kept_other"]);
+    expect(out.ok && out.state, "the reply is not built yet, so the card is not closed").toBe("OPEN");
+    expect(await response(owed), "still waiting for the next build").toBe(KEPT_FOR_NEXT_BUILD);
+
+    const named = await siteJob("named");
+    const done = await back(named, ["inm_kept_named"]);
+    expect(done.ok && done.state, JSON.stringify(done)).toBe("DONE");
+    expect(await response(named), "put away, never built twice").toMatch(/^Answered by the developer/);
   });
 });

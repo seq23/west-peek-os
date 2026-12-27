@@ -55,7 +55,15 @@ export function reviewAndFix(args: {
   rounds?: number;
   phase?: string;
 }): Promise<{ line?: string; holds?: ReviewHold[]; report?: { phase: string; status: string; reason: string } & Record<string, unknown> }>;
-export function firstRunVerdict(run: { hasScript: boolean; exit?: number; out?: string }): { ok: boolean; line: string };
+export type FirstRun = { ok: boolean; line: string; waits_seconds?: number };
+export function firstRunVerdict(run: { hasScript: boolean; exit?: number; out?: string }): FirstRun;
+export function firstRunCapWait(out: string | null | undefined, now?: number): number | null;
+export function firstRunKey(job: unknown): string;
+export const FIRST_RUN_WAITS: number;
+export type KeptBuild = { key: string; head: string | null; preview_url?: string | null; report: Record<string, unknown>; carried?: Record<string, unknown>; waits?: number; done?: boolean };
+export function keepForFirstRun(packageDir: string, repo: string, kept: KeptBuild): void;
+export function resumeFirstRun(input: { packageDir: string; repo: string; key: string; head: string | null; firstRun: (previewUrl: string) => Promise<FirstRun> }): Promise<Record<string, unknown> | null>;
+export function settleFirstRun(input: { packageDir: string; repo: string; kept: KeptBuild; ran: FirstRun }): Record<string, unknown>;
 export function firstRunArgs(previewUrl: string | null | undefined): { args: string[]; envUrl: string };
 export function accountingOf(result: unknown): Array<{ ask: string; how: string; done_when?: string[] }>;
 export function answersOf(result: unknown): Array<{ question: string; answer: string }>;

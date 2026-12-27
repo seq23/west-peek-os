@@ -1348,6 +1348,30 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect((await readWebPropertyChange(env, q.id))!.land_approved_at, "a question lands nothing").toBeNull();
   });
 
+  it("PREVIEW: a question the preview link does not answer is said to be still open, and the next build is handed it (27 Dec 2026)", async () => {
+    const q = await atPreview("preview Q5");
+    const before = sent.length;
+    const question = "How would you recognise a returning visitor, for certain?";
+    await replyFrom(SCOOTER, question, await q.token());
+    expect((await tickFor(q.id)).outcome).toBe("BLOCKED");
+    const mails = sent.slice(before).filter((m) => m.to === SCOOTER);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.text).toContain("your question is still open. I'll answer it with the next preview.");
+    expect(mails[0]!.text, "the link never poses as the answer").not.toMatch(/Here is where it stands/);
+    expect(mails[0]!.subject).not.toMatch(/answered/);
+    const said = String((await card(q.id)).description);
+    expect(said, "nobody was told, so nobody is said to have been").not.toMatch(/Sequoia was told|asked a question; answered by email/);
+    expect(said).toMatch(/not answered: told it is still open and comes with the next preview, by email/);
+    // The next build is handed the question, beside whatever he asks for next.
+    await replyFrom(SCOOTER, "changes: make the button orange", await q.token());
+    await tickFor(q.id);
+    const queued = (await liveJobFor(q.id))!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2 WHERE id = ?1").bind(queued.id, new Date().toISOString()).run();
+    const job = JSON.parse((await jobAsClaimed(env, (await readRun(env, queued.id))!))!) as LocalJobPayload;
+    expect(job.plan!.answers.join("\n")).toContain(`A QUESTION STILL OWED TO HIM (answer it in \`answers\`): "${question}"`);
+    expect(job.rebuild!.changes).toContain("make the button orange");
+  });
+
   it("PREVIEW: a question riding on changes is answered by email AND the rebuild is queued, never one without the other (18 Nov 2026)", async () => {
     const q = await atPreview("preview Q3");
     const before = sent.length;

@@ -46,6 +46,23 @@ describe("his questions reach him with their answers (28 Nov 2026)", () => {
     }
   });
 
+  it("a reply that would publish one part alone is never offered: only replies the OS carries out are (27 Dec 2026)", () => {
+    const text = buildAnswersText({
+      answers: [
+        { question: "Can part A go first?", answer: "Yes, it is finished. Reply 'publish part A now' and it goes live on its own. Part B needs one more day." },
+        { question: "And the banner?", answer: "Reply \"publish the banner\" and it goes live by itself." },
+        { question: "What next?", answer: 'Reply "approved" and it goes live. Reply "changes: use the red one" to change it before it goes live.' },
+      ],
+      notes: "Say “launch A” and it ships. The tests are green.",
+    })!;
+    expect(text).not.toMatch(/publish part A now|publish the banner|launch A/);
+    expect(text).toContain('• Answered: "Can part A go first?" — Yes, it is finished. Part B needs one more day. Everything in this job goes live together, when you approve the preview.');
+    expect(text, "the question whose whole answer went keeps its place").toContain('• Answered: "And the banner?" — ');
+    expect(text).toContain('Reply "approved" and it goes live. Reply "changes: use the red one" to change it before it goes live.');
+    expect(text).toContain("The tests are green.");
+    expect(buildAnswersText({ answers: ROWS }), "answers with no such offer are untouched").toBe(ROWS.map((r) => `• Answered: "${r.question}" — ${r.answer}`).join("\n"));
+  });
+
   it("many answered questions are never cut at the old 4,000 characters", () => {
     const long = Array.from({ length: 8 }, (_, i) => ({ question: `Question ${i + 1}?`, answer: `Answer ${i + 1}. `.padEnd(900, "x") }));
     const text = buildAnswersText({ answers: long })!;

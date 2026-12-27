@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -205,5 +205,42 @@ describe("first-read decision", () => {
     expect(parseUnderstood(firstRead({ asks: [words] }), words).decision).toBeNull();
     const malformed = JSON.stringify({ ...JSON.parse(firstRead({ asks: [words] })), decision: { kind: "approve" } });
     expect(parseUnderstood(malformed, words).decision, "a decision missing its fields is not a decision").toBeNull();
+  });
+});
+
+describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
+  const WORDS = "Remove\n- Approval step\n- Totals line\n\nAdd:\n- Export button for the\n  finance team\n\nThe rest is as we discussed. Rename the page to Budget.";
+
+  it("items under Remove say they are removals, whether the reader kept the heading or not", () => {
+    const bare = parseUnderstood(firstRead({ asks: ["Approval step", "Totals line", "Export button", "Rename the page to Budget."] }), WORDS).asks;
+    expect(bare).toEqual(["Remove: Approval step", "Remove: Totals line", "Add: Export button", "Rename the page to Budget."]);
+    const kept = parseUnderstood(firstRead({ asks: ["Remove: Approval step", "Remove: Totals line"] }), WORDS).asks;
+    expect(kept).toEqual(["Remove: Approval step", "Remove: Totals line"]);
+    // A heading he never wrote is not put in his mouth, and one item under two headings is two asks.
+    expect(parseUnderstood(firstRead({ asks: ["Keep: Totals line"] }), WORDS).asks).toEqual(["Remove: Totals line"]);
+    expect(parseUnderstood(firstRead({ asks: ["Site logo"] }), "Remove:\n- Site logo\n\nAdd:\n- Site logo").asks).toEqual(["Remove: Site logo", "Add: Site logo"]);
+    // "Changes:" only says a list follows.
+    expect(parseUnderstood(firstRead({ asks: ["Bigger logo"] }), "Changes:\n- Bigger logo").asks).toEqual(["Bigger logo"]);
+  });
+
+  it("holds with no model too: a numbered list and his own sentences", () => {
+    expect(structuredAsks("Remove:\n\n1. Approval step\n2. Totals line\n\nAdd:\n\n1. Export button")!.asks).toEqual(["Remove: Approval step", "Remove: Totals line", "Add: Export button"]);
+    expect(sentencesOf(WORDS)).toEqual(expect.arrayContaining(["Remove: Approval step", "Remove: Totals line"]));
+    // A one-word item is a whole ask once its heading says what to do with it.
+    expect(sentencesOf("Remove:\n- Logo\n- Footer")).toEqual(["Remove: Logo", "Remove: Footer"]);
+  });
+});
+
+describe("a long list is listed and counted whole (27 Dec 2026)", () => {
+  it("fifteen asks: the Got it counts 15, names the last three, and all 15 are on the card", async () => {
+    const asks = "abcdefghijklmno".split("").map((c) => `Please update the ${c.repeat(3)} panel wording`);
+    await deliver("Fifteen panel notes", `Wren, here is what the tracker needs.\n\n${asks.map((a) => `${a}.`).join("\n\n")}`);
+    const read: SeatRead = async () => ({ ok: true, detail: "ok", text: firstRead({ asks }) });
+    await sendUnderstoodReplies(env, new Date(), read);
+    const got = (await heldForOwner(env)).find((h) => /got it/i.test(h.title) && h.body.includes(asks[0]!));
+    expect(got?.body ?? "").toContain("**15** things you asked");
+    for (const a of asks.slice(-3)) expect(got?.body ?? "").toContain(a);
+    const card = await cardFor("Fifteen panel notes");
+    expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM partner_ask WHERE work_card_id = ?1").bind(card.id).first<{ n: number }>())?.n).toBe(15);
   });
 });
