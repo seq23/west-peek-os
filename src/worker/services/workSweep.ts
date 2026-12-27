@@ -315,7 +315,7 @@ async function claimStuckEmail(env: Env, card: SweepCard, released: string, now:
   const prefix = `evt_claim_stuckmail_${card.id}_${released || "0"}_`;
   const seen = await env.WP_OS_DB.prepare(
     `SELECT COUNT(*) AS n, MAX(json_extract(payload_json, '$.at')) AS at, MAX(created_at) AS made FROM event_record
-      WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_developer_email_claimed' AND substr(id, 1, ?3) = ?2`,
+      WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_alarm_claimed' AND substr(id, 1, ?3) = ?2`,
   ).bind(card.id, prefix, prefix.length).first<{ n: number; at: string | null; made: string | null }>();
   if (seen?.at && seen.at > new Date(now.getTime() - STUCK_SEND_LEASE_MS).toISOString()) {
     const failed = await env.WP_OS_DB.prepare(
@@ -324,7 +324,7 @@ async function claimStuckEmail(env: Env, card: SweepCard, released: string, now:
     if (!failed) return false;
   }
   return claimEvent(env, `${prefix}${seen?.n ?? 0}`, {
-    eventType: "work_card.stuck_developer_email_claimed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope,
+    eventType: "work_card.stuck_alarm_claimed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope,
     payload: { at: now.toISOString() },
   });
 }
