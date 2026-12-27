@@ -279,6 +279,28 @@ describe("a reply is read by the writer's own chief, whoever's card it is on", (
   });
 });
 
+describe("a land-now card opened while no model could read", () => {
+  const reading = (decision: null | undefined) => () => {
+    const read = JSON.parse(firstRead({ asks: ["say when the page changes"] })) as Record<string, unknown>;
+    if (decision === null) read.decision = null;
+    return JSON.stringify({ ...JSON.parse(replyIntent({ door: "ANSWER", intent: "QUESTION", question: "when", reason: "a question" })), first_read: read });
+  };
+  const unread = async (subject: string) => (await t.db.prepare("SELECT w.state FROM work_card_land_now l JOIN work_card w ON w.id = l.work_card_id WHERE l.message_key LIKE 'unread:%' AND w.description LIKE ?1").bind(`%${subject}%`).first<{ state: string }>())?.state;
+
+  it.each([
+    ["a reading with no decision keeps it", "Glass page", null, false],
+    ["a reading that asks for no landing closes it", "Brick page", undefined, true],
+  ] as const)("%s", async (_name, subject, decision, closed) => {
+    answer = () => "";
+    await deliver(subject, `${subject}: do not push it live yet, when does it change?`);
+    await sweep();
+    expect(await unread(subject), "the words opened a card").toBeTruthy();
+    answer = reading(decision);
+    await sweep();
+    expect((await unread(subject)) === "CANCELLED").toBe(closed);
+  });
+});
+
 describe("the check on a chief's outgoing mail", () => {
   it.each(["aie_wren", "aie_walker"])("judges %s's mail with no chief's inbound brief before it, on that chief's own run", async (chief) => {
     const verdict = { quality_ok: true, buyer_ok: true, legal_ok: true, kind: "thank_you", money_or_lock_in: false, fund_deck: false, lp_or_brokerage: false, why: "a plain thank-you" };

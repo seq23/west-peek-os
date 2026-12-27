@@ -165,6 +165,12 @@ describe("a dropped month", () => {
     expect((await marks())!.n).toBe(1);
   });
 
+  it("a club a partner cancelled by hand is not finished as a go/no-go drop", async () => {
+    await run("INSERT INTO tlc_event (id, month, event_date, slot, status, stage, sponsor_categories_json, dropped_at, dropped_reason) VALUES ('tlc_2027-08', '2027-08', '2027-08-19', 'EVENING', 'CANCELLED', 'CANCELLED', '[]', '2027-05-01T00:00:00.000Z', 'the venue fell through')");
+    await runTlcDaily(env, new Date("2027-05-02T12:00:00.000Z"));
+    expect((await one<{ n: number }>("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'tlc.club_dropped' AND object_id = 'tlc_2027-08'"))!.n).toBe(0);
+  });
+
   it("a brand that answers is always put in front of someone", async () => {
     const id = await deal("Answer Co", "2027-04", { stage: "PITCHED", first_sent_at: "2026-11-10T00:00:00.000Z", next_send_at: null });
     await recordBrandReplyText(env, { from: "pat@answerco.example", subject: "Re: Learning Club", text: "Yes, tell me more about April. What does it cost?", now: AFTER });

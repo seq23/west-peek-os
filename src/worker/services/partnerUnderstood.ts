@@ -1249,7 +1249,8 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
   }
   /* Read after all, and it asks for no landing: the card the word list opened is closed onto this email's own. */
-  if (!understood.brief.decision?.landNow) await (await import("./landNow")).closeUnreadLandNow(env, row.id, row.card_id).catch((err) => console.error("land now, unread card:", err));
+  // No decision in the reading is not a reading that says no landing: the card stays.
+  if (understood.brief.decision && !understood.brief.decision.landNow) await (await import("./landNow")).closeUnreadLandNow(env, row.id, row.card_id).catch((err) => console.error("land now, unread card:", err));
   await (await import("./firstReadDecides")).decideReplyWords(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => console.error("deciding a reply's words failed", err));
   if (understood.none) {
     await settle(env, row.id, "NOTHING_ASKED", understood.via, 0, understood.asks.length ? "he asked for nothing (a thank-you or an FYI)" : "no words to quote");

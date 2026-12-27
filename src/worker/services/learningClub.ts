@@ -707,9 +707,10 @@ export async function quietForHer(env: Env): Promise<boolean> {
 export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"): Promise<DailyResult> {
   const out: DailyResult = { bookingPacksOpened: [], swapFlagged: [], goChecks: [], drip: emptyDrip(), failures: [] };
   const events = await eventsFrom(env, "SELECT * FROM tlc_event WHERE firm_scope = ?1 AND status NOT IN ('DONE','CANCELLED') ORDER BY month", firmScope);
-  const unfinished = await eventsFrom(env, `SELECT * FROM tlc_event e WHERE e.firm_scope = ?1 AND e.dropped_at IS NOT NULL
-      AND e.dropped_at >= '${new Date(now.getTime() - UNFINISHED_DROP_DAYS * 86_400_000).toISOString()}'
-      AND NOT EXISTS (SELECT 1 FROM event_record r WHERE r.object_id = e.id AND r.event_type = 'tlc.club_dropped') ORDER BY e.month`, firmScope);
+  // Only the go/no-go's own drops: a club a partner cancelled by hand has its own reason and is not finished from here.
+  const unfinished = await eventsFrom(env, `SELECT * FROM tlc_event e WHERE e.firm_scope = ?1 AND e.dropped_reason = ?2 AND e.dropped_at >= ?3
+      AND NOT EXISTS (SELECT 1 FROM event_record r WHERE r.object_id = e.id AND r.event_type = 'tlc.club_dropped') ORDER BY e.month`,
+  firmScope, DROPPED_NO_SPONSOR, new Date(now.getTime() - UNFINISHED_DROP_DAYS * 86_400_000).toISOString());
   for (const ev of unfinished) {
     await finishDrop(env, ev, now, firmScope).catch((err) => out.failures.push(`${ev.month}, finishing its drop: ${err instanceof Error ? err.message : String(err)}`));
   }
