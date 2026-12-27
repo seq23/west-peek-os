@@ -8711,6 +8711,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   recorded as HUMAN and also skipped the footer; now only a partner's does.
 - Tests in `tests/partnerTypedFooter.test.ts`, through the real routes. UNPROVEN until deployed: no real email sent.
 
+## "Land it now" becomes a tracked job (26 Dec 2026)
+
+Built: `landNow.ts`, migration 0364 (`work_card_land_now`), the reading in `partnerUnderstood.ts` and `replyIntent.ts`,
+the hooks in `webPropertyChange.ts`, and a land-now check in `validate/no-land-without-approval.mjs` with its planted
+defects. A live check that never reports ends blocked with a chief: the sweep re-opens a merged land-now card once, not
+after every block. PROVEN in tests only. UNPROVEN in production: no real partner reply has run through it, and the Mac
+has not landed a one-part pull request.
+
 ## Wren and Walker decide and log without asking (26 Dec 2026)
 
 - `src/worker/services/ownerAsk.ts`: a model reads every question saved for Sequoia and every `tell_partner` note to
