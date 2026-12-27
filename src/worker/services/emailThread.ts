@@ -140,6 +140,9 @@ export interface SteerFromReply {
   clarify?: Candidate[];
 }
 
+/** The `email_thread` object of the info mailbox's "your yes was not counted" note. */
+export const YES_NOTICE_OBJECT = "yes_not_counted_notice";
+
 const NOT_A_REPLY: SteerFromReply = { steered: false, thread: null, written: "", reason: "", attempted: false };
 
 /**
@@ -354,6 +357,9 @@ export async function steerFromReply(
   const mail = await mailOf(message.raw, message.mail);
   const tokens = threadTokensIn({ inReplyTo: message.inReplyTo, references: message.references });
   let thread = await replyThreadFromHeaders(env, message);
+  // The "your yes was not counted" note (infoYesNotice.ts) is not a conversation about any work: a reply to it is read as
+  // ordinary mail, so it approves nothing and is never dropped.
+  if (thread?.object_type === YES_NOTICE_OBJECT) return NOT_A_REPLY;
   /*
    * ── A PARTNER'S NEW EMAIL ABOUT A SITE JOB ALREADY OPEN IS A FOLLOW-UP ON THAT JOB (28 Sep 2026) ──
    *
@@ -892,7 +898,7 @@ export async function steerFromReply(
  * reply is an answer to the question the card is asking now. Read from `work_card_notice.message_id`
  * (the thread token every notice records) and the card's own row; no state is duplicated here.
  */
-async function answersAnEarlierStage(env: Env, cardId: string, kind: string | null, token: string): Promise<string | null> {
+export async function answersAnEarlierStage(env: Env, cardId: string, kind: string | null, token: string): Promise<string | null> {
   if (kind !== "WEB_PROPERTY_CHANGE") return null;
   const row = await env.WP_OS_DB.prepare(
     "SELECT check_state, publish_ready, preview_only, land_approved_at, forced_by, plan_approved_at FROM web_property_change WHERE work_card_id = ?1",

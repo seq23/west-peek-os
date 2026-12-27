@@ -8847,6 +8847,15 @@ has not landed a one-part pull request.
   reply.
 - Docs: https://developers.cloudflare.com/d1/worker-api/d1-database/
 
+## A partner's yes at the info mailbox is answered (27 Dec 2026)
+
+- Built: a yes that arrives in the info mailbox still approves nothing, and the partner now gets one plain line saying
+  so (`services/infoYesNotice.ts`, called from the info mailbox's sweep). Only for an authenticated partner, a plain yes
+  in their own words, and something still waiting that the yes would have approved at os@. One per message. A reply to
+  the line itself is read as ordinary mail.
+- PROVEN: `tests/infoYesNotice.test.ts` (mail and Google stubbed, made-up data).
+- UNPROVEN until merged and deployed: a real yes at the real info mailbox.
+
 ## Honest landing: published means read live, and words approve only their change (26 Dec 2026)
 
 Three of PR 891's unbuilt review notes.
