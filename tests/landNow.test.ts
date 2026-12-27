@@ -151,7 +151,8 @@ describe("land it now", () => {
       const id = `inm_quoted-${++n}`;
       const key = `inbound-email/${id}.eml`;
       const raw = [`From: ${SCOOTER}`, "To: os@joinwestpeek.com", "Subject: Re: preview", `Message-ID: <${id}@mail.gmail.com>`, "", body].join("\r\n");
-      await (env.WP_OS_DOCUMENTS as unknown as { put: (k: string, b: string) => Promise<unknown> }).put(key, raw);
+      // The one stored email, served as the documents bucket would.
+      (env as unknown as { WP_OS_DOCUMENTS: unknown }).WP_OS_DOCUMENTS = { get: async (k: string) => (k === key ? { text: async () => raw } : null) };
       await env.WP_OS_DB.prepare(
         "INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, work_card_id, firm_scope) VALUES (?1, ?2, ?3, ?4, 'os@joinwestpeek.com', 'Re: preview', ?5, 1, ?6, ?7, 'west-peek')",
       )
