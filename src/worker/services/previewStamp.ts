@@ -38,10 +38,16 @@ export async function previewSendOnRecord(env: Env, cardId: string, cause: strin
  * answer to the first email still counts.
  */
 export async function stampPreviewEmailed(env: Env, cardId: string): Promise<void> {
-  const row = await env.WP_OS_DB.prepare("SELECT head_sha, check_green_at, preview_emailed_at FROM web_property_change WHERE work_card_id = ?1")
-    .bind(cardId).first<{ head_sha: string | null; check_green_at: string | null; preview_emailed_at: string | null }>();
+  const row = await env.WP_OS_DB.prepare(
+    `SELECT c.head_sha, c.check_green_at, c.preview_emailed_at, c.land_approved_at, w.block_answered_at, w.block_answered_by
+       FROM web_property_change c JOIN work_card w ON w.id = c.work_card_id WHERE c.work_card_id = ?1`,
+  ).bind(cardId).first<{ head_sha: string | null; check_green_at: string | null; preview_emailed_at: string | null; land_approved_at: string | null; block_answered_at: string | null; block_answered_by: string | null }>();
   if (!row) return;
   if (row.preview_emailed_at && (!row.check_green_at || row.preview_emailed_at >= row.check_green_at)) return;
+  // He already answered this build on the card, or approved it, before the email left: a later stamp would bury that
+  // answer, and a yes older than the stamp can never land (0240).
+  if (row.check_green_at && row.land_approved_at && row.land_approved_at >= row.check_green_at) return;
+  if (row.check_green_at && row.block_answered_at && row.block_answered_at > row.check_green_at && row.block_answered_by !== "work_sweep") return;
   if (!(await previewSendOnRecord(env, cardId, previewCause(row), row.check_green_at))) return;
   const now = new Date().toISOString();
   await env.WP_OS_DB.prepare("UPDATE web_property_change SET preview_emailed_at = ?2, updated_at = ?2 WHERE work_card_id = ?1").bind(cardId, now).run();

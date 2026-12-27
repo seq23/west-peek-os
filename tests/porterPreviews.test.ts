@@ -13,6 +13,7 @@ import { threadReference } from "../src/shared/email/thread";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { replyIntent } from "./helpers/aiShapes";
 import { seeHeld } from "./helpers/ownerPage";
+import { stampPreviewEmailed } from "../src/worker/services/previewStamp";
 
 /**
  * A PREVIEW AT EVERY STOPPING POINT, AND THE APPROVAL BINDS TO THE LATEST ONE (owner, 23 Sep 2026;
@@ -242,6 +243,27 @@ describe("a stale approval never lands", () => {
     await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = ?2 WHERE work_card_id = ?1").bind(id, new Date(Date.parse(r.preview_emailed_at!) + 60_000).toISOString()).run();
     await env.WP_OS_DB.prepare("UPDATE web_property_change SET merge_sha = 'abc' WHERE work_card_id = ?1").bind(id).run();
     expect((await row(id)).merge_sha).toBe("abc");
+  });
+});
+
+describe("a preview whose email is not on record still hears him", () => {
+  const unstamped = async (id: string) => env.WP_OS_DB.prepare("UPDATE web_property_change SET preview_emailed_at = NULL WHERE work_card_id = ?1").bind(id).run();
+
+  it("\"changes:\" on the card is read and rebuilt while the stamp is blank; his older plan yes is not read as this preview's", async () => {
+    const id = await atFirstPreview("blank stamp page");
+    await unstamped(id);
+    expect((await row(id)).land_approved_at, "the plan's \"approved\" is older than this build").toBeNull();
+    await reply(SEQUOIA, id, "changes: make the header blue");
+    await tickFor(id);
+    expect((await row(id)).refresh_intent).toBe("CHANGES");
+  });
+
+  it("a late send does not stamp over an answer he has already written", async () => {
+    const id = await atFirstPreview("late stamp page");
+    await unstamped(id);
+    await reply(SEQUOIA, id, "approved");
+    await stampPreviewEmailed(env, id);
+    expect((await row(id)).preview_emailed_at).toBeNull();
   });
 });
 

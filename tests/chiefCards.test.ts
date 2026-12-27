@@ -10,6 +10,7 @@ import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { parkRun } from "../src/worker/ai/subscriptionSeats";
 import { appendEvent } from "../src/worker/events";
 import { blockCard } from "../src/worker/services/blocks";
+import { setRulingReader } from "../src/worker/services/chiefCards";
 import { PARTNERS } from "../src/shared/registry/partners";
 import type { Env } from "../src/worker/env";
 import { followChiefRepairs } from "../src/worker/services/workSweep";
@@ -35,7 +36,13 @@ beforeAll(async () => {
 afterAll(async () => {
   await disposeTestDb(db);
 });
+/** The model that reads question, ruling and answer together, faked: what it was asked, and what it says. */
+let asked_of_reader: { question: string; quote: string; answer: string }[] = [];
+let covers: boolean | null = true;
 beforeEach(() => {
+  asked_of_reader = [];
+  covers = true;
+  setRulingReader(async (_env, words) => { asked_of_reader.push(words); return covers; });
   files = new Map();
   storeDown = false;
   env = makeTestEnv(db.db, {
@@ -68,7 +75,7 @@ async function card(opts: { state?: string; title?: string; asker?: string | nul
 async function blocked(reason: string, who: "SEQUOIA" | "SCOOTER" | "ENGINEER", opts: Parameters<typeof card>[0] = {}): Promise<string> {
   const cardId = await card(opts);
   await blockCard(env, { id: cardId, title: "Fixture job", firm_scope: "west-peek", owner_id: "aie_porter" },
-    { reason, trying: "finish the fixture job", employee: "Porter", who, question: "Which colour is the button?", page: "https://example.com/page" } as never);
+    { reason, trying: "finish the fixture job", employee: "Porter", who, detail: "Which colour is the button?", url: "https://example.com/page" } as never);
   return cardId;
 }
 
@@ -286,6 +293,23 @@ describe("answer_block answers only from the developer's recorded words", () => 
     expect((await read(asked))!.state).toBe("BLOCKED");
   });
 
+  it("refuses her words when they do not answer this question, and when no model can read them", async () => {
+    const ruled = await answeredBy(sequoia.firmUserId);
+    const session = await turn();
+    const asked = await blocked("a_question_for_you", "ENGINEER");
+    covers = false;
+    expect((await answer(session, asked, ruled)).body.code).toBe("RULING_DOES_NOT_ANSWER_THIS");
+    expect(asked_of_reader.at(-1)).toMatchObject({ quote, answer: "Orange." });
+    expect(asked_of_reader.at(-1)!.question).toContain("Which colour is the button?");
+    covers = null;
+    expect(await answer(session, asked, ruled)).toMatchObject({ status: 502, body: { code: "RULING_NOT_READ" } });
+    // The real reader, with no model to call, is unread too: never a yes.
+    setRulingReader(null);
+    expect((await answer(session, asked, ruled)).body.code).toBe("RULING_NOT_READ");
+    expect((await read(asked))!.state).toBe("BLOCKED");
+    expect(await events(asked, "chief.block_answered")).toHaveLength(0);
+  });
+
   it("never answers Scooter's question or gives a permission", async () => {
     const ruled = await answeredBy(sequoia.firmUserId);
     const session = await turn();
@@ -373,6 +397,24 @@ describe("read_eml", () => {
     expect(out.status, JSON.stringify(out.body)).toBe(200);
     expect(JSON.stringify(out.body.evidence)).toContain("The nye page is still blank.");
     expect(await events(c, "chief.eml_read")).toHaveLength(1);
+  });
+
+  it("keeps Walker to the cards he may change: not the other partner's, nor a card nobody is named on", async () => {
+    const his = await card({ asker: scooter.email });
+    await mail(his, scooter.email, "his own words");
+    const hers = await card({ asker: sequoia.email });
+    await mail(hers, sequoia.email, "her own words");
+    const nobodys = await card({ asker: null });
+    await mail(nobodys, "brand@example.com", "an outside email");
+    const walker = await turn("aie_walker", "EMAIL");
+    expect((await call(walker, "read_eml", { card_id: his })).status).toBe(200);
+    for (const c of [hers, nobodys]) {
+      const out = await call(walker, "read_eml", { card_id: c });
+      expect(out.body.code).toBe("NOT_THIS_CHIEFS_CARD");
+      expect(JSON.stringify(out.body)).not.toContain("words");
+      expect(await events(c, "chief.eml_read")).toHaveLength(0);
+    }
+    expect((await call(await turn("aie_wren"), "read_eml", { card_id: hers })).status).toBe(200);
   });
 
   it("refuses when there is no email or the store has lost it, never an empty one", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import { PINNED, centralToday, loadList, problems, readRepo, rosterChiefs, selfTest } from "../scripts/validate/every-chief-has-every-capability.mjs";
 
 /*
@@ -17,5 +18,14 @@ describe("every chief of staff has every capability", () => {
     const { cases, bad } = selfTest();
     expect(cases).toBeGreaterThan(0);
     expect(bad).toEqual([]);
+  });
+
+  it("judges by the real day, whatever day the environment claims", () => {
+    const gate = (env: Record<string, string>) => spawnSync(process.execPath, ["scripts/validate/every-chief-has-every-capability.mjs"], { env: { ...process.env, ...env }, encoding: "utf8" });
+    // Far past every due day: a gate that believed this would report what is still owed as overdue.
+    const claimed = gate({ FULL_AGENTS_TODAY: "2999-01-01" });
+    const real = gate({});
+    expect(real.stdout + real.stderr).toContain("OUTPUT ");
+    expect({ status: claimed.status, stderr: claimed.stderr }).toEqual({ status: real.status, stderr: real.stderr });
   });
 });

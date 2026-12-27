@@ -99,6 +99,13 @@ export async function recordGate(env: Env, id: string, chief: string, surface: "
     .bind(id, chief, surface, gate.kind, gate.passed ? 1 : 0, gate.both ? 1 : 0, gate.why.slice(0, 500)).run();
 }
 
+/** A reply's gate, written in the same batch as the reply: never one without the other (#852 note 29). */
+export function replyGateStatement(env: Env, id: string, chief: string, gate: OutboundGate): D1PreparedStatement {
+  return env.WP_OS_DB.prepare(`INSERT OR REPLACE INTO chief_gate (id, chief_id, surface, kind, passed, both, why)
+      SELECT ?1, ?2, 'reply', ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM chief_reply WHERE id = ?1)`)
+    .bind(id, chief, gate.kind, gate.passed ? 1 : 0, gate.both ? 1 : 0, gate.why.slice(0, 500));
+}
+
 /** Has a partner said yes to one of this kind from this chief, and did it go? "other" is never a kind. */
 export async function kindApproved(env: Env, chief: string, kind: GateKind): Promise<boolean> {
   if (kind === "other") return false;
