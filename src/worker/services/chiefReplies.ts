@@ -29,7 +29,7 @@ import { CHIEF_NAME, type Chief } from "../../shared/work/supervision";
 import { PARTNERS } from "../../shared/registry/partners";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
-import { type GateKind, type OutboundGate, kindApproved, readOutbound, recordGate, unapprovedLine } from "./outboundGate";
+import { type GateKind, type OutboundGate, kindApproved, readOutbound, recordGate, replyGateStatement, unapprovedLine } from "./outboundGate";
 import { CHIEF_GATE_POLICY } from "../../shared/chiefs/gatePolicy";
 import { chiefCalendarEventRequest, chiefMailboxRequest } from "../effects/chiefGoogleWorkspace";
 import { executeChiefReply, executeChiefRsvp } from "../effects/executor";
@@ -204,19 +204,28 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   const gate = await readOutbound(env, { chief, to, cc, subject, body: args.body, theirs: plainText(got.payload) || (got.snippet ?? "") }, HOME_FIRM_SCOPE);
   const tap = whyTap({ autoSend, watch: opts.watch === true, aboutLpOrBrokerage: args.about_lp_or_brokerage, lpNamed, lpListReadable: lps.readable, words, gate, kindApproved: await kindApproved(env, chief, gate.kind) });
 
-  const id = `crp_${crypto.randomUUID()}`;
+  let id = `crp_${crypto.randomUUID()}`;
   const forWhom = PARTNERS.find((p) => p.email.toLowerCase() === own)?.firstName ?? OWNER.firstName;
   // One AI line either way: the unapproved line says it on mail no partner saw, the employee's own on the rest.
   const unapproved = tap.why.length ? null : unapprovedLine(chief, forWhom);
   const body = await outsideBody(env, { words: args.body, to: [...to, ...cc], unapproved,
     said: unapproved ? null : aiMemberLine(CHIEF_NAME[chief as Chief] ?? "an assistant") });
   if (body === null) return { ok: false, code: "UNSUBSCRIBE_LINK_UNAVAILABLE" } as const;
-  const added = await env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
+  const insert = env.WP_OS_DB.prepare(`INSERT OR IGNORE INTO chief_reply (id, chief_id, work_card_id, mailbox, answers_message, thread_id, in_reply_to, references_json,
       to_json, cc_json, subject, body, why_tap, watch, words_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`)
     .bind(id, chief, card, own, args.message_id, got.threadId, messageId, JSON.stringify(references), JSON.stringify(to), JSON.stringify(cc),
-      subject, body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0, await wordsKey(args.body)).run();
-  if (!added.meta.changes) return { ok: false, code: "REPLY_ALREADY_PREPARED" } as const;
-  await recordGate(env, id, chief, "reply", gate);
+      subject, body, tap.why.length ? tap.why.join("; ") : null, opts.watch ? 1 : 0, await wordsKey(args.body));
+  const [added] = await env.WP_OS_DB.batch([insert, replyGateStatement(env, id, chief, gate)]);
+  if (!added!.meta.changes) {
+    // The same words whose asking failed are waiting again, never "already prepared" and left unasked.
+    const failed = await env.WP_OS_DB.prepare(`UPDATE chief_reply SET state = 'WAITING', failure = NULL, why_tap = ?7
+        WHERE chief_id = ?1 AND work_card_id IS ?2 AND answers_message = ?3 AND body = ?4 AND to_json = ?5 AND cc_json = ?6
+          AND state = 'FAILED' AND failure = 'APPROVAL_COULD_NOT_ASK' RETURNING id`)
+      .bind(chief, card, args.message_id, body, JSON.stringify(to), JSON.stringify(cc), tap.why.length ? tap.why.join("; ") : null).first<{ id: string }>();
+    if (!failed) return { ok: false, code: "REPLY_ALREADY_PREPARED" } as const;
+    id = failed.id;
+    await recordGate(env, id, chief, "reply", gate);
+  }
 
   if (!tap.why.length) {
     const sent = await sendReply(env, id);
@@ -226,12 +235,13 @@ export async function chiefReply(env: Env, chief: string, card: string, args: Re
   // Money, a lock-in or the fund deck asks BOTH partners, and it goes only on the second yes.
   const approvers = gate.both ? PARTNERS.map((partner) => partner.email.toLowerCase()) : [tap.lpOrBrokerage ? OWNER.email.toLowerCase() : own];
   for (const approver of approvers) {
+    // Asking that throws is asking that did not happen: it is said, and the same words can be asked again.
     const asked = await requestChiefApproval(env, {
       chief, cardId: null, kind: "send", approver,
       action: { reply: id, from: own, to, cc, subject, body, ...(gate.both ? { for: approver } : {}) },
       effect: { kind: "chief_reply", id, preview: { from: own, to: to.join(", "), cc: cc.join(", ") || null, subject, body } },
       what: `Reply from ${own} to ${to.join(", ")}${cc.length ? ` (cc ${cc.join(", ")})` : ""}: ${subject}${gate.both ? " (needs both partners)" : ""}`,
-    });
+    }).catch(() => ({ ok: false as const }));
     if (!asked.ok) {
       await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'FAILED', failure = 'APPROVAL_COULD_NOT_ASK' WHERE id = ?1").bind(id).run();
       return { ok: false, code: "APPROVAL_COULD_NOT_ASK" } as const;

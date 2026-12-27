@@ -7,7 +7,7 @@ import { chiefCorrespondence } from "../src/worker/services/chiefCorrespondence"
 import { ANSWERED_CARD_EVENT, closeAnsweredEmailCards } from "../src/worker/services/answeredEmailCards";
 import { chiefReopenCard, chiefRetryCard } from "../src/worker/services/chiefCards";
 import { sweepWaitsOnTick } from "../src/worker/services/jobs";
-import { STOP_LINE, asksUsToStop } from "../src/worker/services/outsideStop";
+import { STOP_LINE, asksUsToStop, recordStop, setOutsideStopReader } from "../src/worker/services/outsideStop";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { decideApproval } from "../src/worker/services/approvals";
 import { blockCard } from "../src/worker/services/blocks";
@@ -403,6 +403,30 @@ describe("any employee writes from it, on one partner's yes", () => {
     expect(await t.db.prepare("SELECT failure FROM chief_correspondence WHERE work_card_id = 'wc_info_optout'").first<string>("failure")).toBe("RECIPIENT_ASKED_TO_STOP");
     await cardOf("wc_info_optout2");
     expect(await chiefCorrespondence(env, "aie_wyatt", "wc_info_optout2", { op: "prepare", to: "CY@acme.test", subject: "Hi", text: "Hello again" })).toMatchObject({ ok: false, code: "RECIPIENT_ASKED_TO_STOP" });
+  });
+
+  describe("who reads a stop", () => {
+    const stopped = async (address: string) => Boolean(await t.db.prepare("SELECT 1 FROM outside_email_stop WHERE address = ?1").bind(address).first());
+    const say = (address: string, text: string) => recordStop(env, { from: address, text, messageId: `m-${address}` });
+    const read = async (verdict: boolean | null, address: string, text: string) => {
+      setOutsideStopReader(async () => verdict);
+      try { return [await say(address, text), await stopped(address)]; } finally { setOutsideStopReader(null); }
+    };
+
+    it("a model reads the meaning, in words no pattern knows, and overrules a pattern that only looks like one", async () => {
+      expect(await read(true, "a@read.test", "No more of these, thanks. Not for me ever.")).toEqual([true, true]);
+      expect(await read(false, "b@read.test", "Happy to talk. Our team will stop sending PDFs and share a link.")).toEqual([false, false]);
+    });
+
+    it("a plain stop is honoured whatever a model would say", async () => {
+      expect(await read(false, "c@read.test", "Stop.\n\nCy")).toEqual([true, true]);
+      expect(await read(false, "d@read.test", "unsubscribe")).toEqual([true, true]);
+    });
+
+    it("the words decide only when no model answers, and that is on the record", async () => {
+      expect(await read(null, "e@read.test", "Please remove me from your list")).toEqual([true, true]);
+      expect(await t.db.prepare("SELECT COUNT(*) AS n FROM event_record WHERE event_type = 'outside_stop.read_by_words' AND object_id = 'm-e@read.test'").first<{ n: number }>()).toEqual({ n: 1 });
+    });
   });
 
   it("knows a request to stop from ordinary words", () => {

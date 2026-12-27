@@ -242,6 +242,29 @@ it("holds a reply that passes every gate once auto-send is switched off again", 
   expect(sends).toHaveLength(0);
 });
 
+const breaks = (table: string) => db.db.prepare(`CREATE TRIGGER test_break BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'write refused'); END`).run();
+const mends = () => db.db.prepare("DROP TRIGGER test_break").run();
+const count = async (table: string) => (await db.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
+
+it("never leaves a reply without its gate: a gate that cannot be written leaves neither, and the words can be asked again", async () => {
+  await breaks("chief_gate");
+  await expect(chiefReply(env, wren, "card1", reply)).rejects.toThrow(/write refused/);
+  await mends();
+  expect(await count("chief_reply")).toBe(0);
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: true, sent: false });
+});
+
+it("asks again for the same words after asking failed, never 'already prepared'", async () => {
+  await breaks("chief_action_approval");
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: false, code: "APPROVAL_COULD_NOT_ASK" });
+  await mends();
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: true, sent: false });
+  expect([await count("chief_reply"), notices.length, sends.length]).toEqual([1, 1, 0]);
+  expect((await decide(owner.email)).status).toBe(200);
+  expect(sends).toHaveLength(1);
+  expect(await chiefReply(env, wren, "card1", reply)).toMatchObject({ ok: false, code: "REPLY_ALREADY_PREPARED" });
+});
+
 it("sends money, a lock-in or the fund deck only on BOTH partners' yes", async () => {
   await approveOneOfKind();
   read.verdict = { ...CLEAN, money_or_lock_in: true };
