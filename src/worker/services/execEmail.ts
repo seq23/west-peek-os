@@ -330,11 +330,12 @@ export async function sendDeveloperAlarm(
  */
 export async function sendDeveloperNotice(
   env: Env,
-  input: { kind: OwnerMailKind; to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
+  input: { kind: OwnerMailKind; to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string; record?: { objectType: string; sent: string; failed: string } },
 ): Promise<{ sent: boolean; reason?: string; held?: true }> {
-  const actor = { objectType: "emergency_key", objectId: input.objectId, firmScope: input.firmScope, actorId: "work_sweep", actorType: "system" as const };
+  const kept = input.record ?? { objectType: "emergency_key", sent: "emergency_key.emailed", failed: "emergency_key.email_failed" };
+  const actor = { objectType: kept.objectType, objectId: input.objectId, firmScope: input.firmScope, actorId: "work_sweep", actorType: "system" as const };
   const refuse = async (reason: string) => {
-    await record(env, actor, "emergency_key.email_failed", { subject: input.rendered.subject, reason });
+    await record(env, actor, kept.failed, { subject: input.rendered.subject, reason });
     return { sent: false, reason };
   };
   if (!aiOutboundSwitches(env).toPartners) return refuse("WP_OS_AI_EMAIL_PARTNERS is off");
@@ -342,7 +343,7 @@ export async function sendDeveloperNotice(
   if ("refusal" in sender) return refuse(sender.refusal);
   const gate = await gateOwnerMail(env, { kind: input.kind, to: input.to, subject: input.rendered.subject, text: input.rendered.text, from: input.employee, objectType: actor.objectType, objectId: input.objectId, firmScope: input.firmScope });
   if (gate.held) {
-    await record(env, actor, "emergency_key.emailed", { subject: input.rendered.subject, held: "page" });
+    await record(env, actor, kept.sent, { subject: input.rendered.subject, held: "page" });
     return { sent: true, held: true };
   }
   const payload = { to: gate.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, replyTo: INTAKE_MAILBOX };
@@ -353,7 +354,7 @@ export async function sendDeveloperNotice(
   } catch (err) {
     return await refuse(err instanceof Error ? err.message.slice(0, 200) : "the send failed");
   }
-  await record(env, actor, "emergency_key.emailed", { subject: input.rendered.subject });
+  await record(env, actor, kept.sent, { subject: input.rendered.subject });
   return { sent: true };
 }
 

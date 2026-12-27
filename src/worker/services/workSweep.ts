@@ -9,7 +9,8 @@ import { deferredItemsIn } from "../../shared/work/partnerPractices";
 import { deferCard } from "./deferredWork";
 import type { RouteContext } from "../router";
 import type { FirmUserIdentity } from "../auth";
-import { appendEvent } from "../events";
+import { appendEvent, claimEvent } from "../events";
+import { simoneStep, turnIsOnlyAStep, sendFridayNote } from "./stuckLadder";
 import { DEVELOPER_ALARM_TO, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail, deterministicFault, type DeterministicFault } from "../../shared/work/stuckAlarm";
 import { CHIEF_NAME } from "../../shared/work/supervision";
 import { builtAt } from "../../shared/work/porterNotices";
@@ -284,6 +285,7 @@ export async function emailDeveloperStuck(
     "SELECT MAX(created_at) AS at FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type IN ('work_card.auto_released','work_card.release','work_card.released','work_card.reopened_for_rework','work_card.unblocked')",
   ).bind(card.id).first<{ at: string | null }>();
   if (last?.at && (!released?.at || last.at >= released.at)) return false;
+  if (!(await claimStuckEmail(env, card, released?.at ?? "", now))) return false;
   const rendered = stuckAlarmEmail({
     employee: a.employee,
     title: card.title,
@@ -300,6 +302,31 @@ export async function emailDeveloperStuck(
   if (!out.sent && /no sender could be resolved/.test(out.reason ?? "")) out = await sendDeveloperAlarm(env, { kind: "stuck_after_ladder", ...base, employee: "Porter" });
   await stuckAlarmReachesWren(env, card, a, released?.at ?? "", now).catch(() => undefined);
   return out.sent;
+}
+
+/** A send that has said nothing this long after its claim died, and the next tick may try. */
+const STUCK_SEND_LEASE_MS = 15 * 60_000;
+
+/**
+ * ONE SENDER PER BLOCK: two ticks at the same moment both read "not emailed yet", so the send is claimed first. A claim
+ * whose send failed, or that never reported, may be claimed again.
+ */
+async function claimStuckEmail(env: Env, card: SweepCard, released: string, now: Date): Promise<boolean> {
+  const prefix = `evt_claim_stuckmail_${card.id}_${released || "0"}_`;
+  const seen = await env.WP_OS_DB.prepare(
+    `SELECT COUNT(*) AS n, MAX(json_extract(payload_json, '$.at')) AS at, MAX(created_at) AS made FROM event_record
+      WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_alarm_claimed' AND substr(id, 1, ?3) = ?2`,
+  ).bind(card.id, prefix, prefix.length).first<{ n: number; at: string | null; made: string | null }>();
+  if (seen?.at && seen.at > new Date(now.getTime() - STUCK_SEND_LEASE_MS).toISOString()) {
+    const failed = await env.WP_OS_DB.prepare(
+      "SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_developer_email_failed' AND created_at >= ?2 LIMIT 1",
+    ).bind(card.id, seen.made).first();
+    if (!failed) return false;
+  }
+  return claimEvent(env, `${prefix}${seen?.n ?? 0}`, {
+    eventType: "work_card.stuck_alarm_claimed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope,
+    payload: { at: now.toISOString() },
+  });
 }
 
 /**
@@ -335,9 +362,19 @@ export const WREN_WINDOW_MS = 3 * 3600_000;
 export const STUCK_CEILING_MS = 9 * 3600_000;
 
 interface HeldAlarm { employee: string; why: string; detail: string; refusal: string | null; block: string }
-interface ChiefHand { to: "aie_wren" | "aie_walker"; at: string; ok: boolean; code?: string; chief_card?: string }
+interface ChiefHand { to: "aie_wren" | "aie_walker"; at: string; deadline?: string; ok: boolean; code?: string; chief_card?: string }
 
-/** At once only where no chief can clear it: the hand-land, or a card no chief is rung about. */
+/** When a chief's rung is over: her window, and never past nine hours of the block. */
+function handDeadline(card: SweepCard & { blocked_at?: string | null }, chief: "aie_wren" | "aie_walker", now: Date): string {
+  const own = now.getTime() + (chief === "aie_walker" ? WALKER_WINDOW_MS : WREN_WINDOW_MS);
+  const ceiling = card.blocked_at ? Date.parse(card.blocked_at) + STUCK_CEILING_MS : own;
+  return new Date(ceiling > now.getTime() ? Math.min(own, ceiling) : own).toISOString();
+}
+
+/**
+ * At once only where nobody on the ladder can clear it: the hand-land, or Wren's own card stopped on something that is
+ * not a technical fault. A chief's turn that is only a rung of another card's ladder sends nothing of its own.
+ */
 async function holdOrEmailDeveloper(
   env: Env,
   card: SweepCard,
@@ -345,8 +382,11 @@ async function holdOrEmailDeveloper(
   now: Date,
 ): Promise<void> {
   const handLand = a.refusal === WAITS_ON_REVIEW;
-  const noChief = card.kind === PARTNER_SESSION_KIND || card.owner_id === "aie_wren" || card.owner_id === "aie_walker";
-  if (!handLand && !noChief) {
+  if (!handLand && card.kind === PARTNER_SESSION_KIND && (await turnIsOnlyAStep(env, card.id).catch(() => false))) return;
+  // The card in hand was read before it was blocked, so the reason is read again; unread, the email goes now.
+  const reason = card.owner_id === "aie_wren" ? await env.WP_OS_DB.prepare("SELECT block_reason FROM work_card WHERE id = ?1").bind(card.id).first<string>("block_reason").catch(() => null) : null;
+  const noRung = card.owner_id === "aie_wren" && !isFaultOnOurSide(reason) && !deterministicFault(a.detail);
+  if (!handLand && !noRung) {
     const held = await appendEvent(env, {
       eventType: "work_card.stuck_developer_held", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope,
       payload: { at: now.toISOString(), employee: a.employee, why: a.why, detail: a.detail.slice(0, 3000), refusal: a.refusal, block: blockReasonKey(a) },
@@ -397,7 +437,7 @@ async function triedBeforeDeveloper(env: Env, hands: ChiefHand[]): Promise<strin
   return lines;
 }
 
-/** Every held block the chiefs did not clear in their time. Each tick; `emailDeveloperStuck` keeps it to once per block. */
+/** Every held block the ladder did not clear in its time. Each tick; `emailDeveloperStuck` keeps it to once per block. */
 export async function sendHeldStuckAlarms(env: Env, now: Date): Promise<number> {
   const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
   const rows = await env.WP_OS_DB.prepare(
@@ -408,31 +448,72 @@ export async function sendHeldStuckAlarms(env: Env, now: Date): Promise<number> 
         AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
               AND ((e.event_type = 'work_card.stuck_developer_emailed' AND e.created_at >= COALESCE(c.blocked_at, ''))
                 OR (e.event_type = 'work_card.stuck_developer_email_failed' AND e.created_at > ?1)))`,
-  ).bind(ago(3600_000)).all<SweepCard & { blocked_at: string | null; held_json: string }>();
+  ).bind(ago(3600_000)).all<SweepCard & { blocked_at: string | null; block_reason: string | null; held_json: string }>();
   const { previewAskStands } = await import("./webPropertyChange");
+  const done = new Set<string>();
   let sent = 0;
   for (const card of rows.results ?? []) {
-    // A card that waits on a partner's word on its preview is not stuck.
-    if (await previewAskStands(env, card.id).catch(() => null)) continue;
-    const held = JSON.parse(card.held_json) as HeldAlarm;
-    const since = card.blocked_at ?? "";
-    const rang = await env.WP_OS_DB.prepare(
-      `SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'
-        AND json_extract(payload_json, '$.at') >= ?2 ORDER BY json_extract(payload_json, '$.at')`,
-    ).bind(card.id, since).all<{ payload_json: string }>();
-    const hands = (rang.results ?? []).map((r) => JSON.parse(r.payload_json) as ChiefHand);
-    const wren = hands.filter((h) => h.to === "aie_wren");
-    const first = await env.WP_OS_DB.prepare(
-      `SELECT MIN(json_extract(payload_json, '$.at')) AS at FROM event_record WHERE object_type = 'work_card' AND object_id = ?1
-        AND event_type = 'work_card.stuck_developer_held' AND json_extract(payload_json, '$.block') = ?2 AND json_extract(payload_json, '$.at') >= ?3`,
-    ).bind(card.id, held.block, ago(24 * 3600_000)).first<{ at: string | null }>();
-    const wrenHadHerTime = wren.some((h) => h.ok && h.at <= ago(WREN_WINDOW_MS));
-    const wrenCannotBeRung = wren.length > 0 && !wren.some((h) => h.ok);
-    const tooLong = since <= ago(STUCK_CEILING_MS) || Boolean(first?.at && first.at <= ago(STUCK_CEILING_MS));
-    if (!wrenHadHerTime && !wrenCannotBeRung && !tooLong) continue;
-    if (await emailDeveloperStuck(env, card, { ...held, tried: await triedBeforeDeveloper(env, hands) }, now).catch(() => false)) sent++;
+    if (done.has(card.id)) continue;
+    done.add(card.id);
+    // One card that cannot be read never stops the others' alarms.
+    try {
+      // A card that waits on a partner's word on its preview is not stuck.
+      if (await previewAskStands(env, card.id).catch(() => null)) continue;
+      if (await climbLadder(env, card, JSON.parse(card.held_json) as HeldAlarm, now)) sent++;
+    } catch (err) {
+      await appendEvent(env, {
+        eventType: "work_card.stuck_ladder_failed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope,
+        payload: { at: now.toISOString(), why: err instanceof Error ? err.message.slice(0, 300) : "it could not be read" },
+      }).catch(() => undefined);
+    }
   }
   return sent;
+}
+
+/** One held block, one rung further: true when the alarm went out on this tick. */
+async function climbLadder(env: Env, card: SweepCard & { blocked_at: string | null; block_reason: string | null }, held: HeldAlarm, now: Date): Promise<boolean> {
+  const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+  const since = card.blocked_at ?? "";
+  const rang = await env.WP_OS_DB.prepare(
+    `SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'
+      AND json_extract(payload_json, '$.at') >= ?2 ORDER BY json_extract(payload_json, '$.at')`,
+  ).bind(card.id, since).all<{ payload_json: string }>();
+  const hands = (rang.results ?? []).map((r) => JSON.parse(r.payload_json) as ChiefHand);
+  const wren = hands.filter((h) => h.to === "aie_wren");
+  const first = await env.WP_OS_DB.prepare(
+    `SELECT MIN(json_extract(payload_json, '$.at')) AS at FROM event_record WHERE object_type = 'work_card' AND object_id = ?1
+      AND event_type = 'work_card.stuck_developer_held' AND json_extract(payload_json, '$.block') = ?2 AND json_extract(payload_json, '$.at') >= ?3`,
+  ).bind(card.id, held.block, ago(24 * 3600_000)).first<{ at: string | null }>();
+  const start = [since, first?.at ?? ""].filter(Boolean).sort()[0];
+  const ceiling = (start ? Date.parse(start) : now.getTime()) + STUCK_CEILING_MS;
+  const tooLong = now.getTime() >= ceiling;
+  if (!tooLong) {
+    // Wren owns it: she is not rung about herself, Simone is her next rung.
+    if (card.owner_id !== "aie_wren") {
+      // Walker's own stuck card is never rung by ringChiefs, so the ladder hands it up here.
+      if (card.owner_id === "aie_walker" && !wren.length) {
+        await handStuckToChief(env, card, { ...held, after: "Walker's own card is stuck, so it is yours: you are the backstop." }, now);
+        return false;
+      }
+      const hadHerTime = wren.some((h) => h.ok && (h.deadline ?? new Date(Date.parse(h.at) + WREN_WINDOW_MS).toISOString()) <= now.toISOString());
+      const cannotBeRung = wren.length > 0 && !wren.some((h) => h.ok);
+      const turn = wren.filter((h) => h.ok).at(-1)?.chief_card;
+      if (!hadHerTime && !cannotBeRung && !(turn && (await turnStopped(env, turn)))) return false;
+    }
+  }
+  const simone = await simoneStep(env, card, held, { since, ceiling, now, mayAsk: !tooLong });
+  if (simone.state === "wait" && !tooLong) return false;
+  const tried = [
+    ...(await triedBeforeDeveloper(env, hands)),
+    simone.state === "over" ? simone.line : "Simone still had it when the nine-hour limit was reached.",
+  ];
+  return emailDeveloperStuck(env, card, { ...held, tried }, now).catch(() => false);
+}
+
+/** A chief's turn that is stuck or called off will not clear the card: its rung is over. */
+async function turnStopped(env: Env, turnCardId: string): Promise<boolean> {
+  const state = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(turnCardId).first<string>("state");
+  return state === "BLOCKED" || state === "CANCELLED";
 }
 
 /**
@@ -577,7 +658,7 @@ export async function handStuckToChief(
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { to: chief, at: now.toISOString(), reason, ok: out.ok, ...(repairId ? { repair_id: repairId } : {}), ...(a.after ? { backstop: true } : {}), ...(a.partnerWait ? { partner_wait: a.partnerWait } : {}), ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
+    payload: { to: chief, at: now.toISOString(), deadline: handDeadline(card, chief, now), reason, ok: out.ok, ...(repairId ? { repair_id: repairId } : {}), ...(a.after ? { backstop: true } : {}), ...(a.partnerWait ? { partner_wait: a.partnerWait } : {}), ...(out.ok ? { chief_card: out.card, joined: out.already === true } : { code: out.code }) },
   }).catch(() => undefined);
   return out.ok;
 }
@@ -767,7 +848,7 @@ async function ringQuietAndBackstop(env: Env, now: Date, limit: number): Promise
       continue;
     }
     if (wren >= limit || !last || last.partner_wait || hands.some((h) => h.to === "aie_wren" && h.at > dayAgo)) continue;
-    if (last.ok && last.at > new Date(now.getTime() - WALKER_WINDOW_MS).toISOString()) continue;
+    if (last.ok && last.at > new Date(now.getTime() - WALKER_WINDOW_MS).toISOString() && !(last.chief_card && (await turnStopped(env, last.chief_card).catch(() => false)))) continue;
     if (await previewAskStands(env, card.id).catch(() => null)) continue;
     const after = `${(await triedBeforeDeveloper(env, [last]))[0]} The card is still ${isQuiet ? "not moving" : "blocked"}, so it is yours too: you are the backstop.`;
     if (await handStuckToChief(env, card, { ...(await facts()), after }, now).catch(() => false)) wren++;
@@ -1392,6 +1473,7 @@ export async function sweepTick(
     }).catch(() => undefined);
     return 0;
   });
+  await sendFridayNote(env, now).catch((error: unknown) => console.error("work_sweep: the Friday note failed", error));
   const seen = new Set(results[0]!.card ? [results[0]!.card.id] : []);
   while (results.length < SWEEP_CARDS_PER_TICK && results[results.length - 1]!.card && clock() - started < SWEEP_TICK_BUDGET_MS) {
     const next = await sweepOnce(env, new Date(now.getTime() + (clock() - started)), runners, { ...sweep, housekeeping: false });

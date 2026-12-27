@@ -3,6 +3,19 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Stuck work is tried by the chiefs and Simone before one email (2026-12-27)
+
+- A stuck job emailed the developer while the agents could still clear it. The alarm is now held: Wren (on Scooter's
+  work Walker first) has three hours, then Simone three hours for a fault in code or setup, then one email per block,
+  nine hours at the latest. A step that cannot run is recorded and passed over. Security and site-down alarms are unchanged.
+- Test alarms start with TEST. Finished-work notes are counted into one short Friday note.
+- `POST /api/chiefs/tail-finding` lets the partner tail hand a finding to Wren, once per id. The tail that calls it lives
+  in seq-bin.
+- At go-live the ladder acts only on a block that has a held alarm; a card blocked with none is left as it is
+  (read on the live database 27 Dec: 8 blocked cards, none with a held alarm).
+- Docs: https://developers.cloudflare.com/d1/worker-api/
+  https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/
+
 ## An unclear email card closes itself once its sender has our reply (2026-12-26)
 
 - An untagged "Unclear email" card stayed blocked after the email was answered: nothing closed it, and an email that
