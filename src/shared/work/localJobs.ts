@@ -174,7 +174,7 @@ export function jobLane(kind: string | null | undefined, phase: string | null | 
  * that long (never a phase pinned to the Mac). Mac: mac jobs, and a github job once it has waited its fallback.
  * A claimer that names no lane (an older one) gets no condition. Kinds and phases come from this file only.
  */
-export function laneCondition(lane: LocalJobLane | null, nowIso: string): string {
+export function laneCondition(lane: LocalJobLane | null, nowIso: string, macAway = false): string {
   if (!lane) return "";
   const pairs = (l: LocalJobLane) =>
     LOCAL_JOB_KINDS.flatMap((k) => ["", ...Object.keys(k.phases)].filter((p) => jobLane(k.kind, p) === l).map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`)).join(", ") || "''";
@@ -186,9 +186,11 @@ export function laneCondition(lane: LocalJobLane | null, nowIso: string): string
     // Only a phase that follows its kind's `mac` lane is backed up; a phase that names its own stays where it says.
     const backedUp = LOCAL_JOB_KINDS.filter((k) => k.githubAfterSeconds !== undefined).map((k) => {
       const names = ["", ...Object.keys(k.phases)].filter((p) => !k.phases[p as LocalJobPhase]?.runsOn && k.runsOn === "mac");
-      return ` OR (${job} IN (${names.map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`).join(", ") || "''"}) AND created_at <= '${ago(k.githubAfterSeconds!)}')`;
+      // A Mac known to be away is not waited for (26 Dec 2026): the age is zero.
+      return ` OR (${job} IN (${names.map((p) => `'${`${k.kind}:${p}`.replace(/'/g, "")}'`).join(", ") || "''"}) AND created_at <= '${ago(macAway ? 0 : k.githubAfterSeconds!)}')`;
     });
-    return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("github")})${backedUp.join("")})`;
+    // `mac_only`: a session that already asked for something only the Mac may do is never handed to GitHub again.
+    return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("github")})${backedUp.join("")}) AND json_extract(job_json, '$.mac_only') IS NULL`;
   }
   return ` AND (run_kind <> 'LOCAL_JOB' OR ${job} IN (${pairs("mac")}) OR (${job} IN (${pairs("github")}) AND created_at <= '${since}'))`;
 }
@@ -732,6 +734,8 @@ export interface PartnerSessionReport {
   model_unavailable?: boolean;
   /** Asks the result file listed past the bound (SESSION_ASKS_MAX): not started, and the reply says so. */
   asks_left_over?: number;
+  /** A GitHub run met a step only the Mac has: what is left of the card is queued for the Mac alone. */
+  needs_mac?: boolean;
   routing?: string[];
 }
 
@@ -789,6 +793,7 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
     ...(status === "failed" && r.model_unavailable === true ? { model_unavailable: true } : {}),
     ...(Array.isArray(r.routing) ? { routing: r.routing.map((line) => str(line, 180)).filter(Boolean).slice(-12) } : {}),
     ...(leftOver ? { asks_left_over: leftOver } : {}),
+    ...(r.needs_mac === true ? { needs_mac: true } : {}),
   };
   if (status === "failed") return report.reason ? { report, problem: null } : { report: null, problem: "a failed report must say why" };
   if (asks.length === 0) return { report: null, problem: "an ok session report must account for every ask, and it named none" };

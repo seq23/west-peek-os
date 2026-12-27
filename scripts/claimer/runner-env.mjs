@@ -6,9 +6,15 @@
  * then run the claimer once. Values are never printed.
  *
  *   node scripts/claimer/runner-env.mjs [claimer args...]   (default: --once)
+ *   node scripts/claimer/runner-env.mjs --ready             (dry run: tools and self-test, no secrets)
+ *
+ * THE LOG IS A PUBLICATION (public repo). The claimer's output is piped through here and ONLY the fixed lines in
+ * PUBLIC_LINES are printed; anything else (a library warning, a stack trace quoting a response body) is counted
+ * and never shown.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { vaultRunEnv } from "../lib/vault-env.mjs";
 
@@ -42,6 +48,48 @@ export function runnerEnv(base, allowed = allowedNames()) {
   return { env, count: Object.keys(injected).length, ignored: refused.length, values: Object.values(injected) };
 }
 
+/** The claimer's lines a public log may carry: ids, stop codes, commits and tool names. Nothing a person wrote. */
+export const PUBLIC_LINES = [
+  /^claiming LOCAL_JOB runs \(lane github\) as [\w.-]+ on ([0-9a-f]{7,40}|an unknown HEAD)$/,
+  /^claimed [\w-]{1,80}$/,
+  /^reported [\w-]{1,80}: (ok|FAILED [A-Z0-9_]{1,60}) \(\d{3}\)$/,
+  /^(progress ping failed|cycle failed): [A-Z0-9_]{1,60}$/,
+  /^run [\w-]{1,80} is no longer ours \([A-Z0-9_]{1,60}\); stopping the job$/,
+  /^This machine cannot run jobs: missing [a-z, ]{1,60}\. Exiting; launchd tries again in five minutes\.$/,
+  /^\S{20,30} the repo moved from [0-9a-f]{1,10} to [0-9a-f]{1,10} since this claimer started; exiting /,
+];
+export const publicLine = (line) => PUBLIC_LINES.some((shape) => shape.test(line));
+
+/** Run the claimer with its output behind the wall; resolves to its exit code. */
+export function runBehindWall(command, args, env, log = console.log) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    let withheld = 0;
+    let done = false;
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      if (withheld) log(`runner-env: ${withheld} other lines withheld from this public log`);
+      resolve(code ?? 1);
+    };
+    for (const stream of [child.stdout, child.stderr]) {
+      createInterface({ input: stream }).on("line", (line) => (publicLine(line) ? log(line) : (withheld += 1)));
+    }
+    child.on("error", () => { log("runner-env: CLAIMER_NOT_STARTED"); finish(1); });
+    child.on("close", finish);
+    // A tool the job left running can hold the pipes open; the claimer's own exit still ends the step.
+    child.on("exit", (code) => setTimeout(() => finish(code), 5000).unref());
+  });
+}
+
+/** Pure: the dry run's one line. A lane is ready only when every tool answers and the claimer's self-test passes. */
+export function readyLine(works) {
+  const missing = Object.entries(works).filter(([, ok]) => ok !== true).map(([name]) => name);
+  return missing.length || !Object.keys(works).length
+    ? `LANE_NOT_READY: ${missing.join(", ") || "nothing was checked"}`
+    : "LANE_READY (tools and claimer self-test; no secret was read, so sign-ins are proven only by a run on main)";
+}
+
 if (process.argv.includes("--self-test")) {
   const checks = [
     ["missing secret is a named stop", () => runnerEnv({}).error?.startsWith("RUNNER_ENV_MISSING")],
@@ -61,13 +109,23 @@ if (process.argv.includes("--self-test")) {
 }
 
 if (import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  const claimer = fileURLToPath(new URL("./local-job-claimer.mjs", import.meta.url));
+  if (process.argv.includes("--ready")) {
+    const answers = (command, args) => spawnSync(command, args, { stdio: "ignore", timeout: 120_000 }).status === 0;
+    const line = readyLine({
+      claude: answers("claude", ["--version"]),
+      gh: answers("gh", ["--version"]),
+      git: answers("git", ["--version"]),
+      "claimer-self-test": answers(process.execPath, [claimer, "--self-test"]),
+    });
+    console.log(line);
+    process.exit(line.startsWith("LANE_READY") ? 0 : 1);
+  }
   const r = runnerEnv(process.env);
   if (r.error) { console.error(r.error); process.exit(2); }
   // Each value masked in the Actions log, not only the whole bundle (a workflow command, never shown).
   if (process.env.GITHUB_ACTIONS === "true") for (const v of r.values) for (const line of v.split("\n")) if (line.trim().length >= 6) process.stdout.write(`::add-mask::${line.trim()}\n`);
   console.log(`runner-env: ${r.count} vault names loaded (values never shown)${r.ignored ? `; ${r.ignored} names in the bundle ignored (not on the allowlist): re-run npm run vault:sync:github on the Mac` : ""}.`);
   const args = process.argv.slice(2);
-  const claimer = fileURLToPath(new URL("./local-job-claimer.mjs", import.meta.url));
-  const c = spawnSync(process.execPath, [claimer, ...(args.length ? args : ["--once"])], { env: r.env, stdio: "inherit" });
-  process.exit(c.status ?? 1);
+  process.exit(await runBehindWall(process.execPath, [claimer, ...(args.length ? args : ["--once"])], r.env));
 }
