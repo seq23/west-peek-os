@@ -23,6 +23,7 @@ export const CHIEF_TOOL_KINDS = Object.freeze({
   // outward
   write_workspace: "outward", upload_file: "outward", send_reply: "outward", calendar_rsvp: "outward", tell_partner: "outward",
   github: "outward", approve: "outward", change_agent_limits: "outward", browser_act: "outward", land_pr: "outward",
+  ask_simone: "outward",
 } as const satisfies Record<string, ToolKind>);
 
 export type ChiefToolName = keyof typeof CHIEF_TOOL_KINDS;

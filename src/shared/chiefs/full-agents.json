@@ -299,6 +299,10 @@
         "state": "have",
         "proof": [
           {
+            "path": "src/worker/services/simoneAsk.ts",
+            "shows": "export async function askSimone"
+          },
+          {
             "path": "scripts/chiefs/worker.mjs",
             "shows": "export function createChiefWorker"
           },
@@ -389,7 +393,7 @@
       },
       "land_deploy": {
         "state": "have",
-        "note": "land_pr, on a partner's turn with that partner's words as the yes. Mac only, review class none or outreach only, not yet proven by a real land",
+        "note": "land_pr, on a partner's turn with that partner's words as the yes; and own_repair, her own technical fix (night-repair/ or wren-repair/ branch) on any turn but a hand-off with nobody's yes, refused for protected files and for anything a partner asked for. Mac only, not yet proven by a real land",
         "proof": [
           {
             "path": "src/worker/services/chiefTools.ts",
@@ -402,6 +406,10 @@
           {
             "path": "scripts/chiefs/land.mjs",
             "shows": "export function createChiefLand"
+          },
+          {
+            "path": "scripts/chiefs/own-repair-paths.mjs",
+            "shows": "export function repairFilesTier"
           }
         ]
       },
@@ -622,6 +630,10 @@
       "helpers": {
         "state": "have",
         "proof": [
+          {
+            "path": "src/worker/services/simoneAsk.ts",
+            "shows": "export async function askSimone"
+          },
           {
             "path": "scripts/chiefs/worker.mjs",
             "shows": "export function createChiefWorker"

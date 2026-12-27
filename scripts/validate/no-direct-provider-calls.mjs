@@ -88,6 +88,11 @@ const WORKSPACE_OAUTH_ADAPTER = "src/worker/effects/chiefGoogleWorkspace.ts";
 // Reads one pull request from api.github.com with the runner's GitHub token: not a model call. Like the
 // Workspace adapter it is excused from the bearer heuristic only; hostname and SDK checks still apply.
 const GITHUB_READ_ADAPTER = "src/worker/effects/githubPullState.ts";
+// Calls Boss OS's tech door over a service binding: a Worker, not a model. Excused from the bearer heuristic ONLY
+// while every call in it is `binding.fetch`; hostname and SDK checks still apply.
+const BOSS_TECH_DOOR_ADAPTER = "src/worker/effects/bossTechDoor.ts";
+/** A `fetch(` that is not `binding.fetch(`: the open internet, whatever it is called through. */
+const OPEN_FETCH = /(?<!\bbinding\.)\bfetch\s*\(/;
 
 export function checkSources(files) {
   const violations = [];
@@ -108,7 +113,9 @@ export function checkSources(files) {
     if (MODEL_HOSTNAMES.test(source)) {
       violations.push(`${rel}: model API hostname outside src/worker/ai/providers/ (run_ai boundary breach)`);
     }
-    if (rel !== WORKSPACE_OAUTH_ADAPTER && rel !== GITHUB_READ_ADAPTER && /\bfetch\s*\(/.test(source) && BEARER.test(source)) {
+    const excused = rel === WORKSPACE_OAUTH_ADAPTER || rel === GITHUB_READ_ADAPTER
+      || (rel === BOSS_TECH_DOOR_ADAPTER && !OPEN_FETCH.test(source));
+    if (!excused && /\bfetch\s*\(/.test(source) && BEARER.test(source)) {
       violations.push(`${rel}: fetch + Bearer authorization outside src/worker/ai/providers/ (bearer-token model call)`);
     }
   }
@@ -134,6 +141,7 @@ function selfTest() {
     "src/worker/ai/routing.ts": 'import { createOpenRouterAdapter } from "./providers/openRouter";\nconst a = createOpenRouterAdapter(opts);',
     [WORKSPACE_OAUTH_ADAPTER]: 'await fetch("https://docs.googleapis.com/v1/documents/fixture", { headers: { authorization: "Bearer " + grant } });',
     [GITHUB_READ_ADAPTER]: 'await fetch("https://api.github.com/repos/o/r/pulls/1", { headers: { authorization: "Bearer " + token } });',
+    [BOSS_TECH_DOOR_ADAPTER]: 'await binding.fetch(DOOR, { headers: { authorization: "Bearer " + token } });',
   };
   const failures = [];
   if (checkSources(clean).length !== 0) failures.push("clean fixture was flagged (providers dir must be the allowed exception)");
@@ -158,6 +166,18 @@ function selfTest() {
     "model hostname in GitHub adapter": {
       ...clean,
       [GITHUB_READ_ADAPTER]: 'await fetch("https://api.openai.com/v1/chat/completions", { headers: { authorization: "Bearer " + token } });',
+    },
+    "model hostname in the tech door adapter": {
+      ...clean,
+      [BOSS_TECH_DOOR_ADAPTER]: 'await binding.fetch("https://api.anthropic.com/v1/messages", { headers: { authorization: "Bearer " + token } });',
+    },
+    "open fetch in the tech door adapter": {
+      ...clean,
+      [BOSS_TECH_DOOR_ADAPTER]: 'await binding.fetch(DOOR); await fetch(url, { headers: { authorization: "Bearer " + token } });',
+    },
+    "global fetch in the tech door adapter": {
+      ...clean,
+      [BOSS_TECH_DOOR_ADAPTER]: 'await globalThis.fetch(url, { headers: { authorization: "Bearer " + token } });',
     },
     "bearer-token model call": {
       ...clean,
