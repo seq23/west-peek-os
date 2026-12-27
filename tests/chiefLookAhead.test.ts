@@ -40,6 +40,8 @@ let t: TestDb;
 let env: Env;
 let posted: Array<{ to: string[]; subject: string; text: string }> = [];
 const toHim = () => posted.filter((p) => p.to.includes(scooter.email));
+/** What GitHub says about each pull request number: open, merged, or no answer. */
+let pulls: Record<string, "open" | "merged" | "down"> = {};
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -57,12 +59,20 @@ beforeEach(async () => {
     t.db.prepare("DELETE FROM chief_setting WHERE key = 'reminders_off'"),
     t.db.prepare("DELETE FROM chief_asks"),
   ]);
+  await t.db.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id LIKE 'wc_look_%'").run();
+  pulls = {};
   env = makeTestEnv(t.db, {
     WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key",
     WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)),
   } as Partial<Env>);
   posted = [];
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const pull = /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)$/.exec(String(url));
+    if (pull) {
+      const state = pulls[pull[1]!] ?? "down";
+      if (state === "down") return new Response("", { status: 502 });
+      return new Response(JSON.stringify(state === "open" ? { state: "open" } : { state: "closed", merged: true }), { status: 200 });
+    }
     if (!String(url).includes("api.resend.com")) throw new Error(`unexpected fetch in test: ${String(url)}`);
     posted.push(JSON.parse(String(init?.body)));
     return new Response(JSON.stringify({ id: `re_${posted.length}` }), { status: 200 });
@@ -212,6 +222,20 @@ describe("his stop", () => {
     expect(posted).toHaveLength(0);
   });
 
+  it("ends it on the word stop alone, even when the model reads nothing in it", async () => {
+    expect(await runLookAhead(env, MONDAY)).toBe("sent");
+    const thread = await t.db.prepare("SELECT token FROM email_thread WHERE object_type = 'chief_look_ahead' ORDER BY created_at DESC").first<{ token: string }>();
+    const reader = { read: async () => ({ ok: true, text: JSON.stringify({ stop: false, also: false, note: "none" }) }) };
+    const reply = (words: string, id: string) => readChiefReminderReply(env, {
+      partnerAddress: scooter.email, fromHeader: scooter.email, subject: "Re: your Monday update", inReplyTo: threadReference(thread!.token),
+      references: null, messageId: id, words,
+    }, [reader] as never);
+    await reply("stop sending the Austin one to Sam", "<stop-3@example.test>");
+    expect((await readLookAheadSwitch(env, "aie_walker", "monday_update")).on).toBe(true);
+    expect(await reply("Stop.", "<stop-4@example.test>")).toMatchObject({ note: "stop", confirmed: true });
+    expect((await readLookAheadSwitch(env, "aie_walker", "monday_update")).on).toBe(false);
+  });
+
   it("takes any wording the model reads as a stop", async () => {
     expect(await runLookAhead(env, MONDAY)).toBe("sent");
     const thread = await t.db.prepare("SELECT token FROM email_thread WHERE object_type = 'chief_look_ahead' ORDER BY created_at DESC").first<{ token: string }>();
@@ -251,5 +275,56 @@ describe("his stop", () => {
     expect(await runLookAhead(env, MONDAY)).toBe("off");
     await applyNoteReply(env, { chiefId: "aie_walker", wish: "more", by: scooter.firmUserId, words: "more of this", partnerName: "Scooter" });
     expect(await runLookAhead(env, MONDAY)).toBe("sent");
+  });
+});
+
+describe("what is waiting on him", () => {
+  const LINK = "https://claude-scooter-nye-page-next-version.joinwestpeek.pages.dev/nye?preview=1&build=8c1f2a7d";
+  const TITLE = "Change joinwestpeek.com: Here are some changes for the next version of /nye. Please send me the preview";
+
+  async function waiting(id: string, pr: number, over: { reason?: string; askedOf?: string } = {}) {
+    const at = "2026-12-27T17:00:00.000Z";
+    await t.db.batch([
+      t.db.prepare(
+        `INSERT OR REPLACE INTO work_card (id, title, state, kind, requested_by_email, block_reason, block_needed, created_by, updated_at)
+         VALUES (?1, ?2, 'BLOCKED', 'WEB_PROPERTY_CHANGE', ?3, ?4, 'PREVIEW READY: your word on the preview', 'test', ?5)`,
+      ).bind(id, TITLE, scooter.email.toLowerCase(), over.reason ?? "a_question_for_you", at),
+      t.db.prepare(
+        `INSERT OR REPLACE INTO web_property_change (work_card_id, target_repo, phase, publish_ready, preview_only, pr_url, pr_number, check_state, check_green_at, preview_url)
+         VALUES (?1, 'joinwestpeek', 'BUILD', 0, 1, ?2, ?3, 'GREEN', '2026-12-27T16:00:00.000Z', ?4)`,
+      ).bind(id, `https://github.com/seq23/joinwestpeek/pull/${pr}`, pr, LINK),
+      t.db.prepare(
+        "INSERT OR REPLACE INTO work_card_notice (id, work_card_id, kind, cause, sent_to, sent, sent_at) VALUES (?1, ?2, 'PREVIEW', 'first', ?3, 1, ?4)",
+      ).bind(`wcn_${id}`, id, over.askedOf ?? scooter.email.toLowerCase(), at),
+    ]);
+  }
+  const factsRead = () => read.mock.calls.find((c) => c[1].purpose === "Walker's look-ahead note")![1].prompt.split("FACTS:")[1]!;
+
+  it("carries the whole preview link, with the title cut at a word, into the facts and the note he gets", async () => {
+    await waiting("wc_look_open", 41);
+    pulls = { "41": "open" };
+    models({ walker: () => json({ ...NOTE, notLive: [`The new /nye page, waiting on your word: ${LINK}`] }) });
+    expect(await runLookAhead(env, MONDAY)).toBe("sent");
+    const line = factsRead().split("\n").find((l) => l.includes(LINK))!;
+    expect(line).toContain(`your word on the preview, look here: ${LINK}`);
+    const title = line.split(": your word")[0]!.replace(/^-\s*/, "").replace(/…$|\.\.\.$/, "").trim();
+    expect(`${TITLE} `).toContain(`${title} `);
+    expect(toHim()[0]!.text).toContain(LINK);
+  });
+
+  it("leaves out a change already merged, one stopped on our side, and one that asked somebody else", async () => {
+    await waiting("wc_look_merged", 42);
+    await waiting("wc_look_ours", 43, { reason: "lane_refused" });
+    await waiting("wc_look_other", 44, { askedOf: partnerByName("Sequoia")!.email.toLowerCase() });
+    pulls = { "42": "merged", "43": "open", "44": "open" };
+    expect(await runLookAhead(env, MONDAY)).toBe("sent");
+    expect(factsRead()).not.toContain("your word on the preview");
+  });
+
+  it("holds the note when the pull request behind a waiting card cannot be read", async () => {
+    await waiting("wc_look_unread", 45);
+    expect(await runLookAhead(env, MONDAY)).toBe("held");
+    expect(posted).toHaveLength(0);
+    expect((await rowFor("2026-12-28"))!.reason).toContain("couldn't check");
   });
 });

@@ -101,7 +101,7 @@ export interface LookAheadFacts {
 }
 
 /** The fact pack stays a few KB: it is never more mail to read. */
-export const FACT_PACK_CAP = 4_500;
+export const FACT_PACK_CAP = 7_000;
 const PER_LIST = 12;
 
 const SECTIONS: ReadonlyArray<[keyof LookAheadFacts & string, string]> = [
@@ -114,15 +114,28 @@ const SECTIONS: ReadonlyArray<[keyof LookAheadFacts & string, string]> = [
   ["mail", "Already emailed to him since then"],
 ];
 
+/** Room for a line: enough for what waits on him and the whole link to it. */
+export const LINE_CAP = 300;
+/** Cut at a word, and never through a link: half a link is not one, so a link across the cut is kept whole. */
+export function clip(line: string, cap = LINE_CAP): string {
+  if (line.length <= cap) return line;
+  const link = [...line.matchAll(/https?:\/\/\S+/g)].find((m) => m.index < cap && m.index + m[0].length > cap);
+  if (link) return line.slice(0, link.index + link[0].length);
+  const space = line.lastIndexOf(" ", cap);
+  return `${line.slice(0, space > 0 ? space : cap).trimEnd()}…`;
+}
+
 /** The lists as text. A list too long says how many more there are; the whole pack stays under the cap. */
 export function renderFacts(facts: LookAheadFacts): string {
   const blocks = SECTIONS.map(([key, title]) => {
     const all = facts[key] as string[];
-    const lines = all.slice(0, PER_LIST).map((l) => `- ${l.replace(/\s+/g, " ").slice(0, 140)}`);
+    const lines = all.slice(0, PER_LIST).map((l) => `- ${clip(l.replace(/\s+/g, " "))}`);
     if (all.length > PER_LIST) lines.push(`- and ${all.length - PER_LIST} more`);
     return `${title} (${all.length}):\n${lines.join("\n") || "- none"}`;
   });
-  return [`Today is ${shortDay(facts.today)}. The last roundup he got was ${shortDay(facts.sinceDay)}.`, ...blocks].join("\n\n").slice(0, FACT_PACK_CAP);
+  const pack = [`Today is ${shortDay(facts.today)}. The last roundup he got was ${shortDay(facts.sinceDay)}.`, ...blocks].join("\n\n");
+  // Over the cap, whole lines are dropped from the end.
+  return pack.length <= FACT_PACK_CAP ? pack : pack.slice(0, pack.lastIndexOf("\n", FACT_PACK_CAP));
 }
 
 export const isEmptyFacts = (f: LookAheadFacts): boolean => SECTIONS.every(([key]) => (f[key] as string[]).length === 0);
@@ -140,10 +153,10 @@ const tidy = (items: readonly string[], facts: string): string[] =>
   items
     .map((i) => i.replace(/\s+/g, " ").trim())
     // A link the facts never held is not ours to hand him.
-    .map((i) => i.replace(/https?:\/\/[^\s)]+/g, (u) => (facts.includes(u) ? u : "(link in the OS)")))
+    .map((i) => i.replace(/https?:\/\/[^\s)]*[^\s).,;:!?]/g, (u) => (facts.includes(u) ? u : "(link in the OS)")))
     .filter(Boolean)
     .slice(0, PER_SECTION)
-    .map((i) => i.slice(0, 220));
+    .map((i) => clip(i));
 
 export const hasSomething = (n: LookAheadNote): boolean => n.notLive.length + n.todo.length + n.changed.length + n.due.length > 0;
 

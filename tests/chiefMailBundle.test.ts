@@ -68,7 +68,7 @@ async function send(over: { kind?: OwnerMailKind; to?: string; from?: string; su
     to: [over.to ?? HIM],
     employee: over.from ?? "Walker",
     subject: over.subject ?? `Walker: note ${n}`,
-    text: over.text ?? `Scooter,\n\nThe words of note ${n}.\n\nWalker`,
+    text: over.text ?? `Scooter,\n\nThe words of note ${n}, none of them urgent.\n\nWalker`,
     objectType: over.objectType ?? "test_note",
     objectId: over.objectId ?? `obj_${n}`,
     firmScope: HOME_FIRM_SCOPE,
@@ -83,8 +83,8 @@ const tick = async (at: Date) => {
 
 describe("a note that can wait", () => {
   it("is held on his page and goes with the others in one email at 4 pm, whole", async () => {
-    await send({ subject: "Walker: first", text: "Scooter,\n\nThe first words.\n\nWalker", objectId: "b1" });
-    await send({ subject: "Walker: second", text: "Scooter,\n\nThe second words.\n\nWalker", objectId: "b2" });
+    await send({ subject: "Walker: first", text: "Scooter,\n\nThe first words. Nothing in them needs you.\n\nWalker", objectId: "b1" });
+    await send({ subject: "Walker: second", text: "Scooter,\n\nThe second words. Nothing in them needs you.\n\nWalker", objectId: "b2" });
     expect(posted).toHaveLength(0);
     expect((await rows()).map((r) => r.state)).toEqual(["PENDING", "PENDING"]);
     expect((await t.db.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id IN ('b1', 'b2') AND firm_user_id = ?1").bind(partnerByName("Scooter")!.firmUserId).first<{ n: number }>())!.n).toBe(2);

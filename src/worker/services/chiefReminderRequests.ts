@@ -70,16 +70,17 @@ export async function stopChiefRemindersFromWords(env: Env, input: {
   if (!chief || !mayStop(input.actor, chief) || !words || words.length > 4000) return null;
 
   const context = input.noteThread ? "note" : input.reminderThread ? "reminder" : "other";
-  const reading = await readWishes(env, { chiefId: input.chiefId, chiefName: chief.employee.name, from: input.actor.email, words, context }, readers);
+  // HIS CONDITION, IN CODE AND FIRST (26 Dec 2026): a reply on the update that is only "stop" ends it, whatever a model reads.
+  const bare = Boolean(input.noteThread) && /^(?:stop|unsubscribe)[.!]*$/i.test(words);
+  const reading = bare ? null : await readWishes(env, { chiefId: input.chiefId, chiefName: chief.employee.name, from: input.actor.email, words, context }, readers);
   let stop = reading?.stop === true;
-  let wish: NoteWish | null = reading?.note && reading.note !== "none" ? reading.note : null;
-  if (!reading) {
+  let wish: NoteWish | null = bare ? "stop" : reading?.note && reading.note !== "none" ? reading.note : null;
+  if (!reading && !bare) {
     // Only an entire, exact request can change a setting if no model answered.
     const explicit = /^(?:please\s+)?(?:stop|disable|turn off)\s+(?:sending\s+(?:me\s+)?)?(?:(?:all|my|the)\s+)?(?:reminders|nudges)(?:,?\s+please)?[.!]*$/i.test(words.trim());
     const contextual = input.reminderThread && /^(?:please\s+)?turn (?:it|these) off(?: for me)?[.!]*$/i.test(words.trim());
     stop = explicit || !!contextual;
-    if (input.noteThread && /^(?:stop|unsubscribe)[.!]*$/i.test(words.trim())) wish = "stop";
-    if (!stop && !wish) {
+    if (!stop) {
       // What he said about the update is not yet understood: nothing more goes until it has been read.
       if (input.noteThread) await holdForUnreadReply(env, input.chiefId, words);
       return null;
