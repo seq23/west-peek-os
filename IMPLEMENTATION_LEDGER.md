@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A reply on a chief's finished note becomes work, and chiefs close finished cards (2026-12-27)
+
+A partner answered a finished daily note with instructions. The reply was read as a question about the closed card, its
+words were cut at 2,000 characters, and the partner was emailed instead of the chief getting the work.
+
+- **Reply to work.** A reply on a finished chief session opens one new session for that chief, words in full.
+- **The cut.** The closed-card question path now keeps as much as a new email (`PARTNER_ANSWER_MAX`).
+- **The reader.** A chief's answer in the wrong shape is asked for once more before the plain fallback.
+- **Close.** `close_card`: done with proof, or a named duplicate; partner cards, approvals and live runs are refused.
+- PROVEN: `tests/chiefReplyAfterDone.test.ts`, `tests/chiefCards.test.ts`, `tests/partnerFirstRead.test.ts` (made-up
+  data). UNPROVEN until deployed: a real reply on a real note, a real chief closing a real card.
+
 ## An older daily session closes once a newer day's has finished (2026-12-27)
 
 A chief's daily session that stopped on a limit, or was left open, stayed open and rang again after later days had run:
