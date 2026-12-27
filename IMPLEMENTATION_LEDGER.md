@@ -8718,3 +8718,16 @@ the hooks in `webPropertyChange.ts`, and a land-now check in `validate/no-land-w
 defects. A live check that never reports ends blocked with a chief: the sweep re-opens a merged land-now card once, not
 after every block. PROVEN in tests only. UNPROVEN in production: no real partner reply has run through it, and the Mac
 has not landed a one-part pull request.
+
+## Wren and Walker decide and log without asking (26 Dec 2026)
+
+- `src/worker/services/ownerAsk.ts`: a model reads every question saved for Sequoia and every `tell_partner` note to
+  her. A reversible choice or a "did you approve this live thing" is refused with what to do instead; no model means
+  nothing is saved or sent and the item stays not done. A note that also goes to Scooter and the developer stuck notice are not read.
+- `chief_asks` log, remind and done no longer need a turn that may change things (Walker on a handed-off turn);
+  cancel still does.
+- The standing instructions and Wren's persona lines say the same. Tests in `tests/ownerAsk.test.ts` use a stand-in
+  reader.
+- UNPROVEN: the real model's reading of a real ask has not been run live.
+- NOT BUILT: Wren publishing her own repair, the protected-file list, and the call to Simone.
+- Docs: https://zod.dev
