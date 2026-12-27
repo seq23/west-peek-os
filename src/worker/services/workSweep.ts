@@ -448,7 +448,7 @@ export async function sendHeldStuckAlarms(env: Env, now: Date): Promise<number> 
         AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'work_card' AND e.object_id = c.id
               AND ((e.event_type = 'work_card.stuck_developer_emailed' AND e.created_at >= COALESCE(c.blocked_at, ''))
                 OR (e.event_type = 'work_card.stuck_developer_email_failed' AND e.created_at > ?1)))`,
-  ).bind(ago(3600_000)).all<SweepCard & { blocked_at: string | null; held_json: string }>();
+  ).bind(ago(3600_000)).all<SweepCard & { blocked_at: string | null; block_reason: string | null; held_json: string }>();
   const { previewAskStands } = await import("./webPropertyChange");
   const done = new Set<string>();
   let sent = 0;
@@ -471,7 +471,7 @@ export async function sendHeldStuckAlarms(env: Env, now: Date): Promise<number> 
 }
 
 /** One held block, one rung further: true when the alarm went out on this tick. */
-async function climbLadder(env: Env, card: SweepCard & { blocked_at: string | null }, held: HeldAlarm, now: Date): Promise<boolean> {
+async function climbLadder(env: Env, card: SweepCard & { blocked_at: string | null; block_reason: string | null }, held: HeldAlarm, now: Date): Promise<boolean> {
   const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
   const since = card.blocked_at ?? "";
   const rang = await env.WP_OS_DB.prepare(

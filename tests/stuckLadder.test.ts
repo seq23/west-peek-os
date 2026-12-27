@@ -204,7 +204,7 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
   it("Wren's turn getting stuck ends her step early and sends nothing of its own", async () => {
     await pastWren("Refused card");
     // Her turn comes up and stops on the same fault.
-    await sweepTick(env, at(2 * MINUTE), { general: general(REFUSED), partnerSession: general(REFUSED) });
+    await sweepTick(env, at(2 * MINUTE), { general: general(REFUSED), partnerSession: async () => ({ finished: false, blocked: false, progressed: false, detail: REFUSED }) });
     const turn = (await events("work_card.stuck_chief_handed"))[0]!.chief_card as string;
     expect(await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(turn).first<string>("state")).toBe("BLOCKED");
     await tick(3 * MINUTE);
