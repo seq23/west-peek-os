@@ -19,6 +19,7 @@ export class Stop extends Error {
 }
 export function sheetRows(values: unknown[][]): Record<string, string>[];
 export function firstName(fullName: string): string;
+export function namesLp(row: Record<string, string>): boolean;
 export function buildAudience(rows: Record<string, string>[], lists: { optOut: Set<string>; lp: Set<string>; partners: Set<string> }): { people: any[]; counts: any };
 export function cleanAudience(people: any[], results: Record<string, string>): { people: any[]; counts: any };
 export function renderText(fill: any): string;
