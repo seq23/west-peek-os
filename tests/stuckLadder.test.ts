@@ -487,32 +487,6 @@ describe("the Friday note", () => {
     expect(sent.map((m) => m.subject)).toEqual(["This week: 1 piece of work finished"]);
   });
 
-  it("says when each tool not used this week last had a good run, and counts a refusal as no use", async () => {
-    const ran = (id: string, tool: string, at: string, outcome = "OK") => env.WP_OS_DB.prepare(
-      `INSERT INTO agent_action_log (id, call_id, phase, agent_id, tool, kind, decision, reason, outcome, cost_basis, central_day, created_at)
-       VALUES (?1, ?1, 'FINISHED', 'aie_walker', ?2, 'read', 'ALLOW', 'OK', ?3, 'NONE', ?4, ?5)`,
-    ).bind(id, tool, outcome, at.slice(0, 10), at).run();
-    await held("h1", "wc_a", "2026-12-21T10:00:00.000Z");
-    await ran("a1", "gmail", "2026-12-22T10:00:00.000Z");
-    await ran("a2", "briefing", "2026-12-10T10:00:00.000Z");
-    await ran("a3", "docs", "2026-12-22T10:00:00.000Z", "REFUSED");
-    expect(await sendFridayNote(env, FRIDAY)).toBe(true);
-    const text = sent[0]!.text;
-    expect(text).toMatch(/Warning: \d+ of the \d+ tools/);
-    expect(text).toContain("docs never");
-    expect(text).toContain("briefing 2026-12-10");
-    expect(text).not.toMatch(/\bgmail\b/);
-    expect(text).toContain("not since the log began, 2026-12-10");
-  });
-
-  it("still sends the note when the action log cannot be read, and says tool use was not checked", async () => {
-    await held("h1", "wc_a", "2026-12-21T10:00:00.000Z");
-    const blind = { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, { get: (db, key) => key === "prepare" ? (sql: string) => { if (sql.includes("agent_action_log")) throw new Error("unreadable"); return db.prepare(sql); } : Reflect.get(db, key).bind?.(db) ?? Reflect.get(db, key) }) } as Env;
-    expect(await sendFridayNote(blind, FRIDAY)).toBe(true);
-    expect(sent[0]!.text).toContain("Tool use was not checked: the action log could not be read.");
-    expect(sent[0]!.text).not.toContain("had a good run this week");
-  });
-
   it("sends nothing when there was nothing", async () => {
     expect(await sendFridayNote(env, FRIDAY)).toBe(false);
     expect(sent).toEqual([]);

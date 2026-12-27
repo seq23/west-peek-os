@@ -639,6 +639,7 @@ const WHAT_BROKE: ReadonlyMap<BlockReason, string> = new Map<BlockReason, string
   ["the_brief_is_missing", "A note the work needs from our side is missing"],
   ["the_push_was_refused", "The finished work could not be saved"],
   ["the_file_would_not_build", "The finished file would not open correctly"],
+  ["found_not_working", "A part of our system was checked and is not working"],
 ]);
 
 export const STATUS_FAULT_REASONS: ReadonlyArray<BlockReason> = [...WHAT_BROKE.keys()];

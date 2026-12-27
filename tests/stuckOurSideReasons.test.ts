@@ -150,6 +150,7 @@ describe("the status line for a fault", () => {
         "A note the work needs from our side is missing. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
         "The finished work could not be saved. Sequoia is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
         "The finished file would not open correctly. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
+        "A part of our system was checked and is not working. Porter is fixing it; next update by Tuesday 8 AM CT. Nothing for you to do.",
       ]
     `);
     for (const line of lines) expect(line).not.toContain("?");

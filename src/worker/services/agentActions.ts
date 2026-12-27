@@ -17,7 +17,8 @@ export type ChiefId = "aie_wren" | "aie_walker";
 
 /**
  * THE WEEK'S REAL USE (parity gap G9). The capability checks only match text in files; this reads what Wren and Walker
- * actually ran to a good end. It warns and fails nothing: a log that cannot be read is said, never counted as used.
+ * actually ran to a good end. It goes in Wren's weekly wake prompt (chiefWatch.ts), never in mail, and fails nothing:
+ * a log that cannot be read is said, never counted as used.
  */
 export async function toolUseLine(env: Env, start: Date, end: Date): Promise<string> {
   try {
@@ -33,7 +34,7 @@ export async function toolUseLine(env: Env, start: Date, end: Date): Promise<str
     const idle = all.filter((tool) => (last.get(tool) ?? "") < start.toISOString()).sort((a, b) => (last.get(a) ?? "").localeCompare(last.get(b) ?? "") || a.localeCompare(b));
     if (!idle.length) return `Each of the ${all.length} tools Wren and Walker have had a good run this week.`;
     const each = idle.map((tool) => `${tool} ${last.has(tool) ? centralDay(new Date(last.get(tool)!)) : "never"}`).join(", ");
-    return `Warning: ${idle.length} of the ${all.length} tools Wren and Walker have had no good run this week. Last good run of each: ${each}. ("never" means not since the log began, ${centralDay(new Date(began.at))}.)`;
+    return `Warning: ${idle.length} of the ${all.length} tools Wren and Walker have had no good run this week. Last good run of each: ${each}. ("never" means not since the log began, ${centralDay(new Date(began.at))}.) Try or repair the ones that should be working and leave the rest; this list is for you, not for your note.`;
   } catch (err) {
     console.error("tool_use_line: the action log could not be read", err);
     return "Tool use was not checked: the action log could not be read.";

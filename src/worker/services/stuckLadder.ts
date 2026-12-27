@@ -1,7 +1,6 @@
 import type { Env } from "../env";
 import { appendEvent, claimEvent } from "../events";
 import { askSimone } from "./simoneAsk";
-import { toolUseLine } from "./agentActions";
 import { sendDeveloperNotice } from "./execEmail";
 import { isFaultOnOurSide } from "../../shared/work/blocks";
 import { DEVELOPER_ALARM_TO, deterministicFault } from "../../shared/work/stuckAlarm";
@@ -158,7 +157,7 @@ export function lastFriday4pm(at: Date): Date {
 const FRIDAY_LATE_MS = 48 * 3600_000;
 const FRIDAY_TRIES = 5;
 
-/** One short note: the finished work kept off email this week, and the tools not really used. Nothing when no work finished. */
+/** One short note: how many finished pieces of work were kept off email this week. Nothing when there were none. */
 export async function sendFridayNote(env: Env, now: Date): Promise<boolean> {
   const end = lastFriday4pm(now);
   if (now.getTime() - end.getTime() >= FRIDAY_LATE_MS) return false;
@@ -183,7 +182,7 @@ export async function sendFridayNote(env: Env, now: Date): Promise<boolean> {
   });
   if (!won) return false;
   const what = n === 1 ? "1 piece of work" : `${n} pieces of work`;
-  const text = `${what} finished in the week to Friday ${week}, 16:00 Central. None of it needed you.\n\n${await toolUseLine(env, start, end)}\n\nIt is on the record at https://os.joinwestpeek.com/#/work`;
+  const text = `${what} finished in the week to Friday ${week}, 16:00 Central. None of it needed you.\n\nIt is on the record at https://os.joinwestpeek.com/#/work`;
   const out = await sendDeveloperNotice(env, {
     kind: "friday_note",
     to: DEVELOPER_ALARM_TO,
