@@ -316,7 +316,7 @@ export function scooterWatchNote(dir, now = Date.now()) {
 export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts", "read_workspace", "read_team", "change_workspace", "calendar_freebusy",
   "send_reply", "calendar_rsvp", "reminders", "brand_emails", "remember_fact", "live_data_add", "chief_asks", "schedule_work",
   "hand_to_chief", "daily_mail", "daily_brief", "briefing", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
-  "hand_to_worker", "worker_result", "land_pr", "land_status", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair", "ask_simone"]);
+  "hand_to_worker", "worker_result", "land_pr", "land_status", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair", "close_card", "ask_simone"]);
 
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */

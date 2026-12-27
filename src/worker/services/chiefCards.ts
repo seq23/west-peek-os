@@ -15,7 +15,7 @@
 
 import { z as zv4 } from "zod/v4";
 import { readStructured, structuredOutput } from "../ai/structuredOutput";
-import { PARTNERS } from "../../shared/registry/partners";
+import { PARTNERS, partnerByEmail, partnerByName } from "../../shared/registry/partners";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { RETRYABLE_BLOCK_REASONS } from "../../shared/work/blocks";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
@@ -182,6 +182,74 @@ export async function chiefReopenCard(env: Env, chief: ChiefActor, args: { card_
   if (!(await requeue(env, card.id, "DONE", `Reopened by ${chief.name}: ${args.reason}`.slice(0, 900)))) return no("CARD_MOVED_FIRST");
   await logged(env, chief, "chief.card_reopened", card, { reason: args.reason, before, after: await snapshot(env, card.id), cleared_by: chief.id });
   return { status: 200, body: { ok: true, card_id: card.id, state: "OPEN" } };
+}
+
+/** The deliveries the OS recorded to this partner on these cards: a DONE note that really went. */
+async function deliveriesTo(env: Env, cardIds: string[], email: string) {
+  return (await env.WP_OS_DB.prepare(`SELECT id, message_id, sent_at FROM work_card_notice
+      WHERE work_card_id IN (?1, ?2) AND kind = 'DONE' AND sent = 1 AND lower(trim(sent_to)) = ?3 ORDER BY sent_at DESC LIMIT 5`)
+    .bind(cardIds[0], cardIds[1] ?? cardIds[0], email).all<{ id: string; message_id: string | null; sent_at: string }>()).results ?? [];
+}
+
+const LIVE_RUN = "SELECT 1 FROM subscription_seat_run r WHERE r.work_card_id = ?1 AND r.status IN ('QUEUED', 'CLAIMED')";
+
+/**
+ * CLOSE A CARD WHOSE WORK IS OVER (27 Dec 2026). Finished, with the proof; or a duplicate, naming the card that carries
+ * the work. It sends nothing and deletes nothing: the reason and the proof stay on the card and in its events. Refused
+ * for a partner's own card or question, an approval, a live run, and a partner's ask the OS has not recorded as delivered.
+ */
+export async function chiefCloseCard(env: Env, chief: ChiefActor, args: { card_id: string; reason: string; proof: string; duplicate_of?: string | undefined }): Promise<CardResult> {
+  const card = await changeable(env, chief, args.card_id);
+  if (refusedCard(card)) return card;
+  const more = await env.WP_OS_DB.prepare(
+    `SELECT c.merged_into_card_id, EXISTS (SELECT 1 FROM ai_employee e WHERE e.id = c.owner_id) AS agents,
+            (c.lease_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')) OR EXISTS (${LIVE_RUN}) AS live,
+            EXISTS (SELECT 1 FROM approval_card a WHERE a.object_type = 'work_card' AND a.object_id = c.id AND a.state IN ('drafted', 'pending_review', 'revise_requested', 'approved', 'blocked'))
+              OR EXISTS (SELECT 1 FROM preview_approval p WHERE p.work_card_id = c.id AND p.state = 'PENDING')
+              OR EXISTS (SELECT 1 FROM chief_action_approval x WHERE x.work_card_id = c.id AND x.status IN ('PENDING', 'APPROVED')) AS approval
+       FROM work_card c WHERE c.id = ?1`,
+  ).bind(card.id).first<{ merged_into_card_id: string | null; agents: number; live: number | null; approval: number }>();
+  if (!more) return no("CARD_NOT_FOUND", 404);
+  if (card.state === "DONE" || card.state === "CANCELLED") return no("CARD_ALREADY_CLOSED");
+  if (!more.agents) return no("CARD_IS_NOT_AN_AGENTS", 403, "A partner owns this card. Leave it with them.");
+  if (chief.onlyFor && card.owner_id !== chief.id) return no("NOT_THIS_CHIEFS_CARD", 403, "Close only a card you own yourself; hand_to_chief for any other.");
+  if (card.state === "BLOCKED" && partnerByName(card.block_who ?? "")) return no("CARD_WAITS_ON_A_PARTNER", 409, `It waits on ${card.block_who}'s answer. Leave it, or answer_block with their recorded words.`);
+  if (more.approval) return no("CARD_HAS_AN_APPROVAL", 409, "Somebody has to decide an approval on this card. Leave it.");
+  if (more.live) return no("CARD_RUN_IS_LIVE", 409, "A run is on this card now. Wait for it to end.");
+
+  let carrier: CardRow | null = null;
+  if (args.duplicate_of) {
+    carrier = await readCard(env, args.duplicate_of);
+    if (!carrier || carrier.id === card.id || carrier.firm_scope !== card.firm_scope || carrier.state === "CANCELLED" || outOfReach(chief, carrier)) {
+      return no("DUPLICATE_OF_DOES_NOT_CARRY_THE_WORK", 409, "Name another card of yours that is open or finished and carries the same work.");
+    }
+  }
+  if (card.kind === WEB_PROPERTY_CHANGE_KIND) {
+    if (!carrier) return no("WEBSITE_JOB_NEEDS_ITS_OWN_DOOR");
+    const { landingInHand } = await import("./webPropertyChange");
+    if (await landingInHand(env, card.id)) return no("CARD_RUN_IS_LIVE", 409, "That job is on its way live. Wait for it to end.");
+  }
+
+  const asker = partnerByEmail(card.requested_by_email);
+  if (asker) {
+    const sent = await deliveriesTo(env, carrier ? [card.id, carrier.id] : [card.id], asker.email.toLowerCase());
+    if (!sent.length) return no("NO_DELIVERY_RECORDED", 409, `${asker.firstName} asked for this and the OS has recorded no delivery to them. Do the work, or leave the card open.`);
+    if (!sent.some((d) => args.proof.includes(d.id) || (!!d.message_id && args.proof.includes(d.message_id)))) {
+      return no("DELIVERY_NOT_NAMED", 409, `Name the delivery in proof. Recorded: ${sent.map((d) => `${d.id} (sent ${d.sent_at.slice(0, 16)})`).join(", ")}.`);
+    }
+  }
+
+  const to = carrier ? "CANCELLED" : "DONE";
+  const said = carrier ? `Closed by ${chief.name} as a duplicate of card ${carrier.id}, which carries the work.` : `Closed by ${chief.name} as done.`;
+  const before = await snapshot(env, card.id);
+  const wrote = await env.WP_OS_DB.prepare(
+    `UPDATE work_card SET state = ?3, lease_until = NULL, block_nag_at = NULL, next_action = ?4,
+        description = substr(COALESCE(description, '') || char(10) || '• ' || ?5, 1, 16000), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE id = ?1 AND state = ?2 AND NOT EXISTS (${LIVE_RUN})`,
+  ).bind(card.id, card.state, to, said, `${said} Reason: ${args.reason} Proof: ${args.proof}`).run();
+  if (!(wrote.meta.changes ?? 0)) return no("CARD_MOVED_FIRST");
+  await logged(env, chief, "chief.card_closed", card, { reason: args.reason, proof: args.proof, state: to, duplicate_of: carrier?.id ?? null, before, after: await snapshot(env, card.id), cleared_by: chief.id });
+  return { status: 200, body: { ok: true, card_id: card.id, state: to } };
 }
 
 /** The developer's firm_user ids (people holding the role who are partners on the registry). */
