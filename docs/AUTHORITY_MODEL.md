@@ -147,8 +147,10 @@ she cant ... maybe she can send a msg to simone to do it?"). Wren may land a tec
 it: the branch is `night-repair/` or `wren-repair/` in this organisation, into `main`; the list in
 `scripts/chiefs/own-repair-paths.mjs` refuses the agents' limits, safety checks, authority, outgoing mail, both-partner
 checks, `.github/`, vault and permissions, migrations, money and price rules, the fund deck, LP and legal text (and
-itself); private-data routing needs Simone's recorded PASS for that exact commit; a model with no tools reads the diff
-and must answer that it is a plain repair nobody asked for or asked to see; checks are green on the head, read again at
+itself); private-data routing needs Simone's recorded PASS for that exact commit, and today still ends in a hand land
+(`land` also wants a reviewer's line, which nothing here writes); a model with no tools reads the diff and must answer
+that it is a plain repair nobody asked for or asked to see, and write the three reads `land` records, marked as a model
+reader's; checks are green on the head, read again at
 the merge. Anything a partner asked for, Scooter's previews included, still needs their words.
 
 `ask_simone` (both chiefs) carries a technical fault to Boss OS over the service binding `WP_OS_BOSS_LEDGER`. It sends

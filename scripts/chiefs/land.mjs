@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { repairFilesTier } from "./own-repair-paths.mjs";
-import { OWN_BRANCH, OWN_DIFF_MAX, OWN_HOLD_MS, OWN_REVIEW_CLASSES, ownRecord, ownRepairPrompt, readOwnRepair, undoCommand } from "./own-repair.mjs";
+import { OWN_BRANCH, OWN_DIFF_MAX, OWN_HOLD_MS, OWN_READS_SHAPE, OWN_REVIEW_CLASSES, ownRecord, ownRepairPrompt, readOwnRepair, undoCommand } from "./own-repair.mjs";
 
 export const LAND_OWNER = "seq23";
 export const OS_LAND_REPO = "west-peek-os";
@@ -178,7 +178,7 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     }
   }
 
-  /** Every stop an own repair has over a partner's land. Returns the head it judged, or the refusal. */
+  /** Every stop an own repair has over a partner's land. Returns the head it judged and the reader's three reads, or the refusal. */
   async function ownRepair(pr, repo, found, secondReadHead) {
     const head = found.headRefOid;
     if (!FULL_SHA.test(head ?? "")) return { stop: refused("PR_UNREAD") };
@@ -199,25 +199,25 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     if (tier === "owner") return { stop: refused("OWN_REPAIR_PROTECTED", `A partner lands this one. Protected: ${held.slice(0, 10).join(", ")}`) };
     const second = tier === "second_read" || !agentMayLand(found.body, ["none"]);
     if (second && secondReadHead !== head) {
-      return { stop: refused("NEEDS_SECOND_READ", `This touches private-data routing. Ask Simone (ask_simone, kind second_read, pr ${pr}, head_sha ${head}) and land after her PASS for that head.`) };
+      return { stop: refused("NEEDS_SECOND_READ", `This touches private-data routing. Ask Simone (ask_simone, kind second_read, pr ${pr}, head_sha ${head}). After her PASS for that head it still needs a hand land: land also wants a reviewer's line on a private-data change, and nothing here writes one.`) };
     }
     const diff = await exec("gh", ["pr", "diff", String(pr), "--repo", `${LAND_OWNER}/${repo}`]);
     if (diff.code !== 0 || !diff.stdout.trim()) return { stop: refused("PR_UNREAD", tail(diff.stderr)) };
     if (diff.stdout.length > OWN_DIFF_MAX) return { stop: refused("OWN_REPAIR_TOO_LARGE", "Too large to judge whole: a partner lands it.") };
-    let answer = null;
+    let judged = null;
     try {
-      answer = judge ? readOwnRepair(await judge(ownRepairPrompt({ repo, title: found.title, body: found.body, files: files.map((file) => file.filename), diff: diff.stdout }), 120_000)) : null;
+      judged = judge ? readOwnRepair(await judge(ownRepairPrompt({ repo, title: found.title, body: found.body, files: files.map((file) => file.filename), diff: diff.stdout }), 120_000)) : null;
     } catch {
-      answer = null;
+      judged = null;
     }
-    if (answer === null) return { stop: refused("OWN_REPAIR_UNJUDGED", "No model could read the change, so nothing lands. Try on a later turn.") };
-    if (answer !== "yes") return { stop: refused("OWN_REPAIR_NOT_PLAIN", "The reader did not see a plain technical repair: a partner lands it.") };
+    if (judged === null) return { stop: refused("OWN_REPAIR_UNJUDGED", "No model could read the change, so nothing lands. Try on a later turn.") };
+    if (judged.answer !== "yes") return { stop: refused("OWN_REPAIR_NOT_PLAIN", "The reader did not see a plain technical repair: a partner lands it.") };
     // The files and diff above are of whatever the head was while they were read: it must not have moved.
     const again = await viewPr(pr, repo);
     if (again.stop) return { stop: again.stop };
     if (again.found.headRefOid !== head) return { stop: refused("PR_MOVED", "New commits arrived while it was being read. Try again on the new head.") };
     if (!allGreen(again.found.statusCheckRollup)) return { stop: refused("PR_NOT_GREEN") };
-    return { head };
+    return { head, reads: judged.reads };
   }
 
   async function checks(pr, repo, paths, own) {
@@ -228,17 +228,19 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
     if (found.isDraft !== false) return gate(refused("PR_DRAFT"));
     if (!allGreen(found.statusCheckRollup)) return gate(refused("PR_NOT_GREEN"));
     let head = null;
+    let reads = null;
     if (own) {
       const judged = await ownRepair(pr, repo, found, own.secondReadHead);
       if (judged.stop) return judged;
       head = judged.head;
+      reads = judged.reads;
     } else {
       if (!agentMayLand(found.body)) return gate(refused("WAITS_FOR_OWNER", "Its Review class is not `none` or `outreach`: a partner lands it."));
       const owned = await ownerOnly(pr, repo, found.headRefName);
       if (owned) return gate(owned);
     }
     const trouble = await ownCheckout(paths);
-    return trouble ? gate(refused(trouble)) : { head };
+    return trouble ? gate(refused(trouble)) : { head, reads };
   }
 
   return {
@@ -266,10 +268,10 @@ export function createChiefLand({ home = homedir(), exec = run, spawn = nodeSpaw
       }
       let started = false;
       try {
-        const { stop, head } = await checks(pr, repo, paths, own ? { secondReadHead } : null);
+        const { stop, head, reads } = await checks(pr, repo, paths, own ? { secondReadHead } : null);
         if (stop) return stop;
         writeFileSync(paths.log(pr), `landing ${repo} #${pr}${own ? ` (own repair at ${head})` : ""}\n`);
-        const args = own ? [SELF, "--run-own", String(pr), head, repo] : [SELF, "--run", String(pr), said, repo];
+        const args = own ? [SELF, "--run-own", String(pr), head, repo, reads] : [SELF, "--run", String(pr), said, repo];
         const child = spawn(process.execPath, args, { cwd: paths.checkout, detached: true, stdio: "ignore", env: landEnvironment() });
         if (!child?.pid) return refused("LAND_NOT_STARTED");
         child.on?.("error", () => {});
@@ -333,12 +335,13 @@ function realGh(searchPath) {
 }
 
 /**
- * The detached half of an own repair. `land` keeps all its stops and gets no `--owner`; its merge goes through
+ * The detached half of an own repair. `land` keeps all its stops and gets no `--owner`, only the three reads the model
+ * that judged this diff wrote (`--reads`, one argument, each marked as a model reader's); its merge goes through
  * pinned-gh, which lets through only this pull request at this head with every check still green. Afterwards the merge
  * is read back: an own repair is recorded with its undo; one that merged and did not finish clean gets a draft undo,
  * which this never lands, and a day's hold.
  */
-export function runOwnLand({ pr, head, repo = OS_LAND_REPO, home = homedir(), sync = spawnSync, cwd = process.cwd(), now = Date.now, env = landEnvironment() }) {
+export function runOwnLand({ pr, head, reads, repo = OS_LAND_REPO, home = homedir(), sync = spawnSync, cwd = process.cwd(), now = Date.now, env = landEnvironment() }) {
   const paths = landPaths(home, repo);
   mkdirSync(paths.logs, { recursive: true });
   const out = openSync(paths.log(pr), "a");
@@ -354,13 +357,16 @@ export function runOwnLand({ pr, head, repo = OS_LAND_REPO, home = homedir(), sy
   const full = `${LAND_OWNER}/${repo}`;
   let code = 1;
   try {
-    if (!gh || !FULL_SHA.test(head ?? "")) {
-      say("Own repair not started: no gh command or no checked head.");
+    if (!gh || !FULL_SHA.test(head ?? "") || !OWN_READS_SHAPE.test(reads ?? "")) {
+      say("Own repair not started: no gh command, no checked head or no three reads.");
       return code;
     }
     code = step(["--check", String(pr)]);
-    if (code !== 0) return code;
-    code = step([String(pr)]);
+    if (code !== 0) {
+      say("Own repair not published: land's own check stopped it (above). A private-data change still needs a hand land after Simone's PASS.");
+      return code;
+    }
+    code = step([String(pr), `--reads=${reads}`]);
     let after = null;
     try {
       const view = ask(["pr", "view", String(pr), "--repo", full, "--json", "state,headRefOid,title,files"]);
@@ -376,7 +382,7 @@ export function runOwnLand({ pr, head, repo = OS_LAND_REPO, home = homedir(), sy
     const at = new Date(now()).toISOString();
     if (code === 0 && after?.state === "MERGED" && after.headRefOid === head) {
       const line = ownRecord({ at, pr, repo, head, title: after.title, files: (after.files ?? []).map((file) => file.path) });
-      appendFileSync(paths.record, `${line}\n`);
+      appendFileSync(paths.record, `${line} Reads: ${reads}\n`);
       say(line);
       if (ask(["pr", "comment", String(pr), "--repo", full, "--body", line]).status !== 0) say("The note on the pull request could not be written; this log and own-repairs.log hold it.");
       return code;
@@ -391,7 +397,7 @@ export function runOwnLand({ pr, head, repo = OS_LAND_REPO, home = homedir(), sy
       if (revert.status === 0) undo = `Draft undo prepared, not landed: ${String(revert.stdout).trim()}`;
     }
     const line = `${at} Own repair NOT PROVEN: ${full}#${pr} at ${head} (${after ? "it merged" : "could not read whether it merged"}). ${undo}. No other own repair lands in ${repo} for a day.`;
-    appendFileSync(paths.record, `${line}\n`);
+    appendFileSync(paths.record, `${line} Reads: ${reads}\n`);
     say(line);
     ask(["pr", "comment", String(pr), "--repo", full, "--body", line]);
     return code;
@@ -435,7 +441,7 @@ if (invoked() && process.argv[2] === "--run") {
   process.exitCode = runLand({ pr: Number(process.argv[3]), words: process.argv[4], repo: process.argv[5] });
 }
 if (invoked() && process.argv[2] === "--run-own") {
-  process.exitCode = runOwnLand({ pr: Number(process.argv[3]), head: process.argv[4], repo: process.argv[5] });
+  process.exitCode = runOwnLand({ pr: Number(process.argv[3]), head: process.argv[4], repo: process.argv[5], reads: process.argv[6] });
 }
 if (invoked() && process.argv[2] === "--may-merge") {
   const why = mayMerge(process.argv.slice(3), process.env, (args) => spawnSync(process.env.WPOS_REAL_GH, args, { env: { ...process.env, GH_SHARE_OFF: "1" }, encoding: "utf8", timeout: 120_000 }));
