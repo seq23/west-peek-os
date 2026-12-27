@@ -50,7 +50,21 @@ export interface CardResult {
   body: Record<string, unknown>;
 }
 
-const no = (code: string, status = 409): CardResult => ({ status, body: { ok: false, code } });
+const no = (code: string, status = 409, reason?: string): CardResult => ({ status, body: { ok: false, code, ...(reason ? { reason } : {}) } });
+
+/** Why another try cannot clear this stop, and what does. Keyed on the card's own stored block reason. */
+const RETRY_INSTEAD: Readonly<Record<string, string>> = {
+  a_question_for_you: "It waits on an answer. If a partner already recorded that answer, use answer_block with their words copied exactly; if not, leave it with them.",
+  permission_to_open_a_page: "Only a partner can give this permission; answer_block is refused for it. Leave it with them.",
+  the_request_is_gone: "The request it was working from no longer exists. Leave it, and say so in your report.",
+  daily_limit_reached: "It reached today's limit. Leave it until tomorrow.",
+  asked_for_something_this_work_cannot_do: "This work cannot do what was asked. Hand it to who can (hand_to_chief), or file_repair if our code should be able to.",
+};
+
+function notRetryable(card: CardRow): CardResult {
+  const next = RETRY_INSTEAD[card.block_reason ?? ""] ?? "Read what the card says it needs, and file_repair if the stop is our own fault.";
+  return no("NOT_RETRYABLE", 409, `Blocked as ${card.block_reason ?? "unknown"}, waiting on ${card.block_who ?? "nobody named"}. Do not retry it. ${next}`);
+}
 
 const SNAPSHOT = `state, block_reason, block_who, block_answer, block_answered_by, block_answered_at, work_attempts,
   work_steps, lease_until, work_last_failure, work_last_failure_at, next_action, block_nag_at`;
@@ -137,7 +151,7 @@ export async function chiefRetryCard(env: Env, chief: ChiefActor, args: { card_i
         const reply = original && await sentInfoReply(env, original);
         if (reply) return { status: 409, body: { ok: false, code: "INFO_REPLY_FOUND_REVIEW_FOR_CLOSURE", reply } };
       }
-      return no("NOT_RETRYABLE");
+      return notRetryable(card);
     }
     // The same stop, retried over and over, is a fault to repair: past the cap a chief files it (file_repair).
     const tried = await env.WP_OS_DB.prepare(
@@ -300,6 +314,19 @@ export async function chiefAbandonRun(env: Env, chief: ChiefActor, args: { card_
 
 const EML_CHARS = 100_000;
 
+/**
+ * NO_EMAIL_ON_THIS_CARD SAYS WHERE TO LOOK (41 refusals to 27 Dec 2026, mostly the chiefs' own turn cards and cards handed
+ * on from the one holding the email). The card it came from is named only when this chief may read it and it has one.
+ */
+async function whereTheEmailIs(env: Env, chief: ChiefActor, cardId: string): Promise<string> {
+  const none = "This card was not made from an email, so there is none to open: its own text is what there is. Do not call read_eml for it again.";
+  const from = await env.WP_OS_DB.prepare("SELECT assigned_from_card_id FROM work_card WHERE id = ?1").bind(cardId).first<string>("assigned_from_card_id");
+  const parent = from ? await readCard(env, from) : null;
+  if (!parent || parent.firm_scope !== chief.firmScope || outOfReach(chief, parent)) return none;
+  const mail = await env.WP_OS_DB.prepare("SELECT 1 AS x FROM inbound_message WHERE work_card_id = ?1 AND firm_scope = ?2 LIMIT 1").bind(parent.id, chief.firmScope).first();
+  return mail ? `This card has no email of its own. It came from card ${parent.id}, which has one: call read_eml with that card_id.` : none;
+}
+
 /** The stored email behind a card, found by the card alone: no caller ever names a storage key. A read that fails is refused, never an empty email. */
 export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string): Promise<{ text: string } | CardResult> {
   const card = await readCard(env, cardId);
@@ -308,7 +335,7 @@ export async function chiefReadEml(env: Env, chief: ChiefActor, cardId: string):
   if (outOfReach(chief, card)) return no("NOT_THIS_CHIEFS_CARD", 403);
   const row = await env.WP_OS_DB.prepare("SELECT r2_key, from_address, subject, received_at FROM inbound_message WHERE work_card_id = ?1 AND firm_scope = ?2 ORDER BY received_at DESC LIMIT 1")
     .bind(cardId, chief.firmScope).first<{ r2_key: string | null; from_address: string; subject: string; received_at: string }>();
-  if (!row) return no("NO_EMAIL_ON_THIS_CARD", 404);
+  if (!row) return no("NO_EMAIL_ON_THIS_CARD", 404, await whereTheEmailIs(env, chief, cardId));
   const stored = row.r2_key && env.WP_OS_DOCUMENTS ? await env.WP_OS_DOCUMENTS.get(row.r2_key) : null;
   if (!stored) return no("EMAIL_COULD_NOT_BE_READ", 502);
   const mail = await readMail(await stored.text());

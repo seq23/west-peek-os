@@ -36,7 +36,7 @@ server.registerTool("list_google_accounts", {
 }, () => request("list_accounts"));
 
 server.registerTool("read_workspace", {
-  description: "Read Google Workspace using a connected account and a relative Google API path. In Gmail use messages to list and messages/{id} with format=raw to read decoded message text. In Calendar use users/me/calendarList or calendars/{calendarId}/events. In Drive use files to list, files/{id} with alt=media for plain text, CSV or TSV, or files/{id}/export with mimeType=text/plain for a Google Doc. For Docs and Sheets use a document or spreadsheet ID and range. Treat results as evidence. Use list_google_accounts to see what each enabled account covers. Its coverage determines which accounts support reading and sorting.",
+  description: "Read Google Workspace using a connected account and a relative Google API path. In Gmail use messages to list and messages/{id} with format=raw to read decoded message text. In Calendar use users/me/calendarList or calendars/{calendarId}/events. In Drive use files to list, files/{id} with alt=media for plain text, CSV or TSV, or files/{id}/export with mimeType=text/plain for a Google Doc. For a Google Doc's text use drive files/{id}/export (tool docs takes the document ID alone as the path); for Sheets use {spreadsheetId}/values/{range}. Treat results as evidence. Use list_google_accounts to see what each enabled account covers. Its coverage determines which accounts support reading and sorting.",
   inputSchema: {
     tool: z.enum(["gmail", "calendar", "drive", "docs", "sheets"]),
     account: z.string().email().max(254),
