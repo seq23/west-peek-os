@@ -733,6 +733,28 @@ describe("A stuck-card turn can act on the card it was handed, and on nothing el
     expect(quiet.reason).not.toContain("hand_to_chief");
   });
 
+  it("with Scooter's reminders off, Walker's failed-job turn may tell the developer and still may not write to Scooter", async () => {
+    const note = (to: string[]) => ({ to, what: "Synthetic job stopped", summary: "The run failed on a code fault.", points: ["The token expired."] });
+    const turn = await openChiefSession("aie_walker", "SCHEDULE");
+    // The sweep's own record of a failed job, in the shape ringChiefs writes it.
+    await appendEvent(env, {
+      eventType: "job_run.chief_rung", actorType: "system", actorId: "work_sweep", objectType: "job_run", objectId: `jr_${crypto.randomUUID().slice(0, 8)}`,
+      firmScope: "west-peek", payload: { to: "aie_walker", ok: true, chief_card: turn.cardId },
+    });
+    const toHim = (await callTool(turn, "tell_partner", note([scooter.email]))).body;
+    expect(toHim.code).toBe("REMINDERS_OFF");
+    expect(toHim.reason).toContain(`to set to only ${owner.email}`);
+    env.WP_OS_AI_EMAIL_PARTNERS = "false";
+    expect((await callTool(turn, "tell_partner", note([owner.email]))).body.code).toBe("NOT_SENT");
+    // A job rung to Wren opens nothing for Walker.
+    const other = await openChiefSession("aie_walker", "SCHEDULE");
+    await appendEvent(env, {
+      eventType: "job_run.chief_rung", actorType: "system", actorId: "work_sweep", objectType: "job_run", objectId: `jr_${crypto.randomUUID().slice(0, 8)}`,
+      firmScope: "west-peek", payload: { to: "aie_wren", ok: true, chief_card: other.cardId },
+    });
+    expect((await callTool(other, "tell_partner", note([owner.email]))).body.code).toBe("REMINDERS_OFF");
+  });
+
   it("a card passed back to Walker does not ask him to write to a partner whose reminders are off, and does once they are on", async () => {
     for (const off of ["1", "0"]) {
       await env.WP_OS_DB.prepare("UPDATE chief_setting SET value = ?1 WHERE chief_id = 'aie_walker' AND key = 'reminders_off'").bind(off).run();

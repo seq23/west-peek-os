@@ -104,6 +104,15 @@ const COMMITTED_COST_SQL = `CASE
 
 const COMMITTED_STATUS_SQL = COMMITTED_RUN_STATUSES.map((s) => `'${s}'`).join(",");
 
+/** One employee's committed model spend from `fromIso` up to, not including, `toIso`. */
+export async function employeeCommittedUsd(env: Env, employeeId: string, fromIso: string, toIso: string): Promise<number> {
+  const row = await env.WP_OS_DB.prepare(
+    `SELECT COALESCE(SUM(${COMMITTED_COST_SQL}), 0) AS usd FROM ai_run
+      WHERE ai_employee_id = ?1 AND created_at >= ?2 AND created_at < ?3 AND status IN (${COMMITTED_STATUS_SQL})`,
+  ).bind(employeeId, fromIso, toIso).first<{ usd: number }>();
+  return row?.usd ?? 0;
+}
+
 export interface FirmSpend {
   window: SpendWindow;
   /** Everything that went through the governed model boundary. */

@@ -301,12 +301,25 @@ async function stuckCardOfTurn(env: Env, chief: string, input: Lease): Promise<s
 }
 
 /**
- * A STUCK-CARD NOTICE TO THE DEVELOPER IS NOT A REMINDER (26 Dec 2026). The reminders switch silences what a chief sends
+ * A turn about something stopped: a stuck card, or a scheduled job that failed (`job_run.chief_rung`). Read from the
+ * sweep's own event, never from the call. It only opens the developer notice below: no card is movable for a job.
+ */
+async function stoppedWorkTurn(env: Env, chief: string, input: Lease): Promise<boolean> {
+  if (await stuckCardOfTurn(env, chief, input)) return true;
+  if (await turnSource(env, input) !== "SCHEDULE") return false;
+  return !!await env.WP_OS_DB.prepare(`SELECT 1 FROM subscription_seat_run r
+      JOIN event_record e ON e.event_type = 'job_run.chief_rung' AND e.object_type = 'job_run'
+        AND json_extract(e.payload_json, '$.chief_card') = r.work_card_id AND json_extract(e.payload_json, '$.to') = ?2
+    WHERE r.id = ?1 LIMIT 1`).bind(input.run_id, chief).first();
+}
+
+/**
+ * A STUCK NOTICE TO THE DEVELOPER IS NOT A REMINDER (26 Dec 2026). The reminders switch silences what a chief sends
  * its own partner. Walker's stuck turn is told to tell the developer, and the switch refused that too. True only on a
- * stuck turn, when every address is a developer's and none is this chief's own partner's.
+ * stopped-work turn, when every address is a developer's and none is this chief's own partner's.
  */
 async function stuckNoticeToDeveloper(env: Env, chief: string, input: Lease, to: unknown): Promise<boolean> {
-  if (!Array.isArray(to) || !to.length || !await stuckCardOfTurn(env, chief, input)) return false;
+  if (!Array.isArray(to) || !to.length || !await stoppedWorkTurn(env, chief, input)) return false;
   const own = chiefSessionFor(chief)?.principal.email.toLowerCase();
   const allowed = (await developers(env)).map((p) => p.email).filter((email) => email !== own);
   return to.every((address) => allowed.includes(String(address).trim().toLowerCase()));
@@ -318,12 +331,12 @@ async function stuckNoticeToDeveloper(env: Env, chief: string, input: Lease, to:
  */
 async function remindersOffNextStep(env: Env, chief: string, input: Lease): Promise<string> {
   const off = "Your own partner has reminders switched off, so this note is not sent. That is their setting: do not send it again.";
-  if (!await stuckCardOfTurn(env, chief, input)) {
+  if (!await stoppedWorkTurn(env, chief, input)) {
     return `${off} Put what you found in your report. What they ask you themselves is answered on that turn.`;
   }
   const own = chiefSessionFor(chief)?.principal.email.toLowerCase();
   const to = (await developers(env)).map((p) => p.email).filter((email) => email !== own);
-  return `${off} On this stuck card: ${to.length ? `send it with to set to only ${to.join(" and ")} (the developer), or ` : ""}pass the fix on with hand_to_chief.`;
+  return `${off} On this stopped work: ${to.length ? `send it with to set to only ${to.join(" and ")} (the developer), or ` : ""}pass the fix on with hand_to_chief.`;
 }
 
 async function sha256(text: string) {

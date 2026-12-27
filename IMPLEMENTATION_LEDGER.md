@@ -8925,6 +8925,21 @@ Parity gap G10 of the four full agents, read from the live action log.
 - PROVEN: the tests (Google, mail and Boss OS stubbed). UNPROVEN until merged and deployed: a real report with the
   text in it. NOT PROVEN: why the three live `docs` calls failed (the status was never recorded; it is now).
 
+## Wren and Walker are watched themselves (27 Dec 2026)
+
+Parity steps 3 and 5 of the four full agents (Boss OS's `agents/heartbeat.ts` method, over this repo's own tables).
+
+- Hourly, a quiet, stuck or costly chief gets one blocked `CHIEF_HEALTH` card that the existing ladder carries. It
+  mails no partner, clears itself when the fault is gone, and an unreadable fact raises and clears nothing
+  (`services/chiefHealth.ts`, `shared/work/chiefHealth.ts`, `tests/chiefHealth.test.ts`).
+- Once a week Wren's daily wake names each chief tool that had no good run, for her to try or repair; it is never
+  mailed (`services/chiefWatch.ts`, `services/agentActions.ts` `toolUseLine`, `tests/chiefWatch.test.ts`).
+- A failed-job turn may tell the developer while its partner's reminders are off (`services/chiefTools.ts`).
+- PROVEN: the tests (model and mail stubbed). UNPROVEN until merged and deployed: a real hourly check in production
+  and a real weekly wake with the list in it.
+- Not built: the chiefs' recorded-reply test set (West Peek's Claude seat was out of its weekly limit; no live
+  recording, so nothing was invented).
+
 ## A chief on agy holds its tools behind walls, or is not started (27 Dec 2026)
 
 Cause: the chiefs' agy seat was handed the tool broker's socket and dropped it, so a turn on that lane had no chief

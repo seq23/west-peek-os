@@ -1,7 +1,7 @@
 /**
  * THE CHIEFS' DAILY WATCH, the reading half (24 Dec 2026). Wren's morning session gets: sponsor sending (with its own
  * alarm email when it has stopped), every paused job and switch with why, who and since when, whether Walker ran and
- * what Walker found, and the monthly plan review. Each part that cannot be read says so; it never reads as fine.
+ * what Walker found, the week's unused tools and the monthly plan review. Each part that cannot be read says so.
  * Judging is shared/work/chiefWatch.ts. Nothing here sends to a brand, approves anything or turns a switch.
  */
 import { TLC_DRIP_DAYS } from "../../shared/tlc/learningClub";
@@ -13,7 +13,9 @@ import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
 import { CHIEF_NAME, safeJobName, type Chief } from "../../shared/work/supervision";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
+import { toolUseLine } from "./agentActions";
 import { listChiefAsks } from "./chiefAsks";
+import { lastFriday4pm } from "./stuckLadder";
 
 export interface ChiefWatch {
   text: string;
@@ -232,9 +234,21 @@ export async function prepareChiefWatch(env: Env, chief: Chief, firmScope: strin
   } catch {
     review = true;
   }
+  // ONCE A WEEK, TO WREN AND NEVER BY EMAIL (27 Dec 2026): the first wake after Friday 16:00 Central carries the
+  // tools not really used in the week to then. A week that could not be checked is asked again at the next wake.
+  const friday = lastFriday4pm(now);
+  let toolsDue = true;
+  try {
+    const shown = await lastEventAt(env, firmScope, "chief_watch.tool_use_shown", "tool_use");
+    toolsDue = shown === null || shown < friday.getTime();
+  } catch {
+    // Unread: say the line again rather than lose the week.
+  }
+  const tools = toolsDue ? await toolUseLine(env, lastFriday4pm(new Date(friday.getTime() - 1)), friday) : "";
   return {
-    text: ["DAILY WATCH, read by code this morning. Act on each line.", sponsors, paused, walker, asks, ANTICIPATE_LINE, ...(review ? [PLAN_REVIEW_LINE] : [])].join("\n\n"),
+    text: ["DAILY WATCH, read by code this morning. Act on each line.", sponsors, paused, walker, asks, ANTICIPATE_LINE, ...(tools ? [tools] : []), ...(review ? [PLAN_REVIEW_LINE] : [])].join("\n\n"),
     filed: async () => {
+      if (tools && !tools.startsWith("Tool use was not checked")) await event(env, firmScope, "chief_watch.tool_use_shown", "tool_use", now);
       if (review) await event(env, firmScope, "chief_watch.plan_review_due", "plan_review", now);
     },
   };

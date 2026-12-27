@@ -1391,6 +1391,7 @@ export async function runDueJobs(
   await sweepEmergencyKeyOnTick(env, now, results);
   await sweepSimoneAsksOnTick(env, now, results);
   await sweepGithubDoorbellOnTick(env, now, results);
+  await sweepChiefHealthOnTick(env, now, results);
   for (const job of dueFirst) {
     try {
       const { run } = await runJob(env, systemActor, job.id, { trigger: "SCHEDULED", now });
@@ -1485,6 +1486,7 @@ export async function runDueJobsAll(env: Env, now: Date): Promise<Array<{ job_ke
   await sweepEmergencyKeyOnTick(env, now, results);
   await sweepSimoneAsksOnTick(env, now, results);
   await sweepGithubDoorbellOnTick(env, now, results);
+  await sweepChiefHealthOnTick(env, now, results);
 
   const due = (
     await env.WP_OS_DB.prepare(
@@ -1678,6 +1680,21 @@ async function sweepSimoneAsksOnTick(
 }
 
 /** A partner session the Mac is not there to take starts a GitHub runner (githubDoorbell.ts). Reports only when it did something. */
+async function sweepChiefHealthOnTick(
+  env: Env,
+  now: Date,
+  results: Array<{ job_key: string; status: string; summary: string }>,
+): Promise<void> {
+  try {
+    const { sweepChiefHealth } = await import("./chiefHealth");
+    const out = await sweepChiefHealth(env, now);
+    const summary = Object.entries(out).filter(([, v]) => v.length > 0).map(([k, v]) => `${k}: ${v.join(", ")}`).join("; ");
+    if (summary) results.push({ job_key: "_chief_health", status: out.notChecked.length > 0 ? "ERROR" : "SWEPT", summary });
+  } catch (err) {
+    results.push({ job_key: "_chief_health", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 async function sweepGithubDoorbellOnTick(
   env: Env,
   now: Date,

@@ -208,6 +208,8 @@ export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | nu
         -- hold is silent on purpose: she put it down herself, and nothing should pick it back up
         -- until she says so through releaseHeldCard.
         AND held_at IS NULL
+        -- A CHIEF_HEALTH card is a report about a chief (services/chiefHealth.ts), not work to run.
+        AND COALESCE(work_card.kind, '') <> 'CHIEF_HEALTH'
         -- A LIVE BRAND CONVERSATION (TLC_BRAND_TALK) waits on a person: there is nothing to run, so it never takes a tick
         -- or spends an attempt. It is claimed only when a partner has written on it, as a held Mac card is below.
         AND (COALESCE(work_card.kind, '') <> 'TLC_BRAND_TALK'

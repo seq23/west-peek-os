@@ -367,6 +367,58 @@ describe("the daily jobs carry the watch", () => {
   });
 });
 
+describe("the unused tools reach Wren's wake once a week, and no email", () => {
+  let t: TestDb;
+  let env: Env;
+  const partner = { type: "HUMAN" as const, firmUserId: "fu_sequoia_taylor", roles: ["MANAGING_PARTNER"], firmScopes: ["west-peek"] };
+  const wake = async (at: string, chief: "wren" | "walker" = "wren", on: Env = env): Promise<string> => {
+    await runJob(on, partner, `${chief}_daily_wake`, { trigger: "MANUAL", now: new Date(at) });
+    return (await env.WP_OS_DB.prepare(
+      "SELECT s.request_text AS r FROM partner_session s JOIN work_card c ON c.id = s.work_card_id WHERE c.owner_id = ?1 ORDER BY s.rowid DESC LIMIT 1",
+    ).bind(`aie_${chief}`).first<{ r: string }>())?.r ?? "";
+  };
+  const ran = (id: string, tool: string, at: string, outcome = "OK") => env.WP_OS_DB.prepare(
+    `INSERT INTO agent_action_log (id, call_id, phase, agent_id, tool, kind, decision, reason, outcome, cost_basis, central_day, created_at)
+     VALUES (?1, ?1, 'FINISHED', 'aie_walker', ?2, 'read', 'ALLOW', 'OK', ?3, 'NONE', ?4, ?5)`,
+  ).bind(id, tool, outcome, at.slice(0, 10), at).run();
+
+  beforeAll(async () => {
+    ({ t, env } = await setUp());
+    stubMail();
+    await ran("a1", "gmail", "2027-01-12T10:00:00.000Z");
+    await ran("a2", "briefing", "2026-12-30T10:00:00.000Z");
+    await ran("a3", "docs", "2027-01-12T10:00:00.000Z", "REFUSED");
+  });
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    await disposeTestDb(t);
+  });
+
+  it("the first wake after Friday 16:00 Central carries each tool's last good run; a refusal is no use", async () => {
+    const text = await wake("2027-01-16T13:00:00.000Z");
+    expect(text).toMatch(/Warning: \d+ of the \d+ tools/);
+    expect(text).toContain("docs never");
+    expect(text).toContain("briefing 2026-12-30");
+    expect(text).not.toMatch(/\bgmail \d/);
+    expect(text).toContain("Try or repair the ones that should be working and leave the rest");
+    expect(await wake("2027-01-16T13:00:00.000Z", "walker")).not.toContain("no good run");
+  });
+
+  it("is not said again until the next Friday 16:00 has passed", async () => {
+    expect(await wake("2027-01-18T13:00:00.000Z")).not.toContain("no good run");
+    expect(await wake("2027-01-22T21:59:00.000Z")).not.toContain("no good run");
+    expect(await wake("2027-01-22T22:00:00.000Z")).toMatch(/gmail 2027-01-12/);
+  });
+
+  it("says a log it cannot read was not checked, and asks again at the next wake", async () => {
+    const blind = { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, { get: (db, key) => key === "prepare" ? (sql: string) => { if (sql.includes("FROM agent_action_log")) throw new Error("unreadable"); return db.prepare(sql); } : Reflect.get(db, key).bind?.(db) ?? Reflect.get(db, key) }) } as Env;
+    const text = await wake("2027-01-30T13:00:00.000Z", "wren", blind);
+    expect(text).toContain("Tool use was not checked: the action log could not be read.");
+    expect(text).not.toContain("had a good run this week");
+    expect(await wake("2027-01-31T13:00:00.000Z")).toContain("no good run this week");
+  });
+});
+
 describe("partners' open asks reach the chief's daily session", () => {
   let env: Env;
   beforeEach(async () => {

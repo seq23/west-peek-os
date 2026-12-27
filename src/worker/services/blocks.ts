@@ -602,6 +602,8 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
           -- A DAILY LIMIT ASKS NOTHING OF HIM: it was told once, with "ask again tomorrow", so "still waiting on you" would be false.
           -- (The 0255 trigger gives every BLOCKED card a nag clock, so the reason is excluded here.)
           AND COALESCE(block_reason, '') <> 'daily_limit_reached'
+          -- A chief's own health card goes up the stuck ladder only: no partner is reminded about it.
+          AND COALESCE(kind, '') <> 'CHIEF_HEALTH'
           -- 0302: THE PARTNER SAID WHEN HE WILL BE BACK. No reminder before that time has passed.
           AND (partner_back_at IS NULL OR partner_back_at < ?1)
         ORDER BY blocked_at ASC LIMIT 5`,

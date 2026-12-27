@@ -113,6 +113,8 @@ export const BLOCK_REASONS = [
   "no_lane_could_take_the_work",
   // 25 Dec 2026: a refused push (#752) is a key the developer gives, not a fault a retry or a deploy clears.
   "the_push_was_refused",
+  // 27 Dec 2026: the hourly check on Wren and Walker themselves (quiet, stuck or costly). Ours to fix.
+  "found_not_working",
 ] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
@@ -130,7 +132,7 @@ export function isTechnicalBlock(reason: string | null | undefined): boolean {
 
 /**
  * WORK THAT FAILED ON OUR SIDE (25 Dec 2026). Scooter was asked to "tell Porter what to do differently" after a
- * `git worktree add` on the Mac failed: there was nothing he could tell it. These four stop on an engineer, with
+ * `git worktree add` on the Mac failed: there was nothing he could tell it. These stop on an engineer, with
  * Porter repairing: no answer, change or drop door, and no partner email.
  */
 export const OUR_SIDE_REASONS: ReadonlyArray<BlockReason> = [
@@ -138,6 +140,7 @@ export const OUR_SIDE_REASONS: ReadonlyArray<BlockReason> = [
   "stopped_part_way",
   "nothing_good_enough_to_send",
   "the_brief_is_missing",
+  "found_not_working",
 ];
 
 export function isOurSideReason(reason: string | null | undefined): boolean {
@@ -295,7 +298,7 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
     ],
   }),
 
-  // The four OUR_SIDE_REASONS. The caller's `detail` is the diagnosis: it is stored on the card (`block_raw`) for
+  // The OUR_SIDE_REASONS. The caller's `detail` is the diagnosis: it is stored on the card (`block_raw`) for
   // whoever repairs it, and is never put to a partner as a question.
   tried_and_could_not_finish: (f) => ({
     stopped: `${f.employee} ${f.attempts ? `tried ${timesInWords(f.attempts)} and ` : ""}could not get this done.`,
@@ -306,6 +309,13 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
 
   stopped_part_way: (f) => ({
     stopped: `${f.employee} used every attempt on this and it stopped without reporting.`,
+    needed: OUR_SIDE_NEEDED,
+    who: "ENGINEER",
+    actions: [RETRY],
+  }),
+
+  found_not_working: (f) => ({
+    stopped: `${f.employee} was checked and is not working as they should.`,
     needed: OUR_SIDE_NEEDED,
     who: "ENGINEER",
     actions: [RETRY],
@@ -480,7 +490,7 @@ const BANNED: ReadonlyArray<{ pattern: RegExp; why: string }> = [
   { pattern: /\b(null|undefined|NaN)\b/, why: "a programming value" },
   { pattern: /\b(HTTP|status)\s*[1-5][0-9]{2}\b|\[code:|\bSQLITE_|\bECONN|\bETIMEDOUT\b/i, why: "an error code" },
   { pattern: /\b\w+Error\b|\bstack trace\b|\bat [\w./]+:\d+/i, why: "a stack trace" },
-  { pattern: /\b(DISCOVER|CONCEPTS|PACKET|RESEARCH|VENUES|QUEUED|IN_PROGRESS|BLOCKED_DEFERRED|EGRESS_BLOCKED|PREFLIGHT_BLOCKED|BUDGET_BLOCKED|ROOM_PACKET|BLOG_HELP|PRODUCTIONS_\w+|DECK_REWORK|TLC_\w+)\b/, why: "an internal stage or job name" },
+  { pattern: /\b(DISCOVER|CONCEPTS|PACKET|RESEARCH|VENUES|QUEUED|IN_PROGRESS|BLOCKED_DEFERRED|EGRESS_BLOCKED|PREFLIGHT_BLOCKED|BUDGET_BLOCKED|ROOM_PACKET|BLOG_HELP|PRODUCTIONS_\w+|DECK_REWORK|TLC_\w+|CHIEF_HEALTH)\b/, why: "an internal stage or job name" },
   { pattern: /\b[a-z]+[A-Z][A-Za-z0-9]*\b/, why: "an internal identifier" },
   { pattern: /\b(the model|the router|a token|the prompt|the endpoint|the binding|the payload|the schema|the parser|the migration)\b/i, why: "a piece of the machinery" },
 ];
@@ -629,6 +639,7 @@ const WHAT_BROKE: ReadonlyMap<BlockReason, string> = new Map<BlockReason, string
   ["the_brief_is_missing", "A note the work needs from our side is missing"],
   ["the_push_was_refused", "The finished work could not be saved"],
   ["the_file_would_not_build", "The finished file would not open correctly"],
+  ["found_not_working", "A part of our system was checked and is not working"],
 ]);
 
 export const STATUS_FAULT_REASONS: ReadonlyArray<BlockReason> = [...WHAT_BROKE.keys()];
