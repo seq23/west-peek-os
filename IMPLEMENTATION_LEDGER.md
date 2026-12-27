@@ -13,7 +13,7 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - **Script-drawn pages:** `scripts/lib/read-page.mjs` opens a public https page in headless Chromium, walks named steps and
   prints the words. It stops every request that is not a GET. PLAN is told to use it (`READ_PAGE`) and to say what it saw.
 - **Replies offered:** an email never offers a reply that would publish one part alone; no such door exists.
-- **Questions:** one the preview does not answer is said to be still open, and the next build is handed it.
+- **Questions:** one nobody can answer is said to be still open. If a build is coming (or changes ride along), the next build is handed it. If none is coming, the line promises no preview and the question goes once to the chief of staff (Walker, then Wren) with the exact words; if no chief can take it, Sequoia is told as before. The hand-off turn has no timed check that it answered.
 - **Got it:** an ask keeps its heading ("Remove: Totals line"), and every ask is listed and counted (the cap of 12 is gone).
 - **A chief's landing:** `chief.land_requested` records which partner's words they were. When that pull request is merged,
   the yes is put on the waiting card, only if it came after the build and preview it approves. Otherwise a person decides.

@@ -3698,13 +3698,13 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       continue;
     }
     if (intent?.kind === "QUESTION" || intent?.question) {
-      const answered = await answerMidFlowQuestion(env, card, intent.question ?? body, deps.answerQuestion, writer);
+      const answered = await answerMidFlowQuestion(env, card, intent.question ?? body, deps.answerQuestion, writer, Boolean(intent.changes));
       if (runCurrent && intent.changes) {
         // Answered by email just now; his changes wait for the build that is current, never vanish beside it.
         await ack(KEPT_FOR_NEXT_BUILD);
         continue;
       }
-      await ack(`${answered === QUESTION_STILL_OPEN ? "Told by email" : "Answered by email"}: ${answered.slice(0, 200)}${intent.changes ? " Your instructions are carried into the build." : " The work carries on with the recommendations."}`);
+      await ack(`${isStillOpen(answered) ? "Told by email" : "Answered by email"}: ${answered.slice(0, 200)}${intent.changes ? " Your instructions are carried into the build." : " The work carries on with the recommendations."}`);
       if (intent.changes) await update(env, card.id, { answers_json: JSON.stringify([...list(row.answers_json), intent.changes.slice(0, PARTNER_ANSWER_MAX)]) });
       if (atPreview && intent.changes) {
         rebuildWith = joinWords(rebuildWith, intent.changes);
@@ -3859,13 +3859,61 @@ async function alreadyAnswered(env: Env, card: WebPropertyChangeCard, question: 
 
 /** A question nobody has answered yet: what the partner is told, and how the card's records tell it from an answer. */
 export const QUESTION_STILL_OPEN = "I don't have a sure answer to that yet, so your question is still open. I'll answer it with the next preview.";
+/** The same open question when no further build is coming: no preview will answer it, so a chief of staff does, by email. */
+export const QUESTION_OPEN_NO_BUILD = "I don't have a sure answer to that yet, so your question is still open. We are finding out, and the answer will come to you by email.";
+export const isStillOpen = (answered: string): boolean => answered === QUESTION_STILL_OPEN || answered === QUESTION_OPEN_NO_BUILD;
+/**
+ * WILL A BUILD STILL CARRY HIS QUESTION? (27 Dec 2026) A plan still to be built, a queued build (its job is refreshed)
+ * or an owed rebuild does. A build the Mac already claimed, a preview that waits, or a landing does not.
+ */
+async function buildStillComing(env: Env, row: WebPropertyChangeRow | null): Promise<boolean> {
+  if (!row || row.phase === "PLAN") return true;
+  if (row.phase !== "BUILD") return false;
+  if (row.refresh_intent) return true;
+  const run = row.current_run_id ? await readRun(env, row.current_run_id) : null;
+  return run?.status === "QUEUED" || (run?.status !== "CLAIMED" && !row.preview_url);
+}
+
+/**
+ * A QUESTION NO BUILD WILL ANSWER GOES TO A NAMED OWNER (27 Dec 2026): his chief of staff (Walker, then Wren for
+ * Scooter; Wren for Sequoia), with his exact words. A hand-off turn may answer him and change nothing: no approval, no
+ * landing. Once per question per reply. False when nobody can take it.
+ */
+export async function handQuestionToChief(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow | null, question: string): Promise<boolean> {
+  const asked = question.slice(0, 400);
+  const had = await env.WP_OS_DB.prepare(
+    "SELECT 1 AS hit FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.question_handed_to_chief' AND json_extract(payload_json, '$.question') = ?2 AND created_at >= ?3 LIMIT 1",
+  ).bind(card.id, asked, card.block_answered_at ?? "").first<{ hit: number }>();
+  if (had) return true;
+  const { stuckChiefFor, sweepIdentity } = await import("./workSweep");
+  const { fileChiefTurn } = await import("./partnerSession");
+  const first = stuckChiefFor({ kind: card.kind, requested_by_email: card.requested_by_email });
+  const who = (card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner";
+  const words = [
+    `A PARTNER'S QUESTION NOBODY HAS ANSWERED, yours to answer. ${who} asked on "${card.title.slice(0, 120)}" (${card.id}). The exact words:`,
+    `"${question.slice(0, 2000)}"`,
+    `Porter had no sure answer and said the answer comes by email. No further build is coming, so no preview will carry it.${row?.preview_url ? ` The preview: ${row.preview_url}` : ""}`,
+    `Do this: find the answer (the card, its pull request, the preview), then send it to ${who} with tell_partner, saying only what you have checked. If you cannot answer it, tell the developer. This approves nothing: the job and its preview stay as they are.`,
+  ].join("\n\n");
+  for (const chief of first === "aie_walker" ? ["aie_walker", "aie_wren"] : ["aie_wren"]) {
+    try {
+      const turn = await fileChiefTurn(env, sweepIdentity(card.firm_scope), chief, "SCHEDULE", words.slice(0, 4000), card.firm_scope, `Answer a question: ${card.title}`.slice(0, 120), { from: PORTER_ID, fromCard: null, askedBy: null });
+      await appendEvent(env, { eventType: "work_card.question_handed_to_chief", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { question: asked, to: chief, chief_card: turn.card } });
+      return true;
+    } catch (err) {
+      console.error("open question: not handed", chief, err);
+    }
+  }
+  return false;
+}
+
 /** How the owed question is handed to the next build, whose `answers` lead the next preview. */
 export const OWED_QUESTION = "A QUESTION STILL OWED TO HIM (answer it in `answers`): ";
 /** THE FALLBACK ONLY, when no model read the question: does it ask where the work stands or where to see it? Pure. */
 export function asksWhereItStands(question: string): boolean {
   return /\bwhere\b[^.?!]{0,60}\b(?:is|are)\s*(?=\?|$)|\b(?:where (?:is|are|can|do|does|did|will|should|would)|links?|urls?|see (?:it|this|that|them)|status|progress|eta|how far|how (?:is|'s) (?:it|this|that) (?:going|coming)|(?:is|are|was) (?:it|this|that|they|everything|the \w+(?: \w+)?) (?:ready|done|finished|live|up|built|published)|when (?:is|are|will|can|do|does) (?:it|this|that|they|we|i|you|the (?:site|page|preview|build|change|changes))|(?:any|an) update)\b/i.test(question);
 }
-async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, question: string, answerQuestion: QuestionAnswerer | undefined, asker: Partner | null = answerer(card)): Promise<string> {
+async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, question: string, answerQuestion: QuestionAnswerer | undefined, asker: Partner | null = answerer(card), changesRide = false): Promise<string> {
   // The answer goes to the partner who asked the question, whoever asked for the job (13 Dec 2026).
   if (asker) card = { ...card, requested_by_email: asker.email };
   if (await alreadyAnswered(env, card, question)) return "Already answered by email on this job's thread.";
@@ -3886,16 +3934,18 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
   // is down or its reply unreadable), so "where can I see it?" still gets the card's link and never "still open".
   const fromCard = !known && standing.length > 0 && (page || (routed.asksWhereItStands ?? asksWhereItStands(question)));
   const open = !known && !fromCard && standing.length > 0;
+  const row = await readWebPropertyChange(env, card.id);
+  const noBuild = open && !changesRide && !(await buildStillComing(env, row));
+  const handed = noBuild && (await handQuestionToChief(env, card, row, question));
   const answer = known
     ? routed.answer!
     : fromCard
       ? `Here is where it stands. ${standing[0]}`
       : open
-      ? QUESTION_STILL_OPEN
+      ? noBuild ? QUESTION_OPEN_NO_BUILD : QUESTION_STILL_OPEN
       : "Good question — I don't know that one for certain, so I've passed it to Sequoia rather than guess. The work carries on with my recommendations in the meantime; nothing goes live until you approve the preview.";
-  const row = await readWebPropertyChange(env, card.id);
   const sent = await sendQuestionAnswer(env, card, question, { ...routed, employeeName: routed.employeeName ?? PORTER_NAME, answer }, standing.length || !row ? standing : [jobPhaseLine(row)], open);
-  if (!known && !fromCard && !open) {
+  if (!known && !fromCard && (!open || (noBuild && !handed))) {
     // "PASSED TO SEQUOIA" MEANS SHE IS TOLD WHERE SHE READS: an email on the card, not only a line in the app
     // (13 Nov 2026: the in-app notice alone reached nobody). The partner named by the registry, never typed here.
     await tellPartner(env, {
@@ -3903,7 +3953,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       cardId: card.id,
       to: PREVIEW_PARTNER,
       label: "A question Porter could not answer",
-      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know and told him it was passed to you. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
+      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know and told him ${open ? "the answer would come by email" : "it was passed to you"}. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
       subjectTail: "question",
     });
     await notifyQuietly(env, {
@@ -3917,7 +3967,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       dedupeKey: `work_card:${card.id}:question:${question.slice(0, 40)}`,
     });
   }
-  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? "not answered: told it is still open and comes with the next preview" : "Porter could not answer with confidence; Sequoia was told"}${sent.sent ? ", by email on the card's thread" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
+  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? `not answered: told it is still open, ${handed ? "handed to the chief of staff to answer" : noBuild ? "Sequoia was told" : "it comes with the next preview"}` : "Porter could not answer with confidence; Sequoia was told"}${sent.sent ? ", by email on the card's thread" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
   await appendEvent(env, {
     eventType: "work_card.question_answered_mid_flow",
     actorType: "ai_employee",
@@ -4525,11 +4575,11 @@ async function previewByFirstRead(env: Env, card: WebPropertyChangeCard, row: We
   const questions = read.messageId ? await firstReadQuestions(env, read.messageId) : [];
   if (kind === "change") {
     if (decisionResolutionIn(answer)) return null;
-    if (questions.length) await answerMidFlowQuestion(env, card, questions.join("\n"), answerQuestion);
+    if (questions.length) await answerMidFlowQuestion(env, card, questions.join("\n"), answerQuestion, undefined, true);
     return requestRebuild(env, card, row, "CHANGES", answer, rules);
   }
   if (kind === "question") {
-    const open = (await answerMidFlowQuestion(env, card, questions.length ? questions.join("\n") : answer, answerQuestion)) === QUESTION_STILL_OPEN;
+    const open = isStillOpen(await answerMidFlowQuestion(env, card, questions.length ? questions.join("\n") : answer, answerQuestion));
     await appendFinding(env, card.id, `After the preview, ${by?.email ?? "a partner"} asked a question; ${open ? "it is still open" : "answered by email"}. The same preview waits for a positive reply — nothing lands until then.`);
     return waitOnPreview(env, card, row, rules, open ? "Question still open. " : "Question answered. ");
   }
@@ -4976,7 +5026,7 @@ export async function runWebPropertyChangeCard(
         const approves = freeIntent.source === "MODEL" ? Boolean(freeIntent.approves) : opensWithApproval(answer);
         if (freeIntent.kind === "STOP") return holdCard(env, card, row, answer);
         if (freeIntent.kind === "QUESTION") {
-          const open = (await answerMidFlowQuestion(env, card, freeIntent.question ?? answer, answerQuestion)) === QUESTION_STILL_OPEN;
+          const open = isStillOpen(await answerMidFlowQuestion(env, card, freeIntent.question ?? answer, answerQuestion, undefined, Boolean(freeIntent.changes)));
           if (freeIntent.changes) return requestRebuild(env, card, row, "CHANGES", freeIntent.changes, rules, { approvedToLand: approves });
           await appendFinding(env, card.id, `After the preview, ${by?.email ?? "a partner"} asked a question; ${open ? "it is still open" : "answered by email"}. The same preview waits for a positive reply — nothing lands until then.`);
           return waitOnPreview(env, card, row, rules, open ? "Question still open. " : "Question answered. ");
@@ -4986,7 +5036,7 @@ export async function runWebPropertyChangeCard(
          * and asked "what's needed on your side to point that domain at the new site?"; the reader read it CONTINUE
          * with the question beside the changes, and only a QUESTION reply was ever answered: his question was dropped.
          */
-        if (freeIntent.question) await answerMidFlowQuestion(env, card, freeIntent.question, answerQuestion);
+        if (freeIntent.question) await answerMidFlowQuestion(env, card, freeIntent.question, answerQuestion, undefined, Boolean(freeIntent.changes));
         /*
          * "APPROVED. PLEASE PUBLISH …" IS HIS LANDING APPROVAL (19 Nov 2026, wc_c548d043). Scooter approved the preview
          * and restated what to publish; the reader carried that as changes, the approved preview was rebuilt, and the
