@@ -2859,6 +2859,11 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
       await handMergedToChief(env, card.id, merged, row.pr_url!, now);
       continue;
     }
+    // LAND IT NOW IS RE-OPENED ONCE (26 Dec 2026). A merge alone does not finish it, only a reported live check does, so a
+    // card whose check never reports would be re-opened after every block, for ever. After the second block it stays
+    // blocked, with the chief of staff the block rang.
+    const landNow = await (await import("./landNow")).isLandNow(env, card.id);
+    if (landNow && (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'web_property_change.land_now_reopened' LIMIT 1").bind(card.id).first())) continue;
     const changed = await env.WP_OS_DB.prepare(
       `UPDATE work_card SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, work_last_failure = NULL, work_last_failure_at = NULL,
               next_action = 'Already merged on GitHub: finishing it.', block_answer = 'AUTO-RETRY: the PR is merged on GitHub', block_answered_by = 'work_sweep',
@@ -2868,6 +2873,7 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
       .bind(card.id, now.toISOString())
       .run();
     if (!changed.meta.changes) continue;
+    if (landNow) await appendEvent(env, { eventType: "web_property_change.land_now_reopened", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: {} });
     await appendFinding(env, card.id, "The PR is merged on GitHub, so this is no longer blocked.");
     await appendEvent(env, { eventType: "work_card.auto_released", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { why: "pr_already_merged" } });
     released.push(card.id);

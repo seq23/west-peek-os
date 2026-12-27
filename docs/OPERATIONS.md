@@ -538,5 +538,8 @@ with nothing able to act on it.
   or whose files cannot be read, loses the approval and becomes a preview.
 - **Done means live.** A land-now card is not finished until the run reports the live check (`live_proof`), so the
   confirmation email cannot be sent before the change is seen live. A pull request merged by hand goes to that check.
+- **A live check that never reports.** Each landing run that ends without it is a failed try: three tries and the card
+  blocks and rings a chief of staff (`MAX_WORK_ATTEMPTS`, `workSweep.ts`). If GitHub says the pull request is merged,
+  the sweep re-opens a land-now card once (`releaseMergedLandings`); after the second block it stays with the chief.
 - **The same email twice** opens one job (`work_card_land_now`, keyed on the message).
 - **Nothing of Scooter's goes live without his own words**, and no new kind of email goes to him.

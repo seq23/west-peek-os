@@ -4,6 +4,7 @@ import type { Env } from "../src/worker/env";
 import { holdWidePart, isLandNow, soundsLikeLandNow, takeLandNow } from "../src/worker/services/landNow";
 import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
+import { sweepTick, type SweepCard } from "../src/worker/services/workSweep";
 import { sendUnderstoodReplies } from "../src/worker/services/partnerUnderstood";
 
 /** "Land it now" (26 Dec 2026): a tracked job that ends in live, or it is not finished. */
@@ -123,10 +124,23 @@ describe("land it now", () => {
     const source = await job();
     await say(source, null);
     await env.WP_OS_DB.prepare("UPDATE work_card_land_now SET work_card_id = ?1 WHERE work_card_id IS NOT NULL").bind(source).run();
+    // A block the database accepts (0173): what stopped it, what clears it, who, and a way to act.
+    await env.WP_OS_DB.prepare(
+      `UPDATE work_card SET state = 'BLOCKED', block_who = 'SEQUOIA', block_needed = 'the landing', block_reason = 'a_question_for_you',
+              block_stopped = 'the landing stopped', block_trying = 'land PR 83', block_actions_json = '[{"key":"ANSWER","label":"Answer"}]', blocked_at = ?2
+        WHERE id = ?1`,
+    ).bind(source, new Date().toISOString()).run();
     github = "MERGED";
-    await releaseMergedLandings(env);
+    // Without a token GitHub is never read, and this test would pass on nothing.
+    env.WP_OS_RUNNER_DISPATCH_TOKEN = "test-token";
+    expect(await releaseMergedLandings(env)).toContain(source);
+    const work = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
+    await runWebPropertyChangeCard(env, work as never);
+    delete env.WP_OS_RUNNER_DISPATCH_TOKEN;
     expect((await state(source)).state).not.toBe("DONE");
     expect((await change(source)).landed_at).toBeNull();
+    const queued = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(source).first<{ n: number }>();
+    expect(queued!.n, "the live check is still owed, so a LAND run goes out").toBe(1);
   });
 
   it("no DONE, and so no confirmation, until the live check has reported", async () => {
@@ -174,11 +188,46 @@ describe("land it now", () => {
     await runWebPropertyChangeCard(env, work as never);
     const run = (await env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(source).first<SeatRunRow>())!;
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(run.id, new Date().toISOString()).run();
-    const report = { phase: "LAND", status: "failed", detail: "checks are red", pr_url: PR(83) };
+    const report = { phase: "LAND", status: "failed", reason: "checks are red", pr_url: PR(83) };
     await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) });
     const again = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
     await runWebPropertyChangeCard(env, again as never);
     expect((await state(source)).state).not.toBe("DONE");
     expect((await change(source)).landed_at).toBeNull();
+    const card = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = ?1").bind(source).first<{ description: string }>();
+    expect(card!.description).toContain("LAND failed on the Mac: checks are red");
+  });
+
+  // Both shapes of a silent live check: an ok with no proof, and the Mac runner's own refusal of that result.
+  it.each([
+    ["an ok LAND with no live proof", { phase: "LAND", status: "ok", merge_sha: SHA, pr_url: PR(83) }],
+    ["a LAND the runner refuses for want of proof", { phase: "LAND", status: "failed", reason: "an ok LAND must carry the live proof", pr_url: PR(83) }],
+  ])("%s, every time: bounded tries, then blocked with the chief, never DONE and never reopened for ever", async (_shape, report) => {
+    const source = await job();
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = '2026-12-25T12:00:00.000Z', land_approved_by = 'fu_scooter_taylor' WHERE work_card_id = ?1").bind(source).run();
+    await env.WP_OS_DB.prepare("INSERT INTO work_card_land_now (message_key, work_card_id, asked_by) VALUES (?1, ?2, 'fu_scooter_taylor')").bind(`inm_silent-${++n}`, source).run();
+    env.WP_OS_RUNNER_DISPATCH_TOKEN = "test-token";
+    github = "MERGED";
+    let clock = Date.now();
+    let landRuns = 0;
+    for (let i = 0; i < 24; i++) {
+      clock += 31 * 60_000;
+      await sweepTick(env, new Date(clock), {
+        webPropertyChange: (e: Env, c: SweepCard) => runWebPropertyChangeCard(e, c),
+        partnerSession: async () => ({ finished: true, blocked: false, progressed: false, detail: "the chief looked" }),
+      } as never);
+      const run = await env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(source).first<SeatRunRow>();
+      if (!run) continue;
+      landRuns++;
+      await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(run.id, new Date().toISOString()).run();
+      expect((await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) })).accepted).toBe(true);
+    }
+    delete env.WP_OS_RUNNER_DISPATCH_TOKEN;
+    expect(landRuns, "it did try").toBeGreaterThan(0);
+    expect(landRuns, "three tries, one release because GitHub says merged, three more").toBeLessThanOrEqual(6);
+    expect((await state(source)).state).toBe("BLOCKED");
+    expect((await change(source)).landed_at).toBeNull();
+    const rung = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(source).first<{ n: number }>();
+    expect(rung!.n, "a chief of staff has it").toBeGreaterThan(0);
   });
 });
