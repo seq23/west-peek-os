@@ -2,6 +2,7 @@
  * The agy seat that runs commands (the helper, a web build) has the command guard the Claude and Codex seats have, or
  * it is not started. Nothing here runs a refused command: the guard is asked, as agy asks it, and answers.
  */
+import { readWorkerAnswer } from "../scripts/chiefs/worker.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -50,9 +51,9 @@ async function stand(body: string) {
 
 describe("the hook that puts the command guard on agy", () => {
   /** Run as agy runs it: one process, the tool call on stdin, the verdict on stdout. */
-  async function hook(body = GUARD) {
+  async function hook(body = GUARD, budgetMs?: number) {
     const config = join(root, "guard.json");
-    await writeFile(config, JSON.stringify({ guard: await guardFile(body), home: root, cwd: root, deny: HELPER_DENY, hidden: ["antigravity-oauth-token"] }));
+    await writeFile(config, JSON.stringify({ guard: await guardFile(body), home: root, cwd: root, deny: HELPER_DENY, hidden: ["antigravity-oauth-token"], budgetMs }));
     return (name: string, args: Record<string, unknown>): string => {
       const r = spawnSync(process.execPath, [ADAPTER, config], { input: JSON.stringify({ toolCall: { name, args } }), encoding: "utf8" });
       return JSON.parse(r.stdout).decision;
@@ -76,6 +77,13 @@ describe("the hook that puts the command guard on agy", () => {
     expect(ask("manage_task", { Action: "status" })).toBe("allow");
     expect(ask("start_subagent", {})).toBe("deny");
   });
+
+  it("refuses before agy's own hook timeout, which would let the call through", async () => {
+    // One slow answer fits the budget; the second ask of the same call must not get a fresh one.
+    const ask = await hook(`Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);`, 2500);
+    expect(ask("run_command", { CommandLine: "echo hello" })).toBe("allow");
+    expect(ask("run_command", { CommandLine: JSON.stringify("echo hello") })).toBe("deny");
+  }, 20_000);
 
   it("refuses when the guard cannot judge", async () => {
     for (const broken of ["process.exit(3);", "throw new Error('x');", "process.stdout.write('not json');", "console.error('command-guard: unreadable hook input (x); let through');"]) {
@@ -106,6 +114,16 @@ describe("a worker turn that cannot be guarded or walled is never started", () =
     await mkdir(join(cwd, ".agents"));
     await writeFile(join(cwd, ".agents", "hooks.json"), "{}");
     const r = await runAgyWorker({ prompt: "p", model: "m", cwd }, { env: { PATH: "/bin" }, platform: "darwin", sandbox: process.execPath, bin, laneHome, guard: await guardFile() });
+    expect(r.toolsMissing).toContain("AGY_WORKSPACE_HOOKS");
+    expect(existsSync(join(root, "started"))).toBe(false);
+  });
+
+  it("skips when the checkout it may read brings its own agy hooks file", async () => {
+    const { bin, laneHome, cwd } = await stand(started());
+    const checkout = join(root, "checkout");
+    await mkdir(join(checkout, ".agents"), { recursive: true });
+    await writeFile(join(checkout, ".agents", "hooks.json"), "{}");
+    const r = await runAgyWorker({ prompt: "p", model: "m", cwd }, { env: { PATH: "/bin" }, platform: "darwin", sandbox: process.execPath, bin, laneHome, guard: await guardFile(), readOnly: [checkout] });
     expect(r.toolsMissing).toContain("AGY_WORKSPACE_HOOKS");
     expect(existsSync(join(root, "started"))).toBe(false);
   });
@@ -199,4 +217,13 @@ fs.writeFileSync("report.json", JSON.stringify({
     expect(result.toolsMissing).toContain("AGY_GUARD_DOWN");
     expect(report).toBeNull();
   }, 60_000);
+});
+
+describe("a worker answer written by an agy seat", () => {
+  it("is taken from a code fence, and anything else is handed back in its own words with the lane", () => {
+    const fenced = '```json\n{"status":"ok","answer":"12 open pull requests"}\n```';
+    expect(readWorkerAnswer(fenced, "agy")).toEqual({ status: "done", answer: "12 open pull requests" });
+    const prose = readWorkerAnswer("You have reached your weekly limit.", "agy");
+    expect(prose).toEqual({ status: "failed", reason: "the worker's answer is not JSON. agy wrote: You have reached your weekly limit." });
+  });
 });

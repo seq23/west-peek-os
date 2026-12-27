@@ -54,10 +54,13 @@ export function workerPrompt({ chief, task, files, inlined, resultPath, checkout
 }
 
 /** The seat's answer, or failed naming why. Never a guessed success. */
-export function readWorkerAnswer(text) {
-  if (text === null || text === undefined) return { status: "failed", reason: "the worker wrote no answer" };
+export function readWorkerAnswer(text, by = "the worker") {
+  if (text === null || text === undefined) return { status: "failed", reason: `${by} wrote no answer` };
   let r;
-  try { r = JSON.parse(text); } catch { return { status: "failed", reason: "the worker's answer is not JSON" }; }
+  // A model often writes its JSON inside a markdown code fence: the same answer. Anything else that does not parse is
+  // handed back in its own words, so the chief sees the real reason (a limit notice, prose) instead of a parse error.
+  const fenceless = String(text).trim().replace(/^```[a-z]*\n([\s\S]*)\n```$/i, "$1");
+  try { r = JSON.parse(fenceless); } catch { return { status: "failed", reason: `the worker's answer is not JSON. ${by} wrote: ${fenceless.slice(0, 700)}` }; }
   if (r?.status === "failed") return { status: "failed", reason: String(r.reason ?? "the worker stopped without saying why").slice(0, 900) };
   // A task that asks for JSON often gets its answer as an object, not text: that is the finished work, never "empty".
   const answer = typeof r?.answer === "string" ? r.answer.trim() : r?.answer && typeof r.answer === "object" && Object.keys(r.answer).length ? JSON.stringify(r.answer) : "";
@@ -158,7 +161,7 @@ export function createChiefWorker(job, signal, deps) {
       if (r.servedBy === "none") return { status: "failed", reason: `neither Claude nor Codex could take it: ${String(r.err ?? "").trim().slice(0, 600)}` };
       if (r.servedBy === "claude" && deps.brainSpent?.(r)) return { status: "failed", reason: "Claude is out of usage and Codex could not take it" };
       if (r.code !== 0) return { status: "failed", reason: `${{ codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude"} exited before producing an answer` };
-      const answer = readWorkerAnswer(deps.readResult(resultPath));
+      const answer = readWorkerAnswer(deps.readResult(resultPath), { codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude");
       return answer.status === "done" ? { ...answer, served_by: r.servedBy } : answer;
     }, () => ({ status: "failed", reason: "the worker stopped unexpectedly" }))
       .then((end) => {

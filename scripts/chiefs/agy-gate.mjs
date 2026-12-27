@@ -21,6 +21,15 @@ const inside = (root, target) => {
 // Symlinks are followed before the folder check; a path that does not resolve is not inside anything.
 const real = (target) => { try { return realpathSync(target); } catch { return null; } };
 
+// agy saves a tool answer too long to show inline as <brain>/<conversation>/.system_generated/steps/<n>/output.txt. The
+// brain folder is in this turn's own HOME, so no other session's answers are in it. Only that one file shape is read.
+function isSpill(spillDir, target) {
+  const brain = typeof spillDir === "string" ? real(spillDir) : null;
+  if (!brain || !inside(brain, target)) return false;
+  const [conversation, generated, steps, step, file, ...rest] = path.relative(brain, target).split(path.sep);
+  return Boolean(conversation) && generated === ".system_generated" && steps === "steps" && /^\d+$/.test(step ?? "") && file === "output.txt" && !rest.length;
+}
+
 export function decide(call, config) {
   const name = call?.name;
   const args = call?.args ?? {};
@@ -30,7 +39,8 @@ export function decide(call, config) {
   if (name === "read_file") {
     const target = typeof args.Path === "string" && path.isAbsolute(args.Path) ? real(args.Path) : null;
     const roots = [config.workDir, config.schemaDir].map(real).filter(Boolean);
-    return target && roots.some((root) => inside(root, target)) ? allow : deny("Reading is limited to the work folder.");
+    return target && (roots.some((root) => inside(root, target)) || isSpill(config.spillDir, target))
+      ? allow : deny("Reading is limited to the work folder and this turn's own long tool answers.");
   }
   if (name === "write_file" || name === "edit_file") {
     if (args.Path !== config.resultPath) return deny("Writing is limited to the result file.");

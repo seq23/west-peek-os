@@ -44,11 +44,14 @@ export function refusedShape(command, shapes) {
   }) ?? null;
 }
 
+// agy FAILS OPEN when a hook runs past its timeout (30 s in hooks.json), so every ask of one call shares this.
+const GUARD_BUDGET_MS = 20_000;
+
 /** The real guard, asked in Claude Code's hook shape. "" lets the command run; anything else is why it does not. */
-function guardSays(command, cwd, config) {
+function guardSays(command, cwd, config, until) {
   const r = spawnSync(process.execPath, [config.guard], {
     input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
-    encoding: "utf8", timeout: 20_000,
+    encoding: "utf8", timeout: Math.max(1, until - Date.now()), killSignal: "SIGKILL",
     // The person's HOME, so "~" means what the guard protects; no global git config, which the walls keep unreadable.
     env: { ...process.env, HOME: config.home, GIT_CONFIG_GLOBAL: "/dev/null" },
   });
@@ -74,10 +77,11 @@ export function decide(call, config) {
     if (touchesHidden()) return deny("The lane's own sign-in is not yours to read.");
     const asked = unquoted(args.Cwd);
     const cwd = typeof asked === "string" && path.isAbsolute(asked) ? asked : config.cwd;
+    const until = Date.now() + (config.budgetMs ?? GUARD_BUDGET_MS);
     for (const text of new Set([command, unquoted(command)])) {
       const shape = refusedShape(text, config.deny);
       if (shape) return deny(`Refused for this session: ${shape}.`);
-      const why = guardSays(text, cwd, config);
+      const why = guardSays(text, cwd, config, until);
       if (why) return deny(why);
     }
     return allow;

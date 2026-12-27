@@ -114,7 +114,7 @@ export function prepareAgyHome({ root, workDir, resultPath, socket, tools, token
       allow: [`read_file(${workDir})`, `write_file(${resultPath})`, ...(socket ? tools.map((name) => `mcp(chief/${name})`) : [])],
       deny: ["command(*)", "read_url(*)", "execute_url(*)"],
     } });
-  writeJson(gateConfig, { workDir, resultPath, schemaDir: path.join(cli, "mcp", "chief"), tools: socket ? tools : [] });
+  writeJson(gateConfig, { workDir, resultPath, schemaDir: path.join(cli, "mcp", "chief"), spillDir: path.join(cli, "brain"), tools: socket ? tools : [] });
   return { home, tmp, gateCommand };
 }
 
@@ -237,7 +237,7 @@ export async function runAgyWorker({ prompt, model, cwd, addDirs = [], signal, o
   const token = agyTokenFile(laneHome);
   const missing = agyWallsMissing({ platform, sandbox, bin, token });
   if (missing) return skip(missing);
-  if ([cwd, ...addDirs].filter(Boolean).some((dir) => WORKSPACE_HOOKS.some((file) => existsSync(path.join(dir, file))))) {
+  if ([cwd, ...addDirs, ...readOnly].filter(Boolean).some((dir) => WORKSPACE_HOOKS.some((file) => existsSync(path.join(dir, file))))) {
     return skip("AGY_WORKSPACE_HOOKS: the work folder carries its own agy hooks file, which could override the command guard");
   }
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "chief-agy-")));
