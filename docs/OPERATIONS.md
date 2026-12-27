@@ -379,7 +379,22 @@ permission for all these typs of things".
 - **Held notes** are on the Notifications page marked "not emailed", written once per note. If the page cannot be
   written, the note is emailed instead. A chief's own words are read by a model on the private lane: only she can act
   means email; no readable answer means the page and a turn for Wren, never an email asking permission.
-- **Not built yet:** the ladder through Simone, TEST marking, the Friday note (`finished_work` has no sender).
+- **The ladder before a stuck email** (26 Dec 2026; `services/workSweep.ts` `climbLadder`, `services/stuckLadder.ts`).
+  A blocked card's alarm is held, not sent. Walker is the first step only on Scooter's work, then Wren (three hours,
+  sooner if her own turn stops), then Simone (three hours) through `services/simoneAsk.ts`, and only for a technical
+  fault: a failure another try cannot change, a wrong repo, or a fault on our side. Simone is sent the fault's name or
+  codes and the card id, never a title or anyone's words. One `stuck_after_ladder` email goes, once per block, when the
+  last step failed or its time passed, and never later than nine hours. A step that cannot run (no line to Boss OS, a
+  refusal, CANNOT, a half-made step) is recorded and passed over. Wren is never rung about her own card. A security
+  problem and a site or app that is down never enter the ladder.
+- **The partner tail hands Wren a finding** instead of emailing the owner: `POST /api/chiefs/tail-finding
+  { id, line, report, card_id? }` (the Mac's own identity only; `line` 300 characters at most, `report` 12,000; unknown
+  or oversize fields refused, never cut; the same id files once). It becomes a turn for Wren, with the report quoted as
+  data. **Not built:** the tail's own prompt and scripts do not call it yet.
+- **TEST first.** An alarm about a card whose title starts with `TEST` or `[TEST]` has a subject that starts `TEST`.
+- **The Friday note** (`sendFridayNote`, on every work sweep): from Friday 16:00 Central, one note with the number of
+  finished pieces of work that were not emailed in the week; no note when there are none. A failed send is tried again
+  each hour, five times at most; 48 hours after Friday 16:00 it is not sent.
 
 ## The Monday update and the afternoon bundle (26 Dec 2026)
 

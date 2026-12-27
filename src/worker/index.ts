@@ -136,6 +136,7 @@ import {
 import { handleGetPartnerProfile, handlePutPartnerProfile } from "./services/partnerProfile";
 import { handleGetRequestAttachment, handleFinishOriginalAsk, handleGetWebPropertyChange, handleMaterialsAdded, handleResendPreview, handleReingestStoredEmail, handleSetWorkKindRule, handleWorkKindRules } from "./services/webPropertyChange";
 import { handleDeveloperChanges, handleDeveloperEmail, handleDeveloperGateAlarmTest, handleDeveloperHandBack, handleDeveloperOutsideEmailTest, handleDeveloperTakeover } from "./services/developerDirection";
+import { handleTailFinding } from "./services/tailFinding";
 import { handleListWebProperties } from "./services/webPropertyRegistry";
 import { handlePendingSecretHandoffs, handleSecretHandoffStored } from "./services/secretHandoff";
 import { handleGetWorkCardFile, handleListWorkCardFiles, handlePutWorkCardFile } from "./services/workCardFiles";
@@ -1246,6 +1247,8 @@ const router = new Router()
   .post("/api/work-cards/:id/finish-original-ask", handleFinishOriginalAsk)
   // #363 (0301): the developer's work instruction, entered by her partner tail as the Mac's own identity. Changes only.
   .post("/api/work-cards/:id/developer-changes", handleDeveloperChanges)
+  // 26 Dec 2026: the partner tail hands Wren a finding instead of emailing the owner. The Mac's own identity only.
+  .post("/api/chiefs/tail-finding", handleTailFinding)
   .post("/api/work-cards/:id/developer-email", handleDeveloperEmail)
   .post("/api/work-cards/:id/developer-takeover", handleDeveloperTakeover)
   .post("/api/work-cards/:id/developer-hand-back", handleDeveloperHandBack)

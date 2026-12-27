@@ -140,7 +140,7 @@ describe("the gate alarm, tripped on purpose", () => {
     expect(await second.json()).toMatchObject({ ok: false, sent_now: false, sent_ever: 1 });
     expect(resend).toHaveLength(1);
     expect([resend[0]!.to].flat()).toEqual([...DEVELOPER_ALARM_TO]);
-    expect(resend[0]!.subject).toMatch(/^🔴 STUCK — NEEDS YOU: .*TEST: /);
+    expect(resend[0]!.subject).toMatch(/^TEST 🔴 STUCK — NEEDS YOU: /);
     expect(resend[0]!.text).toContain("nothing is broken");
     expect(await cards()).toBe(before);
     await alarmGateUnreadable(env, "unsubscribe_link", new Error("a real one"));

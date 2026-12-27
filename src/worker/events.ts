@@ -44,3 +44,15 @@ export function eventStatement(env: Env, input: AppendEventInput, options?: { af
   );
   return { id, statement };
 }
+
+/**
+ * AN EVENT AS A ONCE-ONLY CLAIM: the caller names the id, and only the first writer of that id wins. It is how two
+ * ticks at the same moment send one email, and how a finding asked twice is filed once. False when it was already there.
+ */
+export async function claimEvent(env: Env, id: string, input: AppendEventInput): Promise<boolean> {
+  const out = await env.WP_OS_DB.prepare(
+    `INSERT OR IGNORE INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+  ).bind(id, input.eventType, input.actorType, input.actorId, input.objectType, input.objectId, input.firmScope ?? "west-peek", JSON.stringify(input.payload ?? {})).run();
+  return (out.meta?.changes ?? 0) > 0;
+}
