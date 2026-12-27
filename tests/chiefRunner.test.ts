@@ -163,6 +163,23 @@ describe("chief runner", () => {
     expect(readChiefRunBudget()({ ...result, num_turns: 41 })).toBe("The session reached its turn limit.");
   });
 
+  it("lets a long session finish: text it re-reads counts a tenth, fresh text counts in full", () => {
+    const turn = (id: number, usage: Record<string, number>) =>
+      ({ type: "assistant", message: { id: `t${id}`, usage: { input_tokens: 10, output_tokens: 1_000, ...usage } } });
+    const stopsAt = (usage: Record<string, number>, options = {}) => {
+      const budget = readChiefRunBudget(options);
+      for (let i = 1; i <= 40; i += 1) if (budget(turn(i, usage))) return i;
+      return null;
+    };
+    // 40 turns that each re-read 60,000 tokens: stopped at turn 17 before, finishes now.
+    expect(stopsAt({ cache_read_input_tokens: 60_000 })).toBeNull();
+    // Still capped: a session re-reading far too much, or writing that much fresh text, stops.
+    expect(stopsAt({ cache_read_input_tokens: 600_000 })).toBe(17);
+    expect(stopsAt({ cache_creation_input_tokens: 60_000 })).toBe(17);
+    // A helper's own limit was set with re-reads in full, and stays so.
+    expect(stopsAt({ cache_read_input_tokens: 600_000 }, { maxTokens: 12_000_000, rereadWeight: 1 })).toBe(20);
+  });
+
   const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" } };
   const result = (reply: string) => JSON.stringify({
     status: "ok", reply, asks: [{ words: "Fixture", status: "DONE" }],
