@@ -309,8 +309,11 @@ server.registerTool("browser_read", {
 
 // The click/type tool exists when a listed site allows actions or the turn may change things (browser.mjs
 // actToolOffered); the Mac refuses it on any page whose site is Read only, and off a public page's ordinary moves.
+// The check before a turn (tools-probe.mjs, argument "probe") only lists the tools: it spends none of the session's calls.
 let sites = null;
-try { sites = await callChiefTool(socket, "browser_sites", {}); } catch { sites = null; }
+if (process.argv[3] !== "probe") {
+  try { sites = await callChiefTool(socket, "browser_sites", {}); } catch { sites = null; }
+}
 if (actToolOffered(sites)) {
   server.registerTool("browser_act", {
     description: "One action on the open page: click, type (value), select (value) or press (value, a key). target is {role, name} (preferred), {label} or {text}, matching exactly one element. effect says what it does in the world: ordinary (navigating, searching, sorting, drafting), send, post, pay, delete, accept_terms or account_settings. Anything but ordinary, and every action on an Ask-me-first site, requires partner confirmation. Paying, card inputs, payment iframes, passwords, and CAPTCHAs are hard stops. Say what you are doing in what.",
