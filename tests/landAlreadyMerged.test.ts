@@ -218,7 +218,7 @@ describe("a land job the Mac never picked up, on a PR already merged", () => {
     await tick();
     const after = await card(id);
     expect(after.state).not.toBe("DONE");
-    expect(String(after.block_stopped ?? ""), "the wait names the Mac").toMatch(/Mac/);
+    expect(String(after.block_context ?? ""), "it waits for the Mac, and is released when the Mac is back").toContain("MAC_ASLEEP");
     expect(saidLive()).toHaveLength(0);
   });
 });

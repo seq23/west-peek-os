@@ -134,5 +134,5 @@ export function landOne(input: {
   jobDir: string;
   ctx: { land?: Record<string, unknown>; progress?: (line: string) => void; signal?: AbortSignal };
   job: { property_host?: string | null; card?: { id?: string | null } | null };
-  read?: (input: unknown) => Promise<LandingReading>;
+  read?: (input: Parameters<typeof landingReads>[0]) => Promise<LandingReading>;
 }): Promise<{ ok: boolean; output?: string; merge_sha?: string; reason?: string; waits_seconds?: number }>;
