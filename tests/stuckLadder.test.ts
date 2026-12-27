@@ -198,7 +198,9 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
     await tick(MINUTE);
     await tick(2 * MINUTE);
     expect((await events("work_card.stuck_chief_handed", c.id)).filter((h) => h.to === "aie_wren")).toEqual([]);
-    expect(asks()).toHaveLength(1);
+    // A miss names the card's own trail, so a red run says which step did not happen.
+    const trail = await env.WP_OS_DB.prepare("SELECT event_type, payload_json FROM event_record WHERE object_id = ?1 OR event_type = 'work_sweep.stuck_alarms_failed'").bind(c.id).all();
+    expect(asks(), JSON.stringify(trail.results)).toHaveLength(1);
   });
 
   it("Wren's turn getting stuck ends her step early and sends nothing of its own", async () => {
