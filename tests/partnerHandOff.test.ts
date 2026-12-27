@@ -31,6 +31,7 @@ import {
 import { handOffEmail, trailLine } from "../src/shared/work/handOffEmail";
 import { ackMessage } from "../src/client/pages/NotificationsPage";
 import { trailSentence } from "../src/shared/work/cardTimeline";
+import { seeHeld } from "./helpers/ownerPage";
 // A plain "yes" NOTE to Porter's question is read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -48,7 +49,8 @@ const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${
 
 let t: TestDb;
 let env: Env;
-const sent: Array<{ to: string[]; cc: string[] | undefined; subject: string; text: string; headers: Record<string, string> }> = [];
+const sent: Array<{ to: string[]; cc: string[] | undefined; subject: string; text: string; headers: Record<string, string>; held?: true }> = [];
+seeHeld((n) => sent.push({ to: [n.to], cc: undefined, subject: n.subject, text: n.text, headers: {}, held: n.held }));
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -322,6 +324,7 @@ describe("a hand-off through the route, on a card with three prior notices", () 
     sent.length = 0;
     const c = await card(id);
     await sendOrPreview(env, {
+      kind: "approval_request",
       to: SCOOTER,
       email: { employee: "Porter", what: "preview ready", tldr: "Preview ready.", sections: [{ label: "Preview", bullets: ["link"] }, { label: "The card", bullets: ["card"] }], details: null },
       objectType: "work_card",
@@ -343,6 +346,7 @@ describe("a hand-off through the route, on a card with three prior notices", () 
     // An explicit "cc Sequoia" from the primary still works as before.
     await env.WP_OS_DB.prepare("UPDATE work_card SET cc_emails = ?2 WHERE id = ?1").bind(id, JSON.stringify([SEQUOIA])).run();
     await sendOrPreview(env, {
+      kind: "approval_request",
       to: SCOOTER,
       email: { employee: "Porter", what: "preview ready", tldr: "Preview ready.", sections: [{ label: "Preview", bullets: ["link"] }, { label: "The card", bullets: ["card"] }], details: null },
       objectType: "work_card",
@@ -640,6 +644,7 @@ describe("unsure → Porter asks once; 'yes' performs it", () => {
     await replyFrom(SEQUOIA, "Scooter should probably own this", previewThread);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toEqual([SEQUOIA]);
+    expect(sent[0]!.held, "a question only she can answer is emailed, not held").toBeUndefined();
     expect(sent[0]!.text).toContain("Did you mean hand this card to Scooter? Reply 'yes' and I will.");
     let c = await card(id);
     expect(c.requested_by_email).toBe(SEQUOIA);

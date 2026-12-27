@@ -12,6 +12,7 @@ import { PREVIEW_ENV_KEY } from "../src/worker/effects/emailTransport";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { STOP_LINE } from "../src/worker/services/outsideStop";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
+import { seeHeld } from "./helpers/ownerPage";
 
 vi.mock("../src/worker/services/chiefAccounts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/worker/services/chiefAccounts")>(),
@@ -38,6 +39,7 @@ let env: Env;
 let patches: unknown[];
 let sends: { raw: string; threadId: string }[];
 let notices: { text: string; to: string[]; subject: string }[];
+seeHeld((n) => notices.push({ to: [n.to], subject: n.subject, text: n.text }));
 
 beforeAll(async () => { db = await createTestDb(); });
 afterAll(async () => { setBothReader(null); vi.unstubAllGlobals(); await disposeTestDb(db); });

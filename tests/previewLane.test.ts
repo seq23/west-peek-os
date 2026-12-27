@@ -529,6 +529,7 @@ describe("Walker's Monday email to Scooter", () => {
       .first<{ n: number }>();
 
     const out = await sendOrPreview(env, {
+      kind: "approval_request",
       to: SCOOTER_EMAIL,
       email: {
         employee: "Walker",
@@ -563,6 +564,7 @@ describe("Walker's Monday email to Scooter", () => {
     const sent: Sent[] = [];
     captureFetch(sent);
     const out = await sendOrPreview(env, {
+      kind: "approval_request",
       to: "jordan@producer.example",
       email: {
         employee: "Walker",

@@ -29,6 +29,7 @@ import { plainTitle } from "../../shared/work/siteChange";
 import { confirmsOf } from "../../shared/intake/replyMeaning";
 import { readInbound } from "./inboundRead";
 import type { Reader } from "./partnerUnderstood";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
 
 /**
  * HAND A CARD TO THE OTHER PARTNER, AND TAKE IT BACK (owner, 23 Sep 2026; migration 0241).
@@ -158,6 +159,8 @@ export async function changeOwnership(
    */
   const cc = oldPrimary && oldPrimary.firmUserId !== primary.firmUserId ? [oldPrimary.email] : [];
   const out = await sendPartnerEmail(env, {
+    // A confirmation of the mover's own move. A hand-off or take-back copies the other partner, so it is never held.
+    kind: "progress",
     to: primary.email,
     ...(cc.length ? { cc } : {}),
     email,
@@ -292,7 +295,7 @@ export async function ownershipFromWords(
   const question = handOffQuestion(intent.to);
   let token: string | null = null;
   if (input.via === "REPLY") {
-    const sent = await tellPartner(env, { cardId: card.id, to: writer, label: "One question", line: question, subjectTail: `hand to ${intent.to.firstName}?`, onThread: input.ackOnThread ?? null });
+    const sent = await tellPartner(env, { kind: "partner_message", cardId: card.id, to: writer, label: "One question", line: question, subjectTail: `hand to ${intent.to.firstName}?`, onThread: input.ackOnThread ?? null });
     token = sent.threadToken ?? null;
   }
   await appendEvent(env, {
@@ -344,11 +347,12 @@ async function resolveQuestion(env: Env, card: CardRow, actorId: string, how: st
 /** One line from Porter to a partner, on their own thread, in the exec format. */
 export async function tellPartner(
   env: Env,
-  input: { cardId: string; to: Partner; label: string; line: string; subjectTail: string; onThread?: string | null },
+  input: { kind: OwnerMailKind; cardId: string; to: Partner; label: string; line: string; subjectTail: string; onThread?: string | null },
 ): Promise<{ sent: boolean; threadToken?: string | null }> {
   const card = await readCard(env, input.cardId);
   if (!card) return { sent: false };
   return sendPartnerEmail(env, {
+    kind: input.kind,
     to: input.to.email,
     email: {
       employee: "Porter",

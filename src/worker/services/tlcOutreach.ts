@@ -971,6 +971,7 @@ export async function notifyPendingDraftForApproval(
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:680px"><p>Review and approve this external TLC email to <strong>${esc(draft.brand)}</strong> in the <a href="${TLC_DRAFTS_QUEUE_URL}">Drafts Queue</a>.</p><pre style="white-space:pre-wrap;font-family:inherit;background:#f7f7f7;padding:12px;border-radius:6px">${esc(formatted.block)}</pre><p><a href="${TLC_DRAFTS_QUEUE_URL}">Open Drafts Queue</a></p></div>`;
   return sendPartnerEmail(env, {
+    kind: "approval_request",
     to: opts.to ?? TLC_OWNER.email,
     ...(opts.cc?.length ? { cc: opts.cc } : {}),
     email: {

@@ -11,7 +11,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
-    setupFiles: ["tests/setup/askReading.ts"],
+    setupFiles: ["tests/setup/askReading.ts", "tests/setup/ownerHeld.ts"],
     testTimeout: 60_000,
     hookTimeout: 60_000,
     /**

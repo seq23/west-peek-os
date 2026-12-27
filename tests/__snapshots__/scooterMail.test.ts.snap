@@ -1,0 +1,188 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`every notice to Scooter is the same before and after the gate > one-partner notes, both-partner notes and plain letters reach him word for word 1`] = `
+[
+  {
+    "from": "Walker · West Peek <walker@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Walker: got it, on it",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Walker · West Peek <walker@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Walker: your site change is being built",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Walker · West Peek <walker@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Walker: which photo should go first?",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Walker · West Peek <walker@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Walker: your site change stopped",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Walker · West Peek <walker@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Walker: a note from Walker",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Walker · West Peek <walker@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Walker: your site change is live",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Walker, Scooter's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Wren · West Peek <wren@joinwestpeek.com>",
+    "heIsOn": "to",
+    "html": "<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1a1a1a;background:#ffffff;max-width:640px;padding:16px"><p style="margin:0 0 16px"><strong>TL;DR:</strong> A test note.</p>
+<p style="margin:14px 0 4px"><strong>What to know</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">One line.</li></ul>
+<p style="margin:14px 0 4px"><strong>Your call</strong></p><ul style="margin:0 0 0 18px;padding:0"><li style="margin:2px 0">Nothing.</li></ul>
+<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0">
+<p style="margin:0;color:#555;font-size:13px">— Wren, Sequoia's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Wren: what happened today",
+    "text": "**TL;DR:** A test note.
+
+**What to know**
+• One line.
+
+**Your call**
+• Nothing.
+
+— Wren, Sequoia's Chief of Staff. Replies go to os@joinwestpeek.com — we don't check individual inboxes.",
+  },
+  {
+    "from": "Wren · West Peek <wren@joinwestpeek.com>",
+    "heIsOn": "to",
+    "headers": {
+      "In-Reply-To": "<<id>@joinwestpeek.com>",
+      "References": "<<id>@joinwestpeek.com>",
+    },
+    "html": "<div style="font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#141311;max-width:620px"><p style="margin:0 0 14px">The new page for the site is built and checked on the preview link.</p><p style="margin:0 0 14px">The contact form sends, the photos load on a phone and on a laptop, and nothing else on the site changed.</p><p style="margin:0 0 14px">It goes live once the checks pass, and you will get the live address then.</p><p style="margin:0 0 14px">— Wren</p></div>",
+    "reply_to": "os@joinwestpeek.com",
+    "subject": "Where the site stands",
+    "text": "The new page for the site is built and checked on the preview link.
+
+The contact form sends, the photos load on a phone and on a laptop, and nothing else on the site changed.
+
+It goes live once the checks pass, and you will get the live address then.
+
+— Wren",
+  },
+]
+`;

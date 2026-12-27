@@ -1235,6 +1235,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const email = gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
   const replyOnThread = await threadRootFor(env, row.card_id);
   const result = await sendOrPreview(env, {
+    kind: "receipt",
     to: partner.email,
     email,
     objectType: "work_card",

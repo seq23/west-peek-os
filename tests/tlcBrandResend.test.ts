@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub, type FakeMessage } from "./helpers/gmailMailbox";
+import { heldForOwner } from "./helpers/ownerPage";
 import type { Env } from "../src/worker/env";
 import { contentHashes, recordBrandMail, recordBrandReplyText } from "../src/worker/services/learningClub";
 import { applyBrandReplyApproval, resendUnanswered, RESEND_SETTING_PREFIX, type ReplyDrafter, type ResendOrder } from "../src/worker/services/tlcBrandReply";
@@ -149,11 +150,11 @@ describe("the same email again, once, after 7 quiet days, on her word", () => {
     expect(done.state).toBe("SENT");
     const resent = JSON.parse((await env.WP_OS_DB.prepare("SELECT payload_json FROM external_effect_request WHERE id = ?1 AND state = 'EXECUTED'").bind(done.effect_request_id).first<{ payload_json: string }>())!.payload_json);
     expect(resent).toMatchObject({ subject: a.payload.subject, text: a.payload.text, cc: ["lee@quietco.example"], attachments: [{ filename: "partner levels.pdf", content: btoa("%PDF-1.4 the sheet that went") }] });
-    // Her approval of this one follow-up is the card's decision, in her words; and she is told it went.
+    // Her approval of this one follow-up is the card's decision, in her words; that it went is noted on the OS page, not emailed.
     const decided = await env.WP_OS_DB.prepare("SELECT d.note FROM approval_decision d JOIN approval_card c ON c.id = d.approval_card_id WHERE c.object_id = ?1").bind(done.effect_request_id).first<{ note: string }>();
     expect(decided?.note).toContain("Her words, 13 Nov");
-    const told = toUs.find((m) => m.subject.includes("Quiet Co follow-up, sent"))!;
-    expect(told.to).toBe(SEQUOIA);
+    expect((await heldForOwner(env)).find((n) => n.title.includes("Quiet Co follow-up, sent"))).toMatchObject({ lane: "page", kind: "confirmation" });
+    expect(toUs.some((m) => m.subject.includes("Quiet Co follow-up, sent"))).toBe(false);
     await resendUnanswered(env, days(8), "west-peek", true);
     await resendUnanswered(env, days(30), "west-peek", true);
     expect(toBrand).toHaveLength(1);
@@ -196,10 +197,10 @@ describe("the same email again, once, after 7 quiet days, on her word", () => {
     expect(await resendUnanswered(env, days(7), "west-peek", true)).toContain("NAMED STOP [RESEND_BRAND_WROTE] Guess Co");
     expect(toBrand).toHaveLength(0);
     expect(await order(a.id)).toMatchObject({ state: "STOPPED", reason: expect.stringContaining("NAMED STOP [RESEND_BRAND_WROTE]") });
-    const alarm = toUs.find((m) => m.subject.includes("Guess Co follow-up NOT sent"))!;
-    expect(alarm.to).toBe(SEQUOIA);
-    expect(alarm.text).toContain("Nothing went to Guess Co");
-    expect(alarm.text).toContain("A newer message from the brand is in your mailbox");
+    const note = (await heldForOwner(env)).find((n) => n.title.includes("Guess Co follow-up NOT sent"))!;
+    expect(note).toMatchObject({ lane: "page", kind: "stuck_note" });
+    expect(note.body).toContain("Nothing went to Guess Co");
+    expect(note.body).toContain("A newer message from the brand is in your mailbox");
   });
 
   it("the brand's conversation is gone from her mailbox on the day: STOPPED, nothing sent, she is told", async () => {
@@ -207,7 +208,7 @@ describe("the same email again, once, after 7 quiet days, on her word", () => {
     notInMailbox.add("tld_gone@brand.example");
     expect(await resendUnanswered(env, days(7), "west-peek", true)).toContain("NAMED STOP [TLC_BRAND_THREAD_NOT_FOUND] Gone Co");
     expect(toBrand).toHaveLength(0);
-    expect(toUs.some((m) => m.subject.includes("Gone Co follow-up NOT sent"))).toBe(true);
+    expect((await heldForOwner(env)).some((n) => n.title.includes("Gone Co follow-up NOT sent"))).toBe(true);
     expect((await order(a.id)).state).toBe("STOPPED");
     // A stopped order is finished: the conversation coming back later sends nothing.
     notInMailbox = new Set();

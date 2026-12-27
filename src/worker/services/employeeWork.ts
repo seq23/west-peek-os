@@ -494,6 +494,7 @@ export async function handOver(
   if (!to) return;
   try {
     await sendOrPreview(env, {
+      kind: card.requested_by_email ? "request_result" : "finished_work",
       to,
       email: {
         employee: input.employee,

@@ -364,6 +364,7 @@ export async function handleDeveloperEmail(ctx: RouteContext): Promise<Response>
     return json({ error: "preview_would_drop", detail: "this card holds its emails for a preview first, and a preview carries neither attachments nor the reply under his message; send without them, or clear the card's Show me first" }, { status: 409 });
   }
   const out = await sendOrPreview(ctx.env, {
+    kind: "request_result",
     to,
     ...(cc.length ? { cc } : {}),
     email: { employee: card.employee ?? "Porter", what: card.title, tldr: subject, sections: [], laidOut: { subject, text, html } },

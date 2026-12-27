@@ -211,6 +211,7 @@ export async function sendDraftNotice(env: Env, now: Date, firmScope = "west-pee
     return `this week: no draft waits for her; no email (hands-off mode), recorded as ${ref}`;
   }
   const sent = await emailOwner(env, {
+    kind: "approval_request",
     employee: "Wynn",
     email: {
       what: `TLC: this week's brands, ${all.length} to approve · ${ref}`,
@@ -276,6 +277,7 @@ async function sendCatchUpNotice(env: Env, now: Date, firmScope: string): Promis
   const { emailOwner, brandGateFor } = await import("./learningClub");
   const off = sendingOffLine(await brandGateFor(env));
   const sent = await emailOwner(env, {
+    kind: "approval_request",
     employee: "Wynn",
     email: {
       what: `TLC: this week's brands, ${all.length} to approve · ${ref}`,
@@ -477,6 +479,7 @@ export async function applyTlcDraftReply(
   const rootCount = root ? (JSON.parse(root.items_json) as unknown[]).length : waiting.length;
   const thread = await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_type = 'tlc_drip' AND object_id = ?1 ORDER BY created_at LIMIT 1").bind(rootRef).first<{ token: string }>().catch(() => null);
   await emailOwner(env, {
+    kind: "approval_request",
     employee: "Wynn",
     email: {
       what: `TLC: this week's brands, ${rootCount} to approve · ${rootRef}`,
@@ -557,6 +560,7 @@ export async function repairLeakedDrafts(env: Env, now: Date, firmScope = "west-
     const listed = listOf(waiting);
     const thread = await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_type = 'tlc_drip' AND object_id = ?1 ORDER BY created_at LIMIT 1").bind(rootRef).first<{ token: string }>().catch(() => null);
     await emailOwner(env, {
+      kind: "approval_request",
       employee: "Wynn",
       email: {
         what: `TLC: ${waiting.length} brand draft${waiting.length === 1 ? "" : "s"} for the Learning Club page · ${rootRef}`,

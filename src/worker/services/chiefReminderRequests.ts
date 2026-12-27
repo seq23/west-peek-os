@@ -81,6 +81,7 @@ export async function readChiefReminderReply(env: Env, input: {
   if (!stopped) return null;
 
   const confirmation = await sendOrPreview(env, {
+    kind: "confirmation",
     to: actor.email, cardAsked: null, objectType: "chief_reminder_setting", objectId: chiefId, firmScope: HOME_FIRM_SCOPE,
     actorId: chiefId, answering: { messageId: input.messageId, references: input.references },
     replyOnThread: thread.to_address === actor.email ? thread.token : null,

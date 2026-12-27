@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { firstRead, replyIntent } from "./helpers/aiShapes";
 import type { Env } from "../src/worker/env";
+import { seeHeld } from "./helpers/ownerPage";
 
 /*
  * ONE CHIEF READ PER NEW EMAIL (13 Dec 2026, her words: "i thought walker and wren checked every email to os@ first?!").
@@ -29,6 +30,7 @@ const { threadReference } = await import("../src/shared/email/thread");
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, text: n.text }));
 const SCOOTER = "scooter@westpeek.ventures";
 const ASK = "book the hall for the March dinner";
 const both = (o: Parameters<typeof replyIntent>[0], first: string | null = firstRead({ asks: [ASK], holds: ["nothing signed yet"] })) => () =>

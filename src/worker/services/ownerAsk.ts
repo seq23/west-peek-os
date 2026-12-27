@@ -13,8 +13,8 @@ import { readStructured, structuredOutput } from "../ai/structuredOutput";
 import type { Env } from "../env";
 
 export const OWNER_ASK_PURPOSE = "chief_owner_ask_read";
-/** What still reaches her. Nothing else does. */
-const REACHES_HER = {
+/** What still reaches her. Nothing else does. The send gate (ownerMailGate.ts) reads notes against this list too. */
+export const REACHES_HER = {
   money_or_deleting: "spending, paying, buying or moving money, or deleting live records",
   sign_in_or_code: "a sign-in, password, verification code, key or account access only she has",
   legal_or_lp_brokerage: "a legal decision, or an email to a limited partner or about brokerage",

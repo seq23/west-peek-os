@@ -112,6 +112,7 @@ export async function requestChiefApproval(env: Env, input: ApprovalRequest, now
   const noun = (input.action as { correspondence?: unknown } | null)?.correspondence ? "new email" : "reply";
   const previewText = laidOut ? `${name} asks you to approve this exact ${noun}. Review and approve, or decline: ${link}\n\n${laidOut.block}` : "";
   const out = await sendPartnerEmail(env, {
+    kind: "approval_request",
     to: approver.email, objectType: "chief_action_approval", objectId: id, firmScope: "west-peek", actorId: input.chief,
     ...(preview ? { externalEmailApproval: preview } : {}),
     events: { sent: "chief.approval_emailed", notSent: "chief.approval_not_emailed" },

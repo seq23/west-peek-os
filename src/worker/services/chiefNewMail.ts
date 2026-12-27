@@ -122,6 +122,7 @@ export async function tellPartner(env: Env, row: NewMailRow, mail: { from: strin
   const seat = chiefSessionFor(row.chief_id);
   if (!seat) return;
   await sendOrPreview(env, {
+    kind: "daily_note",
     to: seat.principal.email, cardAsked: null, objectType: "chief_new_mail_sent", objectId: row.effect_id, firmScope: HOME_FIRM_SCOPE, actorId: row.chief_id,
     finished: true,
     events: { sent: "chief.new_mail_note_sent", notSent: "chief.new_mail_note_not_sent" },

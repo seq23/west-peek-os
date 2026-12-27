@@ -18,6 +18,7 @@ import { claimOutsideOnce, wordsKey } from "../src/worker/services/outsideOnce";
 import { PREVIEW_ENV_KEY } from "../src/worker/effects/emailTransport";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { heldForOwner } from "./helpers/ownerPage";
 import { asksUsToStop, handleOutsideLeave, hasAskedToStop, STOP_LINE } from "../src/worker/services/outsideStop";
 import { footerAtSend, outsideBody } from "../src/worker/services/outsideFooter";
 import { brandMailRefusal } from "../src/worker/services/tlcSendGuard";
@@ -183,11 +184,14 @@ describe("the first of a kind waits for a tap, then it goes and is logged", () =
     expect(sentTo(to)).toHaveLength(1);
     expect(sentTo(to)[0]!.text).toContain("Wren, an AI");
     expect(sentTo(to)[0]!.text).toContain(`sent this for ${owner.firstName}.`);
-    const note = sentTo(owner.email).find((m) => m.text.includes(to));
-    expect(note?.text).toContain("https://os.joinwestpeek.com");
+    // "I sent this" and the evening list are on her OS page, not in her inbox (26 Dec 2026).
+    expect(sentTo(owner.email).filter((m) => m.text.includes(to))).toHaveLength(0);
+    const note = (await heldForOwner(env)).find((h) => h.body.includes(to));
+    expect(note?.body).toContain("https://os.joinwestpeek.com");
     notices = [];
     await sendTodaysSentNotes(env, new Date());
-    expect(sentTo(owner.email).some((m) => m.text.includes(`To ${to}: Tuesday (auto-sent)`))).toBe(true);
+    expect(sentTo(owner.email).some((m) => m.text.includes(`To ${to}: Tuesday (auto-sent)`))).toBe(false);
+    expect((await heldForOwner(env)).some((h) => h.body.includes(`To ${to}: Tuesday (auto-sent)`))).toBe(true);
   });
 });
 

@@ -225,6 +225,7 @@ describe("the roster is the list", () => {
     for (const name of ["Porter", "Walker", "Wren"]) {
       wire.length = 0;
       const out = await sendPartnerEmail(env, {
+        kind: "approval_request",
         to: SCOOTER,
         email: {
           employee: name,
@@ -246,6 +247,7 @@ describe("the roster is the list", () => {
 
   it("refuses rather than falling back to the firm when the sender cannot be resolved", async () => {
     const out = await sendPartnerEmail(env, {
+      kind: "approval_request",
       to: SCOOTER,
       email: {
         employee: "Prestn",

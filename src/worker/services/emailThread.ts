@@ -1154,7 +1154,7 @@ async function tellPartnerAboutClosedCard(env: Env, card: ClosedCardRow, partner
     why === "build"
       ? `Your email came in as a reply to an older job ("${job}") that is already closed, so nothing started from it. To start it, send the same message as a new email to os@joinwestpeek.com (not a reply), and ${chiefOfStaffFor(partner.fullName)} will read it and get it to the right person. Sequoia has a copy too.`
       : `Your email came in as a reply to an older job ("${job}") that is already closed, and we could not answer it from that job, so Sequoia has it and will reply. If it is a new request, send it as a new email to os@joinwestpeek.com (not a reply) and it will start right away.`;
-  await (await import("./handOff")).tellPartner(env, { cardId: card.id, to: partner, label: why === "build" ? "Not started yet" : "One question", line, subjectTail: why === "build" ? "send as a new email" : "with Sequoia", onThread: thread.token });
+  await (await import("./handOff")).tellPartner(env, { kind: "request_unplaced", cardId: card.id, to: partner, label: why === "build" ? "Not started yet" : "One question", line, subjectTail: why === "build" ? "send as a new email" : "with Sequoia", onThread: thread.token });
 }
 
 /** The marker a relayed partner-message reply carries on its card; the dedupe reads it. */
@@ -1200,6 +1200,7 @@ async function relayPartnerMessageReply(
     const what = `${replier.firstName} replied to your note`;
     const lines = written.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const out = await sendOrPreview(env, {
+      kind: "partner_message",
       to: relayTo.email,
       email: {
         employee,
@@ -1272,6 +1273,7 @@ async function sendClosedCardAnswer(
   const what = `answered — ${card.title.slice(0, 60)}`;
 
   const out = await sendOrPreview(env, {
+    kind: "request_result",
     to,
     email: {
       employee: routed.employeeName,

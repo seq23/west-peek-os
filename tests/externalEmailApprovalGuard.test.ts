@@ -112,6 +112,7 @@ describe("Mandatory External-Email Approval Hard Gate", () => {
     // 1. Missing prefix in sendPartnerEmail throws hard error and sends nothing
     await expect(
       sendPartnerEmail(env, {
+        kind: "approval_request",
         to: SEQUOIA,
         objectType: "tlc_drip_message",
         objectId: "tdm_bad_1",
@@ -135,6 +136,7 @@ describe("Mandatory External-Email Approval Hard Gate", () => {
     // 2. Truncated body in sendPartnersLetter throws hard error and sends nothing
     await expect(
       sendPartnersLetter(env, {
+        kind: "approval_request",
         to: [SEQUOIA],
         employee: "Wynn",
         subject: formatted.subject,
@@ -149,6 +151,7 @@ describe("Mandatory External-Email Approval Hard Gate", () => {
 
     // 3. Valid external-email approval passes and sends to Sequoia
     const okRes = await sendPartnerEmail(env, {
+      kind: "approval_request",
       to: SEQUOIA,
       objectType: "tlc_drip_message",
       objectId: "tdm_good_1",
@@ -174,6 +177,7 @@ describe("Mandatory External-Email Approval Hard Gate", () => {
     // 4. Internal non-external partner email (Wren) is completely unaffected
     sends.length = 0;
     const internalRes = await sendPartnerEmail(env, {
+      kind: "approval_request",
       to: SEQUOIA,
       objectType: "work_card",
       objectId: "wc_internal_1",

@@ -4,6 +4,14 @@ import type { Env } from "../src/worker/env";
 import { TLC_ALTERNATIVES, topicsEmail, topicsEmailProblems, type TopicsEmailAlternative, type TopicsEmailPick } from "../src/shared/tlc/learningClub";
 import { openTopicsCard, runTlcCard } from "../src/worker/services/learningClub";
 import { sweepOnce } from "../src/worker/services/workSweep";
+import { heldForOwner } from "./helpers/ownerPage";
+
+// The topics note is held off the owner's inbox, so what the send door was handed is where the PDFs are proved.
+const door = vi.hoisted(() => [] as Array<{ to: string; attachments?: Array<{ filename: string; content: string; contentType?: string }> }>);
+vi.mock("../src/worker/services/execEmail", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/worker/services/execEmail")>();
+  return { ...real, sendPartnerEmail: (env: Env, input: Parameters<typeof real.sendPartnerEmail>[1]) => { door.push(input as never); return real.sendPartnerEmail(env, input); } };
+});
 
 /**
  * PARKER'S TOPICS EMAIL (owner, 22 Oct 2026). What has to be true:
@@ -137,29 +145,19 @@ describe("the topics card in the database", () => {
       ["2027-02", "Fragrance Lab", "TOPIC_PROPOSED"],
       ["2027-03", "AI Tools for Your Work", "TOPIC_PROPOSED"],
     ]);
-    // TLC mail goes to Sequoia and nobody else (owner, 22 Oct 2026).
-    expect(sends).toHaveLength(1);
-    for (const raw of sends) {
-      const body = JSON.parse(raw) as { to: string | string[]; cc?: string[]; text: string; attachments?: Array<{ filename: string; content: string; content_type?: string; contentType?: string }> };
-      expect([body.to].flat()).toEqual(["sequoia@westpeek.ventures"]);
-      expect(body.cc ?? []).toEqual([]);
-      expect(raw).not.toMatch(/scooter@/i);
-      for (const m of ["January 2027: Zero-Proof Home Bar", "February 2027: Fragrance Lab", "March 2027: AI Tools for Your Work"]) expect(body.text).toContain(m);
-      for (const l of "ABCDEFGHI") expect(body.text).toContain(`Alternative ${l} (Brands spending now): a one-line reason. Brands that would pay: Brand One, Brand Two.`);
-      expect(body.text).toContain("/api/tlc/events/tlc_2027-01/onepager");
-      expect(body.text).not.toMatch(/reject|not picked|ruled out/i);
-      // Rendered PDFs, never the page's HTML source (22 Oct 2026: the partners opened files of code).
-      expect(body.attachments?.map((a) => a.filename)).toEqual([
-        "TLC January 2027 - Zero-Proof Home Bar - brand pitch.pdf", "TLC January 2027 - Zero-Proof Home Bar - internal one-pager.pdf",
-        "TLC February 2027 - Fragrance Lab - brand pitch.pdf", "TLC February 2027 - Fragrance Lab - internal one-pager.pdf",
-        "TLC March 2027 - AI Tools for Your Work - brand pitch.pdf", "TLC March 2027 - AI Tools for Your Work - internal one-pager.pdf",
-      ]);
-      for (const a of body.attachments!) {
-        expect(a.content_type ?? a.contentType).toBe("application/pdf");
-        const bytes = Buffer.from(a.content, "base64").toString("latin1");
-        expect(bytes.startsWith("%PDF-")).toBe(true);
-        expect(bytes).not.toMatch(/<html|<div|<!doctype|style=/i);
-      }
-    }
+    // A topic pick is reversible, so it is held on the OS page for the owner and emailed to nobody (26 Dec 2026).
+    expect(sends).toEqual([]);
+    const held = await heldForOwner(env);
+    expect(held.map((h) => `${h.lane}:${h.kind}`)).toEqual(["page:progress"]);
+    const note = held[0]!.body;
+    for (const m of ["January 2027: Zero-Proof Home Bar", "February 2027: Fragrance Lab", "March 2027: AI Tools for Your Work"]) expect(note).toContain(m);
+    for (const l of "ABCDEFGHI") expect(note).toContain(`Alternative ${l} (Brands spending now): a one-line reason. Brands that would pay: Brand One, Brand Two.`);
+    expect(note).toContain("/api/tlc/events/tlc_2027-01/onepager");
+    expect(note).not.toMatch(/reject|not picked|ruled out/i);
+    expect(note).toContain("/api/tlc/events/tlc_2027-01/onepager?doc=pitch");
+    // Nothing on the page claims a file or an email reply that is not there.
+    expect(note).toContain("To answer, add a note on the card.");
+    expect(note).not.toMatch(/attached as PDFs|Reply "no"/i);
+    expect(door).toEqual([]);
   });
 });

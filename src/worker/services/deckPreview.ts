@@ -391,6 +391,7 @@ export async function sendRound(env: Env, previewId: string, opts: { answering?:
   if ((claimed.meta?.changes ?? 0) === 0) return { sent: false, reason: ROUND_BEING_SENT };
   const ans = answerable(opts.answering);
   const out = await sendPartnersLetter(env, {
+    kind: "fund_deck",
     to: previewRecipients(), employee: DECK_OWNER, subject: ans?.subject ?? roundSubject(p), text: roundEmailText(p, await roundContext(env, p)),
     objectType: "deck_preview", objectId: p.id, firmScope: p.firm_scope, ...(ans ? { answering: ans.answering } : {}),
   });
@@ -474,6 +475,7 @@ async function replyOnThread(env: Env, p: PreviewRow, body: string, opts: { atta
   if (!ans && !p.thread_token) return false;
   const was = ans ? null : await env.WP_OS_DB.prepare("SELECT subject FROM email_thread WHERE token = ?1").bind(p.thread_token).first<{ subject: string }>();
   const out = await sendPartnersLetter(env, {
+    kind: "fund_deck",
     to: previewRecipients(), employee: DECK_OWNER, subject: ans?.subject ?? replySubject(was?.subject) ?? `Re: ${roundSubject(p)}`,
     ...(ans ? { answering: ans.answering } : { replyOnThread: p.thread_token }),
     text: `Hi Scooter and Sequoia,\n\n${body}\n\n${SIGN_OFF}`, objectType: "deck_preview", objectId: p.id, firmScope: p.firm_scope,
@@ -861,6 +863,7 @@ export async function sendProcessNoteOnce(env: Env): Promise<string> {
   const p = fund ? ((await openPreview(env, fund.id)) ?? (await latestPreview(env, fund.id))) : null;
   if (!p) return "deck process note waits: no deck preview yet";
   const out = await sendPartnersLetter(env, {
+    kind: "fund_deck",
     to: previewRecipients(), employee: DECK_OWNER, subject: PROCESS_NOTE_SUBJECT, text: processNoteText(),
     objectType: "deck_preview", objectId: p.id, firmScope: p.firm_scope,
   });
@@ -898,6 +901,7 @@ export async function sendProcessReminder(env: Env, now: Date = new Date()): Pro
   const thread = await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_type = 'deck_preview' AND object_id = ?1 AND subject = ?2 ORDER BY created_at LIMIT 1").bind(note.object_id, PROCESS_NOTE_SUBJECT).first<{ token: string }>();
   if (!thread) return { sent: false, reason: "the process note's thread is not on record" };
   const out = await sendPartnersLetter(env, {
+    kind: "fund_deck",
     to: previewRecipients(), employee: DECK_OWNER, subject: `Re: ${PROCESS_NOTE_SUBJECT}`, text: processReminderText(), replyOnThread: thread.token,
     objectType: "deck_preview", objectId: note.object_id, firmScope: note.firm_scope,
   });

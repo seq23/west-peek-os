@@ -13,6 +13,7 @@ import { BLOCK_REASONS, BLOCK_WAIT_SHAPE, blockReplyDoor, blockSentence, describ
 import { WAIT_TEXT_FORBIDDEN } from "../src/shared/work/porterWaits";
 import { PARTNER_PRACTICES, PARTNER_PRACTICES_HEADING, deferredItemsIn, doneLines, driveFoldersIn, partnerPracticesBlock } from "../src/shared/work/partnerPractices";
 import { buildStepPrompt } from "../src/shared/work/employeeLoop";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * THE ELEVEN PORTER-ONLY RULES, FOR EVERY KIND (0254; owner, 6 Oct 2026: "make sure all ai agents who
@@ -28,6 +29,7 @@ import { buildStepPrompt } from "../src/shared/work/employeeLoop";
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 const SEQUOIA = "sequoia@westpeek.ventures";
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 type DriveFile = { id: string; name: string; mimeType: string; text?: string };
@@ -145,7 +147,8 @@ describe("R7 / R8: every kind's block is three parts and cleared by email", () =
     await blockCard(env, { id, title: "Venue list", firm_scope: "west-peek" }, { reason: "a_question_for_you", trying: "A venue list for the December Room", employee: "Percy", detail: "Is the budget per head or total?" });
     await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1").bind(id).run();
     await resurfaceStaleBlocks(env, new Date());
-    const n = await env.WP_OS_DB.prepare("SELECT body FROM notification WHERE object_id = ?1 ORDER BY created_at DESC LIMIT 1").bind(id).first<{ body: string }>();
+    // The in-app reminder, not the held copy of the email that now sits on the same page.
+    const n = await env.WP_OS_DB.prepare("SELECT body FROM notification WHERE object_id = ?1 AND dedupe_key NOT LIKE 'ownermail:%' ORDER BY created_at DESC LIMIT 1").bind(id).first<{ body: string }>();
     expect(n!.body).toMatch(/^Waiting on: Is the budget per head or total\? Why: .+ To clear it by email: /s);
     expect(n!.body).not.toMatch(/Work page/);
   });

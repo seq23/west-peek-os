@@ -816,6 +816,7 @@ export async function runBlogHelpCard(
    * added that reaches a transport without passing through here.
    */
   const mail = await sendOrPreview(env, {
+    kind: card.requested_by_email ? "request_result" : "finished_work",
     to: partner.email,
     email,
     objectType: "work_card",

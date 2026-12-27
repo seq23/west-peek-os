@@ -206,6 +206,7 @@ export async function sendWeeklyRoundup(env: Env, now: Date, firmScope = "west-p
   const read = await monthlyRead(env, now, firmScope).catch((err) => ({ label: "The monthly read", bullets: [`Not read this week: ${err instanceof Error ? err.message : String(err)}. It is tried again next Monday.`], done: false }));
   if (read) r.sections.push({ label: read.label, bullets: read.bullets });
   const sent = await emailOwner(env, {
+    kind: "standing_request",
     employee: "Wynn",
     email: { what: `TLC roundup, week of ${dayWords(now.toISOString())}`, tldr: r.tldr, sections: r.sections },
     objectType: "tlc_roundup",

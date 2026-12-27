@@ -12,6 +12,7 @@ import { handleRequest } from "../src/worker/index";
 import { appendEvent } from "../src/worker/events";
 import { ASK_ALREADY_LIVE, ASK_REVERSIBLE, ASK_UNREAD, setOwnerAskReader } from "../src/worker/services/ownerAsk";
 import { replyIntent } from "./helpers/aiShapes";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * WHAT MAY STILL BE ASKED OF SEQUOIA (26 Dec 2026). A model reads each ask a chief is about to send her: a choice that
@@ -47,6 +48,7 @@ const fakeModel = async (_env: Env, ask: { words: string }) => {
 let t: TestDb;
 let env: Env;
 let mail: string[];
+seeHeld((n) => mail.push(JSON.stringify({ to: [n.to], subject: n.subject, text: n.text })));
 let cards = 0;
 
 const unclear: ReplyIntentReader = async (_env, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", door: "ANSWER", reason: "an ask" }), input.text), aiRunId: null });

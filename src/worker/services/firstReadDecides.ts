@@ -280,7 +280,7 @@ export async function decideReplyWords(
     },
   });
   if (owned && !owned.ok) {
-    await handOff.tellPartner(env, { cardId: card.id, to: partner, label: "Not changed", line: owned.reason ?? "Not changed.", subjectTail: "not handed off", onThread: steer.thread_token });
+    await handOff.tellPartner(env, { kind: "request_result", cardId: card.id, to: partner, label: "Not changed", line: owned.reason ?? "Not changed.", subjectTail: "not handed off", onThread: steer.thread_token });
     return;
   }
 }

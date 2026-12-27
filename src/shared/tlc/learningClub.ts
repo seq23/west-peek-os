@@ -1303,11 +1303,11 @@ export function topicsEmail(input: { months: readonly string[]; picks: readonly 
   return {
     what: `TLC topics for ${picks.map((p) => monthWords(p.month).slice(0, 3)).join(", ")} ${year}`,
     tldr: `My ${picks.length} picks for ${picks.map((p) => monthWords(p.month)).join(", ")}, each with the one-sheet a brand would see, plus ${input.alternatives.length} alternatives. They go ahead on ${input.goAheadOn} unless you say no.`,
-    tldrBullets: ['Reply "no" to stop all of them', 'Reply "no to <month>" or "swap <month> for <alternative>" to change one', "Silence means go"],
+    tldrBullets: ['A note on the card saying "no" stops all of them', '"no to <month>" or "swap <month> for <alternative>" changes one', "Silence means go"],
     sections: [
       ...picks.map((p) => ({
         label: `${monthWords(p.month)}: ${p.topic}`,
-        bullets: [p.angle, `Where the idea came from: ${TLC_IDEA_ORIGIN_LABEL[p.origin]}`, `Sponsor categories: ${p.categories.join(", ")}`, `The brand pitch and your internal one-pager: ${p.onePagerUrl} (both attached as PDFs)`],
+        bullets: [p.angle, `Where the idea came from: ${TLC_IDEA_ORIGIN_LABEL[p.origin]}`, `Sponsor categories: ${p.categories.join(", ")}`, `Your internal one-pager: ${p.onePagerUrl}`, `The brand pitch: ${p.onePagerUrl}?doc=pitch`],
       })),
       ...chunks.map((c, i) => ({ label: `${input.alternatives.length} alternatives (${i * 3 + 1}–${i * 3 + c.length})`, bullets: c })),
     ],

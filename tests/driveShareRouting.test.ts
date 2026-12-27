@@ -18,6 +18,7 @@ import { threadReference } from "../src/shared/email/thread";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { replyIntent } from "./helpers/aiShapes";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * A DRIVE SHARE IS THE SHARING PARTNER'S MATERIAL, NEVER AN "UNCLEAR EMAIL" (9 Oct 2026, 0256).
@@ -36,6 +37,7 @@ import { replyIntent } from "./helpers/aiShapes";
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 const SCOOTER = "scooter@westpeek.ventures";
 /** A model read the email (her ruling 10 Dec 2026: nothing is acted on before a model has read it). No sites chosen: the door keeps the site the email names. */
 const modelRead: ReplyIntentReader = async (_e, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", reason: "a model read it" }), input.text), aiRunId: null });

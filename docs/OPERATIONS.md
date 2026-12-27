@@ -362,6 +362,25 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.
 - **Walker's daily check runs with reminders off.** Migration `0346` switches the job on; the reminder switch is separate and stays off.
 
+## What reaches the owner's inbox (26 Dec 2026)
+
+Her words: "i do not want all these emails i want wren and walker to take care of things themselves and not get my
+permission for all these typs of things".
+
+- **One list.** `src/shared/email/ownerMail.ts` names every kind of note and where it goes: `inbox`, `page` (the
+  Notifications page only) or `friday`. A send door cannot be called without a kind, and a kind nobody listed stays on
+  the page and rings Wren.
+- **One gate.** `gateOwnerMail` (`src/worker/services/ownerMailGate.ts`) runs inside every door in `execEmail.ts` but
+  the copy a signed-in person asks for. It only ever takes her addresses off a send; a partner copied on it still gets
+  it, word for word (`tests/scooterMail.test.ts`).
+- **Still emailed to her:** a money decision, the fund deck, a brand lock-in, a sign-in or code, a change to the
+  agents' limits, an approval to send something outside, a security problem, a site or app that is down, her own
+  request she could not be placed for, the finished result of something she asked for by email, and a stuck alarm.
+- **Held notes** are on the Notifications page marked "not emailed", written once per note. If the page cannot be
+  written, the note is emailed instead. A chief's own words are read by a model on the private lane: only she can act
+  means email; no readable answer means the page and a turn for Wren, never an email asking permission.
+- **Not built yet:** the ladder through Simone, TEST marking, the Friday note (`finished_work` has no sender).
+
 ## The health board
 
 - Willow's "X is down" comes from `/api/diagnostics/health` (`services/health.ts`,

@@ -407,6 +407,7 @@ export async function sendTodaysSentNotes(env: Env, now: Date) {
     const line = (r: (typeof results)[number]) => `To ${(JSON.parse(r.to_json) as string[]).join(", ")}: ${r.subject}${r.approval_id ? " (you tapped)" : " (auto-sent)"}`;
     due += 1;
     const out = await sendOrPreview(env, {
+      kind: "daily_note",
       to: seat.principal.email, cardAsked: null, objectType: "chief_sent_today", objectId: `${chief}:${now.toISOString().slice(0, 10)}`, firmScope: HOME_FIRM_SCOPE, actorId: chief,
       finished: true,
       events: { sent: "chief.sent_today_note_sent", notSent: "chief.sent_today_note_not_sent" },

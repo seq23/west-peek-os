@@ -11,6 +11,7 @@ import { replyToRequester } from "../src/worker/services/requestReply";
 import { employeeSenderHeader } from "../src/shared/registry/employeeMail";
 import { PROSE_MAX, buildStepPrompt, parseDecision } from "../src/shared/work/employeeLoop";
 import type { Env } from "../src/worker/env";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * A PARTNER EMAILS A REQUEST; THE RIGHT EMPLOYEE DOES IT; THE PARTNER'S INBOX HEARS BACK.
@@ -51,6 +52,7 @@ async function cardsOwnedBy(owner: string): Promise<Card[]> {
 }
 
 const sent: Array<{ to: string; subject: string; text: string; from: string; html?: string; reply_to?: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text, from: "" }));
 
 beforeAll(async () => {
   t = await createTestDb();

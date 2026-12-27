@@ -12,6 +12,7 @@ import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { ownUnsubscribeUrl } from "../src/shared/email/unsubscribe";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { STOP_LINE } from "../src/worker/services/outsideStop";
+import { seeHeld } from "./helpers/ownerPage";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 // The send guard runs for real; one test steps past it to prove the executor's own owner check holds by itself.
@@ -27,6 +28,7 @@ vi.mock("../src/worker/services/tlcSendGuard", async (orig) => {
 let t: TestDb;
 let env: Env;
 const sends: Array<{ to: string; from: string; subject: string; text: string; inReplyTo: string; replyTo: string; files?: string[]; cc?: string; listUnsubscribe?: string; listUnsubscribePost?: string }> = [];
+seeHeld((n) => sends.push({ to: n.to, from: "", subject: n.subject, text: n.text, inReplyTo: "", replyTo: "" }));
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const APPROVER = "owner.personal@example.test";
 const auth = (address: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${address.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${address}; dmarc=pass header.from=${address.split("@")[1]}`;

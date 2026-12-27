@@ -121,6 +121,16 @@ describe("in-app delivery is the floor and push is honestly unavailable", () => 
     expect(res.body.note).toContain("held notifications still appear here");
   });
 
+  it("lists an unread note ahead of a read alarm, so a note held from the owner's inbox is not pushed off the page", async () => {
+    const alarm = await notify(env, { kind: "URGENT_DEAL_EVENT", severity: "CRITICAL", title: "Old alarm already read", dedupeKey: "test:order:read" });
+    await call(`/api/notifications/${alarm.id}/read`, MP, "POST");
+    const held = await notify(env, { kind: "PORTFOLIO_RISK", severity: "INFO", title: "A held note nobody has opened", dedupeKey: "test:order:unread" });
+    const res = await call<{ notifications: Array<{ id: string }> }>("/api/notifications", MP);
+    const ids = res.body.notifications.map((n) => n.id);
+    expect(ids.indexOf(held.id!)).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(held.id!)).toBeLessThan(ids.indexOf(alarm.id!));
+  });
+
   /**
    * THE CHECK-THEN-INSERT RACE (Fix 2, 22 Sep 2026).
    *

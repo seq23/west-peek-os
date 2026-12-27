@@ -197,7 +197,7 @@ async function remindOne(env: Env, ask: AskRow, step: number, now: Date, read: S
         "Reply Done or Drop it and I stop reminding you. Any reply stops these reminders.",
       ],
       details: firstStep.length > 370 ? firstStep.slice(0, 12000) : undefined,
-    });
+    }, "reminder");
     if (!told.ok) return await unclaim(told.code);
 
     await env.WP_OS_DB.prepare("UPDATE chief_asks SET nudged_day = ?2, first_step = ?3, updated_at = ?4 WHERE id = ?1")

@@ -89,6 +89,7 @@ async function email(env: Env, row: DnsWaitRow, kind: "RECORD" | "REMINDER" | "L
         ];
   try {
     const out = await sendOrPreview(env, {
+      kind: kind === "LIVE" ? "finished_work" : "credential_needed",
       to,
       email: { employee: PORTER, what, tldr, sections },
       objectType: "web_property_dns",

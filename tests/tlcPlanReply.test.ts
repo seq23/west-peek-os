@@ -35,6 +35,7 @@ import { SHEET_LOCK_REASON } from "../src/shared/tlc/sheetPins";
 import { sheetLockRefusal, sheetRefusal } from "../src/shared/tlc/sponsorSheet";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { sponsorshipAgreement } from "../src/shared/tlc/learningClub";
+import { heldForOwner, seeHeld } from "./helpers/ownerPage";
 
 const SHE = "fu_sequoia_taylor";
 const HE = "fu_scooter_taylor";
@@ -70,6 +71,7 @@ const sheetWords = (brand: string, extra = "") => [
 let t: TestDb;
 let env: Env;
 const sends: { to: string; subject: string; text: string; raw: string }[] = [];
+seeHeld((n) => sends.push({ to: n.to, subject: n.subject, text: n.text, raw: "" }));
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const sql = (q: string, ...v: unknown[]) => t.db.prepare(q).bind(...v);
 const set = (key: string, value: string) => sql("INSERT INTO tlc_setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value).run();
@@ -207,10 +209,14 @@ describe("a reply on the plan is held for Wren with no answer written", () => {
     const d = await reply(b);
     sends.length = 0;
     await sendReplyApprovals(env, new Date());
-    const mine = sends.filter((s) => s.subject.includes("Saysso"));
+    // There is nothing for her to approve, so no email goes: the page holds it (26 Dec 2026).
+    expect(sends.filter((s) => s.raw !== "")).toEqual([]);
+    const mine = (await heldForOwner(env)).filter((n) => n.title.includes("Saysso"));
     expect(mine.length).toBeGreaterThan(0);
-    expect(mine[0]!.subject).toContain("waiting for Wren");
-    expect(mine[0]!.raw).toContain("No answer is written");
+    expect(mine[0]!.title).toContain("waiting for Wren");
+    expect(mine[0]!.body).toMatch(/no answer is written/i);
+    // The words still say reply "skip", which an email that was never sent cannot take: the note says where instead.
+    expect(mine[0]!.body).toContain("Where it says to reply, answer it in the OS instead.");
     const item = (await listReplyQueue(env)).find((q) => q.id === d.id)! as { waiting?: boolean; body: string };
     expect(item.waiting).toBe(true);
     expect(item.body).toBe("");

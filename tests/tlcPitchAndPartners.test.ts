@@ -5,6 +5,7 @@ import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { brandCopyProblems, brandLevels, brandPitchProblems, clubWhen, renderBrandPitch, renderInternalOnePager, safetyLines, sponsorOf, type TlcClubView } from "../src/shared/tlc/pitch";
 import { TLC_ABOUT_COMMUNITY } from "../src/shared/tlc/aboutWestPeek";
+import { heldForOwner, seeHeld } from "./helpers/ownerPage";
 import { dripEmail } from "../src/shared/tlc/learningClub";
 import { renderSamplesPdf } from "../src/shared/tlc/samples";
 import { TLC_OWNER, TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
@@ -141,6 +142,8 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
   let env: Env;
   const sends: Array<{ to: string | string[]; cc?: string[] }> = [];
   beforeAll(async () => {
+    // What she is told includes a note held for the OS page (tests/setup/ownerHeld.ts).
+    seeHeld((n) => sends.push(n));
     t = await createTestDb();
     env = { ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled" } as Partial<Env>), RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Env;
     vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
@@ -162,14 +165,14 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
       { to: "scooter@westpeek.ventures", cc: ["sequoia@westpeek.ventures"], cardKind: null, objectType: "preview_approval", objectId: "pa_1", kind: "TLC_BRAND_BATCH" },
     ];
     for (const c of cases) {
-      const out = await sendPartnerEmail(env, { to: c.to, ...(c.cc ? { cc: c.cc } : {}), email, objectType: c.objectType, objectId: c.objectId, firmScope: "west-peek", cardKind: c.kind ?? c.cardKind });
+      const out = await sendPartnerEmail(env, { kind: "approval_request", to: c.to, ...(c.cc ? { cc: c.cc } : {}), email, objectType: c.objectType, objectId: c.objectId, firmScope: "west-peek", cardKind: c.kind ?? c.cardKind });
       expect(out.to).toBe("sequoia@westpeek.ventures");
       expect(out.sent).toBe(true);
     }
-    const both = await sendPartnersEmail(env, { to: ["sequoia@westpeek.ventures", "scooter@westpeek.ventures"], email, objectType: "tlc_event", objectId: "tlc_2027-01", firmScope: "west-peek" });
+    const both = await sendPartnersEmail(env, { kind: "approval_request", to: ["sequoia@westpeek.ventures", "scooter@westpeek.ventures"], email, objectType: "tlc_event", objectId: "tlc_2027-01", firmScope: "west-peek" });
     expect(both.recipients).toEqual(["sequoia@westpeek.ventures"]);
     // A STUCK or friction notice on a TLC card, sent by generic code that names only the card.
-    await sendPartnerEmail(env, { to: "scooter@westpeek.ventures", email, objectType: "work_card", objectId: "wc_tlc", firmScope: "west-peek" });
+    await sendPartnerEmail(env, { kind: "approval_request", to: "scooter@westpeek.ventures", email, objectType: "work_card", objectId: "wc_tlc", firmScope: "west-peek" });
     for (const s of sends) {
       expect([s.to].flat()).toEqual(["sequoia@westpeek.ventures"]);
       expect(JSON.stringify(s)).not.toMatch(/scooter@/i);
@@ -190,9 +193,10 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
     const after = await row("tlc_2031-02");
     expect([after.topic, after.seats_min, after.seats_max, after.status]).toEqual(["Find Your Voice", 40, 60, "TOPIC_READY"]);
     expect(JSON.parse(after.backup_json!).switched_from).toBe("Fragrance Lab");
-    expect(sends).toHaveLength(1);
-    expect([sends[0]!.to].flat()).toEqual(["sequoia@westpeek.ventures"]);
-    const body = JSON.stringify(sends[0]);
+    // A switch that already happened asks nothing, so it is held on the page and not emailed (26 Dec 2026).
+    // One thing was told, and it is the page note: nothing with a sender on it went to the mail service.
+    expect(sends.map((s) => "from" in s)).toEqual([false]);
+    const body = JSON.stringify(await heldForOwner(env));
     expect(body).toContain("switched from Fragrance Lab to Find Your Voice");
     expect(body).toContain("no sponsor had said yes; one is enough to keep the topic");
     // Once done, never again.
@@ -211,7 +215,7 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
   });
 
   it("leaves every other email alone", async () => {
-    const out = await sendPartnerEmail(env, { to: "scooter@westpeek.ventures", email: { ...email, what: "Other test" }, objectType: "work_card", objectId: "wc_other", firmScope: "west-peek", cardKind: "RESEARCH" });
+    const out = await sendPartnerEmail(env, { kind: "approval_request", to: "scooter@westpeek.ventures", email: { ...email, what: "Other test" }, objectType: "work_card", objectId: "wc_other", firmScope: "west-peek", cardKind: "RESEARCH" });
     expect(out.to).toBe("scooter@westpeek.ventures");
   });
   it("sibling sweep: every TLC send in the service goes through the one owner door, and no TLC file names Scooter's address", () => {
@@ -219,7 +223,7 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
     expect(service.match(/sendOrPreview\(/g)).toHaveLength(1);
     // Every owner email goes to TLC_RECIPIENTS unless a caller names who (a reminder to whoever has not answered yet,
     // 9 Nov 2026); the door then re-addresses anyone but Sequoia to her, except Scooter on a pricing email.
-    expect(service).toMatch(/for \(const address of input\.to\?\.length \? input\.to : TLC_RECIPIENTS\) \{\n\s+const out = await sendOrPreview\(env, \{\n\s+to: address,/);
+    expect(service).toMatch(/for \(const address of input\.to\?\.length \? input\.to : TLC_RECIPIENTS\) \{\n\s+const out = await sendOrPreview\(env, \{\n\s+kind: input\.kind,\n\s+to: address,/);
     const door = readFileSync(new URL("../src/worker/services/execEmail.ts", import.meta.url), "utf8");
     expect(door).toMatch(/const to = tlc && !tlcCcKept\(input\.objectType, input\.to\) \? tlcAddressed\(/);
     expect(service).not.toMatch(/sendPartnerEmail\(|sendPartnersEmail\(|sendViaResend\(|sendViaCloudflare\(/);

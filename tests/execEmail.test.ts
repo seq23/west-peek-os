@@ -196,7 +196,7 @@ describe("the one door", () => {
   const email: ExecEmailInput = { employee: "Wren", what: "done — the thing", tldr: "Finished.", sections: [{ label: "What you asked", bullets: ["the thing"] }, { label: "Your call", bullets: ["nothing"] }], details: "all of it" };
 
   it("sends a clean email with an HTML part and Reply-To set to the intake mailbox, and records it", async () => {
-    const out = await sendPartnerEmail(env, { to: "sequoia@westpeek.ventures", email, objectType: "work_card", objectId: "wc_door_1", firmScope: "west-peek", actorId: "aie_wren" });
+    const out = await sendPartnerEmail(env, { kind: "approval_request", to: "sequoia@westpeek.ventures", email, objectType: "work_card", objectId: "wc_door_1", firmScope: "west-peek", actorId: "aie_wren" });
     expect(out.sent, out.reason).toBe(true);
     expect(out.subject).toBe("Wren: done — the thing");
     const last = sent[sent.length - 1]!;
@@ -209,9 +209,9 @@ describe("the one door", () => {
 
   it("refuses any destination that is not a partner, and does nothing when the switch is off", async () => {
     const before = sent.length;
-    expect((await sendPartnerEmail(env, { to: "founder@sensori.example", email, objectType: "x", objectId: "x", firmScope: "west-peek" })).reason).toMatch(/not one of the two partner addresses/);
+    expect((await sendPartnerEmail(env, { kind: "approval_request", to: "founder@sensori.example", email, objectType: "x", objectId: "x", firmScope: "west-peek" })).reason).toMatch(/not one of the two partner addresses/);
     const off = { ...env, WP_OS_AI_EMAIL_PARTNERS: "off" } as Env;
-    expect((await sendPartnerEmail(off, { to: "scooter@westpeek.ventures", email, objectType: "x", objectId: "x", firmScope: "west-peek" })).reason).toMatch(/WP_OS_AI_EMAIL_PARTNERS is off/);
+    expect((await sendPartnerEmail(off, { kind: "approval_request", to: "scooter@westpeek.ventures", email, objectType: "x", objectId: "x", firmScope: "west-peek" })).reason).toMatch(/WP_OS_AI_EMAIL_PARTNERS is off/);
     expect(sent).toHaveLength(before);
   });
 

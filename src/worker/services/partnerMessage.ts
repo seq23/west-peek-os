@@ -11,6 +11,7 @@ import { partnerByEmail, partnerFor, type Partner } from "../../shared/registry/
 import { ccOfCard } from "./ccPartners";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import type { ExecEmailInput } from "../../shared/email/execEmail";
+import { isOwnerAddress } from "../../shared/email/ownerMail";
 
 /**
  * PARTNER_MESSAGE — one employee, named, tells one partner, named, something short (22 Sep 2026).
@@ -305,6 +306,8 @@ export async function runPartnerMessageCard(
   // 5 · FILE IT — the one door an employee's finished work leaves through. Never modified, never
   // re-implemented: this call is identical in shape to `handOver()` and `runHireSearchCard`'s own.
   const mail = await sendOrPreview(env, {
+    // Her own ask comes back to her once; another partner's words reach her as they wrote them; an agent's own note is shown on the page.
+    kind: !card.requested_by_email || !partnerByEmail(card.requested_by_email) ? "relay" : isOwnerAddress(card.requested_by_email) ? "request_result" : "partner_message",
     to: partner.email,
     ...(copies.length ? { cc: copies } : {}),
     email,

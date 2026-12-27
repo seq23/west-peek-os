@@ -7,10 +7,11 @@ import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import type { Env } from "../env";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { ACTION_REQUIRED, bulletsFrom, type ExecEmailSection } from "../../shared/email/execEmail";
-import { missingSectionFor } from "./requestMaterials";
+import { missingFor, missingSectionFor } from "./requestMaterials";
 import { partnerByFirmUserId } from "../../shared/registry/partners";
 import { sendOrPreview } from "./previewApproval";
 import { doneReplyLaneFor } from "./kindRules";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
 
 /**
  * A request that came in by email is answered by email.
@@ -39,6 +40,17 @@ import { doneReplyLaneFor } from "./kindRules";
  * Nothing here can reach a founder, an LP, or anyone outside the firm.
  */
 export type NoticeKind = "RECEIVED" | "PLAN" | "PREVIEW" | "QUESTION" | "STUCK" | "DONE";
+
+/** What a job notice is to the gate on the owner's inbox. A plan that is already going ahead (`fyi:`) asks nothing. */
+export function noticeMailKind(notice: { kind: NoticeKind; cause: string; approval?: boolean } | undefined, outcome: "DONE" | "BLOCKED", stuck = false): OwnerMailKind {
+  if (notice?.approval) return "approval_request";
+  if (notice?.kind === "DONE" || notice?.kind === "PREVIEW") return "request_result";
+  if (notice?.kind === "RECEIVED") return "receipt";
+  if (notice?.kind === "STUCK") return "stuck_note";
+  if (notice?.kind === "PLAN") return notice.cause.startsWith("fyi:") ? "progress" : "question";
+  if (notice?.kind === "QUESTION") return "question";
+  return outcome === "DONE" ? "request_result" : stuck ? "stuck_note" : "question";
+}
 
 /**
  * AT MOST ONE OF EACH KIND PER CARD PER CAUSE (owner, 21 Sep 2026: "I don't see why Scooter should
@@ -215,7 +227,7 @@ export async function replyToRequester(
   who: string,
   detail: string,
   /** The kind and cause this email is; when given, it is sent at most once per card per cause. */
-  notice?: { kind: NoticeKind; cause: string },
+  notice?: { kind: NoticeKind; cause: string; approval?: boolean },
   /**
    * A NOTICE COMPOSED BY ITS KIND (23 Sep 2026): Porter's PLAN and PREVIEW emails are built from data
    * in `shared/work/porterNotices.ts` — the reply options as the TL;DR, the plan on the card, never
@@ -223,6 +235,8 @@ export async function replyToRequester(
    * function's, unchanged.
    */
   composed?: { what: string; tldr: string; tldrBullets: readonly string[]; sections: ReadonlyArray<{ label: string; bullets: string[] }>; details?: string | null; ask?: import("../../shared/email/execEmail").ActionAsk | null; chiefSpendSummary?: string | null; weeklyLearnLines?: readonly string[] | null; runLogLines?: readonly string[] | null; /** D5: the one-line status goes as written: no files or keys, never held for a yes. */ statusLine?: boolean } | null,
+  /** This note says where each thing they asked by email stands: the answer to their request, not a stuck note. */
+  answersAsks = false,
 ): Promise<{ sent: boolean; to: string | null; reason: string; failed?: boolean }> {
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   if (!to) return { sent: false, to: null, reason: "the card was not asked for by email" };
@@ -350,7 +364,13 @@ export async function replyToRequester(
     const at = email.sections.findIndex((s) => s.label === "Your call" || /^On the card/i.test(s.label));
     email.sections = at < 0 ? [...email.sections, ...extras.sections] : [...email.sections.slice(0, at), ...extras.sections, ...email.sections.slice(at)];
   }
+  // The owner's own job is waiting on files only the owner has: held, it would never be answered. Anyone else's
+  // address passes the gate unchanged whatever the kind.
+  const waitingOnFiles = outcome === "BLOCKED" && !stuck && !limited && !notice?.approval && (await missingFor(env, card.id)).length > 0;
   const out = await sendOrPreview(env, {
+    // A refused push clears only with write access she alone can give, so it is a credential ask, not a stuck note.
+    kind: pushRefused ? "credential_needed" : answersAsks || limited ? "request_result"
+      : waitingOnFiles ? "files_needed" : noticeMailKind(notice, outcome, stuck || limited),
     to,
     email,
     ...(extras?.attachments.length ? { attachments: extras.attachments } : {}),

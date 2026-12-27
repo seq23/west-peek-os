@@ -27,6 +27,10 @@ inbox"), and LP rows keep counts and dates only.
 - **Status**: CONFIRMED = code and trigger read; SUSPECTED = part of the chain could not be read.
 - **Ids are stable.** Boss OS's map dropped these ids on 12 Oct 2026; they are never returned there.
 
+**Mail to the owner is gated (26 Dec 2026).** A row below that says it emails the partners emails her only for the
+kinds listed `inbox` in `src/shared/email/ownerMail.ts`; the rest of hers go to the Notifications page
+(`docs/OPERATIONS.md` § What reaches the owner's inbox). The developer alarm and the other partner are unchanged.
+
 ## Summary
 
 | Runs where | Paths |

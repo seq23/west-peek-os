@@ -115,6 +115,7 @@ describe("the preview goes to whoever ticked the box", () => {
     const sent: Sent[] = [];
     captureFetch(sent);
     const out = await sendOrPreview(env, {
+      kind: "approval_request",
       to: "bookings@venue.example",
       email: {
         employee: "Parker",

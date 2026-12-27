@@ -36,6 +36,7 @@ import { attachmentsFor, storeAttachments, missingFor } from "../src/worker/serv
 import { readWebPropertyChange } from "../src/worker/services/webPropertyChange";
 import type { LocalJobPayload } from "../src/shared/work/localJobs";
 import { buildStepPrompt, parseDecision } from "../src/shared/work/employeeLoop";
+import { heldForOwner, seeHeld } from "./helpers/ownerPage";
 
 /**
  * MISSING MATERIALS AND A REPLY'S FILES, FOR EVERY EMPLOYEE (owner, 23 Sep 2026, migration 0237).
@@ -53,6 +54,7 @@ import { buildStepPrompt, parseDecision } from "../src/shared/work/employeeLoop"
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 const SEQUOIA = "sequoia@westpeek.ventures";
 const GOOD_AUTH = `mx.cloudflare.net; spf=pass smtp.mailfrom=${SEQUOIA}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 
@@ -166,6 +168,8 @@ describe("a specialist card: the general loop asks for the files, keeps the repl
     expect(await missingFor(env, id)).toHaveLength(2);
     const mail = (await mailFor(id)).join("\n\n");
     expect(mail).toMatch(/Missing materials — please send these/);
+    // EMAILED, never held: only they have the files, and their own job cannot finish without them.
+    expect((await heldForOwner(env)).filter((h) => /fund logo/.test(h.body))).toEqual([]);
     expect(mail).toMatch(/• the fund logo \(SVG\) — for the one-pager header/);
     expect(mail).toMatch(/• the Q3 LP letter \(PDF\) — for the performance section/);
     expect(mail).toContain(HOW_TO_SEND_MATERIALS);

@@ -211,7 +211,7 @@ async function tellPartnerOf(env: Env, row: Row, what: "ready" | "failed"): Prom
   if (!mail) return false;
   try {
     const { sendPartnerEmail } = await import("./execEmail");
-    const out = await sendPartnerEmail(env, { to, email: { employee: name, what: "your briefing", tldr: mail.subject, sections: [], laidOut: mail },
+    const out = await sendPartnerEmail(env, { kind: "request_result", to, email: { employee: name, what: "your briefing", tldr: mail.subject, sections: [], laidOut: mail },
       objectType: "briefing_request", objectId: row.id, firmScope: row.firm_scope, actorId: row.chief_id,
       events: { sent: "briefing.emailed_to_partner", notSent: "briefing.email_not_sent" } });
     return out.sent === true;

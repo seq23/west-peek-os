@@ -126,12 +126,14 @@ async function watchSponsors(env: Env, firmScope: string, now: Date): Promise<st
   }
   const mail = sponsorAlarmEmail(verdict, facts, since, now.getTime());
   const { sendDeveloperAlarm } = await import("./execEmail");
-  const out = await sendDeveloperAlarm(env, { to: DEVELOPER_ALARM_TO, employee: CHIEF_NAME.aie_wren, rendered: mail, objectId: "chief_watch:sponsor", firmScope });
+  const out = await sendDeveloperAlarm(env, { kind: "security", to: DEVELOPER_ALARM_TO, employee: CHIEF_NAME.aie_wren, rendered: mail, objectId: "chief_watch:sponsor", firmScope });
   if (!out.sent) {
     return `${verdict.line} THE ALARM EMAIL DID NOT SEND (${out.reason ?? "no reason given"}). Say this first in your note.`;
   }
   await event(env, firmScope, "chief_watch.alarm_sent", "sponsor", now, { subject: mail.subject });
-  return `${verdict.line} A separate alarm email went to the developer just now: "${mail.subject}".`;
+  return out.held
+    ? `${verdict.line} The alarm "${mail.subject}" is on the developer's Notifications page (not emailed). Say it in your note.`
+    : `${verdict.line} A separate alarm email went to the developer just now: "${mail.subject}".`;
 }
 
 async function pausedJobs(env: Env, firmScope: string): Promise<PausedJob[]> {

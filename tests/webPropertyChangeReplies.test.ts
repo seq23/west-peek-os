@@ -29,6 +29,7 @@ import { readMail, requestAttachments } from "../src/worker/effects/mail";
 import { liveAddressLine, handleGetRequestAttachment, handleReingestStoredEmail, sendReceived, stuckWindowOpen } from "../src/worker/services/webPropertyChange";
 import { readFileSync } from "node:fs";
 import { SECRET_BY_EMAIL } from "../src/shared/work/porterWaits";
+import { seeHeld } from "./helpers/ownerPage";
 
 // The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
 vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
@@ -57,6 +58,7 @@ vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteS
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string; toAll?: string[]; cc?: string[] }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text, toAll: [n.to], cc: [] }));
 
 const SEQUOIA_PARTNER_EMAIL = "sequoia@westpeek.ventures";
 const SCOOTER = "scooter@westpeek.ventures";

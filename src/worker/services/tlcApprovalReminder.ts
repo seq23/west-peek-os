@@ -148,6 +148,7 @@ async function defaultSend(env: Env, input: { to: string[]; objectType: string; 
   const { emailOwner } = await import("./learningClub");
   const [first, ...rest] = input.to;
   const sent = await emailOwner(env, {
+    kind: "reminder",
     employee: "Wynn", to: [first!], ...(rest.length ? { cc: rest } : {}),
     email: { what: input.laidOut.subject, tldr: input.laidOut.text.split("\n")[0]!, sections: [], laidOut: input.laidOut },
     objectType: input.objectType, objectId: input.objectId, cardId: null, cardKind: null, firmScope: input.firmScope, replyOnThread: input.replyOnThread,

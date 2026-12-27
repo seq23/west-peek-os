@@ -8,11 +8,13 @@ import { runAi } from "../src/worker/ai/runAi";
 import type { Env } from "../src/worker/env";
 import { runDueJobs } from "../src/worker/services/jobs";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { seeHeld } from "./helpers/ownerPage";
 
 const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
 const scooter = PARTNERS.find((p) => p.firstName === "Scooter")!;
 let testDb: TestDb;
 const outbox: Array<{ to: string | string[]; subject: string }> = [];
+seeHeld((n) => outbox.push({ to: n.to, subject: n.subject }));
 let env: ReturnType<typeof makeTestEnv>;
 
 it("rejects an unconfirmed pause before touching storage", async () => {

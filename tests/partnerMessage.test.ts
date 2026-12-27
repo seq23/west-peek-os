@@ -16,6 +16,7 @@ import type { Interpreter } from "../src/worker/services/instruction";
 import { givesTo } from "./helpers/siteReader";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { replyIntent } from "./helpers/aiShapes";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * PARTNER_MESSAGE — one named employee tells one named partner something short (22 Sep 2026).
@@ -53,6 +54,8 @@ interface Sent {
 }
 
 function captureFetch(sent: Sent[]): void {
+  // What she is told includes a note held for the OS page (tests/setup/ownerHeld.ts).
+  seeHeld((n) => sent.push({ ...n, to: [n.to] } as Sent));
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     if (!u.includes("api.resend.com")) throw new Error(`unexpected request to ${u}`);
@@ -248,6 +251,8 @@ describe("runPartnerMessageCard — the real send door", () => {
     expect(approval).toBeNull();
     expect(sent.length).toBe(1);
     expect(sent[0]!.to).toEqual([SEQUOIA_EMAIL]);
+    // Scooter's own words to Sequoia are EMAILED, never held on the page (26 Dec 2026).
+    expect((sent[0] as Sent & { held?: boolean }).held).toBeUndefined();
 
     const finished = await cardRow(card.id);
     expect(finished.state).toBe("DONE");
@@ -625,9 +630,10 @@ describe("the partner-message title and subject (wc_222a10a1)", () => {
  */
 describe("a reply to a partner message (DONE card) is relayed to the partner who asked", () => {
   const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
-  interface Mail { to: string[]; subject: string; text: string; headers?: Record<string, string> }
+  interface Mail { to: string[]; subject: string; text: string; headers?: Record<string, string>; held?: true }
 
   function capture(mails: Mail[]): void {
+    seeHeld((n) => mails.push({ ...n, to: [n.to] } as Mail));
     vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
       if (!String(url).includes("api.resend.com")) throw new Error(`unexpected request to ${String(url)}`);
       mails.push(JSON.parse(String(init?.body)) as Mail);
@@ -668,6 +674,7 @@ describe("a reply to a partner message (DONE card) is relayed to the partner who
 
     const relayed = mails.slice(1);
     expect(relayed, "Sequoia gets the reply by email").toHaveLength(1);
+    expect(relayed[0]!.held, "a real email, not a note held for the OS page").toBeUndefined();
     expect(relayed[0]!.to).toEqual([SEQUOIA_EMAIL]);
     expect(relayed[0]!.subject).toBe("Porter: Scooter replied to your note");
     expect(relayed[0]!.text).toContain("tell her I will look at them tonight");

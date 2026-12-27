@@ -7,6 +7,7 @@ import { contentHashes, recordBrandMail, recordBrandReplyText } from "../src/wor
 import { applyBrandReplyApproval, approvalWords, changedLines, decideBrandReplyInApp, sendReplyApprovals, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
 import { THREE_THINGS_OFFER, classifyBrandReply } from "../src/shared/tlc/brandReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { seeHeld } from "./helpers/ownerPage";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -23,6 +24,7 @@ let env: Env;
 let SEQUOIA = "";
 let SCOOTER = "";
 const sends: Array<{ via: "resend" | "gmail"; to: string; cc: string; subject: string; text: string }> = [];
+seeHeld((n) => sends.push({ via: "resend", to: n.to, cc: "", subject: n.subject, text: n.text }));
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const auth = (address: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${address.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${address}; dmarc=pass header.from=${address.split("@")[1]}`;
 const AT = new Date("2026-11-10T15:00:00.000Z");

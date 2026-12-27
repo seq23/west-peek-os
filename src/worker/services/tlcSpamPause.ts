@@ -41,6 +41,7 @@ export async function pauseForSpamComplaint(env: Env, input: { brands: readonly 
   const day = input.now.toLocaleDateString("en-US", { timeZone: "America/Chicago", day: "numeric", month: "long", year: "numeric" });
   const { emailOwner } = await import("./learningClub");
   const sent = await emailOwner(env, {
+    kind: "safety_change",
     employee: "Wynn",
     email: {
       what: "Brand emails are paused · a spam complaint",

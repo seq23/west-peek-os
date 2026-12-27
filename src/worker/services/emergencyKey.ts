@@ -53,6 +53,7 @@ async function notice(env: Env, objectId: string, subject: string, lines: string
   const text = lines.join("\n");
   const html = lines.map((l) => `<p>${l}</p>`).join("");
   const out = await sendDeveloperNotice(env, {
+    kind: "safety_change",
     to: DEVELOPER_ALARM_TO, employee: "wren", rendered: { subject, text, html }, objectId, firmScope: HOME_FIRM_SCOPE,
   });
   return out.sent;

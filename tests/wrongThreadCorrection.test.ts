@@ -90,7 +90,7 @@ describe("a wrong-thread correction for any employee", () => {
     const email = { employee: "Wren", what: "done — the thing", tldr: "Finished.", sections: [{ label: "What you asked", bullets: ["the thing"] }, { label: "Your call", bullets: ["nothing"] }], details: "all of it" };
     const c = { messageId: "<CAscooter-any@mail.gmail.com>", references: "<older-1@mail.gmail.com>", subject: "The thing", partnerFirstName: "Scooter" };
     const before = sent.length;
-    const out = await withWrongThreadCorrection(c, () => sendPartnerEmail(env, { to: SCOOTER, email, objectType: "work_card", objectId: "wc_any_1", firmScope: "west-peek", actorId: "aie_wren" }));
+    const out = await withWrongThreadCorrection(c, () => sendPartnerEmail(env, { kind: "approval_request", to: SCOOTER, email, objectType: "work_card", objectId: "wc_any_1", firmScope: "west-peek", actorId: "aie_wren" }));
     expect(out.sent, out.reason).toBe(true);
     expect(sent.length, "one email, not one per partner").toBe(before + 1);
     const m = sent[sent.length - 1]!;
@@ -102,7 +102,7 @@ describe("a wrong-thread correction for any employee", () => {
     expect(m.text.startsWith(apologyLine("Scooter")), "the first words are the sorry").toBe(true);
     expect(m.html).toContain("wrong email thread");
     // The same send outside a correction: one partner, its own subject, no sorry.
-    await sendPartnerEmail(env, { to: SCOOTER, email, objectType: "work_card", objectId: "wc_any_2", firmScope: "west-peek", actorId: "aie_wren" });
+    await sendPartnerEmail(env, { kind: "approval_request", to: SCOOTER, email, objectType: "work_card", objectId: "wc_any_2", firmScope: "west-peek", actorId: "aie_wren" });
     const plain = sent[sent.length - 1]!;
     expect(plain.to).toEqual([SCOOTER]);
     expect(plain.text).not.toContain("wrong email thread");

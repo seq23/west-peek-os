@@ -159,6 +159,7 @@ async function confirm(env: Env, what: string, tldr: string, sections: { label: 
   // Through the one lane every employee's email takes (validate:employee-lane); a partner recipient sends directly.
   const { sendOrPreview } = await import("./previewApproval");
   const out = await sendOrPreview(env, {
+    kind: "confirmation",
     to: OWNER.email, cardAsked: null,
     email: { employee: "Wren", what, tldr, tldrBullets: [], sections, details: null },
     objectType: "owner_operating_control", objectId: "1", firmScope: "west-peek", actorId: "owner_control",

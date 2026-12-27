@@ -34,7 +34,7 @@ import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, opensW
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
-import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind } from "./requestReply";
+import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind, noticeMailKind } from "./requestReply";
 import { noticeDetail, previewCause, previewSendOnRecord, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
 import handSentPreviews from "../../shared/hand-sent-previews.json";
 import { isEmailSendEnabled } from "../effects/resendClient";
@@ -251,18 +251,23 @@ import { pullRead, pullState } from "../effects/githubPullState";
 /** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
 const LANDING_UNCLEAR_CONTEXT = JSON.stringify({ wait: "LANDING_UNCLEAR" });
 
+/** The `block_context` of a green PR that waits for a partner's word because land-on-green is switched off. */
+const LAND_WORD_CONTEXT = JSON.stringify({ wait: "LAND_WORD" });
+
 /**
  * WHICH EMAIL THIS IS, so it is sent at most once per cause (her rule, 21 Sep 2026). PLAN when the
  * plan is filed and waits for approval (cause: its filing time); PREVIEW when the preview waits
  * for the second approval (cause: the green time); QUESTION for any other block (cause: the
  * question's words); DONE once.
  */
-export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLOCKED"): Promise<{ kind: NoticeKind; cause: string }> {
+export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLOCKED"): Promise<{ kind: NoticeKind; cause: string; approval?: boolean }> {
   if (outcome === "DONE") return { kind: "DONE", cause: "" };
   const row = await readWebPropertyChange(env, cardId);
   const card = await env.WP_OS_DB.prepare("SELECT block_needed, block_reason, block_context FROM work_card WHERE id = ?1").bind(cardId).first<{ block_needed: string | null; block_reason: string | null; block_context: string | null }>();
   // "I could not tell whether it went live" is its own question, never the preview email with its "nothing goes live".
   if (card?.block_context === LANDING_UNCLEAR_CONTEXT) return { kind: "QUESTION", cause: (card.block_needed ?? "").slice(0, 400) };
+  // She set this gate herself (land-on-green off), so the ask for her word is an approval, not a reversible question.
+  if (card?.block_context === LAND_WORD_CONTEXT) return { kind: "QUESTION", cause: (card.block_needed ?? "").slice(0, 400), approval: true };
   // A FAULT is "I'm stuck", not a question: a lane refused, three attempts spent, stopped part way.
   if (isFaultOnOurSide(card?.block_reason)) {
     return { kind: "STUCK", cause: `block:${card?.block_reason}` };
@@ -436,6 +441,7 @@ async function tellRequester(
   let out: { sent: boolean; previewed?: boolean; approvalId?: string; reason: string; threadToken?: string | null };
   try {
     out = await sendOrPreview(env, {
+      kind: noticeMailKind(notice, "BLOCKED"),
       to,
       // THE LATEST PREVIEW ON EVERY EMAIL (owner, 23 Sep 2026), once one exists — read in one place.
       email: { employee: PORTER_NAME, ...email, sections: [...email.sections, ...(files.section ? [files.section] : []), ...(keys ? [keys] : []), ...(ctx?.previewLine && !email.sections.some((s) => /preview/i.test(s.label)) ? [{ label: "Current preview", bullets: [ctx.previewLine] }] : [])], details: email.details ?? null, routedBy },
@@ -1924,6 +1930,7 @@ async function finishCard(env: Env, card: WebPropertyChangeCard, row: WebPropert
     for (const other of PARTNERS.filter((p) => p.firmUserId !== (requester?.firmUserId ?? row.forced_by))) {
       try {
         await sendOrPreview(env, {
+          kind: "relay",
           to: other.email,
           email: {
             employee: PORTER_NAME,
@@ -3110,7 +3117,7 @@ async function tellBoth(env: Env, card: WebPropertyChangeCard, by: Stopper, labe
   await appendFinding(env, card.id, `${line} The words: "${said.slice(0, 300)}"`);
   const { tellPartner } = await import("./handOff");
   for (const to of PARTNERS) {
-    await tellPartner(env, { cardId: card.id, to, label, line, subjectTail }).catch((err) => console.error("stop or change: not told", to.firmUserId, err));
+    await tellPartner(env, { kind: "progress", cardId: card.id, to, label, line, subjectTail }).catch((err) => console.error("stop or change: not told", to.firmUserId, err));
   }
 }
 
@@ -3773,6 +3780,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
     // "PASSED TO SEQUOIA" MEANS SHE IS TOLD WHERE SHE READS: an email on the card, not only a line in the app
     // (13 Nov 2026: the in-app notice alone reached nobody). The partner named by the registry, never typed here.
     await tellPartner(env, {
+      kind: "question",
       cardId: card.id,
       to: PREVIEW_PARTNER,
       label: "A question Porter could not answer",
@@ -3906,6 +3914,7 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
     employee: PORTER_NAME,
     who: whoFor(card),
     detail: waitDetail("LAND_WORD", { what: report.pr_url ?? "the PR" }).slice(0, 900),
+    context: LAND_WORD_CONTEXT,
   });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }
@@ -3949,6 +3958,7 @@ async function applyBuildOfParts(env: Env, card: WebPropertyChangeCard, row: Web
     employee: PORTER_NAME,
     who: whoFor(card),
     detail: waitDetail("LAND_WORD", { what: `all ${parts.length} PRs (${agg.pr_url})` }).slice(0, 900),
+    context: LAND_WORD_CONTEXT,
   });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }
@@ -4289,6 +4299,7 @@ async function sendQuestionAnswer(
   const tickedByFirmUserId = card.preview_owner_id ?? PREVIEW_PARTNER.firmUserId;
 
   const out = await sendOrPreview(env, {
+    kind: "request_result",
     to,
     email: {
       employee: routed.employeeName,
@@ -4896,6 +4907,7 @@ export async function runWebPropertyChangeCard(
           employee: PORTER_NAME,
           who: whoFor(card),
           detail: waitDetail("LAND_WORD", { what: row.pr_url ?? "the PR" }).slice(0, 900),
+          context: LAND_WORD_CONTEXT,
         });
         return { finished: false, blocked: true, progressed: false, detail: why };
       }

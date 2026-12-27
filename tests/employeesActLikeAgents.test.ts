@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { heldForOwner } from "./helpers/ownerPage";
 import type { Env } from "../src/worker/env";
 import { appendEvent } from "../src/worker/events";
 import { closeReplacedRunBlocks, nagAt, REASK_DAYS, resurfaceStaleBlocks } from "../src/worker/services/blocks";
@@ -329,14 +330,14 @@ describe("every employee's card that waits on a partner is re-asked the same way
     expect(ledger).toEqual([{ kind: "QUESTION", cause: `nag:1@${T0.toISOString()}`, sent: 1 }, { kind: "QUESTION", cause: `nag:2@${T0.toISOString()}`, sent: 1 }]);
   });
 
-  it("Preston's card waiting on Sequoia goes to Sequoia in Preston's name; a fault on our side is never emailed as a question", async () => {
+  it("Preston's card waiting on Sequoia is re-asked on the OS page in Preston's name, not by email; a fault on our side is never a question", async () => {
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state = 'BLOCKED'").run();
     await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_preston'").run();
     await seedEmployeeBlock("wc_preston_wait", "aie_preston", "SEQUOIA", null);
     await resurfaceStaleBlocks(env, new Date(T0.getTime() + 2 * DAY + 60_000));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.to).toBe("sequoia@westpeek.ventures");
-    expect(sent[0]!.subject).toMatch(/^ACTION REQUIRED: Preston: /);
+    expect(sent, "a reversible question does not reach her inbox (26 Dec 2026)").toHaveLength(0);
+    const held = (await heldForOwner(env)).filter((h) => /^ACTION REQUIRED: Preston: /.test(h.title));
+    expect(held.map((h) => h.lane)).toEqual(["page"]);
 
     sent.length = 0;
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state = 'BLOCKED'").run();

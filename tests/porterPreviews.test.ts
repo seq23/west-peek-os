@@ -12,6 +12,7 @@ import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { replyIntent } from "./helpers/aiShapes";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * A PREVIEW AT EVERY STOPPING POINT, AND THE APPROVAL BINDS TO THE LATEST ONE (owner, 23 Sep 2026;
@@ -26,6 +27,7 @@ import { replyIntent } from "./helpers/aiShapes";
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 const SEQUOIA = "sequoia@westpeek.ventures";
 /** A signed-in person of the firm who is not a partner. */
 const NOBODY = "subscription-claimer@joinwestpeek.com";

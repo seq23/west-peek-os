@@ -294,6 +294,7 @@ export async function secretDoor(
   // The partner hears once, by Porter, on the thread when there is one.
   try {
     await sendOrPreview(env, {
+      kind: stored.length && !refused.length ? "confirmation" : "credential_needed",
       to: input.partnerAddress,
       email: {
         employee: input.employee,

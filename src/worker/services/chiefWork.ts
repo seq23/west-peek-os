@@ -18,6 +18,7 @@ import { appendEvent } from "../events";
 import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { computeNextRun, type ScheduledJobRow } from "./jobs";
+import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail";
 
 export const OWN_WORK_LIMIT = 20;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -256,7 +257,7 @@ async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_i
  * partner lane (sendOrPreview, then sendPartnerEmail) refuses any address that is not a partner's, so an outsider is never reachable here
  * (hard stop 5: the firm list). Sending TO Scooter is not one of Scooter's things (hard stop 7 guards his accounts).
  */
-export async function tellPartner(env: Env, chief: string, cardId: string, raw: unknown) {
+export async function tellPartner(env: Env, chief: string, cardId: string, raw: unknown, kind?: OwnerMailKind) {
   const parsed = tellArgs.safeParse(raw);
   if (!parsed.success) return { ok: false, code: "TELL_REQUEST_REQUIRED" } as const;
   const { PARTNER_EMAILS } = await import("../../shared/registry/partners");
@@ -267,7 +268,10 @@ export async function tellPartner(env: Env, chief: string, cardId: string, raw: 
   const card = await env.WP_OS_DB.prepare("SELECT preview_first, kind FROM work_card WHERE id = ?1").bind(cardId)
     .first<{ preview_first: number | null; kind: string | null }>();
   const name = chiefSessionFor(chief)?.employee.name ?? "Your chief of staff";
+  // What this is to the owner's inbox: the answer to their own emailed request goes to them; any other note a model judges.
+  const asked = await emailedAsk(env, cardId);
   const out = await sendOrPreview(env, {
+    kind: kind ?? (asked && isOwnerAddress(asked.by) ? "request_result" : "chief_note"),
     workCardId: cardId, cardKind: card?.kind ?? null, cardAsked: card?.preview_first == null ? null : card.preview_first === 1,
     requestedByEmail: chiefSessionFor(chief)?.principal.email ?? null,
     to: to[0]!, ...(to.length > 1 ? { cc: to.slice(1) } : {}),
@@ -278,7 +282,7 @@ export async function tellPartner(env: Env, chief: string, cardId: string, raw: 
     objectType: "work_card", objectId: cardId, firmScope: HOME_FIRM_SCOPE, actorId: chief,
     events: { sent: "chief.told_partner", notSent: "chief.tell_partner_not_sent" },
   });
-  return out.sent || out.previewed ? { ok: true, to, previewed: out.previewed } as const : { ok: false, code: "NOT_SENT", reason: out.reason } as const;
+  return out.sent || out.previewed ? { ok: true, to, previewed: out.previewed, ...(out.held ? { emailed: "Not to Sequoia: it is on their Notifications page." } : {}) } as const : { ok: false, code: "NOT_SENT", reason: out.reason } as const;
 }
 
 /** The partner whose EMAIL this chief's turn answers, with that email's words and the card's title; null for any other turn. */

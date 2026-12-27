@@ -7,6 +7,7 @@ import { startThread, steerFromReply } from "../src/worker/services/emailThread"
 import { threadReference } from "../src/shared/email/thread";
 import type { PartnerWordsInput, ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { readsSites } from "./helpers/siteReader";
+import { seeHeld } from "./helpers/ownerPage";
 
 /*
  * A REPLY THAT ASKS FOR A BUILD NAMES ITS SITE BY MEANING (9 Dec 2026, review of #686). The door and the follow-up router
@@ -21,6 +22,7 @@ const SEQUOIA = "sequoia@westpeek.ventures";
 const AUTH = `mx.cloudflare.net; spf=pass smtp.mailfrom=${SEQUOIA}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 const SIGNED = "New build for the Top Barz site: a holiday party version of the booth flow.\n\nSequoia Taylor\nGeneral Partner\nWest Peek Ventures <https://westpeek.ventures>\nDisclosures <https://westpeek.ventures/disclosures>";
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 
 beforeAll(async () => {
   t = await createTestDb();
