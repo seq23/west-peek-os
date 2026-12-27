@@ -8797,3 +8797,19 @@ has not landed a one-part pull request.
 - PROVEN: one run against production on 26 Dec 2026, nothing unread. UNPROVEN: that a listed page carries its change.
 - NOT BUILT: anything that acts on the list.
 - Docs: https://developers.cloudflare.com/d1/worker-api/
+
+## The GitHub lane answers for the chiefs while the Mac is away (26 Dec 2026)
+
+- A queued partner session rings `local-jobs-runner.yml` on `main` once when the Mac is away
+  (`services/runnerKick.ts`, `services/githubDoorbell.ts`, migration `0367`); one lease per card on either lane, held by 0219's one-live-run index and the claim's conditional write
+  (`ai/subscriptionSeats.ts`); what only the Mac may do (landing, own repair, browser) is a named stop and the rest is
+  queued `mac_only`; a run handed back after going quiet is rung again and cannot send a partner the same note twice
+  (`services/chiefWork.ts`); the runner's public log prints allowlisted lines only (`scripts/claimer/runner-env.mjs`).
+  Docs: `docs/LOCAL_JOBS_LANES.md`; tests in `tests/githubDoorbell.test.ts`.
+- PROVEN: the tests; the wake token may dispatch this workflow (a dispatch on a ref that does not exist answered 422,
+  which starts nothing).
+- UNPROVEN until merged and deployed: a real card taken by GitHub with the Mac's lease withheld; the sign-ins on the
+  runner.
+- Docs: https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event
+  https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
+
