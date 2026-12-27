@@ -77,7 +77,7 @@ const tick = (ms: number, detail = REFUSED) => sweepTick(env, at(ms), { general:
 const alarms = () => sent.filter((m) => m.subject.startsWith(STUCK_SUBJECT_PREFIX));
 const asks = () => posted.filter((p) => p.method === "POST");
 
-async function events(type: string, objectId?: string) {
+async function events(type: string, objectId?: string): Promise<Array<Record<string, string>>> {
   const { results } = await env.WP_OS_DB.prepare(
     "SELECT object_id, payload_json FROM event_record WHERE event_type = ?1 AND (?2 IS NULL OR object_id = ?2) ORDER BY created_at",
   ).bind(type, objectId ?? null).all<{ object_id: string; payload_json: string }>();
@@ -148,7 +148,7 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
 
   it("does not ask Simone about something that is not a technical fault", async () => {
     const c = await createWorkCardInternal(env, sweepIdentity(), { title: "A colour to choose", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
-    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'BLOCKED', block_reason = 'waits_on_a_choice', blocked_at = ?2 WHERE id = ?1").bind(c.id, NOW.toISOString()).run();
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'BLOCKED', block_reason = 'waits_on_a_choice', blocked_at = ?2, block_trying = 'choosing a colour', block_stopped = 'nobody has chosen', block_needed = 'a colour', block_who = 'SEQUOIA', block_actions_json = '[\"answer\"]' WHERE id = ?1").bind(c.id, NOW.toISOString()).run();
     await env.WP_OS_DB.prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json) VALUES ('evt_plain', 'work_card.stuck_developer_held', 'system', 'work_sweep', 'work_card', ?1, 'west-peek', ?2)")
       .bind(c.id, JSON.stringify({ at: NOW.toISOString(), block: "plain", employee: "Wyatt", why: "it waits on a choice", detail: "they have not chosen a colour yet", refusal: null })).run();
     await tick(MINUTE);
@@ -270,7 +270,7 @@ describe("the partner tail hands a finding to Wren", () => {
   });
 
   it("says so when Wren is off, files nothing, and takes the same finding once she is back", async () => {
-    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'SUSPENDED' WHERE id = 'aie_wren'").run();
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'PAUSED' WHERE id = 'aie_wren'").run();
     expect(await file(FINDING)).toMatchObject({ status: 503, body: { ok: false, state: "CHIEF_OFF" } });
     expect(await turns()).toEqual([]);
     await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_wren'").run();

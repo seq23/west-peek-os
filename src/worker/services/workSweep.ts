@@ -383,7 +383,9 @@ async function holdOrEmailDeveloper(
 ): Promise<void> {
   const handLand = a.refusal === WAITS_ON_REVIEW;
   if (!handLand && card.kind === PARTNER_SESSION_KIND && (await turnIsOnlyAStep(env, card.id).catch(() => false))) return;
-  const noRung = card.owner_id === "aie_wren" && !isFaultOnOurSide(card.block_reason ?? null) && !deterministicFault(a.detail);
+  // The card in hand was read before it was blocked, so the reason is read again; unread, the email goes now.
+  const reason = card.owner_id === "aie_wren" ? await env.WP_OS_DB.prepare("SELECT block_reason FROM work_card WHERE id = ?1").bind(card.id).first<string>("block_reason").catch(() => null) : null;
+  const noRung = card.owner_id === "aie_wren" && !isFaultOnOurSide(reason) && !deterministicFault(a.detail);
   if (!handLand && !noRung) {
     const held = await appendEvent(env, {
       eventType: "work_card.stuck_developer_held", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope,
