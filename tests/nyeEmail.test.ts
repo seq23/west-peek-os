@@ -21,7 +21,7 @@ const PARTNERS = [SCOOTER, "sequoia@westpeek.ventures"];
 const TOKEN = "a".repeat(32);
 const T0 = Date.parse("2026-12-28T16:00:00Z");
 const TEST = { copyHash: copyHash(ADDRESS), sentAt: "2026-12-27T01:00:00Z", ids: ["t1", "t2"] };
-const APPROVAL = { gmailMessageId: "19b0c1d2e3f4a5b6", repliedAt: "2026-12-27T15:00:00Z", from: SCOOTER, quote: "approved", copyHash: copyHash(ADDRESS) };
+const APPROVAL = { gmailMessageId: "19b0c1d2e3f4a5b6", repliedAt: "2026-12-27T15:00:00Z", from: SCOOTER, replyText: "approved", copyHash: copyHash(ADDRESS) };
 
 const people = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ email: `person${String(i).padStart(4, "0")}@example.com`, first: "Jo", group: "qc", updated: "2026-08-22" }));
@@ -58,6 +58,7 @@ function world() {
       return new Map(ids.filter((i) => state.events.has(i)).map((i) => [i, state.events.get(i)!]));
     },
     optOuts: async () => new Set(state.optOut),
+    osLpAddresses: async () => new Set<string>(),
     tokens: async (emails: string[]) => new Map(emails.map((e) => [e, TOKEN])),
     send: async (messages: any[], key: string) => {
       const to = messages.map((m) => m.to[0] as string);
@@ -104,13 +105,24 @@ describe("the approval lock", () => {
   it.each([
     ["no Gmail message id", { gmailMessageId: "" }],
     ["no time", { repliedAt: "" }],
-    ["no typed words", { quote: " " }],
+    ["no typed words", { replyText: " " }],
+    ["a legacy quote-only record", { replyText: undefined, quote: "approved" }],
+    ["quoted approval", { replyText: "On Monday, Example wrote:\n> approved" }],
+    ["only the quoted TEST instruction", { replyText: "On Monday, Example wrote:\n> " + TEST_TOP.join("\n> ") }],
+    ["a request for changes", { replyText: "Please change the opener.\n> approved" }],
+    ["a negation", { replyText: "not approved\n> approved" }],
+    ["a stop instruction", { replyText: "Approved.\nOn Monday, Example wrote:\n> earlier note\nDon't send." }],
     ["someone else's reply", { from: "sequoia@westpeek.ventures" }],
     ["a reply older than the TEST", { repliedAt: "2026-12-26T00:00:00Z" }],
   ])("refuses a record with %s", async (_what, change) => {
     const w = world();
     await expect(wave(1, w, memoryLedger(), { approval: { ...APPROVAL, ...change } })).rejects.toThrow("NOT_APPROVED");
     expect(w.state.posts).toEqual([]);
+  });
+
+  it("accepts authored approval above the quoted TEST", async () => {
+    const approval = { ...APPROVAL, replyText: "Approved.\r\n\r\nOn Monday, Example wrote:\r\n> Please reply approved." };
+    await expect(wave(1, world(), memoryLedger(), { approval })).resolves.toBe(600);
   });
 
   it("refuses when the TEST showed other wording, or did not reach both partners", async () => {
@@ -169,6 +181,30 @@ describe("waves, the ledger and the stops", () => {
     expect(all.length).toBe(600);
     expect(new Set(all).size).toBe(600);
     await expect(wave(1, w, ledger)).rejects.toThrow("WAVE_DONE");
+  });
+
+  it("excludes OS-only LPs from the saved audience and abandons a replay containing one", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    const list = people(4);
+    w.api.osLpAddresses = async () => new Set([list[3].email]);
+    w.state.failPost = 1;
+    const audience = { kind: "network", people: list.slice(0, 2) };
+    await expect(wave(1, w, ledger, { audience })).rejects.toThrow("socket hang up");
+
+    w.api.osLpAddresses = async () => new Set([list[0].email, list[3].email]);
+    await expect(wave(1, w, ledger, { audience: { ...audience, people: list } })).resolves.toBe(1);
+    expect(w.state.posts.slice(1).flatMap((post) => post.to)).toEqual([list[2].email]);
+    expect(ledger.records().some((entry) => entry.t === "abandoned")).toBe(true);
+  });
+
+  it("stops before posting or writing a send intent when OS LP records cannot be read", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    w.api.osLpAddresses = async () => { throw new Error("D1 unavailable"); };
+    await expect(wave(1, w, ledger)).rejects.toThrow("D1 unavailable");
+    expect(w.state.posts).toEqual([]);
+    expect(ledger.records()).toEqual([]);
   });
 
   it("drops an unconfirmed call that is too old to replay, and never sends it again", async () => {
@@ -467,6 +503,54 @@ describe("files and outside services", () => {
     await expect(api.credits()).rejects.toThrow("NEVERBOUNCE");
     await expect(api.results(1)).rejects.toThrow("NEVERBOUNCE");
     await expect(api.create(["a@example.com"], "x")).rejects.toThrow("NEVERBOUNCE");
+  });
+
+  it("reads LP-linked addresses from West Peek OS and rejects a failed D1 read", async () => {
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`
+        CREATE TABLE lp_record (legal_name, lp_type, firm_scope);
+        CREATE TABLE lp_contact_link (contact_label, network_external_id, firm_scope);
+        CREATE TABLE person (id, email, full_name, organization, firm_scope);
+        CREATE TABLE network_external_mapping (internal_type, internal_id, snapshot_json, firm_scope, external_id, resource);
+        CREATE TABLE data_room_access_record (recipient_ref, recipient_label, lp_record_id);
+        INSERT INTO lp_record VALUES ('Example Fund', 'INSTITUTION', 'west-peek'),
+          ('Individual Investor', 'INDIVIDUAL', 'west-peek');
+        INSERT INTO lp_contact_link VALUES ('Example Contact', NULL, 'west-peek'), ('Old Name', 'contact-1', 'west-peek');
+        INSERT INTO person VALUES
+          ('p1', ' Org@EXAMPLE.COM ', 'Org Contact', ' Example Fund ', 'west-peek'),
+          ('p2', 'contact@example.com', 'Example Contact', NULL, 'west-peek'),
+          ('p3', 'individual@example.com', 'Individual Investor', NULL, 'west-peek'),
+          ('p4', 'linked@example.com', 'New Name', NULL, 'west-peek'),
+          ('p5', 'other@example.com', 'Example Contact', NULL, 'other');
+        INSERT INTO network_external_mapping VALUES
+          ('person', 'p4', '{"email":"snapshot@example.com"}', 'west-peek', 'contact-1', 'contact');
+        INSERT INTO data_room_access_record VALUES
+          ('room@example.com', 'Room Contact', 'lp-1'), ('nonlp@example.com', 'Other Contact', NULL);
+      `);
+      for (const key of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]) vi.stubEnv(key, "test");
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (url.endsWith("?name=west-peek-os-db")) {
+          return Response.json({ result: [{ name: "west-peek-os-db", uuid: "os" }] });
+        }
+        try {
+          const results = db.prepare(JSON.parse(String(init.body)).sql).all();
+          return Response.json({ success: true, result: [{ success: true, results }] });
+        } catch {
+          return Response.json({ success: false });
+        }
+      });
+      const read = await io.osLpReader();
+      expect(await read()).toEqual(new Set([
+        "org@example.com", "contact@example.com", "individual@example.com", "linked@example.com",
+        "snapshot@example.com", "room@example.com",
+      ]));
+      db.exec("DROP TABLE lp_record");
+      await expect(read()).rejects.toThrow("D1");
+    } finally {
+      db.close();
+    }
   });
 
   it("stops when an opt-out list cannot be read", async () => {

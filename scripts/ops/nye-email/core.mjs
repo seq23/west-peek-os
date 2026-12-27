@@ -270,10 +270,17 @@ export function checkResend({ domains, freePlan }) {
 export function checkApproval({ approval, test, address, scooter }) {
   const hash = copyHash(address);
   if (!approval) throw new Stop("NOT_APPROVED", "there is no approval record; Scooter has to reply approved to the TEST");
-  const { gmailMessageId, repliedAt, quote, from, copyHash: approved } = approval;
+  const { gmailMessageId, repliedAt, replyText, from, copyHash: approved } = approval;
   if (!/^[0-9A-Za-z_-]{10,}$/.test(gmailMessageId ?? "")) throw new Stop("NOT_APPROVED", "the approval has no Gmail message id of Scooter's reply");
   if (!Number.isFinite(Date.parse(repliedAt ?? ""))) throw new Stop("NOT_APPROVED", "the approval has no time of Scooter's reply");
-  if (!String(quote ?? "").trim()) throw new Stop("NOT_APPROVED", "the approval does not quote what Scooter typed");
+  // Drop quoted lines and their Gmail attribution header from the complete plain-text reply.
+  // Require an unambiguous approval, so extra instructions in the authored text stop the wave.
+  const lines = typeof replyText === "string" ? replyText.split(/\r?\n/) : [];
+  const quotedLine = (line) => /^\s*>/.test(line);
+  const authored = lines.filter((line, i) =>
+    !quotedLine(line) && !(/^On .+ wrote:$/i.test(line.trim()) && quotedLine(lines[i + 1] ?? ""))
+  ).join("\n").trim();
+  if (!/^approved[.!]?$/i.test(authored)) throw new Stop("NOT_APPROVED", "the new plain-text reply must say approved");
   if (low(from) !== low(scooter)) throw new Stop("NOT_APPROVED", "the approval is not Scooter's own reply");
   if (approved !== hash) throw new Stop("COPY_CHANGED", "the email is not the one he approved; send a new TEST and get a new approval");
   if (!test) throw new Stop("NO_TEST", "no TEST has been sent");
@@ -336,7 +343,7 @@ export function ledgerState(records) {
 }
 
 /**
- * Send one wave. `api` is the outside world: resend(), suppressions(), events(), optOuts(),
+ * Send one wave. `api` is the outside world: resend(), suppressions(), events(), optOuts(), osLpAddresses(),
  * tokens(emails), send(messages, key). Every one of them throws rather than guess.
  */
 export async function runWave({ wave, audience, address, replyTo, scooter, approval, test, ledger, api, sleep, now = () => Date.now(), log = () => {} }) {
@@ -372,6 +379,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
   };
   const blocked = async () => {
     const stop = await api.optOuts();
+    for (const email of await api.osLpAddresses()) stop.add(email);
     for (const s of await api.suppressions()) stop.add(low(s.email));
     return stop;
   };
@@ -389,7 +397,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
   if (state.pending.length) {
     const stop = await blocked();
     for (const call of state.pending) {
-      if (now() - Date.parse(call.at) < REPLAY_MS && !call.emails.some((e) => stop.has(e))) await deliver(ledger.loadCall(call.key), call.key);
+      if (now() - Date.parse(call.at) < REPLAY_MS && !call.emails.some((e) => stop.has(low(e)))) await deliver(ledger.loadCall(call.key), call.key);
       else ledger.append({ t: "abandoned", key: call.key, at: new Date(now()).toISOString() });
     }
     await gate();
@@ -400,7 +408,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     const used = [...state.claimed.values()].filter((w) => w === wave).length;
     const room = WAVES[wave - 1] - used;
     const stop = await blocked();
-    const batch = audience.people.filter((p) => !state.claimed.has(p.email) && !stop.has(p.email)).slice(0, Math.min(BATCH, room));
+    const batch = audience.people.filter((p) => !state.claimed.has(p.email) && !stop.has(low(p.email))).slice(0, Math.min(BATCH, room));
     if (!batch.length) break;
     for (let i = 0; i < batch.length; i += CALL) {
       const chunk = batch.slice(i, i + CALL);

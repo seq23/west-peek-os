@@ -7,5 +7,6 @@ export function takeLock(name?: string): () => void;
 export function fileLedger(): any;
 export function resendClient(options?: { key?: string; fetchImpl?: any; sleep?: (ms: number) => Promise<unknown> }): any;
 export function neverBounce(options?: { key?: string; fetchImpl?: any; sleep?: (ms: number) => Promise<unknown> }): any;
+export function osLpReader(): Promise<() => Promise<Set<string>>>;
 export function optOutReader(): Promise<() => Promise<Set<string>>>;
 export function d1Client(databaseName: string): Promise<(sql: string, params?: unknown[]) => Promise<any[]>>;

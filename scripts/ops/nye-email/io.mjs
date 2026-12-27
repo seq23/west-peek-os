@@ -157,6 +157,36 @@ export async function optOutReader() {
   ]);
 }
 
+/** Read the current addresses recorded for LPs in West Peek OS on every send batch. */
+export async function osLpReader() {
+  const os = await d1Client("west-peek-os-db");
+  return async () => new Set(await column(os, `
+    WITH lp_mapping AS (
+      SELECT m.internal_type, m.internal_id, m.snapshot_json, m.firm_scope
+      FROM lp_contact_link l
+      JOIN network_external_mapping m ON m.external_id = l.network_external_id
+        AND m.firm_scope = l.firm_scope AND m.resource = 'contact'
+    )
+    SELECT p.email a FROM person p
+    WHERE p.email IS NOT NULL AND (
+      EXISTS (SELECT 1 FROM lp_contact_link l WHERE l.firm_scope = p.firm_scope
+        AND LOWER(TRIM(l.contact_label)) = LOWER(TRIM(p.full_name)))
+      OR EXISTS (SELECT 1 FROM lp_record r WHERE r.firm_scope = p.firm_scope
+        AND (LOWER(TRIM(r.legal_name)) = LOWER(TRIM(p.organization))
+          OR (r.lp_type = 'INDIVIDUAL' AND LOWER(TRIM(r.legal_name)) = LOWER(TRIM(p.full_name)))))
+      OR EXISTS (SELECT 1 FROM lp_mapping m WHERE m.firm_scope = p.firm_scope
+        AND m.internal_type = 'person' AND m.internal_id = p.id)
+    )
+    UNION SELECT json_extract(snapshot_json, '$.email') a FROM lp_mapping
+    UNION SELECT contact_label a FROM lp_contact_link WHERE instr(contact_label, '@') > 0
+    UNION SELECT legal_name a FROM lp_record WHERE instr(legal_name, '@') > 0
+    UNION SELECT recipient_ref a FROM data_room_access_record
+      WHERE lp_record_id IS NOT NULL AND instr(recipient_ref, '@') > 0
+    UNION SELECT recipient_label a FROM data_room_access_record
+      WHERE lp_record_id IS NOT NULL AND instr(recipient_label, '@') > 0
+  `));
+}
+
 export async function lpAddresses() {
   const boss = await d1Client("boss-os");
   return new Set([

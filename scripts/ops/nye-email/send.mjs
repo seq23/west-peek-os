@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // The sender. Three modes, nothing else is read from the command line:
 //   send.mjs test            the TEST, to the two partners only
-//   send.mjs approve <file>  record Scooter's reply to the TEST ({gmailMessageId, repliedAt, from, quote})
+//   send.mjs approve <file>  record Scooter's reply to the TEST ({gmailMessageId, repliedAt, from, replyText})
 //   send.mjs wave <1|2|3>    one network wave; every lock in core.mjs has to pass
 // cd <repo> && node scripts/vault/vault.mjs run -- node scripts/ops/nye-email/send.mjs <mode>
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Stop, TEST_UNSUB_ADDRESS, checkApproval, checkResend, copyHash, low, runWave, testMessage, testRecipients } from "./core.mjs";
-import { at, fileLedger, optOutReader, readJson, resendClient, sleepMs, takeLock, tokenStore, writeJson } from "./io.mjs";
+import { at, fileLedger, optOutReader, osLpReader, readJson, resendClient, sleepMs, takeLock, tokenStore, writeJson } from "./io.mjs";
 
 export async function sendTest({ partners, address, replyTo, api, now = () => Date.now() }) {
   const to = testRecipients(partners);
@@ -20,7 +20,7 @@ export async function sendTest({ partners, address, replyTo, api, now = () => Da
   return { copyHash: hash, sentAt: new Date(now()).toISOString(), ids };
 }
 
-async function outside() {
+async function outside(mode) {
   const resend = resendClient();
   const optOuts = await optOutReader();
   return {
@@ -29,6 +29,7 @@ async function outside() {
     events: (ids) => resend.events(ids),
     send: (messages, key) => resend.send(messages, key),
     optOuts,
+    osLpAddresses: mode === "wave" ? await osLpReader() : undefined,
     tokens: await tokenStore(),
   };
 }
@@ -36,12 +37,13 @@ async function outside() {
 async function main([mode, arg]) {
   const config = () => readJson("private.json");
   if (mode === "approve") {
-    if (!arg) throw new Stop("USAGE", "send.mjs approve <file with gmailMessageId, repliedAt, from, quote>");
+    if (!arg) throw new Stop("USAGE", "send.mjs approve <file with gmailMessageId, repliedAt, from, replyText>");
     const { address, scooter } = config();
+    // Supply the full, unedited plain-text reply, including any quoted history.
     const reply = JSON.parse(readFileSync(arg, "utf8"));
     const test = readJson("test.json", null);
     // The hash recorded is the one the TEST showed; if the copy has moved since, checkApproval refuses.
-    const approval = { gmailMessageId: reply.gmailMessageId, repliedAt: reply.repliedAt, from: low(reply.from), quote: reply.quote, copyHash: test?.copyHash };
+    const approval = { gmailMessageId: reply.gmailMessageId, repliedAt: reply.repliedAt, from: low(reply.from), replyText: reply.replyText, copyHash: test?.copyHash };
     checkApproval({ approval, test, address, scooter });
     writeJson("approval.json", approval);
     return console.log(`approval recorded in ${at("approval.json")}`);
@@ -50,7 +52,7 @@ async function main([mode, arg]) {
   const release = takeLock();
   try {
     const { address, replyTo, scooter, partners } = config();
-    const api = await outside();
+    const api = await outside(mode);
     if (mode === "test") {
       writeJson("test.json", await sendTest({ partners: partners.map(low), address, replyTo, api }));
       return console.log("TEST sent to the two partners. Scooter has to reply approved to it before any wave.");
