@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const refusal = (code) => ({ ok: false, code });
-const MAX_CALLS = 40;
+export const MAX_CALLS = 40;
+const LOW_CALLS_REMAINING = 5;
 export const MAX_REQUEST_BYTES = 262_144;
 
 export async function listenForChiefWorkspace(call, signal) {
@@ -38,10 +39,11 @@ export async function listenForChiefWorkspace(call, signal) {
       // Waiting on a worker's answer reaches nothing outside the Mac, so it does not spend the session's tool calls;
       // the session's own time and token ceilings still bound it.
       const waiting = parsed?.tool === "worker_result";
-      if (stopped || signal.aborted || (!waiting && ++calls > MAX_CALLS)) {
-        client.end(JSON.stringify(refusal("CHIEF_TOOL_LIMIT")));
+      if (stopped || signal.aborted || (!waiting && calls >= MAX_CALLS)) {
+        client.end(JSON.stringify({ ...refusal("CHIEF_TOOL_LIMIT"), calls_remaining: MAX_CALLS - calls }));
         return;
       }
+      if (!waiting) calls += 1;
       let response;
       try {
         const { tool, args } = parsed;
@@ -49,7 +51,10 @@ export async function listenForChiefWorkspace(call, signal) {
       } catch {
         response = refusal("CHIEF_TOOL_UNAVAILABLE");
       }
-      if (!stopped && !signal.aborted && !client.destroyed) client.end(JSON.stringify(response));
+      const remaining = MAX_CALLS - calls;
+      if (!stopped && !signal.aborted && !client.destroyed) {
+        client.end(JSON.stringify(remaining <= LOW_CALLS_REMAINING ? { ...response, calls_remaining: remaining } : response));
+      }
     });
   });
   const abort = () => { for (const client of clients) client.destroy(); };
