@@ -262,7 +262,7 @@ describe("a preview whose email is not on record still hears him", () => {
     const id = await atFirstPreview("late stamp page");
     await unstamped(id);
     await reply(SEQUOIA, id, "approved");
-    await stampPreviewEmailed(env, id, new Date(Date.now() + 60_000).toISOString());
+    await stampPreviewEmailed(env, id);
     expect((await row(id)).preview_emailed_at).toBeNull();
   });
 });
