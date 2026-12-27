@@ -127,7 +127,7 @@ const fakeIntentReader: ReplyIntentReader = async (_env, input) => {
 let answererFacts: string[] | undefined;
 const fakeAnswerer: QuestionAnswerer = async (_env, input) => {
   answererFacts = input.facts;
-  if (/for certain/i.test(input.question)) return { confident: false, answer: null, reason: "fake: not sure", aiRunId: null };
+  if (/for certain/i.test(input.question)) return { confident: false, answer: null, reason: "fake: not sure", aiRunId: null, asksWhereItStands: /where i can see/i.test(input.question) };
   return { confident: true, answer: `Yes — ${input.question.slice(0, 60)} The hex is #E0632F and it stays.`, reason: "fake", aiRunId: null };
 };
 const RUNNERS = { webPropertyChange: (e: Env, c: SweepCard) => runWebPropertyChangeCard(e, c, undefined, undefined, fakeAnswerer, fakeIntentReader) };

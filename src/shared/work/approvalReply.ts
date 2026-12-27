@@ -136,8 +136,14 @@ export function onlyRepliesWeKeep(text: string): string {
     // Split after sentence ends only, so every kept sentence stays exactly as written.
     const sentences = line.split(/(?<=[.!?]["”’']?)\s+(?=[A-Z"“•])/);
     const ok = sentences.filter((s) => {
-      const phrases = [...s.matchAll(OFFERS_A_REPLY)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim());
-      return !(phrases.length && PUTS_LIVE.test(s) && phrases.some((p) => readApprovalReply(p).kind === "ANSWERS"));
+      return ![...s.matchAll(OFFERS_A_REPLY)].some((m) => {
+        const phrase = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
+        const after = s.slice(m.index + m[0].length);
+        // The reply itself asks to publish, or the sentence promises it: 'X' and it goes live. A question or a request
+        // for a fact that only mentions going live ("send the number before it goes live") is never dropped.
+        const promises = PUTS_LIVE.test(phrase) || (/^[\s,]*(?:and|to|then)\b/i.test(after) && PUTS_LIVE.test(after));
+        return promises && readApprovalReply(phrase).kind === "ANSWERS";
+      });
     });
     if (ok.length === sentences.length) return line;
     const said = dropped ? "" : LIVE_TOGETHER;

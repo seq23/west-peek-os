@@ -53,9 +53,10 @@ describe("his questions reach him with their answers (28 Nov 2026)", () => {
         { question: "And the banner?", answer: "Reply \"publish the banner\" and it goes live by itself." },
         { question: "What next?", answer: 'Reply "approved" and it goes live. Reply "changes: use the red one" to change it before it goes live.' },
       ],
-      notes: "Say “launch A” and it ships. The tests are green.",
+      notes: "Say “launch A” and it ships. The tests are green. Send \"the new phone number\" before it goes live.",
     })!;
     expect(text).not.toMatch(/publish part A now|publish the banner|launch A/);
+    expect(text, "asking him for a fact is never dropped").toContain('Send "the new phone number" before it goes live.');
     expect(text).toContain('• Answered: "Can part A go first?" — Yes, it is finished. Part B needs one more day. Everything in this job goes live together, when you approve the preview.');
     expect(text, "the question whose whole answer went keeps its place").toContain('• Answered: "And the banner?" — ');
     expect(text).toContain('Reply "approved" and it goes live. Reply "changes: use the red one" to change it before it goes live.');

@@ -3861,11 +3861,6 @@ async function alreadyAnswered(env: Env, card: WebPropertyChangeCard, question: 
 export const QUESTION_STILL_OPEN = "I don't have a sure answer to that yet, so your question is still open. I'll answer it with the next preview.";
 /** How the owed question is handed to the next build, whose `answers` lead the next preview. */
 export const OWED_QUESTION = "A QUESTION STILL OWED TO HIM (answer it in `answers`): ";
-/** Is he asking where the work stands or where to see it? Only then is the card's own state the answer. Pure. */
-export function asksWhereItStands(question: string): boolean {
-  return /\b(?:where (?:is|are|can|do|does|did|will|should|would)|links?|urls?|see (?:it|this|that|them)|status|progress|eta|how far|how (?:is|'s) (?:it|this|that) (?:going|coming)|(?:is|are|was) (?:it|this|that|they|everything|the \w+(?: \w+)?) (?:ready|done|finished|live|up|built|published)|when (?:is|are|will|can|do|does) (?:it|this|that|they|we|i|you|the (?:site|page|preview|build|change|changes))|(?:any|an) update)\b/i.test(question);
-}
-
 async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, question: string, answerQuestion: QuestionAnswerer | undefined, asker: Partner | null = answerer(card)): Promise<string> {
   // The answer goes to the partner who asked the question, whoever asked for the job (13 Dec 2026).
   if (asker) card = { ...card, requested_by_email: asker.email };
@@ -3880,10 +3875,11 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
   );
   const known = Boolean(routed.confident && routed.answer);
   // The card answers before anyone is asked: what it records is the answer when Porter has none of his own.
-  // It is the answer only to a question about where the work stands (27 Dec 2026): "How would you recognise a returning
-  // visitor?" was answered with the preview link. Any other question stays open, said so, and is owed.
+  // It is the answer to a question about where the work stands, and to one naming a built page (27 Dec 2026): "How would you recognise a returning visitor?" was answered
+  // with the preview link. Any other question stays open, said so, and is owed; where things stand is printed below it.
   const page = Boolean(standing[0]?.includes(" page on the preview is at "));
-  const fromCard = !known && standing.length > 0 && (page || asksWhereItStands(question));
+  // Whether he asked where it stands is the model's reading, never a word list; no reading leaves the question open.
+  const fromCard = !known && standing.length > 0 && (page || routed.asksWhereItStands === true);
   const open = !known && !fromCard && standing.length > 0;
   const answer = known
     ? routed.answer!

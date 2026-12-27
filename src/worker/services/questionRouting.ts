@@ -62,13 +62,15 @@ export interface QuestionAnswerResult {
   /** One short sentence either way — for the audit event and, on escalation, the block detail. */
   reason: string;
   aiRunId: string | null;
+  /** The model read the question as asking where the work stands or where to see it. Absent is unknown. */
+  asksWhereItStands?: boolean;
 }
 
 /** The seam a test proves the ROUTING through, without a model — same shape as `ActionabilityClassifier`. */
 export type QuestionAnswerer = (
   env: Env,
   input: QuestionAnswerInput & { employee: { id: string; name: string; role: string } },
-) => Promise<{ confident: boolean; answer: string | null; reason: string; aiRunId: string | null }>;
+) => Promise<{ confident: boolean; answer: string | null; reason: string; aiRunId: string | null; asksWhereItStands?: boolean }>;
 
 /** THE ANSWERER'S REPLY, AS FIELDS (22 Nov 2026, engineering sweep row 6): checked at the AI boundary, never read from prose. */
 export const QUESTION_ANSWER_OUTPUT = structuredOutput(
@@ -77,17 +79,19 @@ export const QUESTION_ANSWER_OUTPUT = structuredOutput(
     confident: z.boolean().describe("true only when you would stake your name on the answer exactly as written"),
     answer: z.string().nullable().describe("your answer, in your own voice, only when confident; otherwise null"),
     reason: z.string().describe("one short sentence either way"),
+    asks_where_it_stands: z.boolean().describe("true only when the question asks where the work stands, when it will be ready, or where to see it, whatever your confidence"),
   }),
 );
 
 /** Read from the checked fields. Anything unreadable, or "not confident", reads as not confident. */
-export function parseQuestionAnswer(outputText: string | null | undefined): { confident: boolean; answer: string | null; reason: string } {
+export function parseQuestionAnswer(outputText: string | null | undefined): { confident: boolean; answer: string | null; reason: string; asksWhereItStands?: boolean } {
   const text = (outputText ?? "").trim();
   const read = readStructured(QUESTION_ANSWER_OUTPUT, text);
   const reason = (read?.reason ?? "").trim().slice(0, 400);
   if (!read || !read.confident) {
     return {
       confident: false,
+      ...(read?.asks_where_it_stands ? { asksWhereItStands: true } : {}),
       answer: null,
       reason: reason || (text ? `could not read a confident answer. Raw: "${text.slice(0, 200)}"` : "the model returned nothing"),
     };
@@ -144,7 +148,7 @@ const defaultAnswerQuestion: QuestionAnswerer = async (env, input) => {
           "only when you would stake your name on the answer exactly as written; anything short of that " +
           "is not confident, whatever the reason.",
         "",
-        "Answer with whether you are confident, your answer only if you are (null otherwise), and one short reason either way.",
+        "Answer with whether you are confident, your answer only if you are (null otherwise), one short reason either way, and whether the question asks where the work stands or where to see it.",
       ].join("\n"),
     ],
     sensitivity: "INTERNAL" as never,
@@ -189,5 +193,5 @@ export async function answerQuestionForCard(
     };
   }
   const out = await answer(env, { ...input, employee: emp });
-  return { employeeName: emp.name, employeeId: emp.id, confident: out.confident, answer: out.confident ? out.answer : null, reason: out.reason, aiRunId: out.aiRunId };
+  return { employeeName: emp.name, employeeId: emp.id, confident: out.confident, answer: out.confident ? out.answer : null, reason: out.reason, aiRunId: out.aiRunId, asksWhereItStands: out.asksWhereItStands === true };
 }

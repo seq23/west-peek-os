@@ -122,7 +122,7 @@ describe("landWithTheYes: refused, landed, or already merged", () => {
 
   it("a merged PR is never a failed landing: land stopping after the merge is handed to the live check", async () => {
     const out = await landWithTheYes(base({ state: async () => ({ state: "MERGED", sha: "abc" }), run: async () => ({ ok: false, output: "1/5 already MERGED", tail: "main's run was still going" }) }) as never);
-    expect(out).toMatchObject({ ok: true, merge_sha: "abc", output: expect.stringContaining("LAND DID NOT FINISH: main's run was still going") });
+    expect(out).toMatchObject({ ok: true, merge_sha: "abc", output: expect.stringContaining("land DID NOT FINISH: main's run was still going") });
     expect(out).toMatchObject({ output: expect.stringContaining("Report ok only if the live pages show it") });
   });
 
