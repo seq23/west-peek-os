@@ -76,6 +76,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SWEEP = path.join("src", "worker", "services", "workSweep.ts");
 const CARDS = path.join("src", "worker", "services", "workCards.ts");
 const BLOCKS = path.join("src", "shared", "work", "blocks.ts");
+const BLOCK_WRITER = path.join("src", "worker", "services", "blocks.ts");
 
 /**
  * THE REGISTER. One entry per table that counts attempts against a ceiling.
@@ -370,18 +371,21 @@ export function checkSources(sources, migrations, register = ATTEMPT_CAPPED, pac
     }
   }
 
-  // The catalogue has to be able to carry the failure it is handed.
+  // The failure a spent card is handed has to reach whoever repairs it. Since 25 Dec 2026 a failure on our side is never
+  // put in the sentence a partner reads: the card keeps it as `block_raw`. (This used to read 700 characters on from the
+  // catalogue entry, and passed on a neighbouring entry's `detail`.)
   const blocks = sources[BLOCKS];
   if (blocks) {
     checks += 1;
     const code = stripComments(blocks);
-    const at = code.indexOf("stopped_part_way:");
-    if (at < 0) {
+    const ourSide = /OUR_SIDE_REASONS[^=]*=\s*\[([^\]]*)\]/.exec(code)?.[1] ?? "";
+    const writer = stripComments(sources[BLOCK_WRITER] ?? "");
+    if (!code.includes("stopped_part_way:")) {
       violations.push(`${BLOCKS}: the stopped_part_way reason is gone — a spent card has no catalogue entry.`);
-    } else if (!/detail\?\.trim\(\)/.test(code.slice(at, at + 700))) {
+    } else if (!ourSide.includes('"stopped_part_way"') || !/isOurSideReason\(input\.reason\)\s*\?\s*input\.detail/.test(writer)) {
       violations.push(
-        `${BLOCKS}: stopped_part_way ignores the detail it is handed, so the last attempt's own words never ` +
-          "reach the owner and she reads a generic sentence instead.",
+        `${BLOCK_WRITER}: a spent card's detail is not kept — stopped_part_way must be in OUR_SIDE_REASONS and ` +
+          "blockCard must store that detail as block_raw, or the last attempt's own words are lost.",
       );
     }
   }
@@ -406,9 +410,10 @@ if (process.argv.includes("--self-test")) {
       "export async function settleAbandonedCards(env, now) { const rows = db.prepare(`SELECT id, work_last_failure FROM work_card WHERE state IN ('OPEN', 'IN_PROGRESS') AND COALESCE(work_attempts, 0) >= ?1 AND (state = 'OPEN' OR lease_until IS NULL OR lease_until < ?2)`); return rows; }",
     [CARDS]:
       "export async function handleUpdateWorkCard(ctx) { const allowanceReset = putBack ? ', work_attempts = 0, work_steps = 0, lease_until = NULL' : ''; return run(allowanceReset); }",
-    [BLOCKS]: "const CATALOGUE = { stopped_part_way: (f) => ({ needed: f.detail?.trim() || 'Say whether to try again.' }) };",
-    "src/worker/services/blocks.ts":
-      "await db.prepare(`UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL WHERE id = ?1`).run();",
+    [BLOCKS]: "const OUR_SIDE_REASONS = [\"stopped_part_way\"]; const CATALOGUE = { stopped_part_way: (f) => ({ needed: 'Ours to fix.' }) };",
+    [BLOCK_WRITER]:
+      "await db.prepare(`UPDATE work_card SET state = 'OPEN', work_attempts = 0, lease_until = NULL WHERE id = ?1`).run();\n" +
+      "const raw = input.raw ?? (isOurSideReason(input.reason) ? input.detail ?? '' : '');",
     // THE CLAIM, which names OPEN in its WHERE and must never be mistaken for a put-back.
     "src/worker/services/employeeWork.ts":
       "await db.prepare(\"UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?1 AND state = 'OPEN'\").bind(id).run();",
@@ -477,8 +482,13 @@ if (process.argv.includes("--self-test")) {
       migrations: cleanMigrations,
       register: ATTEMPT_CAPPED,
     },
-    "a catalogue entry that ignores the failure it is handed": {
-      sources: { ...clean, [BLOCKS]: "const CATALOGUE = { stopped_part_way: (f) => ({ needed: 'Say whether to try again.' }) };" },
+    "a block writer that drops the failure it is handed": {
+      sources: { ...clean, [BLOCK_WRITER]: clean[BLOCK_WRITER].replace("input.detail ?? ''", "''") },
+      migrations: cleanMigrations,
+      register: ATTEMPT_CAPPED,
+    },
+    "a spent card's reason that is no longer kept as ours": {
+      sources: { ...clean, [BLOCKS]: clean[BLOCKS].replace('["stopped_part_way"]', "[]") },
       migrations: cleanMigrations,
       register: ATTEMPT_CAPPED,
     },

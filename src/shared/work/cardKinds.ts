@@ -191,6 +191,14 @@ export const CARD_KINDS: readonly CardKind[] = [
     requires: ["the week it covers"],
     door: "JOB",
   },
+  {
+    key: "CHIEF_HEALTH",
+    label: "Chief of staff check",
+    oneLine: "Opened by the hourly check job when a chief of staff is quiet, stuck or costly; it is a report to be fixed, so nothing runs it and it cannot be written by hand.",
+    startableByHand: false,
+    requires: ["which chief of staff it is about"],
+    door: "JOB",
+  },
 ];
 
 const BY_KEY = new Map(CARD_KINDS.map((k) => [k.key, k]));
