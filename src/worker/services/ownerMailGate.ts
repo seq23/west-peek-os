@@ -91,10 +91,12 @@ export async function gateOwnerMail(env: Env, input: OwnerGateInput): Promise<Ow
 
   let lane: OwnerLane | null = ownerLane(input.kind);
   let unread = false;
-  if (input.kind === "chief_note") {
+  if (input.kind === "chief_note" || input.kind === "stuck_after_ladder") {
     const read = await onlyTheOwnerCanAct(env, input);
     if (read === "yes") lane = "inbox";
     unread = read === "unread";
+    // The agents are out of steps and no model answers either: that is the OS down, so it is emailed.
+    if (unread && input.kind === "stuck_after_ladder") lane = "inbox";
   }
   if (lane === "inbox") return unchanged;
 

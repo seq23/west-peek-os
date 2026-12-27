@@ -300,7 +300,7 @@ export async function emailDeveloperStuck(
   const base = { to: DEVELOPER_ALARM_TO, rendered, objectId: card.id, firmScope: card.firm_scope };
   let out = await sendDeveloperAlarm(env, { kind: "stuck_after_ladder", ...base, employee: a.employee });
   if (!out.sent && /no sender could be resolved/.test(out.reason ?? "")) out = await sendDeveloperAlarm(env, { kind: "stuck_after_ladder", ...base, employee: "Porter" });
-  await stuckAlarmReachesWren(env, card, a, released?.at ?? "", now).catch(() => undefined);
+  await stuckAlarmReachesWren(env, card, a, released?.at ?? "", now, out.held === true).catch(() => undefined);
   return out.sent;
 }
 
@@ -340,6 +340,7 @@ async function stuckAlarmReachesWren(
   a: { employee: string; why: string; detail: string; refusal: string | null },
   released: string,
   now: Date,
+  heldOnPage: boolean,
 ): Promise<void> {
   if (card.kind === PARTNER_SESSION_KIND && card.owner_id === "aie_wren") return;
   const had = await env.WP_OS_DB.prepare(
@@ -347,7 +348,7 @@ async function stuckAlarmReachesWren(
        AND json_extract(payload_json, '$.to') = 'aie_wren' AND json_extract(payload_json, '$.ok') = 1 AND created_at >= ?2 LIMIT 1`,
   ).bind(card.id, released).first();
   if (had) return;
-  await handStuckToChief(env, card, { ...a, after: "The developer has been sent a STUCK alert about this card." }, now);
+  await handStuckToChief(env, card, { ...a, after: heldOnPage ? "Sequoia was not emailed: this is yours to finish or route. It is on their Notifications page." : "The developer has been sent a STUCK alert about this card." }, now);
 }
 
 /**
@@ -484,7 +485,9 @@ async function climbLadder(env: Env, card: SweepCard & { blocked_at: string | nu
     `SELECT MIN(json_extract(payload_json, '$.at')) AS at FROM event_record WHERE object_type = 'work_card' AND object_id = ?1
       AND event_type = 'work_card.stuck_developer_held' AND json_extract(payload_json, '$.block') = ?2 AND json_extract(payload_json, '$.at') >= ?3`,
   ).bind(card.id, held.block, ago(24 * 3600_000)).first<{ at: string | null }>();
-  const start = [since, first?.at ?? ""].filter(Boolean).sort()[0];
+  // The time starts when the ladder first took the block, never when it blocked: an old stop taken on late still gets
+  // Walker, Wren and Simone first (27 Dec 2026: five old stops went straight to her at 06:20, no chief rung).
+  const start = first?.at ?? since;
   const ceiling = (start ? Date.parse(start) : now.getTime()) + STUCK_CEILING_MS;
   const tooLong = now.getTime() >= ceiling;
   if (!tooLong) {

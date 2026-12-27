@@ -315,6 +315,19 @@ describe("a stop raised outside the sweep on a chief's own card", () => {
     expect((await events("work_card.stuck_chief_handed")).filter((h) => h.to === "aie_wren")).toEqual([]);
   });
 
+  it("a stop days old climbs from the first rung, and never goes straight to the developer", async () => {
+    const walkers = await stoppedElsewhere("Walker's two-day-old stop", "aie_walker", "stopped_part_way", at(-2 * 24 * HOUR));
+    const wrens = await stoppedElsewhere("Wren's two-day-old stop", "aie_wren", "a_lane_refused_the_work", at(-2 * 24 * HOUR));
+    await ringChiefs(env, at(MINUTE), 10);
+    await tick(2 * MINUTE);
+    await tick(HOUR);
+    expect((await events("work_card.stuck_chief_handed", walkers.id)).map((h) => h.to)).toEqual(["aie_wren"]);
+    for (const c of [walkers, wrens]) expect(await events("work_card.stuck_developer_emailed", c.id), "nobody was asked yet").toEqual([]);
+    // And the nine hours still end: from when the ladder took it.
+    await tick(10 * HOUR);
+    for (const c of [walkers, wrens]) expect(await events("work_card.stuck_developer_emailed", c.id)).toHaveLength(1);
+  });
+
   it("an old stop is a backlog, not a new alarm", async () => {
     const c = await stoppedElsewhere("Last week's stop", "aie_walker", "a_lane_refused_the_work", at(-8 * 24 * HOUR));
     await ringChiefs(env, at(MINUTE), 10);

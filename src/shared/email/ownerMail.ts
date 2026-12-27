@@ -23,7 +23,8 @@ export const OWNER_MAIL = {
   safety_change: { lane: "inbox", why: "A change to the agents' own limits or safety checks." },
   security: { lane: "inbox", why: "A security problem, or a site or app that is down: at once." },
   request_unplaced: { lane: "inbox", why: "The owner's own email cannot be placed or started without their answer." },
-  stuck_after_ladder: { lane: "inbox", why: "Still stuck after the agents tried, one email per block." },
+  // Her words 27 Dec 2026, on five of these at 06:20: "fix it so i don't get them again they should be taken care of".
+  stuck_after_ladder: { lane: "page", why: "Still stuck after the agents tried: a model reads whether only the owner can act on it." },
   request_result: { lane: "inbox", why: "The finished result of something the owner wrote in for, once." },
   partner_message: { lane: "inbox", why: "A partner's own words to the owner: a message they asked to be sent, their reply, or a job they hand over." },
   standing_request: { lane: "inbox", why: "Something the owner asked to be sent on a schedule: the Monday club roundup." },
