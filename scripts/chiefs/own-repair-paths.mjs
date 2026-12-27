@@ -27,7 +27,17 @@ const SECOND_READ = [
 const HIDDEN = /(?:^|\/)\./;
 const FOLDERS = /(?:^|\/)(?:migrations|legal)\//;
 /** West Peek OS folders whose whole contents are limits, gates, outgoing mail or instructions to the agents. */
-const OS_FOLDERS = /^(?:scripts\/(?:chiefs|claimer|vault|validate|seed|lib|ci|deploy)\/|skills\/|docs\/plans\/|src\/shared\/(?:chiefs|policy|governance|email|tlc|community|approvals|fund|deck|registry|intake)\/|src\/worker\/effects\/)/;
+const OS_FOLDERS = /^(?:scripts\/(?:chiefs|claimer|vault|validate|seed|lib|ci|deploy)\/|skills\/|docs\/plans\/|src\/shared\/(?:chiefs|policy|governance|email|tlc|community|approvals|fund|deck|registry|intake|work)\/|src\/worker\/effects\/)/;
+/**
+ * West Peek OS files that are a gate, a limit, a way out or the schedule, whose names carry none of the words below.
+ * Each must exist (tests/chiefOwnRepair.test.ts): a rename cannot drop one from the list unseen.
+ */
+export const OS_GATE_FILES = Object.freeze([
+  "src/worker/index.ts", "src/worker/events.ts",
+  ...["aiRuns", "browserTask", "capabilities", "communityActs", "connectors", "crossOffice", "dutyOverrides", "effects", "emergencyKey",
+    "googleConnect", "inboundRead", "instruction", "jobs", "kindRules", "learningClub", "networkAdapter", "notifications", "requestMessage",
+    "simoneAsk", "webPropertyChange", "workCards", "workforce"].map((name) => `src/worker/services/${name}.ts`),
+]);
 /** The agents' own written limits and instructions. */
 const INSTRUCTIONS = /(?:^|\/)(?:AGENTS|CLAUDE|CODEOWNERS|RUNBOOK)(?:\.md)?$|(?:^|\/)(?:wrangler\.(?:toml|jsonc?)|package(?:-lock)?\.json)$|partner-session-prompt|AUTHORITY_MODEL|AI_GOVERNANCE|PARTNER_SERVICE_RULES/i;
 
@@ -47,7 +57,7 @@ export function repairTier(repo, file) {
   const os = repo === "west-peek-os";
   if (os && SECOND_READ.some((rule) => rule.test(name))) return "second_read";
   if (HIDDEN.test(name) || FOLDERS.test(name) || INSTRUCTIONS.test(name)) return "owner";
-  if (os && (OS_FOLDERS.test(name) || protectedChiefPath(name))) return "owner";
+  if (os && (OS_FOLDERS.test(name) || OS_GATE_FILES.includes(name) || protectedChiefPath(name))) return "owner";
   return pathWords(name).some((word) => WORDS.has(word)) ? "owner" : null;
 }
 
