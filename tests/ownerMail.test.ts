@@ -59,12 +59,12 @@ const onThePage = async (objectId: string) =>
   (await t.db.prepare("SELECT title, body, severity, firm_user_id, dedupe_key FROM notification WHERE object_id = ?1").bind(objectId).all<{ title: string; body: string; severity: string; firm_user_id: string; dedupe_key: string }>()).results ?? [];
 
 const inbox = Object.entries(OWNER_MAIL).filter(([, v]) => v.lane === "inbox").map(([k]) => k);
-const notInbox = Object.entries(OWNER_MAIL).filter(([k, v]) => v.lane !== "inbox" && k !== "chief_note").map(([k]) => k);
+const notInbox = Object.entries(OWNER_MAIL).filter(([k, v]) => v.lane !== "inbox" && k !== "chief_note" && k !== "stuck_after_ladder").map(([k]) => k);
 
 describe("the one gate on mail to the owner", () => {
   it("still emails every kind only the owner can act on", async () => {
     // Money, a sign-in, a legal or LP email, both-partner matters, the agents' limits, an outage, their own request.
-    expect(inbox).toEqual(expect.arrayContaining(["approval_request", "money_decision", "fund_deck", "brand_lock_in", "credential_needed", "safety_change", "security", "request_unplaced", "stuck_after_ladder", "request_result", "partner_message", "standing_request", "owner_step"]));
+    expect(inbox).toEqual(expect.arrayContaining(["approval_request", "money_decision", "fund_deck", "brand_lock_in", "credential_needed", "safety_change", "security", "request_unplaced", "request_result", "partner_message", "standing_request", "owner_step"]));
     for (const kind of inbox) {
       const input = note(kind);
       expect(await gateOwnerMail(env, input), kind).toEqual({ to: [HER], cc: [], held: false });
@@ -124,6 +124,17 @@ describe("the one gate on mail to the owner", () => {
     await gateOwnerMail(env, note("question"));
     await gateOwnerMail(env, note("stuck_note"));
     expect(ring).toHaveBeenCalledTimes(2);
+  });
+
+  it("emails a stuck alarm only when nobody but the owner can act, or when no model can say", async () => {
+    read.mockResolvedValue({ ok: true, text: "NO" });
+    const fixable = note("stuck_after_ladder");
+    expect((await gateOwnerMail(env, fixable)).held, "the agents can fix it").toBe(true);
+    expect(await onThePage(fixable.objectId)).toHaveLength(1);
+    read.mockResolvedValue({ ok: true, text: "YES" });
+    expect((await gateOwnerMail(env, note("stuck_after_ladder"))).held, "only the owner can act").toBe(false);
+    read.mockResolvedValue({ ok: false, text: "" });
+    expect((await gateOwnerMail(env, note("stuck_after_ladder"))).held, "nobody can say: it is never lost").toBe(false);
   });
 
   it("lets a model read a chief's own words: only the owner can act sends it, anybody can holds it", async () => {
