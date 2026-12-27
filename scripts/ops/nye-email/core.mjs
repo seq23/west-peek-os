@@ -76,6 +76,11 @@ const formOf = (createdBy) => {
   return kind === "site_form" ? { host: low(host), form: low(form) } : null;
 };
 
+// "LP", "LPs", "lp_prospect", "limited-partners"; "lp" inside a word ("help", "alpha") is not one.
+const LP_WORDS = /(?<![a-z])lps?(?![a-z])|limited[\s_-]*partner/i;
+/** Whether the sheet row itself says this person is a limited partner or a prospect for it. */
+export const namesLp = (row) => LP_WORDS.test(`${row.relationship_type},${row.tags}`);
+
 /**
  * One entry per address: kept with its group, or left out with one reason. Opt-outs and LPs beat
  * everything, and any archived row leaves the address out.

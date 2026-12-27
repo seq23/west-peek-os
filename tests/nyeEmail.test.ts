@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   LINKS, REASON, SUBJECT, TEST_TOP, UNSUB_BASE, WAVE_GAP_MS, buildAudience, checkResend, copyHash, firstName,
-  ledgerState, message, planDns, runWave, sheetRows, testMessage, testRecipients,
+  ledgerState, message, namesLp, planDns, runWave, sheetRows, testMessage, testRecipients,
 } from "../scripts/ops/nye-email/core.mjs";
 import { clean } from "../scripts/ops/nye-email/clean.mjs";
 import { sendTest } from "../scripts/ops/nye-email/send.mjs";
@@ -283,6 +283,17 @@ describe("who gets it", () => {
       "test submission": 2, "role address": 1, "partner or own domain": 2, "opted out, asked to stop, bounced or complained": 1,
       "LP or LP prospect": 1, archived: 1,
     });
+  });
+
+  it.each(["LP", "lp", "LPs", "lp_prospect", "LP_lead", "LP-Lead", "Investor, LPs", "Limited Partner", "limited partners", "limited-partner", "Limited-Partners", "limited_partner", "Limited Partnership"])(
+    "reads %j as a limited partner, in either column", (value) => {
+      expect(namesLp({ relationship_type: value, tags: "" })).toBe(true);
+      expect(namesLp({ relationship_type: "", tags: value })).toBe(true);
+    });
+
+  it.each(["", "help", "alpha", "Helps with events", "alps", "LPGA", "kelp_lover", "limited edition, partner"])("does not read %j as a limited partner", (value) => {
+    expect(namesLp({ relationship_type: value, tags: "" })).toBe(false);
+    expect(namesLp({ relationship_type: "", tags: value })).toBe(false);
   });
 
   it.each([
