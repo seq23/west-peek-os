@@ -1660,7 +1660,7 @@ async function sweepSimoneAsksOnTick(
 ): Promise<void> {
   try {
     const { sweepSimoneAsks } = await import("./simoneAsk");
-    const out = await sweepSimoneAsks(env, now.getTime());
+    const out = await sweepSimoneAsks(env, now);
     if (out.tried > 0) results.push({ job_key: "_simone_line", status: "SWEPT", summary: `${out.tried} ask(s) to Simone checked` });
   } catch (err) {
     results.push({ job_key: "_simone_line", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
