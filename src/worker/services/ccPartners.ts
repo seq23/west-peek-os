@@ -66,6 +66,14 @@ export async function recordMessageCopy(env: Env, cardId: string, copyEmail: str
   await env.WP_OS_DB.prepare("UPDATE work_card SET cc_emails = ?2 WHERE id = ?1").bind(cardId, JSON.stringify(next)).run();
 }
 
+/**
+ * A NEW BUILD THE DEVELOPER OPENS FROM A FINISHED ONE STARTS WITH NOBODY COPIED (27 Dec 2026). The hand-off copies the
+ * finished card's cc; those partners asked to be copied on that job, not on words the developer wrote.
+ */
+export async function clearCopiedCc(env: Env, cardId: string): Promise<void> {
+  await env.WP_OS_DB.prepare("UPDATE work_card SET cc_emails = '[]' WHERE id = ?1").bind(cardId).run();
+}
+
 /** The ack on the card's own trail, where every other finding lives. */
 async function trail(env: Env, cardId: string, ack: string): Promise<void> {
   await env.WP_OS_DB.prepare(

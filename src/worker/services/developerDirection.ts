@@ -14,6 +14,7 @@ import { partnerActionEmail } from "../../shared/email/partnerAction";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
 import { approverNamedIn } from "../../shared/work/partnerOwnership";
+import { clearCopiedCc } from "./ccPartners";
 import { stripLateThreadPrefix } from "../../shared/work/approvalReply";
 
 /**
@@ -237,7 +238,7 @@ async function followUpBuild(ctx: RouteContext, cardId: string, words: string, t
   if (!handed.ok) return json({ error: "not_recorded", detail: `the follow-up could not be opened: ${handed.reason}` }, { status: 409 });
   // The hand-off copies the finished job's request, its parts and whom it copied in; this build has its own.
   await env.WP_OS_DB.prepare("DELETE FROM web_property_change_part WHERE work_card_id = ?1").bind(handed.cardId).run();
-  await env.WP_OS_DB.prepare("UPDATE work_card SET cc_emails = '[]' WHERE id = ?1").bind(handed.cardId).run();
+  await clearCopiedCc(env, handed.cardId);
   await openWebPropertyChange(env, { cardId: handed.cardId, ask, firmScope: card.firm_scope });
   const at = new Date().toISOString();
   await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
