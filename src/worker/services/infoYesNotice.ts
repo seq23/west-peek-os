@@ -20,16 +20,16 @@ import { opensWithApproval, readApprovalReply } from "../../shared/work/approval
 import { isTakenOver } from "../../shared/work/takeover";
 import { decodeHeader, readMail } from "../effects/mail";
 import type { Env } from "../env";
-import { appendEvent } from "../events";
+import { claimEvent } from "../events";
 import { operatingStopped } from "./chiefControls";
 import { answersAnEarlierStage, replyThreadFromHeaders, YES_NOTICE_OBJECT } from "./emailThread";
-import { sendPartnerEmail } from "./execEmail";
+import { sendOrPreview } from "./previewApproval";
 import { approvalCopies, approverAddress, currentRef } from "./tlcBrandReply";
 
 /** The claim: written before the send, so one inbound message gets at most one notice however often it is read. */
 export const YES_NOT_COUNTED_EVENT = "inbound_email.yes_not_counted";
 export const YES_NOT_COUNTED_SUBJECT = "Porter: your yes was not counted";
-export const YES_NOT_COUNTED_LINE = `Your yes sent to the info mailbox was not counted: send it as a reply to the original approval email, addressed to ${INTAKE_MAILBOX}.`;
+export const YES_NOT_COUNTED_LINE = `Your yes sent to the info mailbox was not counted: email ${INTAKE_MAILBOX}, as a reply to the original approval email.`;
 /** A yes is a short email; anything bigger is not parsed a second time for this. */
 const MAX_RAW = 5 * 1024 * 1024;
 
@@ -103,8 +103,6 @@ export async function tellPartnerYesNotCounted(env: Env, input: { headers: Heade
   // A blind copy to os@ leaves no header: the row the os@ delivery stored says so.
   const stored = await env.WP_OS_DB.prepare("SELECT to_address FROM inbound_message WHERE message_id = ?1").bind(key).first<{ to_address: string }>();
   if (stored && stored.to_address.toLowerCase() !== own.toLowerCase()) return "nothing";
-  if (await env.WP_OS_DB.prepare("SELECT 1 FROM event_record WHERE event_type = ?1 AND object_id = ?2").bind(YES_NOT_COUNTED_EVENT, key).first()) return "nothing";
-
   const mail = await readMail(raw);
   if (mail.problem) return "nothing";
   const subject = decodeHeader(headers.get("subject") ?? "");
@@ -115,11 +113,15 @@ export async function tellPartnerYesNotCounted(env: Env, input: { headers: Heade
   if (!waiting || (await operatingStopped(env))) return "nothing";
 
   const actor = { objectType: YES_NOTICE_OBJECT, objectId: key, firmScope: "west-peek" };
-  await appendEvent(env, { eventType: YES_NOT_COUNTED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner, waiting } });
+  // The id is the message's own, so two sweeps reading it at once cannot both claim it.
+  const won = await claimEvent(env, `evt_claim_yes_not_counted_${key}`, { eventType: YES_NOT_COUNTED_EVENT, actorType: "system", actorId: "inbound_email", ...actor, payload: { to: partner, waiting } });
+  if (!won) return "nothing";
   const text = YES_NOT_COUNTED_LINE;
-  const out = await sendPartnerEmail(env, {
+  const out = await sendOrPreview(env, {
     kind: "request_unplaced",
     to: partner,
+    // No card asked for this, so nobody ticked "Show me first?".
+    cardAsked: null,
     ...actor,
     actorId: "inbound_email",
     events: { sent: "inbound_email.yes_not_counted_emailed", notSent: "inbound_email.yes_not_counted_not_emailed" },

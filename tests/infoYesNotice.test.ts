@@ -84,6 +84,13 @@ describe("a partner's yes at the info mailbox", () => {
     expect(await stateOf(card.id)).toEqual({ state: "BLOCKED", block_answer: null });
   });
 
+  it("two sweeps reading it at once send one", async () => {
+    const card = await waiting(owner.email);
+    const m = message({ from: owner.email, subject: card.subject, body: "Approved", token: card.token });
+    expect((await Promise.all([tell(m), tell(m)])).sort()).toEqual(["nothing", "sent"]);
+    expect(sends.map((x) => x.to)).toEqual([owner.email]);
+  });
+
   it("the note itself does not read as an approval and carries no link", () => {
     expect(readApprovalReply(YES_NOT_COUNTED_LINE).kind).toBe("ANSWERS");
     expect(opensWithApproval(YES_NOT_COUNTED_LINE)).toBe(false);
