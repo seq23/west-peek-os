@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
-import { kickGithubRunner } from "../services/runnerKick";
+import { kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type LocalJobLane } from "../../shared/work/localJobs";
 import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
@@ -614,7 +614,11 @@ export async function parkRun(
     )
     .run();
   // A job that runs on GitHub starts its runner now, not at the next five-minute tick (services/runnerKick.ts).
-  if (input.runKind === "LOCAL_JOB") await kickGithubRunner(env, input.jobJson);
+  // A partner session is Mac-first: its doorbell rings only when the Mac is away.
+  if (input.runKind === "LOCAL_JOB") {
+    await kickGithubRunner(env, input.jobJson);
+    await ringForSession(env, id);
+  }
   return id;
 }
 
@@ -693,6 +697,8 @@ export async function claimRun(
   if (kinds.includes("LOCAL_JOB")) await closeRunsOfClosedCards(env, now);
   const placeholders = seats.map((_, i) => `?${i + 1}`).join(", ");
   const kindPlaceholders = kinds.map((_, i) => `?${seats.length + i + 1}`).join(", ");
+  // The GitHub lane does not wait out its fallback when the Mac is known to be away (services/runnerKick.ts).
+  const macAway = lane === "github" && (await macIsAway(env, now));
   for (let attempt = 0; attempt < 5; attempt++) {
     /*
      * A RUN THAT CARRIES FILES (0249) IS CLAIMABLE ONLY BY THE DEVICE THAT PROVED IT CAN READ EVERY KIND IN IT, ON THAT
@@ -703,7 +709,7 @@ export async function claimRun(
     const candidates =
       (
         await env.WP_OS_DB.prepare(
-          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString())} ORDER BY ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
+          `SELECT id, seat, attachments_json FROM subscription_seat_run WHERE ${OPERATIONS_ENABLED} AND status = 'QUEUED' AND seat IN (${placeholders}) AND run_kind IN (${kindPlaceholders})${canSearch ? "" : " AND needs_search = 0"}${laneCondition(lane, now.toISOString(), macAway)} ORDER BY ${PARTNER_ASK_FIRST}, created_at ASC LIMIT 25`,
         )
           .bind(...seats, ...kinds)
           .all<{ id: string; seat: string; attachments_json: string | null }>()
@@ -1013,7 +1019,7 @@ export async function reapSeatRuns(env: Env, now: Date = new Date()): Promise<Re
         const napped = await env.WP_OS_DB.prepare(
           `UPDATE subscription_seat_run
               SET status = 'QUEUED', claimed_by = NULL, claimed_at = NULL, progressed_at = NULL, progress_note = NULL,
-                  updated_at = ?2, resolution = ?3
+                  github_rung_at = NULL, github_ring_error = NULL, updated_at = ?2, resolution = ?3
             WHERE id = ?1 AND status = 'CLAIMED'`,
         )
           .bind(row.id, now.toISOString(), waitingForMacResolution(row.claimed_by, silentFor))
