@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { claimRun, parkRun, reapSeatRuns } from "../src/worker/ai/subscriptionSeats";
+import { claimRun, parkRun, reapSeatRuns, progressRun, reportRun, JOB_SILENCE_MS } from "../src/worker/ai/subscriptionSeats";
 import { tellPartner } from "../src/worker/services/chiefWork";
 import { appendEvent } from "../src/worker/events";
 import { macIsAway, ringForSession } from "../src/worker/services/runnerKick";
@@ -33,6 +33,7 @@ const env = (over: Partial<Env> = {}): Env => makeTestEnv(t.db, { WP_OS_WAKE_DIS
 const run = (sql: string, ...binds: unknown[]) => t.db.prepare(sql).bind(...binds).run();
 const ago = (seconds: number, from = Date.now()) => new Date(from - seconds * 1000).toISOString();
 const column = (id: string, name: string) => t.db.prepare(`SELECT ${name} FROM subscription_seat_run WHERE id = ?`).bind(id).first<string>(name);
+const rowsFor = async (cardId: string) => Number(await t.db.prepare("SELECT COUNT(*) AS n FROM subscription_seat_run WHERE work_card_id = ?").bind(cardId).first<number>("n"));
 const partner = PARTNERS[0]!;
 
 async function card(): Promise<string> {
@@ -44,12 +45,18 @@ async function card(): Promise<string> {
   );
   return id;
 }
-/** Queue one session run for a card with no token, so parking itself rings nothing. */
-const park = (cardId: string, job: Record<string, unknown> = {}) =>
-  parkRun(env({ WP_OS_WAKE_DISPATCH_TOKEN: undefined }), {
-    seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED", workCardId: cardId, runKind: "LOCAL_JOB",
+/** Queue one session run for a card. */
+const queue = (e: Env, cardId: string, job: Record<string, unknown> = {}) =>
+  parkRun(e, {
+    seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PUBLIC_MODEL_APPROVED", workCardId: cardId, runKind: "LOCAL_JOB", maxSeconds: 3600,
     jobJson: JSON.stringify({ card_kind: "PARTNER_SESSION", phase: "SESSION", ...job }),
   });
+/** The same, then the ring parking itself made is forgotten, so a test can watch the ring on its own. */
+const park = async (cardId: string, job: Record<string, unknown> = {}) => {
+  const id = await queue(env({ WP_OS_WAKE_DISPATCH_TOKEN: undefined }), cardId, job);
+  await run("UPDATE subscription_seat_run SET github_rung_at = NULL, github_ring_error = NULL WHERE id = ?1", id);
+  return id;
+};
 const macSeen = (secondsAgo: number) =>
   run("INSERT OR REPLACE INTO subscription_seat_device (seat, device_id, last_seen_at) VALUES ('claude_code', 'mac-fixture-jobs', ?1)", ago(secondsAgo));
 const claim = (lane: "mac" | "github") =>
@@ -93,35 +100,61 @@ describe("one lease per card", () => {
     await macSeen(600);
     expect((await claim("github"))?.id).toBe(id);
   });
-  it("Mac first: GitHub gets neither that run nor a second one on the same card", async () => {
-    const c = await card();
-    const first = await park(c);
-    expect((await claim("mac"))?.id).toBe(first);
-    const second = await park(c);
+  /** The other lane claims between this lane's read and its write: the worst moment there is. */
+  const claimsInBetween = (other: "mac" | "github") => {
+    const won: unknown[] = [];
+    const real = t.db;
+    let raced = false;
+    const db = {
+      prepare: (sql: string) => {
+        const statement = real.prepare(sql);
+        if (raced || !/SET status = 'CLAIMED'/.test(sql)) return statement;
+        raced = true;
+        return { bind: (...args: unknown[]) => ({ run: async () => { won.push(await claim(other)); return statement.bind(...args).run(); } }) };
+      },
+      batch: real.batch.bind(real),
+    } as unknown as Env["WP_OS_DB"];
+    return { e: env({ WP_OS_DB: db }), won };
+  };
+  it.each([
+    ["mac", "github", "mac-fixture-jobs", GITHUB_DEVICE],
+    ["github", "mac", GITHUB_DEVICE, "mac-fixture-jobs"],
+  ] as const)("%s takes it while %s is mid-claim: one holder, one attempt", async (first, second, holder, loser) => {
+    const id = await park(await card());
     await macSeen(600);
-    expect(await claim("github")).toBeNull();
-    expect(await column(second, "status")).toBe("QUEUED");
+    const race = claimsInBetween(first);
+    const late = await claimRun(race.e, loser, ["claude_code"], new Date(), ["LOCAL_JOB"], false, second);
+    expect(race.won).toHaveLength(1);
+    expect(late).toBeNull();
+    expect(await column(id, "claimed_by")).toBe(holder);
+    expect(Number(await column(id, "attempt_count"))).toBe(1);
   });
-  it("GitHub first: the Mac waking mid-run gets neither", async () => {
-    const c = await card();
-    const first = await park(c);
-    await macSeen(600);
-    expect((await claim("github"))?.id).toBe(first);
-    const second = await park(c);
-    expect(await claim("mac")).toBeNull();
-    expect(await column(second, "status")).toBe("QUEUED");
-  });
-  it("both asking at once: one gets it", async () => {
+  it("a card with a live run takes no second one, whichever lane holds it", async () => {
     const c = await card();
     await park(c);
-    await park(c);
+    await expect(park(c)).rejects.toThrow(/UNIQUE/);
+    await claim("mac");
+    await expect(park(c)).rejects.toThrow(/UNIQUE/);
+  });
+  it("the Mac waking after GitHub took its run over can neither report nor ping it", async () => {
+    const id = await park(await card());
+    await claim("mac");
+    await reapSeatRuns(env(), new Date(Date.now() + JOB_SILENCE_MS + 60_000)); // gone quiet, still inside its own ceiling
     await macSeen(600);
-    const got = await Promise.all([claim("mac"), claim("github")]);
-    expect(got.filter(Boolean)).toHaveLength(1);
+    expect((await claim("github"))?.id).toBe(id);
+    expect((await progressRun(env(), { runId: id, deviceId: "mac-fixture-jobs" })).accepted).toBe(false);
+    expect((await reportRun(env(), { runId: id, deviceId: "mac-fixture-jobs", outputText: "late" })).accepted).toBe(false);
+    expect(await column(id, "status")).toBe("CLAIMED");
+    expect(await rowsFor(String(await column(id, "work_card_id")))).toBe(1);
   });
 });
 
 describe("the doorbell", () => {
+  it("queuing a session while the Mac is away rings the runner there and then", async () => {
+    await macSeen(600);
+    await queue(env(), await card());
+    expect(rings()).toBe(1);
+  });
   it("rings once for one card however many ticks arrive, with the wake token", async () => {
     await macSeen(600);
     const id = await park(await card());
@@ -181,7 +214,7 @@ describe("a run that dies", () => {
     const id = await park(await card());
     expect(await ringForSession(env(), id)).toBe("rung");
     await claim("github");
-    await reapSeatRuns(env(), new Date(Date.now() + 3600_000));
+    await reapSeatRuns(env(), new Date(Date.now() + JOB_SILENCE_MS + 60_000)); // gone quiet, still inside its own ceiling
     expect(await column(id, "status")).toBe("QUEUED");
     expect(await ringForSession(env(), id)).toBe("rung");
   });
@@ -221,7 +254,7 @@ describe("what only the Mac may do stays for the Mac", () => {
     expect(asked).toEqual([]);
   });
   it("the Worker keeps the mark and queues what is left for the Mac only", async () => {
-    const said = { status: "ok", reply: "x", asks: [{ words: "land it", status: "IN_PROGRESS", why: "waits for the Mac" }], needs_mac: true };
+    const said = { phase: "SESSION", status: "ok", reply: "x", asks: [{ words: "land it", status: "IN_PROGRESS", why: "waits for the Mac" }], needs_mac: true };
     expect(readPartnerSessionReport(JSON.stringify(said)).report?.needs_mac).toBe(true);
     const c = await card();
     await run(
@@ -235,6 +268,9 @@ describe("what only the Mac may do stays for the Mac", () => {
     const runId = (parked as { runId: string }).runId;
     expect(JSON.parse((await column(runId, "job_json"))!).mac_only).toBe(true);
     expect(answeredReport({ report_json: JSON.stringify(said), asked_json: "[]" })).not.toContain("needs_mac");
+    // The real queueing path asked again while that run is live: it says so and writes no second row.
+    expect(await parkSession(env(), { id: c, title: "Fixture", firm_scope: "west-peek", owner_id: "aie_wren" }, { ...row, current_run_id: runId } as never, "again")).toMatchObject({ parked: false, reason: `a session run is already live (${runId})` });
+    expect(await rowsFor(c)).toBe(1);
   });
 });
 

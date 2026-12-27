@@ -42,8 +42,9 @@ of it has been heard for `MAC_AWAY_SECONDS`, three minutes; a long job's progres
 has waited `MAC_FALLBACK_SECONDS` (10 minutes). A Mac never seen, or a heartbeat that cannot be read, is **unknown,
 not away**: the 10-minute wait still covers it.
 
-- **One lease per card.** A run is not claimable while another run of the same card is CLAIMED, on either lane
-  (`ONE_LEASE_PER_CARD` in `ai/subscriptionSeats.ts`, checked in the claiming UPDATE itself).
+- **One lease per card.** The database holds one live run per card (the partial unique index from migration 0219),
+  and a claim is one conditional write (`status = 'QUEUED'`), so whichever lane writes first has it. A lane whose run
+  was handed back to the queue can no longer report or ping it.
 - **The doorbell.** The Worker starts `local-jobs-runner.yml` on `main` when such a run is queued and on its minute
   tick (`services/githubDoorbell.ts`). One start per queued run, however many ticks arrive; a refused start is kept on
   the row and tried again after `RING_AGAIN_SECONDS`. Key: `WP_OS_WAKE_DISPATCH_TOKEN`, else

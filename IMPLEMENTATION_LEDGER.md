@@ -8771,7 +8771,7 @@ has not landed a one-part pull request.
 ## The GitHub lane answers for the chiefs while the Mac is away (26 Dec 2026)
 
 - A queued partner session rings `local-jobs-runner.yml` on `main` once when the Mac is away
-  (`services/runnerKick.ts`, `services/githubDoorbell.ts`, migration `0367`); one lease per card on either lane
+  (`services/runnerKick.ts`, `services/githubDoorbell.ts`, migration `0367`); one lease per card on either lane, held by 0219's one-live-run index and the claim's conditional write
   (`ai/subscriptionSeats.ts`); what only the Mac may do (landing, own repair, browser) is a named stop and the rest is
   queued `mac_only`; a run handed back after going quiet is rung again and cannot send a partner the same note twice
   (`services/chiefWork.ts`); the runner's public log prints allowlisted lines only (`scripts/claimer/runner-env.mjs`).
