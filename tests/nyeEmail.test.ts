@@ -350,7 +350,7 @@ describe("the email", () => {
   it("carries one-click unsubscribe through the door West Peek OS already runs", () => {
     expect(UNSUB_BASE).toBe(`${REPLY_PAGE_ORIGIN}${UNSUBSCRIBE_PATH}`);
     expect(m.headers).toEqual({ "List-Unsubscribe": `<${UNSUB_BASE}/${TOKEN}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
-    expect(m.html).toContain(`href="${UNSUB_BASE}/${TOKEN}">Unsubscribe in one click</a>`);
+    expect(m.html).toContain(`href="${UNSUB_BASE}/${TOKEN}">Unsubscribe here</a>`);
     expect(m.text).toContain(`${UNSUB_BASE}/${TOKEN}`);
     expect(() => message({ to: "a@example.com", first: "Jo", token: undefined, address: ADDRESS, replyTo: SCOOTER, wave: 1 })).toThrow("NO_UNSUBSCRIBE_TOKEN");
     expect(() => message({ to: "a@example.com", first: "Jo", token: TOKEN, address: " ", replyTo: SCOOTER, wave: 1 })).toThrow("NO_POSTAL_ADDRESS");
