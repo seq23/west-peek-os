@@ -8757,3 +8757,13 @@ has not landed a one-part pull request.
 - NOT BUILT: own repair from a chief's fork pull request; own repair for Walker; a private-data own repair landing
   without a hand land; an own repair of a screen people operate passing `land`'s click-through stop by itself.
 - Docs: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/
+
+## The list of partner asks that stalled (26 Dec 2026)
+
+- `npm run asks:stalled` (`scripts/ops/stalled-asks.mjs`, logic in `stalled-asks-list.mjs`) lists open partner cards
+  with who owes the next step, previews by whether the partner got one (hand sends honoured) and partner messages not
+  shown done. Read only: SELECTs, GitHub pull states, page statuses. Anything unread is NOT READ and exits 2. No apply
+  mode. `docs/OPERATIONS.md` says how to run it; tests in `tests/stalledAsks.test.ts`.
+- PROVEN: one run against production on 26 Dec 2026, nothing unread. UNPROVEN: that a listed page carries its change.
+- NOT BUILT: anything that acts on the list.
+- Docs: https://developers.cloudflare.com/d1/worker-api/

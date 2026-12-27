@@ -565,3 +565,18 @@ with nothing able to act on it.
   the sweep re-opens a land-now card once (`releaseMergedLandings`); after the second block it stays with the chief.
 - **The same email twice** opens one job (`work_card_land_now`, keyed on the message).
 - **Nothing of Scooter's goes live without his own words**, and no new kind of email goes to him.
+
+## Partner asks that stalled: the read-only list
+
+`npm run vault:run -- npm run -s asks:stalled > <a file outside this repo>` (`scripts/ops/stalled-asks.mjs`). It reads
+production with SELECT only, asks GitHub about each pull request and each changed page for a status, and writes
+nothing. It takes no options.
+
+- **It lists** open partner cards (who owes the next step), website previews by whether the partner got one
+  (`src/shared/hand-sent-previews.json` counts), and partner messages whose saved reading asked for something that is
+  not shown done. A message with no saved reading is listed as needing a read, never guessed from its words.
+- **NOT READ, never none.** A query, pull request or site that could not be read is named and the command exits 2.
+- **The output is private.** It carries ids, states and ages, no words or addresses, and still stays off GitHub and
+  out of CI logs: the repo is public.
+- **Two limits.** A page that answers is not proof the change is on it: open it before closing a card. A closed card
+  with no landing time and no "done" email is dated by its last update.
