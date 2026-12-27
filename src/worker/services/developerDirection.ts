@@ -78,6 +78,36 @@ export function isWorkInstruction(text: string | null | undefined): boolean {
   return readApprovalReply(text).kind === "CHANGES";
 }
 
+/** The one person the Mac's developer doors speak for, or the refusal to send back. */
+async function developerAtTheDoor(env: Env): Promise<Director | Response> {
+  const dev = await env.WP_OS_DB.prepare(
+    "SELECT fu.id FROM firm_user fu JOIN firm_user_role fur ON fur.firm_user_id = fu.id JOIN role r ON r.id = fur.role_id WHERE r.key = ?1 AND fu.status = 'ACTIVE' ORDER BY fu.id",
+  )
+    .bind(DEVELOPER_ROLE)
+    .all<{ id: string }>();
+  const holders = dev.results ?? [];
+  if (holders.length !== 1) return json({ error: "no_developer", detail: `${holders.length} people hold the developer role; this door speaks for exactly one` }, { status: 409 });
+  const director = await developerDirector(env, `${TAIL_PREFIX}${holders[0]!.id}`);
+  return director ?? json({ error: "no_developer", detail: "the developer is not a partner on the registry" }, { status: 409 });
+}
+
+/**
+ * POST /api/work-cards/:id/developer-close { verified } — A website job whose PR was merged by hand is closed with what
+ * was read on the live site (`closeMergedOutside`). The Mac's own identity only; it approves nothing and emails nobody.
+ */
+export async function handleDeveloperClose(ctx: RouteContext): Promise<Response> {
+  if (ctx.identity?.email.toLowerCase() !== SUBSCRIPTION_CLAIMER_EMAIL) return json({ error: "forbidden", detail: "this door is the Mac's own identity only" }, { status: 403 });
+  const body = (await ctx.request.json().catch(() => null)) as { verified?: unknown } | null;
+  const verified = typeof body?.verified === "string" ? body.verified.trim().slice(0, 1000) : "";
+  if (verified.length < 20) return json({ error: "invalid_input", detail: "verified is required: which live page was read and what was seen there" }, { status: 400 });
+  const director = await developerAtTheDoor(ctx.env);
+  if (director instanceof Response) return director;
+  const { closeMergedOutside } = await import("./webPropertyChange");
+  const closed = await closeMergedOutside(ctx.env, ctx.params.id ?? "", verified, director.label);
+  if (!closed.ok) return json({ error: "not_closed", detail: closed.detail }, { status: 409 });
+  return json({ ok: true, card_id: ctx.params.id, merge_sha: closed.merge_sha, closed_as: director.label });
+}
+
 /**
  * POST /api/work-cards/:id/developer-changes { changes } — THE TAIL DOOR. The Mac's own service
  * identity only. It speaks for the developer and for nobody else, and only in work instructions:
@@ -103,15 +133,8 @@ export async function handleDeveloperChanges(ctx: RouteContext): Promise<Respons
   const text = `changes: ${words}`;
   if (!isWorkInstruction(text)) return json({ error: "not_a_work_instruction", detail: "the words do not read as a work instruction" }, { status: 400 });
 
-  const dev = await ctx.env.WP_OS_DB.prepare(
-    "SELECT fu.id FROM firm_user fu JOIN firm_user_role fur ON fur.firm_user_id = fu.id JOIN role r ON r.id = fur.role_id WHERE r.key = ?1 AND fu.status = 'ACTIVE' ORDER BY fu.id",
-  )
-    .bind(DEVELOPER_ROLE)
-    .all<{ id: string }>();
-  const holders = dev.results ?? [];
-  if (holders.length !== 1) return json({ error: "no_developer", detail: `${holders.length} people hold the developer role; this door speaks for exactly one` }, { status: 409 });
-  const director = await developerDirector(ctx.env, `${TAIL_PREFIX}${holders[0]!.id}`);
-  if (!director) return json({ error: "no_developer", detail: "the developer is not a partner on the registry" }, { status: 409 });
+  const director = await developerAtTheDoor(ctx.env);
+  if (director instanceof Response) return director;
 
   const card = await ctx.env.WP_OS_DB.prepare("SELECT id, kind, state, firm_scope FROM work_card WHERE id = ?1").bind(cardId).first<{ id: string; kind: string | null; state: string; firm_scope: string }>();
   if (!card) return json({ error: "not_found" }, { status: 404 });

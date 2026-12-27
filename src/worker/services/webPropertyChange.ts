@@ -507,7 +507,7 @@ export async function previewWaitStillStands(
     // Their yes is on the record now: the sweep finishes the card (`releaseMergedLandings`), and no person is asked.
     if (onGitHub && !recordCanTakeMerge(change) && (await recordYesFromChiefsLand(env, row.id, change, parts))) return { ask: false, released: false, reason };
     const { handStuckToChief } = await import("./workSweep");
-    await handStuckToChief(env, card, { employee: "Porter", why: reason, detail: `${urls.join(" ")}: ${reason}. No reminder was sent. Check the change is live, then close the card.`, refusal: null }, now);
+    await handStuckToChief(env, card, { employee: "Porter", why: reason, detail: `${urls.join(" ")}: ${reason}. No reminder was sent. Nothing closes this by itself: once the change is read on the live site, the developer closes it (scripts/ops/developer-close.mjs).`, refusal: null }, now);
     return { ask: false, released: false, reason };
   }
   const reason = "the pull request was closed without merging";
@@ -2870,6 +2870,46 @@ export async function releaseMacAsleepBlocks(env: Env, now: Date = new Date()): 
  */
 export function recordCanTakeMerge(row: Pick<WebPropertyChangeRow, "land_approved_at" | "forced_by" | "publish_ready" | "preview_only">): boolean {
   return Boolean(row.land_approved_at || row.forced_by) || (row.publish_ready === 1 && row.preview_only !== 1);
+}
+
+/**
+ * A MERGE MADE OUTSIDE THE CARD, CLOSED ON THE RECORD (27 Dec 2026). A website job waiting for a preview answer whose
+ * PR was merged by hand stayed blocked for good: the merged-landing paths read phase LAND only, and nothing else could
+ * close it. The Worker cannot see whether a change shows on a live site, so it never finishes one by itself: the
+ * developer reads the live site and says what she saw. Every PR must read as merged on GitHub. No approval is written,
+ * no partner is emailed, and a job the database will not record as merged without a yes (0220) stays open.
+ */
+export async function closeMergedOutside(
+  env: Env,
+  cardId: string,
+  verified: string,
+  by: string,
+): Promise<{ ok: true; merge_sha: string | null } | { ok: false; detail: string }> {
+  const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL")
+    .bind(cardId)
+    .first<WebPropertyChangeCard & { kind: string | null }>();
+  if (!card || card.kind !== WEB_PROPERTY_CHANGE_KIND) return { ok: false, detail: "only a blocked website job can be closed this way" };
+  const row = await readWebPropertyChange(env, cardId);
+  if (!row || row.phase !== "BUILD" || row.check_state !== "GREEN" || !row.pr_url) return { ok: false, detail: "this job is not waiting on a built preview" };
+  const parts = await readParts(env, cardId);
+  const merged = await mergedOnGitHub(env, row, parts);
+  if (!merged) return { ok: false, detail: "not every PR of this job reads as merged on GitHub (or one could not be read)" };
+  if (!recordCanTakeMerge(row)) return { ok: false, detail: "this job previews first and no partner yes is recorded, so it cannot be marked finished (0220). It stays open." };
+  const now = new Date().toISOString();
+  const mergeSha = parts.length ? aggregateParts(await recordPartReports(env, cardId, merged as LocalJobPartReport[], "LAND")).merge_sha : (merged[0]?.merge_sha ?? null);
+  await update(env, cardId, { current_run_id: null, merge_sha: mergeSha, landed_at: now, live_proof: `Read on the live site by ${by}: ${verified}` });
+  await appendFinding(env, cardId, `Merged outside this card's approval step, and no partner approval is recorded here. ${by} read the live site: ${verified} Closed with no email to anyone.`);
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE', next_action = NULL, updated_at = ?2 WHERE id = ?1").bind(cardId, now).run();
+  await appendEvent(env, {
+    eventType: "work_card.closed_merged_outside",
+    actorType: "system",
+    actorId: "web_property_change",
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: card.firm_scope,
+    payload: { by, verified, merge_sha: mergeSha },
+  });
+  return { ok: true, merge_sha: mergeSha };
 }
 
 const MERGED_WHY = "the pull request is already merged, so there is nothing left to approve";
