@@ -178,4 +178,8 @@ export const PLAN_REVIEW_LINE =
   "MONTHLY PLAN REVIEW is due (first session of the month): hostile review every running plan you own, sponsors and Rooms first, as its owner. Name each hole, who fixes it and by when.";
 
 export const WALKER_CHECK_LINE =
-  "YOUR DAILY CHECK: Scooter's work and West Peek Productions, each thing owed, its owner and its date. Your findings go to Wren, not to Scooter: write them in your note. While his reminders are off, nothing from this session is emailed to him.";
+  "YOUR DAILY CHECK: Scooter's work and West Peek Productions, each thing owed, its owner and its date. Your findings go to Wren, not to Scooter: write them in your note. While his reminders are off, nothing from this session is emailed to him. His one unasked Monday update is written and sent by the server, never by this session.";
+
+/** Her ask, 26 Dec 2026: "can walker and wren anticipate our needs?" Asked once a day of each chief. */
+export const ANTICIPATE_LINE =
+  "ASK ONCE TODAY: what would your partner want by now that they have not asked for? If one thing would earn their thanks, get it ready and offer that one in your note; if nothing would, leave it out. This session emails none of it. Money, legal, LPs and anyone outside the firm follow today's rules, and a partner who said \"less of this\" gets no more of that kind.";
