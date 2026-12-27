@@ -30,6 +30,11 @@ export async function listenForChiefWorkspace(call, signal) {
     client.on("end", async () => {
       let parsed = null;
       try { parsed = JSON.parse(request); } catch { parsed = null; }
+      // The before-the-first-turn check (tools-probe.mjs): it reaches no tool, so it spends no call.
+      if (parsed?.tool === "ping" && !stopped && !signal.aborted) {
+        client.end(JSON.stringify({ ok: true }));
+        return;
+      }
       // Waiting on a worker's answer reaches nothing outside the Mac, so it does not spend the session's tool calls;
       // the session's own time and token ceilings still bound it.
       const waiting = parsed?.tool === "worker_result";
