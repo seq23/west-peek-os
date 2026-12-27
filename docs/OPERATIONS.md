@@ -522,3 +522,21 @@ listener on the e2e port and deletes the local D1 before Playwright starts, and
 `reuseExistingServer` is `false` so the suite can never attach to a server holding the database it
 just reset or serving an older build. Do not re-introduce the manual step, and do not set
 `reuseExistingServer` back to true. Override the port with `WPOS_E2E_PORT` if 8787 is taken.
+
+## "Land it now": a partner's reply becomes a tracked job (26 Dec 2026)
+
+`src/worker/services/landNow.ts`. A partner saying "land it now", or "put just X live", used to be answered "Got it"
+with nothing able to act on it.
+
+- **Who reads it.** A model reads the email (`decision.landNow`, `partnerUnderstood.ts` and `replyIntent.ts`). The
+  word list is used only when no model answers, and then it approves nothing: it opens a card for a chief, which the
+  later model read takes over. Quoted older mail is cut before either reads it.
+- **All of it.** Approval is written on the card he replied on, else his one open card waiting on him. Two waiting
+  cards are never guessed between: a chief gets it.
+- **One part.** A new card opens a small pull request holding only that part, approved on his words. The larger card
+  is not approved and its preview stays as it was. A part pull request that is not narrower than the one it came from,
+  or whose files cannot be read, loses the approval and becomes a preview.
+- **Done means live.** A land-now card is not finished until the run reports the live check (`live_proof`), so the
+  confirmation email cannot be sent before the change is seen live. A pull request merged by hand goes to that check.
+- **The same email twice** opens one job (`work_card_land_now`, keyed on the message).
+- **Nothing of Scooter's goes live without his own words**, and no new kind of email goes to him.

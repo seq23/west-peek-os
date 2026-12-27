@@ -588,7 +588,7 @@ export function checkLandNow(landNow, understood) {
   const unreadAt = route.indexOf("if (input.unread) return chiefCard(");
   const writeAt = route.search(/openPart\(|approveWhole\(/);
   if (unreadAt < 0 || writeAt < 0 || unreadAt > writeAt) violations.push("landNow.ts can approve a landing from words no model read — an unread email must stop at the chief's card first");
-  const calls = understood.match(/takeLandNow\(env, \{[^}]*\}\)/g) ?? [];
+  const calls = understood.match(/takeLandNow\(env, \{.*?\}\)/g) ?? [];
   if (!calls.some((c) => /unread: true/.test(c))) violations.push("partnerUnderstood.ts no longer marks the word-list path unread — the word list would approve a landing");
   if (calls.some((c) => !/unread: true/.test(c) && !/part: understood\.brief\.decision\.landNow\.part/.test(c))) violations.push("partnerUnderstood.ts opens a land-now job without the model's reading");
   return { examined: 1, violations };

@@ -3870,7 +3870,7 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
   const { holdWidePart } = await import("./landNow");
   const wide = await holdWidePart(env, card.id, report.pr_url);
   if (wide) await update(env, card.id, { preview_only: 1 });
-  const fresh: WebPropertyChangeRow = { ...row, pr_url: report.pr_url, pr_number: report.pr_number ?? row.pr_number ?? null, branch: report.branch ?? row.branch ?? null, check_state: "GREEN", check_green_at: now, head_sha: report.head_sha ?? null, check_url: report.check_url ?? row.check_url ?? null, preview_url: report.preview_url ?? null, changed_pages_json: changedPages, build_proof: (report.proof ?? "").slice(0, 8000) || null, build_answers: (await readWebPropertyChange(env, card.id))?.build_answers ?? buildAnswersText(report), ...(wide ? { preview_only: 1, land_approved_at: null, land_approved_by: null, pre_approved_phrase: null } : {}) };
+  const fresh: WebPropertyChangeRow = { ...row, pr_url: report.pr_url, pr_number: report.pr_number ?? row.pr_number ?? null, branch: report.branch ?? row.branch ?? null, check_state: "GREEN", check_green_at: now, head_sha: report.head_sha ?? null, check_url: report.check_url ?? row.check_url ?? null, preview_url: report.preview_url ?? null, changed_pages_json: changedPages, build_proof: (report.proof ?? "").slice(0, 8000) || null, build_answers: (await readWebPropertyChange(env, card.id))?.build_answers ?? buildAnswersText(report), ...(wide ? { preview_only: 1, land_approved_at: null, land_approved_by: null } : {}) };
   /*
    * A CHANGE THAT PREVIEWS FIRST STOPS HERE (21 Sep 2026). Not publish-ready, or the partner said
    * "preview": the second email carries the preview link, the PR, the placeholders and the proof,

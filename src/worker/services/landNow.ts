@@ -243,7 +243,7 @@ export async function holdWidePart(env: Env, cardId: string, prUrl: string): Pro
   const [mine, theirs] = link.source_pr && link.source_pr !== prUrl ? await Promise.all([pullFiles(token, prUrl), pullFiles(token, link.source_pr)]) : [null, null];
   const narrower = Boolean(mine && theirs && mine.files.length > 0 && mine.files.every((f) => theirs.files.includes(f)) && mine.lines < theirs.lines);
   if (narrower) return false;
-  await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = NULL, land_approved_by = NULL, pre_approved_phrase = NULL WHERE work_card_id = ?1").bind(cardId).run();
+  await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = NULL, land_approved_by = NULL WHERE work_card_id = ?1").bind(cardId).run();
   await note(env, cardId, "This pull request could not be shown to hold only the part asked for, so it does not go live on those words: the preview asks first.");
   return true;
 }

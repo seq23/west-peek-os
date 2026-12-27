@@ -4,6 +4,7 @@ import type { Env } from "../src/worker/env";
 import { holdWidePart, isLandNow, soundsLikeLandNow, takeLandNow } from "../src/worker/services/landNow";
 import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
+import { sendUnderstoodReplies } from "../src/worker/services/partnerUnderstood";
 
 /** "Land it now" (26 Dec 2026): a tracked job that ends in live, or it is not finished. */
 const SCOOTER = "scooter@westpeek.ventures";
@@ -138,6 +139,42 @@ describe("land it now", () => {
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(run.id, new Date().toISOString()).run();
     const report = { phase: "LAND", status: "ok", merge_sha: SHA, pr_url: PR(83) };
     expect((await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) })).accepted).toBe(true);
+    const again = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
+    await runWebPropertyChangeCard(env, again as never);
+    expect((await state(source)).state).not.toBe("DONE");
+    expect((await change(source)).landed_at).toBeNull();
+  });
+
+  it("a \"land it now\" quoted from an older email opens nothing; his own line does", async () => {
+    const arrive = async (body: string) => {
+      const card = await job();
+      const id = `inm_quoted-${++n}`;
+      const key = `inbound-email/${id}.eml`;
+      const raw = [`From: ${SCOOTER}`, "To: os@joinwestpeek.com", "Subject: Re: preview", `Message-ID: <${id}@mail.gmail.com>`, "", body].join("\r\n");
+      await (env.WP_OS_DOCUMENTS as unknown as { put: (k: string, b: string) => Promise<unknown> }).put(key, raw);
+      await env.WP_OS_DB.prepare(
+        "INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, work_card_id, firm_scope) VALUES (?1, ?2, ?3, ?4, 'os@joinwestpeek.com', 'Re: preview', ?5, 1, ?6, ?7, 'west-peek')",
+      )
+        .bind(id, `${id}@mail.gmail.com`, key, SCOOTER, new Date().toISOString(), JSON.stringify({ partner: SCOOTER }), card)
+        .run();
+      await sendUnderstoodReplies(env, new Date(), async () => ({ ok: false, text: "", detail: "no model is up" }) as never);
+      return (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card_land_now WHERE message_key = ?1").bind(`unread:${id}`).first<{ n: number }>())!.n;
+    };
+    const quoted = ["Thanks, looks fine.", "", "On Sun, 20 Dec 2026 at 21:02, Porter <os@westpeek.ventures> wrote:", "> Reply \"land it now\" and it goes live."].join("\r\n");
+    expect(await arrive(quoted), "words he did not write").toBe(0);
+    expect(await arrive("Land it now"), "his own words, to show the path runs").toBe(1);
+  });
+
+  it("a landing that comes back red is never DONE", async () => {
+    const source = await job();
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = '2026-12-25T12:00:00.000Z', land_approved_by = 'fu_scooter_taylor' WHERE work_card_id = ?1").bind(source).run();
+    await env.WP_OS_DB.prepare("INSERT INTO work_card_land_now (message_key, work_card_id, asked_by) VALUES (?1, ?2, 'fu_scooter_taylor')").bind(`inm_red-${++n}`, source).run();
+    const work = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
+    await runWebPropertyChangeCard(env, work as never);
+    const run = (await env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(source).first<SeatRunRow>())!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(run.id, new Date().toISOString()).run();
+    const report = { phase: "LAND", status: "failed", detail: "checks are red", pr_url: PR(83) };
+    await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) });
     const again = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
     await runWebPropertyChangeCard(env, again as never);
     expect((await state(source)).state).not.toBe("DONE");
