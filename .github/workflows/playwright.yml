@@ -20,6 +20,9 @@ on:
       - 'e2e/emergency-key-switch.spec.ts'
       - 'src/client/components/EmergencyKeyCard.tsx'
       - 'src/worker/services/emergencyKey.ts'
+      - 'e2e/owner-held-notes.spec.ts'
+      - 'src/client/pages/NotificationsPage.tsx'
+      - 'src/worker/services/ownerMailGate.ts'
 
 concurrency:
   group: playwright-${{ github.ref }}
@@ -154,6 +157,8 @@ jobs:
       - run: npm run e2e -- e2e/chief-sites.spec.ts
       # The developer's emergency key switch at 320, 390 and 1280 px; a Managing Partner sees no card.
       - run: npm run e2e -- e2e/emergency-key-switch.spec.ts
+      # A note kept off the owner's inbox is readable on the Notifications page at 320 and 390 px, light and dark.
+      - run: npm run e2e -- e2e/owner-held-notes.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

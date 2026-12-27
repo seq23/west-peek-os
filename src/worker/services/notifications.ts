@@ -389,7 +389,7 @@ export async function handleListNotifications(ctx: RouteContext): Promise<Respon
    * COUNTED OVER EVERYTHING, NOT OVER THE PAGE — which is a correctness fix, not a tidy-up.
    *
    * The counts were derived from `notifications`, and that array is capped at 200 by the LIMIT
-   * above. The ORDER BY is severity first, so once the firm passes two hundred rows the page fills
+   * above. The ORDER BY ranks severity (now inside unread-first), so once the firm passes two hundred rows the page fills
    * with CRITICAL and WARNING — read or unread, the ordering does not care — and unread INFO falls
    * off the end. `unread_count` would then have reported a number that was true of the page and
    * false of the firm, and the inbox would have said "You are caught up" with unread notifications

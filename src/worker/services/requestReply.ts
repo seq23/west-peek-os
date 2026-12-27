@@ -42,7 +42,8 @@ import type { OwnerMailKind } from "../../shared/email/ownerMail";
 export type NoticeKind = "RECEIVED" | "PLAN" | "PREVIEW" | "QUESTION" | "STUCK" | "DONE";
 
 /** What a job notice is to the gate on the owner's inbox. A plan that is already going ahead (`fyi:`) asks nothing. */
-export function noticeMailKind(notice: { kind: NoticeKind; cause: string } | undefined, outcome: "DONE" | "BLOCKED", stuck = false): OwnerMailKind {
+export function noticeMailKind(notice: { kind: NoticeKind; cause: string; approval?: boolean } | undefined, outcome: "DONE" | "BLOCKED", stuck = false): OwnerMailKind {
+  if (notice?.approval) return "approval_request";
   if (notice?.kind === "DONE" || notice?.kind === "PREVIEW") return "request_result";
   if (notice?.kind === "RECEIVED") return "receipt";
   if (notice?.kind === "STUCK") return "stuck_note";
@@ -226,7 +227,7 @@ export async function replyToRequester(
   who: string,
   detail: string,
   /** The kind and cause this email is; when given, it is sent at most once per card per cause. */
-  notice?: { kind: NoticeKind; cause: string },
+  notice?: { kind: NoticeKind; cause: string; approval?: boolean },
   /**
    * A NOTICE COMPOSED BY ITS KIND (23 Sep 2026): Porter's PLAN and PREVIEW emails are built from data
    * in `shared/work/porterNotices.ts` — the reply options as the TL;DR, the plan on the card, never
@@ -234,6 +235,8 @@ export async function replyToRequester(
    * function's, unchanged.
    */
   composed?: { what: string; tldr: string; tldrBullets: readonly string[]; sections: ReadonlyArray<{ label: string; bullets: string[] }>; details?: string | null; ask?: import("../../shared/email/execEmail").ActionAsk | null; chiefSpendSummary?: string | null; weeklyLearnLines?: readonly string[] | null; runLogLines?: readonly string[] | null; /** D5: the one-line status goes as written: no files or keys, never held for a yes. */ statusLine?: boolean } | null,
+  /** This note says where each thing they asked by email stands: the answer to their request, not a stuck note. */
+  answersAsks = false,
 ): Promise<{ sent: boolean; to: string | null; reason: string; failed?: boolean }> {
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   if (!to) return { sent: false, to: null, reason: "the card was not asked for by email" };
@@ -362,7 +365,8 @@ export async function replyToRequester(
     email.sections = at < 0 ? [...email.sections, ...extras.sections] : [...email.sections.slice(0, at), ...extras.sections, ...email.sections.slice(at)];
   }
   const out = await sendOrPreview(env, {
-    kind: noticeMailKind(notice, outcome, stuck || limited),
+    // A refused push clears only with write access she alone can give, so it is a credential ask, not a stuck note.
+    kind: pushRefused ? "credential_needed" : answersAsks ? "request_result" : noticeMailKind(notice, outcome, stuck || limited),
     to,
     email,
     ...(extras?.attachments.length ? { attachments: extras.attachments } : {}),

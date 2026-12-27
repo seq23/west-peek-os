@@ -1560,7 +1560,9 @@ export async function applyBrandReplyApproval(
   if (lines.length) {
     const sentN = lines.filter((l) => /sent from /.test(l)).length;
     const halfN = lines.filter((l) => /waiting on /.test(l)).length;
-    await emailHer(env, "confirmation", firmScope, `${ref}:done`, {
+    // Her own approval's outcome (sent, or stopped for good) is the finished result she asked for; anything else is a confirmation.
+    const finished = approverId === TLC_OWNER.firmUserId && lines.some((l) => /sent from |: NOT sent/.test(l));
+    await emailHer(env, finished ? "request_result" : "confirmation", firmScope, `${ref}:done`, {
       what: `brand replies, ${sentN ? "done" : halfN ? "half approved" : "done"} · ${ref}`,
       tldr: [sentN ? `${sentN} sent, from your mailbox, on their threads.` : "", halfN ? `${halfN} approved by ${who}, not sent yet: waiting on ${namesOf(needed.filter((id) => id !== approverId))}.` : "", !sentN && !halfN ? `${who} answered ${ref}.` : ""].filter(Boolean).join(" "),
       sections: [{ label: "Done", bullets: lines.slice(0, 6) }, { label: "Next", bullets: [again ? nextAfterAnswer(again, redrafted > 0) : halfN ? `It goes once ${namesOf(needed)} have each replied "approved" to ${ref}` : "Wynn watches for their answer"] }],
@@ -1851,7 +1853,7 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
   const sent = lines.filter((l) => /: sent /.test(l));
   const stopped = lines.filter((l) => held.includes(l) || /: NOT sent \(NAMED STOP/.test(l));
   if (sent.length || stopped.length) {
-    await emailHer(env, stopped.length ? "stuck_note" : "confirmation", firmScope, `retry:${due.map((r) => r.id).join(",")}`.slice(0, 120), {
+    await emailHer(env, stopped.length ? "stuck_note" : "request_result", firmScope, `retry:${due.map((r) => r.id).join(",")}`.slice(0, 120), {
       what: sent.length ? "approved answers, sent on their own" : "approved answers, NOT sent",
       tldr: [sent.length ? `${sent.length} sent, from your mailbox, on their threads.` : "", stopped.length ? `${stopped.length} NOT sent: nothing went to the brand.` : ""].filter(Boolean).join(" "),
       // Two labelled sections: the owner-email door refuses an email with one (it never arrived before 13 Nov 2026).

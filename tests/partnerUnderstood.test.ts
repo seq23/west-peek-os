@@ -1,6 +1,7 @@
 import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import { heldForOwner } from "./helpers/ownerPage";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
@@ -70,10 +71,12 @@ describe("step 1: Got it, in his words", () => {
     expect(await sendUnderstoodReplies(env, new Date(), read)).toBe(1);
     expect(Date.parse(await sweepDue())).toBeLessThanOrEqual(Date.now());
     expect(await sendUnderstoodReplies(env, new Date(), read), "a second tick sends nothing").toBe(0);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.to).toBe("sequoia@westpeek.ventures");
-    for (const ask of [ASK_1, ASK_2, ASK_3]) expect(sent[0]!.text).toContain(`"${ask}"`);
-    expect(sent[0]!.text, "an ask that is not his words is dropped").not.toContain("something he never wrote");
+    // Her own receipt is on the OS page, never in her inbox (26 Dec 2026).
+    expect(sent).toHaveLength(0);
+    const got = (await heldForOwner(env)).filter((h) => /got it/i.test(h.title));
+    expect(got.map((h) => [h.lane, h.kind])).toEqual([["page", "receipt"]]);
+    for (const ask of [ASK_1, ASK_2, ASK_3]) expect(got[0]!.body).toContain(`"${ask}"`);
+    expect(got[0]!.body, "an ask that is not his words is dropped").not.toContain("something he never wrote");
     const asks = (await env.WP_OS_DB.prepare("SELECT words FROM partner_ask WHERE work_card_id = ?1 ORDER BY seq").bind(card.id).all<{ words: string }>()).results;
     expect(asks.map((a) => a.words)).toEqual([ASK_1, ASK_2, ASK_3]);
   });
@@ -110,10 +113,10 @@ describe("step 1: Got it, in his words", () => {
     const read: SeatRead = async () => ({ ok: true, detail: "ok", reader: "CLAUDE", text: firstRead({ asks: ["Please send me the Northwind deck summary.", "Then book a call with their CFO."], next: "Wren starts with the deck." }) });
     await env.WP_OS_DB.prepare("UPDATE inbound_message SET received_at = ?1 WHERE subject = 'Northwind'").bind(new Date(Date.now() - 2 * 3_600_000).toISOString()).run();
     expect(await sendUnderstoodReplies(env, new Date(), read)).toBe(1);
-    const mine = sent.slice(before).filter((m) => /got it/i.test(m.subject));
-    expect(mine).toHaveLength(1);
-    expect(mine[0]!.to).toBe("sequoia@westpeek.ventures");
-    expect(mine[0]!.text).toContain('"Please send me the Northwind deck summary."');
+    expect(sent.slice(before).filter((m) => /got it/i.test(m.subject)), "her receipt is not emailed").toHaveLength(0);
+    const mine = (await heldForOwner(env)).filter((h) => /got it/i.test(h.title) && h.body.includes("Northwind"));
+    expect(mine.map((h) => h.kind)).toEqual(["receipt"]);
+    expect(mine[0]!.body).toContain('"Please send me the Northwind deck summary."');
   });
 });
 

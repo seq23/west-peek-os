@@ -251,18 +251,23 @@ import { pullRead, pullState } from "../effects/githubPullState";
 /** The `block_context` of a card whose stop met a landing that is live in part, or that nobody could read. */
 const LANDING_UNCLEAR_CONTEXT = JSON.stringify({ wait: "LANDING_UNCLEAR" });
 
+/** The `block_context` of a green PR that waits for a partner's word because land-on-green is switched off. */
+const LAND_WORD_CONTEXT = JSON.stringify({ wait: "LAND_WORD" });
+
 /**
  * WHICH EMAIL THIS IS, so it is sent at most once per cause (her rule, 21 Sep 2026). PLAN when the
  * plan is filed and waits for approval (cause: its filing time); PREVIEW when the preview waits
  * for the second approval (cause: the green time); QUESTION for any other block (cause: the
  * question's words); DONE once.
  */
-export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLOCKED"): Promise<{ kind: NoticeKind; cause: string }> {
+export async function noticeFor(env: Env, cardId: string, outcome: "DONE" | "BLOCKED"): Promise<{ kind: NoticeKind; cause: string; approval?: boolean }> {
   if (outcome === "DONE") return { kind: "DONE", cause: "" };
   const row = await readWebPropertyChange(env, cardId);
   const card = await env.WP_OS_DB.prepare("SELECT block_needed, block_reason, block_context FROM work_card WHERE id = ?1").bind(cardId).first<{ block_needed: string | null; block_reason: string | null; block_context: string | null }>();
   // "I could not tell whether it went live" is its own question, never the preview email with its "nothing goes live".
   if (card?.block_context === LANDING_UNCLEAR_CONTEXT) return { kind: "QUESTION", cause: (card.block_needed ?? "").slice(0, 400) };
+  // She set this gate herself (land-on-green off), so the ask for her word is an approval, not a reversible question.
+  if (card?.block_context === LAND_WORD_CONTEXT) return { kind: "QUESTION", cause: (card.block_needed ?? "").slice(0, 400), approval: true };
   // A FAULT is "I'm stuck", not a question: a lane refused, three attempts spent, stopped part way.
   if (isFaultOnOurSide(card?.block_reason)) {
     return { kind: "STUCK", cause: `block:${card?.block_reason}` };
@@ -3899,6 +3904,7 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
     employee: PORTER_NAME,
     who: whoFor(card),
     detail: waitDetail("LAND_WORD", { what: report.pr_url ?? "the PR" }).slice(0, 900),
+    context: LAND_WORD_CONTEXT,
   });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }
@@ -3942,6 +3948,7 @@ async function applyBuildOfParts(env: Env, card: WebPropertyChangeCard, row: Web
     employee: PORTER_NAME,
     who: whoFor(card),
     detail: waitDetail("LAND_WORD", { what: `all ${parts.length} PRs (${agg.pr_url})` }).slice(0, 900),
+    context: LAND_WORD_CONTEXT,
   });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }
@@ -4874,6 +4881,7 @@ export async function runWebPropertyChangeCard(
           employee: PORTER_NAME,
           who: whoFor(card),
           detail: waitDetail("LAND_WORD", { what: row.pr_url ?? "the PR" }).slice(0, 900),
+          context: LAND_WORD_CONTEXT,
         });
         return { finished: false, blocked: true, progressed: false, detail: why };
       }

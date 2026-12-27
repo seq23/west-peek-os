@@ -925,7 +925,7 @@ export async function announceOutcome(
   if (outcome === "BLOCKED" && opts.partnerTold) return { emailed: null };
   // Porter's web property change tells the partner PLAN, PREVIEW, QUESTION or DONE — each once
   // per cause (her rule, 21 Sep 2026). Every other kind keeps its own two emails.
-  let notice: { kind: "RECEIVED" | "PLAN" | "PREVIEW" | "QUESTION" | "STUCK" | "DONE"; cause: string } | undefined;
+  let notice: { kind: "RECEIVED" | "PLAN" | "PREVIEW" | "QUESTION" | "STUCK" | "DONE"; cause: string; approval?: boolean } | undefined;
   // Porter's PLAN and PREVIEW emails are composed from data (shared/work/porterNotices.ts).
   let composed: Awaited<ReturnType<typeof import("./webPropertyChange").porterNoticeEmail>> = null;
   if (card.kind === WEB_PROPERTY_CHANGE_KIND) {
@@ -1009,6 +1009,7 @@ export async function announceOutcome(
         detail,
         notice ?? { kind: "STUCK", cause: `blocked:${card.work_attempts}` },
         composed,
+        Boolean(opts.asksToTell),
       );
       return { emailed: reply.sent ? reply.to : status?.to ?? null };
     }
@@ -1021,7 +1022,7 @@ export async function announceOutcome(
       ? ({ ...composed, sections: [askSection, ...composed.sections] } as typeof composed)
       : ((await import("./partnerUnderstood")).doneEmailWithAsks(card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || card.title, detail, { section: askSection, counts: asks.counts }, card.id) as unknown as typeof composed);
   }
-  const reply = await replyToRequester(env, card, outcome, who, detail, notice, composed);
+  const reply = await replyToRequester(env, card, outcome, who, detail, notice, composed, outcome === "BLOCKED" && Boolean(opts.asksToTell));
   return { emailed: reply.sent ? reply.to : null };
 }
 

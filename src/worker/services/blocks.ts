@@ -747,7 +747,7 @@ export async function tellFaultStatus(
   const email = faultStatusEmail({ title: card.title, reason, blockWho: card.block_who, cardId, followUp, quiet, now });
   const asks = opts.asksToTell ? [{ label: "Where each ask stands", bullets: opts.asksToTell.split("\n").filter(Boolean) }] : [];
   const { replyToRequester } = await import("./requestReply");
-  const out = await replyToRequester(env, card, "BLOCKED", await employeeName(env, card.owner_id), "", { kind: "STUCK", cause: `${followUp ? "followup" : "status"}:${reason}` }, { ...email, sections: [...asks, ...email.sections], tldrBullets: [], statusLine: true });
+  const out = await replyToRequester(env, card, "BLOCKED", await employeeName(env, card.owner_id), "", { kind: "STUCK", cause: `${followUp ? "followup" : "status"}:${reason}` }, { ...email, sections: [...asks, ...email.sections], tldrBullets: [], statusLine: true }, Boolean(opts.asksToTell));
   if (!followUp) await keepStatusClock(env, cardId, now);
   return { sent: out.sent, settled: out.sent || !out.failed, to: out.sent ? out.to : null, reason: out.reason };
 }
