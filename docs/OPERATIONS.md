@@ -217,6 +217,28 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   - Limits: it works only on the turn that carries the words, so a PR still running its checks is landed on a later
     turn of the same card. Mac only. The helper's shell is told not to run `~/bin/land` (a command-name deny list,
     not a sandbox; the Codex helper seat does not read it). Not yet proven by a real land.
+- **Wren lands her own repair (26 Dec 2026; `scripts/chiefs/own-repair.mjs`, `own-repair-paths.mjs`, `land.mjs`).**
+  `land_pr` with `own_repair: true` and no words, on any turn of hers but a hand-off. Refusals: `NOT_HER_OWN_REPAIR`
+  (not a `night-repair/` or `wren-repair/` branch into `main`), `OWN_REPAIR_PROTECTED` (a partner lands it),
+  `NEEDS_SECOND_READ` (private-data routing: `ask_simone` about that exact head), `OWN_REPAIR_TOO_LARGE`,
+  `OWN_REPAIR_UNJUDGED` (no model answered: try later), `OWN_REPAIR_NOT_PLAIN`, `OWN_REPAIR_HELD`.
+  - `land` wants three reads (expert, buyer, lawyer) and gets no `--owner` here, so the model that judges the diff
+    writes them with its yes. They go to `land --reads`, each marked `model reader:`, and into `own-repairs.log`. A yes
+    without three usable reads counts as not judged.
+  - **Still a hand land:** a private-data change, even after Simone's PASS (`land` wants a reviewer's line, which
+    nothing here writes), and a change to a screen people operate with no true `Clicked through:` line (`land`'s
+    click-through stop).
+  - Each landing is one line in `~/Work/tasks/logs/own-repairs.log` and a comment on the PR: what changed and how to
+    undo it (`gh pr revert <n> -R seq23/<repo>`, then land that).
+  - A fix that merged and did not finish clean gets a draft undo, which never lands by itself, and no other own repair
+    lands in that repo for a day (`own-repair-hold-<repo>.json` beside the logs).
+  - Not built: a chief's fork pull request (`open_pull_request`) cannot land this way, and Walker has no own repair.
+    Not yet proven by a real landing.
+- **The line to Simone (26 Dec 2026; `services/simoneAsk.ts`, table `chief_simone_ask`).** `ask_simone` sends
+  `repair` or `second_read` to Boss OS `/api/boss/agent-requests/tech` over `WP_OS_BOSS_LEDGER`. The row is written
+  first; the tick sends an unsent one again with the same id and reads answers back every 15 minutes. The same finding
+  inside a day returns the earlier ask. A second read counts only for the exact commit it was asked about. The text is
+  masked and refused on doubt; no check reads it for deal terms beyond the sum-of-money refusal.
 - **Reply matching.** Gmail replies carry only the SES Message-ID, so the `Re:`-subject fallback is
   the path that actually matches them.
 - **The weekly brand finder looks past the open months (25 Dec 2026; `runBrandBatch` in `services/learningClub.ts`).**
@@ -562,3 +584,18 @@ with nothing able to act on it.
   the sweep re-opens a land-now card once (`releaseMergedLandings`); after the second block it stays with the chief.
 - **The same email twice** opens one job (`work_card_land_now`, keyed on the message).
 - **Nothing of Scooter's goes live without his own words**, and no new kind of email goes to him.
+
+## Partner asks that stalled: the read-only list
+
+`npm run vault:run -- npm run -s asks:stalled > <a file outside this repo>` (`scripts/ops/stalled-asks.mjs`). It reads
+production with SELECT only, asks GitHub about each pull request and each changed page for a status, and writes
+nothing. It takes no options.
+
+- **It lists** open partner cards (who owes the next step), website previews by whether the partner got one
+  (`src/shared/hand-sent-previews.json` counts), and partner messages whose saved reading asked for something that is
+  not shown done. A message with no saved reading is listed as needing a read, never guessed from its words.
+- **NOT READ, never none.** A query, pull request or site that could not be read is named and the command exits 2.
+- **The output is private.** It carries ids, states and ages, no words or addresses, and still stays off GitHub and
+  out of CI logs: the repo is public.
+- **Two limits.** A page that answers is not proof the change is on it: open it before closing a card. A closed card
+  with no landing time and no "done" email is dated by its last update.

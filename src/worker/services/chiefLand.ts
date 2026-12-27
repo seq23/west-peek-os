@@ -41,3 +41,15 @@ export async function partnerWrote(env: Env, runId: string, words: string): Prom
     .filter((text) => !SYSTEM_WORDS.some((start) => text.startsWith(start)))
     .some((text) => quotedWhole(splitQuoted(text).written, words));
 }
+
+/**
+ * A pull request a partner asked for (a website change, or a preview) is never the chief's own repair: it lands only
+ * on that partner's words.
+ */
+export async function partnerAskedPr(env: Env, repo: string, pr: number): Promise<boolean> {
+  const link = `%/${repo}/pull/${pr}`;
+  const row = await env.WP_OS_DB.prepare(`SELECT 1 FROM web_property_change WHERE (target_repo = ?1 AND pr_number = ?2) OR pr_url LIKE ?3
+      UNION ALL SELECT 1 FROM web_property_change_part WHERE (repo = ?1 AND pr_number = ?2) OR pr_url LIKE ?3 LIMIT 1`)
+    .bind(repo, pr, link).first();
+  return !!row;
+}
