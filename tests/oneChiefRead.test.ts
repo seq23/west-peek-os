@@ -45,7 +45,7 @@ async function deliver(subject: string, body: string, id: string = crypto.random
 }
 const cards = async (subject: string) => (await t.db.prepare("SELECT id, owner_id, state FROM work_card WHERE title LIKE ?1 OR description LIKE ?1 ORDER BY created_at").bind(`%${subject}%`).all<{ id: string; owner_id: string; state: string }>()).results;
 
-beforeAll(async () => {
+const freshDb = async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_DOCUMENTS: t.docs, WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
@@ -55,7 +55,8 @@ beforeAll(async () => {
     return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
   });
   await t.db.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren', 'aie_wynn')").run();
-});
+};
+beforeAll(freshDb);
 afterAll(async () => {
   vi.unstubAllGlobals();
   await disposeTestDb(t);
@@ -280,23 +281,33 @@ describe("a reply is read by the writer's own chief, whoever's card it is on", (
 });
 
 describe("a land-now card opened while no model could read", () => {
-  const reading = (decision: null | undefined) => () => {
-    const read = JSON.parse(firstRead({ asks: ["say when the page changes"] })) as Record<string, unknown>;
-    if (decision === null) read.decision = null;
-    return JSON.stringify({ ...JSON.parse(replyIntent({ door: "ANSWER", intent: "QUESTION", question: "when", reason: "a question" })), first_read: read });
-  };
+  // Its own database: the tests above have spent Walker's cards for the hour, and that limit stays as it is.
+  let shared: { t: TestDb; env: Env };
+  beforeAll(async () => {
+    shared = { t, env };
+    await freshDb();
+  });
+  afterAll(async () => {
+    await disposeTestDb(t);
+    ({ t, env } = shared);
+  });
+  // The retry asks for the first read alone, so that is all the stand-in answers.
+  const reading = (ask: string, decision: { kind: "question" } | null) => () => firstRead({ asks: [ask], decision });
   const unread = async (subject: string) => (await t.db.prepare("SELECT w.state FROM work_card_land_now l JOIN work_card w ON w.id = l.work_card_id WHERE l.message_key LIKE 'unread:%' AND w.description LIKE ?1").bind(`%${subject}%`).first<{ state: string }>())?.state;
 
   it.each([
     ["a reading with no decision keeps it", "Glass page", null, false],
-    ["a reading that asks for no landing closes it", "Brick page", undefined, true],
+    ["a reading that asks for no landing closes it", "Brick page", { kind: "question" }, true],
   ] as const)("%s", async (_name, subject, decision, closed) => {
     answer = () => "";
-    await deliver(subject, `${subject}: do not push it live yet, when does it change?`);
+    const line = `${subject}: do not push it live yet, when does it change?`;
+    await deliver(subject, line);
     await sweep();
     expect(await unread(subject), "the words opened a card").toBeTruthy();
-    answer = reading(decision);
+    answer = reading(line, decision);
     await sweep();
+    const read = await t.db.prepare("SELECT u.reader FROM partner_understood u JOIN inbound_message m ON m.id = u.inbound_message_id WHERE m.subject = ?1").bind(subject).first<string>("reader");
+    expect(read, "the model's reading was taken, so the card's fate is the reading's doing").toBe("FIRST_READ");
     expect((await unread(subject)) === "CANCELLED").toBe(closed);
   });
 });
