@@ -12,7 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         row:
-          - flag-read-false
+          - open-question-no-build
+          - open-question-changes-ride
+          - open-question-fallback
+          - open-question-once
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

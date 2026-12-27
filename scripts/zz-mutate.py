@@ -27,6 +27,10 @@ ROWS = {
     "chief-landing-yes": (CHANGE, "if (!yes || !approvingPartner(yes.partner)) return false;", "return false;", VITEST + ["tests/landAlreadyMerged.test.ts"]),
     "close-needs-a-yes": (CHANGE, 'if (!recordCanTakeMerge(row)) return { ok: false, detail: "this job previews', 'if (false) return { ok: false, detail: "this job previews', VITEST + ["tests/landAlreadyMerged.test.ts"]),
     "flag-read-false": ("src/worker/services/questionRouting.ts", "...(read ? { asksWhereItStands: read.asks_where_it_stands } : {}),", "...(read?.asks_where_it_stands ? { asksWhereItStands: true } : {}),", VITEST + ["tests/intakeActionability.test.ts"]),
+    "open-question-no-build": (CHANGE, "const noBuild = open && !changesRide && !(await buildStillComing(env, row));", "const noBuild = false;", VITEST + ["tests/webPropertyChangeReplies.test.ts"]),
+    "open-question-changes-ride": (CHANGE, "open && !changesRide && ", "open && ", VITEST + ["tests/webPropertyChangeReplies.test.ts"]),
+    "open-question-fallback": (CHANGE, "(!open || (noBuild && !handed))", "!open", VITEST + ["tests/webPropertyChangeReplies.test.ts"]),
+    "open-question-once": (CHANGE, "if (had) return true;", "if (false) return true;", VITEST + ["tests/webPropertyChangeReplies.test.ts"]),
 }
 
 name = sys.argv[1]
