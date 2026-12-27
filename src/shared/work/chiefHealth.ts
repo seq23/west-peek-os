@@ -1,0 +1,45 @@
+/**
+ * IS A CHIEF QUIET, STUCK OR COSTLY? (her ruling 26 Dec 2026: "walker and wren never stand down they ar always on 24/7
+ * and checking everyone's work and getting alerts"). The method is Boss OS's `agents/heartbeat.ts`, over this repo's
+ * own tables; nothing of Boss OS is read or moved. Pure judging: the service reads, this decides.
+ */
+export const QUIET_AFTER_HOURS = 6; // The longest real claim wait measured (27 Dec 2026) was 3.2 h.
+export const STUCK_RUNS = 3;
+export const COSTLY_TIMES = 3;
+export const COSTLY_FLOOR_USD = 2; // A busy day measured $0.17.
+export const COSTLY_FLOOR_RUNS = 75; // A busy day measured about 25 reports.
+export const COSTLY_HISTORY_DAYS = 14;
+
+export const CHIEF_HEALTH_KIND = "CHIEF_HEALTH" as const;
+export type ChiefCondition = "quiet" | "stuck" | "costly";
+/** `detail` is for whoever repairs it: times and counts only, never a title or anything a person wrote. */
+export type ChiefVerdict = { faulty: false } | { faulty: true; detail: string };
+
+export const chiefHealthTitle = (chief: string, condition: ChiefCondition): string =>
+  ({ quiet: `${chief} has gone quiet`, stuck: `${chief}'s last runs all failed`, costly: `${chief} is working far more than usual` })[condition];
+
+const hoursSince = (iso: string, now: Date) => (now.getTime() - Date.parse(iso)) / 3_600_000;
+const FINE: ChiefVerdict = { faulty: false };
+
+/** `wakeAt` is the newest daily wake that filed work and is older than the window. */
+export function judgeQuiet(f: { oldestQueuedAt: string | null; wakeAt: string | null; reportedSinceWake: boolean }, now: Date): ChiefVerdict {
+  if (f.oldestQueuedAt && hoursSince(f.oldestQueuedAt, now) > QUIET_AFTER_HOURS) {
+    return { faulty: true, detail: `A turn has waited since ${f.oldestQueuedAt} and nothing has picked it up.` };
+  }
+  if (f.wakeAt && !f.reportedSinceWake) return { faulty: true, detail: `The daily wake of ${f.wakeAt} filed a turn and no turn has reported since.` };
+  return FINE;
+}
+
+/** `finished` is newest first: REPORTED or FAILED runs only. */
+export function judgeStuck(finished: Array<{ status: string; at: string }>, now: Date): ChiefVerdict {
+  const last = finished.slice(0, STUCK_RUNS);
+  if (last.length < STUCK_RUNS || last.some((r) => r.status !== "FAILED") || hoursSince(last[0]!.at, now) > 24) return FINE;
+  return { faulty: true, detail: `The last ${STUCK_RUNS} finished turns all failed, the newest at ${last[0]!.at}.` };
+}
+
+export function judgeCostly(f: { dayUsd: number; priorUsd: number; dayRuns: number; priorRuns: number }): ChiefVerdict {
+  const usdLimit = Math.max(COSTLY_TIMES * (f.priorUsd / COSTLY_HISTORY_DAYS), COSTLY_FLOOR_USD);
+  const runLimit = Math.max(COSTLY_TIMES * (f.priorRuns / COSTLY_HISTORY_DAYS), COSTLY_FLOOR_RUNS);
+  if (f.dayUsd <= usdLimit && f.dayRuns <= runLimit) return FINE;
+  return { faulty: true, detail: `In 24 hours: $${f.dayUsd.toFixed(2)} (limit $${usdLimit.toFixed(2)}) and ${f.dayRuns} turns (limit ${Math.round(runLimit)}).` };
+}

@@ -113,6 +113,8 @@ export const BLOCK_REASONS = [
   "no_lane_could_take_the_work",
   // 25 Dec 2026: a refused push (#752) is a key the developer gives, not a fault a retry or a deploy clears.
   "the_push_was_refused",
+  // 27 Dec 2026: the hourly check on Wren and Walker themselves (quiet, stuck or costly). Ours to fix.
+  "found_not_working",
 ] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
@@ -130,7 +132,7 @@ export function isTechnicalBlock(reason: string | null | undefined): boolean {
 
 /**
  * WORK THAT FAILED ON OUR SIDE (25 Dec 2026). Scooter was asked to "tell Porter what to do differently" after a
- * `git worktree add` on the Mac failed: there was nothing he could tell it. These four stop on an engineer, with
+ * `git worktree add` on the Mac failed: there was nothing he could tell it. These stop on an engineer, with
  * Porter repairing: no answer, change or drop door, and no partner email.
  */
 export const OUR_SIDE_REASONS: ReadonlyArray<BlockReason> = [
@@ -138,6 +140,7 @@ export const OUR_SIDE_REASONS: ReadonlyArray<BlockReason> = [
   "stopped_part_way",
   "nothing_good_enough_to_send",
   "the_brief_is_missing",
+  "found_not_working",
 ];
 
 export function isOurSideReason(reason: string | null | undefined): boolean {
@@ -295,7 +298,7 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
     ],
   }),
 
-  // The four OUR_SIDE_REASONS. The caller's `detail` is the diagnosis: it is stored on the card (`block_raw`) for
+  // The OUR_SIDE_REASONS. The caller's `detail` is the diagnosis: it is stored on the card (`block_raw`) for
   // whoever repairs it, and is never put to a partner as a question.
   tried_and_could_not_finish: (f) => ({
     stopped: `${f.employee} ${f.attempts ? `tried ${timesInWords(f.attempts)} and ` : ""}could not get this done.`,
@@ -306,6 +309,13 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
 
   stopped_part_way: (f) => ({
     stopped: `${f.employee} used every attempt on this and it stopped without reporting.`,
+    needed: OUR_SIDE_NEEDED,
+    who: "ENGINEER",
+    actions: [RETRY],
+  }),
+
+  found_not_working: (f) => ({
+    stopped: `${f.employee} was checked and is not working as they should.`,
     needed: OUR_SIDE_NEEDED,
     who: "ENGINEER",
     actions: [RETRY],
