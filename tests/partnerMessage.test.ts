@@ -628,7 +628,7 @@ describe("the partner-message title and subject (wc_222a10a1)", () => {
  */
 describe("a reply to a partner message (DONE card) is relayed to the partner who asked", () => {
   const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
-  interface Mail { to: string[]; subject: string; text: string; headers?: Record<string, string> }
+  interface Mail { to: string[]; subject: string; text: string; headers?: Record<string, string>; held?: true }
 
   function capture(mails: Mail[]): void {
     seeHeld((n) => mails.push({ ...n, to: [n.to] } as Mail));
@@ -672,6 +672,7 @@ describe("a reply to a partner message (DONE card) is relayed to the partner who
 
     const relayed = mails.slice(1);
     expect(relayed, "Sequoia gets the reply by email").toHaveLength(1);
+    expect(relayed[0]!.held, "a real email, not a note held for the OS page").toBeUndefined();
     expect(relayed[0]!.to).toEqual([SEQUOIA_EMAIL]);
     expect(relayed[0]!.subject).toBe("Porter: Scooter replied to your note");
     expect(relayed[0]!.text).toContain("tell her I will look at them tonight");

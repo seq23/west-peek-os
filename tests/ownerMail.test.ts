@@ -165,6 +165,12 @@ describe("the one gate on mail to the owner", () => {
     expect(posted.at(-1)!.to).toEqual([HIM]);
   });
 
+  it("a held note about a card still joins the owner's next email to that card", async () => {
+    await send("receipt", HER);
+    const rows = await t.db.prepare("SELECT to_address FROM email_thread WHERE object_id = ?1").bind(`wc_send${n}`).all<{ to_address: string }>();
+    expect(rows.results?.map((r) => r.to_address), "without this row her next email opens a second job").toEqual([HER]);
+  });
+
   it("reads a job notice the right way: the finished result goes, got-it, stages and stops do not", () => {
     expect(noticeMailKind({ kind: "DONE", cause: "x" }, "DONE")).toBe("request_result");
     expect(noticeMailKind({ kind: "PREVIEW", cause: "x" }, "BLOCKED")).toBe("request_result");

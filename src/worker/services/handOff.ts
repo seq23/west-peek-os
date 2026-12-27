@@ -159,8 +159,8 @@ export async function changeOwnership(
    */
   const cc = oldPrimary && oldPrimary.firmUserId !== primary.firmUserId ? [oldPrimary.email] : [];
   const out = await sendPartnerEmail(env, {
-    // A job another partner hands to her is that partner's words to her; her own moves are only confirmed.
-    kind: by.firmUserId === primary.firmUserId ? "progress" : "partner_message",
+    // A confirmation of the mover's own move. A hand-off or take-back copies the other partner, so it is never held.
+    kind: "progress",
     to: primary.email,
     ...(cc.length ? { cc } : {}),
     email,

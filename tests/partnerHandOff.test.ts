@@ -49,8 +49,8 @@ const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${
 
 let t: TestDb;
 let env: Env;
-const sent: Array<{ to: string[]; cc: string[] | undefined; subject: string; text: string; headers: Record<string, string> }> = [];
-seeHeld((n) => sent.push({ to: [n.to], cc: undefined, subject: n.subject, text: n.text, headers: {} }));
+const sent: Array<{ to: string[]; cc: string[] | undefined; subject: string; text: string; headers: Record<string, string>; held?: true }> = [];
+seeHeld((n) => sent.push({ to: [n.to], cc: undefined, subject: n.subject, text: n.text, headers: {}, held: n.held }));
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -644,6 +644,7 @@ describe("unsure → Porter asks once; 'yes' performs it", () => {
     await replyFrom(SEQUOIA, "Scooter should probably own this", previewThread);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toEqual([SEQUOIA]);
+    expect(sent[0]!.held, "a question only she can answer is emailed, not held").toBeUndefined();
     expect(sent[0]!.text).toContain("Did you mean hand this card to Scooter? Reply 'yes' and I will.");
     let c = await card(id);
     expect(c.requested_by_email).toBe(SEQUOIA);

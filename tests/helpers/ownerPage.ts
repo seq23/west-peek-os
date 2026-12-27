@@ -15,17 +15,17 @@ export async function heldForOwner(env: Env): Promise<HeldNote[]> {
   });
 }
 
-type Told = (note: { to: string; subject: string; text: string }) => void;
+type Told = (note: { to: string; subject: string; text: string; held: true }) => void;
 let listener: Told | null = null;
 
 /**
  * For a suite about WHAT the owner is told rather than HOW: each note held off her inbox is handed to the suite's
- * own mail list too. Which kinds are emailed and which are held is proven in tests/ownerMail.test.ts.
+ * own mail list too, marked `held`. A case that says she is EMAILED asserts `held` is not set.
  */
 export function seeHeld(push: Told): void { listener = push; }
 
 export function toldHeld(input: { to: readonly string[]; cc?: readonly string[] | undefined; subject: string; text: string }, out: { to: readonly string[]; cc: readonly string[] }): void {
   const hers = (list: readonly string[]) => list.some(isOwnerAddress);
   const to = [...input.to, ...(input.cc ?? [])].find(isOwnerAddress);
-  if (to && !hers([...out.to, ...out.cc])) listener?.({ to, subject: input.subject, text: input.text });
+  if (to && !hers([...out.to, ...out.cc])) listener?.({ to, subject: input.subject, text: input.text, held: true });
 }

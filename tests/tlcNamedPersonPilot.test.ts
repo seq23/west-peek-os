@@ -32,8 +32,8 @@ let t: TestDb;
 let env: Env;
 const NOW = new Date("2026-12-15T13:30:00.000Z");
 const at = (days: number) => new Date(NOW.getTime() + days * 86_400_000);
-const sends: Array<{ to: string; subject: string; text: string }> = [];
-seeHeld((n) => sends.push({ to: n.to, subject: n.subject, text: n.text }));
+const sends: Array<{ to: string; subject: string; text: string; held?: true }> = [];
+seeHeld((n) => sends.push({ to: n.to, subject: n.subject, text: n.text, held: n.held }));
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const mailbox = gmailReadStub({ sentMail: true });
 
@@ -390,6 +390,7 @@ describe("3 · February is a free pilot", () => {
     expect((await go(true)).finished).toBe(true);
     const mail = sends.at(-1)!;
     expect(mail.to).toBe("sequoia@westpeek.ventures");
+    expect(mail.held, "her step: emailed, not held").toBeUndefined();
     expect(mail.text).toContain("the room and wifi");
     expect(mail.text).toContain("a security guard after hours");
     expect(mail.text).not.toContain("Dead Page Hall");
