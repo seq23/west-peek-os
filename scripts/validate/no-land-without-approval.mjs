@@ -581,6 +581,19 @@ export async function checkReader(mod) {
 }
 
 /** Every .ts file under src/worker, by path relative to the repo, comments stripped. */
+/** "Land it now" (26 Dec 2026) writes approvals too: only a model's reading of a partner's own words may reach them. */
+export function checkLandNow(landNow, understood) {
+  const violations = [];
+  const route = landNow.slice(landNow.indexOf("async function route("));
+  const unreadAt = route.indexOf("if (input.unread) return chiefCard(");
+  const writeAt = route.search(/openPart\(|approveWhole\(/);
+  if (unreadAt < 0 || writeAt < 0 || unreadAt > writeAt) violations.push("landNow.ts can approve a landing from words no model read — an unread email must stop at the chief's card first");
+  const calls = understood.match(/takeLandNow\(env, \{[^}]*\}\)/g) ?? [];
+  if (!calls.some((c) => /unread: true/.test(c))) violations.push("partnerUnderstood.ts no longer marks the word-list path unread — the word list would approve a landing");
+  if (calls.some((c) => !/unread: true/.test(c) && !/part: understood\.brief\.decision\.landNow\.part/.test(c))) violations.push("partnerUnderstood.ts opens a land-now job without the model's reading");
+  return { examined: 1, violations };
+}
+
 function workerSources() {
   const out = {};
   const walk = (dir) => {
@@ -827,6 +840,12 @@ async function selfTest() {
   const asksNothing = script.replace("run: async () => {", "run: () => sh(land, []), old: async () => {").replace("env: gated.env,", "env: process.env,");
   say(checkScript(asksNothing).violations.some((v) => /asked again at the merge/.test(v)), "a landing that never asks for the yes again at the merge is caught");
 
+  const ln = read("src/worker/services/landNow.ts");
+  const under = read("src/worker/services/partnerUnderstood.ts");
+  say(checkLandNow(ln, under).violations.length === 0, "the shipped land-now passes");
+  say(checkLandNow(ln.replace("if (input.unread) return chiefCard(", "if (input.unread) void chiefCard("), under).violations.length > 0, "a land-now that approves unread words is caught");
+  say(checkLandNow(ln, under.replace("unread: true", "unread: false")).violations.length > 0, "a word-list path not marked unread is caught");
+
   if (failed > 0) process.exit(1);
   console.log("SELF-TEST PASSED: every planted defect above is caught; the shipped source passes.");
 }
@@ -834,7 +853,7 @@ async function selfTest() {
 if (process.argv.includes("--self-test")) {
   await selfTest();
 } else {
-  const results = [checkWorker(read(WORKER)), checkScript(read(SCRIPT)), checkMigration(readSql(MIGRATION)), checkMigration0220(readSql(MIGRATION_0220)), await checkReader(await loadTs(READER)), checkDoor(read(DOOR), read(PARSER)), checkNotices(read(REPLY), readSql(MIGRATION_0221)), checkSeveral(read(WORKER), read(SCRIPT), readSql(MIGRATION_0236)), checkPreviewDefault({ worker: read(WORKER), sql0238: existsSync(MIGRATION_0238) ? readSql(MIGRATION_0238) : "", board: read(BOARD), desk: read(DESK), badge: read(BADGE) }), checkStaleApproval({ worker: read(WORKER), script: read(SCRIPT), sql0240: existsSync(MIGRATION_0240) ? readSql(MIGRATION_0240) : "" }), checkOwnership({ sql0241: existsSync(MIGRATION_0241) ? readSql(MIGRATION_0241) : "", sql0329: existsSync(MIGRATION_0329) ? readSql(MIGRATION_0329) : "", deck: read(DECK), rules: await loadTs(OWNERSHIP), handOff: read(HAND_OFF), blocks: read(BLOCKS), thread: read(THREAD), sources: workerSources() })];
+  const results = [checkWorker(read(WORKER)), checkLandNow(read("src/worker/services/landNow.ts"), read("src/worker/services/partnerUnderstood.ts")), checkScript(read(SCRIPT)), checkMigration(readSql(MIGRATION)), checkMigration0220(readSql(MIGRATION_0220)), await checkReader(await loadTs(READER)), checkDoor(read(DOOR), read(PARSER)), checkNotices(read(REPLY), readSql(MIGRATION_0221)), checkSeveral(read(WORKER), read(SCRIPT), readSql(MIGRATION_0236)), checkPreviewDefault({ worker: read(WORKER), sql0238: existsSync(MIGRATION_0238) ? readSql(MIGRATION_0238) : "", board: read(BOARD), desk: read(DESK), badge: read(BADGE) }), checkStaleApproval({ worker: read(WORKER), script: read(SCRIPT), sql0240: existsSync(MIGRATION_0240) ? readSql(MIGRATION_0240) : "" }), checkOwnership({ sql0241: existsSync(MIGRATION_0241) ? readSql(MIGRATION_0241) : "", sql0329: existsSync(MIGRATION_0329) ? readSql(MIGRATION_0329) : "", deck: read(DECK), rules: await loadTs(OWNERSHIP), handOff: read(HAND_OFF), blocks: read(BLOCKS), thread: read(THREAD), sources: workerSources() })];
   const examined = results.reduce((n, r) => n + r.examined, 0);
   const violations = results.flatMap((r) => r.violations);
   if (examined === 0) {

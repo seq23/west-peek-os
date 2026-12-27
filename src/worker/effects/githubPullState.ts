@@ -31,3 +31,33 @@ export async function pullRead(token: string | undefined, url: string): Promise<
   }
   return unread;
 }
+
+/** The files a pull request changes and its changed lines. Null when GitHub cannot say, or it is too long to read whole. */
+export async function pullFiles(token: string | undefined, url: string): Promise<{ files: string[]; lines: number } | null> {
+  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url);
+  if (!m) return null;
+  for (const bearer of token ? [token, null] : [null]) {
+    try {
+      const files: string[] = [];
+      let lines = 0;
+      for (let page = 1; page <= 3; page++) {
+        const res = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}/pulls/${m[3]}/files?per_page=100&page=${page}`, {
+          headers: { accept: "application/vnd.github+json", "user-agent": "west-peek-os-worker", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) break;
+        const rows = (await res.json()) as { filename?: string; previous_filename?: string; changes?: number }[];
+        if (!Array.isArray(rows)) return null;
+        for (const row of rows) {
+          if (!row.filename) return null;
+          files.push(row.filename, ...(row.previous_filename ? [row.previous_filename] : []));
+          lines += row.changes ?? 0;
+        }
+        if (rows.length < 100) return { files, lines };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}

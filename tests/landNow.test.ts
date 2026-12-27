@@ -1,0 +1,146 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
+import type { Env } from "../src/worker/env";
+import { holdWidePart, isLandNow, soundsLikeLandNow, takeLandNow } from "../src/worker/services/landNow";
+import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
+
+/** "Land it now" (26 Dec 2026): a tracked job that ends in live, or it is not finished. */
+const SCOOTER = "scooter@westpeek.ventures";
+const SHA = "abc1234def5678abc1234def5678abc1234def56";
+const PR = (n: number) => `https://github.com/seq23/join-west-peek-main/pull/${n}`;
+
+let t: TestDb;
+let env: Env;
+let github: "OPEN" | "MERGED" = "OPEN";
+/** The files each PR number changes; a PR not listed cannot be read. */
+const files = new Map<string, string[]>();
+let n = 0;
+
+beforeAll(async () => {
+  t = await createTestDb();
+  env = makeTestEnv(t.db);
+  vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+    const u = String(url);
+    const pr = /\/pulls\/(\d+)(\/files)?/.exec(u);
+    if (pr?.[2]) {
+      const list = files.get(pr[1]!);
+      if (!list) return new Response("no", { status: 500 });
+      return new Response(JSON.stringify(u.includes("page=1") ? list.map((filename) => ({ filename, changes: 10 })) : []), { status: 200 });
+    }
+    if (pr) return new Response(JSON.stringify({ state: github === "MERGED" ? "closed" : "open", merged: github === "MERGED", merge_commit_sha: SHA }), { status: 200 });
+    return new Response("{}", { status: 200 });
+  });
+  await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_porter', 'aie_walker', 'aie_wren')").run();
+});
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await disposeTestDb(t);
+});
+beforeEach(async () => {
+  github = "OPEN";
+  files.clear();
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE state NOT IN ('DONE', 'CANCELLED')").run();
+});
+
+/** A site job with a pull request, at the landing step, not yet approved. */
+async function job(pr = 83): Promise<string> {
+  const id = `wc_landnow-${++n}`;
+  const at = "2026-12-25T12:00:00.000Z";
+  await env.WP_OS_DB.prepare(
+    `INSERT INTO work_card (id, title, description, owner_type, owner_id, state, priority, privacy_label, firm_scope, created_by, kind, requested_by_email, request_json, created_at, updated_at)
+     VALUES (?1, 'Change joinwestpeek.com', 'x', 'AI', 'aie_porter', 'OPEN', 'NORMAL', 'INTERNAL', 'west-peek', 'test', 'WEB_PROPERTY_CHANGE', ?2, ?3, ?4, ?4)`,
+  )
+    .bind(id, SCOOTER, JSON.stringify({ property_host: "joinwestpeek.com", ask: "x" }), at)
+    .run();
+  await env.WP_OS_DB.prepare(
+    `INSERT INTO web_property_change (work_card_id, target_repo, property_host, ask, phase, plan_filed_at, plan_approved_at, plan_approved_by, pr_url, branch, check_state, check_green_at, publish_ready)
+     VALUES (?1, 'join-west-peek-main', 'joinwestpeek.com', 'x', 'LAND', ?2, ?2, 'fu_scooter_taylor', ?3, 'work/x', 'GREEN', ?2, 1)`,
+  )
+    .bind(id, at, PR(pr))
+    .run();
+  return id;
+}
+
+const change = async (id: string) =>
+  (await env.WP_OS_DB.prepare("SELECT * FROM web_property_change WHERE work_card_id = ?1").bind(id).first<Record<string, unknown>>())!;
+const state = async (id: string) => (await env.WP_OS_DB.prepare("SELECT state, owner_id FROM work_card WHERE id = ?1").bind(id).first<{ state: string; owner_id: string }>())!;
+const jobsOpened = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM work_card WHERE title LIKE 'Land now%' AND state != 'CANCELLED'").first<{ n: number }>())!.n;
+const say = (cardId: string | null, part: string | null, key = `inm_${++n}`, extra: { unread?: boolean } = {}) =>
+  takeLandNow(env, { partnerEmail: SCOOTER, words: `land ${part ?? "it"} now`, part, messageKey: key, cardId, ...extra });
+
+describe("land it now", () => {
+  it("one part is its own job with his yes on it only; the same reply twice opens one", async () => {
+    const source = await job();
+    const out = (await say(source, "the shut-off", "inm_twice"))!;
+    expect(out.kind).toBe("part");
+    expect((await change(source)).land_approved_at, "the larger job is never approved by a yes for one part").toBeNull();
+    expect((await change(out.cardId)).land_approved_at).toBeTruthy();
+    expect((await state(out.cardId)).owner_id).toBe("aie_porter");
+    expect(await isLandNow(env, out.cardId)).toBe(true);
+    expect(await say(source, "the shut-off", "inm_twice")).toBeNull();
+    expect((await say(source, "Shut-off.", "inm_again"))!.cardId, "asked again in another email").toBe(out.cardId);
+    expect(await jobsOpened()).toBe(1);
+  });
+
+  it("two open previews and no card named: his chief of staff gets it, and nothing is approved", async () => {
+    const a = await job(1);
+    const b = await job(2);
+    const out = (await say(null, null))!;
+    expect(out.kind).toBe("chief");
+    expect((await state(out.cardId)).owner_id).not.toBe("aie_porter");
+    expect([(await change(a)).land_approved_at, (await change(b)).land_approved_at]).toEqual([null, null]);
+  });
+
+  it("no model: the word list opens a chief's card only, and the later read takes it over", async () => {
+    const source = await job();
+    expect(soundsLikeLandNow("land the shut-off now")).toBe(true);
+    expect(soundsLikeLandNow("when does it go out?")).toBe(false);
+    const waiting = (await say(source, null, "unread:inm_late", { unread: true }))!;
+    expect(waiting.kind).toBe("chief");
+    expect((await change(source)).land_approved_at).toBeNull();
+    const read = (await say(source, "the shut-off", "inm_late"))!;
+    expect(read.kind).toBe("part");
+    expect((await state(waiting.cardId)).state, "the chief's card is folded into the job").not.toBe("OPEN");
+  });
+
+  it("a part pull request no narrower than the one it came from, or unreadable, loses the yes", async () => {
+    const source = await job(10);
+    files.set("10", ["a.ts", "b.ts"]);
+    const narrow = (await say(source, "the form"))!.cardId;
+    files.set("11", ["a.ts"]);
+    expect(await holdWidePart(env, narrow, PR(11))).toBe(false);
+    expect((await change(narrow)).land_approved_at).toBeTruthy();
+    files.set("12", ["a.ts", "c.ts"]);
+    expect(await holdWidePart(env, narrow, PR(12)), "a file the source never touched").toBe(true);
+    expect((await change(narrow)).land_approved_at).toBeNull();
+    const other = (await say(source, "the banner"))!.cardId;
+    expect(await holdWidePart(env, other, PR(13)), "unread is not narrow").toBe(true);
+  });
+
+  it("merged by hand is not live: the job is not closed off GitHub alone", async () => {
+    const source = await job();
+    await say(source, null);
+    await env.WP_OS_DB.prepare("UPDATE work_card_land_now SET work_card_id = ?1 WHERE work_card_id IS NOT NULL").bind(source).run();
+    github = "MERGED";
+    await releaseMergedLandings(env);
+    expect((await state(source)).state).not.toBe("DONE");
+    expect((await change(source)).landed_at).toBeNull();
+  });
+
+  it("no DONE, and so no confirmation, until the live check has reported", async () => {
+    const source = await job();
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET land_approved_at = '2026-12-25T12:00:00.000Z', land_approved_by = 'fu_scooter_taylor' WHERE work_card_id = ?1").bind(source).run();
+    await env.WP_OS_DB.prepare("INSERT INTO work_card_land_now (message_key, work_card_id, asked_by) VALUES ('inm_live', ?1, 'fu_scooter_taylor')").bind(source).run();
+    const work = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
+    await runWebPropertyChangeCard(env, work as never);
+    const run = (await env.WP_OS_DB.prepare("SELECT * FROM subscription_seat_run WHERE work_card_id = ?1 AND status = 'QUEUED'").bind(source).first<SeatRunRow>())!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2, attempt_count = 1 WHERE id = ?1").bind(run.id, new Date().toISOString()).run();
+    const report = { phase: "LAND", status: "ok", merge_sha: SHA, pr_url: PR(83) };
+    expect((await reportRun(env, { runId: run.id, deviceId: "mac-test-jobs", outputText: JSON.stringify(report) })).accepted).toBe(true);
+    const again = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(source).first();
+    await runWebPropertyChangeCard(env, again as never);
+    expect((await state(source)).state).not.toBe("DONE");
+    expect((await change(source)).landed_at).toBeNull();
+  });
+});
