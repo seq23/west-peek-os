@@ -64,6 +64,8 @@ export type PartnerDoor = "ANSWER" | "ROUTE" | "BUILD";
 
 export interface ReplyIntent {
   kind: ReplyIntentKind;
+  /** He says to put ONE PART live now (`landNow.ts`). Set only by a model's reading. */
+  landNow?: { part: string | null } | null;
   /** Instructions or answers to carry into the work, or null when the reply asks for nothing to change. */
   changes: string | null;
   /** The question the partner asked, when the reply is (or contains) one. */
@@ -173,6 +175,7 @@ const REPLY_FIELDS = z.object({
   changes: z.string().nullable().describe("the instructions, corrections or answers to apply, in the partner's own words, or null"),
   question: z.string().nullable().describe("the one question asked, or null"),
   reason: z.string().describe("one short sentence"),
+  landNow: z.object({ part: z.string().nullable() }).nullable().optional().describe("set only when he tells us, now, to put work live; part: his words naming the one part he means, null when he means all of it. null when he asks when, asks for a preview, or puts a condition on it"),
   sites: z.array(z.string()).optional().describe("only when a list of the firm's sites is shown: the host of each site the whole email is about, exactly as listed (an unlisted site the email itself is about: its host as written); empty when it is about none of them"),
   websiteJob: z.string().optional().describe("when open website jobs are shown: the chosen job ID, NEW for separate work, or ASK when uncertain"),
 });
@@ -234,7 +237,8 @@ function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId">
   const reading: ApprovalReading =
     said === "STOP" ? { kind: "REFUSED", text: text.trim() } : changes && said !== "NOTHING" ? { kind: "CHANGES", text: changes } : approval !== "NONE" ? { kind: approval } : { kind: "ANSWERS", text: text.trim() };
   const sites = Array.isArray(read.sites) ? read.sites.map((h) => String(h).trim().toLowerCase()).filter(Boolean) : undefined;
-  const base = { source: "MODEL" as const, door, seat: door === "ROUTE" ? seat : null, buildIn: door === "BUILD" || said === "FIX" ? buildIn : null, reason, reading, approves, ...(sites ? { sites } : {}), websiteJob: read.websiteJob };
+  const landNow = said !== "STOP" && read.landNow ? { part: given(read.landNow.part) || null } : null;
+  const base = { ...(landNow ? { landNow } : {}), source: "MODEL" as const, door, seat: door === "ROUTE" ? seat : null, buildIn: door === "BUILD" || said === "FIX" ? buildIn : null, reason, reading, approves, ...(sites ? { sites } : {}), websiteJob: read.websiteJob };
   if (said === "FIX") {
     // A fault report is instructions to fix it, in his words — never a question to answer.
     const fix = (words ?? readChanges ?? "").slice(0, PARTNER_ANSWER_MAX - FAULT_PREFIX.length);
@@ -268,6 +272,7 @@ export function partnerWordsPrompt(input: PartnerWordsInput, known = ""): string
     "STOP — an explicit stop, hold, or \"don't\": nothing should be built or landed now.\n" +
     "NOTHING — thanks, banter or an acknowledgment with nothing to do and nothing to answer.\n" +
     "Bias hard toward CONTINUE. STOP only when the words plainly say to hold. QUESTION only for a real question that needs an answer.\n\n" +
+    "landNow is set only when they tell us now to put work live (\"land it now\", \"ship the shut-off now\"); part is their words for the one part they mean, null when they mean all of it. Asking when, asking for a preview, or \"once X, ship it\" is not landNow.\n\n" +
     "2. door, where the work goes:\n" +
     "ANSWER — only an answer in words is wanted.\n" +
     "BUILD — make, build, fix or change something: a website, app, dashboard, page, form, tool, repo, or a screen inside West Peek OS. Porter does every build.\n" +

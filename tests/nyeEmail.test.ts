@@ -1,0 +1,468 @@
+// The New Year goals email (scripts/ops/nye-email): who gets it, the approval lock, the sender's
+// ledger and waves, and the domain records. Made-up addresses only.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  LINKS, REASON, SUBJECT, TEST_TOP, UNSUB_BASE, WAVE_GAP_MS, buildAudience, checkResend, copyHash, firstName,
+  ledgerState, message, planDns, runWave, sheetRows, testMessage, testRecipients,
+} from "../scripts/ops/nye-email/core.mjs";
+import { clean } from "../scripts/ops/nye-email/clean.mjs";
+import { sendTest } from "../scripts/ops/nye-email/send.mjs";
+import { summarize } from "../scripts/ops/nye-email/stats.mjs";
+import { UNSUBSCRIBE_PATH } from "../src/shared/email/unsubscribe";
+import { REPLY_PAGE_ORIGIN } from "../src/shared/tlc/replyDoc";
+
+const ADDRESS = "1 Example Street, Testville, NY 00000.";
+const SCOOTER = "scooter@westpeek.ventures";
+const PARTNERS = [SCOOTER, "sequoia@westpeek.ventures"];
+const TOKEN = "a".repeat(32);
+const T0 = Date.parse("2026-12-28T16:00:00Z");
+const TEST = { copyHash: copyHash(ADDRESS), sentAt: "2026-12-27T01:00:00Z", ids: ["t1", "t2"] };
+const APPROVAL = { gmailMessageId: "19b0c1d2e3f4a5b6", repliedAt: "2026-12-27T15:00:00Z", from: SCOOTER, quote: "approved", copyHash: copyHash(ADDRESS) };
+
+const people = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ email: `person${String(i).padStart(4, "0")}@example.com`, first: "Jo", group: "qc", updated: "2026-08-22" }));
+
+function memoryLedger() {
+  const records: any[] = [];
+  const calls = new Map<string, any>();
+  return {
+    records: () => records.map((r) => structuredClone(r)),
+    append: (r: any) => void records.push(structuredClone(r)),
+    saveCall: (k: string, m: any) => void calls.set(k, structuredClone(m)),
+    loadCall: (k: string) => structuredClone(calls.get(k)),
+  };
+}
+
+/** Resend, D1 and the token table as the sender sees them. */
+function world() {
+  const state = {
+    posts: [] as { key: string; to: string[] }[],
+    events: new Map<string, string>([["t1", "delivered"], ["t2", "delivered"]]),
+    suppressed: [] as { email: string; origin: string }[],
+    optOut: new Set<string>(),
+    freePlan: false,
+    domain: "verified",
+    outcome: (_email: string) => "delivered",
+    failPost: 0,
+    gates: 0,
+  };
+  const api = {
+    resend: async () => ({ freePlan: state.freePlan, domains: [{ name: "joinwestpeek.com", status: "verified" }, { name: "news.joinwestpeek.com", status: state.domain }] }),
+    suppressions: async () => [...state.suppressed],
+    events: async (ids: string[]) => {
+      if (ids[0] !== "t1") state.gates++;
+      return new Map(ids.filter((i) => state.events.has(i)).map((i) => [i, state.events.get(i)!]));
+    },
+    optOuts: async () => new Set(state.optOut),
+    tokens: async (emails: string[]) => new Map(emails.map((e) => [e, TOKEN])),
+    send: async (messages: any[], key: string) => {
+      const to = messages.map((m) => m.to[0] as string);
+      state.posts.push({ key, to });
+      // The request reached Resend and the answer was lost: the worst crash.
+      if (state.posts.length === state.failPost) throw new Error("socket hang up");
+      const ids = to.map((email) => {
+        const id = `id-${email}`;
+        state.events.set(id, state.outcome(email));
+        return id;
+      });
+      return { ids, freePlan: false };
+    },
+  };
+  return { state, api };
+}
+
+function wave(n: number, w: ReturnType<typeof world>, ledger = memoryLedger(), over: Record<string, unknown> = {}) {
+  return runWave({
+    wave: n, audience: { kind: "network", people: people(600) }, address: ADDRESS, replyTo: SCOOTER, scooter: SCOOTER,
+    approval: APPROVAL, test: TEST, ledger, api: w.api, sleep: async () => {}, now: () => T0, ...over,
+  });
+}
+
+describe("the approval lock", () => {
+  it("refuses with no approval record, and nothing is posted", async () => {
+    const w = world();
+    await expect(wave(1, w, memoryLedger(), { approval: null })).rejects.toThrow("NOT_APPROVED");
+    expect(w.state.posts).toEqual([]);
+  });
+
+  it("refuses when the copy is not the copy he approved", async () => {
+    const w = world();
+    // Any change to what he was shown changes the hash; the postal address is part of it.
+    await expect(wave(1, w, memoryLedger(), { address: "2 Other Street, Testville, NY 00000." })).rejects.toThrow("COPY_CHANGED");
+    expect(w.state.posts).toEqual([]);
+  });
+
+  it("allows the wave when the record matches the copy", async () => {
+    const w = world();
+    await expect(wave(1, w)).resolves.toBe(600);
+  });
+
+  it.each([
+    ["no Gmail message id", { gmailMessageId: "" }],
+    ["no time", { repliedAt: "" }],
+    ["no typed words", { quote: " " }],
+    ["someone else's reply", { from: "sequoia@westpeek.ventures" }],
+    ["a reply older than the TEST", { repliedAt: "2026-12-26T00:00:00Z" }],
+  ])("refuses a record with %s", async (_what, change) => {
+    const w = world();
+    await expect(wave(1, w, memoryLedger(), { approval: { ...APPROVAL, ...change } })).rejects.toThrow("NOT_APPROVED");
+    expect(w.state.posts).toEqual([]);
+  });
+
+  it("refuses when the TEST showed other wording, or did not reach both partners", async () => {
+    await expect(wave(1, world(), memoryLedger(), { test: { ...TEST, copyHash: "old" } })).rejects.toThrow("NO_TEST");
+    const w = world();
+    w.state.events.set("t2", "bounced");
+    await expect(wave(1, w)).rejects.toThrow("TEST_NOT_DELIVERED");
+    expect(w.state.posts).toEqual([]);
+  });
+});
+
+describe("the other locks", () => {
+  it("refuses a free Resend plan or an unverified domain", async () => {
+    for (const change of [{ freePlan: true }, { domain: "pending" }]) {
+      const w = world();
+      Object.assign(w.state, change);
+      await expect(wave(1, w)).rejects.toThrow(/RESEND_PLAN|DOMAIN_NOT_VERIFIED/);
+      expect(w.state.posts).toEqual([]);
+    }
+    expect(() => checkResend({ freePlan: undefined, domains: [] })).toThrow("RESEND_PLAN");
+    expect(() => checkResend({ freePlan: false, domains: [{ name: "news.joinwestpeek.com", status: "verified" }] })).toThrow("RESEND_PLAN");
+  });
+
+  it("takes a TEST only to the two partners, and a wave only from the network list", async () => {
+    expect(testRecipients(PARTNERS)).toEqual(PARTNERS);
+    for (const list of [[SCOOTER, "someone@example.com"], [SCOOTER], [SCOOTER, SCOOTER], [...PARTNERS, "a@example.com"]]) {
+      expect(() => testRecipients(list)).toThrow("TEST_LIST");
+    }
+    const w = world();
+    await expect(wave(1, w, memoryLedger(), { audience: { kind: "test", people: people(2) } })).rejects.toThrow("AUDIENCE");
+    const stale = [...people(2), { email: "web@example.com", first: "Jo", group: "join", updated: "2026-08-22" }];
+    await expect(wave(1, w, memoryLedger(), { audience: { kind: "network", people: stale } })).rejects.toThrow("not a QuarantineCon sign-up");
+    expect(w.state.posts).toEqual([]);
+  });
+
+  it("sends the TEST without an approval, to the partners only", async () => {
+    const w = world();
+    const out = await sendTest({ partners: PARTNERS, address: ADDRESS, replyTo: SCOOTER, api: w.api, now: () => T0 });
+    expect(w.state.posts.map((p) => p.to)).toEqual([PARTNERS]);
+    expect(out.copyHash).toBe(copyHash(ADDRESS));
+    await expect(sendTest({ partners: [SCOOTER, "x@example.com"], address: ADDRESS, replyTo: SCOOTER, api: w.api })).rejects.toThrow("TEST_LIST");
+  });
+});
+
+describe("waves, the ledger and the stops", () => {
+  it("never posts an address twice after a crash in the middle of a wave", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    w.state.failPost = 2;
+    await expect(wave(1, w, ledger)).rejects.toThrow("socket hang up");
+    await expect(wave(1, w, ledger)).resolves.toBe(600);
+    // The lost call is repeated under the same key with the same people, which Resend sends once.
+    expect(w.state.posts[2]).toEqual(w.state.posts[1]);
+    const byKey = new Map(w.state.posts.map((p) => [p.key, p.to]));
+    const all = [...byKey.values()].flat();
+    expect(all.length).toBe(600);
+    expect(new Set(all).size).toBe(600);
+    await expect(wave(1, w, ledger)).rejects.toThrow("WAVE_DONE");
+  });
+
+  it("drops an unconfirmed call that is too old to replay, and never sends it again", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    w.state.failPost = 1;
+    await expect(wave(1, w, ledger)).rejects.toThrow();
+    await wave(1, w, ledger, { now: () => T0 + 24 * 3600_000 });
+    const later = w.state.posts.slice(1).flatMap((p) => p.to);
+    expect(later.length).toBe(500);
+    expect(later.filter((e) => w.state.posts[0]!.to.includes(e))).toEqual([]);
+  });
+
+  it("sends 1,000 in the first wave, in batches of 250 with a check between, most recent first", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    const list = people(2300);
+    await expect(wave(1, w, ledger, { audience: { kind: "network", people: list } })).resolves.toBe(1000);
+    expect(w.state.posts.map((p) => p.to.length)).toEqual([100, 100, 50, 100, 100, 50, 100, 100, 50, 100, 100, 50]);
+    expect(w.state.gates).toBe(4);
+    expect(w.state.posts.flatMap((p) => p.to)).toEqual(list.slice(0, 1000).map((p) => p.email));
+    const next = { audience: { kind: "network", people: list }, now: () => T0 + WAVE_GAP_MS };
+    await expect(wave(2, w, ledger, next)).resolves.toBe(1000);
+    await expect(wave(3, w, ledger, { ...next, now: () => T0 + 2 * WAVE_GAP_MS })).resolves.toBe(300);
+  });
+
+  it("keeps the waves in order and a day apart", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    await expect(wave(2, w, ledger)).rejects.toThrow("WAVE_ORDER");
+    await wave(1, w, ledger, { audience: { kind: "network", people: people(1200) } });
+    await expect(wave(2, w, ledger, { audience: { kind: "network", people: people(1200) }, now: () => T0 + 3600_000 })).rejects.toThrow("WAVE_TOO_SOON");
+  });
+
+  it("leaves out someone who opted out after the first wave", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    const audience = { kind: "network", people: people(1200) };
+    await wave(1, w, ledger, { audience });
+    w.state.optOut.add("person1000@example.com");
+    w.state.suppressed.push({ email: "person1001@example.com", origin: "manual" });
+    await wave(2, w, ledger, { audience, now: () => T0 + WAVE_GAP_MS });
+    const sent = new Set(w.state.posts.flatMap((p) => p.to));
+    expect(sent.has("person1000@example.com")).toBe(false);
+    expect(sent.has("person1001@example.com")).toBe(false);
+    expect(sent.size).toBe(1198);
+  });
+
+  it.each([
+    ["bounces reach 2%", "bounced", 50, "BOUNCES"],
+    ["complaints reach 0.08%", "complained", 250, "COMPLAINTS"],
+    ["Resend has not said what happened", "sent", 2, "UNKNOWN_DELIVERY"],
+  ])("stops after the first batch when %s", async (_what, outcome, every, code) => {
+    const w = world();
+    w.state.outcome = (email) => (Number(email.slice(6, 10)) % every === 0 ? outcome : every === 2 ? outcome : "delivered");
+    await expect(wave(1, w)).rejects.toThrow(code);
+    expect(w.state.posts.flatMap((p) => p.to).length).toBe(250);
+  });
+
+  it("counts a complaint Resend lists even when the message still reads delivered", async () => {
+    const w = world();
+    const ledger = memoryLedger();
+    const send = w.api.send;
+    w.api.send = async (m, k) => {
+      w.state.suppressed.push({ email: m[0].to[0], origin: "complaint" });
+      return send(m, k);
+    };
+    await expect(wave(1, w, ledger)).rejects.toThrow("COMPLAINTS");
+    expect(ledgerState(ledger.records()).sent.length).toBe(250);
+  });
+});
+
+describe("who gets it", () => {
+  const HEAD = ["contact_id", "status", "full_name", "email", "tags", "relationship_type", "created_by", "updated_at"];
+  const row = (email: string, createdBy = "bulk_import_quarantinecon_2026_08_22", over: Record<string, string> = {}) =>
+    ["id", over.status ?? "active", over.name ?? "Pat Example", email, over.tags ?? "", "", createdBy, over.updated ?? "2026-08-22"];
+  const form = (name: string, host = "joinwestpeek.com") => `site_form:${host}:${name}`;
+
+  it("never reads the header row or an empty or merged row as a person", () => {
+    const rows = sheetRows([HEAD, row("a@example.com"), [], ["", "", ""], ["Merged heading"]]);
+    const { people: kept, counts } = buildAudience(rows, { optOut: new Set(), lp: new Set(), partners: new Set() });
+    expect(kept.map((p) => p.email)).toEqual(["a@example.com"]);
+    expect(counts.rows).toBe(2);
+    expect(() => sheetRows([["name", "mail"], ["a", "b"]])).toThrow("SHEET_SHAPE");
+  });
+
+  it("leaves each group out, counted, and keeps only a QuarantineCon sign-up", () => {
+    const rows = sheetRows([
+      HEAD,
+      row("Keep@Example.com", undefined, { updated: "2026-09-01" }),
+      row("keep@example.com"),
+      row("join@example.com", form("community_join")),
+      row("goal@example.com", form("nye-2027-goals")),
+      row("founder@example.com", form("founder_apply", "westpeek.ventures")),
+      row("founderrow@example.com", "someone@example.com"),
+      row("preview@example.com", form("community_join", "work-1.west-peek-community.pages.dev")),
+      row("marked@example.com", form("nye-2027-goals"), { tags: "Website form, TEST" }),
+      row("info@example.com"),
+      row("x@westpeek.ventures"),
+      row("other@example.com", undefined, { name: "Scooter Taylor" }),
+      row("stopped@example.com"),
+      row("lp@example.com"),
+      row("gone@example.com", undefined, { status: "archived" }),
+      row("not an address"),
+      row(""),
+    ]);
+    const { people: kept, counts } = buildAudience(rows, { optOut: new Set(["stopped@example.com"]), lp: new Set(["lp@example.com"]), partners: new Set() });
+    expect(kept.map((p) => [p.email, p.group])).toEqual([["keep@example.com", "qc"]]);
+    expect(counts.kept).toBe(1);
+    expect(counts.leftOut).toEqual({
+      "no usable email": 2, duplicate: 1, "came in through a website form, not QuarantineCon": 3, "no opt-in on record": 1,
+      "test submission": 2, "role address": 1, "partner or own domain": 2, "opted out, asked to stop, bounced or complained": 1,
+      "LP or LP prospect": 1, archived: 1,
+    });
+  });
+
+  it.each([
+    ["", "there"], ["J", "there"], ["J. Smith", "there"], ["jo@example.com", "there"], ["123", "there"], ["(Jo)", "there"],
+    ["jordan lee", "Jordan"], ["JORDAN LEE", "Jordan"], ["JT Smith", "JT"], ["McKenzie Ray", "McKenzie"],
+    ["Dr. Ana Ruiz", "Ana"], ["mary-jane o'neil", "Mary-Jane"], ["Zoë K", "Zoë"],
+  ])("greets %j as %j", (full, first) => expect(firstName(full)).toBe(first));
+});
+
+describe("NeverBounce", () => {
+  const list = people(5);
+  const results = (ids: string[]) => Object.fromEntries(ids.map((r, i) => [list[i]!.email, r]));
+  function store(seed: Record<string, unknown> = {}) {
+    const files = new Map<string, any>(Object.entries(seed));
+    return { files, read: (n: string, f: unknown) => files.get(n) ?? f, write: (n: string, v: unknown) => void files.set(n, structuredClone(v)) };
+  }
+  const nb = (over: Record<string, unknown> = {}) => ({
+    created: 0,
+    credits: async () => 9000,
+    async create() { this.created++; return 7; },
+    results: async () => results(["valid", "catchall", "unknown", "invalid"]),
+    ...over,
+  });
+
+  it("keeps only valid, counts the rest apart, and never checks an address twice", async () => {
+    const s = store();
+    const api = nb();
+    const out = await clean({ people: list, nb: api, store: s });
+    expect(out.people.map((p) => p.email)).toEqual([list[0]!.email]);
+    expect(out.counts).toEqual({ valid: 1, invalid: 1, disposable: 0, catchall: 1, unknown: 1, notChecked: 1 });
+    await clean({ people: list.slice(0, 4), nb: api, store: s });
+    expect(api.created).toBe(1);
+  });
+
+  it("stops rather than pass anyone when it is down, and never buys a job twice", async () => {
+    const s = store();
+    await expect(clean({ people: list, nb: nb({ results: async () => { throw new Error("503"); } }), store: s })).rejects.toThrow("503");
+    const api = nb();
+    await clean({ people: list, nb: api, store: s });
+    expect(api.created).toBe(0); // the saved job was picked up
+
+    const unsure = store();
+    await expect(clean({ people: list, nb: nb({ create: async () => { throw new Error("timeout"); } }), store: unsure })).rejects.toThrow("timeout");
+    const again = nb();
+    await expect(clean({ people: list, nb: again, store: unsure })).rejects.toThrow("NEVERBOUNCE_JOB_UNSURE");
+    expect(again.created).toBe(0);
+    await expect(clean({ people: list, nb: nb({ credits: async () => 3 }), store: store() })).rejects.toThrow("NEVERBOUNCE_CREDITS");
+  });
+});
+
+describe("the email", () => {
+  const m = message({ to: "a@example.com", first: "Jo", token: TOKEN, address: ADDRESS, replyTo: SCOOTER, wave: 1 });
+
+  it("carries one-click unsubscribe through the door West Peek OS already runs", () => {
+    expect(UNSUB_BASE).toBe(`${REPLY_PAGE_ORIGIN}${UNSUBSCRIBE_PATH}`);
+    expect(m.headers).toEqual({ "List-Unsubscribe": `<${UNSUB_BASE}/${TOKEN}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+    expect(m.html).toContain(`href="${UNSUB_BASE}/${TOKEN}">Unsubscribe in one click</a>`);
+    expect(m.text).toContain(`${UNSUB_BASE}/${TOKEN}`);
+    expect(() => message({ to: "a@example.com", first: "Jo", token: undefined, address: ADDRESS, replyTo: SCOOTER, wave: 1 })).toThrow("NO_UNSUBSCRIBE_TOKEN");
+    expect(() => message({ to: "a@example.com", first: "Jo", token: TOKEN, address: " ", replyTo: SCOOTER, wave: 1 })).toThrow("NO_POSTAL_ADDRESS");
+  });
+
+  it("is from Scooter, says why they got it, and links what it shows", () => {
+    expect(m.from).toBe("Scooter at West Peek <scooter@news.joinwestpeek.com>");
+    expect(m.reply_to).toBe(SCOOTER);
+    expect(m.text).toContain(REASON);
+    for (const href of LINKS) expect(m.html).toContain(`href="${href}"`);
+  });
+
+  it("puts the ask on top of the TEST and the exact email beneath it", () => {
+    const t = testMessage({ to: SCOOTER, token: TOKEN, address: ADDRESS, replyTo: SCOOTER });
+    expect(t.subject).toBe(`TEST - ACTION REQUIRED: ${SUBJECT}`);
+    for (const body of [t.text, t.html]) {
+      for (const line of TEST_TOP) expect(body).toContain(line);
+      expect(body.indexOf(TEST_TOP[0]!)).toBeLessThan(body.indexOf("THE EMAIL STARTS BELOW"));
+      expect(body.split("You're getting this because").length - 1).toBe(1);
+    }
+    expect(t.text).toContain(REASON);
+    const real = message({ to: SCOOTER, first: "Scooter", token: TOKEN, address: ADDRESS, replyTo: SCOOTER, wave: 1 });
+    expect(t.text).toContain(real.text.trimEnd());
+  });
+});
+
+describe("counts afterwards", () => {
+  it("counts opens, clicks, stops and goals from the people emailed", () => {
+    const sent = [{ email: "a@example.com", id: "1", at: "2026-12-28T16:00:00Z" }, { email: "b@example.com", id: "2", at: "2026-12-28T16:00:00Z" }];
+    const goal = (email: string, created_at: string, tags = "") => ({ email, created_at, tags, created_by: "site_form:joinwestpeek.com:nye-2027-goals" });
+    const out = summarize({
+      sent, events: new Map([["1", "clicked"], ["2", "delivered"]]), suppressions: [], stopped: new Set(["b@example.com"]),
+      rows: [goal("a@example.com", "2026-12-28T17:00:00Z"), goal("c@example.com", "2026-12-29T00:00:00Z"), goal("a@example.com", "2026-12-01T00:00:00Z"), goal("d@example.com", "2026-12-29T00:00:00Z", "TEST")],
+    });
+    expect(out).toMatchObject({ sent: 2, delivered: 2, opened: 1, clicked: 1, unsubscribed: 1, goalsSinceFirstSend: 2, goalsFromPeopleWeEmailed: 1 });
+  });
+});
+
+describe("the sending domain's records", () => {
+  const resend = [
+    { record: "SPF", type: "MX", name: "send.news", value: "feedback-smtp.example.com", priority: 10 },
+    { record: "SPF", type: "TXT", name: "send.news", value: "v=spf1 include:example.com ~all" },
+    { record: "DKIM", type: "TXT", name: "resend._domainkey.news", value: "p=abc" },
+  ];
+
+  it("creates only under the subdomain and leaves what exists alone", () => {
+    const { create, keep } = planDns(resend, [{ name: "resend._domainkey.news.joinwestpeek.com", type: "TXT", content: '"p=abc"' }]);
+    expect(keep.length).toBe(1);
+    expect(create.map((r) => r.name)).toEqual(["send.news.joinwestpeek.com", "send.news.joinwestpeek.com", "_dmarc.news.joinwestpeek.com"]);
+    expect(() => planDns([{ type: "TXT", name: "@", value: "x" }], [])).toThrow("DNS_OUTSIDE_SUBDOMAIN");
+    expect(() => planDns([{ type: "TXT", name: "_dmarc", value: "x" }], [])).toThrow("DNS_OUTSIDE_SUBDOMAIN");
+    expect(() => planDns(resend, [{ name: "resend._domainkey.news.joinwestpeek.com", type: "TXT", content: "p=other" }])).toThrow("DNS_EXISTS");
+  });
+});
+
+describe("files and outside services", () => {
+  let io: typeof import("../scripts/ops/nye-email/io.mjs");
+  const folder = mkdtempSync(join(tmpdir(), "nye-"));
+  beforeAll(async () => {
+    vi.stubEnv("NYE_DIR", folder);
+    io = await import("../scripts/ops/nye-email/io.mjs");
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    async () => new Response(JSON.stringify(body), { status, headers });
+  const quick = { sleep: async () => {} };
+
+  it("writes only into the folder it was given, never the real one", () => {
+    expect(io.at("ledger.jsonl")).toBe(join(folder, "ledger.jsonl"));
+  });
+
+  it("retries a dropped read and never a post", async () => {
+    let calls = 0;
+    const flaky = async () => {
+      if (++calls === 1) throw new TypeError("fetch failed");
+      return new Response("{}");
+    };
+    await io.http("https://example.com/x", {}, { fetchImpl: flaky, ...quick });
+    expect(calls).toBe(2);
+    calls = 0;
+    await expect(io.http("https://example.com/x", { method: "POST" }, { fetchImpl: flaky, ...quick })).rejects.toThrow("fetch failed");
+    expect(calls).toBe(1);
+  });
+
+  it("lets one sender run at a time and takes over a dead one's lock", () => {
+    const release = io.takeLock();
+    expect(() => io.takeLock()).toThrow("ALREADY_RUNNING");
+    release();
+    writeFileSync(io.at("send.lock"), "999999999");
+    io.takeLock()();
+  });
+
+  it("keeps the ledger on disk across runs", () => {
+    io.fileLedger().append({ t: "intent", key: "k", wave: 1, emails: ["a@example.com"], at: "2026-12-28T16:00:00Z" });
+    io.fileLedger().saveCall("k", [{ to: ["a@example.com"] }]);
+    expect(ledgerState(io.fileLedger().records()).claimed.get("a@example.com")).toBe(1);
+    expect(io.fileLedger().loadCall("k")).toEqual([{ to: ["a@example.com"] }]);
+  });
+
+  it("reads a free Resend plan from its header, and stops when Resend is down", async () => {
+    const free = io.resendClient({ key: "k", ...quick, fetchImpl: answer({ data: [] }, 200, { "x-resend-daily-quota": "1" }) });
+    expect((await free.resend()).freePlan).toBe(true);
+    const paid = io.resendClient({ key: "k", ...quick, fetchImpl: answer({ data: [] }) });
+    expect((await paid.resend()).freePlan).toBe(false);
+    const down = io.resendClient({ key: "k", ...quick, fetchImpl: answer({}, 500) });
+    await expect(down.suppressions()).rejects.toThrow("HTTP");
+    await expect(io.resendClient({ key: "k", ...quick, fetchImpl: answer({ nope: true }) }).suppressions()).rejects.toThrow("RESEND_READ");
+  });
+
+  it("never counts a NeverBounce error as a result", async () => {
+    // A failed answer that still carries numbers and a "complete" job: none of it may be used.
+    const failed = { status: "auth_failure", credits_info: { paid_credits_remaining: 9000 }, job_status: "complete", job_id: 9, total_pages: 0, results: [] };
+    const api = io.neverBounce({ key: "k", ...quick, fetchImpl: answer(failed) });
+    await expect(api.credits()).rejects.toThrow("NEVERBOUNCE");
+    await expect(api.results(1)).rejects.toThrow("NEVERBOUNCE");
+    await expect(api.create(["a@example.com"], "x")).rejects.toThrow("NEVERBOUNCE");
+  });
+
+  it("stops when an opt-out list cannot be read", async () => {
+    for (const key of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]) vi.stubEnv(key, "x");
+    vi.stubGlobal("fetch", async (url: string) =>
+      new Response(JSON.stringify(url.includes("?name=") ? { result: [{ name: url.split("=")[1], uuid: "u" }] } : { success: false })));
+    const read = await io.optOutReader();
+    await expect(read()).rejects.toThrow("D1");
+  });
+});

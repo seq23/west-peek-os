@@ -38,6 +38,7 @@ kinds listed `inbox` in `src/shared/email/ownerMail.ts`; the rest of hers go to 
 | Cloudflare cron (west-peek-os Worker) | 2 |
 | Cloudflare on event (approved effect, form, sign-in, vote) | 5 |
 | Mac launchd | 8 |
+| Mac, run by hand | 1 |
 | External SaaS | 1 |
 | Inert | 1 |
 
@@ -66,3 +67,4 @@ Not senders: HeyReach (via 8raise) is LinkedIn, not email.
 | `community-lead` | joinwestpeek.com site-form lead, to a managing partner's westpeek.ventures address (LEAD_TO / COMMUNITY_ASSESSMENT_TO) and the Network OS sheet | EMAIL_FROM (project variable) | Resend | Pages Function /api/lead on submit; Cloudflare on event | None (internal) | None | Unset EMAIL_FROM on the join-west-peek-main Pages project | other repo (join-west-peek-main functions/api/lead.js) | CONFIRMED | Porter (West Peek OS) |  |
 | `network-os-introductions` | West Peek Network OS double-opt-in introductions, to the introduced contacts | Gmail account behind the OAuth token | Gmail API gmail.send | POST /api/introductions/send; Cloudflare (inert) | n/a | Human-initiated | Introductions retired 27 Sep 2026; delegation excludes gmail.send | other repo (west-peek-network-os functions/api/introductions/send.ts) | SUSPECTED | Porter (West Peek OS) | Route still in code; not called by any schedule. |
 | `twin-lp-outreach` | LP outreach campaign (571 sent Aug to Sep 2026), to LPs | The owner's westpeek.ventures address | Twin (external agent service) | Twin's own schedule; External SaaS | Unknown | Unknown | Twin dashboard only | other repo (none in any repo) | SUSPECTED | Monique | Current state not verifiable from the repos; its discovery engine is paused (11 Oct 2026). |
+| `nye-2027-network-email` | One-time New Year goals email from Scooter to network contacts whose opt-in is on record, in three waves (28, 29, 30 Dec 2026); a TEST to the two managing partners first | Scooter at West Peek `<scooter@news.joinwestpeek.com>`, Reply-To Scooter | Resend batch API (West Peek's account) | Run by hand on the Mac (`send.mjs`); no schedule | Postal address, why-you-got-this line, one-click unsubscribe (the door West Peek OS already runs) | Scooter replies "approved" to the exact TEST copy; no wave sends without that record | Do not run the next wave; bounces at 2% or complaints at 0.08% stop it | west-peek-os: `scripts/ops/nye-email/send.mjs`, `scripts/ops/nye-email/io.mjs` | CONFIRMED | Walker | Ledger and lists stay on the Mac, outside every repo. |

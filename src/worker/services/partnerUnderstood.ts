@@ -505,6 +505,8 @@ export interface FirstReadDecision {
   elsewhere?: Array<{ card: string; words: string }>;
   /** False when nothing in his email is about this card (every part is for another job); true or null otherwise. */
   aboutThisCard?: boolean | null;
+  /** He says to put work live now; `part` is the one part he names, null for all of it (`landNow.ts`). */
+  landNow?: { part: string | null } | null;
 }
 
 function parseDecision(value: unknown): FirstReadDecision | null {
@@ -521,7 +523,8 @@ function parseDecision(value: unknown): FirstReadDecision | null {
       !(d.backBy === undefined || d.backBy === null || (typeof d.backBy === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.backBy))) ||
       !(d.handOffAnswer === undefined || d.handOffAnswer === null || (typeof d.handOffAnswer === "string" && ["yes", "no", "unsure"].includes(d.handOffAnswer))) ||
       !(d.changes === undefined || d.changes === null || typeof d.changes === "boolean") ||
-      !(d.aboutThisCard === undefined || d.aboutThisCard === null || typeof d.aboutThisCard === "boolean")) return null;
+      !(d.aboutThisCard === undefined || d.aboutThisCard === null || typeof d.aboutThisCard === "boolean") ||
+      !(d.landNow === undefined || d.landNow === null || (typeof d.landNow === "object" && ((d.landNow as { part?: unknown }).part === null || typeof (d.landNow as { part?: unknown }).part === "string")))) return null;
   // A deadline that is not a deadline is dropped, never the whole decision.
   const dl = d.deadline as { words?: unknown; local?: unknown } | null | undefined;
   const deadline = dl && typeof dl.words === "string" && dl.words.trim() && typeof dl.local === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dl.local.trim()) ? { words: dl.words.trim(), local: dl.local.trim() } : dl === undefined ? undefined : null;
@@ -686,6 +689,7 @@ const FIRST_READ_DECISION = z.object({
   backBy: z.string().nullable().describe("YYYY-MM-DD, Central, or null"),
   deadline: z.object({ words: z.string(), local: z.string() }).nullable().describe("the deadline he sets for the work: his exact words, and that time as Central YYYY-MM-DDTHH:MM; null when none"),
   handOffAnswer: z.enum(["yes", "no", "unsure"]).nullable().describe("his answer to Porter's pending hand-off question; null when none is pending"),
+  landNow: z.object({ part: z.string().nullable() }).nullable().optional().describe("set only when he tells us, now, to put work live (land it, ship it, publish it now); part: his words naming the one part he means, null when he means all of it. null when he asks when, asks for a preview, or puts a condition on it"),
   changes: z.boolean().nullable().optional().describe("true when he asks for anything in the work to be added, changed, removed or redone before it goes live (even beside an approval or a question); false when he asks for no change"),
   elsewhere: z.array(z.object({ card: z.string(), words: z.string() })).optional().describe("each part of his email that is about one of HIS OTHER OPEN JOBS listed below rather than this card: that job's id (wc_…) and his exact words for it; empty when everything is about this card or no other jobs are listed"),
   aboutThisCard: z.boolean().nullable().optional().describe("false when nothing in his email is about this card (all of it is for his other jobs); true when some of it is; null when no other jobs are listed"),
@@ -760,6 +764,7 @@ export function understoodPrompt(subject: string, written: string, files: readon
     "A remark on how something is (praise, status, \"X is in good shape\") is NOT an ask. Each numbered item is one ask. Never a fragment of a sentence.",
     "decision: always give it. Choose the actual kind: approve = he approves what he was shown to go ahead or go live as it is, with nothing to change first (restating what to publish is still approve); change = he asks for anything to be added, changed, removed or redone, even beside questions, a thank-you or a later approval (\"not approved yet\", \"changes first\", \"two more for the list\" are change, never approve); question = he only asks questions and asks for no change; stop = he says to stop or hold it; nothing = none of these. changes: true whenever he asks for any addition or change at all, whatever the kind. A site mentioned only as separate from the work is not the property. A project or dashboard is not a person. Asking to confirm a plan is not approving it. Use null when unspecified.",
     `In decision: sites is every website or property the work changes after this email, each by its address or the name he uses, with the ones the card already covers that he keeps (two sites asked about are two entries); empty when the email changes no website; null when you cannot tell. handOffTo is the person he hands this work to, only when he actually hands it over now (never when he doubts it, negates it, makes it conditional, quotes someone or asks). takeBack is true only when he takes the work back himself now. cc lists the people he asks to copy on the finished email (empty when none). backBy is the last day (YYYY-MM-DD) of the window he says he will come back to this by ("this weekend" is that Sunday), counting from today, ${today}; null when he names none. deadline is a deadline he sets for the work ("by Monday noon", "today", "asap"): his exact words, and that time as Central YYYY-MM-DDTHH:MM (a day with no hour is 17:00 that day; "asap" is two hours after he wrote; he wrote at ${central(wrote)} Central); null when he sets none. handOffAnswer is his answer to the hand-off question Porter asked him, when one is shown below: yes only when he plainly confirms it, no when he declines it, unsure otherwise; null when no question is shown.`,
+    "In decision: landNow is set only when he tells us now to put work live (\"land it now\", \"ship the shut-off now\", \"land just the form first\"), and then kind is approve; part is his words for the one part he means, null when he means all of it. Asking when it goes live, asking for a preview, or \"once X, ship it\" is not landNow.",
     "none: true only if he asks for nothing (a thank-you, an FYI); decision is still given.",
     READING_PROMPT,
     "elsewhere and aboutThisCard: only when HIS OTHER OPEN JOBS are listed below. He often replies on whichever email is on top, so judge by what he asks for, not the subject line: a part about a different site, page or project that one of those jobs is building belongs to that job (give its id and his exact words for that part). A part that fits this card stays here. aboutThisCard is false only when no part of it is about this card.",
@@ -1136,6 +1141,9 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2, brief_json = NULL WHERE inbound_message_id = ?1")
       .bind(row.id, `${WAITING_FOR_READER}: ${understood.readersTried.join("; ") || "no reader"}`.slice(0, 400))
       .run();
+    /* "Land it now" with no reader: a word list asks nothing and approves nothing, it only puts a chief on it. */
+    const { takeLandNow, soundsLikeLandNow } = await import("./landNow");
+    if (soundsLikeLandNow(written)) await takeLandNow(env, { partnerEmail: partner.email, words: written, part: null, messageKey: `unread:${row.id}`, cardId: null, unread: true }).catch((err) => console.error("land now, unread:", err));
     return false;
   }
   await saveBrief(env, row.id, understood.brief);
@@ -1157,6 +1165,21 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   });
   if (movedTo) {
     const to = await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(movedTo).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>();
+    if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
+  }
+  /* "Land it now" is a tracked job (`landNow.ts`). Only the model's reading, and only his own words, start it. */
+  if (understood.brief.decision?.landNow) {
+    let job: { cardId: string; folded: boolean } | null = null;
+    try {
+      const { takeLandNow } = await import("./landNow");
+      job = await takeLandNow(env, { partnerEmail: partner.email, words: written, part: understood.brief.decision.landNow.part, messageKey: row.id, cardId: movedTo ?? row.card_id, freshCard: !isReply });
+    } catch (err) {
+      /* Nothing may say "Got it" to a job that was not made: the email is read again next tick. */
+      console.error("land now:", err);
+      await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2, brief_json = NULL WHERE inbound_message_id = ?1").bind(row.id, `${WAITING_FOR_READER}: the land-now job could not be made`).run();
+      return false;
+    }
+    const to = job?.folded ? await env.WP_OS_DB.prepare("SELECT id, title, owner_id, prompt, state, kind, held_reason FROM work_card WHERE id = ?1").bind(job.cardId).first<{ id: string; title: string; owner_id: string | null; prompt: string | null; state: string; kind: string | null; held_reason: string | null }>() : null;
     if (to) row = { ...row, card_id: to.id, title: to.title, owner_id: to.owner_id, prompt: to.prompt, state: to.state, kind: to.kind, held_reason: to.held_reason };
   }
   await (await import("./firstReadDecides")).decideReplyWords(env, { inboundId: row.id, messageId: row.message_id, receivedAt: row.received_at, decision: understood.brief.decision }).catch((err) => console.error("deciding a reply's words failed", err));

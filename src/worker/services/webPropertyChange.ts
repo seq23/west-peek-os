@@ -2866,6 +2866,11 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
       await handMergedToChief(env, card.id, merged, row.pr_url!, now);
       continue;
     }
+    // LAND IT NOW IS RE-OPENED ONCE (26 Dec 2026). A merge alone does not finish it, only a reported live check does, so a
+    // card whose check never reports would be re-opened after every block, for ever. After the second block it stays
+    // blocked, with the chief of staff the block rang.
+    const landNow = await (await import("./landNow")).isLandNow(env, card.id);
+    if (landNow && (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'web_property_change.land_now_reopened' LIMIT 1").bind(card.id).first())) continue;
     const changed = await env.WP_OS_DB.prepare(
       `UPDATE work_card SET state = 'OPEN', work_attempts = 0, work_steps = 0, lease_until = NULL, work_last_failure = NULL, work_last_failure_at = NULL,
               next_action = 'Already merged on GitHub: finishing it.', block_answer = 'AUTO-RETRY: the PR is merged on GitHub', block_answered_by = 'work_sweep',
@@ -2875,6 +2880,7 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
       .bind(card.id, now.toISOString())
       .run();
     if (!changed.meta.changes) continue;
+    if (landNow) await appendEvent(env, { eventType: "web_property_change.land_now_reopened", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: {} });
     await appendFinding(env, card.id, "The PR is merged on GitHub, so this is no longer blocked.");
     await appendEvent(env, { eventType: "work_card.auto_released", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { why: "pr_already_merged" } });
     released.push(card.id);
@@ -3874,7 +3880,11 @@ async function applyBuild(env: Env, card: WebPropertyChangeCard, row: WebPropert
    * `land ""` and `gh pr view null`. What the update wrote to the row and what the next phase read
    * from memory were two different rows. One object, every field the report carries.
    */
-  const fresh: WebPropertyChangeRow = { ...row, pr_url: report.pr_url, pr_number: report.pr_number ?? row.pr_number ?? null, branch: report.branch ?? row.branch ?? null, check_state: "GREEN", check_green_at: now, head_sha: report.head_sha ?? null, check_url: report.check_url ?? row.check_url ?? null, preview_url: report.preview_url ?? null, changed_pages_json: changedPages, build_proof: (report.proof ?? "").slice(0, 8000) || null, build_answers: (await readWebPropertyChange(env, card.id))?.build_answers ?? buildAnswersText(report) };
+  // "Just that part" bought a PR holding only that part (`landNow.ts`). Wider, or unreadable: a preview, not a merge.
+  const { holdWidePart } = await import("./landNow");
+  const wide = await holdWidePart(env, card.id, report.pr_url);
+  if (wide) await update(env, card.id, { preview_only: 1 });
+  const fresh: WebPropertyChangeRow = { ...row, pr_url: report.pr_url, pr_number: report.pr_number ?? row.pr_number ?? null, branch: report.branch ?? row.branch ?? null, check_state: "GREEN", check_green_at: now, head_sha: report.head_sha ?? null, check_url: report.check_url ?? row.check_url ?? null, preview_url: report.preview_url ?? null, changed_pages_json: changedPages, build_proof: (report.proof ?? "").slice(0, 8000) || null, build_answers: (await readWebPropertyChange(env, card.id))?.build_answers ?? buildAnswersText(report), ...(wide ? { preview_only: 1, land_approved_at: null, land_approved_by: null } : {}) };
   /*
    * A CHANGE THAT PREVIEWS FIRST STOPS HERE (21 Sep 2026). Not publish-ready, or the partner said
    * "preview": the second email carries the preview link, the PR, the placeholders and the proof,
@@ -3961,6 +3971,7 @@ async function applyLand(env: Env, card: WebPropertyChangeCard, row: WebProperty
     if (unmerged.length) return { finished: false, blocked: false, progressed: false, detail: `LAND came back without a merge for ${unmerged.join(", ")} — the card is not done until every repo has landed` };
     const agg = aggregateParts(parts);
     const now = new Date().toISOString();
+    if (!report.live_proof && (await (await import("./landNow")).isLandNow(env, card.id))) return { finished: false, blocked: false, progressed: false, detail: "merged, but the live check has not reported — not confirmed to anyone yet" };
     await update(env, card.id, { merge_sha: agg.merge_sha, landed_at: now, live_proof: (report.live_proof ?? "").slice(0, 8000) || null });
     const fresh: WebPropertyChangeRow = { ...row, merge_sha: agg.merge_sha, landed_at: now, live_proof: report.live_proof ?? null };
     const finding = await finishCard(env, card, fresh);
@@ -3968,6 +3979,7 @@ async function applyLand(env: Env, card: WebPropertyChangeCard, row: WebProperty
   }
   if (!report.merge_sha) return { finished: false, blocked: false, progressed: false, detail: "LAND came back without a merge SHA — nothing is recorded as landed" };
   const now = new Date().toISOString();
+  if (!report.live_proof && (await (await import("./landNow")).isLandNow(env, card.id))) return { finished: false, blocked: false, progressed: false, detail: "merged, but the live check has not reported — not confirmed to anyone yet" };
   await update(env, card.id, { merge_sha: report.merge_sha, landed_at: now, live_proof: (report.live_proof ?? "").slice(0, 8000) || null });
   const fresh: WebPropertyChangeRow = { ...row, merge_sha: report.merge_sha, landed_at: now, live_proof: report.live_proof ?? null };
   const finding = await finishCard(env, card, fresh);
@@ -3999,6 +4011,8 @@ async function mergedOnGitHub(env: Env, row: WebPropertyChangeRow, parts: readon
  * before a landing is tried or a failure is counted, and a merged PR finishes the card the way a Mac landing does.
  */
 async function settleIfAlreadyMerged(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow): Promise<RunOutcome | null> {
+  // A "land it now" closes only on a live check, so a merge by hand still goes through LAND (`landNow.ts`).
+  if (await (await import("./landNow")).isLandNow(env, card.id)) return null;
   const parts = await readParts(env, card.id);
   const merged = await mergedOnGitHub(env, row, parts);
   if (!merged) return null;
@@ -4779,6 +4793,18 @@ export async function runWebPropertyChangeCard(
        */
       if (answer && by && answer !== MATERIALS_ADDED_PHRASE) {
         const previewRead = await firstReadOf(env, card.id, { after: previewShownAt(row), until: answeredBy(card), from: by.email });
+        /*
+         * ONE PART, NOW (26 Dec 2026): his yes is for that part only, so this preview is never approved by it. The part
+         * is its own job (`landNow.ts`); the same reply read twice opens one.
+         */
+        const read = previewRead.state === "READ" ? previewRead.decision : null;
+        const part = read?.kind === "stop" ? null : (read?.landNow?.part ?? (replyRead?.source === "MODEL" ? replyRead.landNow?.part : null))?.trim();
+        if (part) {
+          const { takeLandNow } = await import("./landNow");
+          await takeLandNow(env, { partnerEmail: by.email, words: answer, part, messageKey: previewRead.state === "READ" ? previewRead.messageId : `card:${card.id}:${card.block_answered_at}`, cardId: card.id });
+          if (read ? read.changes === true : replyRead?.changes) return requestRebuild(env, card, row, "CHANGES", answer, rules);
+          return waitOnPreview(env, card, row, rules, "One part is landing as its own job; the rest waits here. ");
+        }
         if (previewRead.state === "READ") {
           const decided = await previewByFirstRead(env, card, row, answer, previewRead, rules, answerQuestion, landReading!, by);
           if (decided) return decided;

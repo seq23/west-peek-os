@@ -8724,6 +8724,14 @@ The approval screen ran the email into one paragraph and did not show the follow
   recorded as HUMAN and also skipped the footer; now only a partner's does.
 - Tests in `tests/partnerTypedFooter.test.ts`, through the real routes. UNPROVEN until deployed: no real email sent.
 
+## "Land it now" becomes a tracked job (26 Dec 2026)
+
+Built: `landNow.ts`, migration 0364 (`work_card_land_now`), the reading in `partnerUnderstood.ts` and `replyIntent.ts`,
+the hooks in `webPropertyChange.ts`, and a land-now check in `validate/no-land-without-approval.mjs` with its planted
+defects. A live check that never reports ends blocked with a chief: the sweep re-opens a merged land-now card once, not
+after every block. PROVEN in tests only. UNPROVEN in production: no real partner reply has run through it, and the Mac
+has not landed a one-part pull request.
+
 ## Wren and Walker decide and log without asking (26 Dec 2026)
 
 - `src/worker/services/ownerAsk.ts`: a model reads every question saved for Sequoia and every `tell_partner` note to
@@ -8736,3 +8744,15 @@ The approval screen ran the email into one paragraph and did not show the follow
 - UNPROVEN: the real model's reading of a real ask has not been run live.
 - NOT BUILT: Wren publishing her own repair, the protected-file list, and the call to Simone.
 - Docs: https://zod.dev
+
+## The New Year goals email from Scooter, built and not sent (26 Dec 2026)
+
+- `scripts/ops/nye-email/` exports the network read only, drops opt-outs, LPs, partners, test rows and anyone whose
+  opt-in is not the QuarantineCon sign-up (website-form people get nothing), cleans with NeverBounce, and sends in
+  waves from news.joinwestpeek.com. A network wave is refused unless Resend is paid with the domain verified,
+  Scooter's approval of that exact copy is on record and the TEST reached both partners. No flag skips a lock.
+- The unsubscribe page (`src/worker/services/outsideStop.ts`) now says the person is off the list and will get no
+  more of these emails, without naming assistants.
+- Tests in `tests/nyeEmail.test.ts` and `tests/chiefNewMail.test.ts`, with stand-ins for Resend and NeverBounce.
+- UNPROVEN: no email sent, the TEST included. The sender is run by hand on the Mac; nothing schedules it.
+- Docs: https://resend.com/docs/api-reference/emails/send-batch-emails https://developers.neverbounce.com/
