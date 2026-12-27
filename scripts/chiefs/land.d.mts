@@ -16,5 +16,5 @@ export function createChiefLand(deps?: {
   now?: () => number;
 }): { start(args: { pr: number; words?: string; repo?: string; own_repair?: boolean; secondReadHead?: string | null }): Promise<LandResult>; status(args: { pr: number; repo?: string }): Promise<LandResult> };
 export function runLand(input: { pr: number; words: string; repo?: string; home?: string; cwd?: string; sync?: (file: string, args: string[], options: Record<string, unknown>) => { status: number | null } }): number;
-export function runOwnLand(input: { pr: number; head: string; repo?: string; home?: string; cwd?: string; now?: () => number; env?: Record<string, string | undefined>; sync?: (file: string, args: string[], options: Record<string, unknown>) => { status: number | null; stdout?: string; stderr?: string } }): number;
+export function runOwnLand(input: { pr: number; head: string; repo?: string; home?: string; cwd?: string; now?: () => number; env?: Record<string, string | undefined>; sync?: (file: string, args: string[], options: any) => { status: number | null; stdout?: string; stderr?: string } }): number;
 export function mayMerge(args: string[], env: Record<string, string | undefined>, ask: (args: string[]) => { status: number | null; stdout?: string }): string;

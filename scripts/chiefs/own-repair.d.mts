@@ -3,7 +3,7 @@ export const OWN_BRANCH: RegExp;
 export const OWN_REVIEW_CLASSES: readonly string[];
 export const OWN_DIFF_MAX: number;
 export const OWN_HOLD_MS: number;
-export function ownRepairPrompt(change: { repo: string; title: unknown; body: unknown; files: string[]; diff: string }): string;
+export function ownRepairPrompt(change: { repo?: string; title?: unknown; body?: unknown; files?: string[]; diff?: string }): string;
 export function readOwnRepair(text: unknown): "yes" | "no" | "unsure" | null;
 export const undoCommand: (pr: number, repo: string) => string;
 export function ownRecord(input: { at: string; pr: number; repo: string; head: string; title: unknown; files: string[] }): string;
