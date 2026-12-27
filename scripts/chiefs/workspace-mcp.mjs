@@ -156,6 +156,11 @@ server.registerTool("reopen_card", {
   inputSchema: { card_id: z.string().max(90), reason: z.string().max(600) },
 }, (args) => request("reopen_card", args));
 
+server.registerTool("close_card", {
+  description: "Close an agent's card whose work is over: finished (DONE), or a duplicate (CANCELLED, duplicate_of is the card that carries the work). reason and proof are kept on the card. A card a partner asked for closes only when proof names the delivery the OS recorded. Refused for a partner's card or question, an approval and a live run. Nothing is sent or deleted.",
+  inputSchema: { card_id: z.string().max(90), reason: z.string().max(600), proof: z.string().max(1500), duplicate_of: z.string().max(90).optional() },
+}, (args) => request("close_card", Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))));
+
 server.registerTool("answer_block", {
   description: "Answer the question a card is waiting on, ONLY from a ruling a partner already recorded: ruling_card_id is the card holding it and quote is their words, copied exactly. No ruling, no answer: the card stays and you ask one plain question. A question for a particular partner is theirs.",
   inputSchema: { card_id: z.string().max(90), answer: z.string().max(2000), ruling_card_id: z.string().max(90), quote: z.string().max(600) },

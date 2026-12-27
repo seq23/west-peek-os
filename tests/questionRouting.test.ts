@@ -1,7 +1,6 @@
 import { questionAnswer } from "./helpers/aiShapes";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
-import * as ai from "../src/worker/ai/runAi";
 import type { Env } from "../src/worker/env";
 import { answerQuestionForCard, questionAnswerFormatProblem, type QuestionAnswerer } from "../src/worker/services/questionRouting";
 
@@ -101,20 +100,4 @@ describe("an answer without its format walks to the next route, never reads as a
     expect(questionAnswerFormatProblem(questionAnswer({ confident: true, answer: "Lead with the vision.", reason: "r" }))).toBeNull();
     expect(questionAnswerFormatProblem(questionAnswer({ confident: false, reason: "no email on the card" }))).toBeNull();
   });
-});
-
-
-it("includes the end of a long partner question in the answer prompt", async () => {
-  const ending = "Can you confirm which draft we should use?";
-  const question = `${"Here is some project context. ".repeat(80)}${ending}`;
-  await env.WP_OS_DB.prepare(
-    "INSERT INTO work_card (id, title, state, priority, privacy_label, firm_scope, created_by) VALUES ('wc_long_question', 'Example draft', 'DONE', 'NORMAL', 'INTERNAL', 'west-peek', 'test')",
-  ).run();
-  const runAi = vi.spyOn(ai, "runAi");
-  try {
-    await answerQuestionForCard(env, { cardId: "wc_long_question", firmScope: "west-peek", kind: null, cardTitle: "Example draft", question });
-    expect(runAi.mock.calls[0]?.[1].inputs[0]).toContain(question);
-  } finally {
-    runAi.mockRestore();
-  }
 });

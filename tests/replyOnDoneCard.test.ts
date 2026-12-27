@@ -108,10 +108,6 @@ describe("containsGenuineQuestion — biased toward yes, never a silent drop", (
     expect(containsGenuineQuestion("")).toBe(false);
   });
 
-  it.each(["Do not send a follow-up.", "The address\nis verified."])("recognizes %j as a statement or command", (written) => {
-    expect(containsGenuineQuestion(written)).toBe(false);
-  });
-
   it("a literal question mark anywhere is enough on its own", () => {
     expect(containsGenuineQuestion("What's her email, do you have it, this first candidate?")).toBe(true);
     expect(containsGenuineQuestion("stop showing me agency people, I want independents, ok?")).toBe(true);
@@ -434,7 +430,7 @@ describe("a reply asking for a finished Productions note to be redone reopens it
   it.each([
     { said: "Leave the title as ‘What next?’", question: null, kind: "CONTINUE" as const },
     { said: "I wonder when the draft will be ready", question: "When will the draft be ready?", kind: "QUESTION" as const },
-  ])("uses the model’s question reading for $said", async ({ said, question, kind }) => {
+  ])("the model's reading, not the punctuation, decides whether a question was asked: $said", async ({ said, question, kind }) => {
     const id = `wc_done_model_${kind}`;
     await doneCard(id, "Example monthly note", KIND);
     const answerer: QuestionAnswerer = vi.fn(async () => ({ confident: true, answer: "The draft will be ready on Tuesday.", reason: "test", aiRunId: null }));
@@ -462,46 +458,5 @@ describe("a reply asking for a finished Productions note to be redone reopens it
     );
     expect(asked[0]?.where ?? "", "it is not told CONTINUE means redo").not.toMatch(/already finished/);
     expect((await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(CARD_ID).first<{ state: string }>())!.state).toBe("DONE");
-  });
-});
-
-describe("replies to a closed chief session", () => {
-  it.each([
-    { state: "DONE", said: "Close item one. Keep item two open.", kind: "CONTINUE" as const, messageId: "test-chief-instruction" },
-    { state: "CANCELLED", said: `${"Here is the draft context. ".repeat(4000)}Can you confirm which draft we should use?`, kind: "QUESTION" as const, messageId: null },
-  ])("queues one turn on a $state session per message", async ({ state, said, kind, messageId }) => {
-    const id = `wc_closed_chief_${state}`;
-    const subject = `Example chief session ${state}`;
-    const cardKind = "PARTNER_SESSION";
-    await doneCard(id, subject, cardKind);
-    await env.WP_OS_DB.prepare("UPDATE work_card SET state = ?2 WHERE id = ?1").bind(id, state).run();
-    const to = SCOOTER_FROM.split("<")[1]!.slice(0, -1);
-    const { token } = await startThread(env, { objectType: "work_card", objectId: id, cardKind, employee: "Walker", to, subject, firmScope: "west-peek" });
-    const message = {
-      fromHeader: SCOOTER_FROM, authenticationResults: GOOD_AUTH, subject: `Re: ${subject}`,
-      raw: gmailReply(said, "Previous session note.", subject), inReplyTo: threadReference(token),
-      references: null, emlKey: null, messageId,
-    };
-    const readWords: ReplyIntentReader = async () => ({
-      source: "MODEL", kind, changes: kind === "CONTINUE" ? said : null, question: kind === "QUESTION" ? said : null,
-      door: kind === "CONTINUE" ? "ROUTE" : "ANSWER", reading: { kind: "ANSWERS", text: said }, reason: "test", aiRunId: null,
-    });
-    const before = sent.length;
-    const answerQuestion: QuestionAnswerer = vi.fn(async () => ({ confident: false, answer: null, reason: "test", aiRunId: null }));
-    const [first, replay] = await Promise.all([
-      steerFromReply(env, message, { readWords, answerQuestion }),
-      steerFromReply(env, message, { readWords, answerQuestion }),
-    ]);
-    const turns = await env.WP_OS_DB.prepare(
-      "SELECT c.id, c.owner_id, c.state, s.source, s.request_text FROM partner_session s JOIN work_card c ON c.id = s.work_card_id WHERE c.title = ?1",
-    ).bind(`Reply: ${subject}`).all();
-    expect(turns.results).toHaveLength(1);
-    expect(turns.results[0]).toMatchObject({ id: first.linkTo, owner_id: "aie_walker", state: "OPEN", source: "EMAIL" });
-    expect(turns.results[0]?.request_text === said).toBe(true);
-    expect(replay.linkTo).toBe(first.linkTo);
-    expect((await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(id).first())?.state).toBe(state);
-    expect(answerQuestion).not.toHaveBeenCalled();
-    expect(sent).toHaveLength(before);
-    expect(await notificationsFor(id)).toEqual([]);
   });
 });

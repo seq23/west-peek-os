@@ -50,6 +50,7 @@ import { alreadyTold, replyToRequester } from "./requestReply";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
+import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
@@ -191,7 +192,7 @@ export async function readSession(env: Env, cardId: string): Promise<PartnerSess
 
 /** The most of a request a session keeps. */
 const MAX_REQUEST_CHARS = 100_000;
-interface SessionFiling { cardId: string; request: string; requestedBy: string; firmScope?: string; source?: PartnerSessionRow["source"]; employeeId?: string; keepFullRequest?: boolean }
+interface SessionFiling { cardId: string; request: string; requestedBy: string; firmScope?: string; source?: PartnerSessionRow["source"]; employeeId?: string }
 
 /** The two rows that make a card a partner session. Neither is written for a card that does not exist. */
 function sessionStatements(env: Env, input: SessionFiling): D1PreparedStatement[] {
@@ -203,7 +204,7 @@ function sessionStatements(env: Env, input: SessionFiling): D1PreparedStatement[
     env.WP_OS_DB.prepare(
       `INSERT OR IGNORE INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source)
          SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?1)`,
-    ).bind(input.cardId, input.firmScope ?? "west-peek", input.requestedBy.trim().toLowerCase(), (input.keepFullRequest ? input.request : input.request.slice(0, MAX_REQUEST_CHARS)), input.source ?? "EMAIL"),
+    ).bind(input.cardId, input.firmScope ?? "west-peek", input.requestedBy.trim().toLowerCase(), input.request.slice(0, MAX_REQUEST_CHARS), input.source ?? "EMAIL"),
   ];
 }
 
@@ -250,29 +251,22 @@ export const OPEN_HANDOFF_SQL = `SELECT c.id FROM partner_session s JOIN work_ca
  * chief. The card's requester is the partner who wrote it and the session's source is EMAIL, so the answer is emailed
  * to them; the chief.handoff mark leaves the turn no change power, and chiefTools refuses it every account tool.
  */
-export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE" | { replyToCard: string; messageKey: string }, request: string, firmScope: string, title?: string,
+export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
   handoff?: { from: string; fromCard: string | null; askedBy: string | null }): Promise<{ card: string; joined: boolean }> {
   const chief = chiefSessionFor(employeeId);
-  if (!chief || (source !== "SCHEDULE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
-  const reply = typeof source === "object" ? source : null;
-  // A reply receipt is committed with the new session and survives that session closing.
-  const same = reply ? {
-    sql: `SELECT object_id AS id FROM event_record WHERE event_type = 'chief.closed_session_reply'
-      AND object_type = 'work_card' AND firm_scope = ?1
-      AND json_extract(payload_json, '$.from_card') = ?2 AND json_extract(payload_json, '$.message_key') = ?3 LIMIT 1`,
-    binds: [firmScope, reply.replyToCard, reply.messageKey],
-  } : handoff?.fromCard
+  if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
+  const same = handoff?.fromCard
     ? { sql: OPEN_HANDOFF_SQL, binds: [handoff.fromCard, employeeId, handoff.askedBy ? null : request.slice(0, MAX_REQUEST_CHARS)] } : undefined;
   // A repeat joins before the seat and the card limits are asked: it opens nothing. The insert below asks again.
   const open = same && await env.WP_OS_DB.prepare(same.sql).bind(...same.binds).first<string>("id");
   if (open) return { card: open, joined: true };
   const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
   if (seat?.status !== "ACTIVE") throw new WorkCardError(409, "inactive", `${chief.employee.name} is off.`);
-  const askedBy = reply ? chief.principal.email : handoff?.askedBy ?? null;
+  const askedBy = handoff?.askedBy ?? null;
   // The session stays the chief's own partner's (every lease and park check reads that); the reply goes to the card's
   // requester, the partner who wrote the email, and source EMAIL is what makes the sweep send it.
   const session = (cardId: string): SessionFiling =>
-    ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: askedBy || typeof source === "object" ? "EMAIL" : source, employeeId, keepFullRequest: Boolean(reply) });
+    ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: askedBy ? "EMAIL" : source, employeeId });
   const { card, joined } = await fileWorkCard(env, identity, {
     title: title ? plainTitle(title) : source === "PAGE" ? `Message to ${chief.employee.name}` : `${chief.employee.name} daily session`,
     firm_scope: firmScope,
@@ -284,10 +278,46 @@ export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employ
           SELECT ?1, 'chief.handoff', 'ai_employee', ?2, 'work_card', ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?3)`)
         .bind(`evt_${crypto.randomUUID()}`, handoff.from, cardId, firmScope,
           JSON.stringify({ to: employeeId, ...(handoff.fromCard ? { from_card: handoff.fromCard } : {}), ...(askedBy ? { asked_by: askedBy } : {}) }))] : []),
-      ...(reply ? [env.WP_OS_DB.prepare(`INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
-          SELECT ?1, 'chief.closed_session_reply', 'firm_user', ?2, 'work_card', ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?3)`)
-        .bind(`evt_${crypto.randomUUID()}`, identity.id, cardId, firmScope, JSON.stringify({ from_card: reply.replyToCard, message_key: reply.messageKey }))] : []),
       ...(askedBy ? [env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(cardId, askedBy)] : []),
+    ],
+  });
+  if (!joined) await sessionOpened(env, session(card.id));
+  return { card: card.id, joined };
+}
+
+/**
+ * A REPLY ON A FINISHED CHIEF NOTE IS NEW WORK (27 Dec 2026, "make sure she handles everything that needs to be
+ * handled"). A partner's eight instructions on a DONE daily note were read as a question and went back to him as
+ * "with Sequoia"; the chief never got them. They now open one new session for that chief, on the same email thread,
+ * with his words in full. One message opens one session (`messageKey`). The chief's own partner asks with the
+ * chief's usual reach; the other partner's words are answered like his part of a new email: a chief.handoff mark
+ * leaves that turn no change power. Null when the card's owner is no chief. Throws when it cannot be opened.
+ */
+export async function openReplySession(
+  env: Env,
+  input: { from: { id: string; title: string; firm_scope: string; owner_id: string | null }; words: string; partner: { email: string; firstName: string; firmUserId: string }; thread: string; messageKey: string },
+): Promise<{ card: string; joined: boolean } | null> {
+  const chief = chiefSessionFor(input.from.owner_id);
+  if (!chief) return null;
+  const employeeId = input.from.owner_id as string; // chiefSessionFor matched this seat id
+  const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
+  if (seat?.status !== "ACTIVE") throw new WorkCardError(409, "inactive", `${chief.employee.name} is off.`);
+  const firmScope = input.from.firm_scope;
+  const own = input.partner.email.toLowerCase() === chief.principal.email.toLowerCase();
+  const request = `${input.partner.firstName} replied to your finished note "${input.from.title}" (card ${input.from.id}), on the same email thread. Their words, in full:\n\n${input.words}`;
+  const session = (cardId: string): SessionFiling =>
+    ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: "EMAIL", employeeId });
+  const event = (cardId: string, type: string, payload: Record<string, unknown>) =>
+    env.WP_OS_DB.prepare(`INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
+        SELECT ?1, ?2, 'firm_user', ?3, 'work_card', ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?4)`)
+      .bind(`evt_${crypto.randomUUID()}`, type, input.partner.firmUserId, cardId, firmScope, JSON.stringify(payload));
+  const { card, joined } = await fileWorkCard(env, systemIdentity(), { title: plainTitle(input.words), firm_scope: firmScope }, {
+    unless: { sql: "SELECT object_id AS id FROM event_record WHERE event_type = 'partner_session.reply_opened' AND json_extract(payload_json, '$.message_key') = ?1 LIMIT 1", binds: [input.messageKey] },
+    also: (cardId) => [
+      ...sessionStatements(env, session(cardId)),
+      env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(cardId, input.partner.email.toLowerCase()),
+      event(cardId, "partner_session.reply_opened", { from_card: input.from.id, thread_token: input.thread, message_key: input.messageKey }),
+      ...(own ? [] : [event(cardId, "chief.handoff", { to: employeeId, asked_by: input.partner.email.toLowerCase() })]),
     ],
   });
   if (!joined) await sessionOpened(env, session(card.id));
@@ -994,18 +1024,62 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   return finish(env, card.id, report.reply, report.asks, row.source, now);
 }
 
+const NEEDS_YOU = "Needs you";
+
+/**
+ * The session's own headings stay headings. They used to be flattened into one list, so "What I verified" arrived as a
+ * bullet beside the things it was the heading for. A heading is a line of its own marked # or **bold**, or a short
+ * unbulleted line ending in a colon with a bullet under it. This reads layout, never meaning.
+ */
+function writtenSections(body: string, fallback: string): Array<{ label: string; bullets: string[] }> {
+  const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+  const bulleted = (line: string | undefined) => /^(?:[-•*]\s|\d+[.)]\s)/.test(line ?? "");
+  const out: Array<{ label: string; bullets: string[] }> = [];
+  const sectionFor = (label: string) => {
+    const known = out.find((s) => s.label.toLowerCase() === label.toLowerCase());
+    if (known) return known;
+    const made = { label, bullets: [] as string[] };
+    out.push(made);
+    return made;
+  };
+  let current: { label: string; bullets: string[] } | null = null;
+  lines.forEach((line, i) => {
+    const marked = /^#{1,6}\s+(.+)$/.exec(line)?.[1] ?? /^\*\*([^*]+)\*\*:?$/.exec(line)?.[1];
+    const plain = !bulleted(line) && line.length <= 60 && line.endsWith(":") && bulleted(lines[i + 1]) ? line : null;
+    const heading = (marked ?? plain)?.replace(/\*\*/g, "").replace(/:\s*$/, "").trim();
+    if (heading) { current = sectionFor(heading); return; }
+    current ??= sectionFor(fallback);
+    current.bullets.push(line.replace(/^(?:[-•*]\s+|\d+[.)]\s+)/, ""));
+  });
+  return out.filter((s) => s.bullets.length);
+}
+
 /**
  * The email a scheduled session sends: what it found, in its own words, under the job's title (review 3, finding 7:
  * "every Monday send me X" arrived as "Wren: done — Wren daily session"). The first paragraph is the TL;DR; the lines
  * after it are the points.
  */
 export function sessionEmail(title: string, reply: string, chiefSpendSummary?: string | null, weeklyLearnLines?: string[] | null, runLogLines?: string[] | null, notCleared?: string[] | null) {
-  const [first = "", ...rest] = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
-  const points = rest.flatMap((part) => part.split("\n")).map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
-  const what = / daily session$/.test(title) ? "today's note" : title;
-  // The email lane needs two labelled sections: the job in its own words, then what the session found.
+  const daily = / daily session$/.test(title);
+  const parts = reply.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  // A daily note that opens straight on a heading or a bullet has no first paragraph: nothing of it goes into the TL;DR.
+  const noOpening = daily && /^(?:#{1,6}\s|\*\*[^*\n]+\*\*:?\s*(?:\n|$)|[-•*]\s)/.test(parts[0] ?? "");
+  const [first = "", ...rest] = noOpening ? ["Here is today.", ...parts] : parts;
+  const what = daily ? "today's note" : title;
+  const written = writtenSections(rest.join("\n"), daily ? "Also today" : "What I found");
+  const stuck = notCleared?.length ? [{ label: "Not cleared by the team", bullets: notCleared }] : [];
+  // A DAILY NOTE ANSWERS NO QUESTION (owner, 27 Dec 2026: "the what i found section of tht email is stupid"). Nobody
+  // asked for it, so it never opens with "What you asked: today's note"; it opens with what needs her, or says nothing does.
+  const isNeeds = (s: { label: string }) => s.label.toLowerCase() === NEEDS_YOU.toLowerCase();
+  const sections = daily
+    ? [{ label: NEEDS_YOU, bullets: written.filter(isNeeds).flatMap((s) => s.bullets) }, ...written.filter((s) => !isNeeds(s)), ...stuck]
+        .map((s) => (s.label === NEEDS_YOU && !s.bullets.length ? { ...s, bullets: ["Nothing today."] } : s))
+    // The email lane needs two labelled sections: the job in its own words, then what the session found.
+    : [...stuck, { label: "What you asked", bullets: [what] }, ...(written.length ? written : [{ label: "What I found", bullets: [first.slice(0, 600)] }])];
+  // The email lane needs two labelled sections, so a truly quiet day says so.
+  if (sections.length < 2) sections.push({ label: "Also today", bullets: ["Nothing else to report."] });
   return { what, tldr: first.replace(/\s+/g, " ").slice(0, 600), tldrBullets: [] as string[],
-    sections: [...(notCleared?.length ? [{ label: "Not cleared by the team", bullets: notCleared }] : []), { label: "What you asked", bullets: [what] }, { label: "What I found", bullets: points.length ? points.slice(0, 12) : [first.slice(0, 600)] }],
+    sections,
     details: null, ...(chiefSpendSummary ? { chiefSpendSummary } : {}), ...(weeklyLearnLines?.length ? { weeklyLearnLines } : {}), ...(runLogLines?.length ? { runLogLines } : {}) };
 }
 

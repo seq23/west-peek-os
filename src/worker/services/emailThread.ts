@@ -1,7 +1,6 @@
-import { chiefOfStaffFor, chiefSessionFor } from "../../shared/work/chiefOfStaff";
+import { chiefOfStaffFor } from "../../shared/work/chiefOfStaff";
 import { developerDirector, isWorkInstruction } from "./developerDirection";
 import type { Env } from "../env";
-import { identityForFirmUserId } from "../auth";
 import { appendEvent } from "../events";
 import { mintThreadToken, threadForSesIds, threadHeaders, threadTokensIn, type EmailThreadRow } from "../../shared/email/thread";
 import { partnersOwnWords, writtenAndQuoted } from "../../shared/intake/replyBody";
@@ -37,11 +36,6 @@ import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIn
  */
 function keptWords(text: string): string {
   return statedCut(text, PARTNER_ANSWER_MAX, "the stored email");
-}
-
-async function rawReplyDigest(raw: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -613,7 +607,7 @@ export async function steerFromReply(
   if (thread.object_type === "work_card") {
     const partner = partnerByEmail(authority.partnerAddress);
     const cardRow = await env.WP_OS_DB.prepare(
-      `SELECT id, title, kind, state, requested_by_email, secondary_partner_email, preview_first, preview_owner_id, assigned_from_card_id, firm_scope, held_reason, owner_id, owner_type
+      `SELECT id, title, kind, state, requested_by_email, secondary_partner_email, preview_first, preview_owner_id, assigned_from_card_id, firm_scope, held_reason, owner_id
          FROM work_card WHERE id = ?1`,
     )
       .bind(thread.object_id)
@@ -630,7 +624,6 @@ export async function steerFromReply(
         firm_scope: string;
         held_reason: string | null;
         owner_id: string | null;
-        owner_type: string | null;
       }>();
     /*
      * A CARD A DEVELOPER HAS TAKEN OVER (15 Nov 2026, developerDirection.ts): his reply is filed on the card, once, and
@@ -663,13 +656,14 @@ export async function steerFromReply(
     let builtFromReply = false;
     let wordsRead: ReplyIntent | null = null;
     /*
-     * A REPLY ON A LIVE PARTNER SESSION REDIRECTS IT (14 Nov 2026). From the partner who asked: his words are a
+     * A REPLY ON A LIVE PARTNER SESSION REDIRECTS IT (14 Nov 2026). From the partner who asked (redirectSession holds
+     * that rule; a scheduled daily session names no requester and answers the chief's own partner): his words are a
      * correction (or the answer to its question). The live run is abandoned with his words as the reason, exactly one
      * new run is parked on the same card with those words above the brief, and he hears "Changed course: …".
      * Read before the build door: "no, make it a one-pager instead" steers this session, it does not open a new job.
      */
     const sessionReply =
-      !alreadyFiled && !takenOver && cardRow && partner && cardRow.kind === PARTNER_SESSION_KIND && !["DONE", "CANCELLED"].includes(cardRow.state) && (cardRow.requested_by_email ?? "").trim().toLowerCase() === partner.email.toLowerCase()
+      !alreadyFiled && !takenOver && cardRow && partner && cardRow.kind === PARTNER_SESSION_KIND && !["DONE", "CANCELLED"].includes(cardRow.state)
         ? await (await import("./partnerSession")).redirectSession(env, cardRow.id, written, partner.email, thread.token)
         : null;
     if (sessionReply) answered = true;
@@ -681,12 +675,10 @@ export async function steerFromReply(
      * done" notice — no build opened. A closed website card is read like any other finished card.
      */
     const closedSite = cardRow?.kind === WEB_PROPERTY_CHANGE_KIND && ["DONE", "CANCELLED"].includes(cardRow.state);
-    // Match the existing live-session boundary: only the requester can continue their own chief's work.
-    const closedChiefReply = !takenOver && partner && cardRow?.kind === PARTNER_SESSION_KIND && cardRow.owner_type === "AI"
-      && ["DONE", "CANCELLED"].includes(cardRow.state)
-      && chiefSessionFor(cardRow.owner_id)?.principal.firmUserId === partner.firmUserId
-      && (!cardRow.requested_by_email || cardRow.requested_by_email.trim().toLowerCase() === partner.email);
-    if (!sessionReply && (!alreadyFiled || closedChiefReply) && !takenOver && cardRow && partner && (cardRow.kind !== WEB_PROPERTY_CHANGE_KIND || closedSite)) {
+    // A reply on a chief's finished note: new work for that chief, never a "question after done" (openReplySession).
+    const { chiefSessionFor } = await import("../../shared/work/chiefOfStaff");
+    const doneNote = !alreadyFiled && !takenOver && cardRow && partner && written.trim() && cardRow.kind === PARTNER_SESSION_KIND && ["DONE", "CANCELLED"].includes(cardRow.state) && chiefSessionFor(cardRow.owner_id) ? cardRow : null;
+    if (!sessionReply && !alreadyFiled && !takenOver && cardRow && partner && (cardRow.kind !== WEB_PROPERTY_CHANGE_KIND || closedSite)) {
       /*
        * A REPLY THAT ASKS FOR A BUILD NAMES ITS SITE BY MEANING TOO (9 Dec 2026, review of #686): the same read is shown the
        * firm's sites and says which one the reply is about; a signature's link is only a hint. Before, the build was filed
@@ -709,21 +701,8 @@ export async function steerFromReply(
         deps.readWords ?? defaultReadReplyIntent,
       );
       wordsRead = read;
-      if (closedChiefReply) {
-        if (!read.nothing) {
-          const { fileChiefTurn } = await import("./partnerSession");
-          const identity = await identityForFirmUserId(env, partner.firmUserId);
-          if (identity?.roles.includes("MANAGING_PARTNER")) {
-            // Stored object keys change on re-ingest. Use the raw email when it has no Message-ID.
-            const messageKey = message.messageId ? `id:${message.messageId}` : `raw:${await rawReplyDigest(message.raw)}`;
-            const turn = await fileChiefTurn(env, identity, cardRow.owner_id!, {
-              replyToCard: cardRow.id, messageKey,
-            }, written, cardRow.firm_scope, `Reply: ${cardRow.title}`);
-            linkTo = turn.card;
-            answered = true;
-          }
-        }
-      } else if (read.source === "MODEL" && read.door === "BUILD" && read.kind !== "STOP") {
+      // On a chief's finished note the whole reply goes to the chief, who hands a build on: one list, not one build.
+      if (!doneNote && read.source === "MODEL" && read.door === "BUILD" && read.kind !== "STOP") {
         const { handBuildToPorter } = await import("./employeeWork");
         const out = await handBuildToPorter(env, cardRow.id, { words: written, buildIn: read.buildIn ?? null, requestedBy: partner.email, replyOnThread: thread.token, ...(read.sites !== undefined ? { sites: read.sites } : {}) });
         builtFromReply = out.ok;
@@ -734,23 +713,7 @@ export async function steerFromReply(
          * and Porter's build carried none. The message, and any asks already read from it, now move to the build.
          */
         if (out.ok && out.cardId) {
-          const moved = await env.WP_OS_DB.prepare(
-            "UPDATE inbound_message SET work_card_id = ?1 WHERE work_card_id = ?2 AND ((?3 IS NOT NULL AND r2_key = ?3) OR (?4 IS NOT NULL AND message_id = ?4)) RETURNING id",
-          )
-            .bind(out.cardId, cardRow.id, message.emlKey ?? null, message.messageId ?? null)
-            .all<{ id: string }>();
-          for (const m of moved.results ?? []) {
-            await env.WP_OS_DB.prepare("UPDATE partner_ask SET work_card_id = ?1 WHERE inbound_message_id = ?2 AND work_card_id = ?3").bind(out.cardId, m.id, cardRow.id).run();
-          }
-          /*
-           * HIS FILES FOLLOW THE BUILD TOO (19 Nov 2026, wc_59ef2d40): Scooter attached the quote-tool brief to the reply,
-           * the files were kept on the card he replied on, and Porter's build said "the brief did not arrive". On a new
-           * message the index row is not linked yet (the door links it after this returns), so the move above found
-           * nothing as well: `linkTo` below makes the door link it to the build, where the first read files his asks.
-           */
-          if (message.emlKey) {
-            await env.WP_OS_DB.prepare("UPDATE request_attachment SET work_card_id = ?1 WHERE work_card_id = ?2 AND eml_key = ?3").bind(out.cardId, cardRow.id, message.emlKey).run();
-          }
+          await followToCard(env, message, cardRow.id, out.cardId);
           linkTo = out.cardId;
         }
         await appendEvent(env, {
@@ -765,12 +728,18 @@ export async function steerFromReply(
       }
     }
 
-    if (sessionReply || closedChiefReply) {
-      // The existing session was redirected or the closed session's reply was routed to its chief.
+    if (sessionReply) {
+      // Handled: the session was redirected (services/partnerSession.ts redirectSession).
     } else if (builtFromReply) {
       // Handled: the build is Porter's own job now, and the partner was told on this thread.
     } else if (takenOver) {
       // Filed on the card above; the developer's hand-back is what puts it in front of the employee.
+    } else if (doneNote && partner) {
+      // Only a model's reading can say it needs nothing: with no reader the words are work.
+      if (!(wordsRead?.source === "MODEL" && (wordsRead.nothing || wordsRead.kind === "STOP"))) {
+        const moved = await replyBecomesWork(env, message, doneNote, partner, written, thread);
+        if (moved) { linkTo = moved; answered = true; }
+      }
     } else if (cardRow && partner && cardRow.state === "BLOCKED") {
       /*
        * EITHER PARTNER ANSWERS ANY BLOCKED CARD (her ruling, 13 Dec 2026), whoever asked and whoever it was handed to.
@@ -1034,6 +1003,64 @@ interface ClosedCardRow {
   firm_scope: string;
 }
 
+/** The reply's message, the asks already read from it and its files move from the card it answered to the one that works it. */
+async function followToCard(env: Env, message: { emlKey: string | null; messageId?: string | null }, from: string, to: string): Promise<void> {
+  const moved = await env.WP_OS_DB.prepare(
+    "UPDATE inbound_message SET work_card_id = ?1 WHERE work_card_id = ?2 AND ((?3 IS NOT NULL AND r2_key = ?3) OR (?4 IS NOT NULL AND message_id = ?4)) RETURNING id",
+  )
+    .bind(to, from, message.emlKey ?? null, message.messageId ?? null)
+    .all<{ id: string }>();
+  for (const m of moved.results ?? []) {
+    await env.WP_OS_DB.prepare("UPDATE partner_ask SET work_card_id = ?1 WHERE inbound_message_id = ?2 AND work_card_id = ?3").bind(to, m.id, from).run();
+  }
+  if (message.emlKey) {
+    await env.WP_OS_DB.prepare("UPDATE request_attachment SET work_card_id = ?1 WHERE work_card_id = ?2 AND eml_key = ?3").bind(to, from, message.emlKey).run();
+  }
+}
+
+/**
+ * Open the chief's new session for a reply on its finished note and say so to the writer. The new card's id, or null
+ * when it could not be opened: then the words are kept on the finished card and both partners are told, never nothing.
+ */
+async function replyBecomesWork(
+  env: Env,
+  message: { emlKey: string | null; messageId?: string | null },
+  card: ClosedCardRow & { owner_id: string | null },
+  partner: Partner,
+  written: string,
+  thread: EmailThreadRow,
+): Promise<string | null> {
+  const note = (body: string) => env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(`wcn_${crypto.randomUUID()}`, card.id, partner.firmUserId, body, card.firm_scope)
+    .run();
+  const messageKey = message.messageId ?? message.emlKey ?? `${thread.token}:${written}`;
+  try {
+    const { openReplySession } = await import("./partnerSession");
+    const out = await openReplySession(env, { from: card, words: written, partner, thread: thread.token, messageKey });
+    if (!out) return null;
+    await followToCard(env, message, card.id, out.card);
+    if (!out.joined) {
+      await note(`[REPLY AFTER DONE] ${partner.firstName}'s reply is being worked on card ${out.card}.`);
+      await tellStarted(env, { cardId: out.card, partnerEmail: partner.email, thread: thread.token, messageId: message.messageId ?? null });
+    }
+    return out.card;
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    await note(keptWords(`[REPLY AFTER DONE — could not open a session: ${why.slice(0, 200)}] ${written}`));
+    await notifyPartners(env, {
+      kind: "MEETING",
+      severity: "WARNING",
+      title: `A reply on "${card.title.slice(0, 60)}" could not become work`,
+      body: `${partner.fullName} replied to a finished note and no new session could open (${why.slice(0, 160)}). The words are on the card: "${written.slice(0, 300)}"`,
+      objectType: "work_card",
+      objectId: card.id,
+      dedupeKey: `work_card:${card.id}:reply_not_opened:${messageKey.slice(0, 200)}`,
+      firmScope: card.firm_scope,
+    });
+    return null;
+  }
+}
+
 /**
  * THE MISSING THIRD DOOR. `steerFromReply`'s two existing branches assume the card is still being
  * worked — answering a block, or leaving a note for the loop to read on its next step. A DONE (or
@@ -1076,10 +1103,11 @@ async function handleReplyOnClosedCard(
     });
     return;
   }
+  // A model's reading decides whether a question was asked; the written-words check is only for a reply no model read.
   const hasQuestion = wordsRead?.source === "MODEL"
     ? !wordsRead.nothing && (wordsRead.kind === "QUESTION" || Boolean(wordsRead.question))
     : containsGenuineQuestion(written);
-  if (!hasQuestion) return; // Pure steering is already filed to work_steer.
+  if (!hasQuestion) return; // pure steering — filed to work_steer above, by design.
 
   /*
    * ANSWER IT FROM WHAT THE FIRM ACTUALLY HAS, THE SAME WAY A LIVE CARD'S QUESTION IS TRIED FIRST

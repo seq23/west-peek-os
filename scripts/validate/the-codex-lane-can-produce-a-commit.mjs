@@ -83,8 +83,9 @@ function wiringProblems(duty, finishSource) {
       problems.push(`C: the model turn at web-property-change.mjs:${t.line} is not followed by finishIfCodex — a Codex-served BUILD there opens no PR.`);
     }
   }
-  if (!/function finishIfCodex\([^)]*\) \{[\s\S]{0,400}if \(phase !== "BUILD" \|\| claude\?\.servedBy !== "codex"\) return null;[\s\S]{0,400}finishCodexBuild\(\{/.test(duty)) problems.push("C: finishIfCodex no longer runs finishCodexBuild for a Codex-served BUILD.");
+  if (!/function finishIfCodex\([^)]*\) \{[\s\S]{0,400}if \(phase !== "BUILD" \|\| \(editor !== "codex" && editor !== "agy"\)\) return null;[\s\S]{0,400}finishCodexBuild\(\{/.test(duty)) problems.push("C: finishIfCodex no longer runs finishCodexBuild for a Codex- or agy-served BUILD.");
   if (!/if \(phase === "BUILD"\) prompt = `\$\{prompt\}\$\{CODEX_BUILD_NOTE\}`;/.test(duty)) problems.push("C: Codex's BUILD prompt no longer carries CODEX_BUILD_NOTE.");
+  if (!/prompt: phase === "BUILD" \? `\$\{prompt\}\$\{AGY_BUILD_NOTE\}` : prompt/.test(duty)) problems.push("C: agy's BUILD prompt no longer carries AGY_BUILD_NOTE.");
   if (/gitCommonDirs|"--git-common-dir"/.test(duty)) problems.push("C: the duty names a git directory as writable to Codex again.");
   if (/"merge"|gh pr merge|HEAD:main|HEAD:refs\/heads\/main/.test(finishSource)) problems.push("C: finishCodexBuild can merge or push main.");
   return problems;
@@ -144,6 +145,7 @@ if (process.argv.includes("--self-test")) {
     { name: "a model turn with no finishIfCodex after it", finish: realFinish, duty: DUTY.replace(firstTurn, "  // removed"), finishSource: realSource },
     { name: "a duty that hands Codex the git dir again", finish: realFinish, duty: `${DUTY}\nconst dirs = gitCommonDirs([cwd], () => null);`, finishSource: realSource },
     { name: "a Codex BUILD prompt without the build note", finish: realFinish, duty: DUTY.replace("if (phase === \"BUILD\") prompt = `${prompt}${CODEX_BUILD_NOTE}`;", ""), finishSource: realSource },
+    { name: "an agy BUILD prompt without the build note", finish: realFinish, duty: DUTY.replace("`${prompt}${AGY_BUILD_NOTE}` : prompt", "prompt : prompt"), finishSource: realSource },
     { name: "a duty with no worktree turns at all", finish: realFinish, duty: DUTY.replace(/await runModel\(\{/g, "await other({"), finishSource: realSource },
   ];
   let bad = 0;

@@ -62,7 +62,9 @@ export function scooterWatchNote(dir: string, now?: number): string;
 export function watchFor(job: { employee?: { name?: string }; other_partner?: boolean } | null | undefined, read: () => string | null): string | null;
 
 export function chiefSpawnBase(helper: boolean, source: Record<string, string | undefined>): Record<string, string | undefined>;
+export const AGY_HELPER_NOTE: string;
 export function helperAgy(
   env: Record<string, string | undefined>,
-  spawnIt?: (o: any) => Promise<{ code: number; out: string; err: string }>,
-): (o: { prompt: string; model: string; cwd?: string; signal?: AbortSignal }) => Promise<{ code: number; out: string; err: string }>;
+  runIt?: (turn: { prompt: string; model: string; cwd?: string; signal?: AbortSignal }, options: { env: Record<string, string | undefined>; readOnly: (string | null)[] }) => Promise<{ code: number; out: string; err: string; toolsMissing?: string }>,
+  checkout?: string | null,
+): (turn: { prompt: string; model: string; cwd?: string; signal?: AbortSignal }) => Promise<{ code: number; out: string; err: string; toolsMissing?: string }>;

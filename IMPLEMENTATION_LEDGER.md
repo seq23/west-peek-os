@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A reply on a chief's finished note becomes work, and chiefs close finished cards (2026-12-27)
+
+A partner answered a finished daily note with instructions. The reply was read as a question about the closed card, its
+words were cut at 2,000 characters, and the partner was emailed instead of the chief getting the work.
+
+- **Reply to work.** A reply on a finished chief session opens one new session for that chief, words in full.
+- **The cut.** The closed-card question path now keeps as much as a new email (`PARTNER_ANSWER_MAX`).
+- **The reader.** A chief's answer in the wrong shape is asked for once more before the plain fallback.
+- **Close.** `close_card`: done with proof, or a named duplicate; partner cards, approvals and live runs are refused.
+- PROVEN: `tests/chiefReplyAfterDone.test.ts`, `tests/chiefCards.test.ts`, `tests/partnerFirstRead.test.ts` (made-up
+  data). UNPROVEN until deployed: a real reply on a real note, a real chief closing a real card.
+
 ## An older daily session closes once a newer day's has finished (2026-12-27)
 
 A chief's daily session that stopped on a limit, or was left open, stayed open and rang again after later days had run:
@@ -8955,12 +8967,28 @@ tools (and ran with `--dangerously-skip-permissions` in the person's HOME). Intr
   proof-only allowance for its sign-in. UNPROVEN: a signed-in turn with the walls exactly as shipped, which needs the
   one-time `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`.
 
-## Replies on closed partner cards
+## An agy seat that runs commands has the command guard, or is not started (27 Dec 2026)
 
-- Closed-card question routing uses the existing model read when it returns a verdict. The fallback
-  treats single line wraps as part of the sentence and recognizes negative commands.
-- The question-answering prompt carries the partner's entire question.
-- An authenticated partner's actionable reply to their own chief's closed session queues a new turn
-  with the full reply. The message receipt and the turn are recorded together so replay joins the
-  same turn. The original card retains its state.
-- Verified with synthetic mail and local test data.
+Cause: the helper's and a web change's agy backup turns were started with `--dangerously-skip-permissions`, in the
+person's HOME, with no command guard and no walls. Found while fixing the chiefs' agy seat (above).
+
+- `runAgyWorker` (`scripts/chiefs/agy-lane.mjs`) is the only launcher for those turns; `spawnAgy` is deleted. It puts
+  the command guard on agy as a `PreToolUse` hook (`scripts/chiefs/agy-guard.mjs`) inside sandbox walls, proves before
+  the first model turn that the guard refuses a banned command and that the turn cannot rewrite it, and otherwise skips
+  the seat by name. The chiefs' one agy sign-in is reused; there is no second one.
+- A web build served by agy is committed and its PR opened by the runner, labelled agy.
+- PROVEN by tests on a Mac with a stand-in for agy: the walls and the hook. UNPROVEN: a signed-in turn with the walls exactly as shipped (it needs the one-time `npm run
+  chiefs:agy-signin`). A real agy turn under the walls and the real command guard did refuse a banned command and an
+  outside read, with one proof-only allowance so agy could use the sign-in already on that Mac.
+- Docs read: https://antigravity.google/docs/hooks (a hook that fails or times out does not block the call).
+- From Wren's first full turn on the chiefs' agy seat (27 Dec 2026): the gate refused agy's own saved long tool answers,
+  and a worker's non-JSON answer came back as only "not JSON". Both fixed here. PROVEN by tests with agy's call shape;
+  UNPROVEN: a live turn after the merge.
+
+
+## A closed card's question is the model's call (27 Dec 2026)
+
+- On a reply to a closed card, a model's reading decides whether a question was asked. The written-words check
+  (`containsGenuineQuestion`) is used only when no model read the reply.
+- A reply on a chief's own finished note is new work for that chief (the section above), not this path.
+- PROVEN by tests with synthetic mail and a stand-in reader. UNPROVEN: a live reply.
