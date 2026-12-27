@@ -86,7 +86,8 @@ async function events(type: string, objectId?: string): Promise<Array<Record<str
 
 async function blocked(title: string, detail = REFUSED, owner = "aie_wyatt") {
   const c = await createWorkCardInternal(env, sweepIdentity(), { title, description: "test", owner_type: "AI", owner_id: owner, firm_scope: "west-peek" });
-  const out = await sweepOnce(env, NOW, { general: general(detail) });
+  // A chief's own card runs as a session, never the general runner: both fail the same way here.
+  const out = await sweepOnce(env, NOW, { general: general(detail), partnerSession: async () => { throw new Error(detail); } });
   expect(out.card?.id).toBe(c.id);
   expect(out.outcome, out.summary).toBe("BLOCKED");
   return c;
