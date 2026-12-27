@@ -8743,3 +8743,13 @@ has not landed a one-part pull request.
 - Tests in `tests/nyeEmail.test.ts` and `tests/chiefNewMail.test.ts`, with stand-ins for Resend and NeverBounce.
 - UNPROVEN: no email sent, the TEST included. The sender is run by hand on the Mac; nothing schedules it.
 - Docs: https://resend.com/docs/api-reference/emails/send-batch-emails https://developers.neverbounce.com/
+
+## The list of partner asks that stalled (26 Dec 2026)
+
+- `npm run asks:stalled` (`scripts/ops/stalled-asks.mjs`, logic in `stalled-asks-list.mjs`) lists open partner cards
+  with who owes the next step, previews by whether the partner got one (hand sends honoured) and partner messages not
+  shown done. Read only: SELECTs, GitHub pull states, page statuses. Anything unread is NOT READ and exits 2. No apply
+  mode. `docs/OPERATIONS.md` says how to run it; tests in `tests/stalledAsks.test.ts`.
+- PROVEN: one run against production on 26 Dec 2026, nothing unread. UNPROVEN: that a listed page carries its change.
+- NOT BUILT: anything that acts on the list.
+- Docs: https://developers.cloudflare.com/d1/worker-api/
