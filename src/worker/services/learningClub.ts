@@ -142,6 +142,7 @@ import {
 } from "../../shared/tlc/learningClub";
 import { clubDateWords, isSigned, spendBudgetUsd } from "../../shared/tlc/sponsorPlan";
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
 
 /**
  * THE LEARNING CLUB, worker half (owner-approved 22 Oct 2026). The rules are in
@@ -323,6 +324,7 @@ export async function applyBackupSwitch(env: Env, ev: TlcEventRow, now: Date, fi
   // nothing is asked of her, so with hands-off mode on she is not emailed; the roundup shows the club's new topic.
   if (await quietForHer(env)) return "SWITCHED";
   await emailOwner(env, {
+    kind: "progress",
     employee: "Wynn",
     email: {
       what: `TLC ${monthWords(ev.month)}: switched to the backup`,
@@ -350,12 +352,13 @@ export async function applyBackupSwitch(env: Env, ev: TlcEventRow, now: Date, fi
  */
 export async function emailOwner(
   env: Env,
-  input: { employee: "Parker" | "Wynn"; email: Omit<ExecEmailInput, "employee">; objectType: string; objectId: string; cardId: string | null; cardKind: string | null; firmScope: string; attachments?: readonly EmailAttachment[]; replyOnThread?: string | null; cc?: readonly string[]; to?: readonly string[]; externalEmailApproval?: import("../../shared/email/execEmail").ExternalEmailApprovalSpec | null },
+  input: { kind: OwnerMailKind; employee: "Parker" | "Wynn"; email: Omit<ExecEmailInput, "employee">; objectType: string; objectId: string; cardId: string | null; cardKind: string | null; firmScope: string; attachments?: readonly EmailAttachment[]; replyOnThread?: string | null; cc?: readonly string[]; to?: readonly string[]; externalEmailApproval?: import("../../shared/email/execEmail").ExternalEmailApprovalSpec | null },
 ): Promise<string[]> {
   const sent: string[] = [];
   // `to`: a reminder goes only to the partner(s) still to answer (tlcApprovalReminder.ts); the door still decides who may be addressed.
   for (const address of input.to?.length ? input.to : TLC_RECIPIENTS) {
     const out = await sendOrPreview(env, {
+      kind: input.kind,
       to: address,
       ...(input.cc?.length ? { cc: input.cc } : {}),
       email: { employee: input.employee, ...input.email },
@@ -760,6 +763,7 @@ export async function runTlcDaily(env: Env, now: Date, firmScope = "west-peek"):
           // A go-ahead asks nothing of her: with hands-off mode on only a club short of it (after a sponsor said yes,
           // so hers to decide: add a sponsor, cut cost or move the date) is emailed.
           if (check.verdict !== "GO" || !(await quietForHer(env))) await emailOwner(env, {
+            kind: check.verdict === "GO" ? "progress" : "money_decision",
             employee: "Wynn",
             email: {
               what: `${check.verdict === "GO" ? "" : ACTION_REQUIRED}TLC ${monthWords(ev.month)}: ${check.verdict === "GO" ? "go-ahead" : "short of the go-ahead"}, ${check.checkpoint} days out`,
@@ -2375,7 +2379,7 @@ async function runTopics(env: Env, card: SweepCard, now: Date, search: TlcSearch
     alternatives: alternatives.slice(0, TLC_ALTERNATIVES),
     goAheadOn: until.slice(0, 10),
   });
-  await emailOwner(env, { employee: "Parker", email, objectType: "work_card", objectId: card.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope, attachments });
+  await emailOwner(env, { kind: "progress", employee: "Parker", email, objectType: "work_card", objectId: card.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope, attachments });
   await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = ?1").bind(draftKey).run();
   // The record keeps everything, including the alternatives; the partners' email carries only the picks and the list.
   await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || ?2, 1, 16000) WHERE id = ?1")
@@ -2493,6 +2497,7 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
   }
   if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room with a live page, ${clubDateWords(ev)}. Name a place or a person to ask and Parker looks again.`);
   const sent = await emailOwner(env, {
+    kind: "question",
     employee: "Parker",
     email: {
       what: `Free rooms for the ${monthWords(ev.month)} pilot`,
@@ -2546,6 +2551,7 @@ async function runBookingPack(env: Env, card: SweepCard, now: Date, search: TlcS
     bullets: xs.length ? xs.map((o) => `${o.name}: $${o.priceUsd.toLocaleString("en-US")}, book by ${o.bookBy || "?"} — ${o.url}${o.note ? ` (${o.note})` : ""}`) : ["none found"],
   });
   await emailOwner(env, {
+    kind: "money_decision",
     employee: "Parker",
     email: {
       what: `${ACTION_REQUIRED}TLC booking pack, ${monthWords(ev.month)}`,
@@ -2926,7 +2932,7 @@ async function runDecision(env: Env, card: SweepCard, now: Date): Promise<TlcRun
   // First pass: one email to each partner, then wait for the reply (which answers this card's block).
   const econ = await economicsFor(env, ev);
   const mail = decisionEmail(offer, econ);
-  await emailOwner(env, { employee: "Wynn", email: mail, objectType: "work_card", objectId: card.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope });
+  await emailOwner(env, { kind: "money_decision", employee: "Wynn", email: mail, objectType: "work_card", objectId: card.id, cardId: card.id, cardKind: card.kind, firmScope: card.firm_scope });
   const why = await blockCard(env, card, { reason: "a_question_for_you", trying: card.title, employee: "Wynn", detail: `${mail.tldr} Reply "yes", "no" or "counter $X".` });
   return { finished: false, blocked: true, progressed: false, detail: why };
 }

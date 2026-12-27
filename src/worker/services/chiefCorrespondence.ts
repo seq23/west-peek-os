@@ -276,7 +276,7 @@ async function askForApproval(env: Env, m: { name: string; employeeId: string; c
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:680px"><p>${esc(m.name)} wants to send this. <a href="${APPROVALS}">Approve it, or say no, here.</a></p><pre style="white-space:pre-wrap;font-family:inherit;background:#f7f7f7;padding:12px;border-radius:6px">${esc(block)}</pre><p>Nothing goes until you or the other partner approves it.</p></div>`;
   // An approval email that cannot go never loses the request: the card is already on Approvals, with its own notice.
-  await sendPartnerEmail(env, { to: partner.email, ...(partner === OWNER ? {} : { cc: [OWNER.email] }), objectType: "approval_card", objectId: m.approvalId, firmScope: HOME_FIRM_SCOPE, actorId: m.employeeId,
+  await sendPartnerEmail(env, { kind: "approval_request", to: partner.email, ...(partner === OWNER ? {} : { cc: [OWNER.email] }), objectType: "approval_card", objectId: m.approvalId, firmScope: HOME_FIRM_SCOPE, actorId: m.employeeId,
     email: { employee: m.name, what: `approve an email to ${m.to}`, tldr: `${m.name} wants to email ${m.to}`, sections: [], laidOut: { subject, text, html } }, externalEmailApproval: spec }).catch(() => null);
 }
 

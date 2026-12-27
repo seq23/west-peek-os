@@ -8703,3 +8703,16 @@ The approval screen ran the email into one paragraph and did not show the follow
 - UNPROVEN until deployed and run: the DKIM signature covering the two headers on a received message, and the alarm
   email arriving once. Not covered at all: the Resend fallback lane.
 - Docs: https://datatracker.ietf.org/doc/html/rfc8058 and https://datatracker.ietf.org/doc/html/rfc6376#section-5.4
+
+## The owner is emailed only what only she can act on (26 Dec 2026)
+
+- One registry of note kinds (`src/shared/email/ownerMail.ts`) and one gate on the send doors
+  (`src/worker/services/ownerMailGate.ts`). Receipts, progress, stopped-job notes, questions, reminders, check-ins and
+  daily notes to her go to the Notifications page and are not emailed; the other partner's mail is unchanged.
+- The Notifications page marks them "not emailed", folds the words, and lists unread rows first so an INFO note is not
+  pushed off the list.
+- A chief's own words to her are read on the private lane; unreadable means the page and a turn for Wren.
+- Tests: `tests/ownerMail.test.ts`, `tests/scooterMail.test.ts` (snapshot recorded on the code before the gate).
+- UNPROVEN until deployed: a held note on the live page, and the model's read of a live chief's note.
+- Not built: the Simone step of the stuck ladder, the tail's hand-over door, TEST marking, the Friday note.
+- Docs: https://developers.cloudflare.com/d1/worker-api/

@@ -322,6 +322,7 @@ describe("a hand-off through the route, on a card with three prior notices", () 
     sent.length = 0;
     const c = await card(id);
     await sendOrPreview(env, {
+      kind: "approval_request",
       to: SCOOTER,
       email: { employee: "Porter", what: "preview ready", tldr: "Preview ready.", sections: [{ label: "Preview", bullets: ["link"] }, { label: "The card", bullets: ["card"] }], details: null },
       objectType: "work_card",
@@ -343,6 +344,7 @@ describe("a hand-off through the route, on a card with three prior notices", () 
     // An explicit "cc Sequoia" from the primary still works as before.
     await env.WP_OS_DB.prepare("UPDATE work_card SET cc_emails = ?2 WHERE id = ?1").bind(id, JSON.stringify([SEQUOIA])).run();
     await sendOrPreview(env, {
+      kind: "approval_request",
       to: SCOOTER,
       email: { employee: "Porter", what: "preview ready", tldr: "Preview ready.", sections: [{ label: "Preview", bullets: ["link"] }, { label: "The card", bullets: ["card"] }], details: null },
       objectType: "work_card",

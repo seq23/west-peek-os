@@ -37,6 +37,7 @@ async function send(env: Env, cardId: string, to: Partner, line: string, thread:
   const card = await env.WP_OS_DB.prepare("SELECT preview_first FROM work_card WHERE id = ?1").bind(cardId).first<{ preview_first: number | null }>().catch(() => null);
   // Through the one door every employee email takes, so the card's "Show me first?" tick still holds.
   const out = await sendOrPreview(env, {
+    kind: "progress",
     to: to.email,
     workCardId: cardId,
     cardAsked: card?.preview_first === null || card?.preview_first === undefined ? null : card.preview_first === 1,

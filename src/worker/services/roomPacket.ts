@@ -1859,6 +1859,7 @@ export async function emailPacket(env: Env, packet: PacketRow): Promise<{ sent: 
    * reply had already spent, with nothing on the page to say so.
    */
   const out = await sendPartnersEmail(env, {
+    kind: "brand_lock_in",
     to: ASSIGNING_PARTNERS,
     email: { employee: "Parker", what: `${ACTION_REQUIRED}your ${monthName} ${workshop ? "Workshop" : "Room"} — ${packet.title.replace(/^Workshop: /, "")}${packet.document_id ? " (PDF inside)" : ""}`, tldr: summary.tldr, sections: summary.sections, details: text },
     objectType: "room_packet", objectId: packet.id, firmScope: packet.firm_scope, actorId: "aie_parker",
@@ -1948,6 +1949,7 @@ async function emailAddressedNote(
   });
 
   const out = await sendOrPreview(env, {
+    kind: card.requested_by_email ? "request_result" : "finished_work",
     to,
     email: note,
     objectType: "room_packet",

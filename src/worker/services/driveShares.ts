@@ -336,6 +336,7 @@ export async function askHeldShareQuestions(env: Env, now: Date = new Date()): P
         candidates = [];
       }
       const out = await sendPartnerEmail(env, {
+        kind: "request_unplaced",
         to: partner.email,
         email: shareQuestionEmail({ title: file.title, receivedAt: file.shared_at ?? row.asked_at, url: file.url, candidates }),
         objectType: "inbound_clarification",

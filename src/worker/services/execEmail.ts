@@ -34,6 +34,8 @@ import { EmployeeSenderError, employeeSenderHeader } from "../../shared/registry
 import { TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_PRICING_NOTICE_OBJECT, TLC_RECIPIENTS, isTlcKind, isTlcMail } from "../../shared/tlc/learningClub";
 import { partnerByEmail } from "../../shared/registry/partners";
 import { activeCorrection, correctPartnerMail } from "./mailCorrection";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
+import { gateOwnerMail, HELD_DETAIL } from "./ownerMailGate";
 
 /**
  * TLC MAIL GOES TO SEQUOIA ONLY (owner, 22 Oct 2026: "this is my project"; she tells Scooter
@@ -92,6 +94,8 @@ export function tlcAddressed(to: readonly string[]): string[] {
  */
 
 export interface PartnerEmailInput {
+  /** What this is, for the gate on the owner's inbox (shared/email/ownerMail.ts). */
+  kind: OwnerMailKind;
   to: string;
   /** 0253: files the job produced for the partner, already read and base64'd; ≤ 10 MB in total or the composer links them. */
   attachments?: readonly EmailAttachment[];
@@ -221,6 +225,8 @@ export interface PartnerEmailOutcome {
   threadToken?: string | null;
   /** The door turned down the words themselves, so whoever asked can say it differently. Unset on every other failure. */
   wordsRefused?: true;
+  /** Nothing was emailed: the note is on the Notifications page and counts as delivered. */
+  held?: true;
 }
 
 /**
@@ -289,8 +295,8 @@ async function record(
  */
 export async function sendDeveloperAlarm(
   env: Env,
-  input: { to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
-): Promise<{ sent: boolean; reason?: string }> {
+  input: { kind: OwnerMailKind; to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
+): Promise<{ sent: boolean; reason?: string; held?: true }> {
   const actor = { objectType: "work_card", objectId: input.objectId, firmScope: input.firmScope, actorId: "work_sweep", actorType: "system" as const };
   const refuse = async (reason: string) => {
     await record(env, actor, "work_card.stuck_developer_email_failed", { to: [...input.to], subject: input.rendered.subject, reason });
@@ -299,8 +305,13 @@ export async function sendDeveloperAlarm(
   if (!aiOutboundSwitches(env).toPartners) return refuse("WP_OS_AI_EMAIL_PARTNERS is off");
   const sender = senderFor(input.employee);
   if ("refusal" in sender) return refuse(sender.refusal);
+  const gate = await gateOwnerMail(env, { kind: input.kind, to: input.to, subject: input.rendered.subject, text: input.rendered.text, from: input.employee, objectType: actor.objectType, objectId: input.objectId, firmScope: input.firmScope });
+  if (gate.held) {
+    await record(env, actor, "work_card.stuck_developer_emailed", { to: [...input.to], subject: input.rendered.subject, held: "page" });
+    return { sent: true, held: true };
+  }
   // Straight to the transport, never through `transport()`: its wrong-thread correction adds the partners.
-  const payload = { to: input.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, headers: { "X-Priority": "1", Importance: "high" }, replyTo: INTAKE_MAILBOX };
+  const payload = { to: gate.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, headers: { "X-Priority": "1", Importance: "high" }, replyTo: INTAKE_MAILBOX };
   // Without this the send lane refuses her Gmail as "outside the firm" and no alarm ever arrives.
   const alarmEnv = { ...env, [DEVELOPER_ALARM_ENV_KEY]: true } as Env;
   try {
@@ -319,8 +330,8 @@ export async function sendDeveloperAlarm(
  */
 export async function sendDeveloperNotice(
   env: Env,
-  input: { to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
-): Promise<{ sent: boolean; reason?: string }> {
+  input: { kind: OwnerMailKind; to: readonly string[]; employee: string; rendered: { subject: string; text: string; html: string }; objectId: string; firmScope: string },
+): Promise<{ sent: boolean; reason?: string; held?: true }> {
   const actor = { objectType: "emergency_key", objectId: input.objectId, firmScope: input.firmScope, actorId: "work_sweep", actorType: "system" as const };
   const refuse = async (reason: string) => {
     await record(env, actor, "emergency_key.email_failed", { subject: input.rendered.subject, reason });
@@ -329,7 +340,12 @@ export async function sendDeveloperNotice(
   if (!aiOutboundSwitches(env).toPartners) return refuse("WP_OS_AI_EMAIL_PARTNERS is off");
   const sender = senderFor(input.employee);
   if ("refusal" in sender) return refuse(sender.refusal);
-  const payload = { to: input.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, replyTo: INTAKE_MAILBOX };
+  const gate = await gateOwnerMail(env, { kind: input.kind, to: input.to, subject: input.rendered.subject, text: input.rendered.text, from: input.employee, objectType: actor.objectType, objectId: input.objectId, firmScope: input.firmScope });
+  if (gate.held) {
+    await record(env, actor, "emergency_key.emailed", { subject: input.rendered.subject, held: "page" });
+    return { sent: true, held: true };
+  }
+  const payload = { to: gate.to, subject: input.rendered.subject, text: input.rendered.text, html: input.rendered.html, from: sender.from, replyTo: INTAKE_MAILBOX };
   const devEnv = { ...env, [DEVELOPER_ALARM_ENV_KEY]: true } as Env;
   try {
     const result = isCloudflareEmailEnabled(env) ? await sendViaCloudflare(devEnv, payload) : await sendViaResend(devEnv, payload);
@@ -391,6 +407,19 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
     return { sent: false, to, reason: sender.refusal, subject: rendered.subject };
   }
 
+  // THE OWNER'S INBOX (26 Dec 2026): after every refusal, before any thread. An approval to send outside always goes.
+  const gate = await gateOwnerMail(env, {
+    kind: input.externalEmailApproval ? "approval_request" : input.kind,
+    to: [to], cc, subject: rendered.subject, text: rendered.text, from: input.email.employee,
+    objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope,
+  });
+  if (gate.held) {
+    await record(env, actor, events.sent, { to, ...(cc.length ? { cc } : {}), subject: rendered.subject, detail: HELD_DETAIL, held: "page", provider_message_id: null, thread_token: null });
+    return { sent: true, held: true, to, reason: HELD_DETAIL, subject: rendered.subject };
+  }
+  const sendTo = gate.to[0]!;
+  const sendCc = [...gate.to.slice(1), ...gate.cc];
+
   /*
    * THE THREAD THIS NOTE STARTS — 7 · REPLIES.
    *
@@ -407,7 +436,7 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
     objectId: input.objectId,
     cardKind: input.cardKind ?? null,
     employee: input.email.employee,
-    to,
+    to: sendTo,
     subject: rendered.subject,
     firmScope: input.firmScope,
   });
@@ -418,16 +447,16 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
       ?? (input.replyOnThread
         ? { References: `${threadReference(input.replyOnThread)} ${thread.headers.References}`, "In-Reply-To": threadReference(input.replyOnThread) }
         : thread.headers);
-    result = await transport(env, { to, cc, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
+    result = await transport(env, { to: sendTo, cc: sendCc, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
   } catch (err) {
     result = { sent: false, provider: "resend", detail: err instanceof Error ? err.message : String(err), provider_message_id: null };
   }
   if (result.sent) await recordThreadDelivery(env, thread.token, result);
   await record(env, actor, result.sent ? events.sent : events.notSent, {
-    to, ...(cc.length ? { cc } : {}), subject: rendered.subject, detail: result.detail, provider_message_id: result.provider_message_id,
+    to: sendTo, ...(sendCc.length ? { cc: sendCc } : {}), subject: rendered.subject, detail: result.detail, provider_message_id: result.provider_message_id,
     thread_token: thread.token,
   });
-  return { sent: result.sent, to, reason: result.detail, subject: rendered.subject, threadToken: thread.token };
+  return { sent: result.sent, to: sendTo, reason: result.detail, subject: rendered.subject, threadToken: thread.token };
 }
 
 /**
@@ -479,16 +508,25 @@ export async function sendPartnersEmail(
     return { sent: false, to: joined, recipients: to, reason: sender.refusal, subject: rendered.subject };
   }
 
+  const gate = await gateOwnerMail(env, {
+    kind: input.externalEmailApproval ? "approval_request" : input.kind,
+    to, subject: rendered.subject, text: rendered.text, from: input.email.employee,
+    objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope,
+  });
+  if (gate.held) {
+    await record(env, actor, events.sent, { to, subject: rendered.subject, detail: HELD_DETAIL, held: "page", provider_message_id: null });
+    return { sent: true, held: true, to: joined, recipients: to, reason: HELD_DETAIL, subject: rendered.subject };
+  }
   let result: EmailSendResult;
   try {
-    result = await transport(env, { to, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from });
+    result = await transport(env, { to: gate.to, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from });
   } catch (err) {
     result = { sent: false, provider: "resend", detail: err instanceof Error ? err.message : String(err), provider_message_id: null };
   }
   await record(env, actor, result.sent ? events.sent : events.notSent, {
-    to, subject: rendered.subject, detail: result.detail, provider_message_id: result.provider_message_id,
+    to: gate.to, subject: rendered.subject, detail: result.detail, provider_message_id: result.provider_message_id,
   });
-  return { sent: result.sent, to: joined, recipients: to, reason: result.detail, subject: rendered.subject };
+  return { sent: result.sent, to: gate.to.join(", "), recipients: gate.to, reason: result.detail, subject: rendered.subject };
 }
 
 /**
@@ -531,6 +569,8 @@ function plainHtml(text: string): string {
 export async function sendPartnersLetter(
   env: Env,
   input: {
+    /** What this is, for the gate on the owner's inbox (shared/email/ownerMail.ts). */
+    kind: OwnerMailKind;
     to: readonly string[];
     employee: string;
     subject: string;
@@ -580,8 +620,17 @@ export async function sendPartnersLetter(
     await record(env, actor, events.notSent, { to, subject: input.subject, detail: sender.refusal, provider_message_id: null });
     return { sent: false, to: joined, recipients: to, reason: sender.refusal, subject: input.subject };
   }
+  const gate = await gateOwnerMail(env, {
+    kind: input.externalEmailApproval ? "approval_request" : input.kind,
+    to, subject: input.subject, text: input.text, from: input.employee,
+    objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope,
+  });
+  if (gate.held) {
+    await record(env, actor, events.sent, { to, subject: input.subject, detail: HELD_DETAIL, held: "page", provider_message_id: null, thread_token: null });
+    return { sent: true, held: true, to: joined, recipients: to, reason: HELD_DETAIL, subject: input.subject };
+  }
   const threads = [];
-  for (const address of to) {
+  for (const address of gate.to) {
     threads.push(await startThread(env, { objectType: input.objectType, objectId: input.objectId, cardKind: null, employee: input.employee, to: address, subject: input.subject, firmScope: input.firmScope }));
   }
   const thread = threads[0]!;
@@ -591,15 +640,15 @@ export async function sendPartnersLetter(
       ?? (input.replyOnThread
         ? { References: `${threadReference(input.replyOnThread)} ${thread.headers.References}`, "In-Reply-To": threadReference(input.replyOnThread) }
         : thread.headers);
-    result = await transport(env, { to, subject: input.subject, text: input.text.trim(), html: plainHtml(input.text), from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
+    result = await transport(env, { to: gate.to, subject: input.subject, text: input.text.trim(), html: plainHtml(input.text), from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
   } catch (err) {
     result = { sent: false, provider: "resend", detail: err instanceof Error ? err.message : String(err), provider_message_id: null };
   }
   if (result.sent) for (const t of threads) await recordThreadDelivery(env, t.token, result);
   await record(env, actor, result.sent ? events.sent : events.notSent, {
-    to, subject: input.subject, detail: result.detail, provider_message_id: result.provider_message_id, thread_token: thread.token,
+    to: gate.to, subject: input.subject, detail: result.detail, provider_message_id: result.provider_message_id, thread_token: thread.token,
   });
-  return { sent: result.sent, to: joined, recipients: to, reason: result.detail, subject: input.subject, threadToken: thread.token };
+  return { sent: result.sent, to: gate.to.join(", "), recipients: gate.to, reason: result.detail, subject: input.subject, threadToken: thread.token };
 }
 
 /**

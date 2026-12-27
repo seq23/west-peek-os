@@ -1166,6 +1166,7 @@ async function sendHireNote(env: Env, card: SweepCard, note: HireNote): Promise<
    * this one first.
    */
   const mail = await sendOrPreview(env, {
+    kind: "progress",
     to: SCOOTER_EMAIL,
     // WHAT IS STILL MISSING (0237): the card's one list, the same section every employee's email carries.
     email: note.email,

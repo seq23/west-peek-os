@@ -296,8 +296,8 @@ export async function emailDeveloperStuck(
     prUrl: a.prUrl,
   });
   const base = { to: DEVELOPER_ALARM_TO, rendered, objectId: card.id, firmScope: card.firm_scope };
-  let out = await sendDeveloperAlarm(env, { ...base, employee: a.employee });
-  if (!out.sent && /no sender could be resolved/.test(out.reason ?? "")) out = await sendDeveloperAlarm(env, { ...base, employee: "Porter" });
+  let out = await sendDeveloperAlarm(env, { kind: "stuck_after_ladder", ...base, employee: a.employee });
+  if (!out.sent && /no sender could be resolved/.test(out.reason ?? "")) out = await sendDeveloperAlarm(env, { kind: "stuck_after_ladder", ...base, employee: "Porter" });
   await stuckAlarmReachesWren(env, card, a, released?.at ?? "", now).catch(() => undefined);
   return out.sent;
 }
@@ -775,7 +775,7 @@ async function ringQuietAndBackstop(env: Env, now: Date, limit: number): Promise
   return walker + wren;
 }
 
-async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string): Promise<{ ok: true; card: string } | { ok: false; code: string }> {
+export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string): Promise<{ ok: true; card: string } | { ok: false; code: string }> {
   const { fileChiefTurn } = await import("./partnerSession");
   const { WorkCardError } = await import("./workCards");
   try {

@@ -109,6 +109,7 @@ describe("recorded from the requesting partner's own words", () => {
 
   it("a finished email filed for her keeps its cc, and \"Send it\" carries it", async () => {
     const out = await sendOrPreview(env, {
+      kind: "approval_request",
       to: SEQUOIA,
       email: { employee: "Wren", what: "done — summary of the week", tldr: "Finished: the summary.", sections: [{ label: "What I found", bullets: ["Three new companies."] }], details: null },
       objectType: "work_card",
@@ -133,7 +134,7 @@ describe("recorded from the requesting partner's own words", () => {
 describe("the send refuses a cc a To could not have", () => {
   it("sendPartnerEmail sends nothing when a cc is not a partner", async () => {
     sent.length = 0;
-    const out = await sendPartnerEmail(env, { to: SEQUOIA, cc: ["someone@example.com"], email: { employee: "Wren", what: "x", tldr: "x.", sections: [], details: null }, objectType: "work_card", objectId: "wc_x", firmScope: "west-peek" });
+    const out = await sendPartnerEmail(env, { kind: "approval_request", to: SEQUOIA, cc: ["someone@example.com"], email: { employee: "Wren", what: "x", tldr: "x.", sections: [], details: null }, objectType: "work_card", objectId: "wc_x", firmScope: "west-peek" });
     expect(out.sent).toBe(false);
     expect(out.reason).toMatch(/cc someone@example\.com is not one of the two partner addresses/);
     expect(sent).toHaveLength(0);

@@ -34,7 +34,7 @@ import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, opensW
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
-import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind } from "./requestReply";
+import { alreadyTold, noteAlreadyTold, recordNotice, routedByFor, SEND_FAILED, threadRootFor, type NoticeKind, noticeMailKind } from "./requestReply";
 import { noticeDetail, previewCause, previewSendOnRecord, QUIET_PREVIEW, stampPreviewEmailed } from "./previewStamp";
 import handSentPreviews from "../../shared/hand-sent-previews.json";
 import { isEmailSendEnabled } from "../effects/resendClient";
@@ -436,6 +436,7 @@ async function tellRequester(
   let out: { sent: boolean; previewed?: boolean; approvalId?: string; reason: string; threadToken?: string | null };
   try {
     out = await sendOrPreview(env, {
+      kind: noticeMailKind(notice, "BLOCKED"),
       to,
       // THE LATEST PREVIEW ON EVERY EMAIL (owner, 23 Sep 2026), once one exists — read in one place.
       email: { employee: PORTER_NAME, ...email, sections: [...email.sections, ...(files.section ? [files.section] : []), ...(keys ? [keys] : []), ...(ctx?.previewLine && !email.sections.some((s) => /preview/i.test(s.label)) ? [{ label: "Current preview", bullets: [ctx.previewLine] }] : [])], details: email.details ?? null, routedBy },
@@ -1924,6 +1925,7 @@ async function finishCard(env: Env, card: WebPropertyChangeCard, row: WebPropert
     for (const other of PARTNERS.filter((p) => p.firmUserId !== (requester?.firmUserId ?? row.forced_by))) {
       try {
         await sendOrPreview(env, {
+          kind: "relay",
           to: other.email,
           email: {
             employee: PORTER_NAME,
@@ -3104,7 +3106,7 @@ async function tellBoth(env: Env, card: WebPropertyChangeCard, by: Stopper, labe
   await appendFinding(env, card.id, `${line} The words: "${said.slice(0, 300)}"`);
   const { tellPartner } = await import("./handOff");
   for (const to of PARTNERS) {
-    await tellPartner(env, { cardId: card.id, to, label, line, subjectTail }).catch((err) => console.error("stop or change: not told", to.firmUserId, err));
+    await tellPartner(env, { kind: "progress", cardId: card.id, to, label, line, subjectTail }).catch((err) => console.error("stop or change: not told", to.firmUserId, err));
   }
 }
 
@@ -3767,6 +3769,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
     // "PASSED TO SEQUOIA" MEANS SHE IS TOLD WHERE SHE READS: an email on the card, not only a line in the app
     // (13 Nov 2026: the in-app notice alone reached nobody). The partner named by the registry, never typed here.
     await tellPartner(env, {
+      kind: "question",
       cardId: card.id,
       to: PREVIEW_PARTNER,
       label: "A question Porter could not answer",
@@ -4275,6 +4278,7 @@ async function sendQuestionAnswer(
   const tickedByFirmUserId = card.preview_owner_id ?? PREVIEW_PARTNER.firmUserId;
 
   const out = await sendOrPreview(env, {
+    kind: "request_result",
     to,
     email: {
       employee: routed.employeeName,

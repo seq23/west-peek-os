@@ -77,7 +77,7 @@ export async function alarmGateUnreadable(env: Env, gate: GateName, error: unkno
     // Held from before the send: if the database is down, the send can go out and only its record fail, and the
     // next call must not send it again. A send that says it did not go is forgotten, so it is tried again.
     remember(env, "gate.alarm_sent", gate);
-    const out = await sendDeveloperAlarm(env, { to: DEVELOPER_ALARM_TO, employee: CHIEF_NAME.aie_wren, rendered, objectId: `gate:${gate}`, firmScope });
+    const out = await sendDeveloperAlarm(env, { kind: "security", to: DEVELOPER_ALARM_TO, employee: CHIEF_NAME.aie_wren, rendered, objectId: `gate:${gate}`, firmScope });
     if (out.sent) await markDone(env, firmScope, "gate.alarm_sent", gate);
     else memory.get(env.WP_OS_DB)?.delete(`gate.alarm_sent:${gate}`);
   } catch (e) {

@@ -172,6 +172,7 @@ export async function replyToBanter(
 
   const asked = card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || card.title;
   const out = await sendPartnerEmail(env, {
+    kind: "receipt",
     to,
     email: {
       employee: employeeName,

@@ -378,6 +378,7 @@ export async function handleListNotifications(ctx: RouteContext): Promise<Respon
   const rows = await ctx.env.WP_OS_DB.prepare(
     `SELECT n.*, ${STALE_REASON_SQL} AS stale_reason FROM notification n
       WHERE ${clauses.join(" AND ")} ORDER BY
+       CASE WHEN n.read_at IS NULL THEN 0 ELSE 1 END,
        CASE n.severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END, n.created_at DESC LIMIT 200`,
   )
     .bind(ctx.identity!.id)

@@ -8,6 +8,7 @@ import { json } from "../router";
 import { appendEvent } from "../events";
 import { deliver } from "./deliverables";
 import { sendPartnerEmail } from "./execEmail";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
 import { recordThreadDelivery, startThread } from "./emailThread";
 import { sendViaResend } from "../effects/resendClient";
 import { isCloudflareEmailEnabled, sendViaCloudflare } from "../effects/cloudflareEmailClient";
@@ -257,6 +258,7 @@ export async function filePreview(env: Env, input: FilePreviewInput): Promise<Fi
   }
 
   const mail = await sendPartnerEmail(env, {
+    kind: "approval_request",
     // THE OWNER'S ADDRESS. The link in this message sends mail on the firm's behalf, so it goes to
     // the one partner entitled to answer it — never to "a partner".
     to: input.owner.email,
@@ -352,6 +354,8 @@ function previewEmailFor(
 // ── THE ONE DOOR AN EMPLOYEE'S FINISHED WORK LEAVES THROUGH ───────────────────────────────────
 
 export interface SendOrPreviewInput {
+  /** What this is, for the gate on the owner's inbox (shared/email/ownerMail.ts). */
+  kind: OwnerMailKind;
   to: string;
   /** Partners copied on this one email (the brand-reply approval email copies Scooter: owner, 6 Nov 2026). */
   cc?: readonly string[];
@@ -397,6 +401,8 @@ export interface SendOrPreviewOutcome {
   sent: boolean;
   /** True when it went into the lane instead. */
   previewed: boolean;
+  /** Nothing was emailed: it is on the Notifications page. */
+  held?: true;
   to: string;
   reason: string;
   subject: string;
@@ -438,6 +444,7 @@ export async function sendOrPreview(env: Env, input: SendOrPreviewInput): Promis
 
   if (!lane.previewFirst) {
     const out = await sendPartnerEmail(env, {
+      kind: input.kind,
       to,
       ...(cc.length ? { cc } : {}),
       email: input.email,
@@ -451,7 +458,7 @@ export async function sendOrPreview(env: Env, input: SendOrPreviewInput): Promis
       ...(input.answering ? { answering: input.answering } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
-    return { sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null, ...(out.wordsRefused ? { wordsRefused: true as const } : {}) };
+    return { sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null, ...(out.wordsRefused ? { wordsRefused: true as const } : {}), ...(out.held ? { held: true as const } : {}) };
   }
 
   const rendered = renderExecEmail(input.email);

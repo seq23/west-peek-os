@@ -34,6 +34,7 @@ interface Notification {
   delivery_status: string;
   object_type: string | null;
   object_id: string | null;
+  dedupe_key?: string | null;
 }
 
 function severityBadge(s: string): string {
@@ -64,6 +65,8 @@ function NotificationRow({
   onChanged: () => void;
   onMessage: (s: string) => void;
 }) {
+  // A note the OS kept off the owner's email (services/ownerMailGate.ts): its whole text is here, folded away.
+  const notEmailed = n.dedupe_key?.startsWith("ownermail:") ?? false;
   return (
     <li className="card notification-row" data-testid={`notification-${n.id}`}>
       <div className="notification-body">
@@ -71,8 +74,15 @@ function NotificationRow({
           <span className={severityBadge(n.severity)}>{n.severity.toLowerCase()}</span>
           <strong>{n.title}</strong>
           {n.acked_at !== null && <span className="badge badge-ok">acknowledged</span>}
+          {notEmailed && <span className="badge">not emailed</span>}
         </div>
-        {n.body && <p className="small">{n.body}</p>}
+        {n.body && !notEmailed && <p className="small">{n.body}</p>}
+        {n.body && notEmailed && (
+          <details>
+            <summary className="small">Read it</summary>
+            <p className="small" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{n.body}</p>
+          </details>
+        )}
         <p className="muted small">
           {ago(n.created_at)} · {n.kind.toLowerCase().replace(/_/g, " ")}
         </p>

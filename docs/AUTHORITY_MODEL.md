@@ -140,6 +140,12 @@ theirs, and `pay` is refused.
 Limits: a closed shadow root cannot be seen; the page's own script runs where the words are read; more than 11,500
 characters is refused.
 
+### Which notes are emailed to the owner (26 Dec 2026)
+
+Holding a note changes no permission: nothing is approved, sent outside, paid or deleted because a note was not
+emailed. The list and the gate are in `docs/OPERATIONS.md` § What reaches the owner's inbox. Every approval request,
+money, sign-in, legal, both-partner and safety matter is still emailed, and the other partner's mail is unchanged.
+
 ## Privacy visibility
 
 `RESTRICTED`, `LP_PRIVATE`, `MNPI_SENSITIVE`, `BANKING_RESTRICTED` captures and work

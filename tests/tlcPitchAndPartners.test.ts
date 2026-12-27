@@ -162,14 +162,14 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
       { to: "scooter@westpeek.ventures", cc: ["sequoia@westpeek.ventures"], cardKind: null, objectType: "preview_approval", objectId: "pa_1", kind: "TLC_BRAND_BATCH" },
     ];
     for (const c of cases) {
-      const out = await sendPartnerEmail(env, { to: c.to, ...(c.cc ? { cc: c.cc } : {}), email, objectType: c.objectType, objectId: c.objectId, firmScope: "west-peek", cardKind: c.kind ?? c.cardKind });
+      const out = await sendPartnerEmail(env, { kind: "approval_request", to: c.to, ...(c.cc ? { cc: c.cc } : {}), email, objectType: c.objectType, objectId: c.objectId, firmScope: "west-peek", cardKind: c.kind ?? c.cardKind });
       expect(out.to).toBe("sequoia@westpeek.ventures");
       expect(out.sent).toBe(true);
     }
-    const both = await sendPartnersEmail(env, { to: ["sequoia@westpeek.ventures", "scooter@westpeek.ventures"], email, objectType: "tlc_event", objectId: "tlc_2027-01", firmScope: "west-peek" });
+    const both = await sendPartnersEmail(env, { kind: "approval_request", to: ["sequoia@westpeek.ventures", "scooter@westpeek.ventures"], email, objectType: "tlc_event", objectId: "tlc_2027-01", firmScope: "west-peek" });
     expect(both.recipients).toEqual(["sequoia@westpeek.ventures"]);
     // A STUCK or friction notice on a TLC card, sent by generic code that names only the card.
-    await sendPartnerEmail(env, { to: "scooter@westpeek.ventures", email, objectType: "work_card", objectId: "wc_tlc", firmScope: "west-peek" });
+    await sendPartnerEmail(env, { kind: "approval_request", to: "scooter@westpeek.ventures", email, objectType: "work_card", objectId: "wc_tlc", firmScope: "west-peek" });
     for (const s of sends) {
       expect([s.to].flat()).toEqual(["sequoia@westpeek.ventures"]);
       expect(JSON.stringify(s)).not.toMatch(/scooter@/i);
@@ -211,7 +211,7 @@ describe("every TLC email to a partner reaches Sequoia only", () => {
   });
 
   it("leaves every other email alone", async () => {
-    const out = await sendPartnerEmail(env, { to: "scooter@westpeek.ventures", email: { ...email, what: "Other test" }, objectType: "work_card", objectId: "wc_other", firmScope: "west-peek", cardKind: "RESEARCH" });
+    const out = await sendPartnerEmail(env, { kind: "approval_request", to: "scooter@westpeek.ventures", email: { ...email, what: "Other test" }, objectType: "work_card", objectId: "wc_other", firmScope: "west-peek", cardKind: "RESEARCH" });
     expect(out.to).toBe("scooter@westpeek.ventures");
   });
   it("sibling sweep: every TLC send in the service goes through the one owner door, and no TLC file names Scooter's address", () => {

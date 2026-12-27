@@ -1245,6 +1245,7 @@ export async function runProductionsCard(
    * unticked card goes straight to his inbox exactly as before; the tick is what this makes real.
    */
   const mail = await sendOrPreview(env, {
+    kind: "progress",
     to: SCOOTER_EMAIL,
     // WHAT IS STILL MISSING (0237): the card's one list, the same section every employee's email carries.
     email: { employee: "Walker", what: summary.what, tldr: summary.tldr, sections: await withStillMissing(env, card.id, summary.sections), details: text },
@@ -1331,6 +1332,7 @@ export async function runIntroNote(env: Env): Promise<{ status: "SUCCEEDED" | "F
   }
   const note = renderIntroNote();
   const mail = await sendOrPreview(env, {
+    kind: "progress",
     to: SCOOTER_EMAIL,
     email: {
       employee: "Walker",

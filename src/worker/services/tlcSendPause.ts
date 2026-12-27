@@ -149,6 +149,7 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
     if (quiet || !inReminderWindow(now)) return `paused; she was told on ${last.at.slice(0, 10)} (${last.ref})`;
     const began = dayWords(new Date(sinceOf(last)));
     const reminded = await emailOwner(env, {
+      kind: "approval_request",
       employee: "Wynn",
       email: {
         what: `Brand emails are still paused · ${last.ref}`,
@@ -175,6 +176,7 @@ export async function tellSendPause(env: Env, now: Date, firmScope: string, gate
   ];
   const ref = mintRef();
   const sent = await emailOwner(env, {
+    kind: "approval_request",
     employee: "Wynn",
     email: {
       what: `Brand emails are paused · ${ref}`,
@@ -279,6 +281,7 @@ export async function answerRetiredApproveReply(
   // A pause notice asked her to approve words the 2027 plan has replaced: she is never asked for those again.
   const closed = pauseRef !== null && await planLoaded(env);
   const sent = await emailOwner(env, {
+    kind: "approval_request",
     employee: "Wynn",
     email: {
       what: `TLC: your reply approved nothing \u00b7 ${ref}`,

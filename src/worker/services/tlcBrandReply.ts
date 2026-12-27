@@ -43,6 +43,7 @@ import { fillTemplate, greetingFor, hiLine, levelPicked, proposalLevelLines } fr
 import { brandLevels, CANT_COMMIT, sponsorOf, type TlcSponsorView } from "../../shared/tlc/pitch";
 import { herBusy, makeEvent as defaultMakeEvent, callEvent, type BusyReader, type EventMaker } from "./tlcCalls";
 import { SamplesPdfError, buildSamples, finalizeSamplesPdf, reviseSamples, samplesForDeal, samplesPreviewLink, samplesRevisions, tlcRevisionWriter, storePdf, storedAttachment, textPage, type SamplesDeps, type StoredFile } from "./tlcSamples";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
 
 /**
  * WYNN ANSWERS A BRAND'S REPLY, SEQUOIA APPROVES IT (owner, 26 Oct 2026).
@@ -1136,10 +1137,10 @@ function mintRef(): string {
  * partner inbox; `brand_reply_approver_email` (a D1 setting, never this public repository) names another inbox of
  * hers whose authenticated reply is also accepted. Her reply comes back to Wynn and the intake door reads it.
  */
-async function emailHer(env: Env, firmScope: string, objectId: string, email: Omit<ExecEmailInput, "employee">, attachments: readonly EmailAttachment[] = [], cc: readonly string[] = [], pricing = false): Promise<boolean> {
+async function emailHer(env: Env, kind: OwnerMailKind, firmScope: string, objectId: string, email: Omit<ExecEmailInput, "employee">, attachments: readonly EmailAttachment[] = [], cc: readonly string[] = [], pricing = false): Promise<boolean> {
   const { emailOwner } = await import("./learningClub");
   // Scooter's copy survives the door only on a pricing email (services/execEmail.ts tlcCcKept, owner 7 Nov 2026).
-  const sent = await emailOwner(env, { employee: "Wynn", email, objectType: pricing ? TLC_PRICING_NOTICE_OBJECT : TLC_BRAND_REPLY_NOTICE_OBJECT, objectId, cardId: null, cardKind: null, firmScope, ...(attachments.length ? { attachments } : {}), ...(cc.length ? { cc } : {}) });
+  const sent = await emailOwner(env, { kind, employee: "Wynn", email, objectType: pricing ? TLC_PRICING_NOTICE_OBJECT : TLC_BRAND_REPLY_NOTICE_OBJECT, objectId, cardId: null, cardKind: null, firmScope, ...(attachments.length ? { attachments } : {}), ...(cc.length ? { cc } : {}) });
   if (sent.length === 0) throw new Error("the owner email was not sent");
   return true;
 }
@@ -1377,7 +1378,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     const problems = draftEmailProblems(laidOut, ref, threadRef);
     if (problems.length) { out.push(`NAMED STOP [WYNN_EMAIL_REFUSED] ${brand} v${version}: ${problems.join("; ")}`); continue; }
     try {
-      await emailHer(env, firmScope, ref, { what: laidOut.subject, tldr: lead, sections: [], laidOut }, attachments, copies.cc, partnerRound);
+      await emailHer(env, waiting ? "progress" : partnerRound ? "money_decision" : "approval_request", firmScope, ref, { what: laidOut.subject, tldr: lead, sections: [], laidOut }, attachments, copies.cc, partnerRound);
     } catch (err) {
       out.push(`${brand}: the approval email could not be sent (${err instanceof Error ? err.message : String(err)}); the next pass tries again`);
       continue;
@@ -1559,7 +1560,7 @@ export async function applyBrandReplyApproval(
   if (lines.length) {
     const sentN = lines.filter((l) => /sent from /.test(l)).length;
     const halfN = lines.filter((l) => /waiting on /.test(l)).length;
-    await emailHer(env, firmScope, `${ref}:done`, {
+    await emailHer(env, "confirmation", firmScope, `${ref}:done`, {
       what: `brand replies, ${sentN ? "done" : halfN ? "half approved" : "done"} · ${ref}`,
       tldr: [sentN ? `${sentN} sent, from your mailbox, on their threads.` : "", halfN ? `${halfN} approved by ${who}, not sent yet: waiting on ${namesOf(needed.filter((id) => id !== approverId))}.` : "", !sentN && !halfN ? `${who} answered ${ref}.` : ""].filter(Boolean).join(" "),
       sections: [{ label: "Done", bullets: lines.slice(0, 6) }, { label: "Next", bullets: [again ? nextAfterAnswer(again, redrafted > 0) : halfN ? `It goes once ${namesOf(needed)} have each replied "approved" to ${ref}` : "Wynn watches for their answer"] }],
@@ -1850,7 +1851,7 @@ export async function retryApprovedSends(env: Env, now: Date, firmScope = "west-
   const sent = lines.filter((l) => /: sent /.test(l));
   const stopped = lines.filter((l) => held.includes(l) || /: NOT sent \(NAMED STOP/.test(l));
   if (sent.length || stopped.length) {
-    await emailHer(env, firmScope, `retry:${due.map((r) => r.id).join(",")}`.slice(0, 120), {
+    await emailHer(env, stopped.length ? "stuck_note" : "confirmation", firmScope, `retry:${due.map((r) => r.id).join(",")}`.slice(0, 120), {
       what: sent.length ? "approved answers, sent on their own" : "approved answers, NOT sent",
       tldr: [sent.length ? `${sent.length} sent, from your mailbox, on their threads.` : "", stopped.length ? `${stopped.length} NOT sent: nothing went to the brand.` : ""].filter(Boolean).join(" "),
       // Two labelled sections: the owner-email door refuses an email with one (it never arrived before 13 Nov 2026).
@@ -2032,7 +2033,7 @@ export async function resendUnanswered(env: Env, now: Date, firmScope: string, i
       await settle("STOPPED", `NAMED STOP [${code}] ${why}`);
       stops.push(`NAMED STOP [${code}] ${brand}: ${why}`);
       await appendEvent(env, { eventType: "tlc.brand_reply_resend_stopped", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_brand_reply", objectId: r?.id ?? o.key, firmScope, payload: { code, why: why.slice(0, 300) } });
-      await emailHer(env, firmScope, `resend:${r?.id ?? o.key}:stopped`, {
+      await emailHer(env, "stuck_note", firmScope, `resend:${r?.id ?? o.key}:stopped`, {
         what: `${ACTION_REQUIRED}${brand} follow-up NOT sent · ${r?.thread_ref ?? r?.notice_ref ?? ""}`.trim(),
         tldr: `Nothing went to ${brand}. The follow-up you asked for (the same email again after ${RESEND_QUIET_DAYS} quiet days) stopped.`,
         sections: [
@@ -2090,7 +2091,7 @@ export async function resendUnanswered(env: Env, now: Date, firmScope: string, i
       await env.WP_OS_DB.prepare("UPDATE tlc_deal SET last_sent_at = ?2, updated_at = ?2 WHERE id = ?1").bind(r.deal_id, now.toISOString()).run();
       await appendEvent(env, { eventType: "tlc.brand_reply_resent", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_brand_reply", objectId: r.id, firmScope, payload: { effect_request_id: requestId, gmail_thread_id: thread.gmail_thread_id } });
       n.sent += 1;
-      await emailHer(env, firmScope, `resend:${r.id}:sent`, {
+      await emailHer(env, "confirmation", firmScope, `resend:${r.id}:sent`, {
         what: `${brand} follow-up, sent · ${r.thread_ref ?? r.notice_ref ?? ""}`.trim(),
         tldr: `${brand} had not answered in ${RESEND_QUIET_DAYS} days, so the same email went again, from your mailbox, as a reply on their thread, as you asked.`,
         sections: [

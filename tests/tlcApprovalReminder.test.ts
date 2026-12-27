@@ -201,7 +201,7 @@ describe("the door still decides who may be addressed", () => {
   it("Scooter alone is reachable only on a pricing email; any other Wynn email aimed at him goes to Sequoia", async () => {
     const { emailOwner } = await import("../src/worker/services/learningClub");
     const laidOut = { subject: "Re: x · TLR-DOORX1", text: "Reminder 1: a test.\n", html: "<p>Reminder 1: a test.</p>" };
-    const send = (objectType: string) => emailOwner(env, { employee: "Wynn", to: [SCOOTER], email: { what: laidOut.subject, tldr: "t", sections: [], laidOut }, objectType, objectId: "TLR-DOORX1:reminder:1", cardId: null, cardKind: null, firmScope: "rem-door" });
+    const send = (objectType: string) => emailOwner(env, { kind: "approval_request", employee: "Wynn", to: [SCOOTER], email: { what: laidOut.subject, tldr: "t", sections: [], laidOut }, objectType, objectId: "TLR-DOORX1:reminder:1", cardId: null, cardKind: null, firmScope: "rem-door" });
     await send("tlc_brand_reply_notice");
     await send("tlc_drip");
     await send("tlc_pricing_notice");

@@ -99,6 +99,7 @@ async function tellEmptyOnce(env: Env, row: DriveWatchRow): Promise<boolean> {
   const what = "the Drive folder is still empty";
   try {
     const out = await sendOrPreview(env, {
+      kind: "watch_checkin",
       to: partner.email,
       email: {
         employee,

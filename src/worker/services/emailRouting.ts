@@ -400,6 +400,7 @@ export async function askWhichCard(
   const said = input.written.replace(/\s+/g, " ").trim();
   const shown = input.candidates.slice(0, 2);
   const out = await sendPartnerEmail(env, {
+    kind: "request_unplaced",
     to: input.partner,
     email: cantPlaceEmail({
       subject: input.subject,

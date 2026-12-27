@@ -11,6 +11,7 @@ import { missingSectionFor } from "./requestMaterials";
 import { partnerByFirmUserId } from "../../shared/registry/partners";
 import { sendOrPreview } from "./previewApproval";
 import { doneReplyLaneFor } from "./kindRules";
+import type { OwnerMailKind } from "../../shared/email/ownerMail";
 
 /**
  * A request that came in by email is answered by email.
@@ -39,6 +40,16 @@ import { doneReplyLaneFor } from "./kindRules";
  * Nothing here can reach a founder, an LP, or anyone outside the firm.
  */
 export type NoticeKind = "RECEIVED" | "PLAN" | "PREVIEW" | "QUESTION" | "STUCK" | "DONE";
+
+/** What a job notice is to the gate on the owner's inbox. A plan that is already going ahead (`fyi:`) asks nothing. */
+export function noticeMailKind(notice: { kind: NoticeKind; cause: string } | undefined, outcome: "DONE" | "BLOCKED", stuck = false): OwnerMailKind {
+  if (notice?.kind === "DONE" || notice?.kind === "PREVIEW") return "request_result";
+  if (notice?.kind === "RECEIVED") return "receipt";
+  if (notice?.kind === "STUCK") return "stuck_note";
+  if (notice?.kind === "PLAN") return notice.cause.startsWith("fyi:") ? "progress" : "question";
+  if (notice?.kind === "QUESTION") return "question";
+  return outcome === "DONE" ? "request_result" : stuck ? "stuck_note" : "question";
+}
 
 /**
  * AT MOST ONE OF EACH KIND PER CARD PER CAUSE (owner, 21 Sep 2026: "I don't see why Scooter should
@@ -351,6 +362,7 @@ export async function replyToRequester(
     email.sections = at < 0 ? [...email.sections, ...extras.sections] : [...email.sections.slice(0, at), ...extras.sections, ...email.sections.slice(at)];
   }
   const out = await sendOrPreview(env, {
+    kind: noticeMailKind(notice, outcome, stuck || limited),
     to,
     email,
     ...(extras?.attachments.length ? { attachments: extras.attachments } : {}),
