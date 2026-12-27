@@ -303,9 +303,15 @@ describe("what is waiting on him", () => {
 
   it("carries the whole preview link, with the title cut at a word, into the facts and the note he gets", async () => {
     await waiting("wc_look_open", 41);
+    // A finished card is listed by its whole title, so the half link would show there.
+    await t.db.prepare(
+      "INSERT INTO work_card (id, title, state, kind, requested_by_email, created_by, updated_at) VALUES ('wc_look_finished', ?1, 'DONE', 'WEB_PROPERTY_CHANGE', ?2, 'test', '2026-12-27T17:00:00.000Z')",
+    ).bind(TITLE, scooter.email.toLowerCase()).run();
     pulls = { "41": "open" };
     models({ walker: () => json({ ...NOTE, notLive: [`The new /nye page, waiting on your word: ${LINK}`] }) });
     expect(await runLookAhead(env, MONDAY)).toBe("sent");
+    expect(factsRead()).toContain("His cards finished since then");
+    expect(factsRead()).not.toContain("joinwestpeek.com/a");
     const line = factsRead().split("\n").find((l) => l.includes(LINK))!;
     expect(line).toContain(`your word on the preview, look here: ${LINK}`);
     const title = line.split(": your word")[0]!.replace(/^-\s*/, "").replace(/…$|\.\.\.$/, "").trim();
