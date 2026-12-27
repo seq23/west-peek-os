@@ -562,10 +562,28 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
       }
     }
   }
+  row = await freshAfterSendBack(env, card.id, row);
   if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, "it ran as many times as a session may", now);
   const parked = await parkSession(env, card, row, row.run_count === 0 ? row.source.toLowerCase() : "picking the work back up");
   if (!parked.parked) return held(parked.reason);
   return held("The session is queued for the Mac.");
+}
+
+/**
+ * SENT BACK AFTER A STOP: THE SESSION'S OWN COUNTS START AGAIN (27 Dec 2026, wc_b990aa64). Every way a stopped card is
+ * put back resets the card and not `run_count` or `zero_runs`, so a card that had used its runs stopped again on the
+ * next sweep and "Try it again now" did nothing. A stopped card is never swept, so a stop newer than the last run's
+ * report means somebody sent it back. The run parked next is newer than that stop, so one send-back resets once.
+ */
+async function freshAfterSendBack(env: Env, cardId: string, row: PartnerSessionRow): Promise<PartnerSessionRow> {
+  if (!row.run_count || !row.current_run_id) return row;
+  const sentBack = await env.WP_OS_DB.prepare(`SELECT 1 AS yes FROM work_card c JOIN subscription_seat_run r ON r.id = ?2
+      WHERE c.id = ?1 AND c.blocked_at >= COALESCE(r.reported_at, r.created_at)`).bind(cardId, row.current_run_id).first();
+  if (!sentBack) return row;
+  const { zero_runs: _zero, ...report } = savedSessionReport(row);
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET run_count = 0, report_json = ?2 WHERE work_card_id = ?1")
+    .bind(cardId, row.report_json == null ? null : JSON.stringify(report)).run();
+  return (await readSession(env, cardId))!;
 }
 
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string, now: Date): Promise<SessionOutcome> {
