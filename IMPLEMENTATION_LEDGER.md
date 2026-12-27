@@ -8809,3 +8809,17 @@ has not landed a one-part pull request.
 - Docs: https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event
   https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
 
+
+## The Monday update and the afternoon bundle for Scooter (26 Dec 2026)
+
+- Built: one note a partner did not ask for (`services/chiefLookAhead.ts`): Walker's Monday update to Scooter, from
+  database rows only, read by Wren before it goes, at most one per chief per Central day (claimed before the send).
+  Its own switch, on by the owner's words; a reply that is only "stop" ends it in code. A card is shown as waiting on
+  him only while its preview ask stands and its pull request is open. Non-urgent progress mail to him raised before
+  3 pm, when a model answers LATER, goes in one email at 4 pm (`services/chiefMailBundle.ts`). Migration `0368`.
+  Docs: `docs/OPERATIONS.md` § The Monday update and the afternoon bundle; tests in `tests/chiefLookAhead.test.ts`
+  and `tests/chiefMailBundle.test.ts`.
+- PROVEN: the tests (model and mail stubbed).
+- UNPROVEN until merged and deployed: a real Monday note written by a model and read by Wren; a real held note; a real
+  reply.
+- Docs: https://developers.cloudflare.com/d1/worker-api/d1-database/

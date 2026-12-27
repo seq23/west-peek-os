@@ -46,6 +46,7 @@ import { browserOutward } from "./chiefBrowserGate";
 import { chiefDailyBrief } from "./chiefBrief";
 import { briefingStep, startBriefing } from "./briefings";
 import { chiefAsksArgs, handleChiefAsksOp } from "./chiefAsks";
+import { applyNoteReply } from "./chiefLookAhead";
 import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs, setChiefSwitch } from "./chiefReplies";
 import { executeChiefUpload, executeChiefWorkspaceWrite } from "../effects/executor";
 import { BOTH_WHY, NEEDS_BOTH } from "./bothPartners";
@@ -599,6 +600,8 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
       if (op === "restart" && asker !== own) return refused("ONLY_YOUR_OWN_PARTNER_RESTARTS_REMINDERS", 403);
       const by = PARTNERS.find((partner) => partner.email.toLowerCase() === asker)?.firmUserId ?? asker;
       await setChiefSwitch(ctx.env, chief, "reminders_off", op === "stop", by);
+      // A stop ends the unasked Monday update with them; a restart of reminders does not bring it back.
+      if (op === "stop") await applyNoteReply(ctx.env, { chiefId: chief, wish: "stop", by, words: "asked the chief to stop reminders", partnerName: chiefSessionFor(chief)!.principal.firstName });
       return reply({ ok: true, reminders_off: op === "stop" });
     }
     if (input.tool === "brand_emails") {
