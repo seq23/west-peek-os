@@ -337,7 +337,7 @@ describe("an alarm held for a card that then blocked again", () => {
       .bind(id, type, c.id, JSON.stringify({ at: before, block: "earlier", employee: "Wyatt", why: "it stopped", detail: "the earlier stop", refusal: null }), before).run();
     await event("work_card.stuck_developer_held", `evt_h_${c.id}`);
     if (emailed) await event("work_card.stuck_developer_emailed", `evt_e_${c.id}`);
-    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'BLOCKED', block_reason = ?2, blocked_at = ?3, next_action = 'stopped again', block_trying = 'the work', block_stopped = 'it stopped again', block_needed = 'a look', block_who = 'ENGINEER' WHERE id = ?1")
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'BLOCKED', block_reason = ?2, blocked_at = ?3, next_action = 'stopped again', block_trying = 'the work', block_stopped = 'it stopped again', block_needed = 'a look', block_who = 'ENGINEER', block_actions_json = '[\"answer\"]' WHERE id = ?1")
       .bind(c.id, reason, NOW.toISOString()).run();
     return c.id;
   }

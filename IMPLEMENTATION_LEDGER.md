@@ -8867,3 +8867,22 @@ Three of PR 891's unbuilt review notes.
 - PROVEN: the tests (model, GitHub and mail stubbed).
 - UNPROVEN until merged and deployed: a real live check after a merge; a real model reading of a partner's words and of
   a diff.
+
+## Honest landing, part two: unread and unwritten approvals refused, stops read by meaning (27 Dec 2026)
+
+Notes left from the reviews of PRs 836, 853, 858, 872 and 894.
+
+- A preview whose email time is not on record counts from its green check, so his words are still heard
+  (`services/webPropertyChange.ts`); a later answer or yes is never stamped over (`services/previewStamp.ts`).
+- An alarm held for a chief's card that then blocked again is held again for the new block
+  (`ladderChiefsOwnStops`, `services/workSweep.ts`).
+- A chief's emailed reply and the gate that records the approval are written together, and a failed row is revived
+  (`services/outboundGate.ts`, `services/chiefReplies.ts`).
+- Whether someone outside asked us to stop is read by a model; a plain stop needs none; the word patterns answer only
+  when no model can (`services/outsideStop.ts`).
+- `read_eml` reaches only the cards that chief may change, and `answer_block` needs a model reading that the quoted
+  words answer that card's question (`services/chiefCards.ts`).
+- The full-agents gate pins each owed power's due day, and no environment value changes the day it judges by
+  (`scripts/validate/every-chief-has-every-capability.mjs`).
+- PROVEN: the tests (model and mail stubbed). UNPROVEN until merged and deployed: a real model reading of a stop and of
+  a ruling quote.

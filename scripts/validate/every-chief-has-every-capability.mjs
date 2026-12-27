@@ -29,6 +29,8 @@ export const PINNED = Object.freeze({
     "files", "github", "shell", "schedule", "daily_wake", "partner_memory", "helpers", "second_model", "two_lanes", "card_tools",
     "live_data_write", "any_turn", "send_publish", "land_deploy"]),
   owed: Object.freeze(["memory", "tail_powers"]),
+  // The latest day each owed power may name. Pinned here so moving the list's date cannot quietly buy more time.
+  owedBy: Object.freeze({ memory: "2027-01-15", tail_powers: "2027-01-08" }),
 });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const LOOP_ID = /^[a-z0-9]{6}$/;
@@ -84,6 +86,7 @@ export function problems(data, { today, read, chiefs, pinned = { held: [], owed:
         if (!hasRow(e)) out.push(`${at}: missing, with no Open Loops row`);
         if (!realDay(e.due)) out.push(`${at}: missing, with no due day`);
         else if (e.due < today) out.push(`${at}: PAST DUE (was due ${e.due}, Open Loops ${e.loop ?? e.loop_title})`);
+        else if (pinned.owedBy?.[id] && e.due > pinned.owedBy[id]) out.push(`${at}: due day moved past ${pinned.owedBy[id]}, the pinned one`);
       } else if (!said(e)) {
         out.push(`${at}: her_ruling needs her words, brain and date`);
       }
@@ -133,6 +136,7 @@ export function selfTest() {
   check("no row", "no Open Loops row", missing({ due: "2026-12-20" }), unpinned);
   check("a blank title is no row", "no Open Loops row", missing({ loop_title: "  ", due: "2026-12-20" }), unpinned);
   check("no due day", "no due day", missing({ loop: "15s8rb" }), unpinned);
+  check("a due day moved past the pinned one", "moved past", missing({ loop: "15s8rb", due: "2027-02-01" }), { ...unpinned, pinned: { held: [], owed: [], owedBy: { browser: "2027-01-15" } } });
   check("a day that does not exist", "no due day", missing({ loop: "15s8rb", due: "2027-02-30" }), unpinned);
   check("proof file gone", "does not exist", (d) => { d.agents.Wren.browser.proof[0].path = "gone.mjs"; });
   check("proof text gone", "no longer holds", (d) => { d.agents.Wren.browser.proof[0].shows = "launchBrowser"; });
@@ -162,7 +166,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   } else {
     const chiefs = rosterChiefs();
     const list = loadList();
-    const today = process.env.FULL_AGENTS_TODAY || centralToday();
+    const today = centralToday();
     const found = chiefs.length === 0 ? ["NO_CHIEFS: the roster names no chief of staff"] : problems(list, { today, read: readRepo, chiefs, pinned: PINNED });
     if (found.length) {
       for (const p of found) console.error(`FAIL ${p}`);
