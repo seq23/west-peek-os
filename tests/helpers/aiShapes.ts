@@ -57,8 +57,8 @@ export function replyIntent(o: {
   return JSON.stringify({ intent: "CONTINUE", approval: "NONE", door: "ANSWER", seat: null, buildIn: null, changes: null, question: null, reason: "test", ...o });
 }
 
-export function questionAnswer(o: { confident: boolean; answer?: string | null; reason?: string }): string {
-  return JSON.stringify({ answer: null, reason: "test", ...o });
+export function questionAnswer(o: { confident: boolean; answer?: string | null; reason?: string; asks_where_it_stands?: boolean }): string {
+  return JSON.stringify({ answer: null, reason: "test", asks_where_it_stands: false, ...o });
 }
 
 export function banterReply(o: { reply: boolean; line?: string | null }): string {

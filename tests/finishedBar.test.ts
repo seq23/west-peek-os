@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { codexSpentUsage, firstRunArgs, firstRunVerdict, readReview, REVIEW_ROUNDS, reviewAndFix, runReview, settleFixTurn } from "../scripts/duties/web-property-change.mjs";
+import { codexSpentUsage, FIRST_RUN_WAITS, firstRunArgs, firstRunKey, firstRunVerdict, resumeFirstRun, settleFirstRun, readReview, REVIEW_ROUNDS, reviewAndFix, runReview, settleFixTurn } from "../scripts/duties/web-property-change.mjs";
 
 /**
  * THE v1.0 BAR ON THE MAC (owner, 13 Nov 2026: "v1.0 final with persistence and veteran UX/UI POV"). A fresh-eyes
@@ -80,6 +80,48 @@ describe("the v1.0 bar on the Mac: a fresh-eyes review and a first run", () => {
     const ok = firstRunVerdict({ hasScript: true, exit: 0, out: "> first-run\nFIRST_RUN OK signed in, 12 real rows, saved a note, reload kept it" });
     expect(ok).toMatchObject({ ok: true });
     expect(ok.line).toContain("saved a note, reload kept it");
+  });
+});
+
+describe("a first run stopped only by the preview's request cap waits; it does not spend the build (27 Dec 2026)", () => {
+  const capped = '429 {"ok":false,"error":"rate_limited"}';
+  it("a 429 cap is a wait; any other failure, alone or beside it, still stops", () => {
+    expect(firstRunVerdict({ hasScript: true, exit: 1, out: `${capped}\nnpm error code 1\nCommand failed: npm run first-run` })).toMatchObject({ ok: false, waits_seconds: 3600, line: expect.stringMatching(/^NAMED WAIT \[FIRST_RUN_RATE_LIMITED\]/) });
+    expect(firstRunVerdict({ hasScript: true, exit: 1, out: '429 {"error":"rate_limited","retry_after":900}' }).waits_seconds).toBe(900);
+    for (const out of ['500 {"ok":false}', `500 {"ok":false}\n${capped}`, `${capped}\nretried, signed in\nsaved a note\nexpected 12 rows, saw 0`, "loaded 429 rows, then the button did nothing"]) {
+      const v = firstRunVerdict({ hasScript: true, exit: 1, out });
+      expect(v.line, out).toMatch(/^NAMED STOP \[FIRST_RUN_FAILED\]/);
+      expect(v.waits_seconds).toBeUndefined();
+    }
+  });
+
+  it("the finished build is kept and only its first run is tried again; other words or another commit build as always", async () => {
+    const packageDir = mkdtempSync(path.join(tmpdir(), "first-run-"));
+    const job = { target_repo: "site", request: "add the hours", plan: { text: "the plan" }, last_refusal: null };
+    const key = firstRunKey(job);
+    expect(firstRunKey({ ...job, last_refusal: "1. NAMED WAIT" }), "the wait's own record is not a new job").toBe(key);
+    const kept = { key, head: "abc", preview_url: "https://p.pages.dev", report: { phase: "BUILD", status: "ok", pr_url: "https://github.com/o/r/pull/9", proof: "validate green" } };
+    const cap = firstRunVerdict({ hasScript: true, exit: 1, out: capped });
+    let runs = 0;
+    const again = (ran: ReturnType<typeof firstRunVerdict>, over = {}) => resumeFirstRun({ packageDir, repo: "site", key, head: "abc", firstRun: async (url) => (runs++, expect(url).toBe("https://p.pages.dev"), ran), ...over });
+    try {
+      expect(await again(cap), "nothing kept: a normal build").toBeNull();
+      expect(settleFirstRun({ packageDir, repo: "site", kept, ran: cap })).toMatchObject({ status: "failed", waits_seconds: 3600 });
+      expect(await again(cap), "still capped: it waits again").toMatchObject({ status: "failed", waits_seconds: 3600 });
+      const ok = await again(firstRunVerdict({ hasScript: true, exit: 0, out: "FIRST_RUN OK saved a note" }));
+      expect(ok).toMatchObject({ status: "ok", pr_url: "https://github.com/o/r/pull/9", proof: expect.stringMatching(/validate green\nfirst run on the preview: FIRST_RUN OK/) });
+      expect(runs).toBe(2);
+      expect(await again(cap), "used once").toBeNull();
+      settleFirstRun({ packageDir, repo: "site", kept, ran: cap });
+      expect(await again(cap, { head: "def" }), "the branch moved: build").toBeNull();
+      settleFirstRun({ packageDir, repo: "site", kept, ran: cap });
+      expect(await again(cap, { key: firstRunKey({ ...job, request: "add the address" }) }), "new words: build").toBeNull();
+      const last = settleFirstRun({ packageDir, repo: "site", kept: { ...kept, waits: FIRST_RUN_WAITS }, ran: cap });
+      expect(last, "a cap that never clears stops by name").toMatchObject({ reason: expect.stringMatching(/^NAMED STOP \[FIRST_RUN_FAILED\]/) });
+      expect(last).not.toHaveProperty("waits_seconds");
+    } finally {
+      rmSync(packageDir, { recursive: true, force: true });
+    }
   });
 });
 

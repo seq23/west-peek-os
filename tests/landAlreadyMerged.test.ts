@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { sendHeldStuckAlarms, sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
-import { releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import { closeMergedOutside, releaseMergedLandings, runWebPropertyChangeCard } from "../src/worker/services/webPropertyChange";
+import worker from "../src/worker/index";
+import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { reportRun, type SeatRunRow } from "../src/worker/ai/subscriptionSeats";
 import { landOne } from "../scripts/duties/web-property-change.mjs";
 import { developerDirector, handBackCard, takeOverCard } from "../src/worker/services/developerDirection";
@@ -206,6 +208,73 @@ describe("a merged PR on a card blocked outside the landing step", () => {
         WHERE e.object_id = ?1 AND e.event_type = 'work_card.stuck_chief_handed'`,
     ).bind(id).all<{ state: string }>();
     expect(rung.results, "one open turn for a chief").toEqual([{ state: "OPEN" }]);
+  });
+
+  /** What `land_pr` writes down once it has checked the words are that partner's own. */
+  const toldChief = (pr: number, at: string, over: Record<string, unknown> = {}) =>
+    env.WP_OS_DB.prepare("INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, payload_json, firm_scope, created_at) VALUES (?1, 'chief.land_requested', 'ai_employee', 'aie_wren', 'subscription_seat_run', 'ssr_test', ?2, 'west-peek', ?3)")
+      .bind(crypto.randomUUID(), JSON.stringify({ pr, repo: "join-west-peek-main", words: "land the copy change", partner: "fu_scooter_taylor", ...over }), at).run();
+  const waitingOn = (pr: number) => `preview_only = 1, land_approved_at = NULL, land_approved_by = NULL, pr_url = 'https://github.com/seq23/join-west-peek-main/pull/${pr}'`;
+
+  it("a partner's yes to their chief of staff landed it: that yes is recorded and the card finishes (27 Dec 2026)", async () => {
+    const id = await buildCard(waitingOn(701));
+    await toldChief(701, "2026-12-25T13:00:00.000Z");
+    expect(await releaseMergedLandings(env)).toEqual([id]);
+    expect(await change(id)).toMatchObject({ phase: "LAND", land_approved_by: "fu_scooter_taylor", land_approved_at: "2026-12-25T13:00:00.000Z" });
+    await tick();
+    expect((await card(id)).state).toBe("DONE");
+    expect((await change(id)).merge_sha).toBe(SHA);
+    expect(await chiefTurns(id), "no person is asked").toBe(0);
+  });
+
+  it("a yes to an older build, to another pull request, or with nobody's name on it is no yes", async () => {
+    const AFTER = "2026-12-25T13:00:00.000Z";
+    for (const [pr, told, at, over] of [[702, 702, "2026-12-25T11:00:00.000Z", {}], [703, 704, AFTER, {}], [705, 705, AFTER, { partner: null }], [706, 706, AFTER, { repo: "westpeek-live" }]] as const) {
+      const id = await buildCard(waitingOn(pr));
+      await toldChief(told, at, over);
+      expect(await releaseMergedLandings(env)).toEqual([]);
+      expect((await change(id)).land_approved_at).toBeNull();
+      expect(await chiefTurns(id)).toBe(1);
+      await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+    }
+  });
+
+  const SEEN = "Read https://joinwestpeek.com/ and the new How this works copy is on the page.";
+  const close = (id: string, who: string, verified: string) =>
+    worker.fetch(
+      new Request(`http://localhost/api/work-cards/${id}/developer-close`, {
+        method: "POST", headers: { "content-type": "application/json", "x-wpos-dev-user": who }, body: JSON.stringify({ verified }),
+      }),
+      env,
+      { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext,
+    );
+
+  it("the developer door closes a merged card: the truth is recorded, no approval is made up and nobody is emailed (b7d6d4c2)", async () => {
+    const id = await buildCard("preview_only = 0, land_approved_at = NULL, land_approved_by = NULL");
+    const res = await close(id, SUBSCRIPTION_CLAIMER_EMAIL, SEEN);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect((await card(id)).state).toBe("DONE");
+    expect(await change(id)).toMatchObject({ merge_sha: SHA, land_approved_at: null, land_approved_by: null });
+    expect((await change(id)).live_proof).toContain(SEEN);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("the developer door refuses anyone else, an unmerged or unread PR, and a preview-first card with no yes", async () => {
+    const open = await buildCard("preview_only = 0, land_approved_at = NULL, land_approved_by = NULL");
+    expect((await close(open, SCOOTER, SEEN)).status).toBe(403);
+    expect((await close(open, SUBSCRIPTION_CLAIMER_EMAIL, "live")).status).toBe(400);
+    for (const seen of ["OPEN", "UNREAD"] as const) {
+      github = seen;
+      expect((await close(open, SUBSCRIPTION_CLAIMER_EMAIL, SEEN)).status, seen).toBe(409);
+    }
+    expect((await card(open)).state).toBe("BLOCKED");
+    expect((await change(open)).merge_sha).toBeNull();
+
+    const preview = await buildCard("preview_only = 1, land_approved_at = NULL, land_approved_by = NULL");
+    const refused = await closeMergedOutside(env, preview, SEEN, "the developer");
+    expect(refused).toMatchObject({ ok: false, detail: expect.stringContaining("no partner yes") });
+    expect((await card(preview)).state).toBe("BLOCKED");
+    expect((await change(preview)).merge_sha).toBeNull();
   });
 
   it("tells the chief the door that does close it, and that door does", async () => {

@@ -425,6 +425,9 @@ export function splitMaterial(m) {
 }
 
 /** The job context block handed to the model under the prompt file. */
+/** What opens a page the way a person sees it: curl reads nothing of one drawn by script (27 Dec 2026). */
+const READ_PAGE = fileURLToPath(new URL("../lib/read-page.mjs", import.meta.url));
+
 /**
  * Keep all standing rules and the phase's full contract. An unfamiliar prompt fails open to the full text.
  * BUILD KEEPS REVIEW (14 Dec 2026, wc_add618eb): the fresh-eyes review runs inside the BUILD job on the BUILD prompt and
@@ -465,6 +468,7 @@ export function renderContext(job, paths) {
     `PACKAGE_DIR: ${paths.packageDir}`,
     `JOB_DIR: ${paths.jobDir}`,
     `RESULT_PATH: ${paths.resultPath}`,
+    `READ_PAGE: node ${READ_PAGE} "<https url>" [--click "<button or link>"] … (a headless browser: prints the words on the screen, and after each click)`,
     ...(isSeveral(job) ? reposBlock(job, paths) : []),
     ...(job.pre_approved ? [`PRE-APPROVED: the partner wrote "${job.pre_approved}" — decide everything yourself, asks: []`] : []),
     "",
@@ -961,10 +965,76 @@ export async function reviewAndFix({ review, rebuild, rounds = REVIEW_ROUNDS, ph
   }
 }
 
+/**
+ * THE PREVIEW'S OWN REQUEST CAP IS A WAIT, NOT A FAILED BUILD (27 Dec 2026). A first run refused with 429 said nothing
+ * about the site: the attempt was spent and the whole BUILD queued again at once, while the cap was still used up. Null
+ * unless a rate-limit 429 is what the run ended on and no other HTTP error is in its output; else how long to wait: the
+ * time the answer gives, or an hour when it gives none.
+ */
+export function firstRunCapWait(out, now = Date.now()) {
+  const lines = String(out ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !/^npm (error|ERR!|warn)|^Command failed: npm run|^at /i.test(l));
+  const capped = (l) => /\b429\b/.test(l) && /rate.?limit|too many requests|retry.?after/i.test(l);
+  if (!lines.slice(-3).some(capped)) return null;
+  if (lines.some((l) => /\b(4\d\d|5\d\d)\b/.test(l.replace(/\b429\b/g, "")))) return null;
+  const said = lines.join("\n");
+  const after = /retry[-_ ]?after(?:_seconds)?["']?\s*[:=]?\s*["']?(\d+)/i.exec(said);
+  const at = /reset(?:s)?(?:_at|At| at)?["']?\s*[:=]?\s*["']?(\d{4}-\d\d-\d\dT[\d:.]+Z)/.exec(said);
+  const seconds = after ? Number(after[1]) : at ? Math.ceil((Date.parse(at[1]) - now) / 1000) : 3600;
+  return Math.min(Math.max(Number.isFinite(seconds) ? seconds : 3600, 60), 24 * 3600);
+}
+
+/** What the finished build was for: a resume is only for the same words, plan and files. Pure. */
+export function firstRunKey(job) {
+  const of = { repo: job?.target_repo, request: job?.request, plan: job?.plan?.text, decided: job?.plan?.decided, answers: job?.plan?.answers, rebuild: [job?.rebuild?.intent, job?.rebuild?.changes, job?.rebuild?.stage], files: (job?.attachments ?? []).map((a) => a.id), drive: job?.drive?.folder_id, refresh: job?.refresh === true };
+  return createHash("sha256").update(JSON.stringify(of)).digest("hex");
+}
+
+/** A cap that never clears stops by name instead of holding the card for good. */
+export const FIRST_RUN_WAITS = 30;
+
+/**
+ * THE BUILD THAT IS WAITING ON ITS FIRST RUN, kept in the card's package folder. `report` is everything the BUILD would
+ * have said, its proof cut where the first run's line goes. A part of a several-repo job that finished before another
+ * part had to wait is kept with `done`, so it is not built again either.
+ */
+const firstRunFile = (packageDir, repo) => path.join(packageDir, `first-run-wait-${String(repo).replace(/[^\w.-]/g, "_")}.json`);
+export function keepForFirstRun(packageDir, repo, kept) {
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(firstRunFile(packageDir, repo), JSON.stringify(kept));
+}
+
+/** Only the first run again, when the kept build is this very job on this very commit; null means build as always. */
+export async function resumeFirstRun({ packageDir, repo, key, head, firstRun }) {
+  const file = firstRunFile(packageDir, repo);
+  let kept = null;
+  try {
+    kept = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  rmSync(file, { force: true });
+  if (!kept?.report || kept.key !== key || !head || kept.head !== head) return null;
+  if (kept.done) return kept.report;
+  return settleFirstRun({ packageDir, repo, kept, ran: await firstRun(kept.preview_url) });
+}
+
+/** The report after a first run: the finished build, a wait that keeps it, or the named stop. */
+export function settleFirstRun({ packageDir, repo, kept, ran }) {
+  if (ran.ok) return { ...kept.report, proof: [kept.report.proof, ran.line].filter(Boolean).join("\n") };
+  const waits = (kept.waits ?? 0) + 1;
+  if (ran.waits_seconds && waits <= FIRST_RUN_WAITS) {
+    keepForFirstRun(packageDir, repo, { ...kept, waits });
+    return { phase: "BUILD", status: "failed", reason: ran.line, waits_seconds: ran.waits_seconds };
+  }
+  return { phase: "BUILD", status: "failed", reason: ran.waits_seconds ? `NAMED STOP [FIRST_RUN_FAILED] the preview's request limit was still used up after ${FIRST_RUN_WAITS} waits: ${ran.line}`.slice(0, 1500) : ran.line, ...kept.carried };
+}
+
 /** Did the first run pass? Only a zero exit that printed the sentinel counts; no script is a stop, never a pass. */
 export function firstRunVerdict({ hasScript, exit, out }) {
   if (!hasScript) return { ok: false, line: `NAMED STOP [FIRST_RUN_MISSING] the build left no \`${FIRST_RUN_SCRIPT}\` script in package.json, so nobody has used the preview as the partner will; the preview is not sent.` };
   const tail = String(out ?? "").trim().split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 600);
+  const wait = exit !== 0 ? firstRunCapWait(out) : null;
+  if (wait) return { ok: false, waits_seconds: wait, line: `NAMED WAIT [FIRST_RUN_RATE_LIMITED] the preview answered 429, its request limit is used up: ${tail}; the build is finished and only the first run is tried again.` };
   if (exit !== 0) return { ok: false, line: `NAMED STOP [FIRST_RUN_FAILED] the first run on the preview exited ${exit}: ${tail}; the preview is not sent.` };
   const said = String(out ?? "").split("\n").find((l) => l.includes(FIRST_RUN_SENTINEL));
   if (!said) return { ok: false, line: `NAMED STOP [FIRST_RUN_SILENT] the first run exited 0 but never printed "${FIRST_RUN_SENTINEL}", so it proved nothing; the preview is not sent.` };
@@ -2065,6 +2135,14 @@ async function runPhase(job, ctx) {
     }
   }
 
+  if (phase === "BUILD") {
+    const resumed = await resumeFirstRun({ packageDir, repo: job.target_repo, key: firstRunKey(job), head: await headOf(names.worktree), firstRun: (url) => firstRunOn(names.worktree, url, ctx.env, secrets.allowed, progress) });
+    if (resumed) {
+      progress("the build was already finished: only its first run was tried again");
+      return resumed;
+    }
+  }
+
   let landOutput = null;
   let mergeSha = null;
   if (phase === "LAND") {
@@ -2219,10 +2297,10 @@ async function runPhase(job, ctx) {
     if (undeployed) return { phase, status: "failed", reason: undeployed };
     // THE v1.0 BAR, PART 2: the partner's first session, played on the preview before anyone is told it exists.
     const firstRun = previewUrl ? await firstRunOn(names.worktree, previewUrl, ctx.env, secrets.allowed, progress) : { ok: true, line: "first run: this repo has no preview to run it on" };
-    if (!firstRun.ok) return { phase, status: "failed", reason: firstRun.line, ...carried };
+    if (!firstRun.ok && !firstRun.waits_seconds) return { phase, status: "failed", reason: firstRun.line, ...carried };
     const changedFiles = await changedFilesFor(names.worktree, pr.number, headBefore);
     const carriedJobs = carriedJobsOf(job, (branch) => branchIsAncestor(names.worktree, branch));
-    return {
+    const report = {
       phase,
       status: "ok",
       ...(carriedJobs.length ? { carried_jobs: carriedJobs } : {}),
@@ -2241,7 +2319,7 @@ async function runPhase(job, ctx) {
       changed_files: changedFiles,
       // The model's own proof, then what the SCRIPT did about delivery config — in that order, so
       // a reader sees the claim and the observation side by side and can tell which is which.
-      proof: [String(result.proof ?? "").slice(0, 8000), reviewed.line, selfReview.line, firstRun.line, ...configLines, ...runLines(runsDone), ...(carried.dns_proof ?? []), privacy.line].filter(Boolean).join("\n"),
+      proof: [String(result.proof ?? "").slice(0, 8000), reviewed.line, selfReview.line, ...configLines, ...runLines(runsDone), ...(carried.dns_proof ?? []), privacy.line].filter(Boolean).join("\n"),
       pages_env_proof: configLines,
       // What is still missing after this rebuild, re-checked against the re-mapped package (0237).
       ...(Array.isArray(result.missing_materials) ? { missing_materials: result.missing_materials } : {}),
@@ -2252,6 +2330,7 @@ async function runPhase(job, ctx) {
       reason: checks.state === "GREEN" ? undefined : checks.state === "CONFLICT" ? `${pr.url} conflicts with main, so GitHub runs no checks on it: merge origin/main into the branch, keep main's landed changes, and push` : `checks are ${checks.state} on ${pr.url}`,
       notes: `${result.notes ?? ""}${cost !== null ? ` (cost $${cost.toFixed(2)})` : ""}`.trim(),
     };
+    return settleFirstRun({ packageDir, repo: job.target_repo, kept: { key: firstRunKey(job), head: headAfter, preview_url: previewUrl, report, carried }, ran: firstRun });
   }
 
   // LAND ok: the proof, the merge, and the worktree goes away.
@@ -2997,11 +3076,15 @@ async function runSeveral(job, ctx) {
     // A repo whose PR is already recorded GREEN is re-observed, never rebuilt — unless this is a rebuild after the preview.
     const building = new Set(partsToBuild(job, parts).map((p) => p.repo));
     const heads = [];
+    const finished = [];
     for (const p of parts) {
       if (building.has(p.repo)) {
         progress(`BUILD of ${p.repo}, the one-repo road`);
         const r = await run(partJobFor(job, p, parts), { ...ctx, jobDir: path.join(jobDir, p.repo) });
+        // A part waiting on its first run keeps the parts already built this run, so the retry builds none of them again.
+        if (r.status !== "ok" && r.waits_seconds) for (const f of finished) keepForFirstRun(packageDir, f.repo, f.kept);
         if (r.status !== "ok") return { ...r, phase, reason: `${p.repo}: ${String(r.reason ?? r.status)}`.slice(0, 1500), parts: reports };
+        finished.push({ repo: p.repo, kept: { key: firstRunKey(partJobFor(job, p, parts)), head: r.head_sha ?? null, done: true, report: r } });
         anyRebuilt = true;
         heads.push({ repo: p.repo, before: r.head_before ?? null, after: r.head_sha ?? null });
         joinPartReport(joined, p.repo, r);
@@ -3272,6 +3355,8 @@ function selfTest() {
     ["the model's Bash may not run vault.mjs or read the Keychain", () => MODEL_DENIED_TOOLS.includes("Bash(*vault.mjs*)") && MODEL_DENIED_TOOLS.includes("Bash(security:*)") && /"--disallowedTools", \.\.\.MODEL_DENIED_TOOLS/.test(readFileSync(fileURLToPath(import.meta.url), "utf8"))],
     ["a pre-approved job tells the model to decide everything", () => renderContext({ phase: "PLAN", card: { id: "wc_1", title: "T" }, ask: "x", pre_approved: "your call" }, { worktree: "/w", branch: "b", packageDir: "/p", jobDir: "/j", resultPath: "/j/r.json" }).includes('PRE-APPROVED: the partner wrote "your call"')],
     ["the context names the result path and the ask", () => {
+      const named = /^READ_PAGE: node (\S.*\.mjs) "/m.exec(renderContext({ phase: "PLAN", card: { id: "wc_1", title: "T" }, request: "r", rules: {} }, { worktree: "/w", branch: "b", packageDir: "/p", jobDir: "/j", resultPath: "/r" }));
+      if (!named || !existsSync(named[1]) || !/READ_PAGE/.test(readPorterPrompt("PLAN"))) return false;
       const t = renderContext({ phase: "PLAN", card: { id: "wc_1", title: "T" }, request: "add a page", rules: { land_on_green: "on" } }, { worktree: "/w", branch: "b", packageDir: "/p", jobDir: "/j", resultPath: "/j/result-PLAN.json" });
       return t.includes("RESULT_PATH: /j/result-PLAN.json") && t.includes("REQUEST (the partner's own words") && t.includes("add a page") && t.includes("land_on_green: on");
     }],

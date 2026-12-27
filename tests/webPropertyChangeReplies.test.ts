@@ -18,7 +18,7 @@ import { workCard } from "../src/worker/services/employeeWork";
 import { sweepIdentity } from "../src/worker/services/workSweep";
 import { preApprovalIn } from "../src/shared/work/approvalReply";
 import { readLocalJobReport, WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
-import { jobAsClaimed, KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SINCE, releaseMacAsleepBlocks, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
+import { jobAsClaimed, KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SINCE, releaseMacAsleepBlocks, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, handQuestionToChief, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
@@ -127,7 +127,7 @@ const fakeIntentReader: ReplyIntentReader = async (_env, input) => {
 let answererFacts: string[] | undefined;
 const fakeAnswerer: QuestionAnswerer = async (_env, input) => {
   answererFacts = input.facts;
-  if (/for certain/i.test(input.question)) return { confident: false, answer: null, reason: "fake: not sure", aiRunId: null };
+  if (/for certain/i.test(input.question)) return { confident: false, answer: null, reason: "fake: not sure", aiRunId: null, asksWhereItStands: /where i can see/i.test(input.question) };
   return { confident: true, answer: `Yes — ${input.question.slice(0, 60)} The hex is #E0632F and it stays.`, reason: "fake", aiRunId: null };
 };
 const RUNNERS = { webPropertyChange: (e: Env, c: SweepCard) => runWebPropertyChangeCard(e, c, undefined, undefined, fakeAnswerer, fakeIntentReader) };
@@ -1346,6 +1346,76 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(mails[0]!.text).not.toMatch(/passed it to Sequoia|Nothing is being built for this/);
     expect(sent.slice(before).filter((m) => m.to === SEQUOIA), "nothing is sent to her: the card had the answer").toHaveLength(0);
     expect((await readWebPropertyChange(env, q.id))!.land_approved_at, "a question lands nothing").toBeNull();
+  });
+
+  it("PREVIEW: a question alone that nobody can answer goes to the chief of staff once, the line promises no preview, and a later build still carries it (27 Dec 2026)", async () => {
+    const q = await atPreview("preview Q5");
+    const before = sent.length;
+    const question = "How would you recognise a returning visitor, for certain?";
+    await replyFrom(SCOOTER, question, await q.token());
+    expect((await tickFor(q.id)).outcome).toBe("BLOCKED");
+    const mails = sent.slice(before).filter((m) => m.to === SCOOTER);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.text).toContain("your question is still open. We are finding out, and the answer will come to you by email.");
+    expect(mails[0]!.text, "no build is coming, so no preview is promised").not.toMatch(/next preview/);
+    expect(mails[0]!.text, "the link never poses as the answer").not.toMatch(/Here is where it stands/);
+    expect(mails[0]!.subject).not.toMatch(/answered/);
+    const said = String((await card(q.id)).description);
+    expect(said, "nobody was told, so nobody is said to have been").not.toMatch(/Sequoia was told|asked a question; answered by email/);
+    expect(said).toMatch(/not answered: told it is still open, handed to the chief of staff to answer, by email/);
+    const handed = await handOvers(q.id);
+    expect(handed, "one named owner").toEqual([{ to: "aie_walker", chief_card: expect.stringMatching(/^wc_/) }]);
+    const turn = String((await env.WP_OS_DB.prepare("SELECT request_text FROM partner_session WHERE work_card_id = ?1").bind(handed[0]!.chief_card).first<{ request_text: string }>())?.request_text);
+    expect(turn, "his exact words and the card").toContain(`"${question}"`);
+    expect(turn).toContain(q.id);
+    expect(sent.slice(before).filter((m) => m.to === SEQUOIA), "she is not asked while a chief holds it").toHaveLength(0);
+    // A second sweep adds nothing, and neither does a re-run of the same reply's hand-over (a send that failed).
+    await tickFor(q.id).catch(() => undefined);
+    expect(await handQuestionToChief(env, (await card(q.id)) as never, await readWebPropertyChange(env, q.id), question)).toBe(true);
+    expect(await handOvers(q.id), "never two").toHaveLength(1);
+    expect(sent.slice(before).filter((m) => m.to === SCOOTER)).toHaveLength(1);
+    // The next build is handed the question, beside whatever he asks for next.
+    await replyFrom(SCOOTER, "changes: make the button orange", await q.token());
+    await tickFor(q.id);
+    const queued = (await liveJobFor(q.id))!;
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'mac-test-jobs', claimed_at = ?2 WHERE id = ?1").bind(queued.id, new Date().toISOString()).run();
+    const job = JSON.parse((await jobAsClaimed(env, (await readRun(env, queued.id))!))!) as LocalJobPayload;
+    expect(job.plan!.answers.join("\n")).toContain(`A QUESTION STILL OWED TO HIM (answer it in \`answers\`): "${question}"`);
+    expect(job.rebuild!.changes).toContain("make the button orange");
+  });
+
+  const handOvers = async (id: string) =>
+    (await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.question_handed_to_chief'").bind(id).all<{ payload_json: string }>())
+      .results.map((r) => JSON.parse(r.payload_json) as { to: string; chief_card: string; question: string })
+      .map((e) => ({ to: e.to, chief_card: e.chief_card }));
+
+  it("PREVIEW: an open question riding on changes is owed to the build, never handed over (27 Dec 2026)", async () => {
+    const q = await atPreview("preview Q6");
+    const before = sent.length;
+    await replyFrom(SCOOTER, "Please make the button orange. How would you recognise a returning visitor, for certain?", await q.token());
+    await tickFor(q.id);
+    const mails = sent.slice(before).filter((m) => m.to === SCOOTER && /returning visitor/.test(m.text));
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.text).toContain("your question is still open. I'll answer it with the next preview.");
+    expect((await readWebPropertyChange(env, q.id))!.refresh_intent).toBe("CHANGES");
+    expect(await handOvers(q.id)).toHaveLength(0);
+  });
+
+  it("PREVIEW: when no chief of staff can take an open question, the old notice goes to Sequoia (27 Dec 2026)", async () => {
+    const q = await atPreview("preview Q7");
+    const before = sent.length;
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'PAUSED' WHERE id IN ('aie_walker', 'aie_wren')").run();
+    try {
+      await replyFrom(SCOOTER, "How would you recognise a returning visitor, for certain?", await q.token());
+      await tickFor(q.id);
+    } finally {
+      await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id IN ('aie_walker', 'aie_wren')").run();
+    }
+    expect(await handOvers(q.id)).toHaveLength(0);
+    const hers = sent.slice(before).filter((m) => m.to === SEQUOIA);
+    expect(hers).toHaveLength(1);
+    expect(hers[0]!.text).toContain("Porter did not know and told him the answer would come by email. Nobody has answered it yet: please answer him directly.");
+    expect(String((await card(q.id)).description)).toMatch(/not answered: told it is still open, Sequoia was told/);
   });
 
   it("PREVIEW: a question riding on changes is answered by email AND the rebuild is queued, never one without the other (18 Nov 2026)", async () => {

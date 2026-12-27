@@ -47,7 +47,6 @@ import { SECTION_MAX_LINES } from "../../shared/email/execEmail";
 export const UNDERSTOOD_WINDOW_MINUTES = 30;
 /** Messages answered per tick: each may wait on a seat, and the sweep still has a card to work. */
 export const UNDERSTOOD_PER_TICK = 2;
-const MAX_ASKS = 12;
 
 export type AskStatus = "DONE" | "IN_PROGRESS" | "NOT_DONE";
 /** `confidential`: the text is tied to a committed LP (inboundRead: an email from one), so every reader declares it. */
@@ -391,13 +390,66 @@ const REMARK = /^(?:hi|hey|hello|thanks|thank you|cheers|best|regards|changes)\b
 /** Too short to be a thing he asked for on its own: a fragment of a sentence. */
 const isFragment = (s: string): boolean => s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).length < 3 || /[:,;–—-]$/.test(s.trim());
 
+/** A heading that only says "a list follows": it changes nothing about what an item under it means. */
+const PLAIN_HEADING = /^(?:(?:my|the|some|a few|more|other|two|three|four|five|six|\d+) )?(?:changes|asks|requests|items|things|notes|list|updates|edits|feedback|to-?dos?)$/i;
+const LIST_LINE = /^\s*(?:\d+[.)]|[-*•])\s+/;
+
+/** The words of a heading line ("Remove:", "**Add**", "## Keep as is"), or null when the line is not one. Pure. */
+function headingOf(line: string): string | null {
+  if (LIST_LINE.test(line)) return null;
+  const words = line.replace(/^[\s#*_]+|[\s*_:]+$/g, "").replace(/\s+/g, " ");
+  if (!/^[A-Z]/i.test(words) || /[.!?,;]$/.test(words) || words.split(" ").length > 5) return null;
+  return REMARK.test(words) || PLAIN_HEADING.test(words) ? null : words;
+}
+
+/** Each list item of his that stands under a heading of his. A heading covers the list right below it, no further. Pure. */
+export function headedItems(words: string): Array<{ heading: string; item: string }> {
+  const out: Array<{ heading: string; item: string }> = [];
+  const lines = words.replace(/\r/g, "").split("\n");
+  let heading: string | null = null;
+  let open = false;
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) { open = false; continue; }
+    if (LIST_LINE.test(line)) {
+      if (heading) out.push({ heading, item: line.replace(LIST_LINE, "").trim() });
+      open = Boolean(heading);
+      continue;
+    }
+    const listNext = LIST_LINE.test(lines.slice(i + 1).find((l) => l.trim()) ?? "");
+    const named = listNext && /^[\s#*_]*[A-Z]/.test(line) ? headingOf(line) : null;
+    // Any other line right under an item is that item's own text, wrapped by the mail client.
+    if (!named && open) { out[out.length - 1]!.item += ` ${line.trim()}`; continue; }
+    heading = named;
+    open = false;
+  }
+  return out;
+}
+
+/**
+ * AN ASK KEEPS THE HEADING IT STANDS UNDER (27 Dec 2026). "Totals line" under "Remove" was listed as a plain thing asked
+ * for, the opposite of what was meant: it reads "Remove: Totals line". The same item under two headings is two asks. Pure.
+ */
+export function underHeading(ask: string, words: string): string[] {
+  const items = headedItems(words);
+  const key = norm(ask);
+  if (!key) return [ask];
+  const exact = items.filter((x) => norm(x.item) === key);
+  const found = exact.length ? exact : items.filter((x) => norm(x.item).includes(key));
+  // Words that also stand somewhere else in the email are not known to be the item under the heading.
+  if (!found.length || (!exact.length && norm(words).split(key).length - 1 > found.length)) return [ask];
+  return [...new Set(found.map((x) => `${x.heading}: ${ask}`))];
+}
+
+/** "Remove: Logo" is a whole ask, however short: its heading says what to do with it. */
+const hasHeading = (ask: string, words: string): boolean => headedItems(words).some((x) => ask.startsWith(`${x.heading}: `));
+
 /** His sentences, as written: the no-model "Got it" when the email has no list. Whole sentences, never fragments. */
 export function sentencesOf(words: string): string[] {
   return unwrapped(words)
     .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
     .map((s) => s.replace(/^[\s\-–—•*]+|\s+$/g, "").replace(/\s+/g, " "))
-    .filter((s) => /[a-z]{2}/i.test(s) && !isFragment(s) && !REMARK.test(s))
-    .slice(0, MAX_ASKS);
+    .flatMap((s) => underHeading(s, words))
+    .filter((s) => /[a-z]{2}/i.test(s) && (hasHeading(s, words) || !isFragment(s)) && !REMARK.test(s));
 }
 
 /** The one item his clarify-first questions become: it says so, and carries his words. */
@@ -419,7 +471,8 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
   const asks: string[] = [];
   const questions: string[] = [];
   const noted: string[] = [];
-  for (const para of paras) {
+  let heading: string | null = null;
+  for (const [i, para] of paras.entries()) {
     const lines = para.split("\n");
     if (/^\s*\d+[.)]\s+/.test(lines[0]!)) {
       let head = "";
@@ -430,7 +483,7 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
         let item = head.trim();
         if (bullets.length) item = `${item}${/:$/.test(item) ? " " : "; "}${bullets.join("; ")}`;
         if (tail.length) item = `${item}${/[.!?]$/.test(item) ? " " : ". "}${tail.join(" ")}`;
-        asks.push(item.replace(/\s+/g, " ").trim());
+        asks.push(`${heading ? `${heading}: ` : ""}${item.replace(/\s+/g, " ").trim()}`);
         head = ""; bullets = []; tail = [];
       };
       for (const line of lines) {
@@ -442,12 +495,15 @@ export function structuredAsks(words: string): { asks: string[]; noted: string[]
       flush();
     } else {
       const flat = para.replace(/\s+/g, " ").trim();
+      // A heading standing alone over a numbered list belongs to each item of that list.
+      heading = lines.length === 1 && /^\s*\d+[.)]\s+/.test(paras[i + 1] ?? "") ? headingOf(flat) : null;
+      if (heading) continue;
       if (CLARIFY_FIRST.test(unquoted(flat))) questions.push(flat);
       else if (!REMARK.test(flat) && !isFragment(flat)) noted.push(flat);
     }
   }
   if (asks.length === 0) return null;
-  const items = asks.slice(0, MAX_ASKS);
+  const items = [...asks];
   if (questions.length) {
     const first = questions.join(" ");
     items.push(`${BEFORE_BUILDING.test(first) ? QUESTIONS_LEAD : QUESTIONS_PLAIN}${first}`);
@@ -658,7 +714,7 @@ export async function understand(
   if (structured) return { ...common, none: false, asks: structured.asks, noted: [...structured.noted.filter(notHold), ...heard], next: ON_IT, via: parsed ? "MODEL" : "STRUCTURE", brief: brief(structured.asks) };
   if (parsed?.none) return { ...common, none: true, asks: ["nothing asked"], noted: [], next: ON_IT, via: "MODEL", brief: brief([]) };
   if (parsed && parsed.asks.length) {
-    const asks = parsed.asks.filter((a) => !isFragment(a));
+    const asks = parsed.asks.filter((a) => hasHeading(a, written) || !isFragment(a));
     return { ...common, none: false, asks, noted: [], next: parsed.next ?? ON_IT, via: "MODEL", brief: brief(asks) };
   }
   const asks = sentencesOf(written);
@@ -717,10 +773,17 @@ export function parseUnderstood(text: string, written: string, files: readonly s
   if (!read) return { decision: null, reading: null, asks: [], next: null, none: false, holds: [], questions: [], unclear: [], files: [] };
   const body = norm(written);
   const his = (w: string) => w.length >= 3 && body.includes(norm(w));
+  // An ask is his words as they stand, or his heading and the words under it ("Remove: the totals line").
+  const inHisWords = (ask: string): string[] => {
+    if (his(ask)) return underHeading(ask, written);
+    const m = /^([^:]{2,60}):\s+(.+)$/s.exec(ask);
+    if (!m || !his(m[2]!)) return [];
+    const at = norm(written).indexOf(norm(m[1]!));
+    return at >= 0 && norm(written).indexOf(norm(m[2]!), at) > at && written.split("\n").some((l) => norm(headingOf(l) ?? "") === norm(m[1]!)) ? [ask] : underHeading(m[2]!, written);
+  };
   const asks: string[] = [];
   for (const raw of read.asks) {
-    const ask = unquote(raw);
-    if (his(ask) && !asks.some((a) => norm(a) === norm(ask))) asks.push(ask);
+    for (const ask of inHisWords(unquote(raw))) if (!asks.some((a) => norm(a) === norm(ask))) asks.push(ask);
   }
   const none = read.none && read.asks.length === 0;
   const next = read.next?.trim() || null;
@@ -746,7 +809,7 @@ export function parseUnderstood(text: string, written: string, files: readonly s
   }
   const decision = parseDecision(read.decision);
   if (decision?.elsewhere) decision.elsewhere = decision.elsewhere.map((e) => ({ ...e, words: unquote(e.words) })).filter((e) => his(e.words));
-  return { decision, asks: asks.slice(0, MAX_ASKS), next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes, reading: readingOf(read) };
+  return { decision, asks, next: next ? next.slice(0, 280) : null, none, holds, questions, unclear, files: purposes, reading: readingOf(read) };
 }
 
 /** How much of the OS's OTHER context (profile, practices, the card) rides beside the brain's sections, which are never cut. */
@@ -755,7 +818,8 @@ export const KNOWN_OTHER_MAX = 4000;
 export function understoodPrompt(subject: string, written: string, files: readonly string[] = [], known = "", today = centralDay(new Date()), wrote: Date = new Date()): string {
   return [
     "A Managing Partner of the firm just emailed the work below. List each separate thing he is asking for.",
-    "Rules: copy his EXACT words for each ask (a phrase or sentence from his email, unchanged, no rewording, no summary): asks.",
+    "Rules: copy his EXACT words for each ask (a phrase or sentence from his email, unchanged, no rewording, no summary): asks. List every one, however many there are.",
+    "An ask whose meaning depends on the heading it stands under keeps that heading in front, both in his words: \"- Totals line\" under \"Remove\" is \"Remove: Totals line\", never \"Totals line\".",
     "holds: ONLY a constraint, something he says must not happen, must wait for him, or must always or never be done (don't, must, never, not yet, nothing live, no client names without his written OK), in his exact words.",
     "questions: anything he asks, wonders about, wants clarified or says is still open, in his exact words. A question is never a hold.",
     "unclear: each ask you cannot pin down (a fact that is missing, a voice note that disagrees with the email, two different readings): his exact words, and what is missing in one plain line.",

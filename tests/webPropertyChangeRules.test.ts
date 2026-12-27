@@ -16,7 +16,8 @@ import { workCard } from "../src/worker/services/employeeWork";
 import { sweepIdentity } from "../src/worker/services/workSweep";
 import { preApprovalIn } from "../src/shared/work/approvalReply";
 import { readLocalJobReport, WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
-import { KEPT_FOR_NEXT_BUILD, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
+import { planProblems } from "../src/shared/work/everyAsk";
+import { KEPT_FOR_NEXT_BUILD, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readParts, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
@@ -407,6 +408,29 @@ describe("every ask is built in the job or the partner is asked; later work is o
     await tickFor(id);
     expect((await readWebPropertyChange(env, id))!.plan_filed_at).toBeTruthy();
     expect(String((await card(id)).description)).toContain("the sponsor dashboard → built in this job");
+  });
+
+  it("an ask marked build whose work is a placeholder in a repo the job does not have: refused, that repo joins the job, and it is planned again over both (27 Dec 2026)", async () => {
+    const build = [{ ask: "Approve each offer", how: "build", done_when: ["an offer can be approved"] }];
+    const placeholders = ["Approval screen (westpeek-live, separate repo)"];
+    const of = (more: Record<string, unknown>) => planProblems({ partnerText: "approve each offer", accounting: build, ...more });
+    expect(of({ placeholders, otherRepos: ["westpeek-live"] })).toHaveLength(1);
+    expect(of({ placeholders, otherRepos: ["topbarz"] }), "a repo of this job, or no repo, is an ordinary placeholder").toEqual([]);
+    expect(of({ placeholders: ["the westpeek-live logo"], otherRepos: ["westpeek-live"] }), "a missing file is no other repo's work").toEqual([]);
+
+    const id = await asked("offers with an approval step");
+    const first = (await readWebPropertyChange(env, id))!;
+    await macReports(id, { phase: "PLAN", status: "ok", ...plan({ accounting: build, publish_ready: false, placeholders }) });
+    await tickFor(id);
+    const row = (await readWebPropertyChange(env, id))!;
+    expect(row.plan_filed_at, "not accepted, so BUILD never starts on it").toBeNull();
+    expect(row.target_repo).toBe(`${first.target_repo} + westpeek-live`);
+    expect((await readParts(env, id)).map((p) => p.repo)).toEqual([first.target_repo, "westpeek-live"]);
+    const next = (await liveJobFor(id)) ?? (await tickFor(id), await liveJobFor(id));
+    const job = JSON.parse(String(next!.job_json)) as { phase: string; parts: Array<{ repo: string }>; last_refusal: string };
+    expect(job.phase).toBe("PLAN");
+    expect(job.parts.map((p) => p.repo)).toEqual([first.target_repo, "westpeek-live"]);
+    expect(job.last_refusal).toMatch(/PLAN REFUSED.*westpeek-live is part of the job now/);
   });
 
   it("rule 2: a plan with no per-ask accounting, or with an ask that is neither built nor asked about, is refused", async () => {

@@ -30,7 +30,7 @@ import { dueLine } from "../../shared/intake/dueTime";
 import type { MissingSecret } from "../../shared/work/localJobs";
 import { doneLines } from "../../shared/work/partnerPractices";
 import { practicesForCard, recordPartnerConstraints } from "./partnerConstraints";
-import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, opensWithApproval, readApprovalReply, readAsks, stripLateThreadPrefix, type ApprovalReading, type Ask } from "../../shared/work/approvalReply";
+import { approvedAnswers, askLines, decidedFromAsks, everyAskRecommended, onlyRepliesWeKeep, opensWithApproval, readApprovalReply, readAsks, stripLateThreadPrefix, type ApprovalReading, type Ask } from "../../shared/work/approvalReply";
 import { defaultReadReplyIntent, readReplyIntent, type ReplyIntent, type ReplyIntentReader } from "./replyIntent";
 import { isReplyToOurs } from "./emailThread";
 import { abandonRun, withdrawUntouchedRun } from "../ai/subscriptionSeats";
@@ -60,7 +60,7 @@ import {
   type LocalJobReport,
   type WebPropertyChangePhase,
 } from "../../shared/work/localJobs";
-import { ITEM_STATE, boundHolds, buildProblems, buildRefusalLine, checkedHolds, heldLabel, partnerWrote, planProblems, refusalLine, reviewRuling, splitOffItems } from "../../shared/work/everyAsk";
+import { ITEM_STATE, boundHolds, buildProblems, buildRefusalLine, checkedHolds, heldLabel, partnerWrote, placeholdersInOtherRepos, planProblems, refusalLine, reviewRuling, splitOffItems } from "../../shared/work/everyAsk";
 /** The Mac's spend stop, by its tag (`SPEND_STOP` in scripts/duties/web-property-change.mjs; tests/spendStop.test.ts holds them equal; tests/webPropertyChange.test.ts holds the card). */
 export const SPEND_STOP = "NAMED STOP [SPEND_NEEDS_THE_OWNER]";
 
@@ -503,8 +503,11 @@ export async function previewWaitStillStands(
   if (!card) return { ask: false, released: false, reason: "the card is no longer waiting" };
   if (merged) {
     const reason = "the pull request is already merged, so there is nothing left to approve";
+    const onGitHub = await mergedOnGitHub(env, change, parts);
+    // Their yes is on the record now: the sweep finishes the card (`releaseMergedLandings`), and no person is asked.
+    if (onGitHub && !recordCanTakeMerge(change) && (await recordYesFromChiefsLand(env, row.id, change, parts))) return { ask: false, released: false, reason };
     const { handStuckToChief } = await import("./workSweep");
-    await handStuckToChief(env, card, { employee: "Porter", why: reason, detail: `${urls.join(" ")}: ${reason}. No reminder was sent. Check the change is live, then close the card.`, refusal: null }, now);
+    await handStuckToChief(env, card, { employee: "Porter", why: reason, detail: `${urls.join(" ")}: ${reason}. No reminder was sent. Nothing closes this by itself: once the change is read on the live site, the developer closes it (scripts/ops/developer-close.mjs).`, refusal: null }, now);
     return { ask: false, released: false, reason };
   }
   const reason = "the pull request was closed without merging";
@@ -1037,9 +1040,20 @@ async function refreshQueuedJob(env: Env, card: WebPropertyChangeCard, row: WebP
   await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET job_json = ?2 WHERE id = ?1 AND status = 'QUEUED'").bind(run.id, after).run();
 }
 
+/** His questions told "still open" since the last preview he was sent: the build now starting answers them. */
+async function owedQuestions(env: Env, cardId: string): Promise<string[]> {
+  const rows = await env.WP_OS_DB.prepare(
+    `SELECT DISTINCT json_extract(payload_json, '$.question') AS q FROM event_record
+      WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.question_answered_mid_flow' AND json_extract(payload_json, '$.still_open') = 1
+        AND created_at > COALESCE((SELECT MAX(sent_at) FROM work_card_notice WHERE work_card_id = ?1 AND kind = 'PREVIEW' AND sent = 1 AND cause NOT LIKE 'resend:%'), '')
+      ORDER BY created_at LIMIT 10`,
+  ).bind(cardId).all<{ q: string }>();
+  return (rows.results ?? []).map((r) => `${OWED_QUESTION}"${r.q}"`);
+}
+
 async function withCurrentFilesAndAnswers(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, payload: Record<string, unknown>): Promise<string> {
   const attachments = (await attachmentsFor(env, card.id)).map((a) => ({ id: a.id, filename: a.filename, media_type: a.media_type, bytes: a.bytes, path: `/api/work-cards/${card.id}/attachments/${a.id}` }));
-  const plan = payload.plan && typeof payload.plan === "object" ? { ...(payload.plan as Record<string, unknown>), answers: list(row.answers_json), approved_at: row.plan_approved_at } : payload.plan;
+  const plan = payload.plan && typeof payload.plan === "object" ? { ...(payload.plan as Record<string, unknown>), answers: [...list(row.answers_json), ...(await owedQuestions(env, card.id))], approved_at: row.plan_approved_at } : payload.plan;
   return JSON.stringify({ ...payload, attachments, plan });
 }
 
@@ -1468,7 +1482,7 @@ const NOT_ASKING_YET = `Nothing lands until you say you are ready, as you asked,
  * every one it does not already say.
  */
 export function refusedNotesOf(report: Pick<LocalJobReport, "notes">): string | undefined {
-  const notes = String(report.notes ?? "").replace(/\s*\(cost \$[\d.]+\)\s*$/, "").trim();
+  const notes = onlyRepliesWeKeep(String(report.notes ?? "").replace(/\s*\(cost \$[\d.]+\)\s*$/, "")).trim();
   return notes ? notes.slice(0, 1500) : undefined;
 }
 
@@ -1541,7 +1555,8 @@ export function buildAnswersText(report: Pick<LocalJobReport, "notes" | "items" 
   }
   const notes = String(report.notes ?? "").replace(/\s*\(cost \$[\d.]+\)\s*$/, "").trim();
   if (notes) lines.push("", notes.slice(0, 2500));
-  return lines.length ? lines.join("\n").slice(0, 12000) : null;
+  const text = onlyRepliesWeKeep(lines.join("\n")).trimEnd();
+  return text ? text.slice(0, 12000) : null;
 }
 
 /** "fu_sequoia_taylor" / "sequoia@…" → "Sequoia"; anything else (Porter's own approval) as it is. */
@@ -1974,7 +1989,7 @@ export async function holdUntilAPlanResets(env: Env, card: { id: string; firm_sc
   const seconds = Math.min(Math.max(Math.round(waitSeconds), 60), 7 * 24 * 60 * 60);
   const until = new Date(now.getTime() + seconds * 1000).toISOString();
   const when = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(until));
-  const what = /^NAMED WAIT \[MODEL_MISSING\]/.test(said) ? "The AI program on the Mac could not start" : "Both AI plans (Claude Code and Codex) are out of usage";
+  const what = /^NAMED WAIT \[MODEL_MISSING\]/.test(said) ? "The AI program on the Mac could not start" : /NAMED WAIT \[FIRST_RUN_RATE_LIMITED\]/.test(said) ? "The preview's own request limit is used up" : "Both AI plans (Claude Code and Codex) are out of usage";
   const line = `${what} · ${phase.toLowerCase()} starts again by itself at about ${when} Central`;
   await env.WP_OS_DB.prepare("UPDATE work_card SET waiting_until = ?2, waiting_for = ?3, next_action = ?3 WHERE id = ?1").bind(card.id, until, line).run();
   await appendFinding(env, card.id, `${line}. ${said.slice(0, 600)}`);
@@ -1996,6 +2011,19 @@ export async function holdUntilAPlanResets(env: Env, card: { id: string; firm_sc
  */
 export function stoppedOnPurpose(resolution: string | null | undefined): boolean {
   return /^\s*stopped by (the partner tail|sequoia|the developer|a partner)\b|known-bad input/i.test(resolution ?? "");
+}
+
+/** A plan left work in a registered repo the job does not have: that repo joins the job's parts, and the next PLAN is over all of them. */
+async function addReposToJob(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow, repos: readonly string[]): Promise<void> {
+  const ask = readWebPropertyAsk((await env.WP_OS_DB.prepare("SELECT request_json FROM work_card WHERE id = ?1").bind(card.id).first<{ request_json: string | null }>())?.request_json ?? null);
+  if (!ask || row.target_repo === UNRESOLVED_REPO) return;
+  const registry = await loadRegistry(env);
+  const hosts = (row.property_host ?? "").split(",").map((h) => h.trim());
+  const now = registry.filter((p) => repoNames(row.target_repo).includes(p.repo) && (hosts.includes(p.host) || !row.property_host));
+  const parts = partsFor([...now, ...registry.filter((p) => repos.includes(p.repo))], ask.ask, registry);
+  if (parts.length < 2) return;
+  await openWebPropertyChange(env, { cardId: card.id, ask: { ...ask, target_repo: parts.map((p) => p.repo).join(" + "), property_host: parts.map((p) => p.property_host).join(", "), site: parts.map((p) => p.site).join(", "), property_unresolved: false, parts }, firmScope: card.firm_scope, assumedFrom: row.property_assumed_from });
+  await appendFinding(env, card.id, `The plan left work in ${repos.join(" and ")}, so ${repos.length === 1 ? "that repo is" : "those repos are"} part of this job now: one plan, one PR per repo.`);
 }
 
 /**
@@ -2093,8 +2121,12 @@ export async function applyReport(
   if (report.phase === "PLAN" && report.status === "ok") {
     const shared = await (await import("./driveShares")).driveFilesFor(env, card.id);
     const partnerText = [row.request_text ?? "", row.ask ?? "", ...list(row.answers_json), ...shared.map((f) => f.text ?? "")].join("\n");
-    const problems = planProblems({ partnerText, accounting: report.accounting, asks: report.asks, deferred: report.deferred });
+    const mine = repoNames(row.target_repo);
+    const otherRepos = [...new Set((await loadRegistry(env)).map((p) => p.repo))].filter((r) => !mine.includes(r));
+    const problems = planProblems({ partnerText, accounting: report.accounting, asks: report.asks, deferred: report.deferred, placeholders: report.placeholders, otherRepos });
     if (problems.length) {
+      const added = [...new Set(placeholdersInOtherRepos(report.placeholders, otherRepos).map((x) => x.repo))];
+      if (added.length) await addReposToJob(env, card, row, added);
       const line = refusalLine(problems);
       await recordHistory(env, { ...row, run_history_json: (await readWebPropertyChange(env, card.id))?.run_history_json ?? row.run_history_json }, { run_id: run.id, phase: "PLAN", status: "REFUSED", reason: line.slice(0, 1200) });
       await appendFinding(env, card.id, line);
@@ -2147,6 +2179,8 @@ export async function applyReport(
   }
 
   if (report.status === "failed" && typeof report.waits_seconds === "number") {
+    // The repos of a several-repo BUILD that finished before the wait are recorded, as they are on a failure.
+    if (report.phase === "BUILD" && report.parts?.length) await recordPartReports(env, card.id, report.parts, "BUILD");
     return holdUntilAPlanResets(env, card, report.phase, report.waits_seconds, report.reason ?? "");
   }
 
@@ -2838,7 +2872,76 @@ export function recordCanTakeMerge(row: Pick<WebPropertyChangeRow, "land_approve
   return Boolean(row.land_approved_at || row.forced_by) || (row.publish_ready === 1 && row.preview_only !== 1);
 }
 
+/**
+ * A MERGE MADE OUTSIDE THE CARD, CLOSED ON THE RECORD (27 Dec 2026). A website job waiting for a preview answer whose
+ * PR was merged by hand stayed blocked for good: the merged-landing paths read phase LAND only, and nothing else could
+ * close it. The Worker cannot see whether a change shows on a live site, so it never finishes one by itself: the
+ * developer reads the live site and says what she saw. Every PR must read as merged on GitHub. No approval is written,
+ * no partner is emailed, and a job the database will not record as merged without a yes (0220) stays open.
+ */
+export async function closeMergedOutside(
+  env: Env,
+  cardId: string,
+  verified: string,
+  by: string,
+): Promise<{ ok: true; merge_sha: string | null } | { ok: false; detail: string }> {
+  const card = await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1 AND state = 'BLOCKED' AND held_at IS NULL")
+    .bind(cardId)
+    .first<WebPropertyChangeCard & { kind: string | null }>();
+  if (!card || card.kind !== WEB_PROPERTY_CHANGE_KIND) return { ok: false, detail: "only a blocked website job can be closed this way" };
+  const row = await readWebPropertyChange(env, cardId);
+  if (!row || row.phase !== "BUILD" || row.check_state !== "GREEN" || !row.pr_url) return { ok: false, detail: "this job is not waiting on a built preview" };
+  const parts = await readParts(env, cardId);
+  const merged = await mergedOnGitHub(env, row, parts);
+  if (!merged) return { ok: false, detail: "not every PR of this job reads as merged on GitHub (or one could not be read)" };
+  if (!recordCanTakeMerge(row)) return { ok: false, detail: "this job previews first and no partner yes is recorded, so it cannot be marked finished (0220). It stays open." };
+  const now = new Date().toISOString();
+  const mergeSha = parts.length ? aggregateParts(await recordPartReports(env, cardId, merged as LocalJobPartReport[], "LAND")).merge_sha : (merged[0]?.merge_sha ?? null);
+  await update(env, cardId, { current_run_id: null, merge_sha: mergeSha, landed_at: now, live_proof: `Read on the live site by ${by}: ${verified}` });
+  await appendFinding(env, cardId, `Merged outside this card's approval step, and no partner approval is recorded here. ${by} read the live site: ${verified} Closed with no email to anyone.`);
+  await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE', next_action = NULL, updated_at = ?2 WHERE id = ?1").bind(cardId, now).run();
+  await appendEvent(env, {
+    eventType: "work_card.closed_merged_outside",
+    actorType: "system",
+    actorId: "web_property_change",
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: card.firm_scope,
+    payload: { by, verified, merge_sha: mergeSha },
+  });
+  return { ok: true, merge_sha: mergeSha };
+}
+
 const MERGED_WHY = "the pull request is already merged, so there is nothing left to approve";
+
+/**
+ * THE YES A CHIEF LANDED ON IS THE CARD'S YES (27 Dec 2026). A partner told their chief of staff to land the pull
+ * request; the chief's `land_pr` merged it, and the card stayed at its preview because that yes was never on it. The
+ * door wrote down whose words they were, after checking they wrote them that turn (`chief.land_requested`). It counts
+ * only for this pull request, and only when it came after the build and the preview it would approve; a job over several
+ * repos needs one for each. Anything else is still "no yes on record" and goes to a person.
+ */
+async function recordYesFromChiefsLand(env: Env, cardId: string, row: WebPropertyChangeRow, parts: readonly WebPropertyChangePart[]): Promise<boolean> {
+  const since = [row.check_green_at, row.preview_emailed_at].filter((at): at is string => Boolean(at)).sort().pop();
+  if (!since) return false;
+  let yes: { at: string; partner: string; words: string } | null = null;
+  for (const url of parts.length ? parts.filter((p) => !p.merge_sha).map((p) => p.pr_url) : [row.pr_url]) {
+    const pr = /^https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)$/.exec(url ?? "");
+    const said = pr && (await env.WP_OS_DB.prepare(
+      `SELECT created_at AS at, json_extract(payload_json, '$.partner') AS partner, json_extract(payload_json, '$.words') AS words FROM event_record
+        WHERE event_type = 'chief.land_requested' AND json_extract(payload_json, '$.repo') = ?1 AND json_extract(payload_json, '$.pr') = ?2
+          AND json_extract(payload_json, '$.partner') IS NOT NULL AND created_at > ?3
+        ORDER BY created_at DESC LIMIT 1`,
+    ).bind(pr[1]!, Number(pr[2]), since).first<{ at: string; partner: string; words: string }>());
+    if (!said) return false;
+    // The earliest of them is the time of the approval: it is never dated later than any one yes.
+    if (!yes || said.at < yes.at) yes = said;
+  }
+  if (!yes || !approvingPartner(yes.partner)) return false;
+  await update(env, cardId, { land_approved_at: yes.at, land_approved_by: yes.partner, phase: "LAND" });
+  await appendFinding(env, cardId, `${approvingPartner(yes.partner)!.firstName} told their chief of staff to land this ("${yes.words.slice(0, 200)}"), and it is merged: that yes is recorded here.`);
+  return true;
+}
 
 /**
  * A MERGED PR RELEASES ITS BLOCKED CARD, IN ANY PHASE (26 Dec 2026). Only LAND-phase cards were looked at, so a
@@ -2862,7 +2965,7 @@ export async function releaseMergedLandings(env: Env, now: Date = new Date()): P
     const row = await readWebPropertyChange(env, card.id);
     const merged = row ? await mergedOnGitHub(env, row, await readParts(env, card.id)) : null;
     if (!row || !merged) continue;
-    if (!recordCanTakeMerge(row)) {
+    if (!recordCanTakeMerge(row) && !(await recordYesFromChiefsLand(env, card.id, row, await readParts(env, card.id)))) {
       await handMergedToChief(env, card.id, merged, row.pr_url!, now);
       continue;
     }
@@ -3595,13 +3698,13 @@ async function heldByPartner(env: Env, card: WebPropertyChangeCard, row: WebProp
       continue;
     }
     if (intent?.kind === "QUESTION" || intent?.question) {
-      const answered = await answerMidFlowQuestion(env, card, intent.question ?? body, deps.answerQuestion, writer);
+      const answered = await answerMidFlowQuestion(env, card, intent.question ?? body, deps.answerQuestion, writer, Boolean(intent.changes));
       if (runCurrent && intent.changes) {
         // Answered by email just now; his changes wait for the build that is current, never vanish beside it.
         await ack(KEPT_FOR_NEXT_BUILD);
         continue;
       }
-      await ack(`Answered by email: ${answered.slice(0, 200)}${intent.changes ? " Your instructions are carried into the build." : " The work carries on with the recommendations."}`);
+      await ack(`${isStillOpen(answered) ? "Told by email" : "Answered by email"}: ${answered.slice(0, 200)}${intent.changes ? " Your instructions are carried into the build." : " The work carries on with the recommendations."}`);
       if (intent.changes) await update(env, card.id, { answers_json: JSON.stringify([...list(row.answers_json), intent.changes.slice(0, PARTNER_ANSWER_MAX)]) });
       if (atPreview && intent.changes) {
         rebuildWith = joinWords(rebuildWith, intent.changes);
@@ -3754,7 +3857,63 @@ async function alreadyAnswered(env: Env, card: WebPropertyChangeCard, question: 
   return Boolean(r?.hit);
 }
 
-async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, question: string, answerQuestion: QuestionAnswerer | undefined, asker: Partner | null = answerer(card)): Promise<string> {
+/** A question nobody has answered yet: what the partner is told, and how the card's records tell it from an answer. */
+export const QUESTION_STILL_OPEN = "I don't have a sure answer to that yet, so your question is still open. I'll answer it with the next preview.";
+/** The same open question when no further build is coming: no preview will answer it, so a chief of staff does, by email. */
+export const QUESTION_OPEN_NO_BUILD = "I don't have a sure answer to that yet, so your question is still open. We are finding out, and the answer will come to you by email.";
+export const isStillOpen = (answered: string): boolean => answered === QUESTION_STILL_OPEN || answered === QUESTION_OPEN_NO_BUILD;
+/**
+ * WILL A BUILD STILL CARRY HIS QUESTION? (27 Dec 2026) A plan still to be built, a queued build (its job is refreshed)
+ * or an owed rebuild does. A build the Mac already claimed, a preview that waits, or a landing does not.
+ */
+async function buildStillComing(env: Env, row: WebPropertyChangeRow | null): Promise<boolean> {
+  if (!row || row.phase === "PLAN") return true;
+  if (row.phase !== "BUILD") return false;
+  if (row.refresh_intent) return true;
+  const run = row.current_run_id ? await readRun(env, row.current_run_id) : null;
+  return run?.status === "QUEUED" || (run?.status !== "CLAIMED" && !row.preview_url);
+}
+
+/**
+ * A QUESTION NO BUILD WILL ANSWER GOES TO A NAMED OWNER (27 Dec 2026): his chief of staff (Walker, then Wren for
+ * Scooter; Wren for Sequoia), with his exact words. A hand-off turn may answer him and change nothing: no approval, no
+ * landing. Once per question per reply. False when nobody can take it.
+ */
+export async function handQuestionToChief(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow | null, question: string): Promise<boolean> {
+  const asked = question.slice(0, 400);
+  const had = await env.WP_OS_DB.prepare(
+    "SELECT 1 AS hit FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.question_handed_to_chief' AND json_extract(payload_json, '$.question') = ?2 AND created_at >= ?3 LIMIT 1",
+  ).bind(card.id, asked, card.block_answered_at ?? "").first<{ hit: number }>();
+  if (had) return true;
+  const { stuckChiefFor, sweepIdentity } = await import("./workSweep");
+  const { fileChiefTurn } = await import("./partnerSession");
+  const first = stuckChiefFor({ kind: card.kind, requested_by_email: card.requested_by_email });
+  const who = (card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner";
+  const words = [
+    `A PARTNER'S QUESTION NOBODY HAS ANSWERED, yours to answer. ${who} asked on "${card.title.slice(0, 120)}" (${card.id}). The exact words:`,
+    `"${question.slice(0, 2000)}"`,
+    `Porter had no sure answer and said the answer comes by email. No further build is coming, so no preview will carry it.${row?.preview_url ? ` The preview: ${row.preview_url}` : ""}`,
+    `Do this: find the answer (the card, its pull request, the preview), then send it to ${who} with tell_partner, saying only what you have checked. If you cannot answer it, tell the developer. This approves nothing: the job and its preview stay as they are.`,
+  ].join("\n\n");
+  for (const chief of first === "aie_walker" ? ["aie_walker", "aie_wren"] : ["aie_wren"]) {
+    try {
+      const turn = await fileChiefTurn(env, sweepIdentity(card.firm_scope), chief, "SCHEDULE", words.slice(0, 4000), card.firm_scope, `Answer a question: ${card.title}`.slice(0, 120), { from: PORTER_ID, fromCard: null, askedBy: null });
+      await appendEvent(env, { eventType: "work_card.question_handed_to_chief", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { question: asked, to: chief, chief_card: turn.card } });
+      return true;
+    } catch (err) {
+      console.error("open question: not handed", chief, err);
+    }
+  }
+  return false;
+}
+
+/** How the owed question is handed to the next build, whose `answers` lead the next preview. */
+export const OWED_QUESTION = "A QUESTION STILL OWED TO HIM (answer it in `answers`): ";
+/** THE FALLBACK ONLY, when no model read the question: does it ask where the work stands or where to see it? Pure. */
+export function asksWhereItStands(question: string): boolean {
+  return /\bwhere\b[^.?!]{0,60}\b(?:is|are)\s*(?=\?|$)|\b(?:where (?:is|are|can|do|does|did|will|should|would)|links?|urls?|see (?:it|this|that|them)|status|progress|eta|how far|how (?:is|'s) (?:it|this|that) (?:going|coming)|(?:is|are|was) (?:it|this|that|they|everything|the \w+(?: \w+)?) (?:ready|done|finished|live|up|built|published)|when (?:is|are|will|can|do|does) (?:it|this|that|they|we|i|you|the (?:site|page|preview|build|change|changes))|(?:any|an) update)\b/i.test(question);
+}
+async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, question: string, answerQuestion: QuestionAnswerer | undefined, asker: Partner | null = answerer(card), changesRide = false): Promise<string> {
   // The answer goes to the partner who asked the question, whoever asked for the job (13 Dec 2026).
   if (asker) card = { ...card, requested_by_email: asker.email };
   if (await alreadyAnswered(env, card, question)) return "Already answered by email on this job's thread.";
@@ -3768,15 +3927,25 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
   );
   const known = Boolean(routed.confident && routed.answer);
   // The card answers before anyone is asked: what it records is the answer when Porter has none of his own.
-  const fromCard = !known && standing.length > 0;
+  // It is the answer to a question about where the work stands, and to one naming a built page (27 Dec 2026): "How would you recognise a returning visitor?" was answered
+  // with the preview link. Any other question stays open, said so, and is owed; where things stand is printed below it.
+  const page = Boolean(standing[0]?.includes(" page on the preview is at "));
+  // Whether he asked where it stands is the model's reading. Words are read only when no model reading exists (the model
+  // is down or its reply unreadable), so "where can I see it?" still gets the card's link and never "still open".
+  const fromCard = !known && standing.length > 0 && (page || (routed.asksWhereItStands ?? asksWhereItStands(question)));
+  const open = !known && !fromCard && standing.length > 0;
+  const row = await readWebPropertyChange(env, card.id);
+  const noBuild = open && !changesRide && !(await buildStillComing(env, row));
+  const handed = noBuild && (await handQuestionToChief(env, card, row, question));
   const answer = known
     ? routed.answer!
     : fromCard
       ? `Here is where it stands. ${standing[0]}`
+      : open
+      ? noBuild ? QUESTION_OPEN_NO_BUILD : QUESTION_STILL_OPEN
       : "Good question — I don't know that one for certain, so I've passed it to Sequoia rather than guess. The work carries on with my recommendations in the meantime; nothing goes live until you approve the preview.";
-  const row = await readWebPropertyChange(env, card.id);
-  const sent = await sendQuestionAnswer(env, card, question, { ...routed, employeeName: routed.employeeName ?? PORTER_NAME, answer }, standing.length || !row ? standing : [jobPhaseLine(row)]);
-  if (!known && !fromCard) {
+  const sent = await sendQuestionAnswer(env, card, question, { ...routed, employeeName: routed.employeeName ?? PORTER_NAME, answer }, standing.length || !row ? standing : [jobPhaseLine(row)], open);
+  if (!known && !fromCard && (!open || (noBuild && !handed))) {
     // "PASSED TO SEQUOIA" MEANS SHE IS TOLD WHERE SHE READS: an email on the card, not only a line in the app
     // (13 Nov 2026: the in-app notice alone reached nobody). The partner named by the registry, never typed here.
     await tellPartner(env, {
@@ -3784,7 +3953,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       cardId: card.id,
       to: PREVIEW_PARTNER,
       label: "A question Porter could not answer",
-      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know and told him it was passed to you. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
+      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know and told him ${open ? "the answer would come by email" : "it was passed to you"}. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
       subjectTail: "question",
     });
     await notifyQuietly(env, {
@@ -3798,7 +3967,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       dedupeKey: `work_card:${card.id}:question:${question.slice(0, 40)}`,
     });
   }
-  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : "Porter could not answer with confidence; Sequoia was told"}${sent.sent ? ", by email on the card's thread" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
+  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? `not answered: told it is still open, ${handed ? "handed to the chief of staff to answer" : noBuild ? "Sequoia was told" : "it comes with the next preview"}` : "Porter could not answer with confidence; Sequoia was told"}${sent.sent ? ", by email on the card's thread" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
   await appendEvent(env, {
     eventType: "work_card.question_answered_mid_flow",
     actorType: "ai_employee",
@@ -3806,7 +3975,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
-    payload: { question: question.slice(0, 400), confident: routed.confident, sent: sent.sent, sent_reason: sent.reason, ai_run_id: routed.aiRunId },
+    payload: { question: question.slice(0, 400), confident: routed.confident, ...(open ? { still_open: true } : {}), sent: sent.sent, sent_reason: sent.reason, ai_run_id: routed.aiRunId },
   });
   return answer;
 }
@@ -4275,6 +4444,7 @@ async function sendQuestionAnswer(
   senderMessage: string,
   routed: QuestionAnswerResult,
   standing: readonly string[] = [],
+  stillOpen = false,
 ): Promise<{ sent: boolean; reason: string; failed?: boolean }> {
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   const partner = to ? partnerByEmail(to) : null;
@@ -4298,12 +4468,13 @@ async function sendQuestionAnswer(
    */
   const tickedByFirmUserId = card.preview_owner_id ?? PREVIEW_PARTNER.firmUserId;
 
+  const subject = `${stillOpen ? "your question is still open" : "answered"} — ${asked.slice(0, 60)}`;
   const out = await sendOrPreview(env, {
     kind: "request_result",
     to,
     email: {
       employee: routed.employeeName,
-      what: `answered — ${asked.slice(0, 60)}`,
+      what: subject,
       tldr: routed.answer.slice(0, 300),
       sections: [
         { label: "What you asked", bullets: [senderMessage.replace(/\s+/g, " ").trim().slice(0, 300) || asked] },
@@ -4322,7 +4493,7 @@ async function sendQuestionAnswer(
     cardAsked: cardAsked,
     tickedByFirmUserId: tickedByFirmUserId,
     requestedByEmail: to,
-    what: `answered — ${asked.slice(0, 60)}`,
+    what: subject,
     replyOnThread,
   });
   return { sent: out.sent, reason: out.reason };
@@ -4404,13 +4575,13 @@ async function previewByFirstRead(env: Env, card: WebPropertyChangeCard, row: We
   const questions = read.messageId ? await firstReadQuestions(env, read.messageId) : [];
   if (kind === "change") {
     if (decisionResolutionIn(answer)) return null;
-    if (questions.length) await answerMidFlowQuestion(env, card, questions.join("\n"), answerQuestion);
+    if (questions.length) await answerMidFlowQuestion(env, card, questions.join("\n"), answerQuestion, undefined, true);
     return requestRebuild(env, card, row, "CHANGES", answer, rules);
   }
   if (kind === "question") {
-    await answerMidFlowQuestion(env, card, questions.length ? questions.join("\n") : answer, answerQuestion);
-    await appendFinding(env, card.id, `After the preview, ${by?.email ?? "a partner"} asked a question; answered by email. The same preview waits for a positive reply — nothing lands until then.`);
-    return waitOnPreview(env, card, row, rules, "Question answered. ");
+    const open = isStillOpen(await answerMidFlowQuestion(env, card, questions.length ? questions.join("\n") : answer, answerQuestion));
+    await appendFinding(env, card.id, `After the preview, ${by?.email ?? "a partner"} asked a question; ${open ? "it is still open" : "answered by email"}. The same preview waits for a positive reply — nothing lands until then.`);
+    return waitOnPreview(env, card, row, rules, open ? "Question still open. " : "Question answered. ");
   }
   await appendFinding(env, card.id, `After the preview: "${answer.slice(0, 200)}" — the first read found nothing asked; nothing lands.`);
   return waitOnPreview(env, card, row, rules);
@@ -4855,17 +5026,17 @@ export async function runWebPropertyChangeCard(
         const approves = freeIntent.source === "MODEL" ? Boolean(freeIntent.approves) : opensWithApproval(answer);
         if (freeIntent.kind === "STOP") return holdCard(env, card, row, answer);
         if (freeIntent.kind === "QUESTION") {
-          await answerMidFlowQuestion(env, card, freeIntent.question ?? answer, answerQuestion);
+          const open = isStillOpen(await answerMidFlowQuestion(env, card, freeIntent.question ?? answer, answerQuestion, undefined, Boolean(freeIntent.changes)));
           if (freeIntent.changes) return requestRebuild(env, card, row, "CHANGES", freeIntent.changes, rules, { approvedToLand: approves });
-          await appendFinding(env, card.id, `After the preview, ${by?.email ?? "a partner"} asked a question; answered by email. The same preview waits for a positive reply — nothing lands until then.`);
-          return waitOnPreview(env, card, row, rules, "Question answered. ");
+          await appendFinding(env, card.id, `After the preview, ${by?.email ?? "a partner"} asked a question; ${open ? "it is still open" : "answered by email"}. The same preview waits for a positive reply — nothing lands until then.`);
+          return waitOnPreview(env, card, row, rules, open ? "Question still open. " : "Question answered. ");
         }
         /*
          * A QUESTION RIDING ON CHANGES IS STILL ANSWERED (18 Nov 2026, wc_c548d043). Scooter sent case studies to add
          * and asked "what's needed on your side to point that domain at the new site?"; the reader read it CONTINUE
          * with the question beside the changes, and only a QUESTION reply was ever answered: his question was dropped.
          */
-        if (freeIntent.question) await answerMidFlowQuestion(env, card, freeIntent.question, answerQuestion);
+        if (freeIntent.question) await answerMidFlowQuestion(env, card, freeIntent.question, answerQuestion, undefined, Boolean(freeIntent.changes));
         /*
          * "APPROVED. PLEASE PUBLISH …" IS HIS LANDING APPROVAL (19 Nov 2026, wc_c548d043). Scooter approved the preview
          * and restated what to publish; the reader carried that as changes, the approved preview was rebuilt, and the

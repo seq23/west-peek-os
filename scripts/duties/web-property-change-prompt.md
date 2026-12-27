@@ -201,7 +201,9 @@ is read; a failure means the partner is not sent the preview, and the build is r
   be paid?": each is one `{ "question": "<his words>", "answer": "<the answer>" }` row in the BUILD result,
   from every email and reply on the card. `answers` leads what the partner reads; `proof` is never shown to
   him, so an answer written only in `proof` never reaches him. A question you cannot answer yet still
-  gets a row saying what the answer waits on.
+  gets a row saying what the answer waits on. An answer on the card marked "A QUESTION STILL OWED TO HIM" is one.
+- **Offer only replies the OS can carry out**: "approved", "publish", "preview", "changes: …", "stop". Everything in
+  a job goes live together, on the approval of its preview. Never offer a reply that would publish one part alone.
 - **Several asks in one email → one line per item.** Fill `items` in the BUILD/LAND result:
   `[{ "item": "…", "state": "done" | "partial" | "not_done", "note": "…" }]`; partial completion
   is stated per item, never averaged into "done".
@@ -265,6 +267,11 @@ tagline to X") is a whole request.
    page or image by URL (`curl`/`wget` into `PACKAGE_DIR/fetched/`, and record the source URL in
    a `SOURCES.md` beside it), read a linked public doc, look at the live site, compare two pages.
    Never invent an asset you could have fetched, and never fetch one you were not asked for.
+   **Read every page the request links to with the READ_PAGE command** (given above), not curl: a demo or
+   an app draws its words by script, and curl gets an empty page. When it has steps ("Next", tabs, a demo
+   to click through), add `--click "<name>"` for each until you have seen them all. Say in the plan, per
+   link, what was on the screen at each step, quoting its words. If it says NOT READ, the plan says so and
+   what it means for the work; never plan as if you had seen it.
 3. **Rights and reach — the policy, not your judgement:**
    - An asset from the partners' OWN properties (westpeek.ventures, westpeekproductions.com,
      joinwestpeek.com, their Drive, their attachments), or a featured company's own asset from its
@@ -332,6 +339,9 @@ tagline to X") is a whole request.
    portfolio grid on the ventures home page>" }`. The OS emails that list with how to send each one
    (the Drive folder, or attached to a reply) — you never write that request into the plan yourself.
    Only what is truly absent from the manifest AND the attachments is missing.
+   **Work in another repo is never a placeholder.** When an ask needs a registered repo this job does not have, name
+   the repo and the work in `placeholders` ("Approval screen (<repo>, separate repo)"): the OS refuses that plan, adds
+   the repo to the job and plans it again over both.
 6. Do NOT edit the repo in this phase.
 7. Write `RESULT_PATH`:
    ```json

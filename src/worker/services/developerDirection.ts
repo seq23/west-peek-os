@@ -14,6 +14,8 @@ import { partnerActionEmail } from "../../shared/email/partnerAction";
 import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
 import { approverNamedIn } from "../../shared/work/partnerOwnership";
+import { clearCopiedCc } from "./ccPartners";
+import { stripLateThreadPrefix } from "../../shared/work/approvalReply";
 
 /**
  * THE DEVELOPER MAY DIRECT ANY JOB (owner ruling, 13 Nov 2026, #363; migration 0301).
@@ -76,6 +78,36 @@ export function isWorkInstruction(text: string | null | undefined): boolean {
   return readApprovalReply(text).kind === "CHANGES";
 }
 
+/** The one person the Mac's developer doors speak for, or the refusal to send back. */
+async function developerAtTheDoor(env: Env): Promise<Director | Response> {
+  const dev = await env.WP_OS_DB.prepare(
+    "SELECT fu.id FROM firm_user fu JOIN firm_user_role fur ON fur.firm_user_id = fu.id JOIN role r ON r.id = fur.role_id WHERE r.key = ?1 AND fu.status = 'ACTIVE' ORDER BY fu.id",
+  )
+    .bind(DEVELOPER_ROLE)
+    .all<{ id: string }>();
+  const holders = dev.results ?? [];
+  if (holders.length !== 1) return json({ error: "no_developer", detail: `${holders.length} people hold the developer role; this door speaks for exactly one` }, { status: 409 });
+  const director = await developerDirector(env, `${TAIL_PREFIX}${holders[0]!.id}`);
+  return director ?? json({ error: "no_developer", detail: "the developer is not a partner on the registry" }, { status: 409 });
+}
+
+/**
+ * POST /api/work-cards/:id/developer-close { verified } — A website job whose PR was merged by hand is closed with what
+ * was read on the live site (`closeMergedOutside`). The Mac's own identity only; it approves nothing and emails nobody.
+ */
+export async function handleDeveloperClose(ctx: RouteContext): Promise<Response> {
+  if (ctx.identity?.email.toLowerCase() !== SUBSCRIPTION_CLAIMER_EMAIL) return json({ error: "forbidden", detail: "this door is the Mac's own identity only" }, { status: 403 });
+  const body = (await ctx.request.json().catch(() => null)) as { verified?: unknown } | null;
+  const verified = typeof body?.verified === "string" ? body.verified.trim().slice(0, 1000) : "";
+  if (verified.length < 20) return json({ error: "invalid_input", detail: "verified is required: which live page was read and what was seen there" }, { status: 400 });
+  const director = await developerAtTheDoor(ctx.env);
+  if (director instanceof Response) return director;
+  const { closeMergedOutside } = await import("./webPropertyChange");
+  const closed = await closeMergedOutside(ctx.env, ctx.params.id ?? "", verified, director.label);
+  if (!closed.ok) return json({ error: "not_closed", detail: closed.detail }, { status: 409 });
+  return json({ ok: true, card_id: ctx.params.id, merge_sha: closed.merge_sha, closed_as: director.label });
+}
+
 /**
  * POST /api/work-cards/:id/developer-changes { changes } — THE TAIL DOOR. The Mac's own service
  * identity only. It speaks for the developer and for nobody else, and only in work instructions:
@@ -101,15 +133,8 @@ export async function handleDeveloperChanges(ctx: RouteContext): Promise<Respons
   const text = `changes: ${words}`;
   if (!isWorkInstruction(text)) return json({ error: "not_a_work_instruction", detail: "the words do not read as a work instruction" }, { status: 400 });
 
-  const dev = await ctx.env.WP_OS_DB.prepare(
-    "SELECT fu.id FROM firm_user fu JOIN firm_user_role fur ON fur.firm_user_id = fu.id JOIN role r ON r.id = fur.role_id WHERE r.key = ?1 AND fu.status = 'ACTIVE' ORDER BY fu.id",
-  )
-    .bind(DEVELOPER_ROLE)
-    .all<{ id: string }>();
-  const holders = dev.results ?? [];
-  if (holders.length !== 1) return json({ error: "no_developer", detail: `${holders.length} people hold the developer role; this door speaks for exactly one` }, { status: 409 });
-  const director = await developerDirector(ctx.env, `${TAIL_PREFIX}${holders[0]!.id}`);
-  if (!director) return json({ error: "no_developer", detail: "the developer is not a partner on the registry" }, { status: 409 });
+  const director = await developerAtTheDoor(ctx.env);
+  if (director instanceof Response) return director;
 
   const card = await ctx.env.WP_OS_DB.prepare("SELECT id, kind, state, firm_scope FROM work_card WHERE id = ?1").bind(cardId).first<{ id: string; kind: string | null; state: string; firm_scope: string }>();
   if (!card) return json({ error: "not_found" }, { status: 404 });
@@ -141,6 +166,7 @@ export async function handleDeveloperChanges(ctx: RouteContext): Promise<Respons
     });
     return json({ ok: true, card_id: card.id, recorded_as: director.label, reopened: true, at });
   }
+  if (card.state === "DONE" && card.kind === WEB_PROPERTY_CHANGE_KIND) return followUpBuild(ctx, card.id, words, text, director);
   if (card.kind !== WEB_PROPERTY_CHANGE_KIND) return json({ error: "unsupported", detail: "this door directs website jobs and reopens a finished reworkable note; other kinds take a note on the card" }, { status: 409 });
   if (card.state !== "BLOCKED") {
     /*
@@ -196,6 +222,61 @@ export async function handleDeveloperChanges(ctx: RouteContext): Promise<Respons
     payload: { for: director.partner.firmUserId, via: "partner tail (Claude)", entered_by: ctx.identity.email, words: text, at },
   });
   return json({ ok: true, card_id: card.id, recorded_as: director.label, at });
+}
+
+/**
+ * HER INSTRUCTION ON A FINISHED WEBSITE JOB OPENS A FOLLOW-UP BUILD (27 Dec 2026). A merged job has no build left to
+ * direct, so this door refused it, and a partner reply dropped at a hand-back could not be put back in by any door. It now
+ * opens one linked card for the same employee on the same site, as a partner's reply on a closed site card does. The
+ * finished card stays DONE. The follow-up is asked for by the developer, so no partner is emailed about words they did not
+ * write; nothing in the words pre-approves or forces it, and it stops at a preview like every job. The same words sent
+ * twice are one build. On a job over several repos it covers the sites the words name, or all of them when they name none.
+ */
+async function followUpBuild(ctx: RouteContext, cardId: string, words: string, text: string, director: Director): Promise<Response> {
+  const env = ctx.env;
+  const before = await env.WP_OS_DB.prepare(
+    "SELECT json_extract(payload_json, '$.follow_up_card') AS id FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.directed_by_developer' AND json_extract(payload_json, '$.words') = ?2 AND json_extract(payload_json, '$.follow_up_card') IS NOT NULL LIMIT 1",
+  ).bind(cardId, text).first<{ id: string }>();
+  if (before) return json({ ok: true, card_id: cardId, recorded_as: director.label, follow_up_card: before.id, already_open: true });
+  const { assignCard } = await import("./employeeWork");
+  const { openWebPropertyChange, readParts, readWebPropertyChange, PORTER_ID, UNRESOLVED_REPO } = await import("./webPropertyChange");
+  const { loadRegistry } = await import("./webPropertyRegistry");
+  const { parseWebPropertyAsk } = await import("../../shared/intake/webPropertyChange");
+  const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(cardId).first<Parameters<typeof assignCard>[1]>())!;
+  const row = await readWebPropertyChange(env, cardId);
+  const parts = await readParts(env, cardId);
+  const repos = parts.length ? parts.map((p) => p.repo) : row && row.target_repo !== UNRESOLVED_REPO ? [row.target_repo] : [];
+  const registry = await loadRegistry(env);
+  const sites = registry.filter((p) => repos.includes(p.repo) && (parts.length ? true : !row?.property_host || row.property_host.split(", ").includes(p.host)));
+  const missing = repos.filter((r) => !sites.some((p) => p.repo === r));
+  if (!sites.length || missing.length) return json({ error: "no_site", detail: `the finished job's site is not on the registry (${missing.join(", ") || "none recorded"}), so no follow-up can be opened` }, { status: 409 });
+  const said = parseWebPropertyAsk("", words, sites);
+  const named = said?.parts?.length ? said.parts.map((p) => p.repo) : said?.target_repo ? [said.target_repo] : [];
+  const title = card.title.replace(/^From [^:]+@[^:]+:\s*/i, "");
+  const parsed = parseWebPropertyAsk(title, words, registry, null, named.length ? sites.filter((p) => named.includes(p.repo)) : sites)!;
+  // The words whole, and never an approval or a force: those are read only from a partner's own request.
+  const ask = { ...parsed, ask: words, pre_approval: null, force: null, site_from: "READ" as const, ...(parsed.parts ? { parts: parsed.parts.map((p) => ({ ...p, ask: words })) } : {}) };
+  const owner = card.owner_id ?? PORTER_ID;
+  const handed = await assignCard(env, { ...card, requested_by_email: director.partner.email }, { id: "system", name: "West Peek OS" }, owner, `Follow-up build on ${ask.property_host}, from the finished job ${cardId}: ${words}`, { title: `Follow-up: ${title}` });
+  if (!handed.ok) return json({ error: "not_recorded", detail: `the follow-up could not be opened: ${handed.reason}` }, { status: 409 });
+  // The hand-off copies the finished job's request, its parts and whom it copied in; this build has its own.
+  await env.WP_OS_DB.prepare("DELETE FROM web_property_change_part WHERE work_card_id = ?1").bind(handed.cardId).run();
+  await clearCopiedCc(env, handed.cardId);
+  await openWebPropertyChange(env, { cardId: handed.cardId, ask, firmScope: card.firm_scope });
+  const at = new Date().toISOString();
+  await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
+    .bind(cardId, `${director.label}, ${at}: a follow-up build is open as work card ${handed.cardId}. This card stays finished.`)
+    .run();
+  await appendEvent(env, {
+    eventType: "work_card.directed_by_developer",
+    actorType: "firm_user",
+    actorId: ctx.identity!.id,
+    objectType: "work_card",
+    objectId: cardId,
+    firmScope: card.firm_scope,
+    payload: { for: director.partner.firmUserId, via: "partner tail (Claude)", entered_by: ctx.identity!.email, words: text, follow_up_card: handed.cardId, at },
+  });
+  return json({ ok: true, card_id: cardId, recorded_as: director.label, follow_up_card: handed.cardId, at });
 }
 
 /**
@@ -550,7 +631,25 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
         `SELECT id FROM inbound_message WHERE work_card_id = ?1 AND received_at >= ?2 AND id IN (${covers.map((_, i) => `?${i + 3}`).join(", ")})`,
       ).bind(card.id, card.held_at ?? "", ...covers).all<{ id: string }>()).results ?? []).map((r) => r.id)
     : [];
-  const uncovered = Math.max(0, Number(during) - covered.length);
+  /*
+   * A REPLY KEPT FOR THE NEXT BUILD JUST BEFORE THE TAKEOVER IS STILL OWED (27 Dec 2026). It was read while a build ran,
+   * so it is not "filed during the takeover", and an all-done hand-back closed the card over it. It counts like any other
+   * reply unless `covers` names its email, matched through the steer that email filed (same Message-ID, same words).
+   */
+  const { KEPT_FOR_NEXT_BUILD } = await import("./webPropertyChange");
+  const kept = (await env.WP_OS_DB.prepare("SELECT id, body FROM work_card_note WHERE work_card_id = ?1 AND response = ?2").bind(card.id, KEPT_FOR_NEXT_BUILD).all<{ id: string; body: string }>()).results ?? [];
+  const answeredWords = kept.length && covers.length
+    ? ((await env.WP_OS_DB.prepare(
+        `SELECT s.body FROM inbound_message m JOIN work_steer s ON s.message_id = m.message_id AND s.from_card_id = m.work_card_id WHERE m.work_card_id = ?1 AND m.id IN (${covers.map((_, i) => `?${i + 2}`).join(", ")})`,
+      ).bind(card.id, ...covers).all<{ body: string }>()).results ?? []).map((r) => r.body.trim())
+    : [];
+  // A late-thread note keeps the first 3,800 characters of the words the steer holds whole.
+  const keptAnswered = kept.filter((n) => {
+    const said = stripLateThreadPrefix(n.body);
+    return answeredWords.some((w) => w === said.text.trim() || (said.late && said.text.length > 3000 && w.startsWith(said.text.trim())));
+  });
+  const keptOwed = kept.length - keptAnswered.length;
+  const uncovered = Math.max(0, Number(during) - covered.length) + keptOwed;
   const close = input.allDone && uncovered === 0;
   const noteId = `wcn_${crypto.randomUUID()}`;
   const partner = (card.requested_by_email ?? "").split("@")[0] || "the partner";
@@ -628,6 +727,8 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
         .bind(card.id, now, "Answered by the developer's work during the takeover.", card.held_at ?? "", noteId),
     );
   }
+  // A kept reply the developer names as answered is put away, so no later build takes its words up.
+  for (const n of keptAnswered) stmts.push(env.WP_OS_DB.prepare("UPDATE work_card_note SET response = ?2 WHERE id = ?1").bind(n.id, "Answered by the developer's work during the takeover."));
   // One batch: a refused UPDATE leaves no orphan note behind. A row rule that refuses it (a trigger's RAISE) is a
   // 409 naming that rule, never a 500: the developer sees what the record still needs.
   try {
@@ -637,7 +738,7 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
     if (refused) return { ok: false, status: 409, error: "refused_by_record", detail: missingParts.length ? `${refused}; give the merged PR for ${missingParts.join(", ")} too (landed.parts, or --also on the script)` : refused };
     throw e;
   }
-  await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
+  await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), replies_kept: kept.length, covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
   const told = landed ? await tellRequesterItIsLive(env, card, landed) : null;
   return { ok: true, card_id: card.id, state, ...(told ? { partner_email: told } : {}), detail: words };
 }

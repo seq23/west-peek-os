@@ -121,6 +121,40 @@ export function readApprovalReply(text: string | null | undefined): ApprovalRead
   return { kind: "ANSWERS", text: trimmed };
 }
 
+/**
+ * ONLY REPLIES THE WORKER CAN CARRY OUT ARE OFFERED (27 Dec 2026). A build's answers told a partner "reply 'publish part A
+ * now' and it goes live on its own": no such step exists, so the reply only queued a rebuild of everything. A sentence
+ * that offers a quoted reply to put something live is dropped unless the quoted words are, whole, one of the words
+ * `readApprovalReply` acts on; one plain line says what is true instead. Pure.
+ */
+export const LIVE_TOGETHER = "Everything in this job goes live together, when you approve the preview.";
+const OFFERS_A_REPLY = /\b(?:reply|respond|answer|say|write|send|text|email)\b[^"“”‘’'.!?]{0,60}(?:"([^"]+)"|“([^”]+)”|‘([^’]+)’|(?<![a-z])'([^'\n]+)'(?![a-z]))/gi;
+const PUTS_LIVE = /\b(?:publish\w*|go(?:es)? live|live|land(?:s|ed)?|launch\w*|ship\w*|deploy\w*|release\w*|on its own|by itself)\b/i;
+export function onlyRepliesWeKeep(text: string): string {
+  let dropped = false;
+  const kept = text.split("\n").map((line) => {
+    // Split after sentence ends only, so every kept sentence stays exactly as written.
+    const sentences = line.split(/(?<=[.!?]["”’']?)\s+(?=[A-Z"“•])/);
+    const ok = sentences.filter((s) => {
+      return ![...s.matchAll(OFFERS_A_REPLY)].some((m) => {
+        const phrase = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
+        const after = s.slice(m.index + m[0].length);
+        // The reply itself asks to publish, or the sentence promises it: 'X' and it goes live. A question or a request
+        // for a fact that only mentions going live ("send the number before it goes live") is never dropped.
+        const promises = PUTS_LIVE.test(phrase) || (/^[\s,]*(?:and|to|then)\b/i.test(after) && PUTS_LIVE.test(after));
+        return promises && readApprovalReply(phrase).kind === "ANSWERS";
+      });
+    });
+    if (ok.length === sentences.length) return line;
+    const said = dropped ? "" : LIVE_TOGETHER;
+    dropped = true;
+    // A dropped first sentence of an answer keeps the question it belongs to.
+    const lead = ok.includes(sentences[0]!) ? "" : (/^• Answered: ".*?" — /.exec(sentences[0]!)?.[0] ?? "");
+    return `${lead}${[...ok, said].filter(Boolean).join(" ")}`;
+  });
+  return kept.join("\n");
+}
+
 /** "changes: swap the logo" → "swap the logo". The instructions without their prefix. Pure. */
 export function changesTextOf(text: string): string {
   const t = text.trim();

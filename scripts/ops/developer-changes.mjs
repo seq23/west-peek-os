@@ -7,7 +7,8 @@
  * service token, from the vault, never a command line). The Worker records it as "<developer>
  * (developer), through the partner tail (Claude)" with the words and the time, and refuses anything
  * that reads as an approval, a publish, a preview request or a force
- * (src/worker/services/developerDirection.ts). The job must be waiting at its preview.
+ * (src/worker/services/developerDirection.ts). The job must be waiting at its preview,
+ * or finished: a DONE website job opens one linked follow-up build, named in the result as follow_up_card.
  *
  *   npm run -s vault:run -- node scripts/ops/developer-changes.mjs wc_… --changes "what to build or change"
  *   (or --changes-file <path>)

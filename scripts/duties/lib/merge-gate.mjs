@@ -113,6 +113,11 @@ export async function landWithTheYes({ run, state, ask, gate, stopLine = "NAMED 
   const after = await state();
   const said = gate();
   if (out.ok && after?.state === "MERGED" && after.sha) return { ok: true, output: out.output, merge_sha: after.sha };
+  // A MERGE IS NEVER REPORTED AS A FAILED LANDING (note 7037693b). `land` still runs on a merged PR, because it deploys
+  // where the repo needs it; when it stops after the merge, the live check decides and is told what land did not finish.
+  if (after?.state === "MERGED" && after.sha) {
+    return { ok: true, merge_sha: after.sha, output: `${out.output ?? ""}\nTHE PR IS MERGED, BUT ~/bin/land DID NOT FINISH: ${out.tail ?? "no reason printed"}\nThe change may not be deployed. Report ok only if the live pages show it; otherwise say what is missing.` };
+  }
   const refused = said && said.may === false && after?.state !== "MERGED";
   const why = refused ? `${said.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} ${mergeFact(after)}: ${said.why}` : out.ok ? `after land, GitHub says the PR is ${after?.state ?? "unreadable"} with no merge commit` : `~/bin/land stopped: ${out.tail}`;
   return { ok: false, reason: why };
