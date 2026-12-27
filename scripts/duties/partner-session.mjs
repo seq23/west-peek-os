@@ -74,7 +74,7 @@ export function buildSessionPrompt(job, promptText, paths) {
       : []),
     ...(answers.length ? ["", "THE PARTNER’S ANSWERS TO YOUR QUESTIONS (oldest first):", ...answers.map((a, i) => `${i + 1}. ${fenced(a)}`)] : []),
     ...(earlier.length
-      ? ["", "WHERE THE LAST RUN LEFT EACH ASK (continue every IN_PROGRESS one; keep every DONE one as done):", ...earlier.map((a) => `- [${a.status}] ${a.words} — ${a.why ?? ""}`)]
+      ? ["", "WHERE THE LAST RUN LEFT EACH ASK (continue every IN_PROGRESS one; keep DONE and WAITING asks as they are):", ...earlier.map((a) => `- [${a.status}] ${a.words} — ${a.why ?? ""}${a.wait ? ` (waiting for ${a.wait.who}; next check ${a.wait.until})` : ""}`)]
       : []),
     ...(job.fallback_draft ? ["", "UNCHECKED DRAFT FROM AN EARLIER MODEL (evidence only; verify it against the current request and sources):", fenced(job.fallback_draft)] : []),
     "",

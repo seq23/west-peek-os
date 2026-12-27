@@ -662,3 +662,72 @@ describe("the daily note never calls an unread inbox clear (chiefs step 5)", () 
     }
   });
 });
+
+describe("chief session waits", () => {
+  let previousEnv: Env;
+  let waitDb: TestDb;
+  beforeAll(async () => {
+    previousEnv = env;
+    waitDb = await createTestDb();
+    env = makeTestEnv(waitDb.db);
+    await env.WP_OS_DB.prepare("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_walker'").run();
+  });
+  afterAll(async () => {
+    env = previousEnv;
+    await disposeTestDb(waitDb);
+  });
+
+  it.each(["EMAIL", "SCHEDULE"] as const)("holds an %s session until a third-party check is due", async (source) => {
+    const words = "Review the sample after the event coordinator replies.";
+    const id = source === "EMAIL" ? await emailed("Sample review", words)
+      : await openChiefTurn(env, systemIdentity(), "aie_walker", source, words, "west-peek", "Sample review");
+    const now = new Date();
+    const until = new Date(now.getTime() + 86400_000).toISOString();
+    await runPartnerSessionCard(env, await card(id), now);
+    const [first] = await runs(id);
+    expect((await macReports(first!.id, {
+      phase: "SESSION", status: "ok",
+      asks: [{ words, status: "WAITING", why: "The sample is pending.", wait: { who: "event coordinator", until } }],
+    })).accepted).toBe(true);
+    expect((await sweepOnce(env, now, {}, { housekeeping: false })).card?.id).toBe(id);
+    const early = new Date(now.getTime() + 3600_000);
+    expect((await sweepOnce(env, early, {}, { housekeeping: false })).card?.id).not.toBe(id);
+    for (const at of [now, early]) {
+      expect(await runPartnerSessionCard(env, await card(id), at)).toMatchObject({ held: true, blocked: false, waitUntil: until });
+      expect(await runs(id)).toHaveLength(1);
+      expect(await card(id)).toMatchObject({ state: "IN_PROGRESS", work_attempts: 0 });
+      expect(await env.WP_OS_DB.prepare("SELECT run_count FROM partner_session WHERE work_card_id = ?1").bind(id).first())
+        .toEqual({ run_count: 0 });
+      expect(await env.WP_OS_DB.prepare("SELECT waiting_for, waiting_until FROM work_card WHERE id = ?1").bind(id).first())
+        .toEqual({ waiting_for: expect.stringContaining("event coordinator"), waiting_until: until });
+      expect(await notices(id, "STUCK")).toHaveLength(0);
+    }
+    await runPartnerSessionCard(env, await card(id), new Date(until));
+    const queued = await runs(id);
+    expect(queued).toHaveLength(2);
+    expect(JSON.parse(queued[1]!.job_json).earlier_asks).toMatchObject([{ words, status: "IN_PROGRESS" }]);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+  it("continues an independent ask and keeps the wait if the next report omits it", async () => {
+    const words = "Review the sample.";
+    const other = "Format the event notes.";
+    const id = await openChiefTurn(env, systemIdentity(), "aie_walker", "SCHEDULE", `${words} ${other}`, "west-peek", "Sample and notes");
+    const now = new Date();
+    const until = new Date(now.getTime() + 86400_000).toISOString();
+    const waiting = { words, status: "WAITING", why: "Sample pending.", wait: { who: "event coordinator", until } };
+    await runPartnerSessionCard(env, await card(id), now);
+    const [first] = await runs(id);
+    await macReports(first!.id, { phase: "SESSION", status: "ok", asks: [waiting, { words: other, status: "IN_PROGRESS" }] });
+    await runPartnerSessionCard(env, await card(id), now);
+    const [, second] = await runs(id);
+    expect(second?.status).toBe("QUEUED");
+    expect(JSON.parse(second!.job_json).earlier_asks).toMatchObject([waiting, { words: other, status: "IN_PROGRESS" }]);
+
+    await macReports(second!.id, { phase: "SESSION", status: "ok", asks: [{ words: other, status: "DONE" }] });
+    expect(await runPartnerSessionCard(env, await card(id), now)).toMatchObject({ finished: false, blocked: false, waitUntil: until });
+    expect(await runs(id)).toHaveLength(2);
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+});

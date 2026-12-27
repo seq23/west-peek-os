@@ -39,6 +39,7 @@ import {
   PARTNER_SESSION_PHASE,
   localJobKind,
   readPartnerSessionReport,
+  readSessionWait,
   SESSION_ASK_STATUSES,
   SESSION_ASKS_MAX,
   type SessionAsk,
@@ -153,13 +154,15 @@ export function mergeAsks(base: readonly SessionAsk[], newer: readonly SessionAs
  * once, so a turn or token limit, a crashed seat or a bad result file later in the run loses nothing finished. The
  * same words saved again replace the earlier line (never a second copy). A failed write is "not saved", never kept.
  */
-export async function saveSessionAsk(env: Env, runId: string, input: { words: string; status: string; why?: string; options?: string[] }):
+export async function saveSessionAsk(env: Env, runId: string, input: { words: string; status: string; why?: string; options?: string[]; wait?: SessionAsk["wait"] }):
   Promise<{ ok: true; asks: number } | { ok: false; code: string }> {
   const words = input.words.trim().slice(0, 600);
   const status = SESSION_ASK_STATUSES.find((s) => s === input.status);
   const options = (input.options ?? []).map((o) => o.trim().slice(0, 300)).filter(Boolean).slice(0, 3);
   if (!words || !status) return { ok: false, code: "NAME_THE_ASK" };
   if (status === "QUESTION" && options.length < 2) return { ok: false, code: "QUESTION_NEEDS_TWO_OPTIONS" };
+  const wait = status === "WAITING" ? readSessionWait(input.wait) : undefined;
+  if (status === "WAITING" && !wait) return { ok: false, code: "WAIT_NEEDS_WHO_AND_CHECK_TIME" };
   // Brand emails are on by default (brandSendAsk.ts): a question whose yes would turn them on is never saved.
   if (status === "QUESTION" && await asksToTurnBrandSendingOn(env, { words, why: input.why, options })) return { ok: false, code: BRAND_ASK_REFUSED };
   const row = await env.WP_OS_DB.prepare(`SELECT s.work_card_id, s.report_json, s.source, s.requested_by, c.requested_by_email, c.owner_id
@@ -173,7 +176,7 @@ export async function saveSessionAsk(env: Env, runId: string, input: { words: st
   }
   let report: SavedSessionReport = {};
   try { report = JSON.parse(row.report_json ?? "{}") ?? {}; } catch { report = {}; }
-  const asks = mergeAsks(report.asks ?? [], [{ words, status, why: (input.why ?? "").trim().slice(0, 900), options }]);
+  const asks = mergeAsks(report.asks ?? [], [{ words, status, why: (input.why ?? "").trim().slice(0, 900), options, ...(wait ? { wait } : {}) }]);
   // A NEW ask past the bound is refused by name (the session says in its reply it was not started); the same words
   // saved again replace their line, so an ask already kept is never refused.
   if (asks.length > MAX_SESSION_ASKS && asks.length > (report.asks ?? []).length) return { ok: false, code: "TOO_MANY_ASKS" };
@@ -399,7 +402,7 @@ export function sessionAsker(card: { requested_by_email?: string | null }, row: 
  * PARK ONE SESSION RUN — the only place this kind parks. A LOCAL_JOB with the two-hour ceiling: the claimer's ping
  * keeps it alive, so there is no per-call deadline anywhere on its path.
  */
-export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "title" | "firm_scope" | "owner_id">, row: PartnerSessionRow, why: string): Promise<{ parked: true; runId: string } | { parked: false; reason: string }> {
+export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "title" | "firm_scope" | "owner_id">, row: PartnerSessionRow, why: string, now = new Date()): Promise<{ parked: true; runId: string } | { parked: false; reason: string }> {
   if (await operatingStopped(env)) return { parked: false, reason: "The owner paused West Peek OS agents." };
   const chief = chiefSessionFor(card.owner_id);
   if (!chief || chief.principal.email !== row.requested_by) return { parked: false, reason: "The session has no verified request from this chief's partner." };
@@ -440,7 +443,10 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     request: clean(row.request_text),
     corrections,
     answers,
-    earlier_asks: earlier.asks ?? [],
+    earlier_asks: (earlier.asks ?? []).map((ask) => {
+      if (ask.status !== "WAITING" || !ask.wait || ask.wait.until > now.toISOString()) return ask;
+      return { ...ask, status: "IN_PROGRESS" as const, why: `Check with ${ask.wait.who}: ${ask.why}`.slice(0, 900) };
+    }),
     fallback_draft: earlier.fallback_draft,
     // The chiefs' Claude API lane runs only after the free lanes had their turn (her order, 14 Dec 2026).
     limits: [...EMAILED_TASK_LIMITS],
@@ -489,7 +495,7 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
 
 /** One line per ask, for the card and the final email. */
 export function askLine(a: SessionAsk): string {
-  const tag = a.status === "DONE" ? "Done" : a.status === "IN_PROGRESS" ? "In progress" : a.status === "QUESTION" ? "Question" : "Not done";
+  const tag = a.status === "DONE" ? "Done" : a.status === "IN_PROGRESS" ? "In progress" : a.status === "QUESTION" ? "Question" : a.status === "WAITING" ? "Waiting" : "Not done";
   return `${tag}: ${a.words}${a.why ? ` — ${a.why}` : ""}`;
 }
 
@@ -558,6 +564,25 @@ async function whoWorks(env: Env, ownerId: string | null): Promise<string> {
   return (await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(ownerId).first<{ name: string }>())?.name ?? "Your chief of staff";
 }
 
+function nextSessionWait(asks: readonly SessionAsk[]): SessionAsk["wait"] {
+  return asks.flatMap((ask) => ask.status === "WAITING" && ask.wait ? [ask.wait] : [])
+    .sort((a, b) => a.until.localeCompare(b.until))[0];
+}
+
+async function holdSessionWait(env: Env, cardId: string, wait: NonNullable<SessionAsk["wait"]>, refundRunId?: string): Promise<SessionOutcome> {
+  const detail = `Waiting for ${wait.who}. Next check: ${wait.until}.`;
+  const hold = env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2, waiting_for = ?2, waiting_until = ?3 WHERE id = ?1")
+    .bind(cardId, detail, wait.until);
+  if (refundRunId) {
+    await env.WP_OS_DB.batch([hold, env.WP_OS_DB.prepare(
+      "UPDATE partner_session SET run_count = MAX(0, run_count - 1) WHERE work_card_id = ?1 AND current_run_id = ?2",
+    ).bind(cardId, refundRunId)]);
+  } else {
+    await hold.run();
+  }
+  return { finished: false, blocked: false, progressed: true, held: true, waitUntil: wait.until, detail };
+}
+
 /** The sweep's runner for a PARTNER_SESSION card. Never calls a model: it parks, holds, or reads what came back. */
 export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, now: Date = new Date()): Promise<SessionOutcome> {
   if (await operatingStopped(env)) {
@@ -586,8 +611,11 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     if (run && row.applied_run_id === run.id) {
       const report = savedSessionReport(row);
       const asks = report.status === "failed" ? [] : report.asks ?? [];
-      if (asks.some((a) => a.status === "QUESTION")) return held("Waiting for the partner’s answer to the question; the rest is done or running.", QUESTION_WAIT_HOURS * 60);
-      if (asks.length && !asks.some((a) => a.status === "IN_PROGRESS")) {
+      const wait = nextSessionWait(asks);
+      const going = asks.some((a) => a.status === "IN_PROGRESS");
+      if (wait && !going && wait.until > now.toISOString()) return holdSessionWait(env, card.id, wait);
+      if (!wait && asks.some((a) => a.status === "QUESTION")) return held("Waiting for the partner’s answer to the question; the rest is done or running.", QUESTION_WAIT_HOURS * 60);
+      if (!wait && asks.length && !going) {
         /*
          * THE WORK FINISHED AND THE FINAL REPLY WAS HELD BACK (plan step 7's guard, services/partnerUnderstood.ts). No seat
          * to mark his asks is a wait: the same finished report is offered again, never a new session. An ask the report
@@ -604,7 +632,7 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
   }
   row = await freshAfterSendBack(env, card.id, row);
   if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, "it ran as many times as a session may", now);
-  const parked = await parkSession(env, card, row, row.run_count === 0 ? row.source.toLowerCase() : "picking the work back up");
+  const parked = await parkSession(env, card, row, row.run_count === 0 ? row.source.toLowerCase() : "picking the work back up", now);
   if (!parked.parked) return held(parked.reason);
   return held("The session is queued for the Mac.");
 }
@@ -818,8 +846,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   if (read.report?.status === "ok") {
     report = read.report;
     // THE RESULT FILE IS THE NEWEST WORD on each ask it names; an ask already DONE (saved this run or finished by an
-    // earlier one) that it leaves out is kept, never lost.
-    report.asks = mergeAsks((earlier.asks ?? []).filter((a) => a.status === "DONE"), report.asks);
+    // earlier one) or still WAITING that it leaves out is kept, never lost.
+    report.asks = mergeAsks((earlier.asks ?? []).filter((a) => a.status === "DONE" || a.status === "WAITING"), report.asks);
   } else {
     const failed = read.report;
     const routing = [...(earlier.routing ?? []), ...(failed?.routing ?? [])].slice(-12);
@@ -937,6 +965,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
 
   const questions = report.asks.filter((a) => a.status === "QUESTION");
   const going = report.asks.filter((a) => a.status === "IN_PROGRESS");
+  const wait = nextSessionWait(report.asks);
   // ASKED BY EMAIL FROM EVERY SOURCE (hard stop 11; review of #618, Step 2 gap 3): a question from a page message or a
   // daily wake goes to the chief's own partner (the verified requester), never only onto the page.
   if (questions.length) {
@@ -965,9 +994,13 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // THE CLEAR WORK KEEPS RUNNING while he answers: an IN_PROGRESS ask is parked again now, never held for the reply.
   if (going.length && row.run_count < MAX_SESSION_RUNS) {
     const fresh = (await readSession(env, card.id))!;
-    const parked = await parkSession(env, card, fresh, "continuing the asks still in progress");
+    const parked = await parkSession(env, card, fresh, "continuing the asks still in progress", now);
     if (parked.parked) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 6 * 60_000).toISOString(), detail: "Queued to continue the open requests." };
   }
+  if (wait && !going.length) {
+    return holdSessionWait(env, card.id, wait, wait.until > now.toISOString() ? run.id : undefined);
+  }
+  if (wait) return { finished: false, blocked: false, progressed: true, held: true, detail: "Waiting to queue the runnable requests." };
   // Held for his answer only while a question he was actually sent is unanswered.
   const waitingOnHim = questions.length > 0 && list((await readSession(env, card.id))?.asked_json).length > list(row.answers_json).length;
   if (waitingOnHim) {

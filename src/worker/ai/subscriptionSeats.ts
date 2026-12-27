@@ -786,7 +786,7 @@ export async function reportRun(
     if (!report) chiefFailure = "The chief returned an invalid session report.";
     else if (scrubInputs([
       report.reply ?? "", report.reason ?? "", ...report.remember,
-      ...report.asks.flatMap((ask) => [ask.words, ask.why ?? "", ...ask.options]),
+      ...report.asks.flatMap((ask) => [ask.words, ask.why ?? "", ask.wait?.who ?? "", ...ask.options]),
     ]).blocked) chiefFailure = "The chief report contained material that could not be shared.";
     else output = JSON.stringify(report);
   }

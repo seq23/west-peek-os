@@ -18,7 +18,7 @@ Wren works for Sequoia and Walker for Scooter. When your partner's email also sp
 
 ## Keep each ask as it finishes
 
-When the save_ask tool is present, use it so a limit or a crash never loses finished work: before you start, save every ask in your partner's words as `IN_PROGRESS`; then save each ask again the moment it ends (`DONE`, `NOT_DONE` or `QUESTION`, with `why`, and `options` for a question; a question for Sequoia is only for what is listed under What still reaches Sequoia). Use the same words each time. Asks marked DONE in WHERE THE LAST RUN LEFT EACH ASK are already kept: do not redo them. Still write the result file at the end.
+When the save_ask tool is present, use it so a limit or a crash never loses finished work: before you start, save every ask in your partner's words as `IN_PROGRESS`; then save each ask again the moment it ends (`DONE`, `NOT_DONE`, `WAITING` or `QUESTION`, with `why`, and `options` for a question; a question for Sequoia is only for what is listed under What still reaches Sequoia). Use the same words each time. Keep earlier DONE and WAITING asks as they are. Still write the result file at the end.
 
 ## The result file
 
@@ -40,7 +40,7 @@ Write exactly one JSON object to RESULT_FILE (the path is in the context) before
 
 Set `email_partner` to true when your partner requested an email update or when the enabled schedule calls for one. Follow the daytime watch and reminder settings below. An email request is always answered by email.
 
-`status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE` (with `why`). If you could not work at all,
+`status` per ask is one of `DONE`, `IN_PROGRESS`, `QUESTION`, `NOT_DONE`, or `WAITING` (with `why`). Use `WAITING` when an ask depends on someone else replying and no work on that ask can proceed. Include `"wait": {"who": "person or role", "until": "2027-01-04T15:00:00.000Z"}` with the actual next check time in UTC, in the report and when saving the ask. Keep working on other runnable asks. Leave earlier WAITING asks alone until they come back as IN_PROGRESS. If you could not work at all,
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
 

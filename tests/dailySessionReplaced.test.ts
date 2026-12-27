@@ -76,6 +76,17 @@ describe("an older daily session replaced by a newer day's", () => {
     expect(await closeReplacedRunBlocks(env, NOW), "once").toEqual([]);
   });
 
+  it("leaves the original daily session responsible for a dated third-party check", async () => {
+    const old = await daily(DAY1, "IN_PROGRESS");
+    await run("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1", old,
+      JSON.stringify({ asks: [{ words: "Check the sample", status: "WAITING", wait: { who: "event coordinator", until: DAY3 } }] }));
+    const newer = await nextMorning(DAY3);
+    expect(newer.request).not.toContain(old);
+    await finish(newer.id);
+    expect(await closeReplacedRunBlocks(env, NOW)).toEqual([]);
+    expect((await card(old)).state).toBe("IN_PROGRESS");
+  });
+
   it("an open partner request holds the old card until a newer session carries it, word for word", async () => {
     const old = await daily(DAY1, "BLOCKED");
     await daily(DAY2, "DONE");

@@ -8985,3 +8985,9 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
   and a worker's non-JSON answer came back as only "not JSON". Both fixed here. PROVEN by tests with agy's call shape;
   UNPROVEN: a live turn after the merge.
 
+
+## Chief sessions keep dated third-party waits (27 Dec 2026)
+
+The chief report and save tool carry who the ask depends on and when to check again. The session keeps the
+wait across reports, continues other runnable asks, and gives back a run used to record a hold. The original
+daily card owns the check when a newer daily session finishes. Verified with synthetic local D1 sessions.

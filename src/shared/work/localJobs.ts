@@ -702,8 +702,8 @@ function readPartReports(v: unknown[]): LocalJobPartReport[] {
 // ── A partner session's report (14 Nov 2026) ─────────────────────────────────────────────────────
 
 /** Where one ask of the partner's email stands after a session. */
-export type SessionAskStatus = "DONE" | "IN_PROGRESS" | "QUESTION" | "NOT_DONE";
-export const SESSION_ASK_STATUSES: readonly SessionAskStatus[] = ["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE"];
+export type SessionAskStatus = "DONE" | "IN_PROGRESS" | "QUESTION" | "NOT_DONE" | "WAITING";
+export const SESSION_ASK_STATUSES: readonly SessionAskStatus[] = ["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE", "WAITING"];
 
 export interface SessionAsk {
   /** The ask in the partner's own words. For a QUESTION, the exact words that are unclear. */
@@ -713,6 +713,8 @@ export interface SessionAsk {
   why: string;
   /** A QUESTION's likely readings, two or three, each one the partner could answer with. */
   options: string[];
+  /** A third-party dependency and the UTC time to check it again. */
+  wait?: { who: string; until: string };
   /** The briefing request that failed on this ask (scripts/chiefs/briefing.mjs settleBriefings); its own email names why. */
   failed_briefing?: string;
 }
@@ -746,6 +748,15 @@ export interface PartnerSessionReport {
 /** How many asks one session may account for: the save_ask tool and the result-file reader keep the same bound. */
 export const SESSION_ASKS_MAX = 40;
 
+export function readSessionWait(value: unknown): SessionAsk["wait"] {
+  if (!value || typeof value !== "object") return;
+  const { who, until } = value as Record<string, unknown>;
+  if (typeof who !== "string" || !who.trim() || typeof until !== "string") return;
+  const time = new Date(until);
+  if (!Number.isFinite(time.getTime()) || time.toISOString() !== until) return;
+  return { who: who.trim().slice(0, 300), until };
+}
+
 export function readPartnerSessionReport(text: string | null | undefined): { report: PartnerSessionReport | null; problem: string | null } {
   if (!text || !text.trim()) return { report: null, problem: "the Mac reported nothing" };
   let parsed: unknown;
@@ -770,11 +781,13 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
   const asks: SessionAsk[] = listed.slice(0, SESSION_ASKS_MAX).map((raw) => {
     const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const st = String(a.status ?? "").toUpperCase();
+    const wait = st === "WAITING" ? readSessionWait(a.wait) : undefined;
     return {
       words: str(a.words, 600),
       status: (SESSION_ASK_STATUSES as readonly string[]).includes(st) ? (st as SessionAskStatus) : "NOT_DONE",
       why: str(a.why, 900),
       options: (Array.isArray(a.options) ? a.options : []).map((o) => str(o, 300)).filter(Boolean).slice(0, 3),
+      ...(wait ? { wait } : {}),
       ...(typeof a.failed_briefing === "string" && /^brf_[0-9a-f-]{36}$/.test(a.failed_briefing) ? { failed_briefing: a.failed_briefing } : {}),
     };
   });
@@ -799,6 +812,8 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
   if (asks.length === 0) return { report: null, problem: "an ok session report must account for every ask, and it named none" };
   const bad = asks.find((a) => !a.words);
   if (bad) return { report: null, problem: "an ask in the report has no words" };
+  const invalidWait = asks.find((a) => a.status === "WAITING" && !a.wait);
+  if (invalidWait) return { report: null, problem: `the wait on "${invalidWait.words.slice(0, 80)}" needs who and a UTC check time` };
   const vague = asks.find((a) => a.status === "QUESTION" && a.options.length < 2);
   if (vague) return { report: null, problem: `the question on "${vague.words.slice(0, 80)}" offers fewer than two options` };
   return { report, problem: null };

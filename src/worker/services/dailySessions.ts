@@ -18,6 +18,11 @@ import { appendEvent } from "../events";
 
 /** A chief's scheduled daily session, on `c` (work_card) joined to `s` (partner_session). */
 const DAILY_SESSION_SQL = `c.kind = '${PARTNER_SESSION_KIND}' AND s.source = 'SCHEDULE' AND c.title LIKE '% daily session'`;
+// The original card owns each dated recheck, even after the check time arrives.
+const NO_DATED_WAIT_SQL = `NOT EXISTS (
+  SELECT 1 FROM json_each(CASE WHEN json_valid(s.report_json) THEN s.report_json END, '$.asks') a
+   WHERE a.type = 'object' AND json_extract(a.value, '$.status') = 'WAITING'
+)`;
 const EARLIER_SHOWN = 20;
 
 const parsed = <T>(json: string | null, empty: T): T => {
@@ -61,7 +66,7 @@ async function openPartnerRequests(env: Env, cardId: string): Promise<string[]> 
 export async function earlierDailySessions(env: Env, employeeId: string, firmScope: string): Promise<string> {
   const left = (await env.WP_OS_DB.prepare(
     `SELECT c.id, c.state, c.block_raw FROM work_card c JOIN partner_session s ON s.work_card_id = c.id
-      WHERE ${DAILY_SESSION_SQL} AND c.owner_id = ?1 AND c.firm_scope = ?2 AND c.state NOT IN ('DONE', 'CANCELLED')
+      WHERE ${DAILY_SESSION_SQL} AND c.owner_id = ?1 AND c.firm_scope = ?2 AND c.state NOT IN ('DONE', 'CANCELLED') AND ${NO_DATED_WAIT_SQL}
       ORDER BY c.created_at DESC LIMIT ?3`,
   ).bind(employeeId, firmScope, EARLIER_SHOWN).all<{ id: string; state: string; block_raw: string | null }>()).results ?? [];
   if (!left.length) return "";
@@ -85,7 +90,7 @@ export async function closeReplacedDailySessions(env: Env, now: Date): Promise<s
           WHERE n.kind = c.kind AND n.title = c.title AND ns.source = 'SCHEDULE' AND n.owner_id = c.owner_id AND n.firm_scope = c.firm_scope
             AND n.state = 'DONE' AND n.created_at > c.created_at ORDER BY n.created_at DESC LIMIT 1)
        JOIN partner_session ls ON ls.work_card_id = l.id
-      WHERE ${DAILY_SESSION_SQL} AND c.state NOT IN ('DONE', 'CANCELLED') AND c.held_at IS NULL
+      WHERE ${DAILY_SESSION_SQL} AND c.state NOT IN ('DONE', 'CANCELLED') AND c.held_at IS NULL AND ${NO_DATED_WAIT_SQL}
       ORDER BY c.created_at DESC LIMIT 20`,
   ).all<{ id: string; firm_scope: string; created_at: string; later_id: string; later_at: string; later_request: string }>()).results ?? [];
   const closed: string[] = [];
@@ -100,6 +105,7 @@ export async function closeReplacedDailySessions(env: Env, now: Date): Promise<s
       `UPDATE work_card SET state = 'CANCELLED', next_action = ?2, block_nag_at = NULL, lease_until = NULL, waiting_until = NULL, waiting_for = NULL,
               description = substr(COALESCE(description, '') || char(10) || ?2, 1, 16000), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
         WHERE id = ?1 AND state NOT IN ('DONE', 'CANCELLED') AND held_at IS NULL AND (lease_until IS NULL OR lease_until <= ?3)
+          AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = ?1 AND ${NO_DATED_WAIT_SQL})
           AND NOT EXISTS (SELECT 1 FROM subscription_seat_run r WHERE r.work_card_id = ?1 AND r.status IN ('QUEUED', 'CLAIMED'))
           AND NOT EXISTS (SELECT 1 FROM chief_action_approval a WHERE a.work_card_id = ?1 AND a.status = 'APPROVED' AND a.expires_at > ?3)`,
     ).bind(r.id, line, now.toISOString()).run();
