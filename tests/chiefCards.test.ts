@@ -75,7 +75,7 @@ async function card(opts: { state?: string; title?: string; asker?: string | nul
 async function blocked(reason: string, who: "SEQUOIA" | "SCOOTER" | "ENGINEER", opts: Parameters<typeof card>[0] = {}): Promise<string> {
   const cardId = await card(opts);
   await blockCard(env, { id: cardId, title: "Fixture job", firm_scope: "west-peek", owner_id: "aie_porter" },
-    { reason, trying: "finish the fixture job", employee: "Porter", who, question: "Which colour is the button?", page: "https://example.com/page" } as never);
+    { reason, trying: "finish the fixture job", employee: "Porter", who, detail: "Which colour is the button?", url: "https://example.com/page" });
   return cardId;
 }
 
