@@ -110,7 +110,8 @@ export async function landWithTheYes({ run, state, ask, gate, stopLine = "NAMED 
     if (!a.may) return { ok: false, reason: `${a.taken ? stopLine : "NAMED STOP [YES_NOT_CONFIRMED]"} ${mergeFact(before)}: ${a.why}` };
   }
   const out = await run();
-  const after = await state();
+  // A merge cannot be undone: one seen before `land` ran stands, even when GitHub cannot be read afterwards.
+  const after = before?.state === "MERGED" && before.sha ? before : await state();
   const said = gate();
   if (out.ok && after?.state === "MERGED" && after.sha) return { ok: true, output: out.output, merge_sha: after.sha };
   // A MERGE IS NEVER REPORTED AS A FAILED LANDING (note 7037693b). `land` still runs on a merged PR, because it deploys
