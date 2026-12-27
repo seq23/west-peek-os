@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        row: [baseline, stop-code-first, short-line-cut, half-link-in-title, ask-not-standing-counted, merged-counted, unread-pr-ignored, switch-not-reread-at-send, wren-no-ignored, lp-name-goes, read-failure-is-nothing, two-ticks-both-send, two-bundle-ticks, bundle-fail-loses, confirm-laid-out]
+        row: [baseline, stop-code-first, short-line-cut, half-link-in-title, ask-not-standing-counted, merged-counted, unread-pr-ignored, switch-not-reread-at-send, wren-no-ignored, lp-name-goes, read-failure-is-nothing, two-ticks-both-send, day-claim-ignored, two-bundle-ticks, bundle-fail-loses, confirm-laid-out]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

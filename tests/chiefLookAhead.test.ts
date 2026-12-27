@@ -145,6 +145,17 @@ describe("the note", () => {
     expect(both.filter((o) => o === "sent")).toHaveLength(1);
   });
 
+  it("sends one email when two ticks find it already written", async () => {
+    // Written and read by Wren, but the worker stopped before the send.
+    await t.db.prepare(
+      `INSERT INTO chief_look_ahead (id, chief_id, partner_email, central_day, kind, state, attempts, created_at, updated_at, subject, note_text)
+       VALUES ('cla_ready', 'aie_walker', ?1, '2026-12-28', 'monday_update', 'READY', 1, ?2, ?2, 'Your Monday update', ?3)`,
+    ).bind(scooter.email.toLowerCase(), MONDAY.toISOString(), "Scooter,\n\nThe deck notes were filed this weekend.\n\nWalker").run();
+    const both = await Promise.all([runLookAhead(env, MONDAY), runLookAhead(env, MONDAY)]);
+    expect(posted).toHaveLength(1);
+    expect(both.sort()).toEqual(["done_today", "sent"]);
+  });
+
   it("is not sent until Wren has read it, and is tried again an hour later", async () => {
     models({ wren: () => ({ ok: false, text: "" }) });
     expect(await runLookAhead(env, MONDAY)).toBe("held");
