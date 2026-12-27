@@ -1,7 +1,7 @@
 name: zz mutations (throwaway, never merged)
 on:
   push:
-    branches: [throwaway/mutations-honest-b]
+    branches: [throwaway/mutations-honest-b2]
 permissions:
   contents: read
 jobs:
