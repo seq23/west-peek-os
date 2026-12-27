@@ -22,7 +22,7 @@ export function run(
     backup_lanes_on?: boolean;
     /** True once the Worker's free lanes had their turn: only then may the capped Claude API lane run (her order, 14 Dec 2026). */
   },
-  ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown> },
+  ctx: { jobDir: string; workspace?: (tool: string, args: unknown, signal: AbortSignal) => Promise<unknown>; progress?: (line: string) => void },
   dependencies?: {
     loadAttachment?: (cardId: string, route: string, target: string) => Promise<void>;
     runClaude?: SeatAttempt;
@@ -31,13 +31,14 @@ export function run(
     agyUsable?: (group: string) => { ok: boolean; why?: string };
     runAgy?: SeatAttempt;
     toolServerMissing?: () => string;
+    probeTools?: (o: { socket: string; tools: readonly string[] }) => Promise<string>;
     /** Where the partner tail watcher keeps its state on this Mac. */
     scooterWatchDir?: string;
     worker?: Record<string, unknown>;
   },
 ): Promise<{ phase: string; status: string; reply?: string; model_unavailable?: boolean; routing?: string[]; reason?: string }>;
 
-type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean }) => Promise<{ code: number; out: string; err: string; providerError?: string }>;
+type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean; onStart?: () => void }) => Promise<{ code: number; out: string; err: string; providerError?: string; toolsMissing?: string }>;
 export const CHIEF_MCP_TOOLS: readonly string[];
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
@@ -61,3 +62,7 @@ export function scooterWatchNote(dir: string, now?: number): string;
 export function watchFor(job: { employee?: { name?: string }; other_partner?: boolean } | null | undefined, read: () => string | null): string | null;
 
 export function chiefSpawnBase(helper: boolean, source: Record<string, string | undefined>): Record<string, string | undefined>;
+export function helperAgy(
+  env: Record<string, string | undefined>,
+  spawnIt?: (o: any) => Promise<{ code: number; out: string; err: string }>,
+): (o: { prompt: string; model: string; cwd?: string; signal?: AbortSignal }) => Promise<{ code: number; out: string; err: string }>;

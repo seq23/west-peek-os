@@ -215,14 +215,14 @@ export function agyUsable(group, read = () => {
  * Start one agy turn: `agy -p --model <model>` in the job's worktree, the prompt as the argument. A run that cannot
  * start (no binary, signed out) exits non-zero with nothing on stdout, and `runInOrder` hands the turn on.
  */
-export function spawnAgy({ prompt, model, cwd, addDirs = [], signal }) {
+export function spawnAgy({ prompt, model, cwd, addDirs = [], signal, env }) {
   return new Promise((resolve) => {
     const args = ["-p", String(prompt ?? ""), "--model", String(model), "--dangerously-skip-permissions", "--output-format", "text", ...addDirs.flatMap((d) => ["--add-dir", d])];
     let out = "";
     let err = "";
     let child;
     try {
-      child = spawn("agy", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn("agy", args, { cwd, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
     } catch (e) {
       resolve({ code: 1, out: "", err: String(e) });
       return;

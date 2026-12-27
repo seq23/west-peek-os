@@ -8924,3 +8924,18 @@ Parity gap G10 of the four full agents, read from the live action log.
   refuse is left out and named (`services/stuckLadder.ts`).
 - PROVEN: the tests (Google, mail and Boss OS stubbed). UNPROVEN until merged and deployed: a real report with the
   text in it. NOT PROVEN: why the three live `docs` calls failed (the status was never recorded; it is now).
+
+## A chief on agy holds its tools behind walls, or is not started (27 Dec 2026)
+
+Cause: the chiefs' agy seat was handed the tool broker's socket and dropped it, so a turn on that lane had no chief
+tools (and ran with `--dangerously-skip-permissions` in the person's HOME). Introduced by #753; first reached on 27 Dec.
+
+- The agy seat gets the broker socket and `CHIEF_MCP_TOOLS`, in a HOME made for that one turn, inside a macOS sandbox,
+  behind a tool gate (`scripts/chiefs/agy-lane.mjs`, `agy-gate.mjs`; method copied from boss-os). A helper's agy seat
+  now gets the trimmed environment; it is otherwise unchanged.
+- Every chief seat's tool server is asked before the first model turn; a seat without it is skipped by name and the
+  report is `model_unavailable`, so the card's runs are not spent (`scripts/chiefs/tools-probe.mjs`).
+- A tool server that stays broken is retried every 30 minutes, its name in the session's routing notes.
+- PROVEN on the Mac: the real agy listed the chief tools and called one through a fake broker inside the walls, with a
+  proof-only allowance for its sign-in. UNPROVEN: a signed-in turn with the walls exactly as shipped, which needs the
+  one-time `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`.

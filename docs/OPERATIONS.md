@@ -526,6 +526,14 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   that order for a draft, subject to the router's zero-cost check; the capped Claude API comes last. The
   next subscription-seat turn verifies the draft before it can count as work. The session stays
   open through an outage and records the model choices and reasons in the scheduled note.
+- **No chief session starts without its tools.** Before the first model turn the session's tool server is asked
+  (`scripts/chiefs/tools-probe.mjs`); a seat that cannot have it is skipped by name (`CHIEF_TOOL_SERVER_UNAVAILABLE`),
+  which spends none of the card's runs.
+- **A chief on agy runs walled** (`scripts/chiefs/agy-lane.mjs`): its own HOME with the one chief tool server, a
+  macOS sandbox around the whole process, and a tool gate that allows the chief tools, reads in the work folder and the
+  one result file. No shell, no web search, no other MCP server, never the person's own `~/.gemini`. It needs its own
+  sign-in once per Mac, `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`. It has no
+  turn or token ceiling of its own, only the session's time limit. The GitHub runner (Linux) never runs it.
 - The shared mail masker stands in known committed-LP names and marked deal figures on the draft
   routes and restores them for the next seat. Everyday text keeps its wording. A failed LP lookup,
   unreadable material or a privacy hold keeps the draft on the subscription seats. The Workers AI

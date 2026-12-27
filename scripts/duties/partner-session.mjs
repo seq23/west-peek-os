@@ -20,6 +20,8 @@ import { codexSeatUsable, soonestReset } from "../lib/codex-seat.mjs";
 import { agyGroupOf, agyUsable, chiefApiModel, chiefSeats, loadRoles, spawnAgy } from "../lib/model-roles.mjs";
 import { SEAT_TOKEN_MISSING_WHY, claudeApiEnv, claudeSeatEnv, seatTokenPresent } from "../lib/vault-env.mjs";
 import { listenForChiefWorkspace } from "../chiefs/workspace-broker.mjs";
+import { runAgyChief } from "../chiefs/agy-lane.mjs";
+import { probeChiefTools } from "../chiefs/tools-probe.mjs";
 import { uploadFromWorkingFolder } from "../chiefs/upload.mjs";
 import { prepareChiefDraft } from "../chiefs/github.mjs";
 import { approveManagedWork } from "../chiefs/approve.mjs";
@@ -380,6 +382,11 @@ async function fileRepair(args, { workspace, signal, env, repair }) {
     : started ? "Queued and started." : "Queued; it did not start now, so the night run takes it." };
 }
 
+/** A helper on agy gets the same trimmed environment as a helper on Claude or Codex, never the runner's own secrets. */
+export function helperAgy(env, spawnIt = spawnAgy) {
+  return (o) => spawnIt({ ...o, env: chiefSpawnBase(true, env) });
+}
+
 /** The broker's one door: GitHub drafts run here on the Mac after the Worker says the lease and turn allow a change. */
 export function chiefToolCall(workspace, job, env, signal, prepare = prepareChiefDraft, approve = approveManagedWork, seat = { lane: "", saved: 0 }, browserDeps = undefined, workerDeps = {}) {
   let browser = null;
@@ -387,7 +394,7 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
   // Heavy work goes to a Codex or Claude seat started with no tool socket (scripts/chiefs/worker.mjs).
   const newWorker = (root = workerDeps.root) => createChiefWorker(job, signal, { runClaude: spawnClaude, runCodex: spawnCodex, codexUsable: codexSeatUsable,
     // agy (her Google AI Pro plan) only when the real CLIs run: injected fakes never start the real agy.
-    runAgy: workerDeps.runClaude || workerDeps.runCodex ? undefined : spawnAgy,
+    runAgy: workerDeps.runClaude || workerDeps.runCodex ? undefined : helperAgy(process.env),
     brainSpent: claudeSpentUsage, workerSpent: codexSpentUsage, readResult: readChiefResult, ...workerDeps, root, workspace: (tool, args) => workspace(tool, args, signal) });
   const work = () => worker ??= newWorker();
   let lander = null;
@@ -769,7 +776,8 @@ export async function run(job, ctx, dependencies = {}) {
     staged = attachments;
     const instructions = readFileSync(PROMPT_FILE, "utf8");
     const table = loadRoles().table;
-    const runAgy = dependencies.runAgy ?? (({ prompt, model, cwd, signal }) => spawnAgy({ prompt, model, cwd, signal }));
+    // The agy seat holds the same tools behind the same walls as the other two, or it says why and is skipped (agy-lane.mjs).
+    const runAgy = dependencies.runAgy ?? ((o) => runAgyChief(o, { tools: CHIEF_MCP_TOOLS, env: chiefChildEnvironment(process.env) }));
     const seats = {
       claude_code: { label: "Claude Code", invoke: dependencies.runClaude ?? spawnClaude, spent: claudeSpentUsage, result: RESULT_FILE },
       codex: { label: "Codex", invoke: dependencies.runCodex ?? spawnCodex, spent: codexSpentUsage, result: "codex-result-SESSION.json" },
@@ -804,10 +812,26 @@ export async function run(job, ctx, dependencies = {}) {
         : scooterWatchNote(watchDir))));
       const prompt = buildSessionPrompt({ ...job, attachments }, instructions, { workDir, resultPath }) +
         (watch ? `\n\nTHE SCOOTER WATCH (yours to run; flag and act on anything NOT RUNNING in your note). NOT TAILING means partner email is queued and not being tailed, and TAIL STATE UNKNOWN means it cannot be checked: never report the tail as fine then. When a NOT TAILING note says "Developer told: no", send the developer (Sequoia, no one else) ONE tell_partner with the stop name in \`what\`, saying the tail is not tailing and which lanes are out; if that is refused, put it first in your report. When it says "Developer told: yes", send nothing more about that stop.\n${fenced(watch)}` : "");
+      // NO SESSION STARTS WITHOUT ITS TOOLS (27 Dec 2026: the agy seat was launched with none and every run was spent).
+      // The tool server is asked before the first model turn; a seat that cannot have it is skipped by name, which spends
+      // none of the card's runs. agy asks from inside its own walls (runAgyChief).
+      if (broker && !key.startsWith("agy:")) {
+        const down = await (dependencies.probeTools ?? probeChiefTools)({ socket: broker.socket, tools: CHIEF_MCP_TOOLS });
+        if (down) {
+          routing.push(`${seat.label} skipped: CHIEF_TOOL_SERVER_UNAVAILABLE: ${down}.`);
+          continue;
+        }
+      }
       seatNow.lane = key;
-      progress(`${seat.label} started the session`);
-      const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket });
+      // agy says "started" only once its walled check has passed, so a skipped seat is never shown as having started.
+      const onStart = () => progress(`${seat.label} started the session`);
+      if (!key.startsWith("agy:")) onStart();
+      const turn = await seat.invoke({ job, prompt, model: job.model, cwd: workDir, signal, resultPath, socket: broker?.socket, onStart });
       if (turn.stopped || signal.aborted) return { phase: PHASE, status: "failed", reason: turn.stopped ?? "The session was stopped.", routing };
+      if (turn.toolsMissing) {
+        routing.push(`${seat.label} skipped: ${turn.toolsMissing}.`);
+        continue;
+      }
       const limit = seat.spent(turn);
       // A SEAT THAT STOPPED AFTER SAVING ASKS is not started over on the next seat (that would redo finished work):
       // the run ends here and the Worker parks one that continues only the asks still open.
