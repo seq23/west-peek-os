@@ -41,7 +41,19 @@ M = [
 
 
 n = int(sys.argv[1])
+# Case 0 is the baseline: nothing is changed and both files must pass.
+if n == 0:
+    sys.exit(subprocess.run(["npx", "vitest", "run", LADDER, "tests/gateAlarm.test.ts"], cwd=ROOT, timeout=600).returncode)
+# A second guard that alone would hide the mutation: broken together with the first one.
+ALSO = {22: [(STEP, "    if (!won) return false;\n", "")]}
 name, rel, old, new, test = M[n - 1]
+for also_rel, also_old, also_new in ALSO.get(n, []):
+    also_path = os.path.join(ROOT, also_rel)
+    also_src = open(also_path, encoding="utf-8").read()
+    if also_src.count(also_old) != 1:
+        print(f"::error::case {n} second guard NOT APPLIED, matches: {also_src.count(also_old)}")
+        sys.exit(2)
+    open(also_path, "w", encoding="utf-8").write(also_src.replace(also_old, also_new))
 path = os.path.join(ROOT, rel)
 orig = open(path, encoding="utf-8").read()
 if orig.count(old) != 1:
