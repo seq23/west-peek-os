@@ -23,7 +23,7 @@ Anything else stays on the **Mac**.
 |---|---|---|
 | WEB_PROPERTY_CHANGE PLAN | github | reads the repo, the plan token |
 | WEB_PROPERTY_CHANGE BUILD, LAND | mac | they push and merge; the runner's keys cannot write to any repo (fails test 3) |
-| PARTNER_SESSION (and CHIEF_WORKER inside it) | mac, then github | a chief does repo, shell and browser work, which needs the Mac (owner, 25 Dec 2026: "simone and noelle should also work on maca nd github with failover"; Wren and Walker too). On GitHub a repo or sign-in step is a named stop |
+| PARTNER_SESSION (and CHIEF_WORKER inside it) | mac, then github | a chief does repo, shell and browser work, which needs the Mac (owner, 25 Dec 2026: "simone and noelle should also work on maca nd github with failover"; Wren and Walker too). On GitHub a landing or browser step is a named stop |
 | Codex seat runs | mac | the ChatGPT login is on the Mac |
 | Meet listener | mac | needs the Mac's mic and screen |
 
@@ -33,10 +33,35 @@ falls to the next rung, as it already does on the Mac when a seat is away.
 ## Fallback
 
 The Mac claims a github-lane kind only after it has waited 30 minutes (`GITHUB_FALLBACK_SECONDS`), so
-a stopped runner never strands a card. The other way round, the GitHub runner claims a PARTNER_SESSION only
-once the Mac has left it waiting 10 minutes (`MAC_FALLBACK_SECONDS`), so a Mac that is asleep or off never
-strands one; its five-minute schedule is what picks it up, with no start-on-queue call. A claimer that sends
-no lane claims everything (old behaviour).
+a stopped runner never strands a card. A claimer that sends no lane claims everything (old behaviour).
+
+## Mac away: the GitHub lane for the chiefs
+
+A PARTNER_SESSION is the Mac's first. GitHub may take one when the Mac is **away** (it has polled before and nothing
+of it has been heard for `MAC_AWAY_SECONDS`, three minutes; a long job's progress counts as heard) or once the run
+has waited `MAC_FALLBACK_SECONDS` (10 minutes). A Mac never seen, or a heartbeat that cannot be read, is **unknown,
+not away**: the 10-minute wait still covers it.
+
+- **One lease per card.** A run is not claimable while another run of the same card is CLAIMED, on either lane
+  (`ONE_LEASE_PER_CARD` in `ai/subscriptionSeats.ts`, checked in the claiming UPDATE itself).
+- **The doorbell.** The Worker starts `local-jobs-runner.yml` on `main` when such a run is queued and on its minute
+  tick (`services/githubDoorbell.ts`). One start per queued run, however many ticks arrive; a refused start is kept on
+  the row and tried again after `RING_AGAIN_SECONDS`. Key: `WP_OS_WAKE_DISPATCH_TOKEN`, else
+  `WP_OS_RUNNER_DISPATCH_TOKEN`. The workflow's five-minute schedule is the backstop.
+- **When the lane does not answer** (start refused, no key, or a started run not heard from for 20 minutes) the
+  developer is emailed once through the stuck alarm. The card stays queued.
+- **What stays on the Mac:** landing a pull request (own repairs included), filing an own repair that only the Mac may,
+  and anything needing the signed-in browser. A GitHub run answers those with a named stop
+  (`LAND_MAC_ONLY`, `REPAIR_MAC_ONLY`, `BROWSER_MAC_ONLY`), reports `needs_mac`, and what is left is queued
+  `mac_only`: GitHub never claims or rings it. A partner's new words start fresh on either lane.
+- **Model:** the same order as on the Mac (`chief_session` in `src/shared/ai/modelOrder.json`), on West Peek's plan
+  token only.
+- **The public log.** The claimer's output goes through `runBehindWall` in `scripts/claimer/runner-env.mjs`: only
+  fixed lines made of ids, statuses, stop codes and tool names are printed; any other line is counted, never shown.
+  The workflow takes no card text as an input, uploads no artifact and writes no step summary.
+- **Dry run:** `gh workflow run local-jobs-runner.yml --ref <branch> -f dry_run=true` installs the same pinned tools
+  and prints `LANE_READY` or `LANE_NOT_READY`. It reads no secret, so it does not prove the sign-ins; only a run on
+  `main` does.
 
 ## Running it
 

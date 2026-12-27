@@ -1026,7 +1026,7 @@ export async function reapSeatRuns(env: Env, now: Date = new Date()): Promise<Re
         const napped = await env.WP_OS_DB.prepare(
           `UPDATE subscription_seat_run
               SET status = 'QUEUED', claimed_by = NULL, claimed_at = NULL, progressed_at = NULL, progress_note = NULL,
-                  updated_at = ?2, resolution = ?3
+                  github_rung_at = NULL, github_ring_error = NULL, updated_at = ?2, resolution = ?3
             WHERE id = ?1 AND status = 'CLAIMED'`,
         )
           .bind(row.id, now.toISOString(), waitingForMacResolution(row.claimed_by, silentFor))

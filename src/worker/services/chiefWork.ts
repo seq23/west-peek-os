@@ -262,6 +262,16 @@ export async function tellPartner(env: Env, chief: string, cardId: string, raw: 
   const { PARTNER_EMAILS } = await import("../../shared/registry/partners");
   const to = [...new Set(parsed.data.to)];
   if (to.some((address) => !PARTNER_EMAILS.includes(address))) return { ok: false, code: "OUTSIDE_THE_FIRM" } as const;
+  // The same job handed out again (its first holder went quiet, on either lane) never sends a partner the note twice.
+  const told = (await env.WP_OS_DB.prepare(
+    `SELECT e.payload_json FROM subscription_seat_run r JOIN event_record e ON e.object_type = 'work_card' AND e.object_id = r.work_card_id
+        AND e.event_type = 'chief.told_partner' AND julianday(e.created_at) >= julianday(r.created_at)
+      WHERE r.work_card_id = ?1 AND r.status = 'CLAIMED' AND r.attempt_count > 1`,
+  ).bind(cardId).all<{ payload_json: string }>()).results ?? [];
+  const heard = told.map((row) => row.payload_json.toLowerCase()).join(" ");
+  if (to.every((address) => heard.includes(`"${address.toLowerCase()}"`))) {
+    return { ok: false, code: "ALREADY_TOLD", reason: "An earlier attempt at this job already sent this. Do not send it again; carry on." } as const;
+  }
   // Through sendOrPreview like every employee's email, so the card's "Show me first?" tick still means what it says.
   const { sendOrPreview } = await import("./previewApproval");
   const card = await env.WP_OS_DB.prepare("SELECT preview_first, kind FROM work_card WHERE id = ?1").bind(cardId)

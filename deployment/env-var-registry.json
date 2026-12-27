@@ -284,6 +284,11 @@
       "required": false,
       "purpose": "GitHub key that may start the local-jobs-runner workflow (vault alias of GITHUB_NOELLE_MACHINE_PAT): parkRun starts the runner the moment a GitHub-lane job is queued. Absent: no start, the five-minute schedule still claims the job."
     },
+    "WP_OS_WAKE_DISPATCH_TOKEN": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "GitHub key that may start the local-jobs-runner workflow, tried first by the doorbell that rings the GitHub lane when the Mac is away (services/runnerKick.ts). Absent: WP_OS_RUNNER_DISPATCH_TOKEN is used; with neither, no start and the developer is told."
+    },
     "WP_OS_BOSS_BRAINS": {
       "kind": "binding",
       "required": false,
