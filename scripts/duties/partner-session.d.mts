@@ -8,7 +8,7 @@ export function spawnCodex(
 ): Promise<{ code?: number; out?: string; err?: string; stopped?: string }>;
 export function apiOutOfCredit(text: string): boolean;
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;
-export function readChiefRunBudget(): (event: Record<string, unknown>) => string | null;
+export function readChiefRunBudget(options?: { maxTurns?: number; maxTokens?: number; rereadWeight?: number }): (event: Record<string, unknown>) => string | null;
 /** The reason the chief tool server cannot start on this Mac, or "" when its packages are installed. */
 export function chiefToolServerMissing(installed?: (name: string) => boolean): string;
 export function run(

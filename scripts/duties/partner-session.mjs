@@ -525,21 +525,33 @@ export function chiefChildEnvironment(env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => allowed.includes(name)));
 }
 
-function tokens(usage) {
+/**
+ * What a turn really used. Every turn re-reads the whole session so far, and that re-read costs a tenth of fresh text,
+ * so it counts as a tenth. Counting it in full stopped 21 chief sessions on 26 Dec 2026 with their work half done
+ * (1 in the ten days before): 40 turns only fit if the session never grew past 25,000 tokens. The turn and time limits
+ * are unchanged and still end a session that will not finish. A helper's 12M was set with re-reads in full: it keeps that.
+ */
+const REREAD_WEIGHT = 0.1;
+function tokens(usage, rereadWeight) {
   if (!Number.isSafeInteger(usage?.input_tokens) || !Number.isSafeInteger(usage?.output_tokens)) return null;
-  return ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-    .reduce((total, key) => {
-      const count = usage[key] ?? 0;
-      return Number.isSafeInteger(count) && count >= 0 ? total + count : NaN;
-    }, 0);
+  const read = (key) => {
+    const count = usage[key] ?? 0;
+    return Number.isSafeInteger(count) && count >= 0 ? count : NaN;
+  };
+  // Codex reports its re-read inside input_tokens; Claude reports it beside them.
+  const inside = Math.min(read("cached_input_tokens"), read("input_tokens"));
+  return Math.round(
+    read("input_tokens") - inside + read("output_tokens") + read("cache_creation_input_tokens")
+    + (inside + read("cache_read_input_tokens")) * rereadWeight,
+  );
 }
 
-export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKENS } = {}) {
+export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKENS, rereadWeight = REREAD_WEIGHT } = {}) {
   const byMessage = new Map();
   let total = 0;
   return (event) => {
     if (event.type === "assistant" && event.message?.id) {
-      const count = tokens(event.message.usage);
+      const count = tokens(event.message.usage, rereadWeight);
       if (Number.isFinite(count)) {
         const before = byMessage.get(event.message.id) ?? 0;
         if (count > before) {
@@ -552,7 +564,7 @@ export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKEN
     if (event.type !== "result") return null;
     if (event.subtype === "error_max_turns" || event.num_turns > maxTurns) return "The session reached its turn limit.";
     if (event.is_error) return null;
-    const count = tokens(event.usage);
+    const count = tokens(event.usage, rereadWeight);
     if (!Number.isFinite(count) || !Number.isSafeInteger(event.num_turns)) return "The session did not report its usage.";
     return Math.max(total, count) >= maxTokens ? "The session reached its token limit." : null;
   };
@@ -589,7 +601,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
     let stopped;
     let receivedResult = false;
     let providerError;
-    const budget = helper ? readChiefRunBudget({ maxTurns: HELPER_MAX_TURNS, maxTokens: HELPER_MAX_TOKENS }) : readChiefRunBudget();
+    const budget = helper ? readChiefRunBudget({ maxTurns: HELPER_MAX_TURNS, maxTokens: HELPER_MAX_TOKENS, rereadWeight: 1 }) : readChiefRunBudget();
     const stop = (reason) => {
       stopped ??= reason;
       child.kill("SIGKILL");
@@ -695,7 +707,7 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, help
     let event;
     try { event = JSON.parse(line); } catch { continue; }
     if (event?.type !== "turn.completed") continue;
-    const count = tokens(event.usage);
+    const count = tokens(event.usage, helper ? 1 : REREAD_WEIGHT);
     if (!Number.isFinite(count)) return { stopped: "Codex did not report its usage." };
     if (count >= (helper ? HELPER_MAX_TOKENS : MAX_TOKENS)) return { stopped: "The session reached its token limit." };
     return { code: 0, out: "", err: "" };
