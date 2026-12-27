@@ -127,7 +127,7 @@ describe("the note", () => {
     expect(toHim()).toHaveLength(1);
     expect(posted).toHaveLength(1);
     expect(toHim()[0]!.subject).toBe("ACTION REQUIRED: your Monday update, 1 waiting on you");
-    expect(toHim()[0]!.text).toContain("Reply stop and it ends");
+    expect(toHim()[0]!.text).toContain('Reply "stop" and it ends');
     expect(toHim()[0]!.text).toContain("(B) YOUR TO-DO\n- Confirm the Austin dinner date");
     expect(toHim()[0]!.text).toContain("CHANGED SINCE SAT 26 DEC");
     const prompt = read.mock.calls.find(([, i]) => i.purpose === "Walker's look-ahead note")![1].prompt;
@@ -287,8 +287,8 @@ describe("what is waiting on him", () => {
     const at = "2026-12-27T17:00:00.000Z";
     await t.db.batch([
       t.db.prepare(
-        `INSERT OR REPLACE INTO work_card (id, title, state, kind, requested_by_email, block_reason, block_needed, created_by, updated_at)
-         VALUES (?1, ?2, 'BLOCKED', 'WEB_PROPERTY_CHANGE', ?3, ?4, 'PREVIEW READY: your word on the preview', 'test', ?5)`,
+        `INSERT OR REPLACE INTO work_card (id, title, state, kind, requested_by_email, block_reason, block_needed, created_by, updated_at, block_trying, block_stopped, block_who, block_actions_json)
+         VALUES (?1, ?2, 'BLOCKED', 'WEB_PROPERTY_CHANGE', ?3, ?4, 'PREVIEW READY: your word on the preview', 'test', ?5, 'Change the site', 'A preview is waiting', 'SCOOTER', '[{"key":"ANSWER","label":"Answer it"}]')`,
       ).bind(id, TITLE, scooter.email.toLowerCase(), over.reason ?? "a_question_for_you", at),
       t.db.prepare(
         `INSERT OR REPLACE INTO web_property_change (work_card_id, target_repo, phase, publish_ready, preview_only, pr_url, pr_number, check_state, check_green_at, preview_url)

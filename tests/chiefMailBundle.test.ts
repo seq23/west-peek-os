@@ -172,7 +172,7 @@ describe("what never waits", () => {
 
   it("sends answers, approvals, alarms, reminders and brand mail without asking anyone", async () => {
     for (const kind of ["request_result", "approval_request", "security", "confirmation"] as const) await now({ kind });
-    await now({ from: "Parker" });
+    await now({ from: "Parker", subject: "Parker: a brand wrote back", text: "Scooter,\n\nA brand wrote back about the spring dinner.\n\nParker" });
     await now({ subject: "Re: your question about Austin" });
     await t.db.prepare("INSERT OR IGNORE INTO work_card (id, title, state, requested_by_email, firm_scope, created_by) VALUES ('wc_his', 'His ask', 'DONE', ?1, ?2, 'test')").bind(HIM, HOME_FIRM_SCOPE).run();
     await now({ objectType: "work_card", objectId: "wc_his" });
