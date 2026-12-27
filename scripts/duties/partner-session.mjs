@@ -424,6 +424,11 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     await finish(result?.ok === false ? "REFUSED" : "OK", typeof result?.code === "string" && /^[A-Z0-9_]{1,60}$/.test(result.code) ? result.code : undefined);
     return result;
   };
+  // A step only the Mac has: the run says so in its result, and the Worker keeps the rest of the card for the Mac.
+  const macOnly = (code, why) => {
+    seat.needsMac = true;
+    return { ok: false, code, detail: `${why} Keep this ask IN_PROGRESS with what is left, tell the partner it waits for the Mac, and do not retry here.` };
+  };
   const call = async (tool, args) => {
     // Each ask is kept on the card as it finishes (the Worker's saveSessionAsk); the count tells run() a seat that
     // stopped part way left work behind, so the next run continues it instead of a fallback seat starting over.
@@ -436,7 +441,12 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
     // runner has no Chrome and no signed-in profile (hostile review 18 Dec 2026, finding 17): a browser step there is a
     // named stop the chief reports, never a launch error that reads as an empty page.
     if (/^browser_(open|read|act)$/.test(tool) && env?.WP_OS_JOBS_LANE === "github") {
-      return { ok: false, code: "BROWSER_MAC_ONLY", detail: "This step needs a signed-in browser, which only the Mac has. Tell the partner it waits for the Mac; do not retry here." };
+      return macOnly("BROWSER_MAC_ONLY", "This step needs a signed-in browser, which only the Mac has.");
+    }
+    // Landing (an own repair included) is the Mac's alone (26 Dec 2026): a GitHub run is never allowed more than the
+    // Mac's turn, and this one has no checkout to land from. Refused before the Worker is asked or anything is logged.
+    if (/^land_(pr|status)$/.test(tool) && env?.WP_OS_JOBS_LANE === "github") {
+      return macOnly("LAND_MAC_ONLY", "Only the Mac can land a pull request.");
     }
     // Goal 1.5: these four run only here, so the Worker checks and logs them first (local_action) and is told how they
     // ended. A check that is refused or cannot be reached is a refusal, never a quiet pass.
@@ -448,7 +458,11 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
       if (started?.ok === true && started.status === "started" && typeof started.id === "string" && !briefings.includes(started.id)) briefings.push(started.id);
       return started ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" };
     }
-    if (tool === "file_repair") return fileRepair(args, { workspace, signal, env, repair: workerDeps.repair ?? NIGHT_REPAIR });
+    if (tool === "file_repair") {
+      const filed = await fileRepair(args, { workspace, signal, env, repair: workerDeps.repair ?? NIGHT_REPAIR });
+      if (filed?.code === "REPAIR_MAC_ONLY") seat.needsMac = true;
+      return filed;
+    }
     if (tool === "hand_to_worker") return work().start(args);
     if (tool === "worker_result") return checkedLocal(tool, () => work().result(args));
     // The Worker decides who and on whose words (Wren on a partner's turn, Walker on Scooter's; quoted words; or Wren's own
@@ -525,21 +539,33 @@ export function chiefChildEnvironment(env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => allowed.includes(name)));
 }
 
-function tokens(usage) {
+/**
+ * What a turn really used. Every turn re-reads the whole session so far, and that re-read costs a tenth of fresh text,
+ * so it counts as a tenth. Counting it in full stopped 21 chief sessions on 26 Dec 2026 with their work half done
+ * (1 in the ten days before): 40 turns only fit if the session never grew past 25,000 tokens. The turn and time limits
+ * are unchanged and still end a session that will not finish. A helper's 12M was set with re-reads in full: it keeps that.
+ */
+const REREAD_WEIGHT = 0.1;
+function tokens(usage, rereadWeight) {
   if (!Number.isSafeInteger(usage?.input_tokens) || !Number.isSafeInteger(usage?.output_tokens)) return null;
-  return ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-    .reduce((total, key) => {
-      const count = usage[key] ?? 0;
-      return Number.isSafeInteger(count) && count >= 0 ? total + count : NaN;
-    }, 0);
+  const read = (key) => {
+    const count = usage[key] ?? 0;
+    return Number.isSafeInteger(count) && count >= 0 ? count : NaN;
+  };
+  // Codex reports its re-read inside input_tokens; Claude reports it beside them.
+  const inside = Math.min(read("cached_input_tokens"), read("input_tokens"));
+  return Math.round(
+    read("input_tokens") - inside + read("output_tokens") + read("cache_creation_input_tokens")
+    + (inside + read("cache_read_input_tokens")) * rereadWeight,
+  );
 }
 
-export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKENS } = {}) {
+export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKENS, rereadWeight = REREAD_WEIGHT } = {}) {
   const byMessage = new Map();
   let total = 0;
   return (event) => {
     if (event.type === "assistant" && event.message?.id) {
-      const count = tokens(event.message.usage);
+      const count = tokens(event.message.usage, rereadWeight);
       if (Number.isFinite(count)) {
         const before = byMessage.get(event.message.id) ?? 0;
         if (count > before) {
@@ -552,7 +578,7 @@ export function readChiefRunBudget({ maxTurns = MAX_TURNS, maxTokens = MAX_TOKEN
     if (event.type !== "result") return null;
     if (event.subtype === "error_max_turns" || event.num_turns > maxTurns) return "The session reached its turn limit.";
     if (event.is_error) return null;
-    const count = tokens(event.usage);
+    const count = tokens(event.usage, rereadWeight);
     if (!Number.isFinite(count) || !Number.isSafeInteger(event.num_turns)) return "The session did not report its usage.";
     return Math.max(total, count) >= maxTokens ? "The session reached its token limit." : null;
   };
@@ -589,7 +615,7 @@ function spawnClaude({ prompt, model, cwd, signal, job, socket, helper = false, 
     let stopped;
     let receivedResult = false;
     let providerError;
-    const budget = helper ? readChiefRunBudget({ maxTurns: HELPER_MAX_TURNS, maxTokens: HELPER_MAX_TOKENS }) : readChiefRunBudget();
+    const budget = helper ? readChiefRunBudget({ maxTurns: HELPER_MAX_TURNS, maxTokens: HELPER_MAX_TOKENS, rereadWeight: 1 }) : readChiefRunBudget();
     const stop = (reason) => {
       stopped ??= reason;
       child.kill("SIGKILL");
@@ -695,7 +721,7 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, help
     let event;
     try { event = JSON.parse(line); } catch { continue; }
     if (event?.type !== "turn.completed") continue;
-    const count = tokens(event.usage);
+    const count = tokens(event.usage, helper ? 1 : REREAD_WEIGHT);
     if (!Number.isFinite(count)) return { stopped: "Codex did not report its usage." };
     if (count >= (helper ? HELPER_MAX_TOKENS : MAX_TOKENS)) return { stopped: "The session reached its token limit." };
     return { code: 0, out: "", err: "" };
@@ -722,7 +748,7 @@ export async function run(job, ctx, dependencies = {}) {
   let broker;
   let tools;
   // The seat holding the turn: a private site's text is read only while Claude or Codex holds it (browser.mjs).
-  const seatNow = { lane: "", saved: 0 };
+  const seatNow = { lane: "", saved: 0, needsMac: false };
   let staged = [];
   // The watch's logs live on the Mac. On the GitHub runner they are not here, which is not "NOT RUNNING".
   const watchDir = dependencies.scooterWatchDir ?? path.join(homedir(), "Library", "Logs", "scooter-watch");
@@ -787,7 +813,7 @@ export async function run(job, ctx, dependencies = {}) {
       // the run ends here and the Worker parks one that continues only the asks still open.
       if ((limit || turn.code !== 0) && seatNow.saved) {
         return { phase: PHASE, status: "failed", reason: `${seat.label} stopped part way (${limit ? "out of subscription usage" : "it exited before writing its result"})`,
-          routing: [...routing, `${seat.label} stopped after saving ${seatNow.saved} ask update(s).`] };
+          ...(seatNow.needsMac ? { needs_mac: true } : {}), routing: [...routing, `${seat.label} stopped after saving ${seatNow.saved} ask update(s).`] };
       }
       if (limit || turn.code !== 0) {
         if (limit) limits.push(limit);
@@ -800,7 +826,7 @@ export async function run(job, ctx, dependencies = {}) {
       const reason = key === "claude_code" ? "the primary interactive seat" : key === "claude_api" ? "West Peek's Claude API key, while it has credit" : "the fallback for the unavailable primary seat";
       // A briefing the chief started runs to its end BEFORE this result is returned, so the reply says how it really ended.
       const outcomes = signal.aborted ? [] : await Promise.resolve(tools?.drain?.((line) => progress(line))).catch(() => []);
-      return { ...settleBriefings(result, outcomes), routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
+      return { ...settleBriefings(result, outcomes), ...(seatNow.needsMac ? { needs_mac: true } : {}), routing: [...routing, `${seat.label} took the turn as ${reason}.`] };
     }
     if (signal.aborted) return { phase: PHASE, status: "failed", reason: "The session was stopped.", routing };
     return { phase: PHASE, status: "failed", reason: "No seat in the plan's order could take the turn.", model_unavailable: true,

@@ -1382,6 +1382,7 @@ export async function runDueJobs(
   await sweepChiefAskRemindersOnTick(env, now, results);
   await sweepEmergencyKeyOnTick(env, now, results);
   await sweepSimoneAsksOnTick(env, now, results);
+  await sweepGithubDoorbellOnTick(env, now, results);
   for (const job of dueFirst) {
     try {
       const { run } = await runJob(env, systemActor, job.id, { trigger: "SCHEDULED", now });
@@ -1475,6 +1476,7 @@ export async function runDueJobsAll(env: Env, now: Date): Promise<Array<{ job_ke
   await sweepChiefAskRemindersOnTick(env, now, results);
   await sweepEmergencyKeyOnTick(env, now, results);
   await sweepSimoneAsksOnTick(env, now, results);
+  await sweepGithubDoorbellOnTick(env, now, results);
 
   const due = (
     await env.WP_OS_DB.prepare(
@@ -1664,6 +1666,21 @@ async function sweepSimoneAsksOnTick(
     if (out.tried > 0) results.push({ job_key: "_simone_line", status: "SWEPT", summary: `${out.tried} ask(s) to Simone checked` });
   } catch (err) {
     results.push({ job_key: "_simone_line", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/** A partner session the Mac is not there to take starts a GitHub runner (githubDoorbell.ts). Reports only when it did something. */
+async function sweepGithubDoorbellOnTick(
+  env: Env,
+  now: Date,
+  results: Array<{ job_key: string; status: string; summary: string }>,
+): Promise<void> {
+  try {
+    const { sweepGithubDoorbell } = await import("./githubDoorbell");
+    const out = await sweepGithubDoorbell(env, now);
+    if (out.rung + out.alarmed > 0) results.push({ job_key: "_github_doorbell", status: "SWEPT", summary: `${out.rung} GitHub run(s) started, ${out.alarmed} developer alarm(s)` });
+  } catch (err) {
+    results.push({ job_key: "_github_doorbell", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
   }
 }
 
