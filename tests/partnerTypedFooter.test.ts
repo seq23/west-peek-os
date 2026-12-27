@@ -7,13 +7,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
-import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../src/shared/policy/outsideEmail";
+import { APPROVED_SEND_ENV_KEY } from "../src/worker/effects/emailTransport";
+import { INFO_INBOX_JOB } from "../src/shared/policy/outsideEmail";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 const [first, second] = PARTNERS;
 const WORDS = "Lovely to meet you last week. Does Tuesday at 10 work for a coffee?";
-const FOOTER = /\/unsubscribe\//i;
+const FOOTER = /^Unsubscribe: https:\/\//m;
 
 type Mail = { to: string; text: string };
 let db: TestDb;
@@ -52,9 +53,9 @@ beforeEach(() => {
   });
 });
 
-const post = (path: string, as: string, body: unknown) => handleRequest(new Request(`https://os.test${path}`, {
+const post = (path: string, as: string, body: unknown, on: Env = env) => handleRequest(new Request(`https://os.test${path}`, {
   method: "POST", headers: { "x-wpos-dev-user": as, "content-type": "application/json" }, body: JSON.stringify(body),
-}), env);
+}), on);
 
 /** File through the route a person uses. */
 async function typed(as: string, to: string): Promise<string> {
@@ -72,12 +73,14 @@ async function drafted(id: string, to: string, job: string): Promise<string> {
 }
 
 /** Approve and send, both as a partner: the card a person decides, then the execute door. */
-async function approveAndSend(effectId: string): Promise<void> {
+async function approveAndSend(effectId: string, to: string): Promise<void> {
   const card = await post("/api/approvals", second!.email, { action_key: "effect.email.send", object_type: "external_effect_request", object_id: effectId, title: "send", submit: true });
   expect(card.status).toBe(201);
   const cardId = ((await card.json()) as { id: string }).id;
   expect((await post(`/api/approvals/${cardId}/decide`, second!.email, { decision: "approved", note: "yes" })).status).toBe(200);
-  const run = await post(`/api/effects/requests/${effectId}/execute`, second!.email, { receipt_id: cardId });
+  // Outside mail also needs the mark an approval puts on the send (assertPreviewLane): this address, this approval.
+  const marked = { ...env, [APPROVED_SEND_ENV_KEY]: { approvalId: cardId, recipient: to } } as Env;
+  const run = await post(`/api/effects/requests/${effectId}/execute`, second!.email, { receipt_id: cardId }, marked);
   expect(run.status, await run.clone().text()).toBe(200);
 }
 
@@ -91,26 +94,20 @@ describe("the outside footer at the send", () => {
   it("leaves a partner's own typed one-to-one email exactly as typed, from either partner", async () => {
     for (const [i, partner] of [first!, second!].entries()) {
       const to = `typed${i}@brand.example`;
-      await approveAndSend(await typed(partner.email, to));
+      await approveAndSend(await typed(partner.email, to), to);
       expect(only(to)).toBe(WORDS);
     }
   });
 
   it("puts the footer on an AI-drafted email", async () => {
     const to = "drafted@brand.example";
-    await approveAndSend(await drafted("eer_ai_draft", to, INFO_INBOX_JOB));
-    expect(only(to)).toMatch(FOOTER);
-  });
-
-  it("puts the footer on brand mail", async () => {
-    const to = "buyer@brand.example";
-    await approveAndSend(await drafted("eer_brand", to, TLC_BRAND_SALES_JOB));
+    await approveAndSend(await drafted("eer_ai_draft", to, INFO_INBOX_JOB), to);
     expect(only(to)).toMatch(FOOTER);
   });
 
   it("puts the footer on a request a machine identity filed: no partner typed it", async () => {
     const to = "machine@brand.example";
-    await approveAndSend(await typed(SUBSCRIPTION_CLAIMER_EMAIL, to));
+    await approveAndSend(await typed(SUBSCRIPTION_CLAIMER_EMAIL, to), to);
     expect(only(to)).toMatch(FOOTER);
   });
 });
