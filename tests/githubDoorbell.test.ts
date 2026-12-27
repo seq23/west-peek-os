@@ -12,6 +12,7 @@ import { answeredReport, parkSession } from "../src/worker/services/partnerSessi
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { chiefToolCall } from "../scripts/duties/partner-session.mjs";
+// @ts-expect-error — a plain .mjs script with no type declarations.
 import { publicLine, readyLine, runBehindWall } from "../scripts/claimer/runner-env.mjs";
 
 vi.mock("../src/worker/services/workSweep", async (real) => ({
