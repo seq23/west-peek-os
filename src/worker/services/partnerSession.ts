@@ -408,6 +408,8 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     drive_files: driveFiles,
     materials_readable: drive !== null && files !== null,
     queue_max_seconds: spec.queueMaxSeconds,
+    // The last run met a step only the Mac has, so GitHub may not take what is left (shared/work/localJobs.ts).
+    ...(earlier.needs_mac ? { mac_only: true } : {}),
     // The owner's one-tap approvals on this card, each to be repeated exactly once (services/chiefApprovals.ts).
     approved_actions: await approvedActions(env, card.id),
   };
@@ -431,7 +433,7 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     .bind(card.id, runId)
     .run();
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2, waiting_until = NULL, waiting_for = NULL WHERE id = ?1")
-    .bind(card.id, `The session is queued for the Mac (${why}).`.slice(0, 900))
+    .bind(card.id, (earlier.needs_mac ? `What is left needs the Mac, so it is queued for the Mac (${why}).` : `The session is queued for the Mac (${why}).`).slice(0, 900))
     .run();
   await appendEvent(env, {
     eventType: "partner_session.parked",
@@ -1026,7 +1028,7 @@ export function sessionAsksJson(asks: readonly SessionAsk[]): string {
 export function answeredReport(row: Pick<PartnerSessionRow, "report_json" | "asked_json">): string | null {
   if (row.report_json == null) return null;
   const asked = list(row.asked_json);
-  const { fallback_draft: _draft, free_tried: _free, zero_runs: _zero, ...kept } = savedSessionReport(row as PartnerSessionRow);
+  const { fallback_draft: _draft, free_tried: _free, zero_runs: _zero, needs_mac: _mac, ...kept } = savedSessionReport(row as PartnerSessionRow);
   if (!kept.asks) return JSON.stringify(kept);
   return JSON.stringify({ ...kept, asks: kept.asks.map((a) => a.status === "QUESTION" && asked.includes(a.words)
     ? { ...a, status: "IN_PROGRESS" as const, why: "He answered; working on it with his answer." } : a) });

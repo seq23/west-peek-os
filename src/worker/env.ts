@@ -150,6 +150,8 @@ export interface Env {
   WP_OS_BOSS_LEDGER_TOKEN?: string;
   /** May start the local-jobs-runner workflow on west-peek-os (services/runnerKick.ts). Absent: GitHub jobs wait for its schedule. */
   WP_OS_RUNNER_DISPATCH_TOKEN?: string;
+  /** The same workflow start, for a partner session while the Mac is away (services/runnerKick.ts). Preferred over the runner token for that. */
+  WP_OS_WAKE_DISPATCH_TOKEN?: string;
   /** Boss OS Open Loops intake token (services/openLoops.ts): it can only post named stops. Vault name BOSS_OPEN_LOOPS_TOKEN; aliased. */
   WP_OS_BOSS_OPEN_LOOPS_TOKEN?: string;
   /** Boss OS Open Loops intake URL (seq23/boss-os docs/open-loops.md). Configuration; unset = nothing is reported. */
