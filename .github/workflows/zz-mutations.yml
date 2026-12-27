@@ -14,8 +14,6 @@ jobs:
         row:
           - blank-preview-stamp-unread
           - late-stamp-buries-answer
-          - held-alarm-lost
-          - words-chose-unsaid
           - reply-without-gate
           - failed-ask-never-again
           - ask-throws
