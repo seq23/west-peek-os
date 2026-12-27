@@ -8912,3 +8912,15 @@ Notes 24, 29, 19, 35 and 31 from earlier PR reviews.
   (`scripts/validate/every-chief-has-every-capability.mjs`).
 - PROVEN: the tests (model and mail stubbed). UNPROVEN until merged and deployed: a real model reading of a stop and of
   a ruling quote.
+
+## A chief is told what to do instead, and Simone gets the error text (27 Dec 2026)
+
+Parity gap G10 of the four full agents, read from the live action log.
+
+- A refused `tell_partner` (reminders off), `retry_card`, `read_eml` and `read_workspace` (Google refused) carries a
+  `reason` naming what to do instead (`services/chiefTools.ts`, `services/chiefCards.ts`). The briefs that told Walker
+  to message Scooter now read his reminder switch first (`services/workSweep.ts`). A partner's switch is unchanged.
+- A blocked card's fault report to Simone carries its `block_raw`, masked by the ask's own rules; a text those rules
+  refuse is left out and named (`services/stuckLadder.ts`).
+- PROVEN: the tests (Google, mail and Boss OS stubbed). UNPROVEN until merged and deployed: a real report with the
+  text in it. NOT PROVEN: why the three live `docs` calls failed (the status was never recorded; it is now).

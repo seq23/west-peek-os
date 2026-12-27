@@ -81,7 +81,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   on a card, her page message, her authenticated email), and only when a model reads that quote as answering this
   card's question (no reading refuses); it never answers the other partner's question or grants a permission to open
   a page. A website job is not reopened or answered this way. `read_eml` reaches only the cards that chief may
-  change.
+  change. A refused `retry_card`, `read_eml`, `tell_partner` (reminders off) or `read_workspace` (Google refused) carries
+  a `reason` naming what to do instead (27 Dec 2026).
 - **Filing a repair** (`file_repair`): for a card `retry_card` cannot clear. The chief gives the repo file at fault,
   what was seen, what was expected and the proof. The Worker saves one `chief_asks` follow-up per card; the Mac then
   runs `night-repair enqueue-partner` (never `partner-now`), starts a builder for a new note, and records the
@@ -386,7 +387,9 @@ permission for all these typs of things".
   A blocked card's alarm is held, not sent. Walker is the first step only on Scooter's work, then Wren (three hours,
   sooner if her own turn stops), then Simone (three hours) through `services/simoneAsk.ts`, and only for a technical
   fault: a failure another try cannot change, a wrong repo, or a fault on our side. Simone is sent the fault's name or
-  codes and the card id, never a title or anyone's words. One `stuck_after_ladder` email goes, once per block, when the
+  codes, the card id and the card's own error text (`block_raw`, in the proof), never a title. The sender's rules mask
+  names and addresses in it; if they will not carry it (an LP, a sum, a secret, too long) the report goes without it
+  and names the refusal (27 Dec 2026). One `stuck_after_ladder` email goes, once per block, when the
   last step failed or its time passed, and never later than nine hours. A step that cannot run (no line to Boss OS, a
   refusal, CANNOT, a half-made step) is recorded and passed over. Wren is never rung about her own card. A security
   problem and a site or app that is down never enter the ladder.
