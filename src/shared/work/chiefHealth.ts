@@ -7,7 +7,7 @@ export const QUIET_AFTER_HOURS = 6; // The longest real claim wait measured (27 
 export const STUCK_RUNS = 3;
 export const COSTLY_TIMES = 3;
 export const COSTLY_FLOOR_USD = 2; // A busy day measured $0.17.
-export const COSTLY_FLOOR_RUNS = 75; // A busy day measured about 25 reports.
+export const COSTLY_FLOOR_RUNS = 150; // The busiest 24 hours measured (27 Dec 2026) had 69 finished turns.
 export const COSTLY_HISTORY_DAYS = 14;
 
 export const CHIEF_HEALTH_KIND = "CHIEF_HEALTH" as const;

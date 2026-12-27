@@ -107,8 +107,8 @@ describe("the hourly check on Wren and Walker", () => {
   });
 
   it("pages for a chief taking far more turns than usual, not for a busy day", async () => {
-    for (let i = 0; i < 76; i++) await turn("aie_walker", "REPORTED", 1);
-    for (let i = 0; i < 40; i++) await turn("aie_wren", "REPORTED", 1);
+    for (let i = 0; i < 151; i++) await turn("aie_walker", "REPORTED", 1);
+    for (let i = 0; i < 100; i++) await turn("aie_wren", "REPORTED", 1);
     expect((await sweepChiefHealth(env, now)).raised).toEqual(["Walker costly"]);
   });
 
