@@ -251,6 +251,8 @@ describe("runPartnerMessageCard — the real send door", () => {
     expect(approval).toBeNull();
     expect(sent.length).toBe(1);
     expect(sent[0]!.to).toEqual([SEQUOIA_EMAIL]);
+    // Scooter's own words to Sequoia are EMAILED, never held on the page (26 Dec 2026).
+    expect((sent[0] as Sent & { held?: boolean }).held).toBeUndefined();
 
     const finished = await cardRow(card.id);
     expect(finished.state).toBe("DONE");
