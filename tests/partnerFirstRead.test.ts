@@ -5,6 +5,7 @@ import type { Env } from "../src/worker/env";
 import { FIRST_READERS, FIRST_READ_WAIT_MINUTES, UNDERSTOOD_OUTPUT, maskedFreeRead, confidentialSeatRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { jsonSchemaOf } from "../src/worker/ai/structuredOutput";
 import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
+import { PARTNERS } from "../src/shared/registry/partners";
 import { claimNextCard } from "../src/worker/services/workSweep";
 import { practicesForCard } from "../src/worker/services/partnerConstraints";
 import { handOffUnreadableMail } from "../src/worker/effects/inboundEmail";
@@ -328,7 +329,7 @@ describe("the reader ladder, through the real router", () => {
     let n = 0;
     const api = claude(() => (n++ === 0 ? "Sure! I will handle it." : firstRead({ asks: ["Send the deck."] })));
     try {
-      const out = await understand(withClaude(), { subject: "deck", written: "Send the deck.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: "sequoia@westpeek.ventures" });
+      const out = await understand(withClaude(), { subject: "deck", written: "Send the deck.", read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: PARTNERS[0]!.email });
       expect(out.asks).toEqual(["Send the deck."]);
       expect(api.bodies.length).toBe(2);
       expect(api.bodies[1], "told what was wrong, still as the chief").toMatch(/last answer was refused/);
