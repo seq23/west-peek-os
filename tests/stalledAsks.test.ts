@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 // @ts-expect-error — a plain .mjs script with no type declarations.
-import { inline, readingOf, readStalled, render, selectOnlyDb } from "../scripts/ops/stalled-asks-list.mjs";
+import { inline, pageStatus, readingOf, readStalled, render, selectOnlyDb } from "../scripts/ops/stalled-asks-list.mjs";
 import { PARTNER_EMAILS } from "../src/shared/registry/partners";
 import handSent from "../src/shared/hand-sent-previews.json";
 import { createTestDb, disposeTestDb, type TestDb } from "./helpers/db";
@@ -161,6 +161,18 @@ describe("partner messages", () => {
     expect(text).toContain("wc_never (BLOCKED, 25 days)");
   });
 
+  it("says one day, not one days", () => {
+    const text = render({
+      notRead: [],
+      open: [{ id: "wc_x", kind: "k", partner: "p", state: "OPEN", age: 1, liveProof: null, sites: [], owes: "o" }],
+      previews: { ON_RECORD: [{ id: "wc_y", cardState: "OPEN", age: 2 }] },
+      asks: { messages: 0, nothing: 0, followed: [], waiting: [], openOther: [] },
+      now: NOW,
+    });
+    expect(text).toContain("wc_x · k · p · OPEN · 1 day\n");
+    expect(text).toContain("wc_y (OPEN, 2 days)");
+  });
+
   it("takes the meaning from the saved reading only", () => {
     expect(readingOf(null).verdict).toBe("NEEDS_READ");
     expect(readingOf("not json").verdict).toBe("NEEDS_READ");
@@ -208,6 +220,19 @@ describe("a read that fails", () => {
     github(OPEN_PRS);
     const report = await read({ page: async () => null });
     expect(report.notRead).toContain("site.example: the site could not be asked");
+  });
+
+  it("a host name that does not exist is an answer, any other failure to ask is not read", async () => {
+    const fails = (code: string) => async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause: { code } });
+    };
+    expect(await pageStatus("https://gone.example/", fails("ENOTFOUND"))).toBe("NO_ADDRESS");
+    expect(await pageStatus("https://slow.example/", fails("EAI_AGAIN"))).toBeNull();
+    expect(await pageStatus("https://up.example/", async () => ({ status: 404 }))).toBe(404);
+    github(OPEN_PRS);
+    const report = await read({ page: async () => "NO_ADDRESS" });
+    expect(report.notRead).toEqual([]);
+    expect(render(report)).toMatch(/site\.example: 1 of 1 changed pages, 1 on a host name that does not exist/);
   });
 
   it("a preview record that cannot be read is neither sent nor never sent", async () => {

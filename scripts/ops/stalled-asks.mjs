@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStalled, render } from "./stalled-asks-list.mjs";
+import { pageStatus, readStalled, render } from "./stalled-asks-list.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -26,20 +26,11 @@ function query(sql) {
   return rows;
 }
 
-async function page(url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { "user-agent": "west-peek-os-stalled-asks" } });
-    return res.status;
-  } catch {
-    return null;
-  }
-}
-
 if (process.argv.length > 2) {
   console.error("NAMED STOP [STALLED_ASKS_NO_OPTIONS]: this command only reads; it takes no options and has no apply mode.");
   process.exit(2);
 }
-const report = await readStalled({ query, page, token: process.env.GITHUB_TOKEN });
+const report = await readStalled({ query, page: (url) => pageStatus(url), token: process.env.GITHUB_TOKEN });
 console.log(render(report));
 if (report.notRead.length) {
   console.error(`NAMED STOP [STALLED_ASKS_NOT_READ]: ${report.notRead.length} read(s) failed; the list is not complete.`);

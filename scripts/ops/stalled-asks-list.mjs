@@ -46,6 +46,17 @@ export function selectOnlyDb(query) {
   };
 }
 
+/** What a page answers: its HTTP status, NO_ADDRESS when the host name does not exist, or null when it could not be asked. */
+export async function pageStatus(url, fetcher = fetch) {
+  try {
+    const res = await fetcher(url, { signal: AbortSignal.timeout(10_000), headers: { "user-agent": "west-peek-os-stalled-asks" } });
+    return res.status;
+  } catch (e) {
+    return e?.cause?.code === "ENOTFOUND" ? "NO_ADDRESS" : null;
+  }
+}
+
+const dayText = (n) => `${n} ${n === 1 ? "day" : "days"}`;
 const addressOf = (from) => (/<([^>]+)>/.exec(from ?? "")?.[1] ?? from ?? "").trim().toLowerCase();
 const days = (from, now) => Math.max(0, Math.floor((now.getTime() - Date.parse(from)) / 86_400_000));
 const list = (json) => {
@@ -171,7 +182,7 @@ export async function readStalled({ query, page, token, now = new Date() }) {
         if (statuses.some((s) => s === null)) notRead.push(`${host}: the site could not be asked`);
         const tally = new Map();
         for (const s of statuses) tally.set(s ?? "NOT READ", (tally.get(s ?? "NOT READ") ?? 0) + 1);
-        const answers = [...tally].map(([status, n]) => `${n} answer ${status}`).join(", ");
+        const answers = [...tally].map(([status, n]) => (status === "NO_ADDRESS" ? `${n} on a host name that does not exist` : `${n} answer ${status}`)).join(", ");
         out.push(`${host}: ${changed.length ? `${paths.length} of ${changed.length} changed pages` : "front page (no changed page recorded)"}, ${answers}`);
       }
     }
@@ -288,7 +299,7 @@ export function render({ notRead, open, previews, asks, now }) {
 
   out.push(`## Partner cards still open (${open.length})`);
   for (const c of open) {
-    out.push(`- ${c.id} · ${c.kind} · ${c.partner} · ${c.state} · ${c.age} days`);
+    out.push(`- ${c.id} · ${c.kind} · ${c.partner} · ${c.state} · ${dayText(c.age)}`);
     out.push(`  - next: ${c.owes}`);
     if (c.liveProof !== null) out.push(`  - now: ${prText(c.prs)}; live proof on the card: ${c.liveProof ? "yes" : "none"}; preview: ${c.preview ?? "none"}`);
     for (const site of c.sites) out.push(`  - ${site} (answering is not proof of the change)`);
@@ -296,14 +307,14 @@ export function render({ notRead, open, previews, asks, now }) {
 
   out.push("", "## Previews on partner website changes not finished");
   for (const [status, items] of Object.entries(previews)) {
-    out.push(`- ${status}: ${items.length}${items.length ? ` · ${items.map((i) => `${i.id} (${i.cardState}, ${i.age} days)`).join(", ")}` : ""}`);
+    out.push(`- ${status}: ${items.length}${items.length ? ` · ${items.map((i) => `${i.id} (${i.cardState}, ${dayText(i.age)})`).join(", ")}` : ""}`);
   }
 
   const putLive = asks.waiting.filter((a) => a.verdict === "PUT_LIVE");
   const other = asks.waiting.filter((a) => a.verdict === "ASK");
   const unread = asks.waiting.filter((a) => a.verdict === "NEEDS_READ");
   const line = (a) =>
-    `- ${a.id} · ${a.partner} · ${a.received} (${a.age} days) · ${a.said} · acknowledgement ${a.ack} · ${FOLLOW[a.follow]}${a.card ? ` · ${a.card} ${a.cardState}` : ""}${a.prs?.length ? ` · ${prText(a.prs)}` : ""}${a.sites?.length ? ` · ${a.sites.join("; ")}` : ""} · next: the system ${a.verdict === "NEEDS_READ" ? "reads it" : "acts on it or closes it with proof"}`;
+    `- ${a.id} · ${a.partner} · ${a.received} (${dayText(a.age)}) · ${a.said} · acknowledgement ${a.ack} · ${FOLLOW[a.follow]}${a.card ? ` · ${a.card} ${a.cardState}` : ""}${a.prs?.length ? ` · ${prText(a.prs)}` : ""}${a.sites?.length ? ` · ${a.sites.join("; ")}` : ""} · next: the system ${a.verdict === "NEEDS_READ" ? "reads it" : "acts on it or closes it with proof"}`;
   out.push("", `## Asked to put it live, not shown done (${putLive.length})`, ...putLive.map(line));
   out.push("", `## Other read asks with no open card and nothing closed after them (${other.length})`, ...other.map(line));
   out.push("", `## Needs a read: no saved reading says what it asks (${unread.length})`, ...unread.map(line));
