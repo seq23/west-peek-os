@@ -366,7 +366,7 @@ export async function replyToRequester(
   }
   const out = await sendOrPreview(env, {
     // A refused push clears only with write access she alone can give, so it is a credential ask, not a stuck note.
-    kind: pushRefused ? "credential_needed" : answersAsks ? "request_result" : noticeMailKind(notice, outcome, stuck || limited),
+    kind: pushRefused ? "credential_needed" : answersAsks || limited ? "request_result" : noticeMailKind(notice, outcome, stuck || limited),
     to,
     email,
     ...(extras?.attachments.length ? { attachments: extras.attachments } : {}),

@@ -34,7 +34,7 @@ import { EmployeeSenderError, employeeSenderHeader } from "../../shared/registry
 import { TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_PRICING_NOTICE_OBJECT, TLC_RECIPIENTS, isTlcKind, isTlcMail } from "../../shared/tlc/learningClub";
 import { partnerByEmail } from "../../shared/registry/partners";
 import { activeCorrection, correctPartnerMail } from "./mailCorrection";
-import type { OwnerMailKind } from "../../shared/email/ownerMail";
+import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail";
 import { gateOwnerMail, HELD_DETAIL } from "./ownerMailGate";
 
 /**
@@ -413,6 +413,19 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
     to: [to], cc, subject: rendered.subject, text: rendered.text, from: input.email.employee,
     objectType: input.objectType, objectId: input.objectId, firmScope: input.firmScope,
   });
+  /*
+   * A NOTE KEPT OFF THE OWNER'S INBOX IS STILL PART OF THEIR CONVERSATION. A follow-up they write about the same work is
+   * joined to it by this row (emailRouting.threadFor); without it their second email opens a second job. Written before
+   * the sent note's own row, so that one stays the newest.
+   */
+  const taken = [to, ...cc].find((a) => isOwnerAddress(a) && ![...gate.to, ...gate.cc].includes(a));
+  if (taken) {
+    try {
+      await startThread(env, { objectType: input.objectType, objectId: input.objectId, cardKind: input.cardKind ?? null, employee: input.email.employee, to: taken, subject: rendered.subject, firmScope: input.firmScope });
+    } catch (err) {
+      console.error("owner mail: the held conversation could not be recorded", err);
+    }
+  }
   if (gate.held) {
     await record(env, actor, events.sent, { to, ...(cc.length ? { cc } : {}), subject: rendered.subject, detail: HELD_DETAIL, held: "page", provider_message_id: null, thread_token: null });
     return { sent: true, held: true, to, reason: HELD_DETAIL, subject: rendered.subject };

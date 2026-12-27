@@ -126,7 +126,7 @@ async function watchSponsors(env: Env, firmScope: string, now: Date): Promise<st
   }
   const mail = sponsorAlarmEmail(verdict, facts, since, now.getTime());
   const { sendDeveloperAlarm } = await import("./execEmail");
-  const out = await sendDeveloperAlarm(env, { kind: "watch_checkin", to: DEVELOPER_ALARM_TO, employee: CHIEF_NAME.aie_wren, rendered: mail, objectId: "chief_watch:sponsor", firmScope });
+  const out = await sendDeveloperAlarm(env, { kind: "security", to: DEVELOPER_ALARM_TO, employee: CHIEF_NAME.aie_wren, rendered: mail, objectId: "chief_watch:sponsor", firmScope });
   if (!out.sent) {
     return `${verdict.line} THE ALARM EMAIL DID NOT SEND (${out.reason ?? "no reason given"}). Say this first in your note.`;
   }

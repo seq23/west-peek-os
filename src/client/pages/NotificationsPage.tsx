@@ -83,6 +83,9 @@ function NotificationRow({
             <p className="small" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{n.body}</p>
           </details>
         )}
+        {notEmailed && n.object_type === "work_card" && n.object_id && (
+          <p className="small"><a href={`#/work/${n.object_id}`}>Open the card</a></p>
+        )}
         <p className="muted small">
           {ago(n.created_at)} · {n.kind.toLowerCase().replace(/_/g, " ")}
         </p>
