@@ -3,6 +3,14 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief sessions pick up work after the workspace tool limit (2026-12-27)
+
+- An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
+  continuation before sending a final reply, subject to the existing run ceiling.
+- The session prompt names the 40-call ceiling and tells the chief to prioritize essential writes and save unfinished
+  asks. The broker reports the remaining count from five down to zero. Waiting on a worker still spends no calls.
+- PROVEN on synthetic data in `tests/partnerSession.test.ts` and `tests/chiefTasks.test.ts`. UNPROVEN on a live session.
+
 ## A reply on a chief's finished note becomes work, and chiefs close finished cards (2026-12-27)
 
 A partner answered a finished daily note with instructions. The reply was read as a question about the closed card, its
@@ -8999,3 +9007,10 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
 - Not changed: card states, who is mailed and when. No new mail is sent by any of this.
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live partner reply after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## A closed card's question is the model's call (27 Dec 2026)
+
+- On a reply to a closed card, a model's reading decides whether a question was asked. The written-words check
+  (`containsGenuineQuestion`) is used only when no model read the reply.
+- A reply on a chief's own finished note is new work for that chief (the section above), not this path.
+- PROVEN by tests with synthetic mail and a stand-in reader. UNPROVEN: a live reply.
