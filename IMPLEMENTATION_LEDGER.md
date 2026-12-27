@@ -8954,3 +8954,13 @@ tools (and ran with `--dangerously-skip-permissions` in the person's HOME). Intr
 - PROVEN on the Mac: the real agy listed the chief tools and called one through a fake broker inside the walls, with a
   proof-only allowance for its sign-in. UNPROVEN: a signed-in turn with the walls exactly as shipped, which needs the
   one-time `npm run chiefs:agy-signin`; until then the lane is skipped as `AGY_SIGNIN_NEEDED`.
+
+## Replies on closed partner cards
+
+- Closed-card question routing uses the existing model read when it returns a verdict. The fallback
+  treats single line wraps as part of the sentence and recognizes negative commands.
+- The question-answering prompt carries the partner's entire question.
+- An authenticated partner's actionable reply to their own chief's closed session queues a new turn
+  with the full reply. The message receipt and the turn are recorded together so replay joins the
+  same turn. The original card retains its state.
+- Verified with synthetic mail and local test data.

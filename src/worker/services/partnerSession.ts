@@ -191,7 +191,7 @@ export async function readSession(env: Env, cardId: string): Promise<PartnerSess
 
 /** The most of a request a session keeps. */
 const MAX_REQUEST_CHARS = 100_000;
-interface SessionFiling { cardId: string; request: string; requestedBy: string; firmScope?: string; source?: PartnerSessionRow["source"]; employeeId?: string }
+interface SessionFiling { cardId: string; request: string; requestedBy: string; firmScope?: string; source?: PartnerSessionRow["source"]; employeeId?: string; keepFullRequest?: boolean }
 
 /** The two rows that make a card a partner session. Neither is written for a card that does not exist. */
 function sessionStatements(env: Env, input: SessionFiling): D1PreparedStatement[] {
@@ -203,7 +203,7 @@ function sessionStatements(env: Env, input: SessionFiling): D1PreparedStatement[
     env.WP_OS_DB.prepare(
       `INSERT OR IGNORE INTO partner_session (work_card_id, firm_scope, requested_by, request_text, source)
          SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?1)`,
-    ).bind(input.cardId, input.firmScope ?? "west-peek", input.requestedBy.trim().toLowerCase(), input.request.slice(0, MAX_REQUEST_CHARS), input.source ?? "EMAIL"),
+    ).bind(input.cardId, input.firmScope ?? "west-peek", input.requestedBy.trim().toLowerCase(), (input.keepFullRequest ? input.request : input.request.slice(0, MAX_REQUEST_CHARS)), input.source ?? "EMAIL"),
   ];
 }
 
@@ -250,22 +250,29 @@ export const OPEN_HANDOFF_SQL = `SELECT c.id FROM partner_session s JOIN work_ca
  * chief. The card's requester is the partner who wrote it and the session's source is EMAIL, so the answer is emailed
  * to them; the chief.handoff mark leaves the turn no change power, and chiefTools refuses it every account tool.
  */
-export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
+export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE" | { replyToCard: string; messageKey: string }, request: string, firmScope: string, title?: string,
   handoff?: { from: string; fromCard: string | null; askedBy: string | null }): Promise<{ card: string; joined: boolean }> {
   const chief = chiefSessionFor(employeeId);
-  if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
-  const same = handoff?.fromCard
+  if (!chief || (source !== "SCHEDULE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
+  const reply = typeof source === "object" ? source : null;
+  // A reply receipt is committed with the new session and survives that session closing.
+  const same = reply ? {
+    sql: `SELECT object_id AS id FROM event_record WHERE event_type = 'chief.closed_session_reply'
+      AND object_type = 'work_card' AND firm_scope = ?1
+      AND json_extract(payload_json, '$.from_card') = ?2 AND json_extract(payload_json, '$.message_key') = ?3 LIMIT 1`,
+    binds: [firmScope, reply.replyToCard, reply.messageKey],
+  } : handoff?.fromCard
     ? { sql: OPEN_HANDOFF_SQL, binds: [handoff.fromCard, employeeId, handoff.askedBy ? null : request.slice(0, MAX_REQUEST_CHARS)] } : undefined;
   // A repeat joins before the seat and the card limits are asked: it opens nothing. The insert below asks again.
   const open = same && await env.WP_OS_DB.prepare(same.sql).bind(...same.binds).first<string>("id");
   if (open) return { card: open, joined: true };
   const seat = await env.WP_OS_DB.prepare("SELECT status FROM ai_employee WHERE id = ?1").bind(employeeId).first<{ status: string }>();
   if (seat?.status !== "ACTIVE") throw new WorkCardError(409, "inactive", `${chief.employee.name} is off.`);
-  const askedBy = handoff?.askedBy ?? null;
+  const askedBy = reply ? chief.principal.email : handoff?.askedBy ?? null;
   // The session stays the chief's own partner's (every lease and park check reads that); the reply goes to the card's
   // requester, the partner who wrote the email, and source EMAIL is what makes the sweep send it.
   const session = (cardId: string): SessionFiling =>
-    ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: askedBy ? "EMAIL" : source, employeeId });
+    ({ cardId, request, requestedBy: chief.principal.email, firmScope, source: askedBy || typeof source === "object" ? "EMAIL" : source, employeeId, keepFullRequest: Boolean(reply) });
   const { card, joined } = await fileWorkCard(env, identity, {
     title: title ? plainTitle(title) : source === "PAGE" ? `Message to ${chief.employee.name}` : `${chief.employee.name} daily session`,
     firm_scope: firmScope,
@@ -277,6 +284,9 @@ export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employ
           SELECT ?1, 'chief.handoff', 'ai_employee', ?2, 'work_card', ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?3)`)
         .bind(`evt_${crypto.randomUUID()}`, handoff.from, cardId, firmScope,
           JSON.stringify({ to: employeeId, ...(handoff.fromCard ? { from_card: handoff.fromCard } : {}), ...(askedBy ? { asked_by: askedBy } : {}) }))] : []),
+      ...(reply ? [env.WP_OS_DB.prepare(`INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
+          SELECT ?1, 'chief.closed_session_reply', 'firm_user', ?2, 'work_card', ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?3)`)
+        .bind(`evt_${crypto.randomUUID()}`, identity.id, cardId, firmScope, JSON.stringify({ from_card: reply.replyToCard, message_key: reply.messageKey }))] : []),
       ...(askedBy ? [env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(cardId, askedBy)] : []),
     ],
   });

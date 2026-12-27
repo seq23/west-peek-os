@@ -135,7 +135,7 @@ const defaultAnswerQuestion: QuestionAnswerer = async (env, input) => {
         "",
         `CARD: ${input.cardTitle}`,
         ...(input.facts?.length ? [`WHAT THE CARD ITSELF RECORDS RIGHT NOW (true; when the question is about this job, answer from these and be confident):\n${input.facts.map((f) => `- ${f}`).join("\n")}`] : []),
-        `THE QUESTION, IN THE PARTNER'S OWN WORDS:\n"""\n${input.question.slice(0, 2000)}\n"""`,
+        `THE QUESTION, IN THE PARTNER'S OWN WORDS:\n"""\n${input.question}\n"""`,
         "",
         "WHEN THEY ASK FOR YOUR VIEW (which to lead with, how to approach someone, what you would do), " +
           "your recommendation and its reason, drawn from what the card records, is an answer you can " +
