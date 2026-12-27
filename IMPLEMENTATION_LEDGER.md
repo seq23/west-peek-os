@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## An older daily session closes once a newer day's has finished (2026-12-27)
+
+A chief's daily session that stopped on a limit, or was left open, stayed open and rang again after later days had run:
+the replaced-run rule reads recurring card kinds, and a daily session is a `PARTNER_SESSION`.
+
+- **The carry.** The next daily session is told of every unfinished earlier one, stopped or open, with each open partner
+  request on it word for word (`earlierDailySessions`, `src/worker/services/dailySessions.ts`).
+- **The close.** Once a newer day's session is DONE, the older card is closed naming it, only when every open partner
+  request on it is in the newer session's words. An untapped approval follows to the newer session. A card with a live
+  run, a hold, or an approved action not yet done is left alone.
+- PROVEN: `tests/dailySessionReplaced.test.ts` (made-up data). UNPROVEN until deployed: a real older card closing.
+
 ## Partner website jobs: ten gaps closed (2026-12-27)
 
 - **Hand-back:** a reply kept for the next build before a takeover counts as owed until `covers` names its email.
