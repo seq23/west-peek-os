@@ -599,3 +599,12 @@ nothing. It takes no options.
   out of CI logs: the repo is public.
 - **Two limits.** A page that answers is not proof the change is on it: open it before closing a card. A closed card
   with no landing time and no "done" email is dated by its last update.
+
+## A website card merged by hand
+
+The sweep releases a merged card that carries a partner's recorded yes, or that was already ready to publish. For a
+card blocked in BUILD with a green check and no recorded approval, read the live page first, then run
+`npm run vault:run -- node scripts/ops/developer-close.mjs <card-id> --verified "<page read, what was seen>"`. It
+records the merge and what was seen, marks the card done, records no approval and emails nobody (tell the partner with
+the developer-email door). It refuses a held card, an unmerged or unread pull request, and a preview-first card with no
+recorded partner yes: those stay open (migrations 0219 and 0220).
