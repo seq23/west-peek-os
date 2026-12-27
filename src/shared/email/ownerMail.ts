@@ -4,7 +4,7 @@
  *
  * Every notice that can be addressed to the owner is one of these kinds, named by the code that writes it. The lane
  * decides where it goes: `inbox` is emailed as before; `page` is recorded on the Notifications page and not emailed;
- * `friday` is recorded the same way and counted in the Friday note. A kind that is not here is treated as `page`
+ * `friday` is recorded the same way (the Friday note that would count it is not built). A kind that is not here is treated as `page`
  * and rung to Wren. The gate is services/ownerMailGate.ts; nothing here ever changes what a partner other than the
  * owner receives.
  */
