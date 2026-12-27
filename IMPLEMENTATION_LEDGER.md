@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## An unclear email card closes itself once its sender has our reply (2026-12-26)
+
+- An untagged "Unclear email" card stayed blocked after the email was answered: nothing closed it, and an email that
+  failed the sender check was never stored, so #874's lookup had no message to match.
+- `answeredEmailCards.ts` runs every five minutes on the Worker's clock. It closes the card only on a sent reply whose
+  In-Reply-To names that email and which went to its sender (the info mailbox's Sent, or a chief's reply recorded SENT).
+  For an email that was not stored it takes the Message-ID from `inbound_email_seen` and checks sender and subject.
+- The reply's id and time go on the card and in the `work_card.closed_on_sent_reply` event. No proof, a failed read, a
+  held card, a tagged email, or a second unanswered email on the card: it stays blocked. A reopened card is not closed again.
+- No new chief tool; no change to the sender check or approvals; nothing is sent.
+- Tested with synthetic D1 and Gmail data in `tests/firmMailbox.test.ts`. The live mailbox and live cards are UNPROVEN.
+
 ## A chief can see when the info mailbox already replied to a blocked email (2026-12-26)
 
 - On a retry of a non-retryable routing card, the existing chief tool reports a later direct reply when Gmail's

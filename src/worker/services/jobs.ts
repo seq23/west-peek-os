@@ -1563,6 +1563,15 @@ export async function sweepWaitsOnTick(env: Env, now: Date, results: Array<{ job
     results.push({ job_key: "_info_inbox", status: "ERROR", summary: `the info mailbox was not read this time, which is not "no mail": ${err instanceof Error ? err.message : String(err)}` });
   }
   try {
+    // An "Unclear email" card whose sender already has our reply closes itself, with that reply as the proof.
+    const { closeAnsweredEmailCards } = await import("./answeredEmailCards");
+    const answered = await closeAnsweredEmailCards(env, now, fetchImpl);
+    if (answered.closed.length) results.push({ job_key: "_answered_email_cards", status: "SWEPT", summary: `closed on a sent reply: ${answered.closed.join(", ")}`.slice(0, 500) });
+    if (answered.unread.length) results.push({ job_key: "_answered_email_cards", status: "ERROR", summary: `could not check for a sent reply, so left blocked: ${answered.unread.join("; ")}`.slice(0, 500) });
+  } catch (err) {
+    results.push({ job_key: "_answered_email_cards", status: "ERROR", summary: err instanceof Error ? err.message : String(err) });
+  }
+  try {
     // The chiefs' daytime inbox watch (17 Dec 2026, "Add the watch switch"): off unless the partner switched it on.
     const { sweepChiefWatches } = await import("./chiefReplies");
     const watched = await sweepChiefWatches(env, now);

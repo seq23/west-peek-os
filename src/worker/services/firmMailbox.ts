@@ -1,8 +1,9 @@
 import { PARTNERS } from "../../shared/registry/partners";
 import { messageReference } from "../../shared/email/thread";
+import { strippedSubject } from "../../shared/intake/emailTriggers";
 import type { Env } from "../env";
 import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailSendResult } from "../effects/googleClient";
-import { readMail } from "../effects/mail";
+import { decodeHeader, readMail } from "../effects/mail";
 import { isServiceAccountConfigured, serviceAccountToken } from "../effects/googleWorkspaceClient";
 import { redactInputs } from "../ai/scrub";
 
@@ -67,6 +68,11 @@ async function rawOf(token: string, id: string, fetchImpl: typeof fetch): Promis
 }
 
 const addressIn = (from: string): string => (/<([^<>\s]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
+/** The same subject once Re:, Fwd:, tags, spacing and case are set aside. */
+export const sameSubject = (a: string, b: string): boolean => {
+  const plain = (s: string) => strippedSubject(s).replace(/\s+/g, " ").trim().toLowerCase();
+  return plain(a) === plain(b);
+};
 const idOk = (id: string): boolean => /^[A-Za-z0-9_-]{5,64}$/.test(id);
 
 /** A sign-in code, link or password notice: its words are never handed to an employee (the mailbox is also a login). */
@@ -116,8 +122,12 @@ export async function infoThread(env: Env, messageId: string, fetchImpl: typeof 
   return { gmail_thread_id: meta.threadId, in_reply_to: replyTo, references: [...meta.header("references").matchAll(/<([^<>\s]+)>/g)].map((x) => x[1]!) };
 }
 
-/** A later direct reply from the info mailbox, including replies written in Gmail itself. Read metadata only. */
-export async function sentInfoReply(env: Env, original: { message_id: string; from_address: string; to_address: string | null }, fetchImpl: typeof fetch = fetch) {
+/**
+ * A later direct reply from the info mailbox, including replies written in Gmail itself. Read metadata only.
+ * `subject`, when given, must be the original's too. `answers_sender` is true only when the reply was addressed to the
+ * person who wrote the original and is not an automatic one.
+ */
+export async function sentInfoReply(env: Env, original: { message_id: string; from_address: string; to_address: string | null; subject?: string }, fetchImpl: typeof fetch = fetch) {
   const own = infoMailbox(env);
   const reference = messageReference(original.message_id);
   if (!own || own !== original.to_address?.toLowerCase() || !reference) return null;
@@ -136,20 +146,25 @@ export async function sentInfoReply(env: Env, original: { message_id: string; fr
     payload?: { headers?: Array<{ name: string; value: string }> };
   }
   const thread = await gmail<{ messages?: ThreadMessage[] }>(
-    token, `threads/${match.threadId}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=From&metadataHeaders=In-Reply-To`, fetchImpl);
+    token, `threads/${match.threadId}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=From&${["In-Reply-To", "Subject", "To", "Cc", "Auto-Submitted"].map((h) => `metadataHeaders=${h}`).join("&")}`, fetchImpl);
   const header = (message: ThreadMessage, name: string) =>
     message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
   const source = thread.messages?.find((m) => m.id === match.id &&
     messageReference(header(m, "message-id")) === reference &&
-    addressIn(header(m, "from")) === addressIn(original.from_address));
+    addressIn(header(m, "from")) === addressIn(original.from_address) &&
+    (original.subject === undefined || sameSubject(decodeHeader(header(m, "subject")), original.subject)));
   const received = Number(source?.internalDate);
   if (!Number.isFinite(received) || received <= 0) return null;
 
-  const reply = thread.messages?.find((m) => m.id !== match.id && idOk(m.id) &&
+  const replies = (thread.messages ?? []).filter((m) => m.id !== match.id && idOk(m.id) &&
     m.labelIds?.includes("SENT") && !m.labelIds.includes("DRAFT") && Number(m.internalDate) > received &&
     addressIn(header(m, "from")) === own && messageReference(header(m, "in-reply-to")) === reference);
+  const answersSender = (m: ThreadMessage) => /^(?:no)?$/i.test(header(m, "auto-submitted").trim()) &&
+    `${header(m, "to")},${header(m, "cc")}`.split(",").some((a) => addressIn(a) === addressIn(original.from_address));
+  const answer = replies.find(answersSender);
+  const reply = answer ?? replies[0];
   const sentAt = Number(reply?.internalDate);
-  return reply && Number.isFinite(sentAt) ? { thread_id: match.threadId, message_id: reply.id, sent_at_ms: sentAt } : null;
+  return reply && Number.isFinite(sentAt) ? { thread_id: match.threadId, message_id: reply.id, sent_at_ms: sentAt, answers_sender: Boolean(answer) } : null;
 }
 
 // ── Send ─────────────────────────────────────────────────────────────────────────────────────
