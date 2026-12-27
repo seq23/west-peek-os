@@ -12,7 +12,6 @@ import { decideApproval } from "../src/worker/services/approvals";
 import { actorForFirmUser } from "../src/worker/services/authorize";
 import { TLC_NEW_BRANDS_PER_EVENT_WEEK, orderProspects, progressLine, weekStartUtc } from "../src/shared/tlc/volume";
 import { warmupDailyCap } from "../src/shared/tlc/learningClub";
-import { heldForOwner } from "./helpers/ownerPage";
 
 /**
  * MORE SPONSOR VOLUME (owner, 26 Oct 2026): Parker's list, Wynn's ten a week nearest club first, stop at $25,000,
@@ -179,9 +178,8 @@ describe("Wynn's ten a week, nearest club first", () => {
     // 08:30: Monday's roundup goes to the partners (restored 24 Dec 2026; the email-reply digests stay retired).
     // Nothing goes to a brand while the gate is shut.
     const second = await runDripPass(env, new Date(MONDAY.getTime() + 30 * 60_000));
-    // The roundup is written and held on the OS page for the owner, so no email leaves at all (26 Dec 2026).
-    expect(sends).toEqual([]);
-    expect((await heldForOwner(env)).filter((h) => /TLC roundup/.test(h.title))).toHaveLength(1);
+    expect(sends.length).toBeGreaterThan(0);
+    expect(sends.filter((s) => !/TLC roundup/.test(s.subject) || !String(s.to).endsWith("@westpeek.ventures"))).toEqual([]);
     expect(second.notice).toContain("#/learning-club");
   });
 });

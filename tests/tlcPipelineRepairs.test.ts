@@ -12,7 +12,6 @@ import { brandStageWords, buildRoundup, roundupDue, sendWeeklyRoundup } from "..
 import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { stageAfterReply } from "../src/shared/tlc/brandReply";
 import { FOLLOW_UPS_OFF, TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
-import { heldForOwner } from "./helpers/ownerPage";
 
 /**
  * TLC PIPELINE REPAIRS (31 Oct 2026). Fake brands and addresses only.
@@ -166,11 +165,8 @@ describe("E · Wynn's Monday roundup", () => {
     // 08:00 CST is the brand batch's minute; the roundup waits for 08:30 (schedule rebalance, 1 Nov 2026).
     expect(await sendWeeklyRoundup(env, new Date("2026-11-09T14:29:00.000Z"))).toBe("not Monday morning yet");
     expect(await sendWeeklyRoundup(env, MONDAY)).toMatch(/^roundup \d{4}-W\d{2} sent to sequoia@westpeek\.ventures$/);
-    // A weekly report asks nothing of her, so it is held on the OS page rather than emailed (26 Dec 2026).
-    expect(sends).toEqual([]);
-    const held = await heldForOwner(env);
-    expect(held.map((h) => `${h.lane}:${h.kind}`)).toEqual(["friday:finished_work"]);
-    const text = flat(held[0]!.body);
+    expect(sends.map((s) => s.to)).toEqual([SEQUOIA]);
+    const text = flat(sends[0]!.text);
     expect(text).toContain("Waiting on you");
     expect(text).toMatch(/brand emails are waiting for your approval/);
     expect(text).toContain("January 2027: The Longevity Reset");
@@ -182,7 +178,7 @@ describe("E · Wynn's Monday roundup", () => {
     expect(text).toContain("Vector Co: asked for the teaser, PDF sent 6 Nov");
     expect(text).not.toMatch(/scooter/i);
     expect(await sendWeeklyRoundup(env, new Date(MONDAY.getTime() + 3_600_000))).toMatch(/already went/);
-    expect(sends).toHaveLength(0);
+    expect(sends).toHaveLength(1);
   });
 });
 

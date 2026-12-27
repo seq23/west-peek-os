@@ -2497,7 +2497,7 @@ async function runPilotRoom(env: Env, card: SweepCard, ev: TlcEventRow, now: Dat
   }
   if (rooms.length === 0) return nothingGood(env, card, "Parker", `No free room with a live page, ${clubDateWords(ev)}. Name a place or a person to ask and Parker looks again.`);
   const sent = await emailOwner(env, {
-    kind: "question",
+    kind: "owner_step",
     employee: "Parker",
     email: {
       what: `Free rooms for the ${monthWords(ev.month)} pilot`,

@@ -306,7 +306,8 @@ export async function runPartnerMessageCard(
   // 5 · FILE IT — the one door an employee's finished work leaves through. Never modified, never
   // re-implemented: this call is identical in shape to `handOver()` and `runHireSearchCard`'s own.
   const mail = await sendOrPreview(env, {
-    kind: card.requested_by_email && isOwnerAddress(card.requested_by_email) ? "request_result" : "relay",
+    // Her own ask comes back to her once; another partner's words reach her as they wrote them; an agent's own note is shown on the page.
+    kind: !card.requested_by_email || !partnerByEmail(card.requested_by_email) ? "relay" : isOwnerAddress(card.requested_by_email) ? "request_result" : "partner_message",
     to: partner.email,
     ...(copies.length ? { cc: copies } : {}),
     email,

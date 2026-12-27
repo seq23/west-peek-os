@@ -15,6 +15,7 @@ vi.mock("../src/worker/services/partnerUnderstood", async (original) => ({ ...(a
 vi.mock("../src/worker/services/workSweep", async (original) => ({ ...(await original<object>()), fileChiefTurnOnce: (...args: unknown[]) => ring(...args) }));
 
 import { OWNER_MAIL, OWNER_ADDRESSES } from "../src/shared/email/ownerMail";
+import { REACHES_HER } from "../src/worker/services/ownerAsk";
 import { partnerByName } from "../src/shared/registry/partners";
 import { HOME_FIRM_SCOPE } from "../src/worker/services/authorize";
 import { sendPartnerEmail } from "../src/worker/services/execEmail";
@@ -63,7 +64,7 @@ const notInbox = Object.entries(OWNER_MAIL).filter(([k, v]) => v.lane !== "inbox
 describe("the one gate on mail to the owner", () => {
   it("still emails every kind only the owner can act on", async () => {
     // Money, a sign-in, a legal or LP email, both-partner matters, the agents' limits, an outage, their own request.
-    expect(inbox).toEqual(expect.arrayContaining(["approval_request", "money_decision", "fund_deck", "brand_lock_in", "credential_needed", "safety_change", "security", "request_unplaced", "stuck_after_ladder", "request_result"]));
+    expect(inbox).toEqual(expect.arrayContaining(["approval_request", "money_decision", "fund_deck", "brand_lock_in", "credential_needed", "safety_change", "security", "request_unplaced", "stuck_after_ladder", "request_result", "partner_message", "standing_request", "owner_step"]));
     for (const kind of inbox) {
       const input = note(kind);
       expect(await gateOwnerMail(env, input), kind).toEqual({ to: [HER], cc: [], held: false });
@@ -80,7 +81,9 @@ describe("the one gate on mail to the owner", () => {
       expect((await gateOwnerMail(env, input)).held, kind).toBe(true);
       const rows = await onThePage(input.objectId);
       expect(rows, kind).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ title: input.subject, body: input.text, severity: "INFO", firm_user_id: partnerByName("Sequoia")!.firmUserId });
+      expect(rows[0]).toMatchObject({ title: input.subject, severity: "INFO", firm_user_id: partnerByName("Sequoia")!.firmUserId });
+      expect(rows[0]!.body.startsWith("Kept here, not emailed")).toBe(true);
+      expect(rows[0]!.body.endsWith(input.text)).toBe(true);
       expect(rows[0]!.dedupe_key.startsWith("ownermail:")).toBe(true);
     }
   });
@@ -90,10 +93,12 @@ describe("the one gate on mail to the owner", () => {
     for (const address of OWNER_ADDRESSES) expect((await gateOwnerMail(env, note("receipt", { to: [address.toUpperCase()] }))).held, "owner address").toBe(true);
   });
 
-  it("never changes who else is written to: a partner's copy still goes", async () => {
-    expect(await gateOwnerMail(env, note("receipt", { to: [HIM] }))).toEqual({ to: [HIM], cc: [], held: false });
-    expect(await gateOwnerMail(env, note("receipt", { to: [HER], cc: [HIM] }))).toEqual({ to: [HIM], cc: [], held: false });
-    expect(await gateOwnerMail(env, note("stuck_note", { to: [HIM], cc: [HER] }))).toEqual({ to: [HIM], cc: [], held: false });
+  it("leaves an email with anyone else on it exactly as written, whatever its kind", async () => {
+    for (const [to, cc] of [[[HIM], []], [[HER], [HIM]], [[HIM], [HER]], [[HER, HIM], []]] as const) {
+      const input = note("receipt", { to: [...to], cc: [...cc] });
+      expect(await gateOwnerMail(env, input)).toEqual({ to, cc, held: false });
+      expect(await onThePage(input.objectId)).toHaveLength(0);
+    }
   });
 
   it("emails the note when the page cannot be written, so nothing is lost", async () => {
@@ -127,6 +132,8 @@ describe("the one gate on mail to the owner", () => {
     read.mockResolvedValue({ ok: true, text: "NO." });
     expect((await gateOwnerMail(env, note("chief_note"))).held).toBe(true);
     expect(ring).not.toHaveBeenCalled();
+    // One list of what reaches the owner: the reader is given every line of it, the same one the ask gate uses.
+    for (const line of Object.values(REACHES_HER)) expect((read.mock.calls.at(-1)![1] as { prompt: string }).prompt).toContain(line);
   });
 
   it("holds a chief's note no model could read, and rings Wren instead of asking the owner", async () => {

@@ -16,6 +16,7 @@ import type { Interpreter } from "../src/worker/services/instruction";
 import { givesTo } from "./helpers/siteReader";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { replyIntent } from "./helpers/aiShapes";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * PARTNER_MESSAGE — one named employee tells one named partner something short (22 Sep 2026).
@@ -53,6 +54,8 @@ interface Sent {
 }
 
 function captureFetch(sent: Sent[]): void {
+  // What she is told includes a note held for the OS page (tests/setup/ownerHeld.ts).
+  seeHeld((n) => sent.push({ ...n, to: [n.to] } as Sent));
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     if (!u.includes("api.resend.com")) throw new Error(`unexpected request to ${u}`);
@@ -628,6 +631,7 @@ describe("a reply to a partner message (DONE card) is relayed to the partner who
   interface Mail { to: string[]; subject: string; text: string; headers?: Record<string, string> }
 
   function capture(mails: Mail[]): void {
+    seeHeld((n) => mails.push({ ...n, to: [n.to] } as Mail));
     vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
       if (!String(url).includes("api.resend.com")) throw new Error(`unexpected request to ${String(url)}`);
       mails.push(JSON.parse(String(init?.body)) as Mail);

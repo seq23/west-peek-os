@@ -23,7 +23,8 @@ TEST second line: ${LINK}', 'fu_sequoia_taylor', 'ownermail:page:question:work_c
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (entry) => { if (entry.type() === "error") errors.push(entry.text()); });
-      await page.getByTestId("status-notifications").click();
+      // By address: on the home page at phone widths the header button is hidden.
+      await page.goto("/#/notifications");
       await expect(page.getByTestId("notifications-page")).toBeVisible();
       const row = page.getByTestId(`notification-${id}`);
       await expect(row).toContainText(title);

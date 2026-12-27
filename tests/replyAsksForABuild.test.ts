@@ -7,6 +7,7 @@ import { systemIdentity } from "../src/worker/services/dealIntake";
 import { startThread, steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { heldForOwner } from "./helpers/ownerPage";
 
 /**
  * A REPLY THAT ASKS FOR A BUILD GOES TO THE BUILD DOOR (14 Nov 2026). A partner replying on a memo or a
@@ -17,7 +18,9 @@ import { parseReplyIntent, type ReplyIntentReader } from "../src/worker/services
 let t: TestDb;
 let env: Env;
 const SCOOTER = "scooter@westpeek.ventures";
-const AUTH = `mx.cloudflare.net; spf=pass smtp.mailfrom=${SCOOTER}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
+const SEQUOIA = "sequoia@westpeek.ventures";
+const authFor = (from: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${from}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
+const AUTH = authFor(SCOOTER);
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -60,17 +63,17 @@ describe("a reply on a memo or deck card that asks for a build", () => {
  * site: a holiday party version of the booth flow" came back on the thread of October's CANCELLED voting.topbarz.xyz
  * card. Website cards skipped the build door, so it became a "question after done" notice and no build opened.
  */
-async function replyOnClosedSite(state: "CANCELLED" | "DONE" | "OPEN", written: string, readWords: ReplyIntentReader) {
+async function replyOnClosedSite(state: "CANCELLED" | "DONE" | "OPEN", written: string, readWords: ReplyIntentReader, from = SCOOTER) {
   const title = `Change voting.topbarz.xyz: ${state} card`;
   const card = await createWorkCardInternal(env, systemIdentity(), { title, owner_type: "AI", owner_id: "aie_porter", firm_scope: "west-peek", priority: "NORMAL" } as never);
   // State first, then kind: a finished website job's proof-of-finish trigger (0219) is not what this test is about.
-  await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2, state = ?3 WHERE id = ?1").bind(card.id, SCOOTER, state).run();
+  await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2, state = ?3 WHERE id = ?1").bind(card.id, from, state).run();
   await env.WP_OS_DB.prepare("UPDATE work_card SET kind = 'WEB_PROPERTY_CHANGE' WHERE id = ?1").bind(card.id).run();
-  const { token } = await startThread(env, { objectType: "work_card", objectId: card.id, cardKind: "WEB_PROPERTY_CHANGE", employee: "Porter", to: SCOOTER, subject: "Porter: New site build: New preview ready", firmScope: "west-peek" });
-  const raw = [`From: ${SCOOTER}`, "To: os@joinwestpeek.com", "Subject: Re: Porter: New site build: New preview ready", "", written, "", "On Fri, 9 Oct 2026 at 09:02, Porter <porter@joinwestpeek.com> wrote:", "> Preview ready."].join("\n");
+  const { token } = await startThread(env, { objectType: "work_card", objectId: card.id, cardKind: "WEB_PROPERTY_CHANGE", employee: "Porter", to: from, subject: "Porter: New site build: New preview ready", firmScope: "west-peek" });
+  const raw = [`From: ${from}`, "To: os@joinwestpeek.com", "Subject: Re: Porter: New site build: New preview ready", "", written, "", "On Fri, 9 Oct 2026 at 09:02, Porter <porter@joinwestpeek.com> wrote:", "> Preview ready."].join("\n");
   let readerCalls = 0;
   const counted: ReplyIntentReader = async (e, input) => { readerCalls += 1; return readWords(e, input); };
-  await steerFromReply(env, { fromHeader: `<${SCOOTER}>`, authenticationResults: AUTH, subject: "Re: Porter: New site build: New preview ready", raw, inReplyTo: threadReference(token), references: null, emlKey: null }, { readWords: counted });
+  await steerFromReply(env, { fromHeader: `<${from}>`, authenticationResults: authFor(from), subject: "Re: Porter: New site build: New preview ready", raw, inReplyTo: threadReference(token), references: null, emlKey: null }, { readWords: counted });
   const builds = (await env.WP_OS_DB.prepare("SELECT c.id, c.owner_id, c.requested_by_email FROM work_card c JOIN web_property_change w ON w.work_card_id = c.id WHERE c.assigned_from_card_id = ?1").bind(card.id).all<{ id: string; owner_id: string; requested_by_email: string }>()).results ?? [];
   const notes = (await env.WP_OS_DB.prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1").bind(card.id).all<{ body: string }>()).results ?? [];
   const after = await env.WP_OS_DB.prepare("SELECT state FROM work_card WHERE id = ?1").bind(card.id).first<{ state: string }>();
@@ -124,6 +127,13 @@ describe("a reply on a closed card always gets one email back", () => {
     const r = await replyOnClosedSite("CANCELLED", "Did the voting page ever get the new rules link?", reads("QUESTION"));
     expect(r.told).toBe(1);
     expect(r.after).toBe("CANCELLED");
+  });
+
+  it("the same question from Sequoia still gets that one email: it is never parked on the page (26 Dec 2026)", async () => {
+    const before = (await heldForOwner(env)).length;
+    const r = await replyOnClosedSite("CANCELLED", "Did the voting page ever get the new rules link?", reads("QUESTION"), SEQUOIA);
+    expect(r.told).toBe(1);
+    expect((await heldForOwner(env)).slice(before)).toEqual([]);
   });
 
   it("a thank-you on a closed card sends nothing", async () => {

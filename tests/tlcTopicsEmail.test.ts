@@ -154,18 +154,10 @@ describe("the topics card in the database", () => {
     for (const l of "ABCDEFGHI") expect(note).toContain(`Alternative ${l} (Brands spending now): a one-line reason. Brands that would pay: Brand One, Brand Two.`);
     expect(note).toContain("/api/tlc/events/tlc_2027-01/onepager");
     expect(note).not.toMatch(/reject|not picked|ruled out/i);
-    // TLC mail is addressed to Sequoia and nobody else (owner, 22 Oct 2026), with rendered PDFs, never the page's HTML source.
-    expect(door.map((d) => d.to)).toEqual(["sequoia@westpeek.ventures"]);
-    expect(door[0]!.attachments?.map((a) => a.filename)).toEqual([
-      "TLC January 2027 - Zero-Proof Home Bar - brand pitch.pdf", "TLC January 2027 - Zero-Proof Home Bar - internal one-pager.pdf",
-      "TLC February 2027 - Fragrance Lab - brand pitch.pdf", "TLC February 2027 - Fragrance Lab - internal one-pager.pdf",
-      "TLC March 2027 - AI Tools for Your Work - brand pitch.pdf", "TLC March 2027 - AI Tools for Your Work - internal one-pager.pdf",
-    ]);
-    for (const a of door[0]!.attachments!) {
-      expect(a.contentType).toBe("application/pdf");
-      const bytes = Buffer.from(a.content, "base64").toString("latin1");
-      expect(bytes.startsWith("%PDF-")).toBe(true);
-      expect(bytes).not.toMatch(/<html|<div|<!doctype|style=/i);
-    }
+    expect(note).toContain("/api/tlc/events/tlc_2027-01/onepager?doc=pitch");
+    // Nothing on the page claims a file or an email reply that is not there.
+    expect(note).toContain("To answer, add a note on the card.");
+    expect(note).not.toMatch(/attached as PDFs|Reply "no"/i);
+    expect(door).toEqual([]);
   });
 });

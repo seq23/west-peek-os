@@ -25,6 +25,9 @@ export const OWNER_MAIL = {
   request_unplaced: { lane: "inbox", why: "The owner's own email cannot be placed or started without their answer." },
   stuck_after_ladder: { lane: "inbox", why: "Still stuck after the agents tried, one email per block." },
   request_result: { lane: "inbox", why: "The finished result of something the owner wrote in for, once." },
+  partner_message: { lane: "inbox", why: "A partner's own words to the owner: a message they asked to be sent, their reply, or a job they hand over." },
+  standing_request: { lane: "inbox", why: "Something the owner asked to be sent on a schedule: the Monday club roundup." },
+  owner_step: { lane: "inbox", why: "A step in the world only the owner may take, that the work waits on: asking a venue in the club's name." },
 
   receipt: { lane: "page", why: "Got it, received." },
   progress: { lane: "page", why: "A stage, a plan or a hand-off line on work in hand." },

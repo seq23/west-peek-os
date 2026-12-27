@@ -159,7 +159,8 @@ export async function changeOwnership(
    */
   const cc = oldPrimary && oldPrimary.firmUserId !== primary.firmUserId ? [oldPrimary.email] : [];
   const out = await sendPartnerEmail(env, {
-    kind: "progress",
+    // A job another partner hands to her is that partner's words to her; her own moves are only confirmed.
+    kind: by.firmUserId === primary.firmUserId ? "progress" : "partner_message",
     to: primary.email,
     ...(cc.length ? { cc } : {}),
     email,
@@ -294,7 +295,7 @@ export async function ownershipFromWords(
   const question = handOffQuestion(intent.to);
   let token: string | null = null;
   if (input.via === "REPLY") {
-    const sent = await tellPartner(env, { kind: "question", cardId: card.id, to: writer, label: "One question", line: question, subjectTail: `hand to ${intent.to.firstName}?`, onThread: input.ackOnThread ?? null });
+    const sent = await tellPartner(env, { kind: "partner_message", cardId: card.id, to: writer, label: "One question", line: question, subjectTail: `hand to ${intent.to.firstName}?`, onThread: input.ackOnThread ?? null });
     token = sent.threadToken ?? null;
   }
   await appendEvent(env, {

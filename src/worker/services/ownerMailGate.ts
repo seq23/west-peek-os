@@ -80,7 +80,8 @@ export async function gateOwnerMail(env: Env, input: OwnerGateInput): Promise<Ow
   const to = [...input.to];
   const cc = [...(input.cc ?? [])];
   const unchanged = { to, cc, held: false };
-  if (![...to, ...cc].some(isOwnerAddress)) return unchanged;
+  // An email with anyone else on it, in To or Cc, goes exactly as written: nobody else's mail changes.
+  if (![...to, ...cc].every(isOwnerAddress)) return unchanged;
 
   let lane: OwnerLane | null = ownerLane(input.kind);
   let unread = false;
@@ -96,7 +97,8 @@ export async function gateOwnerMail(env: Env, input: OwnerGateInput): Promise<Ow
       kind: "EMPLOYEE_EXCEPTION",
       severity: "INFO",
       title: input.subject.slice(0, 200),
-      body: input.text.slice(0, 8000),
+      // The words were written for an email: say at the top what that changes on this page.
+      body: `Kept here, not emailed, so there is nothing to reply to and no file is attached.${input.objectType === "work_card" ? " To answer, add a note on the card." : " Where it says to reply, answer it in the OS instead."}\n\n${input.text}`.slice(0, 8000),
       objectType: input.objectType,
       objectId: input.objectId,
       firmUserId: partnerByName("Sequoia")!.firmUserId,
@@ -126,8 +128,5 @@ export async function gateOwnerMail(env: Env, input: OwnerGateInput): Promise<Ow
   else if (input.kind === "question") await ringWren(env, input, "A question was held.");
   else if (input.kind === "stuck_note") await ringWren(env, input, "A job says it is stopped.");
 
-  const keptTo = to.filter((a) => !isOwnerAddress(a));
-  const keptCc = cc.filter((a) => !isOwnerAddress(a));
-  if (keptTo.length === 0 && keptCc.length > 0) keptTo.push(keptCc.shift()!);
-  return { to: keptTo, cc: keptCc, held: keptTo.length === 0 };
+  return { to: [], cc: [], held: true };
 }
