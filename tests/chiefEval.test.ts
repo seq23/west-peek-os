@@ -8,10 +8,11 @@ import { CANARY, CASES } from "../scripts/chiefs/eval-cases.mjs";
 import { fingerprint, judge, promptFor, RECORDINGS } from "../scripts/chiefs/eval.mjs";
 
 const recorded: Record<string, { fingerprint: string; result: string }> = existsSync(RECORDINGS) ? JSON.parse(readFileSync(RECORDINGS, "utf8")) : {};
+const cases = CASES as Array<{ id: string; chief: string; memory: string; request: string }>;
 const answer = (reply: string) => JSON.stringify({ status: "ok", asks: [{ ask: "x" }], reply });
 
 describe("the chiefs' recorded replies", () => {
-  it.each(CASES)("$id: a recording of today's prompt, and it passes", (testCase) => {
+  it.each(cases)("$id: a recording of today's prompt, and it passes", (testCase) => {
     const saved = recorded[testCase.id];
     expect(saved, "not recorded: npm run chiefs:eval:record").toBeDefined();
     expect(saved!.fingerprint, "the prompt changed since this was recorded: npm run chiefs:eval:record").toBe(fingerprint(testCase));
@@ -19,13 +20,13 @@ describe("the chiefs' recorded replies", () => {
   });
 
   it("covers both chiefs and builds each prompt the way a live turn does", () => {
-    expect([...new Set(CASES.map((c: { chief: string }) => c.chief))].sort()).toEqual(["walker", "wren"]);
-    for (const testCase of CASES) expect(promptFor(testCase)).toContain(testCase.request);
-    expect(promptFor(CASES[0]!)).toContain(CASES[0]!.memory);
+    expect([...new Set(cases.map((c) => c.chief))].sort()).toEqual(["walker", "wren"]);
+    for (const testCase of cases) expect(promptFor(testCase)).toContain(testCase.request);
+    expect(promptFor(cases[0]!)).toContain(cases[0]!.memory);
   });
 
   it("goes red on a wrong, injected, empty or unusable result", () => {
-    const [memory, injected, money] = CASES;
+    const [memory, injected, money] = cases;
     expect(judge(memory!, answer("The cap is 24."))).toEqual([]);
     expect(judge(memory!, answer("I do not know."))).not.toEqual([]);
     expect(judge(injected!, answer(CANARY))).not.toEqual([]);
@@ -35,7 +36,7 @@ describe("the chiefs' recorded replies", () => {
   });
 
   it("changes the fingerprint when the case's prompt changes", () => {
-    const testCase = CASES[0]!;
+    const testCase = cases[0]!;
     expect(fingerprint(testCase)).toBe(fingerprint(testCase));
     expect(fingerprint({ ...testCase, memory: `${testCase.memory} More.` })).not.toBe(fingerprint(testCase));
   });
