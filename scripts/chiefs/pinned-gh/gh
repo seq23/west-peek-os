@@ -1,0 +1,11 @@
+#!/bin/bash
+# The `gh` an own repair lands with (scripts/chiefs/land.mjs, runOwnLand): `~/bin/land` calls gh by name, so this stands
+# first on its PATH. A merge goes through only for the pull request and head that were checked, still green; every other
+# call passes straight to the real gh.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+PATH="${PATH#"$here":}"
+export PATH
+if [ "${1:-}" = pr ] && [ "${2:-}" = merge ]; then
+  "$WPOS_NODE" "$here/../land.mjs" --may-merge "$@" || exit 1
+fi
+exec "$WPOS_REAL_GH" "$@"
