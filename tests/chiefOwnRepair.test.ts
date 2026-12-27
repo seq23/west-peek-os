@@ -119,7 +119,7 @@ describe("the one list of what Wren may not publish by herself", () => {
 
   it("counts both names of a renamed file, a removed test, and an empty list", () => {
     const tier = (entry: Record<string, string>) => repairFilesTier(OS, [{ status: "modified", filename: "src/client/pages/TodayPage.tsx" }, entry]).tier;
-    expect(tier({ status: "renamed", filename: "src/client/pages/Sends.tsx", previous_filename: "src/worker/effects/executor.ts" })).toBe("owner");
+    expect(tier({ status: "renamed", filename: "src/client/pages/Quiet.tsx", previous_filename: "src/worker/effects/executor.ts" })).toBe("owner");
     expect(tier({ status: "renamed", filename: "src/worker/effects/quiet.ts", previous_filename: "src/client/pages/Old.tsx" })).toBe("owner");
     expect(tier({ status: "removed", filename: "tests/todayPage.test.ts" })).toBe("owner");
     expect(tier({ status: "modified", filename: "tests/todayPage.test.ts" })).toBe(null);

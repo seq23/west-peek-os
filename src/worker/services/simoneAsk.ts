@@ -18,13 +18,12 @@ import { z } from "zod";
 import { committedLpNamedIn } from "../../shared/ai/contentClass";
 import { committedLps } from "../ai/committedLps";
 import { maskPrivateInputs, scrubInputs } from "../ai/scrub";
+import { callTechDoor } from "../effects/bossTechDoor";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { namesToMask } from "./partnerUnderstood";
 
-const DOOR = "https://boss-os/api/boss/agent-requests/tech";
-const TIMEOUT_MS = 8_000;
 /** How often an ask Simone has and has not finished is read back. */
 const READ_AGAIN_MIN = 15;
 /** An answered finding reported again inside this window gets the same answer, so a fix that did not hold cannot loop. */
@@ -130,21 +129,17 @@ async function deliver(env: Env, row: AskRow, now: Date): Promise<void> {
   const binding = env.WP_OS_BOSS_LEDGER;
   const token = env.WP_OS_BOSS_LEDGER_TOKEN?.trim();
   if (!binding || !token) return void (await later("this Worker has no line to Boss OS"));
-  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const sending = row.state === "UNSENT";
   let res: Response;
   let raw: unknown;
   try {
-    res = await binding.fetch(sending ? DOOR : `${DOOR}?id=${row.id}`, {
-      method: sending ? "POST" : "GET", headers, signal: AbortSignal.timeout(TIMEOUT_MS),
-      ...(sending ? {
-        body: JSON.stringify({
-          v: 1, id: row.id, from: row.chief === "aie_wren" ? "wren" : "walker", kind: row.kind, repo: row.repo,
-          component: row.component, observed: row.observed, expected: row.expected, proof: row.proof,
-          ...(row.pr ? { pr: row.pr } : {}), ...(row.head_sha ? { head_sha: row.head_sha } : {}),
-        }),
-      } : {}),
-    });
+    res = await callTechDoor(binding, token, sending ? {
+      send: {
+        v: 1, id: row.id, from: row.chief === "aie_wren" ? "wren" : "walker", kind: row.kind, repo: row.repo,
+        component: row.component, observed: row.observed, expected: row.expected, proof: row.proof,
+        ...(row.pr ? { pr: row.pr } : {}), ...(row.head_sha ? { head_sha: row.head_sha } : {}),
+      },
+    } : { read: row.id });
     raw = await res.json().catch(() => null);
   } catch {
     return void (await later("no answer from Boss OS"));

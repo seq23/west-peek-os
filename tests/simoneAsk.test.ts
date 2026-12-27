@@ -192,11 +192,15 @@ describe("a second read counts only for the exact commit", () => {
   });
 
   it("never takes a verdict from a repair, or from an answer not finished", async () => {
+    const read = async (id: string) => (await askSimone(env, "aie_wren", "run_test", { id }, at(21))).body.ask;
     door = passing(HEAD);
-    await ask({ pr: 31, head_sha: HEAD });
+    const repair = askedOf(await ask({ pr: 31, head_sha: HEAD }));
     await sweepSimoneAsks(env, at(20));
+    expect(await read(repair.id)).not.toHaveProperty("verdict");
     door = (id) => said({ ok: true, id, state: "RUNNING", verdict: "PASS", head_sha: HEAD });
-    await ask(second);
+    const running = askedOf(await ask(second));
+    await sweepSimoneAsks(env, at(20));
+    expect(await read(running.id)).not.toHaveProperty("verdict");
     expect(await passedSecondRead(env, "west-peek-os", 31)).toBe(null);
   });
 });
