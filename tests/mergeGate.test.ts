@@ -176,7 +176,8 @@ describe("the duty that lands, run for real", () => {
     writeFileSync(land, `#!/bin/bash\ntouch "${ran}"\n`);
     chmodSync(land, 0o755);
     const duty = (await import(`${"../scripts/duties/web-property-change.mjs"}`)) as { landOne: (input: unknown) => Promise<unknown> };
-    const out = await duty.landOne({ land, pr: { url: "https://github.com/seq23/x/pull/7", number: 7 }, cwd: dir, jobDir: dir, ctx: {} });
+    const out = await duty.landOne({ land, pr: { url: "https://github.com/seq23/x/pull/7", number: 7 }, cwd: dir, jobDir: dir, ctx: {},
+      read: async () => ({ ok: true, reads: "expert: a small copy change only | buyer: the page reads as asked | lawyer: nothing here makes any claim" }) });
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("YES_NOT_CONFIRMED") });
     expect(existsSync(ran)).toBe(false);
   });

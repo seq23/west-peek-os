@@ -4184,7 +4184,8 @@ async function mergedOnGitHub(env: Env, row: WebPropertyChangeRow, parts: readon
  * A MERGE IS NOT PROOF IT IS LIVE (27 Dec 2026, note 51 of #826). A PR merged by hand, or a landing that stopped on a
  * failed Cloudflare build after the merge, was finished as DONE and the partner told "your change is published". Only a
  * landing whose live check read production finishes a card, so a merged PR is queued for one (`land` merges nothing
- * twice). 25 Dec's rule stands: GitHub is read before a failure is counted, and a merged PR is never built again.
+ * twice). A merged PR is never built again: a live check that fails is retried, then blocks and rings like any
+ * landing, and one the Mac never picked up waits for the Mac.
  */
 async function settleIfAlreadyMerged(env: Env, card: WebPropertyChangeCard, row: WebPropertyChangeRow): Promise<RunOutcome | null> {
   const parts = await readParts(env, card.id);
