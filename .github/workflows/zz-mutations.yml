@@ -1,0 +1,37 @@
+name: zz mutations (throwaway, never merged)
+on:
+  push:
+    branches: [throwaway/mutations-honest-b]
+permissions:
+  contents: read
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        row:
+          - blank-preview-stamp-unread
+          - late-stamp-buries-answer
+          - held-alarm-lost
+          - words-chose-unsaid
+          - reply-without-gate
+          - failed-ask-never-again
+          - ask-throws
+          - words-before-model
+          - plain-stop-needs-model
+          - stop-by-words-unsaid
+          - eml-any-card
+          - ruling-unread-accepted
+          - ruling-off-question-accepted
+          - due-day-unpinned
+          - today-from-environment
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: python3 scripts/zz-mutate.py "${{ matrix.row }}"
