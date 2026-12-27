@@ -34,6 +34,8 @@ vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteS
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+/** True for the one test where the mail door refuses the send. */
+let refuseSend = false;
 
 const SCOOTER = "scooter@westpeek.ventures";
 const SEQUOIA = "sequoia@westpeek.ventures";
@@ -124,6 +126,7 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+      if (refuseSend) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: 500 });
       sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
@@ -341,6 +344,29 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
     const payload = JSON.parse(answered[0]!.payload_json) as { employee: string; sent: boolean };
     expect(payload.employee).toBe("Porter");
     expect(payload.sent).toBe(true); // sent, not filed — the correct outcome with the dial off
+  });
+
+  it("a confident answer whose email does not go is never recorded as having reached him", async () => {
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    sent.length = 0;
+    refuseSend = true;
+    try {
+      await runWebPropertyChangeCard(
+        env,
+        sweepCardFor(cardId, SCOOTER),
+        fixedClassifier("QUESTION_NEEDS_REPLY", "a plain question about how previews work"),
+        neverReply,
+        confidentAnswer("No — a Cloudflare Pages preview link stays live for as long as the branch does."),
+      );
+    } finally {
+      refuseSend = false;
+    }
+    expect(sent).toEqual([]);
+    const said = String((await card(cardId))!.description);
+    expect(said).toMatch(/has an answer to your question, but no email went \(.+\), so it has not reached you/);
+    expect(said).not.toMatch(/answered your question directly/);
+    const payload = JSON.parse((await eventsFor(cardId, "work_card.question_auto_answered"))[0]!.payload_json) as { sent: boolean };
+    expect(payload.sent).toBe(false);
   });
 
   it("with the firm-wide dial explicitly OFF and the card's own tick unset, a CONFIDENT answer sends straight to the partner", async () => {

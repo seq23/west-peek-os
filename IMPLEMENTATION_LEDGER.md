@@ -8985,3 +8985,17 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
   and a worker's non-JSON answer came back as only "not JSON". Both fixed here. PROVEN by tests with agy's call shape;
   UNPROVEN: a live turn after the merge.
 
+
+## No "started" note, and no record that says a partner was told when no mail went (27 Dec 2026)
+
+- Owner: "i do not want all these emails i want wren and walker to take care of things themselves". The "I've started" and
+  "taking longer" partner notes never sent; they are retired (switched off in `partnerProgress.ts`, code kept), and no
+  `work_card.partner_told_started` or `_slipped` record is written. A record already on file brings no late note.
+- A question on a closed or running card that is answered but not emailed (held for the Notifications page, or the send
+  failed) is now recorded as not emailed in the card note, the finding, the mail to the developer and the notification.
+- A build asked for on a closed card: "partner told" only when the note actually left.
+- A takeover notice no longer says the partner was told before the note is sent; the work list says whether the "Got it"
+  that listed it reached him.
+- Not changed: card states, who is mailed and when. No new mail is sent by any of this.
+- PROVEN by tests with a stand-in mail door. UNPROVEN: a live partner reply after the merge.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/

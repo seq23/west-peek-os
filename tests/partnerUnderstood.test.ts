@@ -191,6 +191,8 @@ describe("an email the door handed straight on (27 Nov 2026, wc_69c64f5e → wc_
     const brief = await briefBlockFor(env, childId);
     expect(brief).toContain("renumber Kimberly to Episode 6");
     expect(brief).toContain("add Ila's episode page");
+    expect(brief, "the closed card sent no list of these, so the brief does not claim one did").toContain("no Got it listing these has reached him");
+    expect(brief).not.toContain("the Got it told him exactly these");
   });
 });
 

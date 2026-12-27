@@ -120,9 +120,9 @@ describe("a partner's reply on a finished chief note", () => {
     expect(await threadRootFor(env, s.id)).toBe(n.token);
     expect(await events(s.id, "chief.handoff")).toBe(0);
     expect(await events(n.card, "work_card.question_after_done_escalated")).toBe(0);
-    // Nothing but the "started" note may go out: nothing saying the work sits with a person. The new run is marked started.
-    expect(sent.filter((m) => !/started$/.test(m.subject))).toEqual([]);
-    expect(await events(s.id, "work_card.partner_told_started")).toBe(1);
+    // No mail at all: no "started" note, and nothing saying the work sits with a person. No record says he was told.
+    expect(sent).toEqual([]);
+    expect(await events(s.id, "work_card.partner_told_started")).toBe(0);
   });
 
   it("opens from a cancelled note too, and when the read says build: the chief gets the whole list", async () => {
