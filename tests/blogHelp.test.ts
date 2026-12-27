@@ -18,6 +18,7 @@ import {
   type BlogModelCall,
 } from "../src/worker/services/blogHelp";
 import { lintExecEmail } from "../src/shared/email/execEmail";
+import { seeHeld } from "./helpers/ownerPage";
 
 /*
  * A model reads each new email at the door (her ruling 10 Dec 2026: nothing is acted on before a model has read it).
@@ -41,6 +42,7 @@ let t: TestDb;
 let env: Env;
 const NOW = new Date("2026-09-16T15:00:00.000Z");
 const sent: Array<{ to: string; subject: string; text: string; html?: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 
 const genuineFrom = (address: string): string =>
   `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; ` +

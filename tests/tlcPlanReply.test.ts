@@ -35,6 +35,7 @@ import { SHEET_LOCK_REASON } from "../src/shared/tlc/sheetPins";
 import { sheetLockRefusal, sheetRefusal } from "../src/shared/tlc/sponsorSheet";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { sponsorshipAgreement } from "../src/shared/tlc/learningClub";
+import { seeHeld } from "./helpers/ownerPage";
 
 const SHE = "fu_sequoia_taylor";
 const HE = "fu_scooter_taylor";
@@ -70,6 +71,7 @@ const sheetWords = (brand: string, extra = "") => [
 let t: TestDb;
 let env: Env;
 const sends: { to: string; subject: string; text: string; raw: string }[] = [];
+seeHeld((n) => sends.push({ to: n.to, subject: n.subject, text: n.text, raw: "" }));
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const sql = (q: string, ...v: unknown[]) => t.db.prepare(q).bind(...v);
 const set = (key: string, value: string) => sql("INSERT INTO tlc_setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value).run();

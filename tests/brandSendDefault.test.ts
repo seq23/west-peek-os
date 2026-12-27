@@ -14,6 +14,7 @@ import { firstRead, replyIntent } from "./helpers/aiShapes";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { employeeSenderAddress } from "../src/shared/registry/employeeMail";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * BRAND EMAILS ARE ON BY DEFAULT (owner ruling, 25 Dec 2026). Wren asked her to switch on what she had already ruled on
@@ -43,6 +44,7 @@ const OTHER_ASK = { words: "the thing with the Nashville folks", why: "two Nashv
 let t: TestDb;
 let env: Env;
 let mail: string[];
+seeHeld((n) => mail.push(JSON.stringify({ to: [n.to], subject: n.subject, text: n.text })));
 let cards = 0;
 
 const unclear: ReplyIntentReader = async (_env, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", door: "ANSWER", reason: "an ask" }), input.text), aiRunId: null });

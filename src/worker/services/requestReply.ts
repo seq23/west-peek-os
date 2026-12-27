@@ -7,7 +7,7 @@ import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import type { Env } from "../env";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { ACTION_REQUIRED, bulletsFrom, type ExecEmailSection } from "../../shared/email/execEmail";
-import { missingSectionFor } from "./requestMaterials";
+import { missingFor, missingSectionFor } from "./requestMaterials";
 import { partnerByFirmUserId } from "../../shared/registry/partners";
 import { sendOrPreview } from "./previewApproval";
 import { doneReplyLaneFor } from "./kindRules";
@@ -364,9 +364,13 @@ export async function replyToRequester(
     const at = email.sections.findIndex((s) => s.label === "Your call" || /^On the card/i.test(s.label));
     email.sections = at < 0 ? [...email.sections, ...extras.sections] : [...email.sections.slice(0, at), ...extras.sections, ...email.sections.slice(at)];
   }
+  // The owner's own job is waiting on files only the owner has: held, it would never be answered. Anyone else's
+  // address passes the gate unchanged whatever the kind.
+  const waitingOnFiles = outcome === "BLOCKED" && !stuck && !limited && !notice?.approval && (await missingFor(env, card.id)).length > 0;
   const out = await sendOrPreview(env, {
     // A refused push clears only with write access she alone can give, so it is a credential ask, not a stuck note.
-    kind: pushRefused ? "credential_needed" : answersAsks || limited ? "request_result" : noticeMailKind(notice, outcome, stuck || limited),
+    kind: pushRefused ? "credential_needed" : answersAsks || limited ? "request_result"
+      : waitingOnFiles ? "files_needed" : noticeMailKind(notice, outcome, stuck || limited),
     to,
     email,
     ...(extras?.attachments.length ? { attachments: extras.attachments } : {}),

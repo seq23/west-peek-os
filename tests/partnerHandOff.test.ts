@@ -31,6 +31,7 @@ import {
 import { handOffEmail, trailLine } from "../src/shared/work/handOffEmail";
 import { ackMessage } from "../src/client/pages/NotificationsPage";
 import { trailSentence } from "../src/shared/work/cardTimeline";
+import { seeHeld } from "./helpers/ownerPage";
 // A plain "yes" NOTE to Porter's question is read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -49,6 +50,7 @@ const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string[]; cc: string[] | undefined; subject: string; text: string; headers: Record<string, string> }> = [];
+seeHeld((n) => sent.push({ to: [n.to], cc: undefined, subject: n.subject, text: n.text, headers: {} }));
 
 beforeAll(async () => {
   t = await createTestDb();

@@ -4,6 +4,7 @@ import type { Env } from "../src/worker/env";
 import { answerBlock, blockCard, resurfaceStaleBlocks, SPEND_SETTING_LANE } from "../src/worker/services/blocks";
 import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * THE DAY-1 NOTE (26 Dec 2026, stuck-cards D7): a card waiting on SCOOTER's own answer for more than a day gets one note
@@ -29,6 +30,7 @@ let t: TestDb;
 let env: Env;
 let resendDown = false;
 const sent: Array<{ to: string; subject: string; text: string; headers: Record<string, string> }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text, headers: {} }));
 
 const SCOOTER = "scooter@westpeek.ventures";
 const SEQUOIA = "sequoia@westpeek.ventures";

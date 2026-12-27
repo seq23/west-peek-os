@@ -5,6 +5,7 @@ import { contentHashes } from "../src/worker/services/learningClub";
 import { applyBrandReplyApproval, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
 import { inReminderWindow, sendApprovalReminders } from "../src/worker/services/tlcApprovalReminder";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
+import { heldForOwner } from "./helpers/ownerPage";
 // Her plain "approved" / "skip" / "make it shorter" is read by the stand-in model (production reads it by a model, and
 // with no model decides nothing); the no-model test passes `read: []`.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
@@ -46,6 +47,14 @@ async function waitingReply(scope: string, ref: string, opts: { partners?: boole
 }
 const tokenOf = async (ref: string) => (await env.WP_OS_DB.prepare("SELECT token FROM email_thread WHERE object_id = ?1 ORDER BY created_at LIMIT 1").bind(ref).first<{ token: string }>())!.token;
 const remind = (scope: string, now: Date) => sendApprovalReminders(env, now, scope);
+// A reminder to the owner is a repeat of an ask already emailed: held on the OS page, not sent again (26 Dec 2026).
+const heldReminders = async () => (await heldForOwner(env)).filter((h) => h.kind === "reminder");
+const clearMail = async () => {
+  sends.length = 0;
+  // A held note has a delivery row pointing at it, so that goes first.
+  await env.WP_OS_DB.prepare("DELETE FROM notification_delivery WHERE notification_id IN (SELECT id FROM notification WHERE dedupe_key LIKE 'ownermail:%')").run();
+  await env.WP_OS_DB.prepare("DELETE FROM notification WHERE dedupe_key LIKE 'ownermail:%'").run();
+};
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -64,7 +73,7 @@ beforeAll(async () => {
   const h = await contentHashes(env);
   await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES ('pitch_approved_hash', ?1), ('playbook_approved_hash', ?2), ('brand_send', 'on') ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(h.pitch, h.playbook).run();
 });
-afterEach(() => { sends.length = 0; });
+afterEach(clearMail);
 afterAll(async () => { vi.unstubAllGlobals(); await disposeTestDb(t); });
 
 describe("the window is decided in Chicago", () => {
@@ -84,54 +93,53 @@ describe("a round-1 reply waiting on her", () => {
     expect(sends).toHaveLength(0);
 
     await remind("rem-a", at(24)); // Tue 9 AM CT
-    expect(sends).toHaveLength(1);
-    const r1 = sends[0]!;
-    expect(r1.to).toBe(SEQUOIA);
-    expect(r1.cc).toBe("");
+    expect(sends).toEqual([]);
+    const firstNotes = await heldReminders();
+    expect(firstNotes).toHaveLength(1);
+    const r1 = { subject: firstNotes[0]!.title, text: firstNotes[0]!.body };
     expect(r1.subject).toBe("Re: Brand AA1 Reply · v1 · ready for your OK · TLR-AAAAA1");
-    expect(r1.inReplyTo).toBe(`<${await tokenOf("TLR-AAAAA1")}@joinwestpeek.com>`);
     expect(r1.text.split("\n")[0]).toBe("Reminder 1: our reply to Brand AA1 is still waiting for your OK. Wynn sent it to you Monday 9 Nov.");
     expect(r1.text).toContain("Brand AA1 has waited 3 days since their last email (Friday 6 Nov).");
     expect(r1.text).toContain('Reply "approved", "skip", or your changes, on this thread.');
     expect(r1.text).not.toMatch(/tbr_|tld_|wpt_/);
 
-    sends.length = 0;
+    await clearMail();
     await remind("rem-a", at(30)); // the same day, and a re-delivered tick
     await remind("rem-a", at(30));
-    expect(sends).toHaveLength(0);
+    expect(await heldReminders()).toHaveLength(0);
 
     await remind("rem-a", at(48)); // Wed 9 AM CT
-    expect(sends).toHaveLength(1);
-    expect(sends[0]!.text.split("\n")[0]).toMatch(/^Reminder 2: /);
+    expect(await heldReminders()).toHaveLength(1);
+    expect((await heldReminders())[0]!.body.split("\n")[0]).toMatch(/^Reminder 2: /);
 
-    sends.length = 0;
+    await clearMail();
     await remind("rem-a", at(72)); // Thu: 3rd
     await remind("rem-a", at(96)); // Fri: 4th
-    expect(sends).toHaveLength(2);
-    sends.length = 0;
+    expect(await heldReminders()).toHaveLength(2);
+    await clearMail();
     await remind("rem-a", at(120)); // Sat 9 AM CT
     await remind("rem-a", at(146)); // Sun 11 AM CT
     await remind("rem-a", at(167)); // Mon 8 AM CT
-    expect(sends).toHaveLength(0);
+    expect(await heldReminders()).toHaveLength(0);
     await remind("rem-a", at(168)); // Mon 9 AM CT
-    expect(sends).toHaveLength(1);
-    expect(sends[0]!.text.split("\n")[0]).toMatch(/^Reminder 5: /);
+    expect(await heldReminders()).toHaveLength(1);
+    expect((await heldReminders())[0]!.body.split("\n")[0]).toMatch(/^Reminder 5: /);
   });
 
   it("her change notes: Wynn's new version resets the clock and the count", async () => {
     await waitingReply("rem-c", "TLR-CCCCC1");
     await remind("rem-c", at(24));
-    expect(sends).toHaveLength(1);
-    sends.length = 0;
+    expect(await heldReminders()).toHaveLength(1);
+    await clearMail();
     const out = await applyBrandReplyApproval(env, { fromHeader: `Sequoia <${SEQUOIA}>`, authenticationResults: auth(SEQUOIA), subject: "Re: Brand CC1 Reply · v1 · ready for your OK · TLR-CCCCC1", body: "make it shorter\n\nRef TLR-CCCCC1" }, { now: at(26), drafter });
     expect(out.handled).toBe(true);
     // The v2 email just went (Tue 11 AM CT): not due until 24 hours after it.
-    sends.length = 0;
+    await clearMail();
     await remind("rem-c", at(49)); // Wed 10 AM CT: 23 hours after v2
-    expect(sends).toHaveLength(0);
+    expect(await heldReminders()).toHaveLength(0);
     await remind("rem-c", at(50));
-    expect(sends).toHaveLength(1);
-    expect(sends[0]!.text.split("\n")[0]).toMatch(/^Reminder 1: /);
+    expect(await heldReminders()).toHaveLength(1);
+    expect((await heldReminders())[0]!.body.split("\n")[0]).toMatch(/^Reminder 1: /);
   });
 
   it("approved, or skipped: no reminder", async () => {
@@ -139,23 +147,25 @@ describe("a round-1 reply waiting on her", () => {
     const out = await applyBrandReplyApproval(env, { fromHeader: `Sequoia <${SEQUOIA}>`, authenticationResults: auth(SEQUOIA), subject: "Re: TLR-SSSSS1", body: "skip\n\nRef TLR-SSSSS1" }, { now: at(2), drafter });
     expect(out.detail).toMatch(/skipped by Sequoia/);
     expect((await env.WP_OS_DB.prepare("SELECT state FROM tlc_brand_reply WHERE id = 'tbr_TLR-SSSSS1'").first<{ state: string }>())!.state).toBe("SKIPPED");
-    sends.length = 0; // her "done" note for the skip
+    await clearMail(); // her "done" note for the skip
     expect(await remind("rem-s", at(24))).toBe("reminders: nothing waiting for an answer");
     // Approved and sent (the state an approved reply ends in): nothing either.
     await waitingReply("rem-s", "TLR-SSSSS2");
     await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'SENT', sent_at = ?1 WHERE id = 'tbr_TLR-SSSSS2'").bind(at(3).toISOString()).run();
     expect(await remind("rem-s", at(24))).toBe("reminders: nothing waiting for an answer");
     expect(sends).toHaveLength(0);
+    expect(await heldReminders()).toHaveLength(0);
   });
 });
 
 describe("a round-2 pricing draft waiting on both partners", () => {
-  it("nobody answered: one reminder to her with Scooter copied, on the thread", async () => {
+  it("nobody answered: Scooter is reminded on the thread, and her copy is held on the page", async () => {
     await waitingReply("rem-p", "TLR-PPPPP1", { partners: true });
     await remind("rem-p", at(24));
     expect(sends).toHaveLength(1);
-    expect(sends[0]!.to).toBe(SEQUOIA);
-    expect(sends[0]!.cc).toBe(SCOOTER);
+    expect(sends[0]!.to).toBe(SCOOTER);
+    expect(sends[0]!.cc).toBe("");
+    expect(await heldReminders()).toHaveLength(1);
     expect(sends[0]!.subject).toBe("Re: ACTION REQUIRED: Brand PP1 Reply · v1 · ready for your OK · TLR-PPPPP1");
     expect(sends[0]!.text).toContain("Nobody has approved yet: waiting on Sequoia and Scooter.");
   });
@@ -165,12 +175,11 @@ describe("a round-2 pricing draft waiting on both partners", () => {
     const his = await applyBrandReplyApproval(env, { fromHeader: `Scooter <${SCOOTER}>`, authenticationResults: auth(SCOOTER), subject: "Re: TLR-HHHHH1", body: "approved\n\nRef TLR-HHHHH1" }, { now: at(1), drafter });
     expect(his.handled).toBe(true);
     expect(his.detail).toMatch(/Scooter approved; waiting on Sequoia/);
-    sends.length = 0;
+    await clearMail();
     await remind("rem-h", at(24));
-    expect(sends).toHaveLength(1);
-    expect(sends[0]!.to).toBe(SEQUOIA);
-    expect(sends[0]!.cc).toBe("");
-    expect(sends[0]!.text).toContain("Scooter approved; waiting on you.");
+    expect(sends).toEqual([]);
+    expect(await heldReminders()).toHaveLength(1);
+    expect((await heldReminders())[0]!.body).toContain("Scooter approved; waiting on you.");
   });
 
   it("no model can read Scooter's \"approved\": it is not counted, and both are still reminded", async () => {
@@ -179,10 +188,10 @@ describe("a round-2 pricing draft waiting on both partners", () => {
     expect(his.detail).not.toMatch(/Scooter approved/);
     const inputs = (await env.WP_OS_DB.prepare("SELECT inputs_json FROM tlc_brand_reply WHERE id = 'tbr_TLR-NNNNN1'").first<{ inputs_json: string | null }>())!.inputs_json;
     expect(JSON.parse(inputs ?? "{}").fu_scooter_taylor?.approved ?? false).toBe(false);
-    sends.length = 0;
+    await clearMail();
     await remind("rem-n", at(24));
     expect(sends).toHaveLength(1);
-    expect(sends[0]!.cc).toBe(SCOOTER);
+    expect(sends[0]!.to).toBe(SCOOTER);
     expect(sends[0]!.text).toContain("Nobody has approved yet: waiting on Sequoia and Scooter.");
   });
 
@@ -230,17 +239,19 @@ describe("the weekly batch", () => {
     await batch("rem-b", "TLC-OLDER1", at(-72), 3);
     await batch("rem-b", "TLC-NEWER2", SENT, 2, 1);
     await remind("rem-b", at(24));
-    expect(sends).toHaveLength(1);
-    expect(sends[0]!.to).toBe(SEQUOIA);
-    expect(sends[0]!.subject).toBe("Re: Wynn: TLC: this week's brands, 3 to approve · TLC-NEWER2");
-    expect(sends[0]!.text.split("\n")[0]).toBe("Reminder 1: 2 brand emails are still waiting for you from Monday 9 Nov's batch.");
-    expect(sends[0]!.text).toContain('Reply "approve all", or "approve 1, 3"');
-    expect(sends[0]!.text).toContain("Ref TLC-NEWER2");
+    expect(sends).toEqual([]);
+    const notes = await heldReminders();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.title).toBe("Re: Wynn: TLC: this week's brands, 3 to approve · TLC-NEWER2");
+    expect(notes[0]!.body.split("\n")[0]).toBe("Reminder 1: 2 brand emails are still waiting for you from Monday 9 Nov's batch.");
+    expect(notes[0]!.body).toContain('Reply "approve all", or "approve 1, 3"');
+    expect(notes[0]!.body).toContain("Ref TLC-NEWER2");
   });
 
   it("a batch with every draft decided gets nothing (the live TLC-UH9A9E case: 35 approved)", async () => {
     await batch("rem-d", "TLC-DONE01", SENT, 0, 4);
     expect(await remind("rem-d", at(24))).toBe("reminders: nothing waiting for an answer");
     expect(sends).toHaveLength(0);
+    expect(await heldReminders()).toHaveLength(0);
   });
 });

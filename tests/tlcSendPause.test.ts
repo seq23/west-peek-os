@@ -11,6 +11,7 @@ import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
 import type { Reader } from "../src/worker/services/partnerUnderstood";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+import { heldForOwner } from "./helpers/ownerPage";
 // A question like "what changed exactly?" is read by the stand-in model as not an answer; outage tests pass `[]`.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -117,9 +118,11 @@ describe("brand email held for a partner's approval says so until it is approved
     const { runDripPass } = await import("../src/worker/services/learningClub");
     const pass = await runDripPass(env, later(97), "west-peek");
     expect(pass.notice).toContain("sent to");
-    const mail = sends.find((s) => /TLC roundup/.test(s.subject))!;
-    expect(mail.text).toContain("since November 5, 2026");
-    expect(mail.text).not.toContain('Reply "approve all"');
+    // The weekly roundup is held on the OS page for the owner, not emailed (26 Dec 2026).
+    expect(sends.filter((s) => /TLC roundup/.test(s.subject))).toEqual([]);
+    const note = (await heldForOwner(env)).find((h) => /TLC roundup/.test(h.title))!;
+    expect(note.body).toContain("since November 5, 2026");
+    expect(note.body).not.toContain('Reply "approve all"');
   });
 
   it("the chief of staff's morning request carries it", async () => {

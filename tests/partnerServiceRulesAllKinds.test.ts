@@ -13,6 +13,7 @@ import { BLOCK_REASONS, BLOCK_WAIT_SHAPE, blockReplyDoor, blockSentence, describ
 import { WAIT_TEXT_FORBIDDEN } from "../src/shared/work/porterWaits";
 import { PARTNER_PRACTICES, PARTNER_PRACTICES_HEADING, deferredItemsIn, doneLines, driveFoldersIn, partnerPracticesBlock } from "../src/shared/work/partnerPractices";
 import { buildStepPrompt } from "../src/shared/work/employeeLoop";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * THE ELEVEN PORTER-ONLY RULES, FOR EVERY KIND (0254; owner, 6 Oct 2026: "make sure all ai agents who
@@ -28,6 +29,7 @@ import { buildStepPrompt } from "../src/shared/work/employeeLoop";
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 const SEQUOIA = "sequoia@westpeek.ventures";
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 type DriveFile = { id: string; name: string; mimeType: string; text?: string };

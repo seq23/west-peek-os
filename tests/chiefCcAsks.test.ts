@@ -16,6 +16,7 @@ import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { employeeSenderAddress } from "../src/shared/registry/employeeMail";
 import { PARTNERS } from "../src/shared/registry/partners";
 import type { Env } from "../src/worker/env";
+import { seeHeld } from "./helpers/ownerPage";
 
 const SEQUOIA = PARTNERS.find((p) => p.firstName === "Sequoia")!.email!;
 const SCOOTER = PARTNERS.find((p) => p.firstName === "Scooter")!.email!;
@@ -26,6 +27,7 @@ const BODY = "Scooter, the protection plan is attached. Please read it and get s
 let t: TestDb;
 let env: Env;
 let sent: Array<{ to: string; subject: string; text: string; headers?: Record<string, string> }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 
 const genuineFrom = (address: string): string =>
   `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=westpeek-ventures.20251104.gappssmtp.com header.s=20251104; ` +

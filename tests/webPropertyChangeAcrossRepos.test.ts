@@ -10,6 +10,7 @@ import { BUILD_CEILING_SECONDS, WEB_PROPERTY_CHANGE_KIND, type LocalJobPayload }
 import { aggregateParts, parkPhase, readParts, readWebPropertyChange, rulesFor } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
+import { seeHeld } from "./helpers/ownerPage";
 
 // The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
 vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteStandIn")).withSiteRead(await orig()));
@@ -37,6 +38,7 @@ vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteS
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text }));
 const SEQUOIA = "sequoia@westpeek.ventures";
 const GOOD_AUTH = (who: string) => `mx.cloudflare.net; spf=pass smtp.mailfrom=${who}; dkim=pass header.d=westpeek.ventures; dmarc=pass`;
 

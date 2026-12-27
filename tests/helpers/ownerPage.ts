@@ -3,6 +3,7 @@
  * The dedupe key carries the lane and the kind: `ownermail:<lane>:<kind>:<objectType>:<objectId>:<hash>`.
  */
 import type { Env } from "../../src/worker/env";
+import { isOwnerAddress } from "../../src/shared/email/ownerMail";
 
 export interface HeldNote { lane: string; kind: string; title: string; body: string }
 
@@ -12,4 +13,19 @@ export async function heldForOwner(env: Env): Promise<HeldNote[]> {
     const [, lane = "", kind = ""] = r.dedupe_key.split(":");
     return { lane, kind, title: r.title, body: r.body };
   });
+}
+
+type Told = (note: { to: string; subject: string; text: string }) => void;
+let listener: Told | null = null;
+
+/**
+ * For a suite about WHAT the owner is told rather than HOW: each note held off her inbox is handed to the suite's
+ * own mail list too. Which kinds are emailed and which are held is proven in tests/ownerMail.test.ts.
+ */
+export function seeHeld(push: Told): void { listener = push; }
+
+export function toldHeld(input: { to: readonly string[]; cc?: readonly string[] | undefined; subject: string; text: string }, out: { to: readonly string[]; cc: readonly string[] }): void {
+  const hers = (list: readonly string[]) => list.some(isOwnerAddress);
+  const to = [...input.to, ...(input.cc ?? [])].find(isOwnerAddress);
+  if (to && !hers([...out.to, ...out.cc])) listener?.({ to, subject: input.subject, text: input.text });
 }

@@ -18,6 +18,7 @@ export const OWNER_MAIL = {
   money_decision: { lane: "inbox", why: "Spending or moving money, or price talks." },
   fund_deck: { lane: "inbox", why: "The fund deck needs both partners." },
   brand_lock_in: { lane: "inbox", why: "A brand or name lock-in needs both partners." },
+  files_needed: { lane: "inbox", why: "Files only the owner has, for a job the owner asked for." },
   credential_needed: { lane: "inbox", why: "A sign-in, password, code or secret only the owner has." },
   safety_change: { lane: "inbox", why: "A change to the agents' own limits or safety checks." },
   security: { lane: "inbox", why: "A security problem, or a site or app that is down: at once." },

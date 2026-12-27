@@ -9,6 +9,7 @@ import { decidePreview, sendOrPreview } from "../src/worker/services/previewAppr
 import { sendPartnerEmail } from "../src/worker/services/execEmail";
 import { ccAck, ccAsksIn, ccForSend, ccList, isOnlyACc, resolveCc } from "../src/shared/work/ccPartners";
 import { assertPreviewLane, SendBlocked } from "../src/worker/effects/emailTransport";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * "CC SCOOTER" (owner, 23 Sep 2026: "yes add cc support"). A partner copied on the finished email —
@@ -20,6 +21,7 @@ let env: Env;
 const SEQUOIA = "sequoia@westpeek.ventures";
 const SCOOTER = "scooter@westpeek.ventures";
 const sent: Array<{ to: string[]; cc: string[] | undefined; subject: string }> = [];
+seeHeld((n) => sent.push({ to: [n.to], cc: undefined, subject: n.subject }));
 
 beforeAll(async () => {
   t = await createTestDb();

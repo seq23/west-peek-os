@@ -14,6 +14,7 @@ import { steerFromReply } from "../src/worker/services/emailThread";
 import { firstReadOf } from "../src/worker/services/firstReadDecides";
 import { threadReference } from "../src/shared/email/thread";
 import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
+import { seeHeld } from "./helpers/ownerPage";
 
 /**
  * ONE YES FROM EITHER MANAGING PARTNER IS ENOUGH, AND A STOP BEATS IT UNTIL IT IS LIVE (her ruling, 13 Dec 2026:
@@ -26,6 +27,7 @@ const MAC = "mac-1-jobs";
 let t: TestDb;
 let env: Env;
 const sent: Array<{ to: string[]; subject: string; text: string }> = [];
+seeHeld((n) => sent.push({ to: [n.to], subject: n.subject, text: n.text }));
 
 beforeAll(async () => {
   t = await createTestDb();
