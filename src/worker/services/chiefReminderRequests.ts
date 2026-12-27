@@ -119,18 +119,30 @@ export async function readChiefReminderReply(env: Env, input: {
   const stopped = await stopChiefRemindersFromWords(env, { chiefId, actor, words: input.words, reminderThread, noteThread }, readers);
   if (!stopped) return null;
 
+  const events = { sent: "chief.reminder_stop_confirmed", notSent: "chief.reminder_stop_confirmation_not_sent" };
+  // The Monday update is one line, so it is a plain signed letter: the laid-out format refuses an email with no sections.
+  if (!stopped.reminders) {
+    const { sendPartnersLetter } = await import("./execEmail");
+    const name = stopped.chief.employee.name;
+    const letter = await sendPartnersLetter(env, {
+      kind: "confirmation", to: [actor.email], employee: name, events,
+      subject: `${name}: Monday update ${stopped.note === "start" || stopped.note === "more" ? "on" : "off"}`,
+      text: `${actor.firstName},\n\n${stopped.detail}\n\n${name}`,
+      objectType: "chief_reminder_setting", objectId: chiefId, firmScope: HOME_FIRM_SCOPE, actorId: chiefId,
+      answering: { messageId: input.messageId, references: input.references },
+      replyOnThread: thread.to_address === actor.email ? thread.token : null,
+    });
+    return { ...stopped, confirmed: letter.sent };
+  }
   const confirmation = await sendOrPreview(env, {
     kind: "confirmation",
     to: actor.email, cardAsked: null, objectType: "chief_reminder_setting", objectId: chiefId, firmScope: HOME_FIRM_SCOPE,
     actorId: chiefId, answering: { messageId: input.messageId, references: input.references },
     replyOnThread: thread.to_address === actor.email ? thread.token : null,
-    email: stopped.reminders
-      ? { employee: stopped.chief.employee.name, what: "reminders turned off", tldr: stopped.detail,
-          sections: [{ label: "What stopped", bullets: ["Scheduled reminders and follow-up nudges."] },
-            { label: "When you need help", bullets: ["Message your chief for inbox or calendar help."] }] }
-      // One line, nothing to scroll.
-      : { employee: stopped.chief.employee.name, what: stopped.note === "start" || stopped.note === "more" ? "Monday update on" : "Monday update off", tldr: stopped.detail, sections: [] },
-    events: { sent: "chief.reminder_stop_confirmed", notSent: "chief.reminder_stop_confirmation_not_sent" },
+    email: { employee: stopped.chief.employee.name, what: "reminders turned off", tldr: stopped.detail,
+      sections: [{ label: "What stopped", bullets: ["Scheduled reminders and follow-up nudges."] },
+        { label: "When you need help", bullets: ["Message your chief for inbox or calendar help."] }] },
+    events,
   });
   return { ...stopped, confirmed: confirmation.sent };
 }
