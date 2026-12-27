@@ -1,4 +1,4 @@
--- 0365 — Wren's and Walker's direct line to Simone (owner, 26 Dec 2026).
+-- 0366 — Wren's and Walker's direct line to Simone (owner, 26 Dec 2026).
 --
 -- WHY. A tech fault a chief cannot fix herself went to the owner as an email. It now goes to Simone in Boss OS, over
 -- the service binding that already exists (WP_OS_BOSS_LEDGER). This table is what makes that line never lose an ask:
@@ -35,4 +35,4 @@ CREATE TABLE IF NOT EXISTS chief_simone_ask (
 CREATE UNIQUE INDEX IF NOT EXISTS chief_simone_ask_open ON chief_simone_ask (finding_key) WHERE state IN ('UNSENT','QUEUED','RUNNING');
 CREATE INDEX IF NOT EXISTS chief_simone_ask_due ON chief_simone_ask (state, next_try_at);
 
-INSERT OR IGNORE INTO schema_version (migration) VALUES ('0365_chief_simone_ask');
+INSERT OR IGNORE INTO schema_version (migration) VALUES ('0366_chief_simone_ask');
