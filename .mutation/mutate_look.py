@@ -1,5 +1,7 @@
 """Mutation proof for PR 889: baseline both test files, then undo one fix at a time and run its test."""
+import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -34,10 +36,10 @@ def vitest(files, name=None):
     cmd = ['npx', 'vitest', 'run', *files, '--reporter=dot']
     if name:
         cmd += ['-t', name]
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600)
-    out = r.stdout + r.stderr
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600, env={**os.environ, 'NO_COLOR': '1', 'FORCE_COLOR': '0'})
+    out = re.sub(r'\x1b\[[0-9;]*m', '', r.stdout + r.stderr)
     tally = [x.strip() for x in out.splitlines() if x.strip().startswith('Tests ')]
-    why = [x.strip() for x in out.splitlines() if 'AssertionError' in x or x.strip().startswith('×')]
+    why = [x.strip() for x in out.splitlines() if 'Error:' in x or 'AssertionError' in x]
     return r.returncode, (tally[-1] if tally else 'no tally'), (why[0][:160] if why else ''), out
 
 
