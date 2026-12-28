@@ -2,7 +2,7 @@
 name: ship-ready
 description: The ONE master skill for quality — the veteran's bar for anything a person will see, hear, use or receive (app, website, page, screen, dashboard, admin console, video, thumbnail, image, social profile or post, YouTube channel, email, PDF, deck, store listing, pin, cover), plus launch-ready for anything new, design ("make it calm"), hostile review, mock-ups, security, speed, SEO / AEO / GEO search readiness and page shape, owner emails and operator consoles. Use before building, before calling it done, before land, before anything goes public, and when she says "make it calm", "hostile review", "security check", "search readiness", "the grid" audit or "launch".
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/ship-ready at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Ship-ready (the veteran's bar)
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/ship-ready at 44afcd58f6cc). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. --># Ship-ready (the veteran's bar)
 Rules: the repo's `AGENTS.md` and the OS's own rules file (the bar) and her ruling in her own brain (named in the add-on below) → Settled decisions, 19 Nov 2026 "VETERAN QUALITY BAR, HANDS-OFF". This skill is the how-to.
 
 ## How we keep quality (the grid — her ask 6 Dec 2026: "all the things we do to keep our quality top notch consolidated")
@@ -16,7 +16,7 @@ The Products & Quality page is built from this table by `~/bin/products-quality.
 | CUSTOMER POV | the brief names a real buyer in a real moment | code (line only) | before build | partly | ~/bin/brief-gate.mjs::customerPovProblem |
 | ENTAILS | everything the ask fully means, 2+ parts | code | before build | no | ~/bin/brief-gate.mjs::entailsProblem |
 | SCOPE and REVIEW CLASS | what is in, and whether a reviewer is needed | code | before build | no | ~/bin/brief-gate.mjs::REVIEW CLASS |
-| Fresh review | money, private-data, store, launch, outreach and delete work is read as expert, customer and lawyer: by the coordinator's hand review until 1 Jan 2027, by a reviewer agent from 2 Jan 2027 | code (by class; land --owner clears it after the hand review) | before merge | partly | ~/bin/land::REVIEW_REQUIRED |
+| Fresh review | money, private-data, store, launch, outreach and delete work is read as expert, customer and lawyer: by a fresh helper or reviewer agent, beside CI (28 Dec 2026); the coordinator lands it | code (by class; land --owner clears it after the review) | before merge | partly | ~/bin/land::REVIEW_REQUIRED |
 | ship-ready skill | the veteran's bar for anything people see | habit (I load it) | build and review | partly | - |
 | Tests and CI | the code does what it should; land never merges on red | code | every change | no | ~/bin/land::NOTGREEN |
 | Self-review proof | a PR that changes live behaviour has a `## Self-review` section with real lines (each claim and the command that proves it) | code (that the section has real lines) | before merge | no | ~/bin/land::SELF_REVIEW_MISSING |
@@ -24,6 +24,7 @@ The Products & Quality page is built from this table by `~/bin/products-quality.
 | Buyer read at merge | a PR to a repo that sells carries a fresh buyer read (14 days) | code | merge | yes | ~/bin/quality-gates.mjs::BUYER_READ_MISSING |
 | Outcome and Not built | what the change should produce live, and what was cut | code | merge | no | ~/bin/land::NOT_BUILT_UNDECLARED |
 | Clicked through | a changed screen was clicked in a real browser | code | merge | no | ~/bin/land::NOT_CLICKED_THROUGH |
+| Finished means finished | every left-out item says why; a job with an open step or phase is never marked finished | code | merge and after | no | ~/bin/job-steps::def status_line |
 | post-land-check | it works live the next day | code | after merge | no | ~/bin/post-land-check::. |
 | The paid-report product structure checks | each Blueprint: sections, wording, sources cited | in that product's own repo (its code; not checkable from this grid) | every change | no | - |
 | The paid-report product BUYER READ | "worth its price?" on the rendered PDF | in that product's own repo (its code; not checkable from this grid) | each test batch | yes | - |
@@ -37,7 +38,7 @@ The Products & Quality page is built from this table by `~/bin/products-quality.
 | `design.md` (+ `design-references/`) | any screen, page, dashboard, console, owner email | `make-it-calm` |
 | `search.md` | any page, content, schema, sitemap, indexing, "the grid", the Monday audit, "why isn't X ranking" | `search-readiness` + `page-shape`, word for word |
 | `engineering.md` | EVERY code change, any size, any builder: the "build it today?" question, automatic fails, debt, efficiency, patch history | (new 19 Nov 2026) |
-| `security-traps.md` (+ `scripts/trap-scan.sh`, on the Mac only) | every security or legal check; a new trap found anywhere (add a row the same day, it only grows) | — |
+| `security-traps.md` (scanners in the seq-bin repo, `security-scan/`, weekly workflow `security-scan`) | every security or legal check; a new trap found anywhere (add a row the same day, it only grows) | — |
 | `security.md` | server code, paid endpoints, login/admin, keys, webhooks, "security check" | `app-security` |
 | `speed.md` | page speed, Core Web Vitals | `web-perf` |
 | `launch.md` | a new business, product, app, channel or site line | `new-business` |
@@ -52,7 +53,7 @@ Old skills archived (not deleted) at `~/.claude/skills-archive/2026-11-19/`. Sep
 ## 1. How it runs
 - **The expert, not the checklist, decides "good"** (her words 29 Nov 2026: "i dont want to have to micromanage u. u r supposed to enact the correct POV everytime u do a job so it gives a veteran's touch"; the store screenshots had passed "real screenshots at every required size" with 3–4 per store and a price screen first). Every job names its expert in the brief (`EXPERT POV:`, brief-gate refuses without it): app-store marketer, direct-response copywriter, product designer, tech lawyer, growth lead. The builder studies the top 5 competitors' real output first; the reviewer puts ours beside theirs and fails anything a buyer would pick theirs over. A checklist line is the floor, never the pass. Beside the expert, the brief names its buyer (`CUSTOMER POV:`, brief-gate refuses without it) and the reviewer runs the customer read (§5).
 - **Every live public surface gets the same side-by-side read once**, starting with every store listing (5 apps), then the grid's home pages; anything below the top competitors is redone without asking.
-1. **The builder never grades its own work.** Until 1 Jan 2027 the fresh review of code is the coordinator's hand review of the diff; from 2 Jan 2027 a reviewer agent does it again (her words 17 Dec 2026: "i want reviewer agents back after jan 1"). (Exception, her ruling 5 Dec 2026: "its too much to have a reviewer look at each post. she uses her POV and quality bar and POV as a laywer on top too": a content agent's posts, reels, carousels, pins and emails are checked by that agent itself against §6, with no reviewer per post. Code, pages and apps still get the fresh reviewer.) A fresh reviewer (a new agent or a model call with no stake, given only the output, the brand note and this checklist) does the review. The route is the coordinator's choice (CLAUDE.md: no standing rule ties a job to a model); Claude for the first of any kind (first video in a lane, first page template, first app screen set, first post on a channel).
+1. **The builder never grades its own work.** A fresh helper or reviewer agent reads risky work and anything the coordinator wrote; the coordinator hand-reads small low-risk fixes (28 Dec 2026: "YES make this split perma"). (Exception, her ruling 5 Dec 2026: "its too much to have a reviewer look at each post. she uses her POV and quality bar and POV as a laywer on top too": a content agent's posts, reels, carousels, pins and emails are checked by that agent itself against §6, with no reviewer per post. Code, pages and apps still get the fresh reviewer.) A fresh reviewer (a new agent or a model call with no stake, given only the output, the brand note and this checklist) does the review. The route is the coordinator's choice (CLAUDE.md: no standing rule ties a job to a model); Claude for the first of any kind (first video in a lane, first page template, first app screen set, first post on a channel).
 2. **It reviews the REAL output, the way a person meets it:** video frames sampled every few seconds plus the thumbnail at phone size; the live page at 390 px and 1280 px, light and dark; the app preview build clicked through; the email as rendered (HTML and plain text); the social profile as a stranger sees it, logged out.
 3. **Verdict:** PASS, or FAIL with each failed item and what a real person would feel ("looks cheap here", "I don't know what to tap"). FAIL → the builder redoes it → review again → second FAIL is a NAMED STOP an agent fixes. Never shipped on a FAIL; never escalated to her unless the fix needs money, her account, a legal call or a public step that can't be quietly undone.
 4. **The report says what was looked at** (which frames, which screens, which widths). "CI green" alone is not done.
@@ -70,6 +71,9 @@ Old skills archived (not deleted) at `~/.claude/skills-archive/2026-11-19/`. Sep
 
 ## 3. Launch-ready (before anything NEW goes public)
 Nothing new posts, deploys, submits or sends until its launch record passes. Posters, deployers and senders check that record.
+The order of a whole launch is in `launch-anything`; this section is the bar its launch review checks.
+
+**Finished means every phase** (parts and rounds too): each one built and walked end to end as each kind of user. List them all as task-sheet steps from the start. "Waiting on someone" counts only when there is no free way round it.
 
 **Social channel** (Instagram, Facebook, TikTok, Pinterest, X, LinkedIn, Threads, Bluesky)
 - Profile picture and banner at each platform's exact size, from the brand's logo files.
@@ -176,7 +180,7 @@ Nothing new posts, deploys, submits or sends until its launch record passes. Pos
 - Page numbers, contents, working links, human file names.
 - Print size and bleed right (print-on-demand book covers); pins 2:3.
 
-**H. Security** (fix recipes: `security.md`)
+**H. Security** (fix recipes: `security.md`; the weekly scan and its traps: `security-traps.md`; a hit is cleared by a fix or an allowlist row with a reason, never by a quieter check)
 - Security headers on every site (HSTS, CSP, frame, content-type, referrer, permissions).
 - No keys in any repo, site bundle or app build; a database a browser can reach has per-user rules (Supabase RLS); third-party keys only server-side.
 - Admin behind a real login; never a "hidden URL" as security.
