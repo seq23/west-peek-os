@@ -3,11 +3,12 @@
  * shard-tests.mjs — the vitest suite split by MEASURED time, not by file count.
  *
  *   node scripts/ci/shard-tests.mjs --shard 2/4          # the files for shard 2 of 4, one per line
+ *   node scripts/ci/shard-tests.mjs --shard 1/2 --proven f.json   # only what the proof in f.json does not cover
  *   node scripts/ci/shard-tests.mjs --check 4            # Rule 0: the 4 shards are a whole, disjoint
  *                                                        # partition of every test file; prints the plan
  *   node scripts/ci/shard-tests.mjs --from-log a.log …   # rebuild tests/timings.json from vitest logs
  *   node scripts/ci/shard-tests.mjs --from-run [id]      # rebuild it from a CI run's shard logs (gh; default:
- *                                                        # the latest green CI run on main) — `npm run timings:refresh`
+ *                                                        # the latest green NIGHTLY run, which runs every file) — `npm run timings:refresh`
  *   node scripts/ci/shard-tests.mjs --drift 2/8 a.log    # after a shard: warn (a ::warning:: on the run) when what
  *                                                        # it measured is far from what timings.json projected
  *
@@ -259,7 +260,7 @@ function main() {
   }
   if (argv.includes("--from-run")) {
     const gh = (...a) => execFileSync("gh", a, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-    const id = at("--from-run") ?? gh("run", "list", "-w", "CI", "-b", "main", "-s", "success", "-L", "1", "--json", "databaseId", "-q", ".[0].databaseId").trim();
+    const id = at("--from-run") ?? gh("run", "list", "-w", "CI", "-b", "main", "-e", "schedule", "-s", "success", "-L", "1", "--json", "databaseId", "-q", ".[0].databaseId").trim();
     const jobs = gh("run", "view", id, "--json", "jobs", "-q", '.jobs[] | select(.name | test("shard")) | .databaseId').split("\n").filter(Boolean);
     if (jobs.length === 0) { console.error(`SHARD-TESTS: run ${id} has no shard jobs — nothing written.`); process.exit(1); }
     const logs = jobs.map((j) => { const f = path.join(process.env.RUNNER_TEMP ?? "/tmp", `shard-log-${j}.log`); writeFileSync(f, gh("run", "view", "--job", j, "--log")); return f; });
@@ -295,11 +296,21 @@ function main() {
         (lane.pulledIn.length ? `; pulled back in: ${lane.pulledIn.map((x) => `${x.f} (${x.why})`).join("; ")}` : ""),
     );
   }
+  // --proven <file>: a proof (scripts/ci/proof.mjs) of files already green on this exact tree. An empty
+  // file is no proof. The merge gate, not this split, is what holds the two halves to the whole suite.
+  const provenArg = at("--proven");
+  const provenText = provenArg ? readFileSync(provenArg, "utf8").trim() : "";
+  if (provenText) {
+    const proven = JSON.parse(provenText).files;
+    planned = planned.filter((f) => !proven[f]);
+    console.error(`${files.length - planned.length} test file(s) already proved on this tree; ${planned.length} to run`);
+  }
   if (shardArg) {
     const m = /^(\d+)\/(\d+)$/.exec(shardArg);
     if (!m) { console.error("--shard wants n/N"); process.exit(2); }
     const [i, n] = [Number(m[1]), Number(m[2])];
     if (i < 1 || i > n) { console.error(`--shard ${shardArg}: n must be 1..N`); process.exit(2); }
+    if (provenText && planned.length === 0) return;
     const p = plan(planned, timings, n);
     const bad = check(planned, p.shards);
     if (bad.length) { console.error("SHARD-TESTS: the plan is not a partition:\n  ✗ " + bad.join("\n  ✗ ")); process.exit(1); }
@@ -343,4 +354,5 @@ function main() {
   process.exit(2);
 }
 
-main();
+// Imported by proof.mjs, so only run as a command when it is the command.
+if (process.argv[1] && process.argv[1].endsWith("shard-tests.mjs")) main();

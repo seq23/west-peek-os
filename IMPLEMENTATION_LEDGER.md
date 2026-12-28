@@ -9152,6 +9152,19 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests. UNPROVEN: a live reply.
 - Docs read: https://vitest.dev/guide/
 
+## The test answer comes back sooner, with every test still run (28 Dec 2026)
+
+- A push to main no longer re-runs the files a green pull-request run of this repo already passed on the exact same git
+  tree (`scripts/ci/proof.mjs`, the `plan` job). It runs what that run did not. No proof, an unreadable one, another
+  tree, a fork or one older than 72 hours: every file runs. The nightly run always runs every file.
+- The merge gate now counts the files: it fails when a shard reported nothing or a file passed in no shard and no proof.
+- Both lanes run four test files at a time on each shard (was two on a pull request, one on main), with a wider local
+  port range that starts at 10081, above every port `fetch` refuses (1024 put a test server on one once: `bad port`,
+  run 52329355796). `tests/timings.json` re-measured from a main run.
+- PROVEN by self-tests and one bench run (52327338546). Run times: see the pull request.
+- Docs read: https://vitest.dev/guide/improving-performance.html , https://vitest.dev/guide/reporters.html ,
+  https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+
 ## A delete-my-info request reaches founder records (28 Dec 2026)
 
 - `scripts/ops/founder-remove.mjs`: removes one founder's `founder_submission` rows, their `founder-decks/` file and the
