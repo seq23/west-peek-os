@@ -32,7 +32,6 @@ import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { makeSheet, NO_SHEET, NOT_WRITTEN, planSendRefusal, } from "../src/worker/services/tlcPlanReply";
 import { ANSWERED_TOGETHER, sponsorDealOfCard, WREN_WRITING } from "../src/worker/services/tlcWrenAnswer";
 import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
-// @ts-expect-error — a plain .mjs script with no type declarations.
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { signingRefusalFor } from "../src/worker/services/tlcSponsorPlan";
 import { TLC_OWNER } from "../src/shared/tlc/learningClub";
@@ -856,7 +855,7 @@ describe("Wren writes the answer, and it waits for approval", () => {
   it("on the Mac, a draft-only job is one model call for words: no work folder, no tools, and a wait when it cannot answer", async () => {
     const asked: string[] = [];
     const ctx = { jobDir: "/nonexistent/never-made" };
-    const job = { phase: "SESSION", draft_only: true, draft_prompt: "PROMPT", model: "m", max_seconds: 60, employee: { name: "Wren" } };
+    const job = { phase: "SESSION", draft_only: true, draft_prompt: "PROMPT", model: "m", max_seconds: 60, employee: { name: "Wren" }, card: { id: "wc_draft" } };
     const draft = (text: string | null | Error) => async (prompt: string) => {
       asked.push(prompt);
       if (text instanceof Error) throw text;
