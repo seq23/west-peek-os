@@ -28,6 +28,7 @@ import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
 import { needsBothYes, planAnswerWaits, planNeedsBoth, planReply, planSendRefusal, recordApprovedKinds, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { categoryNote } from "./tlcSeatHold";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
 import { BRAND_EMAIL_ROOM_WORDS, classifyBrandMail, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_BRAND_REPLY_NOTICE_OBJECT, TLC_PRICING_NOTICE_OBJECT, TLC_DRIP_DAYS, TLC_OWNER, TLC_SEATS, TLC_SIGNATURE, brandDisplayName, signedBrandEmail, monthWords, nextDripAt, BRAND_SEND_SETTING, SPAM_PAUSE_SETTING } from "../../shared/tlc/learningClub";
@@ -126,7 +127,7 @@ interface ReplyRow {
   draft_subject: string; draft_body: string; state: string; notice_ref: string | null; firm_scope: string;
   send_to?: string | null; send_cc_json?: string | null; approved_by_json?: string | null;
   change_note?: string | null; report_text?: string | null; research_due?: string | null; research_tries?: number;
-  samples_id?: string | null; previous_draft?: string | null; round?: string | null; inputs_json?: string | null; offered_slots_json?: string | null; agreed_slot?: string | null; calendar_event_id?: string | null; held_reason?: string | null;
+  samples_id?: string | null; previous_draft?: string | null; round?: string | null; inputs_json?: string | null; offered_slots_json?: string | null; agreed_slot?: string | null; calendar_event_id?: string | null; held_reason?: string | null; category_call?: string | null;
   kind?: string | null; tier?: string | null; attachments_json?: string | null; send_retry_due?: string | null; send_tries?: number;
   version?: number | null; changes_json?: string | null; thread_ref?: string | null; sent_at?: string | null; effect_request_id?: string | null;
 }
@@ -750,7 +751,7 @@ export async function takeBrandReply(env: Env, deal: TlcDealRow, msg: BrandMessa
   const recipients = replyAllRecipients(msg.text, deal.contact_email, OUR_MAIL_DOMAINS);
   const subject = `Re: ${msg.subject.replace(/^(?:\s*(?:re|fwd?|aw)\s*:\s*)+/i, "").trim() || `${brandDisplayName(deal.brand)} + a small room in New York`}`;
   // A deal on the written plan gets no drafted answer: the card is held for Wren's full read, and no old drafter runs.
-  if (await isPlanDeal(env, deal.id)) return planReply(env, { deal, msg, mid, words, subject, recipients, intent: cls.kind === "REPLY" ? cls.intent : "QUESTION" });
+  if (await isPlanDeal(env, deal.id)) return planReply(env, { deal, msg, mid, words, subject, recipients, intent: cls.kind === "REPLY" ? cls.intent : "QUESTION" }, deps.read ?? FIRST_READERS);
   const rules = await wynnRules(env, deal.firm_scope);
   let intent: BrandReplyIntent = cls.kind === "REPLY" ? cls.intent : "QUESTION";
   let body: string;
@@ -1320,7 +1321,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
       if (attachments.length) extras.push({ label: "Goes with it", text: attachments.map((a) => a.filename).join(" and ") });
     }
     if (r.report_text && !r.report_text.startsWith(STALE_SHEET_PREFIX)) extras.push({ label: "Wynn's research", text: r.report_text, top: true });
-    if (r.held_reason && (r.samples_id || (await isPlanDeal(env, r.deal_id)))) extras.push({ label: "Note", text: r.held_reason });
+    if (r.held_reason && (r.samples_id || (await isPlanDeal(env, r.deal_id)))) extras.push({ label: "Note", text: [categoryNote(r.category_call), r.held_reason].filter(Boolean).join(" ") });
     if (r.agreed_slot) extras.push({ label: "The call", text: `When it goes, ${slotWords(r.agreed_slot)} goes on your calendar and ${r.contact_email} is invited.` });
 
     const { to: answerTo, cc } = answerRecipients(r);
@@ -1612,7 +1613,7 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
       to, cc, subject: r.draft_subject, body: r.held_reason === WAITING_FOR_WREN ? "" : withBrandFooter(r.draft_body), waiting: r.held_reason === WAITING_FOR_WREN, their_text: theirGist(r.their_text), state: r.state,
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
       plan, both: await bothByWords(env, r, plan),
-      answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: r.held_reason ?? null,
+      answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: [categoryNote(r.category_call), r.held_reason].filter(Boolean).join(" ") || null,
       page_url: r.page_token ? draftPageUrl(r.page_token) : null, received_at: r.received_at, books_call: Boolean(r.agreed_slot),
     });
   }

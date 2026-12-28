@@ -1,9 +1,10 @@
 /**
  * THE 2027 PLAN'S REPLIES (owner, 24 Dec 2026). Wren writes every answer to a sponsor (the panel's ruling; not built
- * yet). Until then a reply on the plan is HELD with nothing to send: no model reads it on the way in, no stored answer
- * is pasted onto it, and it waits for Wren or for her own reply. A written answer may go without her once she has
- * approved one of its kind (below). What stays: the safety holds at the send door, the sheet and its lock on the
- * agreement (shared/tlc/sponsorSheet.ts).
+ * yet). Until then a reply on the plan is HELD with nothing to send: no stored answer is pasted onto it, and it waits
+ * for Wren or for her own reply. The one exception is a drafted no, to a brand whose seat is taken or whose category we
+ * refuse (tlcSeatHold.ts), which goes only on her yes. A written answer may go without her once she has approved one of
+ * its kind (below). What stays: the safety holds at the send door, the sheet and its lock on the agreement
+ * (shared/tlc/sponsorSheet.ts).
  */
 import { z } from "zod/v4";
 import { finalLockRefusal } from "../../shared/tlc/finalLocks";
@@ -18,6 +19,7 @@ import { isPlanDeal } from "./tlcWords";
 import { planMoney } from "./tlcSponsorPlan";
 import { talksMoneyOrLockIn, type TermsWords } from "./tlcTermsRead";
 import type { Reader } from "./partnerUnderstood";
+import { politeNo, readCategoryCall, seatFor, seatOrCategoryHold, turnedAway } from "./tlcSeatHold";
 import { storePdf, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { TlcDealRow } from "./learningClub";
 import type { BrandReplyIntent } from "../../shared/tlc/brandReply";
@@ -65,28 +67,32 @@ type PlanReplyWords = { id?: string; deal_id: string; kind?: string | null; draf
  * Money talk and a lock-in pass only with both partners' recorded yes. `beforeTheyAnswer` is the approval screen's
  * question, "could both yeses open this?", so such a draft reaches them; it never sends anything.
  */
-export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean } = {}): Promise<string | null> {
+export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean } = {}): Promise<string | null> {
   if (r.kind === "CONFIRM" || !(await isPlanDeal(env, r.deal_id))) return null;
   if (!r.draft_body?.trim()) return NOT_WRITTEN;
   const lock = await lockFor(await storedWords(env, r.deal_id));
   if (lock) return lock;
   const files = filesIn(r.attachments_json);
   if (files.some((f) => !isOnePager(f.name))) return "only the one-page sheet goes to this brand, and this answer carries another file";
-  if (files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
+  // A no carries no sheet, and nothing it says can confirm them, whoever has said yes.
+  const turned = await turnedAway(env, r.id, r.deal_id);
+  if (turned && files.length) return "this brand is being turned away, so no sheet goes to them";
+  if (!turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
   // The words themselves, as they would leave.
   const brand = (await env.WP_OS_DB.prepare("SELECT brand FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<string>("brand")) ?? "";
+  const bothYes = !turned && !opts.oneYes && (opts.beforeTheyAnswer || (r.id !== undefined && await bothPartnersSaidYes(env, r.id)));
   return finalLockRefusal(r.draft_body, {
     priceUsd: (await planMoney(env)).priceUsd,
     otherBrands: await otherPlanBrands(env, r.deal_id, brandDisplayName(brand)),
     brand: brandDisplayName(brand),
-    bothYes: opts.beforeTheyAnswer || (r.id !== undefined && await bothPartnersSaidYes(env, r.id)),
+    bothYes,
   });
 }
 
 /** These words talk money or lock a brand in, so one yes is not enough: the draft goes to both partners. */
 export async function needsBothYes(env: Env, r: PlanReplyWords): Promise<boolean> {
   return await planSendRefusal(env, r, { beforeTheyAnswer: true }) === null
-    && await planSendRefusal(env, { ...r, id: undefined }) !== null;
+    && await planSendRefusal(env, r, { oneYes: true }) !== null;
 }
 
 /**
@@ -168,7 +174,8 @@ export async function planAnswerStillWaits(
   env: Env,
   r: PlanReplyWords & HandsOffReplyFacts & { firm_scope: string; answer_kinds: string | null; change_note: string | null },
 ): Promise<string | null> {
-  const held = planAnswerWaitsForHer(r) ?? (r.change_note ? "you asked for a change to it" : null) ?? (await planSendRefusal(env, r));
+  const held = planAnswerWaitsForHer(r) ?? (r.change_note ? "you asked for a change to it" : null)
+    ?? (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r));
   if (held) return held;
   let kinds: unknown;
   try { kinds = JSON.parse(r.answer_kinds ?? "[]"); } catch { return FIRST_OF_KIND; }
@@ -190,7 +197,7 @@ export async function planAnswerWaits(
   if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply_version WHERE reply_id = ?1 AND TRIM(draft_body) != '' LIMIT 1").bind(r.id).first()) {
     return "you have been asked to approve it, so it waits for you";
   }
-  const refusal = await planSendRefusal(env, r);
+  const refusal = (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r));
   if (refusal) return refusal;
   const approved = await approvedKinds(env, r.firm_scope);
   if (approved.size === 0) return FIRST_OF_KIND;
@@ -203,6 +210,8 @@ export async function planAnswerWaits(
 
 /** She approved this answer and it went: its kinds are no longer a first. A read that fails records nothing. */
 export async function recordApprovedKinds(env: Env, r: PlanReplyWords & TermsWords & { id: string }, readers: readonly Reader[], now: Date): Promise<void> {
+  // Her yes to a no is not a yes to answering that kind of question on its own.
+  if (await turnedAway(env, r.id, r.deal_id)) return;
   for (const kind of (await answerKinds(env, r, readers)) ?? []) {
     if (ALWAYS_HERS.has(kind)) continue;
     await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO tlc_answer_kind_approved (firm_scope, kind, reply_id, approved_at) VALUES (?1, ?2, ?3, ?4)")
@@ -210,9 +219,9 @@ export async function recordApprovedKinds(env: Env, r: PlanReplyWords & TermsWor
   }
 }
 
-/** Every other brand the plan has words for, by the name a brand would read. */
+/** Every other brand the plan has words for, and every signed one, by the name a brand would read. */
 async function otherPlanBrands(env: Env, dealId: string, brand: string): Promise<string[]> {
-  const rows = (await env.WP_OS_DB.prepare("SELECT DISTINCT brand FROM tlc_deal d WHERE d.id != ?1 AND EXISTS (SELECT 1 FROM tlc_words w WHERE w.deal_id = d.id)")
+  const rows = (await env.WP_OS_DB.prepare("SELECT DISTINCT brand FROM tlc_deal d WHERE d.id != ?1 AND (d.stage IN ('AGREED','PAID','DELIVERED') OR EXISTS (SELECT 1 FROM tlc_words w WHERE w.deal_id = d.id))")
     .bind(dealId).all<{ brand: string }>()).results ?? [];
   return rows.map((o) => brandDisplayName(o.brand)).filter((b) => b !== brand);
 }
@@ -236,7 +245,10 @@ export async function makeSheet(env: Env, deal: TlcDealRow, stored: Map<string, 
   return storePdf(env, `tlc/sponsor-sheets/${deal.id}/${crypto.randomUUID()}.pdf`, sheetFileName(brand), "", { renderPdf: async () => pdf });
 }
 
-/** Record their reply, held for Wren with an empty answer. An empty answer cannot be approved or sent. */
+/**
+ * Record their reply, held for Wren with an empty answer, or with the drafted no for her yes. An empty answer cannot be
+ * approved or sent.
+ */
 export async function planReply(
   env: Env,
   a: {
@@ -248,14 +260,17 @@ export async function planReply(
     recipients: { to: string; cc: string[] };
     intent: BrandReplyIntent;
   },
+  readers: readonly Reader[],
 ): Promise<"DRAFTED"> {
   const { deal, intent } = a;
+  const call = await readCategoryCall(env, deal, readers);
+  const no = politeNo(deal, call, await seatFor(env, deal.id));
   await env.WP_OS_DB.prepare(
     `INSERT OR IGNORE INTO tlc_brand_reply (id, deal_id, brand_message_id, their_subject, their_text, received_at, intent, draft_subject, draft_body, state, firm_scope,
-       held_reason, kind, attachments_json, send_to, send_cc_json)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'DRAFTED', ?10, ?11, 'ANSWER', ?12, ?13, ?14)`,
-  ).bind(`tbr_${crypto.randomUUID()}`, deal.id, a.mid, a.msg.subject.slice(0, 300), a.words.slice(0, 8000), a.msg.receivedAt, intent, a.subject.slice(0, 300), "",
-    deal.firm_scope, WAITING_FOR_WREN, null, a.recipients.to, a.recipients.cc.length ? JSON.stringify(a.recipients.cc) : null).run();
+       held_reason, kind, attachments_json, send_to, send_cc_json, category_call)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'DRAFTED', ?10, ?11, 'ANSWER', ?12, ?13, ?14, ?15)`,
+  ).bind(`tbr_${crypto.randomUUID()}`, deal.id, a.mid, a.msg.subject.slice(0, 300), a.words.slice(0, 8000), a.msg.receivedAt, intent, a.subject.slice(0, 300), no?.body ?? "",
+    deal.firm_scope, no?.held ?? WAITING_FOR_WREN, null, a.recipients.to, a.recipients.cc.length ? JSON.stringify(a.recipients.cc) : null, call).run();
   await appendEvent(env, {
     eventType: "tlc.brand_reply_drafted", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope: deal.firm_scope,
     payload: { intent, plan: true, held: true },

@@ -202,7 +202,9 @@ const PEOPLE: Listed[] = [
   { brand: "Vale", first: "Di", evening: 1, seat: "Rugs" },
   { brand: "Birch", first: "El", evening: 2, seat: "Ink" },
 ];
-const listOf = (people: Listed[]) => `# Made-up long list
+const listOf = (people: Listed[], pairs = "none") => `# Made-up long list
+
+${pairs ? `Pairs to keep apart: ${pairs}` : ""}
 
 ## Companies
 
@@ -466,6 +468,31 @@ describe("the loader refuses what would put a wrong pitch in front of a brand", 
     await wipe();
     const both = await loadList({ apart: [["Quill", "Fern"]], elsewhere: ["Fern"] });
     expect(text(both)).toContain("NAMED STOP [KEPT_APART]");
+  });
+
+  it("stops when the list keeps two brands apart and the file does not", async () => {
+    await wipe();
+    const list = listOf(PEOPLE, "Quill and Birch (a made-up note; with a semicolon); Fern and Moss.");
+    for (const apart of [[], [["Quill", "Birch"]], [["Quill", "Birch"], ["Fern", "Reed"], ["Moss", "Sage"]]]) {
+      const out = await loadList({ list, apart });
+      expect(out.code).toBe(2);
+      expect(out.lines.at(-1)).toContain("KEEP_APART_INCOMPLETE");
+      expect(out.lines.at(-1)).toContain("Fern and Moss");
+      expect(await counts()).toEqual({ deals: 0, words: 0, price: 0 });
+    }
+    const whole = await loadList({ list, apart: [["Quill", "Birch"], ["Moss", "Fern"]], apply: false });
+    expect(whole.lines.join("\n")).toContain("KEPT_APART");
+    const clear = await loadList({ list: listOf(PEOPLE, "Quill and Birch."), apart: [["Birch", "Quill"]], apply: false });
+    expect(clear.code).toBe(0);
+  });
+
+  it("stops on a pairs clause it cannot read, and on a list with no pairs line", async () => {
+    await wipe();
+    const typo = await loadList({ list: listOf(PEOPLE, "Quill and Birtch."), apart: [["Quill", "Birch"]] });
+    expect(typo.lines.at(-1)).toContain("PAIR_NOT_READ] clause 1");
+    const none = await loadList({ list: listOf(PEOPLE, "") });
+    expect(none.lines.at(-1)).toContain("PAIRS_LINE_MISSING");
+    expect(await counts()).toEqual({ deals: 0, words: 0, price: 0 });
   });
 
   it("refuses a plan with two emails for one brand", async () => {
