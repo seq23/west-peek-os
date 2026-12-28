@@ -298,8 +298,12 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
   }
   if (refusal && !state.refused) return again(state.tries, refusal);
 
+  // Money beyond the plan price goes on both partners' yes, so the reason says that and not that it can never go.
+  const bothMayOpen = refusal !== null
+    && await planSendRefusal(env, { ...unsheeted, attachments_json: attachments }, { beforeTheyAnswer: true, sheetAside: true, writing: true, asked }) === null;
   const held = taken?.held
-    ?? (refusal ? `Wren's answer cannot go as written: ${refusal}. Skip it, or answer them yourself from your mailbox.`
+    ?? (bothMayOpen ? `Wren's answer cannot go as written on one approval: ${refusal}. It goes only if both partners approve it. Or skip it, or answer them yourself from your mailbox.`
+      : refusal ? `Wren's answer cannot go as written: ${refusal}. Skip it, or answer them yourself from your mailbox.`
       : noSheet ? `Wren's answer is written, but the one-page sheet could not be made: ${noSheet}. It cannot go without it.`
         : "Wren's answer is written. It goes only on approval.");
   const written = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET draft_body = ?2, attachments_json = ?3, held_reason = ?4, wren_answer_json = ?5, state = 'DRAFTED', notice_ref = NULL,

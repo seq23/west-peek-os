@@ -53,6 +53,7 @@ beforeAll(async () => {
   await setup.WP_OS_DB.prepare("UPDATE ai_employee SET status='ACTIVE' WHERE id = 'aie_wren'").run();
   await setup.WP_OS_DB.prepare("UPDATE outside_email_mode SET mode='ONLY_ALLOWED' WHERE id=1").run();
   await setup.WP_OS_DB.prepare("UPDATE outside_email_allow SET allowed = 1 WHERE item_id = 'info_inbox'").run();
+  await setup.WP_OS_DB.prepare("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, switch_deadline, go_no_go_date) VALUES ('tlc_2027-01', '2027-01', '2027-01-21', 'EVENING', 'A made-up evening', 'a made-up angle', 'TOPIC_READY', '[]', ?1, '2026-12-01', '2026-12-15')").bind("202701".padEnd(32, "c")).run();
 });
 afterAll(async () => { setBothReader(null); vi.unstubAllGlobals(); await disposeTestDb(db); });
 beforeEach(async () => {
