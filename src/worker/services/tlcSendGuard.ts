@@ -25,7 +25,16 @@ import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
 import { hasAskedToStop } from "./outsideStop";
 
-/** Why no brand email may leave at this moment, or null. The one reading of the switch and the restart date for every send. */
+export const WHY_SIX_BRANDS = "the six-brand recorded-reply test has not passed on the code that is running, so nothing goes";
+
+/**
+ * The restart date alone never opens sponsor sending (owner, 24 Dec 2026). `scripts/deploy/production.mjs` writes this
+ * stamp only after `tests/tlcSixBrands.test.ts` passes on the code it deploys; no stamp, or another code's, holds.
+ */
+export const sixBrandHold = (env: Env): string | null =>
+  env.WP_OS_WORKER_CODE && env.WP_OS_SIX_BRANDS_PASSED === env.WP_OS_WORKER_CODE ? null : WHY_SIX_BRANDS;
+
+/** Why no brand email may leave at this moment, or null. The one reading of the switch, the restart date and the six-brand stamp for every send. */
 export async function brandSendingHold(env: Env, now: Date = new Date()): Promise<string | null> {
   let settings: Record<string, string | null>;
   try {
@@ -36,7 +45,7 @@ export async function brandSendingHold(env: Env, now: Date = new Date()): Promis
     return "the brand-send settings cannot be read, so nothing goes";
   }
   if (settings[BRAND_SEND_SETTING] !== "on") return settings[SPAM_PAUSE_SETTING] ? "a spam complaint paused all brand sending" : "brand sending is off";
-  return brandRestartHold(settings, now);
+  return brandRestartHold(settings, now) ?? sixBrandHold(env);
 }
 
 export interface BrandMailRefusal {

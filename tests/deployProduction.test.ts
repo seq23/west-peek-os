@@ -61,6 +61,25 @@ describe("the production deploy script", () => {
     expect(scripts).toMatch(/^[0-9a-f]{40}$/);
     expect(deploy).toContain(`--var WP_OS_MAC_CODE:${scripts}`);
     expect(deploy).toMatch(/--var WP_OS_WORKER_CODE:[0-9a-f]{40}/);
+    const code = deploy.match(/WP_OS_WORKER_CODE:([0-9a-f]{40})/)![1];
+    expect(readFileSync(log, "utf8").split("\n")).toContain("vitest run tests/tlcSixBrands.test.ts");
+    expect(deploy).toContain(`--var WP_OS_SIX_BRANDS_PASSED:${code}`);
+  });
+
+  it("a failing six-brand test still deploys, without the stamp that opens sponsor email", () => {
+    const dir = stubs("none" as never);
+    const log = join(dir, "npx.log");
+    writeFileSync(join(dir, "npx"), `#!/bin/sh\necho "$*" >> ${log}\ncase "$*" in *tlcSixBrands*) echo "brand 3 FAIL"; exit 1 ;; esac\necho "No migrations to apply"\n`);
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      cwd: join(__dirname, ".."),
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CLOUDFLARE_ACCOUNT_ID: "8d147e242033699dd37c6f5a451f48d2" },
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("SPONSOR EMAIL STAYS HELD");
+    const deploy = readFileSync(log, "utf8").split("\n").find((l) => l.startsWith("wrangler deploy")) ?? "";
+    expect(deploy).toContain("WP_OS_WORKER_CODE:");
+    expect(deploy).not.toContain("SIX_BRANDS");
   });
 
   it("a clean run reaches the end and exits 0 (the stubs are not failing by accident)", () => {
