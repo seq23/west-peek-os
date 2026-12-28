@@ -22,7 +22,7 @@ import { jobAsClaimed, KEPT_FOR_NEXT_BUILD, REPLANNED_WITH_REPLY, HIS_REPLIES_SI
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
-import { answerBlock } from "../src/worker/services/blocks";
+import { answerBlock, resurfaceStaleBlocks } from "../src/worker/services/blocks";
 import { handleInboundEmail, MAX_BODY_BYTES } from "../src/worker/effects/inboundEmail";
 import { comparableSubject } from "../src/worker/services/emailThread";
 import { readMail, requestAttachments } from "../src/worker/effects/mail";
@@ -59,6 +59,8 @@ let t: TestDb;
 let env: Env;
 /** An address the stand-in mail door refuses, for the one test where his email does not go. */
 let failSendTo: string | null = null;
+/** 422 is a plain refusal; 500 does not say whether the message stayed here. */
+let failSendStatus = 422;
 const sent: Array<{ to: string; subject: string; text: string; toAll?: string[]; cc?: string[] }> = [];
 seeHeld((n) => sent.push({ to: n.to, subject: n.subject, text: n.text, toAll: [n.to], cc: [] }));
 
@@ -214,7 +216,7 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string; cc?: string[] };
-      if (failSendTo && body.to.includes(failSendTo)) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: 500 });
+      if (failSendTo && body.to.includes(failSendTo)) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: failSendStatus });
       sent.push({ to: body.to[0]!, subject: body.subject, text: body.text, toAll: body.to, cc: body.cc ?? [] });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
@@ -1052,6 +1054,42 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     const ev = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE event_type = 'work_card.question_answered_mid_flow' AND object_id = ?1").bind(porter.id).first<{ payload_json: string }>();
     expect(ev, "the answer is on the spine").not.toBeNull();
     expect(JSON.parse(ev!.payload_json)).toMatchObject({ confident: true });
+  });
+
+  it("an unsent answer on a running job's thread is sent again by the sweep, once, and the job never waits on it", async () => {
+    const porter = await planned(SCOOTER, "Walker", "colours E", REAL_QUESTION);
+    const asked = "Is #E0632F still the hex for the footer?";
+    failSendTo = SCOOTER;
+    failSendStatus = 500;
+    try {
+      await replyFrom(SCOOTER, asked, await porter.token());
+      expect((await tickFor(porter.id)).summary).toMatch(/BUILD queued/);
+    } finally {
+      failSendTo = null;
+      failSendStatus = 422;
+    }
+    expect(await lastFinding(porter.id)).toContain("whether the email went is not known");
+    const state = (await card(porter.id)).state;
+    expect(state).not.toBe("BLOCKED");
+
+    sent.length = 0;
+    await resurfaceStaleBlocks(env, new Date(Date.now() + 2 * 3_600_000));
+    await resurfaceStaleBlocks(env, new Date(Date.now() + 9 * 3_600_000));
+    expect(sent.filter((s) => s.text.includes(`Yes — ${asked}`)).length).toBe(1);
+    expect((await card(porter.id)).state).toBe(state);
+    expect(await liveJobFor(porter.id)).not.toBeNull();
+    const ev = await env.WP_OS_DB.prepare("SELECT payload_json FROM event_record WHERE event_type = 'work_card.question_answered_mid_flow' AND object_id = ?1 AND json_extract(payload_json, '$.sent') = 1").bind(porter.id).first<{ payload_json: string }>();
+    expect(JSON.parse(ev!.payload_json)).toMatchObject({ question: asked, sent: true });
+  });
+
+  it("a missing-keys notice that did not write is written by a later sweep, one per set of keys", async () => {
+    const porter = await planned(SCOOTER, "Walker", "colours F", REAL_QUESTION);
+    await env.WP_OS_DB.prepare("UPDATE web_property_change SET missing_secrets_json = ?2 WHERE work_card_id = ?1").bind(porter.id, JSON.stringify([{ name: "STAND_IN_KEY", searched: ["vault"] }])).run();
+    const notices = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE 'KEYS_MISSING%'").bind(porter.id).first<{ n: number }>())!.n;
+    expect(await notices()).toBe(0);
+    await resurfaceStaleBlocks(env, new Date());
+    await resurfaceStaleBlocks(env, new Date(Date.now() + 3_600_000));
+    expect(await notices()).toBe(1);
   });
 
   /** A card at its preview: plan approved by the request (recommended ask), BUILD reported GREEN, the preview email out. */

@@ -50,6 +50,7 @@ function keptWords(text: string): string {
 // ── Outbound: the thread a note starts ────────────────────────────────────────────────────────
 
 export interface StartThreadInput {
+  token?: string;
   objectType: string;
   objectId: string;
   /** The `work_card.kind`, when there is one, so a reply steers the KIND of recurring work. */
@@ -72,9 +73,10 @@ export async function startThread(
   env: Env,
   input: StartThreadInput,
 ): Promise<{ token: string; headers: Record<string, string> }> {
-  const token = mintThreadToken();
+  // A send that may be tried again names its own token, so both tries are the same bytes and one row.
+  const token = input.token ?? mintThreadToken();
   await env.WP_OS_DB.prepare(
-    `INSERT INTO email_thread (token, object_type, object_id, card_kind, employee, to_address, subject, firm_scope)
+    `INSERT OR IGNORE INTO email_thread (token, object_type, object_id, card_kind, employee, to_address, subject, firm_scope)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
   )
     .bind(
