@@ -276,11 +276,12 @@ describe("six made-up brands write back", () => {
       new Request(`https://fixture.example${path}`, { method: "POST", headers: { "x-wpos-dev-user": owner.email, "content-type": type }, body }), on);
     const card = ((await (await post("/api/workforce/employees/aie_wren/messages", "application/json", JSON.stringify({ message: "Write to the brand." }))).json()) as { id: string }).id;
     const draft = await chiefCorrespondence(on, "aie_wren", card, { op: "prepare", to: b.email, subject: "The evening", text: "The evening is open." }) as { id: string };
-    const token = sends.map((s) => s.text.match(/\/api\/chief-approve\/([^\s]+)/)?.[1]).filter(Boolean).at(-1);
-    check("the chief's own tool", "a partner is asked to approve it", Boolean(draft.id) && Boolean(token));
-    await post(`/api/chief-approve/${token}/decide`, "application/x-www-form-urlencoded", "action=APPROVE");
+    // With no model to read it, the chief's draft asks both partners: each is sent their own link, and both say yes.
+    const tokens = [...new Set(sends.map((s) => s.text.match(/\/api\/chief-approve\/([^\s]+)/)?.[1]).filter(Boolean))];
+    check("the chief's own tool", "a partner is asked to approve it", Boolean(draft.id) && tokens.length > 0);
+    for (const token of tokens) await post(`/api/chief-approve/${token}/decide`, "application/x-www-form-urlencoded", "action=APPROVE");
     const row = await sql("SELECT state, failure FROM chief_correspondence WHERE id = ?1", draft.id).first<{ state: string; failure: string | null }>();
-    check("the chief's own tool", "her yes sends nothing to the brand", toBrand(b).length === 0);
+    check("the chief's own tool", "every partner's yes sends nothing to the brand", toBrand(b).length === 0);
     check("the chief's own tool", "and says why", row?.state === "PREPARED" && (row.failure ?? "").includes("belongs to a sponsor"));
     proven.add("the chief's own tool");
   });

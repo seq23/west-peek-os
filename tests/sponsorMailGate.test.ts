@@ -45,6 +45,8 @@ let calendarWrites: number;
 let notices: { text: string; to: string[] | string }[];
 /** Who the stubbed mailbox says wrote the message a chief is answering. */
 let from: string;
+/** Who the stubbed calendar says made the event a chief looks up. */
+let organizer: { email: string; self?: boolean };
 let n = 0;
 
 beforeAll(async () => {
@@ -69,6 +71,7 @@ beforeEach(async () => {
   calendarWrites = 0;
   notices = [];
   from = SPONSOR;
+  organizer = { email: owner.email, self: true };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.host === "api.resend.com") {
@@ -82,7 +85,7 @@ beforeEach(async () => {
     if (url.host === "www.googleapis.com" && init?.method === "PATCH") { patches++; return Response.json({ id: "event123" }); }
     if (url.host === "www.googleapis.com" && init?.method === "POST") { calendarWrites++; return Response.json({ id: "event456" }); }
     if (url.host === "www.googleapis.com") return Response.json({ etag: '"version"', summary: "Fixture meeting",
-      organizer: { email: owner.email, self: true }, attendees: [{ email: owner.email, self: true }, { email: SPONSOR }] });
+      organizer, attendees: [{ email: owner.email, self: true }, { email: SPONSOR }] });
     throw new Error(`Unexpected fixture URL: ${url.host}${url.pathname}`);
   });
 });
@@ -200,7 +203,11 @@ describe("Wren's info inbox tool", () => {
     const res = await post(`/api/workforce/employees/${wren}/messages`, owner.email, JSON.stringify({ message: "Write to the brand." }), "application/json");
     const card = ((await res.json()) as { id: string }).id;
     const draft = await chiefCorrespondence(env, wren, card, { op: "prepare", to: SPONSOR, subject: "Tuesday", text: "Would Tuesday at 10 work?" }) as { id: string };
-    await approve();
+    const approval = await db.db.prepare("SELECT approval_id FROM chief_correspondence WHERE id = ?1").bind(draft.id).first<string>("approval_id");
+    expect(approval).toBeTruthy();
+    await post(`/api/approvals/${approval}/decide`, owner.email, JSON.stringify({ decision: "approved" }), "application/json");
+    expect(await chiefCorrespondence(env, wren, card, { op: "send", id: draft.id })).toMatchObject({ ok: false, code: "DELIVERY_REFUSED",
+      why: expect.stringContaining("belongs to a sponsor") });
     expect(notices.filter((m) => [m.to].flat().includes(SPONSOR))).toHaveLength(0);
     expect(sends).toBe(0);
     const row = await db.db.prepare("SELECT state, failure FROM chief_correspondence WHERE id = ?1").bind(draft.id).first<{ state: string; failure: string }>();
@@ -211,8 +218,10 @@ describe("Wren's info inbox tool", () => {
 describe("a chief's calendar tools", () => {
   it("does not answer an invite a sponsor is on", async () => {
     await deal(SPONSOR);
-    await chiefRsvp(env, wren, { account: owner.email, event_id: "event123", response: "declined" });
-    await approve();
+    organizer = { email: SPONSOR };
+    expect(await chiefRsvp(env, wren, { account: owner.email, event_id: "event123", response: "declined" })).toMatchObject({ ok: true, waiting_for_tap: true });
+    const answered = await approve();
+    expect(await answered.text()).toContain("belongs to a sponsor");
     expect(patches).toBe(0);
   });
 
