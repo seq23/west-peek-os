@@ -480,8 +480,9 @@ describe("the loader refuses what would put a wrong pitch in front of a brand", 
       expect(out.lines.at(-1)).toContain("Fern and Moss");
       expect(await counts()).toEqual({ deals: 0, words: 0, price: 0 });
     }
-    const whole = await loadList({ list, apart: [["Quill", "Birch"], ["Moss", "Fern"]], apply: false });
-    expect(whole.lines.join("\n")).toContain("KEPT_APART");
+    // A file that holds every pair passes on to the evening check, which keeps two loadable brands apart.
+    const whole = await loadList({ list: listOf(PEOPLE, "Quill and Fern."), apart: [["Fern", "Quill"]], apply: false });
+    expect(text(whole)).toContain("NAMED STOP [KEPT_APART]");
     const clear = await loadList({ list: listOf(PEOPLE, "Quill and Birch."), apart: [["Birch", "Quill"]], apply: false });
     expect(clear.code).toBe(0);
   });

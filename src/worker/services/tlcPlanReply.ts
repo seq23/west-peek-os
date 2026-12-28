@@ -19,7 +19,7 @@ import { isPlanDeal } from "./tlcWords";
 import { planMoney } from "./tlcSponsorPlan";
 import { talksMoneyOrLockIn, type TermsWords } from "./tlcTermsRead";
 import type { Reader } from "./partnerUnderstood";
-import { politeNo, readCategoryCall, seatFor, seatOrCategoryHold, turnedAway } from "./tlcSeatHold";
+import { isOurOwnNo, politeNo, readCategoryCall, seatFor, seatOrCategoryHold, turnedAway } from "./tlcSeatHold";
 import { storePdf, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { TlcDealRow } from "./learningClub";
 import type { BrandReplyIntent } from "../../shared/tlc/brandReply";
@@ -103,6 +103,8 @@ export async function needsBothYes(env: Env, r: PlanReplyWords): Promise<boolean
 export async function planNeedsBoth(env: Env, r: PlanReplyWords & TermsWords, readers: readonly Reader[]): Promise<boolean> {
   if (r.kind === "CONFIRM" || r.kind === "PROPOSAL") return true;
   if (await needsBothYes(env, r)) return true;
+  // The code's own no negotiates nothing and locks nothing: her one yes sends it.
+  if (await isOurOwnNo(env, r.id, r.deal_id, r.draft_body)) return false;
   return talksMoneyOrLockIn(env, r, (await planMoney(env)).priceUsd, readers);
 }
 

@@ -759,6 +759,16 @@ describe("an answer goes on its own only once she has approved one of its kind",
       expect(await approvedKinds()).toEqual([]);
     });
 
+    it("a polite no she or he has rewritten is read like any answer, and money words still need both", async () => {
+      category = "PEPTIDES";
+      const b = await brand("Editedno");
+      const d = await reply(b, "What would a table cost?");
+      await sql("UPDATE tlc_brand_reply SET draft_body = draft_body || ' We could talk about it another time.' WHERE id = ?1", d.id).run();
+      terms = { money: true, lock_in: false };
+      await approve(d.id, SHE);
+      expect(toBrand(b)).toHaveLength(0);
+    });
+
     it("the category is named from our own notes, never from their mail", async () => {
       categoryAsked.length = 0;
       const b = await brand("Ownnotes");

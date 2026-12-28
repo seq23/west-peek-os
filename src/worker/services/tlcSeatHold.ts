@@ -94,3 +94,14 @@ export function politeNo(deal: TlcDealRow, call: string, seat: "TAKEN" | "UNKNOW
     held: "That seat is taken. A short no is drafted and it goes only on your yes.",
   };
 }
+
+/**
+ * Whether these are still the code's own words of a no. Such a no names no price and locks nobody in, so it needs no
+ * read and no second partner. Once a partner edits it, it is read like any other answer.
+ */
+export async function isOurOwnNo(env: Env, replyId: string | undefined, dealId: string, words: string | null | undefined): Promise<boolean> {
+  const deal = await env.WP_OS_DB.prepare("SELECT * FROM tlc_deal WHERE id = ?1").bind(dealId).first<TlcDealRow>();
+  if (!deal) return false;
+  const no = politeNo(deal, (await storedCall(env, replyId)) ?? "", await seatFor(env, dealId));
+  return no !== null && no.body === words;
+}
