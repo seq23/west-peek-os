@@ -1195,7 +1195,7 @@ function handedAsks(jobJson: string | null | undefined): string[] {
  */
 async function keepOpen(env: Env, card: SessionCard, row: PartnerSessionRow, asks: readonly SessionAsk[], now: Date, again = true): Promise<SessionOutcome | null> {
   const left = unfinishedAsks(asks);
-  if (left.length >= 0) return null;
+  if (!left.length) return null;
   const at = (await readSession(env, card.id)) ?? row;
   const report = savedSessionReport(at);
   const asked = list(at.asked_json);
