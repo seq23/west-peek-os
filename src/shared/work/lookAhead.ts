@@ -98,6 +98,8 @@ export interface LookAheadFacts {
   cardsWaiting: string[];
   cardsDue: string[];
   cardsDone: string[];
+  /** Every ask of the partner's own in the pack, as written: a name in one is already theirs. Not a list of its own. */
+  herAsks: string[];
   /** Wren's only: one line on the other chief's cards that have not moved. It rides on a note; it never makes one. */
   unmoved?: string;
 }
@@ -114,14 +116,14 @@ type Pronouns = ReturnType<typeof pronouns>;
 export const FACT_PACK_CAP = 7_000;
 const PER_LIST = 12;
 
-type ListKey = Exclude<keyof LookAheadFacts, "sinceDay" | "today" | "unmoved">;
+type ListKey = Exclude<keyof LookAheadFacts, "sinceDay" | "today" | "unmoved" | "herAsks">;
 const SECTIONS: ReadonlyArray<[ListKey, (p: Pronouns) => string]> = [
-  ["previewsWaiting", (p) => `Previews and approvals waiting on ${p.him}`],
-  ["cardsWaiting", (p) => `Work stopped, waiting on ${p.him}`],
+  ["previewsWaiting", (p) => `Emails held for ${p.his} approval`],
+  ["cardsWaiting", (p) => `Work stopped until ${p.he} answers`],
   ["cardsDue", () => "Due"],
   ["asksOpen", (p) => `${p.His} asks still open`],
-  ["asksDone", (p) => `${p.His} asks finished since then`],
-  ["cardsDone", (p) => `${p.His} cards finished since then`],
+  ["asksDone", (p) => `${p.His} asks marked done since then`],
+  ["cardsDone", (p) => `${p.His} cards marked done since then`],
   ["mail", (p) => `Already emailed to ${p.him} since then`],
 ];
 
@@ -178,10 +180,13 @@ export const hasSomething = (n: LookAheadNote): boolean => n.notLive.length + n.
 
 /** The first one opens by saying what it is and how to end it (her correction, 26 Dec 2026). No permission question. */
 export const FIRST_NOTE_LINE = 'This is a new Monday update from me, so you do not have to read back through the pile. Reply "stop" and it ends.';
-export const LATER_NOTE_LINE = 'Reply "stop" to end these, or "less of this" to get fewer.';
+export const LATER_NOTE_LINE = 'Reply "stop" to end these.';
+
+/** Said to the writer and the reader alike: what a "marked done" heading lets a line say, and what it does not. */
+export const FACTS_ARE_RECORDS = 'The facts are the records of the OS itself. A heading that says "marked done" is that record: it supports saying it is done, and nothing about how it turned out.';
 
 /** The email a person reads on a phone: what needs him first, then what changed, then what is due. */
-export function renderNote(input: { note: LookAheadNote; partnerFirstName: string; sinceDay: string; first: boolean; signer: string; facts: string; after?: { title: string; line: string } }): { subject: string; text: string } {
+export function renderNote(input: { note: LookAheadNote; partnerFirstName: string; sinceDay: string; first: boolean; signer: string; facts: string; after?: { title: string; line: string } }): { subject: string; text: string; added: string[] } {
   const notLive = tidy(input.note.notLive, input.facts);
   const todo = tidy(input.note.todo, input.facts);
   const changed = tidy(input.note.changed, input.facts);
@@ -190,9 +195,17 @@ export function renderNote(input: { note: LookAheadNote; partnerFirstName: strin
   const subject = waiting
     ? `ACTION REQUIRED: your Monday update, ${waiting} waiting on you`
     : `Your Monday update: what changed since ${shortDay(input.sinceDay)}`;
-  const section = (title: string, items: string[]) => (items.length ? `${title}\n${items.map((i) => `- ${i}`).join("\n")}` : "");
+  // The lines the system writes itself, so the reader is told they are not the chief's claims.
+  const greeting = `${input.partnerFirstName},`;
+  const frame = input.first ? FIRST_NOTE_LINE : LATER_NOTE_LINE;
+  const added = [subject, greeting, frame];
+  const section = (title: string, items: string[]) => {
+    if (!items.length) return "";
+    added.push(title);
+    return `${title}\n${items.map((i) => `- ${i}`).join("\n")}`;
+  };
   const text = [
-    `${input.partnerFirstName},`,
+    greeting,
     input.first ? FIRST_NOTE_LINE : "",
     section("(A) NOT LIVE UNTIL YOU REPLY", notLive),
     section("(B) YOUR TO-DO", todo),
@@ -202,7 +215,7 @@ export function renderNote(input: { note: LookAheadNote; partnerFirstName: strin
     input.first ? "" : LATER_NOTE_LINE,
     input.signer,
   ].filter(Boolean).join("\n\n");
-  return { subject, text };
+  return { subject, text, added: [...added, input.signer] };
 }
 
 /** One letter holding the afternoon's non-urgent mail, each piece whole. */

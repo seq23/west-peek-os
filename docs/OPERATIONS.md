@@ -434,19 +434,19 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   never passes its own. No read means held and tried again an hour later, three times, then the owner is told on
   Notifications; the next working day of the same week tries again. One chief's tick failing does not stop the
   other's.
-- **Wren's note only:** the writer and the reader are told to leave out bank and card alerts, Pinecone, Will at 302
-  Digital, anything that would have her chase Scooter, and anything there only for information (her words; a model
-  judges it, no word list). It ends with one line counting Walker's open cards nothing has touched for the past week,
+- **Wren's note only:** the writer and the reader are told to leave out bank and card alerts, anything there only for
+  information, and whatever the private setting `WP_OS_WREN_NOTE_LEAVE_OUT` names (who and what she does not want in
+  it, in plain words; a model judges it, no word list). Without the setting the note is held, never sent. It ends with one line counting Walker's open cards nothing has touched for the past week,
   never their titles; that line is counted in code, not written by a model, and by itself does not make a note.
 - **Waiting on him means it.** A stopped card is shown as his only while its preview email to him still stands and its
   pull request is open; one already merged, closed or stopped on our side is left out, and a pull request that cannot
   be read holds the note. Each such line keeps its preview link whole.
 - **The limits are on the server.** `chief_look_ahead` holds one row per chief per Central day, claimed before any
   send. A send that broke part way is marked `UNKNOWN`, never sent again, and the owner is told.
-- **Its own switch, one per chief.** `chief_look_ahead_switch`, on by the owner's words (Walker's 26 Dec, Wren's 27
-  Dec). A reply on a note is read for the chief who sent it. General reminders
+- **Its own switch, one per chief.** `chief_look_ahead_switch`, on from migration 0368. Both rows store the same words:
+  the owner's go of 26 Dec for Walker's note to Scooter; they do not name Wren's. A reply on a note is read for the chief who sent it. General reminders
   (`reminders_off`) are a different switch and stay as they are. "Stop" in any wording ends the note at once, with one
-  line back to him and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
+  line back (by email to Scooter; the owner's own shows on her Notifications page) and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
   a model reads); "less of this" stops that kind; "more of this" or "start" brings it back.
   A reply no model can read holds every later note from that chief until one has read it. Only the partner it is for, or the owner,
   can change it.

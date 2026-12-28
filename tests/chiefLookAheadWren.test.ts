@@ -246,6 +246,42 @@ describe("Wren's note", () => {
     await run(hours(24));
     expect(toHer()).toHaveLength(1);
   });
+
+  /** The write of one state reaches the database and its answer is lost; the write of another never gets there. */
+  const loses = (answerLost: string, neverLands: string) =>
+    new Proxy(t.db, {
+      get(target, key) {
+        const v = Reflect.get(target, key) as unknown;
+        if (key !== "prepare") return typeof v === "function" ? v.bind(target) : v;
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!sql.includes("SET state = ?2")) return stmt;
+          return {
+            bind: (...binds: unknown[]) => {
+              const bound = stmt.bind(...binds);
+              if (binds[1] !== answerLost && binds[1] !== neverLands) return bound;
+              return {
+                run: async () => {
+                  if (binds[1] === answerLost) await bound.run();
+                  throw new Error("Network connection lost");
+                },
+              };
+            },
+          };
+        };
+      },
+    });
+
+  it.each([
+    ["the sent mark lands unheard and the unknown mark fails", "SENT", "UNKNOWN", "SENT"],
+    ["the sent mark fails and the unknown mark lands unheard", "UNKNOWN", "SENT", "UNKNOWN"],
+  ])("never holds a note that has gone: %s", async (_name, answerLost, neverLands, left) => {
+    await runLookAhead({ ...env, WP_OS_DB: loses(answerLost, neverLands) } as Env, MONDAY, WREN_NOTE);
+    expect((await rowFor("2026-12-28"))!.state).toBe(left);
+    await run(hours(1));
+    await run(hours(24));
+    expect(toHer()).toHaveLength(1);
+  });
 });
 
 describe("what Wren's note is made of", () => {
