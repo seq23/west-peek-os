@@ -270,17 +270,20 @@ export function checkResend({ domains, freePlan }) {
 export function checkApproval({ approval, test, address, scooter }) {
   const hash = copyHash(address);
   if (!approval) throw new Stop("NOT_APPROVED", "there is no approval record; Scooter has to reply approved to the TEST");
-  const { gmailMessageId, repliedAt, replyText, from, copyHash: approved } = approval;
+  const { gmailMessageId, repliedAt, replyText, sendAfter, from, copyHash: approved } = approval;
   if (!/^[0-9A-Za-z_-]{10,}$/.test(gmailMessageId ?? "")) throw new Stop("NOT_APPROVED", "the approval has no Gmail message id of Scooter's reply");
   if (!Number.isFinite(Date.parse(repliedAt ?? ""))) throw new Stop("NOT_APPROVED", "the approval has no time of Scooter's reply");
   // Drop quoted lines and their Gmail attribution header from the complete plain-text reply.
-  // Require an unambiguous approval, so extra instructions in the authored text stop the wave.
+  // Scooter may name a day or time ("Approved, send it Tuesday at 9"). Anything beyond the bare word
+  // stops the send until whoever read the whole reply records when he wants it to go (sendAfter).
   const lines = typeof replyText === "string" ? replyText.split(/\r?\n/) : [];
   const quotedLine = (line) => /^\s*>/.test(line);
   const authored = lines.filter((line, i) =>
     !quotedLine(line) && !(/^On .+ wrote:$/i.test(line.trim()) && quotedLine(lines[i + 1] ?? ""))
   ).join("\n").trim();
-  if (!/^approved[.!]?$/i.test(authored)) throw new Stop("NOT_APPROVED", "the new plain-text reply must say approved");
+  if (!/^approved\b/i.test(authored)) throw new Stop("NOT_APPROVED", "the new plain-text reply must say approved");
+  if (sendAfter != null && !Number.isFinite(Date.parse(sendAfter))) throw new Stop("NOT_APPROVED", "sendAfter is not a time");
+  if (sendAfter == null && !/^approved[.!]?$/i.test(authored)) throw new Stop("NOT_APPROVED", "he wrote more than approved; read all of it, and record sendAfter (when he wants it sent) only if it is a yes");
   if (low(from) !== low(scooter)) throw new Stop("NOT_APPROVED", "the approval is not Scooter's own reply");
   if (approved !== hash) throw new Stop("COPY_CHANGED", "the email is not the one he approved; send a new TEST and get a new approval");
   if (!test) throw new Stop("NO_TEST", "no TEST has been sent");
@@ -352,6 +355,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
   if (audience.people.some((p) => p.group !== "qc")) throw new Stop("AUDIENCE", "the list holds someone who is not a QuarantineCon sign-up");
 
   checkApproval({ approval, test, address, scooter });
+  if (approval.sendAfter != null && now() < Date.parse(approval.sendAfter)) throw new Stop("NOT_YET", `Scooter wants it sent from ${approval.sendAfter}`);
   checkResend(await api.resend());
   checkTestDelivered(test, await api.events(test.ids));
 

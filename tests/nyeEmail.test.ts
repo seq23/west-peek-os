@@ -120,6 +120,18 @@ describe("the approval lock", () => {
     expect(w.state.posts).toEqual([]);
   });
 
+  it("holds an approval that names a time until that time, and refuses extra words nobody read", async () => {
+    const replyText = "Approved, send it Tuesday at 9.";
+    const now = Date.parse("2026-12-29T15:00:00Z");
+    const timed = (sendAfter?: string) => ({ ...APPROVAL, replyText, sendAfter });
+    await expect(wave(1, world(), memoryLedger(), { approval: timed() })).rejects.toMatchObject({ code: "NOT_APPROVED" });
+    await expect(wave(1, world(), memoryLedger(), { approval: timed("Tuesday") })).rejects.toMatchObject({ code: "NOT_APPROVED" });
+    const w = world();
+    await expect(wave(1, w, memoryLedger(), { approval: timed("2026-12-29T15:00:00Z"), now: () => now - 1 })).rejects.toMatchObject({ code: "NOT_YET" });
+    expect(w.state.posts).toEqual([]);
+    await expect(wave(1, world(), memoryLedger(), { approval: timed("2026-12-29T15:00:00Z"), now: () => now })).resolves.toBe(600);
+  });
+
   it("accepts authored approval above the quoted TEST", async () => {
     const approval = { ...APPROVAL, replyText: "Approved.\r\n\r\nOn Monday, Example wrote:\r\n> Please reply approved." };
     await expect(wave(1, world(), memoryLedger(), { approval })).resolves.toBe(600);
@@ -535,7 +547,10 @@ describe("files and outside services", () => {
           return Response.json({ result: [{ name: "west-peek-os-db", uuid: "os" }] });
         }
         try {
-          const results = db.prepare(JSON.parse(String(init.body)).sql).all();
+          const { sql } = JSON.parse(String(init.body)) as { sql: string };
+          // D1's own limit: "too many terms in compound SELECT" above five.
+          if ((sql.match(/\bUNION\b/g) ?? []).length > 4) return new Response("", { status: 400 });
+          const results = db.prepare(sql).all();
           return Response.json({ success: true, result: [{ success: true, results }] });
         } catch {
           return Response.json({ success: false });

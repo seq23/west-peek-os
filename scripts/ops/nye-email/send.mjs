@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The sender. Three modes, nothing else is read from the command line:
 //   send.mjs test            the TEST, to the two partners only
-//   send.mjs approve <file>  record Scooter's reply to the TEST ({gmailMessageId, repliedAt, from, replyText})
+//   send.mjs approve <file>  record Scooter's reply to the TEST ({gmailMessageId, repliedAt, from, replyText, sendAfter?})
 //   send.mjs wave <1|2|3>    one network wave; every lock in core.mjs has to pass
 // cd <repo> && node scripts/vault/vault.mjs run -- node scripts/ops/nye-email/send.mjs <mode>
 import { readFileSync } from "node:fs";
@@ -39,11 +39,12 @@ async function main([mode, arg]) {
   if (mode === "approve") {
     if (!arg) throw new Stop("USAGE", "send.mjs approve <file with gmailMessageId, repliedAt, from, replyText>");
     const { address, scooter } = config();
-    // Supply the full, unedited plain-text reply, including any quoted history.
+    // Supply the full, unedited plain-text reply, including any quoted history. If he wrote more than
+    // "approved", add sendAfter: the ISO time he wants it sent (his reply's own time when he names none).
     const reply = JSON.parse(readFileSync(arg, "utf8"));
     const test = readJson("test.json", null);
     // The hash recorded is the one the TEST showed; if the copy has moved since, checkApproval refuses.
-    const approval = { gmailMessageId: reply.gmailMessageId, repliedAt: reply.repliedAt, from: low(reply.from), replyText: reply.replyText, copyHash: test?.copyHash };
+    const approval = { gmailMessageId: reply.gmailMessageId, repliedAt: reply.repliedAt, from: low(reply.from), replyText: reply.replyText, sendAfter: reply.sendAfter, copyHash: test?.copyHash };
     checkApproval({ approval, test, address, scooter });
     writeJson("approval.json", approval);
     return console.log(`approval recorded in ${at("approval.json")}`);
