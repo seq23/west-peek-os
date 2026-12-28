@@ -503,6 +503,15 @@ export function checkDeploy(raw, ciRaw = "") {
     return bad;
   }
   const names = m[1].split(",").map((x) => x.trim().replace(/^["']|["']$/g, ""));
+  // ci.yml also runs on pull requests, so the deploy must say whose run it ships.
+  if (/^\s+pull_request:/m.test(withoutComments(ciRaw))) {
+    if (!/workflow_run\.event\s*!=\s*'pull_request'/.test(source)) {
+      bad.push("deploy.yml would deploy a pull request's CI run — require `workflow_run.event != 'pull_request'`");
+    }
+    if (!/workflow_run\.head_repository\.full_name\s*==\s*github\.repository/.test(source)) {
+      bad.push("deploy.yml does not require this repo's own CI run — require `workflow_run.head_repository.full_name == github.repository`");
+    }
+  }
   if (!names.includes("CI")) bad.push(`deploy.yml waits on [${names.join(", ")}] — it must fire on the merge gate, \`CI\``);
   if (names.includes("Playwright")) {
     bad.push("deploy.yml waits on `Playwright` — the deploy does not wait the journeys out (owner, 21 Sep 2026)");
@@ -684,9 +693,13 @@ function selfTest() {
   expectClean("validate:shards checking the PR lane at the PR matrix's count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 3 --lane pr"', LANES_OK));
   expectCaught("validate:shards checking the PR lane at another count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 6 --lane pr"', LANES_OK));
   expectCaught("validate:shards never checking the PR lane", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2"', LANES_OK));
-  const DEPLOY_OK = "name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs:\n  deploy:\n    if: >-\n      github.event.workflow_run.conclusion == 'success' &&\n      github.event.workflow_run.event != 'schedule'\n";
+  const DEPLOY_OK = "name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs:\n  deploy:\n    if: >-\n      github.event.workflow_run.conclusion == 'success' &&\n      github.event.workflow_run.event != 'schedule' &&\n      github.event.workflow_run.event != 'pull_request' &&\n      github.event.workflow_run.head_repository.full_name == github.repository\n";
   expectClean("a deploy that skips the nightly run", checkDeploy(DEPLOY_OK, LANES_OK));
   expectCaught("a deploy that would ship a nightly run", checkDeploy(DEPLOY_OK.replace(" &&\n      github.event.workflow_run.event != 'schedule'", ""), LANES_OK));
+  const PR_CI = "on:\n  push:\n  pull_request:\n    branches: [main]\n";
+  expectClean("a deploy of this repo's own main", checkDeploy(DEPLOY_OK, PR_CI));
+  expectCaught("a deploy that would ship a pull request's run", checkDeploy(DEPLOY_OK.replace(" &&\n      github.event.workflow_run.event != 'pull_request'", ""), PR_CI));
+  expectCaught("a deploy that does not ask whose run it is", checkDeploy(DEPLOY_OK.replace(" &&\n      github.event.workflow_run.head_repository.full_name == github.repository", ""), PR_CI));
   expectClean("the shipped deploy trigger", checkDeploy("name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\n"));
   expectCaught("a deploy that waits on the journeys", checkDeploy("name: Deploy\non:\n  workflow_run:\n    workflows: [CI, Playwright]\n    types: [completed]\n"));
   expectCaught("a deploy that waits on nothing", checkDeploy("name: Deploy\non:\n  workflow_dispatch:\n"));
