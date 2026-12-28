@@ -1,0 +1,52 @@
+name: ci-speed-bench
+# THROWAWAY: lives only on the bench/ci-speed branch, never merged.
+on:
+  push:
+    branches: [bench/ci-speed]
+permissions:
+  contents: read
+jobs:
+  bench:
+    name: bench ${{ matrix.set }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [serial, parallel]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: bench
+        env:
+          NO_COLOR: "1"
+          SET: ${{ matrix.set }}
+        run: |
+          set -uo pipefail
+          nproc; free -g; df -h /tmp /dev/shm; cat /proc/sys/net/ipv4/ip_local_port_range
+          files="$(node scripts/ci/shard-tests.mjs --shard 1/20)"
+          one() {
+            name="$1"; shift
+            start=$(date +%s)
+            # shellcheck disable=SC2086
+            "$@" $files > "$RUNNER_TEMP/$name.log" 2>&1
+            rc=$?
+            echo "BENCH $SET $name rc=$rc secs=$(( $(date +%s) - start ))"
+            grep -E "Test Files|      Tests |Duration|EADDRNOTAVAIL|FAIL " "$RUNNER_TEMP/$name.log" | head -12
+          }
+          mkdir -p /dev/shm/t
+          if [ "$SET" = serial ]; then
+            one serial-disk npx vitest run --no-file-parallelism
+            one serial-ram env TMPDIR=/dev/shm/t npx vitest run --no-file-parallelism
+          else
+            one two-disk npx vitest run --maxWorkers=2 --minWorkers=1
+            one two-ram env TMPDIR=/dev/shm/t npx vitest run --maxWorkers=2 --minWorkers=1
+            sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
+            one four-disk npx vitest run --maxWorkers=4 --minWorkers=1
+            one four-ram env TMPDIR=/dev/shm/t npx vitest run --maxWorkers=4 --minWorkers=1
+          fi
+          du -sh /dev/shm/t
