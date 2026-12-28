@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  LINKS, REASON, SUBJECT, TEST_TOP, UNSUB_BASE, WAVE_GAP_MS, buildAudience, checkResend, copyHash, firstName,
-  ledgerState, message, namesLp, planDns, runWave, sheetRows, testMessage, testRecipients,
+  LINKS, REASON, SUBJECT, TEST_TOP, UNSUB_BASE, WAVE_GAP_MS, bodyHtml, buildAudience, checkResend, copyHash, firstName,
+  ledgerState, message, namesLp, planDns, renderText, runWave, sheetRows, testMessage, testRecipients,
 } from "../scripts/ops/nye-email/core.mjs";
 import { clean } from "../scripts/ops/nye-email/clean.mjs";
 import { sendTest } from "../scripts/ops/nye-email/send.mjs";
@@ -119,6 +119,15 @@ describe("the approval lock", () => {
     w.state.events.set("t2", "bounced");
     await expect(wave(1, w)).rejects.toThrow("TEST_NOT_DELIVERED");
     expect(w.state.posts).toEqual([]);
+  });
+});
+
+describe("the line Scooter added", () => {
+  it("is in both copies and opens the pitch page", () => {
+    const line = "Last year I provided over $10,000 to pre-seed founders.";
+    const fill = { first: "Jo", unsubscribe: "https://example.com/u", address: ADDRESS };
+    expect(renderText(fill)).toContain(`learn, partner and connect. ${line} (joinwestpeek.com/pitch)`);
+    expect(bodyHtml(fill)).toContain(`<a href="https://joinwestpeek.com/pitch">${line}</a>`);
   });
 });
 

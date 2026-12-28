@@ -141,13 +141,14 @@ export const REASON = "You're getting this because you signed up for QuarantineC
 
 const link = (text, href = `https://${text}`) => ({ text, href });
 const NYE = link("joinwestpeek.com/nye");
-// The words are Scooter's own, from his reply of 27 Dec 2026; only "roomates" was spelled right. A string is text; a
-// link object shows as its own text.
+const PITCH = link("Last year I provided over $10,000 to pre-seed founders.", "https://joinwestpeek.com/pitch");
+// The words are Scooter's own, from his replies of 27 and 28 Dec 2026; only "roomates" was spelled right. A string is
+// text; a link object shows as its own text, with its address after it in the plain-text copy when the text is not it.
 const BODY = [
   { p: ["Hi {first},"] },
   { p: ["It's Scooter. Can you believe it's been almost seven years since QuarantineCon in 2020, when thousands of us showed up virtually during the pandemic?"] },
   { p: ["I never stopped thinking about what happened in those rooms. Strangers helped each other land jobs, launch businesses and get through the year. Some people found roommates and lifelong friends. It proved something I've always said: good people should meet good people."] },
-  { p: ["So I kept building it. It's called West Peek now: a community for the world's top creatives, entrepreneurs and professionals to learn, partner and connect."] },
+  { p: ["So I kept building it. It's called West Peek now: a community for the world's top creatives, entrepreneurs and professionals to learn, partner and connect. ", PITCH] },
   { p: ["I want you to be one of the first members of the community. To join, tell us:"] },
   { p: ["What's one goal you want help achieving in 2027, and what specific help do you need?"], bold: true },
   { p: ["Click here to tell us: ", NYE] },
@@ -155,14 +156,15 @@ const BODY = [
   { p: ["You were there at the start. I'd love to have you there for what's next."] },
   { p: ["Scooter\nWest Peek"] },
 ];
-export const LINKS = [NYE.href];
+export const LINKS = [PITCH.href, NYE.href];
 
 export const PLACEHOLDERS = { first: "{first name}", unsubscribe: "{unsubscribe}" };
 
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function renderText({ first, unsubscribe, address }) {
-  const flat = (parts) => parts.map((x) => (typeof x === "string" ? x : x.text)).join("");
+  const plain = (l) => (l.href === `https://${l.text}` ? l.text : `${l.text} (${l.href.replace("https://", "")})`);
+  const flat = (parts) => parts.map((x) => (typeof x === "string" ? x : plain(x))).join("");
   const blocks = BODY.map((b) => flat(b.p).replace("{first}", () => first));
   blocks.push(`${REASON} Unsubscribe here: ${unsubscribe} . West Peek, ${address}`);
   return `${blocks.join("\n\n")}\n`;
