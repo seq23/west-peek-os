@@ -425,22 +425,36 @@ permission for all these typs of things".
 
 Her words: "can walker and wren anticipate our needs? like duet does for claude".
 
-- **One note he did not ask for.** `src/worker/services/chiefLookAhead.ts`, on every cron tick, the first working day
-  of the week between 8 am and 5 pm Central: Walker's Monday update to Scooter (what changed since the last roundup,
-  what is waiting on him, what is due). The facts come from this database only (mail already sent to him, asks,
-  previews, work cards): sender, subject and title, never a mail body. Walker's model writes it, or finds nothing
-  worth his time; Wren's model reads it before it goes. No read means held and tried again an hour later, three times,
-  then the owner is told on Notifications.
+- **One note each partner did not ask for.** `src/worker/services/chiefLookAhead.ts`, on every cron tick, the first
+  working day of the week between 8 am and 5 pm Central: Walker's Monday update to Scooter and Wren's to Sequoia
+  (27 Dec): what changed, what is waiting on them, what is due. One code path; `LOOK_AHEAD_CHIEFS` holds what differs.
+  The facts come from this database only (mail already sent to that partner, their chief's asks, previews, work
+  cards): sender, subject and title, never a mail body. The partner's own chief writes it, or finds nothing worth
+  their time; **the other chief reads it** before it goes (Wren reads Walker's, Walker reads Wren's), and a chief
+  never passes its own. No read means held and tried again an hour later, three times, then the owner is told on
+  Notifications; the next working day of the same week tries again. One chief's tick failing does not stop the
+  other's.
+- **Wren's note only:** the writer and the reader are told to leave out bank and card alerts, anything there only for
+  information, and whatever the private setting `WP_OS_WREN_NOTE_LEAVE_OUT` names (who and what she does not want in
+  it, in plain words; a model judges it, no word list). Without the setting the note is held, never sent. It ends with one line counting Walker's open cards nothing has touched for the past week,
+  never their titles; that line is counted in code, not written by a model, and by itself does not make a note.
 - **Waiting on him means it.** A stopped card is shown as his only while its preview email to him still stands and its
-  pull request is open; one already merged, closed or stopped on our side is left out, and a pull request that cannot
-  be read holds the note. Each such line keeps its preview link whole.
+  pull requests are all open; a card with any of them merged or closed is left out and the owner is told on
+  Notifications that it still asks, one stopped on our side is left out, and a pull request that cannot be read holds
+  the note. Each such line keeps its preview link whole.
+- **Finished means proven.** A finished card is listed only with its live link or merged pull request beside it, and a
+  finished ask only when its proof carries a link; anything else is left out.
+- **A refusal gets one rewrite.** When the reader refuses with a reason, the writer writes once more with that reason,
+  in the same tick and inside the three tries; a second refusal, or one with no reason, ends the day. A note that may
+  already have gone is never written or sent again.
 - **The limits are on the server.** `chief_look_ahead` holds one row per chief per Central day, claimed before any
   send. A send that broke part way is marked `UNKNOWN`, never sent again, and the owner is told.
-- **Its own switch.** `chief_look_ahead_switch`, on by the owner's words (26 Dec). General reminders
+- **Its own switch, one per chief.** `chief_look_ahead_switch`, on from migration 0368. Both rows store the same words:
+  the owner's go of 26 Dec for Walker's note to Scooter; they do not name Wren's. A reply on a note is read for the chief who sent it. General reminders
   (`reminders_off`) are a different switch and stay as they are. "Stop" in any wording ends the note at once, with one
-  line back to him and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
+  line back (by email to Scooter; the owner's own shows on her Notifications page) and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
   a model reads); "less of this" stops that kind; "more of this" or "start" brings it back.
-  A reply no model can read holds every later note until one has read it. Only the partner it is for, or the owner,
+  A reply no model can read holds every later note from that chief until one has read it. Only the partner it is for, or the owner,
   can change it.
 - **Non-urgent mail waits for 4 pm.** For the partner who is not the owner, `chiefMailBundle.ts` holds a progress
   note, daily note, check-in or chief's note raised before 3 pm Central, only when a model answers LATER. It is on his
@@ -449,7 +463,8 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   never held. A held note sent by itself goes as plain text on its own thread.
 - **To see it:** `SELECT central_day, state, reason FROM chief_look_ahead` and
   `SELECT state, attempts, subject FROM chief_mail_hold WHERE state <> 'BUNDLED'`.
-- **Not built:** Wren's own note to the owner, and any kind of note after the Monday update.
+- **Not built:** any kind of note after the Monday update. A stopped card that is not waiting on a preview or a
+  carry-on answer is not listed in either chief's note.
 
 ## The health board
 

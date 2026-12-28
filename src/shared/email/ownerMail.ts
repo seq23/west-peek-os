@@ -30,6 +30,7 @@ export const OWNER_MAIL = {
   standing_request: { lane: "inbox", why: "Something the owner asked to be sent on a schedule: the Monday club roundup." },
   friday_note: { lane: "inbox", why: "One short count, Friday at 16:00 Central, of the finished work that was not emailed." },
   owner_step: { lane: "inbox", why: "A step in the world only the owner may take, that the work waits on: asking a venue in the club's name." },
+  monday_update: { lane: "inbox", why: "The partner's Monday update: one a week at most, and 'stop' ends it." },
 
   receipt: { lane: "page", why: "Got it, received." },
   progress: { lane: "page", why: "A stage, a plan or a hand-off line on work in hand." },
