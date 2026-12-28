@@ -25,6 +25,7 @@ import { makeSheet, NO_SHEET, planSendRefusal, newerThanAnswered } from "./tlcPl
 import { isPlanDeal } from "./tlcWords";
 import { politeNo, seatFor } from "./tlcSeatHold";
 import { planMoney } from "./tlcSponsorPlan";
+import { agreementTerms } from "../../shared/tlc/sponsorSheet";
 
 export const WREN = "aie_wren";
 export const SPONSOR_DRAFT_EVENT = "chief.sponsor_draft";
@@ -135,13 +136,16 @@ async function draftPrompt(env: Env, deal: TlcDealRow, partner: string, refused:
     ...sent.map((m) => ({ at: m.at ?? "", who: "us", body: m.body })),
     ...theirs.flatMap((r) => [{ at: r.at, who: "them", body: r.body }, ...(r.state === "SENT" && r.ours ? [{ at: r.sent_at ?? r.at, who: "us", body: r.ours }] : [])]),
   ].sort((a, b) => a.at.localeCompare(b.at));
-  const word = (slot: (s: string) => boolean) => words.filter((w) => slot(w.slot)).map((w) => `[${w.slot}]\n${w.body}`).join("\n\n");
+  const word = (slot: (s: string) => boolean) => words.filter((w) => slot(w.slot)).map((w) => `[${w.slot}]\n${fenced(w.body)}`).join("\n\n");
   return [
     `You are Wren, chief of staff at West Peek, drafting one email answer to a brand for ${partner} to approve. You draft only. You cannot send, and you change nothing.`,
     `Write as the partner who wrote the first email, in the first person, and sign off with the same first name that email ends with. Never sign as Wren.`,
-    `What a sponsorship director would send from a phone: answer what they asked first, in short plain paragraphs, under 180 words, no hype, one next step they can do by replying. Do not ask for a call or a meeting.`,
+    `What a sponsorship director would send from a phone: answer what they asked first, in short plain paragraphs, under 180 words, no hype. Do not ask for a call or a meeting.`,
+    `It must read as one busy person writing to this one brand: no stock opener, no summary of what they wrote, no offer of extra documents or plans nobody asked about. End on one short next step that follows from what THEY asked, in words that would not fit another brand. Never rush them to sign or pay: after a yes, thank them and say the one thing that happens next.`,
     `SAY ONLY WHAT THE FACTS BELOW SAY. No number, price, date, room, guest, sponsor, result, deliverable or promise that is not there. The month is tentative. If they ask something the facts do not answer, say you will come back to them on it. Never name another company that sponsors or might.`,
-    `Price: ${money.priceUsd === null ? "no price is stored, so give no figure" : `$${money.priceUsd.toLocaleString("en-US")} is the standard price and the only figure you may give`}. Give it only if they asked about price, cost, budget or terms. If they did not, your email has no figure and no mention of money, and no sheet goes with it. An evening takes at most ${TLC_MAX_SPONSORS_PER_EVENING} non-competing sponsors. Seat: ${seat === "UNKNOWN" ? "not certain, so do not promise it is open" : "open"}. You cannot change the price or agree terms, whoever asks.`,
+    `Price: ${money.priceUsd === null ? "no price is stored, so give no figure" : `$${money.priceUsd.toLocaleString("en-US")} is the standard price and the only figure you may give`}. Give it only if they asked about price, cost, budget or terms. If they did not, your email has no figure and no mention of money, and no sheet goes with it. An evening takes at most ${TLC_MAX_SPONSORS_PER_EVENING} non-competing sponsors. Seat: ${seat === "UNKNOWN" ? "not certain, so do not promise it is open" : "open"}. You cannot change the price or agree terms, whoever asks. Never offer a discount or custom terms: those need both partners.`,
+    `THE AGREEMENT A SPONSOR SIGNS, the only terms there are:\n${agreementTerms()}\nSay nothing about refunds, cancelling or payment beyond these words, and never give a refund without its condition. It has no exclusivity clause: never write that they would be the only sponsor, that their category is theirs or that no competitor will be there, even where a stored word says so. If a fact you are given is not in the agreement and reads like a term, leave it out.`,
+    `If they ask whether AI wrote this, or whether they are talking to a person, say truthfully in one sentence that AI helped draft it and you read and approved it before it was sent. Otherwise write nothing about AI.`,
     rules.length ? `The partners' standing rules:\n${rules.map((r) => `- ${r.rule}`).join("\n")}` : "",
     `FACTS (the stored words for this brand; the sheet and the ANS_ entries are facts and the voice):\n${word((s) => s === "SHEET" || s.startsWith("ANS_")) || "(none stored)"}`,
     `THE FIRST EMAIL AS APPROVED:\n${word((s) => s === "E1") || "(not stored)"}`,

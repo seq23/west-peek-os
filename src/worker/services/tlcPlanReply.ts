@@ -146,7 +146,7 @@ export async function planNeedsBoth(env: Env, r: PlanReplyWords & TermsWords, re
  * partner and passes every other gate may go without her. A model names the kinds. No model, or an answer that will not
  * parse, names none, so the answer waits.
  */
-const ANSWER_KINDS = {
+export const ANSWER_KINDS = {
   MORE: "what the evening is, who comes, what a sponsor gets",
   WHEN: "which dates or months are open",
   PRICE: "the standard price",
@@ -154,7 +154,7 @@ const ANSWER_KINDS = {
   NO_HAPPEN: "cancellation, refunds, what happens if the evening does not happen",
   TWO_SOLD: "more than one sponsor, or an evening already taken",
   YES: "they want to go ahead, or we move them toward it",
-  OTHER: "anything else at all, a complaint, a request to stop, legal or press included",
+  OTHER: "anything else at all, a complaint, a request to stop, legal or press included, and whether AI or a person wrote our mail",
 } as const;
 type AnswerKind = keyof typeof ANSWER_KINDS | "SHEET";
 
