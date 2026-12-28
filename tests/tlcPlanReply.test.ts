@@ -1138,4 +1138,47 @@ describe("Wren writes the answer, and it waits for approval", () => {
     await sweepSponsorDrafts(env);
     expect((await cardOf(b.id)).id).not.toBe(card.id);
   });
+  const PREFIX = "[ACTION: WILL SEND EXTERNAL EMAIL] ";
+  /** The approval email to her about this brand, newest last. */
+  const toHer = (name: string) => sends.filter((s) => s.to.includes("sequoia@") && s.subject.includes(name)).at(-1)!;
+  const blockOf = (text: string) => /--- EXACT EXTERNAL EMAIL TO BE SENT ---\n([\s\S]*?)\n--- END EXACT EXTERNAL EMAIL ---/.exec(text)![1]!;
+
+  it("shows her the exact email a yes sends, under the external-send subject, and never says nothing changed the first time", async () => {
+    const b = await brand("Parcel");
+    await reply(b, "What does this cost and who is in the room?");
+    // The held notice goes first, with no words: she has been shown nothing yet.
+    await sendReplyApprovals(env, new Date());
+    const card = await started(b.id);
+    await answered(card.id, GOOD);
+    await sweep(b.id);
+    sends.length = 0;
+    await sendReplyApprovals(env, new Date());
+    const mail = toHer("Parcel");
+    expect(mail.subject.startsWith(PREFIX)).toBe(true);
+    expect(mail.text).not.toContain("Nothing in the words changed");
+    const block = blockOf(mail.text);
+    const [head, ...rest] = block.split("\n\n");
+    expect(head!.split("\n")).toEqual(["From: Sequoia Taylor <sequoia@westpeek.ventures>", `To: ${b.email}`, "Cc: (none)", expect.stringMatching(/^Subject: Re: /)]);
+    // Then her yes: what reaches the brand is that body, byte for byte.
+    const d = (await state(b.id)).at(-1)!;
+    expect((await approve(d.id, SHE)).ok).toBe(true);
+    const sent = toBrand(b).at(-1)!.raw.split('Content-Type: text/plain; charset="UTF-8"\r\n\r\n')[1]!.split("\r\n--")[0]!;
+    expect(rest.join("\n\n")).toBe(sent);
+  });
+
+  it("says a rewritten answer was written again, never that nothing changed", async () => {
+    const { b, d } = await turn("Rewrit");
+    await sendReplyApprovals(env, new Date());
+    await theyNote(d.id, "No need to reply, but we are a team of two now.");
+    await sweepSponsorDrafts(env);
+    const again = await started(b.id);
+    await answered(again.id, GOOD.replace("Reply with any question", "Send any question"));
+    await sweep(b.id);
+    sends.length = 0;
+    await sendReplyApprovals(env, new Date());
+    const mail = toHer("Rewrit");
+    expect(mail.subject).toContain(" · v2 · ");
+    expect(mail.text).toContain("Wren wrote the answer again; read it as new.");
+    expect(mail.text).not.toContain("Nothing in the words changed");
+  });
 });

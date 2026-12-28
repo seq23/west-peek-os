@@ -33,7 +33,7 @@ export const noAnswerYet = (r: { draft_body?: string | null; held_reason?: strin
   !r.draft_body?.trim() && (r.held_reason === WAITING_FOR_WREN || Boolean(r.draft_card_id));
 export const WAITING_FOR_WREN = "waiting for Wren: no answer is written yet, so nothing goes to them. Answer it yourself if it cannot wait, or skip it.";
 export const NOT_WRITTEN = "there is no written answer to send: answer this one yourself, or skip it";
-export const SEAT_GONE = "that seat was taken after this answer was written: edit it to a no, or skip it";
+export const SEAT_GONE = "that seat was taken after this answer was written: skip it, and tell them yourself from your mailbox";
 export const NO_SHEET = "the one-page sheet is not on this answer, and it goes with the first one";
 
 const storedWords = async (env: Env, dealId: string): Promise<Map<string, string>> =>

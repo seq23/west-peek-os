@@ -294,11 +294,13 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
   if (refusal && !state.refused) return again(state.tries, refusal);
 
   const held = taken?.held
-    ?? (refusal ? `Wren's answer cannot go as written: ${refusal}. Edit it or skip it.`
+    ?? (refusal ? `Wren's answer cannot go as written: ${refusal}. Skip it, or answer them yourself from your mailbox.`
       : noSheet ? `Wren's answer is written, but the one-page sheet could not be made: ${noSheet}. It cannot go without it.`
         : "Wren's answer is written. It goes only on approval.");
   const written = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET draft_body = ?2, attachments_json = ?3, held_reason = ?4, wren_answer_json = ?5, state = 'DRAFTED', notice_ref = NULL,
-      approved_by_json = NULL WHERE id = ?1 AND ${PENDING}
+      approved_by_json = NULL,
+      version = COALESCE((SELECT MAX(v.version) FROM tlc_brand_reply_version v WHERE v.reply_id = tlc_brand_reply.id AND TRIM(v.draft_body) != ''), 0) + 1,
+      changes_json = CASE WHEN EXISTS (SELECT 1 FROM tlc_brand_reply_version v WHERE v.reply_id = tlc_brand_reply.id AND TRIM(v.draft_body) != '') THEN '[{"done":"Wren wrote the answer again; read it as new."}]' ELSE NULL END WHERE id = ?1 AND ${PENDING}
       AND NOT EXISTS (SELECT 1 FROM tlc_brand_reply n WHERE n.deal_id = ?6 AND n.intent <> 'AUTO_REPLY' AND n.received_at > ?7)`)
     .bind(newest.id, body.slice(0, 8000), attachments, held.slice(0, 900), output?.ok ? JSON.stringify({ read: output.value.read.slice(0, 1200), why: output.value.why.slice(0, 600), body: body.slice(0, 8000), seen: state.seen }) : null,
       dealId, state.seen).run();

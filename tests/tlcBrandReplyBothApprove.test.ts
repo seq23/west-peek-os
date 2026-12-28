@@ -158,7 +158,7 @@ describe("round 1 is hers alone", () => {
     // The shape she approved: the version and ref in the subject, the reply word for word, one readable link.
     // Both must approve: the subject starts ACTION REQUIRED and line 1 says so plainly (owner, 7 Nov 2026).
     // The thread's ref stays in the subject for every version (owner, 7 Nov 2026); this email's own ref is in the footer.
-    expect(two.subject).toBe(`ACTION REQUIRED: Price Co Partner one-pager · v1 · ready for your OK · ${ref}`);
+    expect(two.subject).toBe(`[ACTION: WILL SEND EXTERNAL EMAIL] ACTION REQUIRED: Price Co Partner one-pager · v1 · ready for your OK · ${ref}`);
     expect(r.notice_ref).toBe(ref);
     expect(two.text.trimEnd().endsWith(`Ref ${ref}`)).toBe(true);
     expect(two.text.split("\n")[0]).toContain('You both need to reply "approved"');
@@ -211,7 +211,7 @@ describe("round 2: nothing goes until both have approved", () => {
     const again = toUs().find((s) => s.text.includes(`Ref ${r.notice_ref}`))!;
     expect(again.cc).toBe(SCOOTER);
     // vN counts up, and every note has its own line naming whose it was.
-    expect(again.subject).toMatch(/^ACTION REQUIRED: Wait Co Partner one-pager · v2 · ready for your OK · TLR-[A-Z0-9]{6}$/);
+    expect(again.subject).toMatch(/^\[ACTION: WILL SEND EXTERNAL EMAIL\] ACTION REQUIRED: Wait Co Partner one-pager · v2 · ready for your OK · TLR-[A-Z0-9]{6}$/);
     expect(again.subject.endsWith(` · ${r.notice_ref}`)).toBe(true);
     expect(again.text).toContain("WHAT CHANGED SINCE V1");
     expect(again.text).toMatch(/- Sequoia: "Keep the opening warm\." → applied/);

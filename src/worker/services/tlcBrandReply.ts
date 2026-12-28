@@ -7,6 +7,8 @@ import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { mailOf, type Mail } from "../effects/mail";
 import { withBrandFooter, withoutBrandFooter } from "../../shared/tlc/brandFooter";
+import type { ExternalEmailApprovalSpec } from "../../shared/email/execEmail";
+import { footerAtSend } from "./outsideFooter";
 import { AUTONOMOUS_SEND_LINE } from "../../shared/tlc/handsOff";
 import type { EmailAttachment } from "../effects/emailTransport";
 import { listGmailRaw } from "../effects/googleClient";
@@ -1139,10 +1141,10 @@ function mintRef(): string {
  * partner inbox; `brand_reply_approver_email` (a D1 setting, never this public repository) names another inbox of
  * hers whose authenticated reply is also accepted. Her reply comes back to Wynn and the intake door reads it.
  */
-async function emailHer(env: Env, kind: OwnerMailKind, firmScope: string, objectId: string, email: Omit<ExecEmailInput, "employee">, attachments: readonly EmailAttachment[] = [], cc: readonly string[] = [], pricing = false): Promise<boolean> {
+async function emailHer(env: Env, kind: OwnerMailKind, firmScope: string, objectId: string, email: Omit<ExecEmailInput, "employee">, attachments: readonly EmailAttachment[] = [], cc: readonly string[] = [], pricing = false, send: ExternalEmailApprovalSpec | null = null): Promise<boolean> {
   const { emailOwner } = await import("./learningClub");
   // Scooter's copy survives the door only on a pricing email (services/execEmail.ts tlcCcKept, owner 7 Nov 2026).
-  const sent = await emailOwner(env, { kind, employee: "Wynn", email, objectType: pricing ? TLC_PRICING_NOTICE_OBJECT : TLC_BRAND_REPLY_NOTICE_OBJECT, objectId, cardId: null, cardKind: null, firmScope, ...(attachments.length ? { attachments } : {}), ...(cc.length ? { cc } : {}) });
+  const sent = await emailOwner(env, { kind, employee: "Wynn", email, objectType: pricing ? TLC_PRICING_NOTICE_OBJECT : TLC_BRAND_REPLY_NOTICE_OBJECT, objectId, cardId: null, cardKind: null, firmScope, ...(attachments.length ? { attachments } : {}), ...(cc.length ? { cc } : {}), ...(send ? { externalEmailApproval: send } : {}) });
   if (sent.length === 0) throw new Error("the owner email was not sent");
   return true;
 }
@@ -1301,7 +1303,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     const version = r.version ?? 1;
     const changes = (() => { try { return changeLinesOf(JSON.parse(r.changes_json ?? "null")); } catch { return []; } })();
     const notes = notesByName(r.change_note);
-    const lastShown = await env.WP_OS_DB.prepare("SELECT version, round FROM tlc_brand_reply_version WHERE reply_id = ?1 ORDER BY sent_at DESC LIMIT 1").bind(r.id).first<{ version: number; round: string | null }>();
+    const lastShown = await env.WP_OS_DB.prepare("SELECT version, round FROM tlc_brand_reply_version WHERE reply_id = ?1 AND TRIM(draft_body) != '' ORDER BY sent_at DESC LIMIT 1").bind(r.id).first<{ version: number; round: string | null }>();
     const unchanged = lastShown !== null && lastShown.version === version;
     // A redraft must show what it did with every note (her rule, 7 Nov 2026). Held, and named on every pass.
     // (A note on the samples changes the samples PAGE, whose own history says what changed; the email links it.)
@@ -1368,8 +1370,19 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
         ? `${firstNameOf(TLC_OWNER.firmUserId)} approved v${version} as it is; nothing in the words changed since. ${namesOf(needed.slice(1)) || "Scooter"}, this is your first look.`
         : r.report_text?.startsWith(STALE_SHEET_PREFIX) ? r.report_text.slice(STALE_SHEET_PREFIX.length).trim() : "Nothing in the words changed since you last saw it."
       : null;
+    // What this yes sends, made by the same footer step as the send itself. Round 1 of a two-partner answer sends nothing.
+    let send: ExternalEmailApprovalSpec | null = null;
+    if (!waiting && !(both && !partnerRound)) {
+      try {
+        const body = await footerAtSend(env, { words: withBrandFooter(r.draft_body), to: [answerTo, ...cc], brand: true });
+        send = { from: `${TLC_OWNER.name} <${TLC_OWNER.email}>`, to: answerTo, cc, subject: r.draft_subject, body };
+      } catch (err) {
+        out.push(`${brand}: the exact email could not be laid out (${err instanceof Error ? err.message : String(err)}); no approval email went, and the next pass tries again`);
+        continue;
+      }
+    }
     const laidOut = renderWynnDraftEmail({
-      brand, docName: doc, version, lead, waiting,
+      brand, docName: doc, version, lead, waiting, send,
       quote: partnerRound ? null : { label: `What ${desk ? `${brand}'s team` : asker.name} wrote (${herClock(r.received_at)})`, text: wordsOf(r.their_text) },
       changes: unchanged || version === 1 ? null : changes,
       unchangedNote,
@@ -1382,7 +1395,7 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     const problems = draftEmailProblems(laidOut, ref, threadRef);
     if (problems.length) { out.push(`NAMED STOP [WYNN_EMAIL_REFUSED] ${brand} v${version}: ${problems.join("; ")}`); continue; }
     try {
-      await emailHer(env, waiting ? "progress" : partnerRound ? "money_decision" : "approval_request", firmScope, ref, { what: laidOut.subject, tldr: lead, sections: [], laidOut }, attachments, copies.cc, partnerRound);
+      await emailHer(env, waiting ? "progress" : partnerRound ? "money_decision" : "approval_request", firmScope, ref, { what: laidOut.subject, tldr: lead, sections: [], laidOut }, attachments, copies.cc, partnerRound, send);
     } catch (err) {
       out.push(`${brand}: the approval email could not be sent (${err instanceof Error ? err.message : String(err)}); the next pass tries again`);
       continue;
@@ -1546,7 +1559,7 @@ export async function applyBrandReplyApproval(
   for (const c of parsed.change) {
     const r = await rowOf(c.n);
     if (!r || r.state !== "NOTIFIED") continue;
-    if (await isPlanDeal(env, r.deal_id)) { lines.push(`${c.n} · ${brandDisplayName(r.brand)}: ${r.draft_body?.trim() ? "a plan answer is not rewritten from a note yet, so edit the words or skip it" : "waiting for Wren, so nothing can be rewritten yet"} and your note was not saved`); continue; }
+    if (await isPlanDeal(env, r.deal_id)) { lines.push(`${c.n} · ${brandDisplayName(r.brand)}: ${r.draft_body?.trim() ? "a plan answer is not rewritten from a note yet, so skip it, or answer them yourself from your mailbox" : "waiting for Wren, so nothing can be rewritten yet"} and your note was not saved`); continue; }
     // The standing parts of HER note are Wynn's rules from now on, for every later draft — this one included. A note
     // from Scooter changes this one draft; it does not become a standing rule.
     if (approverId === TLC_OWNER.firmUserId) learned += await learnRules(env, c.note, ref, firmScope);
@@ -1664,7 +1677,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
   if (choice.decision === "notes") {
     const note = choice.note.trim();
     if (!note) return { ok: false, status: 400, detail: "write what to change" };
-    if (await isPlanDeal(env, r.deal_id)) return { ok: false, status: 409, detail: `${brand}: ${r.draft_body?.trim() ? "a plan answer is not rewritten from a note yet, so edit the words or skip it" : "waiting for Wren, so nothing can be rewritten yet"}. Nothing was saved or sent.` };
+    if (await isPlanDeal(env, r.deal_id)) return { ok: false, status: 409, detail: `${brand}: ${r.draft_body?.trim() ? "a plan answer is not rewritten from a note yet, so skip it, or answer them yourself from your mailbox" : "waiting for Wren, so nothing can be rewritten yet"}. Nothing was saved or sent.` };
     if (approverId === TLC_OWNER.firmUserId) await learnRules(env, note, `queue:${r.id}`, r.firm_scope);
     if (partnerRound) {
       const inputs = await recordInput({ approved: false, note });
