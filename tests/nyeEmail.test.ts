@@ -199,14 +199,14 @@ describe("waves, the ledger and the stops", () => {
     const w = world();
     const ledger = memoryLedger();
     const list = people(4);
-    w.api.osLpAddresses = async () => new Set([list[3].email]);
+    w.api.osLpAddresses = async () => new Set([list[3]!.email]);
     w.state.failPost = 1;
     const audience = { kind: "network", people: list.slice(0, 2) };
     await expect(wave(1, w, ledger, { audience })).rejects.toThrow("socket hang up");
 
-    w.api.osLpAddresses = async () => new Set([list[0].email, list[3].email]);
+    w.api.osLpAddresses = async () => new Set([list[0]!.email, list[3]!.email]);
     await expect(wave(1, w, ledger, { audience: { ...audience, people: list } })).resolves.toBe(1);
-    expect(w.state.posts.slice(1).flatMap((post) => post.to)).toEqual([list[2].email]);
+    expect(w.state.posts.slice(1).flatMap((post) => post.to)).toEqual([list[2]!.email]);
     expect(ledger.records().some((entry) => entry.t === "abandoned")).toBe(true);
   });
 
