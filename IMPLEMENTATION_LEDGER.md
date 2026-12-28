@@ -9109,3 +9109,15 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - A question with no "?" that opens with no question word is still not detected. That is older than this change.
 - PROVEN by tests. UNPROVEN: a live reply.
 - Docs read: https://vitest.dev/guide/
+
+## A reader that declines does not close or misread a partner's email (28 Dec 2026)
+
+- A NOTHING answer whose own words say the email was not read goes to the next reader. A new email is closed as
+  "nothing to do" only when the same answer's first read says nothing was asked. With no usable reader the words are
+  carried and the card stays open.
+- A numbered email's first read with no asks, holds, questions, unclear words or files, and not saying nothing was
+  asked, is no read: the next reader is asked, and a "do not ..." line is not turned into a question by it.
+- NOT BUILT: a reply on an existing thread (no first read) that declines in words outside the listed phrases is still
+  taken as nothing to do.
+- PROVEN by tests with stub readers. UNPROVEN: a live model's refusal.
+- Docs read: https://vitest.dev/guide/

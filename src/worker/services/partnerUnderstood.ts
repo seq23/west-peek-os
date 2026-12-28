@@ -675,19 +675,22 @@ export async function understand(
       const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT, from: input.from ?? null, ...(input.dryRun ? { dryRun: true } : {}) });
       runIds.push(...(out.earlierRunIds ?? []));
       if (out.runId) runIds.push(out.runId);
-      readersTried.push(`${r.name}: ${out.ok ? "read it" : out.out ? `out (${out.detail.slice(0, 120)})` : `failed (${out.detail.slice(0, 120)})`}`);
       if (!out.ok) {
+        readersTried.push(`${r.name}: ${out.out ? "out" : "failed"} (${out.detail.slice(0, 120)})`);
         if (!out.out) readerFailed = true;
         // A firm in LOCAL or LOCKDOWN privacy has no model reader at all: asking the next one would only say so again.
         if (out.out && /no model reader in this privacy mode/.test(out.detail)) break;
         continue;
       }
       const p = parseUnderstood(out.text, written, fileNames);
-      if (p.none || p.asks.length || structured) {
+      // A numbered email has its asks already, but an answer that says nothing about it at all is still no read.
+      if (p.none || p.asks.length || (structured && (p.holds.length || p.questions.length || p.unclear.length || p.files.length))) {
+        readersTried.push(`${r.name}: read it`);
         parsed = p;
         reader = out.reader ?? r.name;
         break;
       }
+      readersTried.push(`${r.name}: answered with no usable reading`);
       readerFailed = true;
     }
   }

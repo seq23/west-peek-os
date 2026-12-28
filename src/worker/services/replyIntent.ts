@@ -199,15 +199,21 @@ type ReplyRead = typeof REPLY_INTENT_OUTPUT extends StructuredOutput<infer T> ? 
 export function parseReplyIntent(outputText: string | null | undefined, text: string): Omit<ReplyIntent, "aiRunId"> {
   const out = (outputText ?? "").trim();
   const read = readStructured(REPLY_INTENT_OUTPUT, out);
-  if (!read) {
+  const intent = read && fromReader(read, text);
+  if (!intent) {
     const words = text.trim().slice(0, PARTNER_ANSWER_MAX) || null;
     return { kind: "CONTINUE", changes: words, question: null, reading: { kind: "ANSWERS", text: text.trim() }, approves: false, source: "FALLBACK", door: null, seat: null, nothing: false, reason: out ? `could not read the intent — carried on with the words as instructions. Raw: "${out.slice(0, 120)}"` : "the reader returned nothing — carried on with the words as instructions" };
   }
-  return fromReader(read, text);
+  return intent;
 }
 
+// A failed classification can still satisfy the JSON schema. Check the model's
+// explanation of NOTHING before letting it close work.
+const CLASSIFICATION_FAILED = /\b(?:unprocessed|seat (?:is )?unavailable|no classification (?:was |has been )?performed|classification (?:was )?not performed|(?:cannot|can['’]t|could not|couldn['’]t|unable to|failed to|did not|didn['’]t) (?:classify|read|(?:perform|complete) (?:the )?classification)|(?:declined|refused) to (?:classify|read|(?:perform|complete) (?:the )?classification))\b|^(?:declined|refused)[.!]?$/i;
+
 /** The reader's checked fields as the runner's intent. Pure. */
-function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId"> {
+function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId"> | null {
+  if (read.intent === "NOTHING" && [read.reason, read.changes, read.question].some((value) => value && CLASSIFICATION_FAILED.test(value.trim()))) return null;
   const words = text.trim().slice(0, PARTNER_ANSWER_MAX) || null;
   const said = read.intent;
   const door: PartnerDoor = read.door;
@@ -332,9 +338,12 @@ export function replyReaderOver(readers: readonly Reader[]): ReplyIntentReader {
         .catch((err: unknown) => ({ ok: false, text: "", detail: err instanceof Error ? err.message : String(err), runId: null, out: false }) as Awaited<ReturnType<Reader["read"]>>);
       if (out.runId) lastRun = out.runId;
       const read = out.ok ? (readStructured(output, out.text) as (ReplyRead & { first_read?: unknown }) | null) : null;
-      tried.push(`${r.name}: ${read ? "read it" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
-      if (read) {
-        const intent = fromReader(read, input.text);
+      let intent = read && fromReader(read, input.text);
+      // A new email is closed as "nothing to do" only when the same answer's first read says nothing was asked:
+      // a reader that declined can word its reason any way, but it has no such first read.
+      if (intent?.nothing && input.firstRead && (read?.first_read as { none?: boolean } | null | undefined)?.none !== true) intent = null;
+      tried.push(`${r.name}: ${intent ? "read it" : read ? "answered with no usable reading" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
+      if (read && intent) {
         const firstRead = input.firstRead && read.first_read ? { words: input.firstRead.words, text: JSON.stringify(read.first_read), reader: out.reader ?? r.name, runId: out.runId ?? null } : null;
         return { ...intent, chief: (out.chief as ChiefId | null | undefined) ?? null, ...(firstRead ? { firstRead } : {}), aiRunId: out.runId ?? null, reason: `${out.reader ?? r.name}: ${intent.reason}`.slice(0, 400) };
       }
