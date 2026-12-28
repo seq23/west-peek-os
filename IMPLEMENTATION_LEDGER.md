@@ -9082,6 +9082,29 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   the binding.
 - Docs read: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
 
+## Wren's Monday update to the owner (27 Dec 2026)
+
+- Built: the second half of the 26 Dec look-ahead. `services/chiefLookAhead.ts` takes the chief as an input
+  (`LOOK_AHEAD_CHIEFS`): Walker writes to Scooter and Wren reads it; Wren writes to Sequoia and Walker reads it. A
+  chief never reads its own note; each tick runs both and one failing does not stop the other. Wren's note leaves out
+  what the owner listed (told to the writer and the reader) and ends with a code-counted line on Walker's cards that
+  have not moved. A "stop / less / start / more" reply is read for the chief who sent the note. Both notes now go as
+  email kind `monday_update` (inbox lane). No migration.
+- Walker's note: `tests/chiefLookAheadWalkerGolden.test.ts` was snapshotted before the source change and passes
+  unchanged after it (same prompts, same mail, same row for the same facts).
+- PROVEN: the tests (model and mail stubbed).
+- 28 Dec, hand read: a send that broke part way (dropped connection, 408, 409, 5xx) is kept as unknown and never written
+  or sent again, and a database failure after the send no longer puts the claimed week back to be resent.
+- 28 Dec, second review: only a note still being written or ready may be held, so a sent one cannot go twice. The
+  reader is told which lines the system adds. What Wren leaves out now lives in the private setting
+  `WP_OS_WREN_NOTE_LEAVE_OUT`; until it is set her note is held and says so.
+- 28 Dec, first Monday (Walker's note was refused and nothing went): a card with any pull request merged or closed is
+  no longer listed as waiting; a finished line needs its live link or merged pull request; a refusal with a reason gets
+  one rewrite; the reader is told the "Reply stop" line is a fixed footer.
+- UNPROVEN until merged and deployed: a real Monday note written by Wren's model, read by Walker's, and received.
+- Docs: https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ·
+  https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
 ## Sponsor replies: seats, categories and pairs kept apart (28 Dec 2026)
 
 - A category is a seat at its evening: once a sponsor there is signed, a second brand in that category gets a short no
@@ -9122,3 +9145,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by self-tests and one bench run (52327338546). Run times: see the pull request.
 - Docs read: https://vitest.dev/guide/improving-performance.html , https://vitest.dev/guide/reporters.html ,
   https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+
+## A delete-my-info request reaches founder records (28 Dec 2026)
+
+- `scripts/ops/founder-remove.mjs`: removes one founder's `founder_submission` rows, their `founder-decks/` file and the
+  queued `decks/` copy that is theirs alone: same bytes, same file name, and nobody else sent the same file. Lists
+  first; `--confirm` removes. Another person's rows are not touched; a queued copy whose sender is unclear is kept and
+  printed. That, a read or delete that fails, or a filing still running is a `NAMED STOP` (exit 2).
+- Stays: company, deal and card records, the deck reader's notes, the event log and mail already sent. No route,
+  schema, cron or permission changed.
+- PROVEN by `tests/founderRemove.test.ts` against the local D1 and R2. UNPROVEN: a run against production (none made).
+- Docs read: https://developers.cloudflare.com/r2/api/workers/workers-api-reference/ and `wrangler r2 object --help`.

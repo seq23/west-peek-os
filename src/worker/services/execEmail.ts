@@ -659,6 +659,7 @@ export async function sendPartnersLetter(
   }
   const thread = threads[0]!;
   let result: EmailSendResult;
+  let unknown = false;
   try {
     const headers = (input.answering ? answerHeaders(thread.token, input.answering) : null)
       ?? (input.replyOnThread
@@ -666,13 +667,15 @@ export async function sendPartnersLetter(
         : thread.headers);
     result = await transport(env, { to: gate.to, subject: input.subject, text: input.text.trim(), html: plainHtml(input.text), from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
   } catch (err) {
+    // As in sendPartnerEmail: a send that broke part way may have arrived, so the caller must not send it again.
+    unknown = isCloudflareEmailEnabled(env) || (err as { unknownOutcome?: boolean }).unknownOutcome === true;
     result = { sent: false, provider: "resend", detail: err instanceof Error ? err.message : String(err), provider_message_id: null };
   }
   if (result.sent) for (const t of threads) await recordThreadDelivery(env, t.token, result);
   await record(env, actor, result.sent ? events.sent : events.notSent, {
     to: gate.to, subject: input.subject, detail: result.detail, provider_message_id: result.provider_message_id, thread_token: thread.token,
   });
-  return { sent: result.sent, to: gate.to.join(", "), recipients: gate.to, reason: result.detail, subject: input.subject, threadToken: thread.token };
+  return { sent: result.sent, to: gate.to.join(", "), recipients: gate.to, reason: result.detail, subject: input.subject, threadToken: thread.token, ...(unknown ? { unknown: true as const } : {}) };
 }
 
 /**

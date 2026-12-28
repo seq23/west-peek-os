@@ -102,6 +102,8 @@ export interface Env {
    * fails closed: nothing is stored, the partner is told, the value is still scrubbed.
    */
   WP_OS_SECRET_HANDOFF_KEY?: string;
+  /** Who and what Wren's Monday update to the owner leaves out, in plain words. Private, so never written in the repo. Unset = the note is held. */
+  WP_OS_WREN_NOTE_LEAVE_OUT?: string;
   RESEND_API_KEY?: string;
   /** Runware image generation. Absent means the capability is simply off, not broken. */
   RUNWARE_API_KEY?: string;
