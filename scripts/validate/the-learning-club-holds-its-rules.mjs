@@ -44,6 +44,7 @@ import { stripCommentsFor } from "./lib/strip-comments.mjs";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const FILES = {
   shared: "src/shared/tlc/learningClub.ts",
+  sendFloor: "src/shared/tlc/sendFloor.ts",
   service: "src/worker/services/learningClub.ts",
   mustPitch: "src/worker/services/tlcMustPitch.ts",
   volume: "src/shared/tlc/volume.ts",
@@ -76,7 +77,7 @@ export function check(src) {
     if (!v || !v.trim()) f.push(`${k}: file missing or empty — a scan that read nothing is not a pass`);
   }
   if (f.length) return f;
-  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, authorize, executor, spamPause, handsOff, handsOffService, sendGuard, words, page } = src;
+  const { shared, service, migration, wrangler, migrations, mustPitch, volume, volumeService, authorize, executor, spamPause, handsOff, handsOffService, sendGuard, words, page, sendFloor } = src;
 
   // 7 · The four-email drip: never after day 14, no policy decides a drip email, a spam complaint stops everything.
   if (!/due > dripEndsAt\(firstSentAt\) \? null/.test(shared)) f.push("nextDripAt no longer refuses a follow-up after day 14");
@@ -201,6 +202,8 @@ export function check(src) {
   if (!oldOnly || !oldOnly.split("\n").every((l) => /^\s*if \((pitch|playbook) === "(NOT_APPROVED|CHANGED)"\) reasons\.push\(/.test(l)) || (sendGate.match(/newPlan/g) ?? []).length !== 2) f.push("the plan's gate skips more than the old pitch page and playbook approvals");
   if (!/const restart = brandRestartHold\(settings, now\);\s*if \(restart\) reasons\.push\(restart\);/.test(sendGate)) f.push("brandSendGate does not hold until the restart date");
   if (!/if \(!\(BRAND_RESUME_SETTING in settings\)\) return "[^"]+";/.test(shared)) f.push("a missing restart date does not hold brand email");
+  // The floor is in code (owner, 24 Dec 2026): no missing, past or edited row opens brand email before 5 Jan 2027.
+  if (!/export const BRAND_SEND_FLOOR = "2027-01-05T14:00:00\.000Z";/.test(sendFloor) || !/const until = Math\.max\(at, floor\);\s*if \(now\.getTime\(\) >= until\) return null;/.test(shared)) f.push("brand email can leave before 8:00 AM Central on 5 Jan 2027");
   if (!/const planGate = brandSendGate\(settings, outside, hashes, now, true\);/.test(dripBody)) f.push("the plan's gate is not brandSendGate on the same settings, outside list and clock");
   if (!/if \(!\(plan \? planGate : gate\)\.open\) continue;/.test(dripBody)) f.push("an approved email of the plan is sent without asking its gate");
   if (!/if \(plan\) \{\s*if \(!planGate\.open\) \{ await holdOnGate\(planGate\.reasons\); continue; \}/.test(dripBody) || dripBody.indexOf("if (!planGate.open) {") > fileAt) f.push("an email of the plan can be filed past its closed gate");
@@ -345,6 +348,8 @@ function selfTest() {
     ["plan's own rule not asked at the door", { sendGuard: good.sendGuard.replace("await planRefusal(env, request, drip.deal_id, drip.step)", "null") }],
     ["not-the-approved-text let through", { sendGuard: good.sendGuard.replace("|| approved.payload_json !== request.payload_json", "") }],
     ["send door ignores the switch and date", { sendGuard: good.sendGuard.replace("const held = await brandSendingHold(env, now);", "const held = null;") }],
+    ["the floor moved earlier", { sendFloor: good.sendFloor.replace("2027-01-05", "2026-01-05") }],
+    ["the floor ignored", { shared: good.shared.replace("Math.max(at, floor)", "at") }],
     ["restart date ignored at the door", { sendGuard: good.sendGuard.replace("return brandRestartHold(settings, now) ?? sixBrandHold(env);", "return sixBrandHold(env);") }],
     ["six-brand test not asked at the door", { sendGuard: good.sendGuard.replace(" ?? sixBrandHold(env)", "") }],
     ["another code's six-brand stamp accepted", { sendGuard: good.sendGuard.replace("=== env.WP_OS_WORKER_CODE ? null", "? null") }],

@@ -336,8 +336,9 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   unsent emails lose their yes and are filed again with the new one. Exit 2 means a brand is not settled (a page or
   NeverBounce could not be reached, or no deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
-  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
-  `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the
+  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the later of 8:00 AM Central
+  on 5 Jan 2027 (`src/shared/tlc/sendFloor.ts`, fixed in code) and the restart date `brand_send_resume_at` (one
+  `tlc_setting` row, an ISO instant; a missing or unreadable one holds; an earlier one cannot open sending early) has passed, the
   club is still on, a first approach or follow-up is not to a shared inbox, and the words do not repeat our research
   note (`why_fit`, which is never put in a brand email). No sponsor email leaves either until the running code has
   passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy runs `tests/tlcSixBrands.test.ts` and sets
