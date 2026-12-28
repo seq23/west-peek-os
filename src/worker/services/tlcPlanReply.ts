@@ -23,7 +23,7 @@ import { isOurOwnNo, politeNo, readCategoryCall, seatFor, seatOrCategoryHold, tu
 import { storePdf, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { TlcDealRow } from "./learningClub";
 import type { BrandReplyIntent } from "../../shared/tlc/brandReply";
-import { fileSponsorDraft } from "./tlcWrenAnswer";
+import { fileSponsorDraft, returnOutrunAnswers } from "./tlcWrenAnswer";
 
 const WYNN = "aie_wynn";
 
@@ -67,6 +67,15 @@ export async function bothPartnersSaidYes(env: Env, replyId: string): Promise<bo
 type PlanReplyWords = { id?: string; deal_id: string; kind?: string | null; draft_body?: string | null; attachments_json?: string | null };
 
 /**
+ * A message of theirs newer than anything the answer on row `o` was written to. `seen` is the newest one Wren read; a row
+ * she did not write counts from its own message. An automatic reply, or the same words sent again, is not news.
+ */
+export const newerThanAnswered = (o: string): string =>
+  `EXISTS (SELECT 1 FROM tlc_brand_reply n WHERE n.deal_id = ${o}.deal_id AND n.id <> ${o}.id AND n.intent <> 'AUTO_REPLY' AND n.their_text <> ${o}.their_text
+     AND n.received_at > COALESCE(json_extract(${o}.wren_answer_json, '$.seen'), ${o}.received_at))`;
+export const THEY_WROTE_AGAIN = "they wrote again after this answer was written, so it does not go; Wren writes it again with their newer message";
+
+/**
  * Why this reply to a plan brand may not be approved or sent, or null. Asked again at approval, at send and by the send
  * guard, so a draft written before the agreement drifted is held too. A CONFIRM (the agreement itself) has its own gates.
  *
@@ -74,9 +83,13 @@ type PlanReplyWords = { id?: string; deal_id: string; kind?: string | null; draf
  * question, "could both yeses open this?", so such a draft reaches them; it never sends anything. `sheetAside` checks the
  * words alone, for the writer whose sheet failed to render; no approval or send asks it.
  */
-export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean; sheetAside?: boolean } = {}): Promise<string | null> {
+export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean; sheetAside?: boolean; writing?: boolean } = {}): Promise<string | null> {
   if (r.kind === "CONFIRM" || !(await isPlanDeal(env, r.deal_id))) return null;
   if (!r.draft_body?.trim()) return NOT_WRITTEN;
+  // The thread is read again before every yes, send and retry. The writer checks its own turn (`writing`).
+  if (!opts.writing && r.id && await env.WP_OS_DB.prepare(`SELECT 1 AS x FROM tlc_brand_reply o WHERE o.id = ?1 AND o.kind = 'ANSWER' AND ${newerThanAnswered("o")}`).bind(r.id).first()) {
+    return THEY_WROTE_AGAIN;
+  }
   const lock = await lockFor(await storedWords(env, r.deal_id));
   if (lock) return lock;
   const files = filesIn(r.attachments_json);
@@ -286,6 +299,8 @@ export async function planReply(
     eventType: "tlc.brand_reply_drafted", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope: deal.firm_scope,
     payload: { intent, plan: true, held: true },
   });
+  // An answer written before this message is not sent: it is answered with this one.
+  await returnOutrunAnswers(env, deal.id);
   // Our own no is already the answer; anything else is Wren's to write.
   if (!no) await fileSponsorDraft(env, deal.id);
   return "DRAFTED";

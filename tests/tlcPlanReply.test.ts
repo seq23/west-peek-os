@@ -27,11 +27,11 @@ vi.mock("../src/shared/tlc/sheetPins", async (importOriginal) => {
   return { ...real, SHEET_PINS: made.pins };
 });
 
-import { decideBrandReplyInApp, listReplyQueue, sendHandsOffReplies, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
+import { decideBrandReplyInApp, listReplyQueue, retryApprovedSends, sendHandsOffReplies, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
 import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
-import { makeSheet, NO_SHEET, NOT_WRITTEN, planSendRefusal, } from "../src/worker/services/tlcPlanReply";
-import { ANSWERED_TOGETHER, sponsorDealOfCard, WREN_WRITING } from "../src/worker/services/tlcWrenAnswer";
+import { makeSheet, NO_SHEET, NOT_WRITTEN, planSendRefusal, THEY_WROTE_AGAIN } from "../src/worker/services/tlcPlanReply";
+import { ANSWERED_TOGETHER, sponsorDealOfCard, sweepSponsorDrafts, WREN_WRITING } from "../src/worker/services/tlcWrenAnswer";
 import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { signingRefusalFor } from "../src/worker/services/tlcSponsorPlan";
@@ -1030,5 +1030,112 @@ describe("Wren writes the answer, and it waits for approval", () => {
     expect((await signingRefusalFor(env, b.id, undefined, TLC_OWNER.email)) ?? "").not.toMatch(/only she/);
     await sql("UPDATE tlc_brand_reply SET category_call = 'SPORTSBOOK' WHERE deal_id = ?1", b.id).run();
     expect(await signingRefusalFor(env, b.id, undefined, TLC_OWNER.email)).toMatch(/do not take sponsors/);
+  });
+
+  /** A later message of theirs that drew no reply of its own (a note): stored closed, as the intake stores one. */
+  const theyNote = async (replyId: string, text: string) => {
+    await sql("CREATE TABLE tmp_note AS SELECT * FROM tlc_brand_reply WHERE id = ?1", replyId).run();
+    await sql("UPDATE tmp_note SET id = id || '_note', message_id = message_id || '_note', their_text = ?1, received_at = ?2, state = 'CLOSED', draft_body = '', wren_answer_json = NULL, attachments_json = NULL, draft_card_id = NULL, approved_by_json = NULL, send_retry_due = NULL", text, new Date(Date.now() + 1000).toISOString()).run();
+    await sql("INSERT INTO tlc_brand_reply SELECT * FROM tmp_note").run();
+    await sql("DROP TABLE tmp_note").run();
+  };
+  /** Runs `during` the first time the sheet is being made, which is after Wren's words are read and before they are stored. */
+  const whileTheSheetRenders = (during: () => Promise<unknown>) => {
+    let done = false;
+    vi.mocked(htmlPdf.renderHtmlPdf).mockImplementation(async () => {
+      if (!done) {
+        done = true;
+        await during();
+      }
+      return browser as never;
+    });
+  };
+
+  it("never marks a message answered that landed while the sheet was being made: it is written again", async () => {
+    const b = await brand("Midrender");
+    await reply(b, "What does it cost?");
+    const card = await started(b.id);
+    whileTheSheetRenders(() => reply(b, "Before you answer: we can only do the spring."));
+    await answered(card.id, GOOD);
+    await sweep(b.id);
+    const [older, newer] = await state(b.id);
+    expect(older).toMatchObject({ draft_body: "", state: "DRAFTED" });
+    expect(newer).toMatchObject({ draft_body: "", state: "DRAFTED" });
+    expect((await cardOf(b.id)).state).not.toBe("DONE");
+    expect(JSON.parse((await runOf(card.id)).job_json).draft_prompt).toContain("we can only do the spring");
+    await answered(card.id, GOOD);
+    await sweep(b.id);
+    const after = await state(b.id);
+    expect(after[1]).toMatchObject({ draft_body: GOOD });
+    expect(after[0]).toMatchObject({ state: "CLOSED", held_reason: ANSWERED_TOGETHER });
+  });
+
+  it("leaves waiting a message that arrived late but is dated earlier: she never read it", async () => {
+    const b = await brand("Latecomer");
+    await reply(b, "What does it cost?");
+    const card = await started(b.id);
+    whileTheSheetRenders(async () => {
+      const late = await reply(b, "An earlier message that was slow to arrive.");
+      await sql("UPDATE tlc_brand_reply SET received_at = '2020-01-01T00:00:00Z' WHERE id = ?1", late.id).run();
+    });
+    await answered(card.id, GOOD);
+    await sweep(b.id);
+    const [first, late] = await state(b.id);
+    expect(first).toMatchObject({ draft_body: GOOD });
+    expect(late).toMatchObject({ state: "DRAFTED", draft_body: "" });
+  });
+
+  it("sends nothing once they have written again: the yes is refused, and a brand that has not written again still gets its answer", async () => {
+    const quiet = await turn("Quietone");
+    expect((await approve(quiet.d.id, SHE)).ok).toBe(true);
+    expect(toBrand(quiet.b)).toHaveLength(1);
+    const { b, d } = await turn("Wrotetwice");
+    await theyNote(d.id, "Actually, please hold: our dates moved.");
+    expect(await planSendRefusal(env, { id: d.id, deal_id: b.id, kind: "ANSWER", draft_body: d.draft_body, attachments_json: d.attachments_json })).toBe(THEY_WROTE_AGAIN);
+    await approve(d.id, SHE);
+    expect(toBrand(b)).toHaveLength(0);
+  });
+
+  it("closes an unsent answer into the newer message as soon as it arrives", async () => {
+    const { b, d } = await turn("Followup");
+    await reply(b, "One more thing: can we bring a second person?");
+    const [older, newer] = await state(b.id);
+    expect(older).toMatchObject({ id: d.id, state: "CLOSED", held_reason: ANSWERED_TOGETHER });
+    expect(newer).toMatchObject({ draft_body: "", held_reason: WREN_WRITING });
+  });
+
+  it("sends an outrun answer back to Wren when the newer message drew no reply of its own, and the rewrite can go", async () => {
+    const { b, d, card } = await turn("Noted");
+    await theyNote(d.id, "No need to reply, but we are a team of two now.");
+    await sweepSponsorDrafts(env);
+    expect((await state(b.id))[0]).toMatchObject({ draft_body: "", held_reason: WREN_WRITING });
+    const again = await started(b.id);
+    expect(again.id).not.toBe(card.id);
+    await answered(again.id, GOOD);
+    await sweep(b.id);
+    const after = (await state(b.id))[0]!;
+    expect(after.draft_body).toBe(GOOD);
+    expect(await planSendRefusal(env, { id: after.id, deal_id: b.id, kind: "ANSWER", draft_body: after.draft_body, attachments_json: after.attachments_json })).toBeNull();
+  });
+
+  it("does not let an approved answer retry once they have written again", async () => {
+    const { b, d } = await turn("Retrynever");
+    await set("brand_send", "off");
+    await approve(d.id, SHE);
+    await set("brand_send", "on");
+    expect((await state(b.id))[0]).toMatchObject({ state: "FAILED" });
+    await theyNote(d.id, "Please do not send anything yet, our budget changed.");
+    await retryApprovedSends(env, new Date(Date.now() + 86_400_000), "west-peek", deps());
+    expect(toBrand(b)).toHaveLength(0);
+    expect((await state(b.id))[0]!.held_reason).toContain(THEY_WROTE_AGAIN);
+  });
+
+  it("picks up a held reply left on a finished card", async () => {
+    const b = await brand("Stranded");
+    await reply(b);
+    const card = await started(b.id);
+    await sql("UPDATE work_card SET state = 'DONE' WHERE id = ?1", card.id).run();
+    await sweepSponsorDrafts(env);
+    expect((await cardOf(b.id)).id).not.toBe(card.id);
   });
 });

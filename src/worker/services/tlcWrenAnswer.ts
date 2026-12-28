@@ -21,7 +21,8 @@ import { systemIdentity } from "./dealIntake";
 import type { TlcDealRow } from "./learningClub";
 import { fileChiefTurn, type PartnerSessionRow, type SessionCard, type SessionOutcome } from "./partnerSession";
 import { wynnRules } from "./tlcBrandReply";
-import { makeSheet, NO_SHEET, planSendRefusal } from "./tlcPlanReply";
+import { makeSheet, NO_SHEET, planSendRefusal, newerThanAnswered } from "./tlcPlanReply";
+import { isPlanDeal } from "./tlcWords";
 import { politeNo, seatFor } from "./tlcSeatHold";
 import { planMoney } from "./tlcSponsorPlan";
 
@@ -80,9 +81,38 @@ export async function fileSponsorDraft(env: Env, dealId: string): Promise<void> 
   }
 }
 
-/** Replies no card is writing: one that could not be filed, or one held before Wren wrote answers. */
+/** The newest message of theirs on this brand, automatic replies aside. */
+const newestOfTheirs = async (env: Env, dealId: string): Promise<string> =>
+  (await env.WP_OS_DB.prepare("SELECT MAX(received_at) AS at FROM tlc_brand_reply WHERE deal_id = ?1 AND intent <> 'AUTO_REPLY'").bind(dealId).first<string>("at")) ?? "";
+
+const OPEN = "('DRAFTED','NOTIFIED','FAILED')";
+
+/**
+ * An unsent answer they have since written past never goes. When a newer open row carries the thread the older one is
+ * closed into it; otherwise (a note that drew no row of its own) it goes back to Wren to write again.
+ */
+export async function returnOutrunAnswers(env: Env, dealId: string | null = null): Promise<void> {
+  const rows = (await env.WP_OS_DB.prepare(`SELECT o.id, o.deal_id, EXISTS (SELECT 1 FROM tlc_brand_reply c WHERE c.deal_id = o.deal_id AND c.id <> o.id AND c.kind = 'ANSWER'
+        AND c.state IN ${OPEN} AND c.received_at > o.received_at) AS carried
+      FROM tlc_brand_reply o WHERE o.kind = 'ANSWER' AND o.state IN ${OPEN} AND COALESCE(o.draft_body, '') <> '' AND (?1 IS NULL OR o.deal_id = ?1) AND ${newerThanAnswered("o")}
+      ORDER BY o.received_at LIMIT 20`).bind(dealId).all<{ id: string; deal_id: string; carried: number }>()).results ?? [];
+  for (const r of rows) {
+    if (!(await isPlanDeal(env, r.deal_id))) continue;
+    if (r.carried) {
+      await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'CLOSED', send_retry_due = NULL, held_reason = ?2 WHERE id = ?1 AND state IN ${OPEN}`).bind(r.id, ANSWERED_TOGETHER).run();
+      continue;
+    }
+    await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'DRAFTED', draft_body = '', attachments_json = NULL, wren_answer_json = NULL, answer_kinds = NULL, notice_ref = NULL,
+        approved_by_json = NULL, inputs_json = NULL, send_retry_due = NULL, send_tries = 0, draft_card_id = NULL, held_reason = ?2 WHERE id = ?1 AND state IN ${OPEN}`).bind(r.id, WREN_WRITING).run();
+    await fileSponsorDraft(env, r.deal_id);
+  }
+}
+
+/** Replies no card is writing: one that could not be filed, one left behind by a finished card, or one held before Wren wrote answers. */
 export async function sweepSponsorDrafts(env: Env): Promise<void> {
-  const rows = (await env.WP_OS_DB.prepare(`SELECT DISTINCT deal_id FROM tlc_brand_reply WHERE ${PENDING} AND category_call IS NOT NULL AND draft_card_id IS NULL LIMIT 20`)
+  await returnOutrunAnswers(env);
+  const rows = (await env.WP_OS_DB.prepare(`SELECT DISTINCT deal_id FROM tlc_brand_reply WHERE ${PENDING} AND category_call IS NOT NULL
+        AND (draft_card_id IS NULL OR draft_card_id IN (SELECT id FROM work_card WHERE state IN ('DONE','CANCELLED'))) LIMIT 20`)
     .all<{ deal_id: string }>()).results ?? [];
   for (const { deal_id } of rows) await fileSponsorDraft(env, deal_id);
 }
@@ -123,7 +153,7 @@ async function draftPrompt(env: Env, deal: TlcDealRow, partner: string, refused:
   ].filter(Boolean).join("\n\n");
 }
 
-interface TurnState { tries: number; newest: string; refused: string | null }
+interface TurnState { tries: number; newest: string; seen: string; refused: string | null }
 
 async function finishCard(env: Env, cardId: string): Promise<SessionOutcome> {
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE', next_action = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1").bind(cardId).run();
@@ -143,7 +173,7 @@ async function park(env: Env, card: SessionCard, row: PartnerSessionRow, dealId:
   }
   const spec = localJobKind(PARTNER_SESSION_KIND)!;
   const phase = spec.phases.SESSION!;
-  const state: TurnState = { tries, newest: newest.id, refused };
+  const state: TurnState = { tries, newest: newest.id, seen: await newestOfTheirs(env, dealId), refused };
   const runId = await parkRun(env, {
     seat: "claude_code",
     purpose: `${chief.employee.name} sponsor answer draft`,
@@ -204,7 +234,7 @@ export async function runSponsorDraftCard(env: Env, card: SessionCard, row: Part
 
 function turnState(run: SeatRunRow): TurnState {
   const state = (JSON.parse(run.job_json ?? "{}") as { draft_state?: Partial<TurnState> }).draft_state;
-  return { tries: state?.tries ?? 1, newest: state?.newest ?? "", refused: state?.refused ?? null };
+  return { tries: state?.tries ?? 1, newest: state?.newest ?? "", seen: state?.seen ?? "", refused: state?.refused ?? null };
 }
 
 async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId: string, run: SeatRunRow, now: Date): Promise<SessionOutcome> {
@@ -223,6 +253,7 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
     return parked.parked ? started : running(parked.reason);
   };
   // They wrote again while Wren was writing: one answer to the whole thread, not to the older half of it.
+  const wroteSince = async () => (await newestOfTheirs(env, dealId)) > state.seen;
   if (newest.id !== state.newest) return again(1, null);
 
   const read = run.status === "REPORTED" ? readPartnerSessionReport(run.output_text) : { report: null, problem: run.error ?? `the run ended ${run.status}` };
@@ -250,7 +281,7 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
   const body = taken?.body ?? answer;
   let attachments: string | null = null;
   const unsheeted = { id: newest.id, deal_id: dealId, kind: "ANSWER", draft_body: body, attachments_json: null };
-  let refusal = taken ? null : await planSendRefusal(env, unsheeted, { oneYes: true });
+  let refusal = taken ? null : await planSendRefusal(env, unsheeted, { oneYes: true, writing: true });
   let noSheet: string | null = null;
   if (refusal === NO_SHEET) {
     const stored = new Map(((await env.WP_OS_DB.prepare("SELECT slot, body FROM tlc_words WHERE deal_id = ?1").bind(dealId).all<{ slot: string; body: string }>()).results ?? []).map((w) => [w.slot, w.body]));
@@ -258,7 +289,7 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
     if (typeof sheet === "string") noSheet = sheet;
     else attachments = JSON.stringify([sheet]);
     // The words are checked whether or not the sheet could be made: a failed render must not let them through unread.
-    refusal = await planSendRefusal(env, { ...unsheeted, attachments_json: attachments }, { oneYes: true, sheetAside: true });
+    refusal = await planSendRefusal(env, { ...unsheeted, attachments_json: attachments }, { oneYes: true, sheetAside: true, writing: true });
   }
   if (refusal && !state.refused) return again(state.tries, refusal);
 
@@ -267,10 +298,15 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
       : noSheet ? `Wren's answer is written, but the one-page sheet could not be made: ${noSheet}. It cannot go without it.`
         : "Wren's answer is written. It goes only on approval.");
   const written = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET draft_body = ?2, attachments_json = ?3, held_reason = ?4, wren_answer_json = ?5, state = 'DRAFTED', notice_ref = NULL,
-      approved_by_json = NULL WHERE id = ?1 AND ${PENDING}`)
-    .bind(newest.id, body.slice(0, 8000), attachments, held.slice(0, 900), output?.ok ? JSON.stringify({ read: output.value.read.slice(0, 1200), why: output.value.why.slice(0, 600), body: body.slice(0, 8000) }) : null).run();
-  if (!written.meta.changes) return finishCard(env, card.id);
-  await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'CLOSED', held_reason = ?2 WHERE deal_id = ?1 AND id <> ?3 AND ${PENDING}`).bind(dealId, ANSWERED_TOGETHER, newest.id).run();
+      approved_by_json = NULL WHERE id = ?1 AND ${PENDING}
+      AND NOT EXISTS (SELECT 1 FROM tlc_brand_reply n WHERE n.deal_id = ?6 AND n.intent <> 'AUTO_REPLY' AND n.received_at > ?7)`)
+    .bind(newest.id, body.slice(0, 8000), attachments, held.slice(0, 900), output?.ok ? JSON.stringify({ read: output.value.read.slice(0, 1200), why: output.value.why.slice(0, 600), body: body.slice(0, 8000), seen: state.seen }) : null,
+      dealId, state.seen).run();
+  // They wrote while the sheet was being made: it is written again, to the whole thread.
+  if (!written.meta.changes) return await wroteSince() ? again(1, null) : finishCard(env, card.id);
+  // Only the messages this answer was written to are closed into it; one that landed since stays waiting.
+  await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET state = 'CLOSED', held_reason = ?2 WHERE id IN (SELECT value FROM json_each(?1)) AND ${PENDING}`)
+    .bind(JSON.stringify(replies.slice(1).map((r) => r.id)), ANSWERED_TOGETHER).run();
   await appendEvent(env, { eventType: "tlc.brand_reply_answer_written", actorType: "ai_employee", actorId: WREN, objectType: "tlc_deal", objectId: dealId, firmScope: deal.firm_scope, payload: { reply_id: newest.id } });
   if (noSheet) {
     const detail = await blockCard(env, card, { reason: "tried_and_could_not_finish", detail: `the one-page sheet could not be made: ${noSheet}`.slice(0, 300), trying: card.title, employee: "Wren" });
