@@ -49,6 +49,11 @@
       "required": false,
       "purpose": "Hash of src, migrations, wrangler.toml and package-lock.json at the deployed commit, set by scripts/deploy/production.mjs. A card a Worker-side fault stopped is retried only when it changes. Unset means such a card is not retried."
     },
+    "WP_OS_SIX_BRANDS_PASSED": {
+      "kind": "var",
+      "required": false,
+      "purpose": "The code hash (as WP_OS_WORKER_CODE) that the six made-up brand test passed on, set by scripts/deploy/production.mjs only on a pass. Unless it equals WP_OS_WORKER_CODE, every sponsor send is refused."
+    },
     "AI": {
       "kind": "binding",
       "required": false,

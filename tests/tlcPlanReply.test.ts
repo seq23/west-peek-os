@@ -1165,6 +1165,15 @@ describe("Wren writes the answer, and it waits for approval", () => {
     expect(await planSendRefusal(env, { id: after.id, deal_id: b.id, kind: "ANSWER", draft_body: after.draft_body, attachments_json: after.attachments_json })).toBeNull();
   });
 
+  it("sends an outrun answer back to Wren on a row stored with no category call, which no later pass would pick up", async () => {
+    const { b, d, card } = await turn("Nocall");
+    await sql("UPDATE tlc_brand_reply SET category_call = NULL WHERE id = ?1", d.id).run();
+    await theyNote(d.id, "No need to reply, but we are a team of two now.");
+    await sweepSponsorDrafts(env);
+    expect((await state(b.id))[0]).toMatchObject({ held_reason: WREN_WRITING });
+    expect((await started(b.id)).id).not.toBe(card.id);
+  });
+
   it("does not let an approved answer retry once they have written again", async () => {
     const { b, d } = await turn("Retrynever");
     await set("brand_send", "off");
