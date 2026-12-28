@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { EffectError, executeExternalEffect } from "../src/worker/effects/executor";
 import type { Env } from "../src/worker/env";
+import { PARTNER_EMAILS } from "../src/shared/registry/partners";
 
 /*
  * THE SEND DOOR TRIES A REQUEST ONCE (28 Dec 2026), and a partner-Gmail send whose answer was lost is never handed to a
@@ -49,7 +50,7 @@ beforeEach(() => {
 async function request(): Promise<string> {
   const id = `eer_once_${++n}`;
   await db.db.prepare(`INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id)
-    VALUES (?1, 'email.send', 'sequoia@westpeek.ventures', '{"subject":"Hello","text":"Hello"}', 'HUMAN', 'fu_sequoia_taylor')`).bind(id).run();
+    VALUES (?1, 'email.send', ?2, '{"subject":"Hello","text":"Hello"}', 'HUMAN', 'fu_sequoia_taylor')`).bind(id, PARTNER_EMAILS[0]).run();
   return id;
 }
 const send = (id: string) => executeExternalEffect(env, human, id, "apc_once").then(() => null, (e: unknown) => e as EffectError);
