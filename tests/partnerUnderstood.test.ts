@@ -6,7 +6,7 @@ import { handleInboundEmail } from "../src/worker/effects/inboundEmail";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../src/shared/intake/emailTriggers";
 import { claimNextCard, sweepOnce } from "../src/worker/services/workSweep";
-import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, sentencesOf, structuredAsks, type SeatRead } from "../src/worker/services/partnerUnderstood";
+import { raiseUnacknowledgedMail, sendUnderstoodReplies, parseUnderstood, briefBlockFor, sentencesOf, structuredAsks, understand, type SeatRead } from "../src/worker/services/partnerUnderstood";
 import type { Env } from "../src/worker/env";
 
 /**
@@ -230,6 +230,23 @@ describe("an ask keeps the heading it stands under (27 Dec 2026)", () => {
     expect(sentencesOf(WORDS)).toEqual(expect.arrayContaining(["Remove: Approval step", "Remove: Totals line"]));
     // A one-word item is a whole ask once its heading says what to do with it.
     expect(sentencesOf("Remove:\n- Logo\n- Footer")).toEqual(["Remove: Logo", "Remove: Footer"]);
+  });
+
+  it("tries past empty reads of numbered mail and keeps an explicit hold in fallback", async () => {
+    const hold = "Do not write to the caterer.";
+    const written = `1. Update the picnic list.\n2. Check the rain plan.\n\n${hold}`;
+    const empty = vi.fn(async () => ({
+      ok: true, detail: "synthetic read", text: firstRead({ none: false, asks: [], holds: [], questions: [] }),
+    }));
+    const input = { subject: "Picnic", written, employeeId: null, firmScope: "west-peek" };
+    const next = vi.fn(async () => ({ ok: true, detail: "synthetic read", text: firstRead({ holds: [hold] }) }));
+    const recovered = await understand(env, { ...input, read: [{ name: "first", read: empty }, { name: "next", read: next }] });
+    expect(next).toHaveBeenCalledOnce();
+    expect(recovered).toMatchObject({ via: "MODEL", brief: { reader: "next", holds: [hold], questions: [] } });
+
+    const fallback = await understand(env, { ...input, read: [{ name: "first", read: empty }, { name: "next", read: empty }] });
+    expect(empty).toHaveBeenCalledTimes(3);
+    expect(fallback).toMatchObject({ via: "STRUCTURE", readerFailed: true, brief: { holds: [hold], questions: [] } });
   });
 });
 

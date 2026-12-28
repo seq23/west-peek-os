@@ -283,6 +283,7 @@ export const UNREAD_HELD_DAYS = 7;
 
 /** His holds, from his own sentences (the OS's read when no reader answered): "preview first", "nothing live", … Pure. */
 const HOLD = /\b(?:preview (?:it )?first|nothing (?:goes )?live|not live|don'?t (?:go live|publish|push|ship|deploy|merge|send)|do not (?:go live|publish|push|ship|deploy|merge|send)|hold off|wait for (?:my|me)|no (?:client|customer) names?|without (?:my |a |his |her )?(?:written )?(?:ok|okay|approval|sign-?off|consent|permission)|until I (?:say|approve|ok)|before (?:it|anything) goes live)\b/i;
+const NEGATIVE_INSTRUCTION = /^(?:please\s+)?(?:do not|don['’]t)\s+\S/i;
 /**
  * HOLDS ARE CONSTRAINTS; QUESTIONS ARE QUESTIONS (15 Nov 2026). The word lists' read, used only when no model answered
  * (22 Nov 2026): a line that asks, wonders or leaves something open ("is still open", "let's clarify", a "?") is a
@@ -312,7 +313,7 @@ export function holdsOf(words: string): string[] {
   return unwrapped(words)
     .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
     .map((s) => s.replace(/^[\s\-–—•*]+|\s+$/g, "").replace(/^\d+[.)]\s+/, "").replace(/\s+/g, " "))
-    .filter((s) => HOLD.test(s) && !isQuestionShaped(s));
+    .filter((s) => (HOLD.test(s) || NEGATIVE_INSTRUCTION.test(s)) && !isQuestionShaped(s));
 }
 
 const norm = (s: string): string => s.toLowerCase().replace(/[“”"'‘’`]/g, "").replace(/\s+/g, " ").trim().replace(/^[\s\-–—•*:.,;!?]+|[\s\-–—•*:.,;!?]+$/g, "");
@@ -675,19 +676,21 @@ export async function understand(
       const out = await r.read(env, { prompt: understoodPrompt(input.subject, written, fileNames, input.known ?? "", input.today, input.wrote), firmScope: input.firmScope, employeeId: input.employeeId, purpose: "the Got it reply to a partner's email: his asks in his words", output: UNDERSTOOD_OUTPUT, from: input.from ?? null, ...(input.dryRun ? { dryRun: true } : {}) });
       runIds.push(...(out.earlierRunIds ?? []));
       if (out.runId) runIds.push(out.runId);
-      readersTried.push(`${r.name}: ${out.ok ? "read it" : out.out ? `out (${out.detail.slice(0, 120)})` : `failed (${out.detail.slice(0, 120)})`}`);
       if (!out.ok) {
+        readersTried.push(`${r.name}: ${out.out ? "out" : "failed"} (${out.detail.slice(0, 120)})`);
         if (!out.out) readerFailed = true;
         // A firm in LOCAL or LOCKDOWN privacy has no model reader at all: asking the next one would only say so again.
         if (out.out && /no model reader in this privacy mode/.test(out.detail)) break;
         continue;
       }
       const p = parseUnderstood(out.text, written, fileNames);
-      if (p.none || p.asks.length || structured) {
+      if (p.none || p.asks.length || (structured && (p.holds.length || p.questions.length))) {
+        readersTried.push(`${r.name}: read it`);
         parsed = p;
         reader = out.reader ?? r.name;
         break;
       }
+      readersTried.push(`${r.name}: no usable reading`);
       readerFailed = true;
     }
   }

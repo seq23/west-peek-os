@@ -195,11 +195,16 @@ const given = (v: string | null | undefined): string | null => {
 
 type ReplyRead = typeof REPLY_INTENT_OUTPUT extends StructuredOutput<infer T> ? T : never;
 
+/** A shaped answer can explicitly say the reader did not do the work. That is a failed read. */
+function declinedClassification(read: ReplyRead): boolean {
+  return read.intent === "NOTHING" && /^(?:no classification (?:was )?performed\b|I (?:did not|could not|cannot) (?:classify|read)\b)/i.test(read.reason.trim());
+}
+
 /** The checked answer, read as fields. Anything unreadable is a CONTINUE with the words carried. */
 export function parseReplyIntent(outputText: string | null | undefined, text: string): Omit<ReplyIntent, "aiRunId"> {
   const out = (outputText ?? "").trim();
   const read = readStructured(REPLY_INTENT_OUTPUT, out);
-  if (!read) {
+  if (!read || declinedClassification(read)) {
     const words = text.trim().slice(0, PARTNER_ANSWER_MAX) || null;
     return { kind: "CONTINUE", changes: words, question: null, reading: { kind: "ANSWERS", text: text.trim() }, approves: false, source: "FALLBACK", door: null, seat: null, nothing: false, reason: out ? `could not read the intent — carried on with the words as instructions. Raw: "${out.slice(0, 120)}"` : "the reader returned nothing — carried on with the words as instructions" };
   }
@@ -271,6 +276,7 @@ export function partnerWordsPrompt(input: PartnerWordsInput, known = ""): string
     "QUESTION — they ask something and want an answer in words (may also carry instructions; put those in changes).\n" +
     "STOP — an explicit stop, hold, or \"don't\": nothing should be built or landed now.\n" +
     "NOTHING — thanks, banter or an acknowledgment with nothing to do and nothing to answer.\n" +
+    "If you could not read the words, report that in reason as \"No classification was performed.\" Do not guess at their intent.\n" +
     "Bias hard toward CONTINUE. STOP only when the words plainly say to hold. QUESTION only for a real question that needs an answer.\n\n" +
     "landNow is set only when they tell us now to put work live (\"land it now\", \"ship the shut-off now\"); part is their words for the one part they mean, null when they mean all of it. Asking when, asking for a preview, or \"once X, ship it\" is not landNow.\n\n" +
     "2. door, where the work goes:\n" +
@@ -332,8 +338,9 @@ export function replyReaderOver(readers: readonly Reader[]): ReplyIntentReader {
         .catch((err: unknown) => ({ ok: false, text: "", detail: err instanceof Error ? err.message : String(err), runId: null, out: false }) as Awaited<ReturnType<Reader["read"]>>);
       if (out.runId) lastRun = out.runId;
       const read = out.ok ? (readStructured(output, out.text) as (ReplyRead & { first_read?: unknown }) | null) : null;
-      tried.push(`${r.name}: ${read ? "read it" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
-      if (read) {
+      const declined = read && declinedClassification(read);
+      tried.push(`${r.name}: ${declined ? "did not classify" : read ? "read it" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
+      if (read && !declined) {
         const intent = fromReader(read, input.text);
         const firstRead = input.firstRead && read.first_read ? { words: input.firstRead.words, text: JSON.stringify(read.first_read), reader: out.reader ?? r.name, runId: out.runId ?? null } : null;
         return { ...intent, chief: (out.chief as ChiefId | null | undefined) ?? null, ...(firstRead ? { firstRead } : {}), aiRunId: out.runId ?? null, reason: `${out.reader ?? r.name}: ${intent.reason}`.slice(0, 400) };

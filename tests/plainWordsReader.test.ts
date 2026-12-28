@@ -4,7 +4,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import { openAssignmentCard } from "../src/worker/services/dealIntake";
 import { EMAILED_TASK_LIMITS } from "../src/shared/intake/partnerAuthority";
-import { defaultReadReplyIntent, parseReplyIntent, type ReplyIntentReader } from "../src/worker/services/replyIntent";
+import { defaultReadReplyIntent, parseReplyIntent, replyReaderOver, type ReplyIntentReader } from "../src/worker/services/replyIntent";
 import { defaultClassifyActionability } from "../src/worker/services/webPropertyChange";
 
 /**
@@ -59,6 +59,28 @@ describe("the reader never reaches a free or training route", () => {
 });
 
 describe("a new email goes to the desk its words name", () => {
+  it("tries the next reader when NOTHING explicitly reports that no classification was performed", async () => {
+    const raw = "Take the picnic row off your list. Do not write to the caterer.";
+    const declined = replyIntent({ intent: "NOTHING", reason: "No classification was performed." });
+    const next = vi.fn(async () => ({
+      ok: true as const,
+      text: replyIntent({ intent: "STOP", reason: "The partner explicitly says to hold." }),
+      detail: "synthetic read",
+      runId: "synthetic_stop",
+    }));
+    const readWords = replyReaderOver([
+      { name: "first", read: async () => ({ ok: true, detail: "synthetic read", text: declined, runId: "synthetic_decline" }) },
+      { name: "next", read: next },
+    ]);
+    const chief = await openAssignmentCard(env, {
+      subject: "Picnic hold", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw,
+      limits: EMAILED_TASK_LIMITS, emlKey: null, readWords,
+    });
+    expect(next).toHaveBeenCalledOnce();
+    expect((await cardsFrom(chief))[0]!.state).not.toBe("DONE");
+    expect(parseReplyIntent(declined, raw)).toMatchObject({ source: "FALLBACK", nothing: false, changes: raw });
+  });
+
   it("work for a named employee is handed straight to them: one card, the chief's closed, the asker kept", async () => {
     const chief = await openAssignmentCard(env, { subject: "Find me fintech seed deals", partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: "Can you pull together five fintech seed companies in the Southeast worth a look?", limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: read("ROUTE", "Wyatt") });
     const cards = await cardsFrom(chief);

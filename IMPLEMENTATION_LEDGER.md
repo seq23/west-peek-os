@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Partner intake retries unusable reader answers (2026-12-27)
+
+- A reply reader that returns `NOTHING` while explicitly reporting that it did not classify the message is passed over.
+- A numbered email still needs a usable model reading. After empty reads, the written list is kept and explicit negative
+  instructions are preserved as holds.
+- PROVEN in local synthetic reader probes with each fix removed and restored. UNPROVEN on live partner intake.
+
 ## Chief sessions pick up work after the workspace tool limit (2026-12-27)
 
 - An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
