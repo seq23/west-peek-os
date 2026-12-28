@@ -7,13 +7,13 @@ permissions:
   contents: read
 jobs:
   bench:
-    name: bench ${{ matrix.set }}
+    name: how long to the sender, ${{ matrix.workers }} workers
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        set: [serial, parallel]
+        workers: [2, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,32 +21,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: bench
+      - name: the failed shard's files, three times
         env:
           NO_COLOR: "1"
-          SET: ${{ matrix.set }}
+          WORKERS: ${{ matrix.workers }}
         run: |
           set -uo pipefail
-          nproc; free -g; df -h /tmp /dev/shm; cat /proc/sys/net/ipv4/ip_local_port_range
-          files="$(node scripts/ci/shard-tests.mjs --shard 8/20)"
-          one() {
-            name="$1"; shift
-            start=$(date +%s)
-            # shellcheck disable=SC2086
-            "$@" $files > "$RUNNER_TEMP/$name.log" 2>&1
-            rc=$?
-            echo "BENCH $SET $name rc=$rc secs=$(( $(date +%s) - start ))"
-            grep -E "Test Files|      Tests |Duration|EADDRNOTAVAIL|FAIL " "$RUNNER_TEMP/$name.log" | head -12
-          }
-          mkdir -p /dev/shm/t
-          if [ "$SET" = serial ]; then
-            one serial-disk npx vitest run --no-file-parallelism
-            one serial-ram env TMPDIR=/dev/shm/t npx vitest run --no-file-parallelism
-          else
-            one two-disk npx vitest run --maxWorkers=2 --minWorkers=1
-            one two-ram env TMPDIR=/dev/shm/t npx vitest run --maxWorkers=2 --minWorkers=1
-            sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
-            one four-disk npx vitest run --maxWorkers=4 --minWorkers=1
-            one four-ram env TMPDIR=/dev/shm/t npx vitest run --maxWorkers=4 --minWorkers=1
-          fi
-          du -sh /dev/shm/t
+          sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
+          for round in 1 2 3; do
+            # shellcheck disable=SC2046
+            npx vitest run --maxWorkers="$WORKERS" --minWorkers=1 $(cat bench-files.txt) > "$RUNNER_TEMP/r.log" 2>&1
+            echo "ROUND $round workers=$WORKERS rc=$?"
+            grep -E "PROBE|Test Files|      Tests |Duration|the first send| × " "$RUNNER_TEMP/r.log" | head -12
+          done

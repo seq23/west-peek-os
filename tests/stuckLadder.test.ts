@@ -231,13 +231,19 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
     const mail = globalThis.fetch;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
+    let atTheSender!: () => void;
+    const inFlight = new Promise<"in flight">((resolve) => { atTheSender = () => resolve("in flight"); });
     let calls = 0;
     vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url).includes("api.resend.com") && calls++ === 0) await gate;
+      if (String(url).includes("api.resend.com") && calls++ === 0) { atTheSender(); await gate; }
       return mail(url, init);
     });
+    const started = Date.now();
+    void inFlight.then(() => process.stdout.write(`PROBE reached the sender after ${Date.now() - started} ms\n`));
     const first = sendHeldStuckAlarms(env, at(AFTER_WREN));
-    await vi.waitFor(() => expect(calls, "the first send is in flight").toBe(1));
+    // Wait for the send itself, not a guess about the machine: the path to the sender is many database reads, and
+    // vi.waitFor's 1 second ran out on a busy runner (28 Dec 2026). A call that ends without reaching it says so.
+    expect(await Promise.race([inFlight, first]), "the first send is in flight").toBe("in flight");
     await sendHeldStuckAlarms(env, at(AFTER_WREN + MINUTE));
     release();
     await first;
