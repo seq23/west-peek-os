@@ -24,6 +24,7 @@ import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { personaPrompt } from "../../shared/registry/aiEmployeePersonas";
 import { partnerByName, type Partner } from "../../shared/registry/partners";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
+import { PARTNER_ANSWER_MAX } from "../../shared/work/blocks";
 import {
   addDays,
   central,
@@ -145,7 +146,7 @@ async function writeSwitch(env: Env, chiefId: string, kind: string, on: boolean,
 
 async function markUnread(env: Env, chiefId: string, words: string | null): Promise<void> {
   await env.WP_OS_DB.prepare("UPDATE chief_look_ahead_switch SET unread_reply = ?2 WHERE chief_id = ?1 AND kind = '*'")
-    .bind(chiefId, words === null ? null : words.slice(0, 2000))
+    .bind(chiefId, words === null ? null : words.slice(0, PARTNER_ANSWER_MAX))
     .run();
 }
 
