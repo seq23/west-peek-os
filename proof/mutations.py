@@ -9,7 +9,9 @@ def run(test_file, name):
     p = subprocess.run(["node_modules/.bin/vitest", "run", test_file] + (["-t", name] if name else []), cwd=root, capture_output=True, text=True)
     out = p.stdout + p.stderr
     keep = [l.strip() for l in out.splitlines() if ("PROBE" in l or l.strip().startswith(("Tests ", "→", "AssertionError", "× ")))]
-    return p.returncode, keep[:12]
+    lines = out.splitlines()
+    mine = [lines[i + n].strip() for i, l in enumerate(lines) if "×" in l and "end to end" in l for n in (0, 1)]
+    return p.returncode, mine or keep[:4]
 
 
 def mutate(label, path, old, new, test_file, name, count=1):
@@ -50,4 +52,4 @@ mutate("seats: the run is never parked for Codex (switch left off)", "tests/subs
        "    await backupSwitch(true);\n    const stub = failingVendor();", "    await backupSwitch(false);\n    const stub = failingVendor();",
        "tests/subscriptionSeats.test.ts", "an exhausted Claude Code is never parked")
 mutate("meet: the join never records LISTENING", "src/worker/services/meetLive.ts",
-       "meet_live_listening", "meet_live_listening_x", "tests/meetLive.test.ts", "", -1)
+       ", \"meet_live_listening\", ", ", \"meet_live_joining\", ", "tests/meetLive.test.ts", "", -1)
