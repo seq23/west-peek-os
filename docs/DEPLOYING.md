@@ -41,7 +41,9 @@ not just fail, it sends you looking somewhere else.
 
 1. **Apply migrations** against the remote D1.
 2. **Verify none are pending.** The step a human skips.
-3. **Build and deploy** — `vite build`, then `wrangler deploy`.
+3. **Build and deploy** — `vite build`, the six-brand recorded-reply test (`tests/tlcSixBrands.test.ts`), then
+   `wrangler deploy`. A failed six-brand test does not stop the deploy: it deploys without the stamp that lets
+   sponsor email leave.
 4. **Verify the Worker answers.** A 302 is correct: that is Cloudflare Access redirecting.
 
 Migrations run **before** the code, because the reverse ships code against tables that do not exist

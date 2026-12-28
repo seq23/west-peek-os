@@ -88,6 +88,8 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   "anything else" topic always waits; no model reading means it waits. **Wren writes the answer (28 Dec 2026,
   `src/worker/services/tlcWrenAnswer.ts`):** a draft-only turn on West Peek's Claude; see docs/OPERATIONS.md.
   **Not built:** pitches or follow-ups without her yes.
+  Sponsor email leaves only from code that passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy
+  runs it and stamps the Worker (`docs/OPERATIONS.md`).
   TLC brand emails are ON by default (owner, 25 Dec 2026): a partner turns them off by emailing Wren. TLC hands-off
   mode (`src/shared/tlc/handsOff.ts`) stays off until the owner switches it on.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads
