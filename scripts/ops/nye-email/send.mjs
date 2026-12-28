@@ -64,6 +64,7 @@ async function main([mode, arg, extra]) {
       approval: readJson("approval.json", null),
       test: readJson("test.json", null),
       look: extra ? readJson("bounce-look.json") : null,
+      partners,
       ledger: fileLedger(),
       api,
       sleep: sleepMs,

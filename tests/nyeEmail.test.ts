@@ -254,7 +254,7 @@ describe("restarting after a partner looked at a bounce stop", () => {
   // 150 of the 250 are at good.com and none bounced; 5 of the 100 at bad.com did, which is exactly the 2% stop.
   const list = Array.from({ length: 1500 }, (_, i) => ({ email: `p${String(i).padStart(4, "0")}@${i % 5 < 3 ? "good.com" : "bad.com"}`, first: "Jo", group: "qc", updated: "2026-08-22" }));
   const audience = { kind: "network", people: list };
-  const LOOK = { onlyHost: "good.com", sent: 250, bounced: 5, quote: "yes, send the rest", from: "sequoia@example.com", at: "2026-12-28T17:50:00Z" };
+  const LOOK = { onlyHost: "good.com", sent: 250, bounced: 5, quote: "yes, send the rest", from: SCOOTER, at: new Date(T0 + 60_000).toISOString() };
   const number = (email: string) => Number(email.slice(1, 5));
   const stopped = async () => {
     const w = world();
@@ -274,7 +274,7 @@ describe("restarting after a partner looked at a bounce stop", () => {
 
   it("finishes the wave with that host's addresses only, nobody twice", async () => {
     const { w, ledger } = await stopped();
-    await expect(wave(1, w, ledger, { audience, look: LOOK })).resolves.toBe(1000);
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).resolves.toBe(1000);
     expect(after(w).length).toBe(750);
     expect(after(w).filter((e) => !e.endsWith("@good.com"))).toEqual([]);
     expect(new Set(w.state.posts.flatMap((p) => p.to)).size).toBe(1000);
@@ -283,36 +283,60 @@ describe("restarting after a partner looked at a bounce stop", () => {
   it("stops again on the ordinary limit, and the same look does not pass it twice", async () => {
     const { w, ledger } = await stopped();
     w.state.outcome = (email) => (number(email) % 20 === 0 ? "bounced" : "delivered");
-    await expect(wave(1, w, ledger, { audience, look: LOOK })).rejects.toThrow("BOUNCES");
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).rejects.toThrow("BOUNCES");
     expect(after(w).length).toBe(250);
-    await expect(wave(1, w, ledger, { audience, look: LOOK })).rejects.toThrow("BOUNCES");
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).rejects.toThrow("LOOK");
+    await expect(wave(1, w, ledger, { audience })).rejects.toThrow("BOUNCES");
     expect(after(w).length).toBe(250);
   });
 
-  it("keeps to that host when a run is picked up later, and stops when none are left", async () => {
+  it("keeps to that host on every later run, with no look asked for: after a crash, and in the next wave", async () => {
     const { w, ledger } = await stopped();
     w.state.failPost = w.state.posts.length + 4;
-    await expect(wave(1, w, ledger, { audience, look: LOOK })).rejects.toThrow("socket hang up");
-    await wave(1, w, ledger, { audience, look: LOOK });
-    await expect(wave(2, w, ledger, { audience, look: LOOK, now: () => T0 + WAVE_GAP_MS })).rejects.toThrow("HOST_DONE");
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).rejects.toThrow("socket hang up");
+    // Someone in the lost call opts out: that call is dropped, and the wave still closes.
+    w.state.optOut.add(w.state.posts.at(-1)!.to[0]!);
+    await wave(1, w, ledger, { audience });
+    await expect(wave(2, w, ledger, { audience, now: () => T0 + WAVE_GAP_MS })).rejects.toThrow("HOST_DONE");
     expect(after(w).filter((e) => !e.endsWith("@good.com"))).toEqual([]);
+    expect(ledgerState(ledger.records()).done.has(2)).toBe(false);
+  });
+
+  it("never replays an unconfirmed call that holds another host", async () => {
+    const { w, ledger } = await stopped();
+    const lost = list.slice(300, 310).map((p) => p.email);
+    ledger.saveCall("lost", lost.map((to) => ({ to: [to] })));
+    ledger.append({ t: "intent", key: "lost", wave: 1, emails: lost, at: new Date(T0).toISOString() });
+    await wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK });
+    expect(after(w).filter((e) => !e.endsWith("@good.com") || lost.includes(e))).toEqual([]);
   });
 
   it.each([
     ["no partner's words", { quote: " " }],
+    ["not a partner", { from: "stranger@example.com" }],
+    ["no real time", { at: "x" }],
+    ["a yes from before the mail went", { at: "2020-01-01T00:00:00Z" }],
+    ["no host", { onlyHost: "" }],
     ["the bounces changed since", { bounced: 4 }],
     ["the host that bounced", { onlyHost: "bad.com" }],
     ["a host never tried", { onlyHost: "new.com" }],
   ])("refuses the look: %s", async (_what, change) => {
     const { w, ledger } = await stopped();
-    await expect(wave(1, w, ledger, { audience, look: { ...LOOK, ...change } })).rejects.toThrow("LOOK");
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: { ...LOOK, ...change } })).rejects.toThrow("LOOK");
+    expect(after(w)).toEqual([]);
+  });
+
+  it("waits when Resend has not said what happened to a fifth of the mail", async () => {
+    const { w, ledger } = await stopped();
+    for (let i = 100; i < 160; i++) w.state.events.set(`id-${list[i]!.email}`, "sent");
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).rejects.toThrow("UNKNOWN_DELIVERY");
     expect(after(w)).toEqual([]);
   });
 
   it("never passes a complaint", async () => {
     const { w, ledger } = await stopped();
     w.state.events.set("id-p0000@good.com", "complained");
-    await expect(wave(1, w, ledger, { audience, look: LOOK })).rejects.toThrow("COMPLAINTS");
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).rejects.toThrow("COMPLAINTS");
     expect(after(w)).toEqual([]);
   });
 });
