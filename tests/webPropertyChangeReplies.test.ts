@@ -1448,6 +1448,24 @@ describe("a partner's reply is permission to continue (owner, 27 Sep 2026)", () 
     expect(said).not.toMatch(/told it is still open|by email on the card's thread/);
   });
 
+  it("PREVIEW: an answer waiting for approval is recorded as waiting, never as a failed email (27 Dec 2026)", async () => {
+    await ageEarlierCards();
+    const q = await atPreview("preview Q8 waiting");
+    // The dial is append-only and versioned: each move is the next version.
+    const dial = (id: string, on: 0 | 1) =>
+      env.WP_OS_DB.prepare("INSERT INTO email_preview_preference (id, version_no, preview_all_partner_emails, set_by, firm_scope) SELECT ?1, COALESCE(MAX(version_no), 0) + 1, ?2, 'fu_sequoia_taylor', 'west-peek' FROM email_preview_preference WHERE firm_scope = 'west-peek'").bind(id, on).run();
+    await dial("epp_mid_on", 1);
+    try {
+      await replyFrom(SCOOTER, "How would you recognise a returning visitor, for certain?", await q.token());
+      await tickFor(q.id);
+    } finally {
+      await dial("epp_mid_off", 0);
+    }
+    const said = String((await card(q.id)).description);
+    expect(said).toContain("(waiting for approval before it is emailed)");
+    expect(said).not.toContain("the email did not go");
+  });
+
   it("PREVIEW: a question riding on changes is answered by email AND the rebuild is queued, never one without the other (18 Nov 2026)", async () => {
     const q = await atPreview("preview Q3");
     const before = sent.length;

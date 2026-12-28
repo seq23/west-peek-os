@@ -1565,7 +1565,7 @@ export async function sweepOnce(
     blogHelp?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     artifact?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
     partnerMessage?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; detail: string }>;
-    webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; detail: string }>;
+    webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; answerOwed?: boolean; detail: string }>;
     partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; asksToTell?: string; stoppedReply?: { text: string; asker: string }; waitUntil?: string; detail: string }>;
   } = {},
   options: { leaseRenewMs?: number; housekeeping?: boolean } = {},
@@ -1672,6 +1672,8 @@ export async function sweepOnce(
       const out = await run(env, card);
       finished = out.finished;
       blocked = out.blocked;
+      // No stop notice when the mail owed is the answer itself: its own retry sends it.
+      partnerTold = out.answerOwed === true;
       progressed = out.progressed;
       held = out.held === true;
       waitUntil = out.waitUntil ?? null;

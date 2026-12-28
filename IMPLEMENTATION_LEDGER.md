@@ -8999,3 +8999,15 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
 - Not changed: card states, who is mailed and when. No new mail is sent by any of this.
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live partner reply after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+
+## A question is not closed until its answer has gone (27 Dec 2026)
+
+- Before: a partner's question whose answer email failed was closed anyway (card cancelled), so the answer was lost.
+- Now: the card stays open and the reminder sweep sends the same answer, whole, again (after 1 hour, then doubling, at
+  most 48 hours apart). The card closes when it goes. One email only; no stop notice or reminder is sent meanwhile.
+- An answer with no partner address to go to stays open for a person and is not retried.
+- An answer waiting for approval is recorded as waiting for approval, not as a failed email.
+- Two sentences that could be false ("developer has been told", "Sequoia has been told") now claim nothing.
+- PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/

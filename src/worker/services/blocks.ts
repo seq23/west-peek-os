@@ -625,6 +625,8 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
       if (!wait.released) await env.WP_OS_DB.prepare("UPDATE work_card SET block_nags = ?2, block_nag_at = ?3 WHERE id = ?1").bind(row.id, nags, nagAt(now, row.block_reason, nags)).run();
       continue;
     }
+    // An answer whose email did not go is sent again instead: it waits on nobody (27 Dec 2026).
+    if (await (await import("./webPropertyChange")).resendUnsentAnswer(env, row, now)) continue;
     const days = row.blocked_at ? Math.max(1, Math.round((now.getTime() - Date.parse(row.blocked_at)) / 86_400_000)) : 1;
     const who = await employeeName(env, row.owner_id);
     // R7 / R8 FOR EVERY KIND (6 Oct 2026): the reminder is the same three parts as the block itself,

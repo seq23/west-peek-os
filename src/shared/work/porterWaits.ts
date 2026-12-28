@@ -30,6 +30,7 @@ export type PorterWaitKind =
   | "HELD_BY_YOU"
   | "LANDING_UNCLEAR"
   | "QUESTION_NOT_A_JOB"
+  | "ANSWER_NOT_SENT"
   | "MISSING_SECRET"
   | "MAC_ASLEEP"
   | "SEAT_RESET"
@@ -49,7 +50,7 @@ export interface PorterWait {
  * The waits that ask the partner for nothing at all: no reminder email goes to him for them (23 Nov 2026, wc_59ef2d40).
  * DNS_RECORD and DRIVE_EMPTY clear themselves once HE acts, so they are not here: his reminder still goes.
  */
-export const ASKS_HIM_NOTHING: ReadonlySet<PorterWaitKind> = new Set<PorterWaitKind>(["MAC_ASLEEP", "SEAT_RESET", "MISSING_SECRET"]);
+export const ASKS_HIM_NOTHING: ReadonlySet<PorterWaitKind> = new Set<PorterWaitKind>(["MAC_ASLEEP", "SEAT_RESET", "MISSING_SECRET", "ANSWER_NOT_SENT"]);
 
 export interface PorterWaitFill {
   /** The preview URL, the key's name, the partner's own words, what was tried — whatever the kind names. */
@@ -133,6 +134,12 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
     why: `this reads like a question rather than something to build${f.why ? ` (${f.why.slice(0, 200)})` : ""}, and nobody had a confident answer`,
     clear: "reply with what you would like built, or with the answer, and it starts from there",
   }),
+  // 27 Dec 2026: an answer whose email did not go keeps the card open until a later try gets it to them.
+  ANSWER_NOT_SENT: (f) =>
+    // `what` set: there is no partner address to email, so no later try can work.
+    f.what
+      ? { waiting: "someone to pass the answer on", why: "there is an answer, and there is no partner address to email it to", clear: "reply with who should get it", selfClearing: false }
+      : { waiting: "the email with the answer to go out", why: "there is an answer, and the email carrying it did not go", clear: "nothing: the email is sent again by itself", selfClearing: true },
   /*
    * NEVER A KEY BY EMAIL FROM A PARTNER (15 Nov 2026, wc_c548d043). The preview email told Scooter to email twelve
    * `SECRET NAME=<value>` lines; his standing hold is no passwords or keys over email, either way, and they were the
