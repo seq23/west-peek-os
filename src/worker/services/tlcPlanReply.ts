@@ -201,7 +201,7 @@ const wrenWrote = async (env: Env, id: string): Promise<string | null> =>
  */
 export async function planAnswerStillWaits(
   env: Env,
-  r: PlanReplyWords & HandsOffReplyFacts & { firm_scope: string; answer_kinds: string | null; change_note: string | null },
+  r: PlanReplyWords & HandsOffReplyFacts & { id: string; firm_scope: string; answer_kinds: string | null; change_note: string | null },
 ): Promise<string | null> {
   const held = planAnswerWaitsForHer(r) ?? (r.change_note ? "you asked for a change to it" : null)
     ?? (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r)) ?? (await wrenWrote(env, r.id));
