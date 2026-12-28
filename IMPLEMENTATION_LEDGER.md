@@ -9095,6 +9095,9 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN: the tests (model and mail stubbed).
 - 28 Dec, hand read: a send that broke part way (dropped connection, 408, 409, 5xx) is kept as unknown and never written
   or sent again, and a database failure after the send no longer puts the claimed week back to be resent.
+- 28 Dec, second review: only a note still being written or ready may be held, so a sent one cannot go twice. The
+  reader is told which lines the system adds. What Wren leaves out now lives in the private setting
+  `WP_OS_WREN_NOTE_LEAVE_OUT`; until it is set her note is held and says so.
 - UNPROVEN until merged and deployed: a real Monday note written by Wren's model, read by Walker's, and received.
 - Docs: https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ·
   https://developers.cloudflare.com/d1/worker-api/prepared-statements/

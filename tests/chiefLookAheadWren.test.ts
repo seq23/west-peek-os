@@ -16,7 +16,7 @@ vi.mock("../src/worker/services/partnerUnderstood", async (original) => ({
 }));
 
 import { partnerByName } from "../src/shared/registry/partners";
-import { LOOK_AHEAD_CHIEFS, WREN_NOTE, applyNoteReply, readLookAheadSwitch, runLookAhead, runLookAheads } from "../src/worker/services/chiefLookAhead";
+import { FACTS_ARE_RECORDS, LOOK_AHEAD_CHIEFS, WREN_NOTE, applyNoteReply, readLookAheadSwitch, runLookAhead, runLookAheads } from "../src/worker/services/chiefLookAhead";
 import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequests";
 import { threadReference } from "../src/shared/email/thread";
 
@@ -52,6 +52,9 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
+// Made up: the real list is a private setting and is never written in this repo.
+const LEAVE_OUT = "anything about Project Nimbus or about Pat at Example Labs";
+
 beforeEach(async () => {
   await t.db.batch([
     t.db.prepare("DELETE FROM chief_look_ahead WHERE id <> 'cla_owner_roundup_20261226'"),
@@ -65,6 +68,7 @@ beforeEach(async () => {
   env = makeTestEnv(t.db, {
     WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_not_a_real_key",
     WP_OS_EMAIL_FROM: "os@westpeek.ventures", WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)),
+    WP_OS_WREN_NOTE_LEAVE_OUT: LEAVE_OUT,
   } as Partial<Env>);
   posted = [];
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
@@ -303,7 +307,7 @@ describe("what Wren's note is made of", () => {
     for (const line of ["Hold the venue for the spring dinner", "Waiting on the caterer quote", "Sent the recap", "Wren: Spring dinner hold (an email to a venue)", "File the annual report (due 2026-12-31)"]) {
       expect(facts()).toContain(line);
     }
-    expect(facts()).toContain("Previews and approvals waiting on her");
+    expect(facts()).toContain("Emails held for her approval");
     expect(facts()).not.toContain("Austin dinner date");
     expect(facts()).not.toContain("A Walker ask she once made");
   });
@@ -325,8 +329,42 @@ describe("what Wren's note is made of", () => {
   it("carries the owner's leave-out list to the writer and the reader", async () => {
     expect(await run()).toBe("sent");
     for (const purpose of [WRITES, READS]) {
-      for (const words of [/bank (and )?(or )?card alert/i, /Pinecone/, /302 Digital/, /chase Scooter/, /information/]) expect(asked(purpose).prompt).toMatch(words);
+      for (const words of [/bank (and )?(or )?card alert/i, /information/, LEAVE_OUT]) expect(asked(purpose).prompt).toMatch(words);
     }
+  });
+
+  it.each([["is not set", undefined], ["is blank", "  "]])("holds the note, unwritten, when her leave-out list %s", async (_name, value) => {
+    expect(await runLookAhead({ ...env, WP_OS_WREN_NOTE_LEAVE_OUT: value } as Env, MONDAY, WREN_NOTE)).toBe("held");
+    expect((await rowFor("2026-12-28"))!.reason).toBe("her leave-out list (WP_OS_WREN_NOTE_LEAVE_OUT) is not set");
+    expect(read).not.toHaveBeenCalled();
+    expect(posted).toHaveLength(0);
+  });
+
+  it("tells the reader which lines the system added, and both what a 'marked done' heading supports", async () => {
+    await ask("w3", "Sent the recap", "DONE", "2026-12-27T12:00:00.000Z");
+    expect(await run()).toBe("sent");
+    const [system, facts] = asked(READS).prompt.split("The system itself adds these lines to every note.");
+    expect(system).toBeTruthy();
+    const own = facts!.slice(0, facts!.indexOf("FACTS:"));
+    // Every line of the sent note the chief did not write: subject, greeting, the reply line, each heading, the signature.
+    for (const line of [posted[0]!.subject, "Sequoia,", posted[0]!.text.split("\n\n")[1]!, "Her asks marked done since then", "Wren"]) {
+      expect(own).toContain(`"${line}"`);
+    }
+    expect(posted[0]!.text).toContain("Her asks marked done since then");
+    for (const purpose of [WRITES, READS]) expect(asked(purpose).prompt).toContain(FACTS_ARE_RECORDS);
+  });
+
+  it("keeps an old card that is due, however many newer ones are done", async () => {
+    await card("wc_wren_olddue", "aie_wren", "OPEN", "2026-11-01T00:00:00.000Z");
+    await t.db.prepare("UPDATE work_card SET title = 'Renew the venue licence', requested_by_email = ?1, due_at = '2026-12-31T18:00:00.000Z' WHERE id = 'wc_wren_olddue'")
+      .bind(sequoia.email.toLowerCase()).run();
+    for (let i = 0; i < 61; i++) {
+      await card(`wc_wren_many${i}`, "aie_wren", "DONE", "2026-12-27T00:00:00.000Z");
+      await t.db.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(`wc_wren_many${i}`, sequoia.email.toLowerCase()).run();
+    }
+    expect(await run()).toBe("sent");
+    expect(facts()).toContain("Renew the venue licence");
+    await t.db.prepare("DELETE FROM work_card WHERE id LIKE 'wc_wren_many%' OR id = 'wc_wren_olddue'").run();
   });
 
   it.each([["her asks", "FROM chief_asks"], ["Walker's cards", "COUNT(*) AS n FROM work_card"]])(
@@ -344,6 +382,14 @@ describe("what Wren's note is made of", () => {
     expect(await run()).toBe("nothing");
     expect(read).not.toHaveBeenCalled();
     expect(posted).toHaveLength(0);
+  });
+
+  it("may name an LP her own ask already names", async () => {
+    await t.db.prepare("INSERT OR IGNORE INTO lp_record (id, legal_name, lp_type, status, created_by) VALUES ('lpr_wren', 'Quillfeather Harbor Trust', 'INSTITUTION', 'COMMITTED', 'test')").run();
+    await ask("lp1", "Send Quillfeather Harbor Trust the signed pages", "OPEN", "2026-12-27T18:00:00.000Z");
+    models({ writes: () => json({ ...NOTE, changed: ["Your Quillfeather Harbor Trust ask is open"] }) });
+    expect(await run()).toBe("sent");
+    await t.db.prepare("DELETE FROM lp_record WHERE id = 'lpr_wren'").run();
   });
 
   it("never names an LP that no mail to her carried", async () => {

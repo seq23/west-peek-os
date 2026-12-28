@@ -340,7 +340,7 @@ describe("what is waiting on him", () => {
     pulls = { "41": "open" };
     models({ walker: () => json({ ...NOTE, notLive: [`The new /nye page, waiting on your word: ${LINK}`] }) });
     expect(await runLookAhead(env, MONDAY)).toBe("sent");
-    expect(factsRead()).toContain("His cards finished since then");
+    expect(factsRead()).toContain("His cards marked done since then");
     expect(factsRead()).not.toContain("joinwestpeek.com/a");
     const line = factsRead().split("\n").find((l) => l.includes(LINK))!;
     expect(line).toContain(`your word on the preview, look here: ${LINK}`);
