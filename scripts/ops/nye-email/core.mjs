@@ -315,6 +315,18 @@ export function judgeRates(r, label) {
   return r.settled / r.n >= SETTLED_FLOOR ? "ok" : "unsettled";
 }
 
+const hostOf = (email) => low(email).split("@")[1];
+export function checkLook(look, sent, events, listed) {
+  const host = low(look.onlyHost);
+  const all = rates(sent, events, listed);
+  if (!look.quote?.trim() || !look.from || !look.at || !host) throw new Stop("LOOK", "the partner's own words, name, time and mail host are needed");
+  if (all.complained) throw new Stop("COMPLAINTS", `${all.complained} complaint(s): a look at bounces does not cover that`);
+  if (look.bounced !== all.bounced) throw new Stop("LOOK", `the look was at ${look.bounced} in ${look.sent}; it is now ${all.bounced} in ${all.n}`);
+  if (all.settled / all.n < SETTLED_FLOOR) throw new Stop("UNKNOWN_DELIVERY", "Resend has not said what happened to over a fifth of the mail");
+  const mine = rates(sent.filter((s) => hostOf(s.email) === host), events, listed);
+  if (mine.n < 100 || mine.bounced) throw new Stop("LOOK", `${host}: ${mine.bounced} bounce(s) in ${mine.n}; it needs 100 sent and none bounced`);
+}
+
 /* ---------------------------------------------------------------- the sender */
 
 export function ledgerState(records) {
@@ -339,7 +351,7 @@ export function ledgerState(records) {
  * Send one wave. `api` is the outside world: resend(), suppressions(), events(), optOuts(),
  * tokens(emails), send(messages, key). Every one of them throws rather than guess.
  */
-export async function runWave({ wave, audience, address, replyTo, scooter, approval, test, ledger, api, sleep, now = () => Date.now(), log = () => {} }) {
+export async function runWave({ wave, audience, address, replyTo, scooter, approval, test, look = null, ledger, api, sleep, now = () => Date.now(), log = () => {} }) {
   if (![1, 2, 3].includes(wave)) throw new Stop("WAVE", "the wave is 1, 2 or 3");
   if (audience?.kind !== "network" || !audience.people?.length) throw new Stop("AUDIENCE", "the list is not the cleaned network list");
   if (audience.people.some((p) => p.group !== "qc")) throw new Stop("AUDIENCE", "the list holds someone who is not a QuarantineCon sign-up");
@@ -382,7 +394,11 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     if (freePlan) throw new Stop("RESEND_PLAN", "Resend answered a send as a free plan");
   };
 
-  await gate();
+  // A partner looked at a bounce stop: only that exact stop is passed, once, and from then on only the mail host that
+  // had no bounce is mailed. Every later check, this run and the next, is the ordinary one with the ordinary limits.
+  const people = look ? audience.people.filter((p) => hostOf(p.email) === low(look.onlyHost)) : audience.people;
+  if (look && look.sent === state.sent.length) checkLook(look, state.sent, await api.events(state.sent.map((s) => s.id)), await api.suppressions());
+  else await gate();
 
   // A call that was written down but never confirmed (a crash). Same key and same body, so Resend
   // sends it once; too old, or someone in it has since opted out, and it is never sent again.
@@ -400,7 +416,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     const used = [...state.claimed.values()].filter((w) => w === wave).length;
     const room = WAVES[wave - 1] - used;
     const stop = await blocked();
-    const batch = audience.people.filter((p) => !state.claimed.has(p.email) && !stop.has(p.email)).slice(0, Math.min(BATCH, room));
+    const batch = people.filter((p) => !state.claimed.has(p.email) && !stop.has(p.email)).slice(0, Math.min(BATCH, room));
     if (!batch.length) break;
     for (let i = 0; i < batch.length; i += CALL) {
       const chunk = batch.slice(i, i + CALL);
@@ -415,6 +431,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     await sleep(PAUSE_MS);
     await gate();
   }
+  if (look && state.sent.filter((s) => s.wave === wave).length < WAVES[wave - 1]) throw new Stop("HOST_DONE", `every ${look.onlyHost} address left has gone; wave ${wave} is not full`);
   ledger.append({ t: "wave-done", wave, at: new Date(now()).toISOString() });
   return ledgerState(ledger.records()).sent.filter((s) => s.wave === wave).length;
 }

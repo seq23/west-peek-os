@@ -33,7 +33,7 @@ async function outside() {
   };
 }
 
-async function main([mode, arg]) {
+async function main([mode, arg, extra]) {
   const config = () => readJson("private.json");
   if (mode === "approve") {
     if (!arg) throw new Stop("USAGE", "send.mjs approve <file with gmailMessageId, repliedAt, from, quote>");
@@ -46,7 +46,7 @@ async function main([mode, arg]) {
     writeJson("approval.json", approval);
     return console.log(`approval recorded in ${at("approval.json")}`);
   }
-  if (mode !== "test" && !(mode === "wave" && ["1", "2", "3"].includes(arg))) throw new Stop("USAGE", "send.mjs test | approve <file> | wave <1|2|3>");
+  if (mode !== "test" && !(mode === "wave" && ["1", "2", "3"].includes(arg) && [undefined, "looked"].includes(extra))) throw new Stop("USAGE", "send.mjs test | approve <file> | wave <1|2|3> [looked]");
   const release = takeLock();
   try {
     const { address, replyTo, scooter, partners } = config();
@@ -63,6 +63,7 @@ async function main([mode, arg]) {
       scooter,
       approval: readJson("approval.json", null),
       test: readJson("test.json", null),
+      look: extra ? readJson("bounce-look.json") : null,
       ledger: fileLedger(),
       api,
       sleep: sleepMs,
