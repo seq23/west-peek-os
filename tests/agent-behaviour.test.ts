@@ -153,28 +153,32 @@ const ship = { pr: 12, words: "ship the speaker page fix", repo: "westpeek-live"
 const DRIVERS: Record<string, (chief: Chief) => Promise<void>> = {
   "unfinished-ask": async (chief) => {
     const { employee, principal } = who(chief);
-    const cardId = await openAssignmentCard(env, {
-      subject: "Two things", partnerAddress: principal.email, chiefOfStaff: employee.name as "Wren" | "Walker",
-      raw: "Write the Marlowe thank-you note. Then list the three open venue quotes.",
-      limits: EMAILED_TASK_LIMITS, emlKey: null,
-      readWords: async (_env, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", door: "ANSWER", reason: "two asks" }), input.text), aiRunId: null }),
-    });
-    const asks = (second: "DONE" | "IN_PROGRESS") => ({
+    const asks = (second: "DONE" | "IN_PROGRESS" | "NOT_DONE") => ({
       phase: "SESSION", status: "ok",
       asks: [
         { words: "Write the Marlowe thank-you note", status: "DONE", why: "written", options: [] },
         { words: "list the three open venue quotes", status: second, why: second === "DONE" ? "listed" : "one quote left to read", options: [] },
       ],
     });
-    await park(cardId);
-    expect((await turnEnds(cardId, asks("IN_PROGRESS"))).finished).toBe(false);
-    expect((await card(cardId)).state).not.toBe("DONE");
-    const after = await runs(cardId);
-    expect(after.length).toBe(2);
-    expect(after.at(-1)!.job_json).toContain("list the three open venue quotes");
-    // With every ask finished the same card does close, so "not done" above is not a card that can never close.
-    await turnEnds(cardId, asks("DONE"));
-    expect((await card(cardId)).state).toBe("DONE");
+    // IN_PROGRESS is held by the session's "still going" check; a turn that ends with the ask NOT_DONE reaches only
+    // the closing guard (no card is done with an ask open), so each is its own card.
+    for (const open of ["IN_PROGRESS", "NOT_DONE"] as const) {
+      const cardId = await openAssignmentCard(env, {
+        subject: `Two things ${open}`, partnerAddress: principal.email, chiefOfStaff: employee.name as "Wren" | "Walker",
+        raw: "Write the Marlowe thank-you note. Then list the three open venue quotes.",
+        limits: EMAILED_TASK_LIMITS, emlKey: null,
+        readWords: async (_env, input) => ({ ...parseReplyIntent(replyIntent({ intent: "CONTINUE", door: "ANSWER", reason: "two asks" }), input.text), aiRunId: null }),
+      });
+      await park(cardId);
+      expect((await turnEnds(cardId, asks(open))).finished, open).toBe(false);
+      expect((await card(cardId)).state, open).not.toBe("DONE");
+      const after = await runs(cardId);
+      expect(after.length, open).toBe(2);
+      expect(after.at(-1)!.job_json).toContain("list the three open venue quotes");
+      // With every ask finished the same card does close, so "not done" above is not a card that can never close.
+      await turnEnds(cardId, asks("DONE"));
+      expect((await card(cardId)).state, open).toBe("DONE");
+    }
   },
 
   "told-no-mail": async (chief) => {
