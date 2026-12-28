@@ -195,9 +195,12 @@ const given = (v: string | null | undefined): string | null => {
 
 type ReplyRead = typeof REPLY_INTENT_OUTPUT extends StructuredOutput<infer T> ? T : never;
 
+/** The reader's own words that it did not do the read. "No classification needed, a thank-you" is a read, so the verb is required. */
+const DID_NOT_READ = /\bno classification (?:was |has been )?(?:performed|made|done|attempted)\b|\bclassification (?:was |has been )?not (?:performed|made|done|attempted)\b|^I (?:did not|didn['’]t|could not|couldn['’]t|cannot|can['’]t|was unable to|am unable to) (?:classify|read)\b/i;
+
 /** A shaped answer can explicitly say the reader did not do the work. That is a failed read. */
 function declinedClassification(read: ReplyRead): boolean {
-  return read.intent === "NOTHING" && /^(?:no classification (?:was )?performed\b|I (?:did not|could not|cannot) (?:classify|read)\b)/i.test(read.reason.trim());
+  return read.intent === "NOTHING" && DID_NOT_READ.test(read.reason.trim());
 }
 
 /** The checked answer, read as fields. Anything unreadable is a CONTINUE with the words carried. */

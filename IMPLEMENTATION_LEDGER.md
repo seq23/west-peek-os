@@ -8,7 +8,10 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - A reply reader that returns `NOTHING` while explicitly reporting that it did not classify the message is passed over.
 - A numbered email still needs a usable model reading. After empty reads, the written list is kept and explicit negative
   instructions are preserved as holds.
-- PROVEN in local synthetic reader probes with each fix removed and restored. UNPROVEN on live partner intake.
+- The Codex seat answers from a private Codex home (`codexSeatHome`) that links the sign-in, its lock and the config, so
+  the Mac user's global Codex instructions are never loaded. The attachments probe uses the same home.
+- PROVEN in local synthetic tests with each fix removed and restored, and the Codex home against codex-cli 0.179.0's
+  own rendered prompt. UNPROVEN on live partner intake and on a live signed-in Codex answer.
 
 ## Chief sessions pick up work after the workspace tool limit (2026-12-27)
 

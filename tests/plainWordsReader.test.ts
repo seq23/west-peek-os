@@ -79,6 +79,13 @@ describe("a new email goes to the desk its words name", () => {
     expect(next).toHaveBeenCalledOnce();
     expect((await cardsFrom(chief))[0]!.state).not.toBe("DONE");
     expect(parseReplyIntent(declined, raw)).toMatchObject({ source: "FALLBACK", nothing: false, changes: raw });
+    for (const reason of ["This job belongs to another model; no classification was performed.", "Classification was not performed.", "I can't read this message."]) {
+      expect(parseReplyIntent(replyIntent({ intent: "NOTHING", reason }), raw)).toMatchObject({ source: "FALLBACK", nothing: false });
+    }
+    // A real "nothing to do" is still one.
+    for (const reason of ["A thank-you.", "No classification needed beyond a thank-you."]) {
+      expect(parseReplyIntent(replyIntent({ intent: "NOTHING", reason }), "Thanks!")).toMatchObject({ source: "MODEL", nothing: true });
+    }
   });
 
   it("work for a named employee is handed straight to them: one card, the chief's closed, the asker kept", async () => {
