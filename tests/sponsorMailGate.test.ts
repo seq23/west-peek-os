@@ -107,7 +107,7 @@ function unreadable(): Env {
   return { ...env, WP_OS_DB: new Proxy(env.WP_OS_DB, {
     get(target, key) {
       if (key === "prepare") return (sql: string) => {
-        if (sql.includes("WITH sponsor(address)")) throw new Error("fixture: records unreadable");
+        if (sql.includes("FROM tlc_way_in") && sql.includes("SELECT 1 AS x")) throw new Error("fixture: records unreadable");
         return target.prepare(sql);
       };
       const value = Reflect.get(target, key) as unknown;
