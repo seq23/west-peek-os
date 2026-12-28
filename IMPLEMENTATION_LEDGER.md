@@ -8994,6 +8994,12 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
   UNPROVEN: a live turn after the merge.
 
 
+## Chief sessions keep dated third-party waits (27 Dec 2026)
+
+The chief report and save tool carry who the ask depends on and when to check again. The session keeps the
+wait across reports, continues other runnable asks, and gives back a run used to record a hold. The original
+daily card owns the check when a newer daily session finishes. Verified with synthetic local D1 sessions.
+
 ## No "started" note, and no record that says a partner was told when no mail went (27 Dec 2026)
 
 - Owner: "i do not want all these emails i want wren and walker to take care of things themselves". The "I've started" and

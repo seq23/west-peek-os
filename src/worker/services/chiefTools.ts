@@ -150,7 +150,8 @@ const uploadSchema = leaseSchema.extend({ tool: z.literal("upload_file"), args: 
 // Each ask as it finishes (services/partnerSession.ts saveSessionAsk): a limit or a crash later never loses it.
 const saveAskSchema = leaseSchema.extend({ tool: z.literal("save_ask"), args: z.object({
   words: z.string().trim().min(1).max(600),
-  status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE"]),
+  status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE", "WAITING"]),
+  wait: z.object({ who: z.string().max(300), until: z.string().max(24) }).strict().optional(),
   why: z.string().max(900).optional(),
   options: z.array(z.string().max(300)).max(3).optional(),
 }).strict() }).strict();

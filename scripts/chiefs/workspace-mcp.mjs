@@ -22,10 +22,11 @@ async function request(tool, args) {
 }
 
 server.registerTool("save_ask", {
-  description: "Keep one ask's progress on the card the moment it changes, so a limit or a crash later in this session never loses it. First save every ask in your partner's words as IN_PROGRESS; then save each again as it ends: DONE (why says what you did), NOT_DONE (why says why), or QUESTION (why says what is unclear, options two or three readings). The same words replace the earlier line. ok false means it was not saved: carry on and account for it in the result file.",
+  description: "Keep one ask's progress on the card the moment it changes, so a limit or a crash later in this session never loses it. First save every ask in your partner's words as IN_PROGRESS; then save each again as it ends: DONE (why says what you did), NOT_DONE (why says why), QUESTION (why says what is unclear, options two or three readings), or WAITING (wait names who and the UTC check time). The same words replace the earlier line. ok false means it was not saved: carry on and account for it in the result file.",
   inputSchema: {
     words: z.string().min(1).max(600),
-    status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE"]),
+    status: z.enum(["DONE", "IN_PROGRESS", "QUESTION", "NOT_DONE", "WAITING"]),
+    wait: z.object({ who: z.string().max(300), until: z.string().max(24) }).strict().optional(),
     why: z.string().max(900).optional(),
     options: z.array(z.string().max(300)).max(3).optional(),
   },
