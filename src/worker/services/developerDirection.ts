@@ -545,7 +545,7 @@ export async function takeOverCard(env: Env, cardId: string, input: { why: strin
  * on the card's web_property_change row (the proof trigger 0219 reads), and the card closes DONE.
  * Without it a website job still goes back waiting on the partner's word on the preview.
  */
-export interface HandBackLanded { prUrl: string; mergeSha: string; checkGreenAt: string; approvedBy: string; liveProof?: string | null; repo?: string | null; parts?: readonly HandBackLandedPart[] }
+export interface HandBackLanded { prUrl: string; mergeSha: string; checkGreenAt: string; approvedBy: string; liveProof?: string | null; repo?: string | null; parts?: readonly HandBackLandedPart[]; /** How the partner who asked already knows it is live. Given, no email is sent and this is recorded as why. */ alreadyTold?: string | null }
 /**
  * ONE PR PER REPO ON A JOB THAT SPANS SEVERAL (24 Dec 2026). A card whose ask names sites in two repos has one part per
  * repo (0236), and it cannot go DONE until every part carries its merge. The first PR is `landed` itself; every other
@@ -560,6 +560,7 @@ export function landedProblem(l: HandBackLanded): string | null {
   if (Number.isNaN(Date.parse(l.checkGreenAt))) return "landed.check_green_at must be when gh pr checks read green";
   if (l.approvedBy.trim().length < 3) return "landed.approved_by is required: whose word took it live (e.g. Scooter's reply, or Sequoia as the requester)";
   if (!approverNamedIn(l.approvedBy)) return "landed.approved_by must name the one partner whose word took it live: Sequoia or Scooter, not both and not someone else";
+  if (l.alreadyTold != null && (l.alreadyTold.trim().length < 10 || l.alreadyTold.length > 500)) return "landed.already_told must say how the partner who asked already knows, in 10 to 500 characters; leave it out to email them";
   for (const p of l.parts ?? []) {
     if (!PR_URL_RE.test(p.prUrl.trim())) return "every landed.parts[].pr_url must be a GitHub pull request URL";
     if (!/^[0-9a-f]{7,40}$/i.test(p.mergeSha.trim())) return `landed.parts merge_sha for ${p.prUrl.trim()} must be the merge commit sha`;
@@ -570,7 +571,7 @@ export function landedProblem(l: HandBackLanded): string | null {
 
 /**
  * THE PARTNER WHO ASKED HEARS HIS JOB IS LIVE (13 Dec 2026), unless a developer email already reached him on this card
- * since the takeover began. The card is closed before this runs and stays closed whatever happens here; a send that
+ * since the takeover began, or the hand-back says how he already knows (`alreadyTold`, 28 Dec 2026). The card is closed before this runs and stays closed whatever happens here; a send that
  * did not go is returned in the hand-back's own JSON and put on the card's record. Never throws.
  */
 async function tellRequesterItIsLive(env: Env, card: { id: string; firm_scope: string; requested_by_email: string | null; held_at: string | null }, landed: HandBackLanded): Promise<PartnerTold> {
@@ -584,13 +585,14 @@ async function tellRequesterItIsLive(env: Env, card: { id: string; firm_scope: s
           AND (lower(json_extract(payload_json, '$.to')) = ?3 OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.cc') j WHERE lower(j.value) = ?3)) LIMIT 1`,
     ).bind(card.id, card.held_at ?? "", to).first<{ one: number }>();
     if (already) return { sent: false, to, detail: `Not sent again: a developer email already went to ${to} on this card during the takeover.` };
-    const out = await (await import("./webPropertyChange")).tellLandedByHand(env, card.id, { prUrl: landed.prUrl.trim(), mergeSha: landed.mergeSha.trim(), approvedBy: approverNamedIn(landed.approvedBy)!.firstName });
-    told = out.sent ? { sent: true, to, detail: `${to} was emailed that it is done.` } : { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${out.reason}. The card is closed; tell him yourself.` };
+    const knows = landed.alreadyTold?.trim();
+    const out = knows ? null : await (await import("./webPropertyChange")).tellLandedByHand(env, card.id, { prUrl: landed.prUrl.trim(), mergeSha: landed.mergeSha.trim(), approvedBy: approverNamedIn(landed.approvedBy)!.firstName });
+    told = !out ? { sent: false, to, detail: `No email to ${to}: the developer says they already know it is live (${knows}).` } : out.sent ? { sent: true, to, detail: `${to} was emailed that it is done.` } : { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${out.reason}. The card is closed; tell him yourself.` };
   } catch (e) {
     told = { sent: false, to, detail: `THE EMAIL DID NOT GO to ${to}: ${String(e).slice(0, 200)}. The card is closed; tell him yourself.` };
   }
   if (!told.sent) {
-    await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1").bind(card.id, told.detail).run().catch((e) => console.error("hand-back email failure not recorded", e));
+    await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1").bind(card.id, told.detail).run().catch((e) => console.error("why no hand-back email went was not recorded", e));
   }
   return told;
 }
@@ -738,12 +740,12 @@ export async function handBackCard(env: Env, cardId: string, input: { note: stri
     if (refused) return { ok: false, status: 409, error: "refused_by_record", detail: missingParts.length ? `${refused}; give the merged PR for ${missingParts.join(", ")} too (landed.parts, or --also on the script)` : refused };
     throw e;
   }
-  await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), replies_kept: kept.length, covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim() } : null, at: now } });
+  await appendEvent(env, { eventType: "work_card.handed_back_by_developer", actorType: "firm_user", actorId: input.by.partner.firmUserId, objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { by: input.by.label, entered_by: input.enteredBy, note: words, finished_at: finished, all_done: input.allDone, replies_during: Number(during), replies_kept: kept.length, covered, uncovered, closed: close && !waitOnPartner, waiting_on_partner: waitOnPartner, landed: landed ? { pr_url: landed.prUrl.trim(), merge_sha: landed.mergeSha.trim(), approved_by: landed.approvedBy.trim(), already_told: landed.alreadyTold?.trim() || null } : null, at: now } });
   const told = landed ? await tellRequesterItIsLive(env, card, landed) : null;
   return { ok: true, card_id: card.id, state, ...(told ? { partner_email: told } : {}), detail: words };
 }
 
-/** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at?, covers?, landed?: { pr_url, merge_sha, check_green_at, approved_by, live_proof?, repo?, parts?: [{ pr_url, merge_sha, check_green_at }] } } — the tail door, the Mac's identity only. */
+/** POST /api/work-cards/:id/developer-takeover { why } and /developer-hand-back { note, all_done, finished_at?, covers?, landed?: { pr_url, merge_sha, check_green_at, approved_by, live_proof?, already_told?, repo?, parts?: [{ pr_url, merge_sha, check_green_at }] } } — the tail door, the Mac's identity only. */
 export async function handleDeveloperTakeover(ctx: RouteContext): Promise<Response> {
   return takeoverDoor(ctx, "TAKE");
 }
@@ -758,7 +760,7 @@ async function takeoverDoor(ctx: RouteContext, which: "TAKE" | "BACK"): Promise<
   const l = body?.landed && typeof body.landed === "object" ? body.landed as Record<string, unknown> : null;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const parts = Array.isArray(l?.parts) ? (l!.parts as unknown[]).filter((p): p is Record<string, unknown> => !!p && typeof p === "object").map((p) => ({ prUrl: str(p.pr_url), mergeSha: str(p.merge_sha), checkGreenAt: str(p.check_green_at) })) : [];
-  const landed: HandBackLanded | null = l ? { prUrl: str(l.pr_url), mergeSha: str(l.merge_sha), checkGreenAt: str(l.check_green_at), approvedBy: str(l.approved_by), liveProof: str(l.live_proof) || null, repo: str(l.repo) || null, parts } : null;
+  const landed: HandBackLanded | null = l ? { prUrl: str(l.pr_url), mergeSha: str(l.merge_sha), checkGreenAt: str(l.check_green_at), approvedBy: str(l.approved_by), liveProof: str(l.live_proof) || null, repo: str(l.repo) || null, parts, alreadyTold: l.already_told == null ? null : str(l.already_told) } : null;
   const out = which === "TAKE"
     ? await takeOverCard(ctx.env, ctx.params.id ?? "", { why: typeof body?.why === "string" ? body.why : "", by, enteredBy: ctx.identity.email })
     : await handBackCard(ctx.env, ctx.params.id ?? "", { note: typeof body?.note === "string" ? body.note : "", allDone: body?.all_done === true, finishedAt: typeof body?.finished_at === "string" ? body.finished_at : null, covers: Array.isArray(body?.covers) ? body.covers.filter((c: unknown): c is string => typeof c === "string") : [], landed, by, enteredBy: ctx.identity.email });

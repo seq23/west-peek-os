@@ -3,7 +3,7 @@ import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { sweepIdentity } from "../src/worker/services/workSweep";
-import { developerDirector, handBackCard, handleDeveloperEmail, takeOverCard } from "../src/worker/services/developerDirection";
+import { developerDirector, handBackCard, handleDeveloperEmail, handleDeveloperHandBack, takeOverCard } from "../src/worker/services/developerDirection";
 import { partnerMailHeld } from "../src/worker/services/webPropertyChange";
 import { startThread } from "../src/worker/services/emailThread";
 import { approverNamedIn } from "../src/shared/work/partnerOwnership";
@@ -113,6 +113,39 @@ describe("a landed hand-back tells the partner who asked", () => {
     expect(await partnerMailHeld(env, id, { kind: "DONE", cause: "any other ending" }), "the fixture really is held").toBeTruthy();
     const back = await handBackCard(env, id, { note: "Live.", allDone: true, by, enteredBy: "test", landed: landed() });
     expect(back).toMatchObject({ partner_email: { sent: true } });
+  });
+
+  it("he already knows: the preview-only job closes with its approver, PR and merge recorded, no email, and why none went (28 Dec 2026)", async () => {
+    const previewOnly = async () => {
+      const { id, by } = await takenOver();
+      await env.WP_OS_DB.prepare("UPDATE web_property_change SET preview_only = 1 WHERE work_card_id = ?1").bind(id).run();
+      return { id, by };
+    };
+    const door = (id: string, l: ReturnType<typeof landed>, extra: Record<string, unknown>) =>
+      handleDeveloperHandBack({ request: new Request(`https://os.joinwestpeek.com/api/work-cards/${id}/developer-hand-back`, { method: "POST", body: JSON.stringify({ note: "Live.", all_done: true, landed: { pr_url: l.prUrl, merge_sha: l.mergeSha, check_green_at: l.checkGreenAt, approved_by: l.approvedBy, live_proof: l.liveProof, ...extra } }) }), env, identity: MAC, params: { id } } as never);
+
+    const { id } = await previewOnly();
+    const l = landed();
+    const from = sent.length;
+    // Said without how he knows, it is refused and nothing changes: never a silent close, never a surprise email.
+    for (const bad of ["", "yes", true]) {
+      expect((await door(id, l, { already_told: bad })).status, JSON.stringify(bad)).toBe(400);
+      expect((await row(id))?.state).toBe("IN_PROGRESS");
+    }
+    const res = await door(id, l, { already_told: "Scooter opened the live page on our call" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, state: "DONE", partner_email: { sent: false, to: SCOOTER } });
+    expect(sent.length, "no email at all").toBe(from);
+    const change = await env.WP_OS_DB.prepare("SELECT pr_url, merge_sha, land_approved_by, phase FROM web_property_change WHERE work_card_id = ?1").bind(id).first();
+    expect(change).toEqual({ pr_url: l.prUrl, merge_sha: l.mergeSha, land_approved_by: "fu_scooter_taylor", phase: "DONE" });
+    expect(String((await row(id))!.description)).toMatch(/No email to scooter@westpeek\.ventures: .*Scooter opened the live page on our call/);
+    const ev = await env.WP_OS_DB.prepare("SELECT json_extract(payload_json, '$.landed.already_told') AS why FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.handed_back_by_developer'").bind(id).first<{ why: string }>();
+    expect(ev?.why).toBe("Scooter opened the live page on our call");
+
+    // The same job without the option emails him once, as before.
+    const other = await previewOnly();
+    expect((await door(other.id, landed(), {})).status).toBe(200);
+    expect(sent.length - from).toBe(1);
   });
 
   it("a hand-back that is not landed emails nobody", async () => {
