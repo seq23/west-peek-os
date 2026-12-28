@@ -588,6 +588,10 @@ export const BLOCK_COLUMNS =
 export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredBlock[]> {
   await closeReplacedRunBlocks(env, now);
   await retryFailedStatusLines(env, now);
+  // What did not get through is tried again here: an owed answer, and a missing-keys notice that did not write.
+  const porter = await import("./webPropertyChange");
+  await porter.resendUnsentAnswers(env, now);
+  await porter.retryKeysMissingNotices(env, now);
   const rows = (
     await env.WP_OS_DB.prepare(
       `SELECT ${BLOCK_COLUMNS} FROM work_card
@@ -602,6 +606,8 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
           -- A DAILY LIMIT ASKS NOTHING OF HIM: it was told once, with "ask again tomorrow", so "still waiting on you" would be false.
           -- (The 0255 trigger gives every BLOCKED card a nag clock, so the reason is excluded here.)
           AND COALESCE(block_reason, '') <> 'daily_limit_reached'
+          -- An unsent answer asks nothing of him: it is tried above, not reminded about.
+          AND COALESCE(block_context, '') <> '{"wait":"ANSWER_NOT_SENT"}'
           -- A chief's own health card goes up the stuck ladder only: no partner is reminded about it.
           AND COALESCE(kind, '') <> 'CHIEF_HEALTH'
           -- 0302: THE PARTNER SAID WHEN HE WILL BE BACK. No reminder before that time has passed.
@@ -626,7 +632,6 @@ export async function resurfaceStaleBlocks(env: Env, now: Date): Promise<StoredB
       continue;
     }
     // An answer whose email did not go is sent again instead: it waits on nobody (27 Dec 2026).
-    if (await (await import("./webPropertyChange")).resendUnsentAnswer(env, row, now)) continue;
     const days = row.blocked_at ? Math.max(1, Math.round((now.getTime() - Date.parse(row.blocked_at)) / 86_400_000)) : 1;
     const who = await employeeName(env, row.owner_id);
     // R7 / R8 FOR EVERY KIND (6 Oct 2026): the reminder is the same three parts as the block itself,
