@@ -2,7 +2,7 @@ import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { FIRST_READERS, keepDoorRead, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
+import { keepDoorRead, PARTNER_READERS, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { readInbound } from "../src/worker/services/inboundRead";
 import { ownerAskRefusal, setOwnerAskReader } from "../src/worker/services/ownerAsk";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
@@ -56,11 +56,11 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
-async function partnerEmail(label: string): Promise<string> {
+async function partnerEmail(label: string, words = WORDS): Promise<string> {
   const card = await createWorkCardInternal(env, systemIdentity(), { title: `Porter: preview ${label}`, description: "x", owner_type: "AI", owner_id: "aie_porter", priority: "NORMAL", firm_scope: "west-peek", next_action: "x" });
   await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(card.id, SCOOTER).run();
   const key = `inbound-email/2026-12-28/reread-${label}.eml`;
-  store.set(key, new TextEncoder().encode([`From: Scooter Taylor <${SCOOTER}>`, "Subject: Re: Porter: preview", "", WORDS].join("\r\n")));
+  store.set(key, new TextEncoder().encode([`From: Scooter Taylor <${SCOOTER}>`, "Subject: Re: Porter: preview", "", words].join("\r\n")));
   const inm = `inm_reread_${label}`;
   await env.WP_OS_DB.prepare(
     `INSERT INTO inbound_message (id, message_id, r2_key, from_address, to_address, subject, received_at, bytes, mail_authority_json, firm_scope, work_card_id)
@@ -110,7 +110,7 @@ describe("an answer nobody could use is read again, with a growing wait, on plan
 
     await at(0);
     expect(asked, "the first read may take any lane").toEqual([undefined]);
-    expect((await row(inm))!.detail).toMatch(/^WAITING_FOR_READER: next=\S+ n=1; /);
+    expect((await row(inm))!.detail).toMatch(/^WAITING_FOR_READER: next=\S+ n=1 e=0 /);
     expect((await row(inm))!.brief_json, "nothing is applied from an email no model read").toBeNull();
 
     await at(0.5);
@@ -118,19 +118,19 @@ describe("an answer nobody could use is read again, with a growing wait, on plan
 
     await at(2);
     expect(asked.slice(1), "a re-read is pinned to a plan seat").toEqual(["claude_code"]);
-    expect((await row(inm))!.detail).toMatch(/n=2; /);
+    expect((await row(inm))!.detail).toMatch(/n=2 e=0 /);
 
     await at(3);
     expect(asked.length, "the second wait is longer").toBe(2);
 
     answer = "out";
     await at(10);
-    expect((await row(inm))!.detail, "an outage does not reset the count").toMatch(/n=2; /);
+    expect((await row(inm))!.detail, "an outage does not reset the count").toMatch(/n=2 e=0 /);
     expect(gotIts(), "no Got it for an email nobody read").toBe(before);
 
     answer = "can";
     await at(20);
-    expect(asked[asked.length - 1], "still pinned after the outage").toBe("claude_code");
+    expect(asked[asked.length - 1], "after an outage the normal ladder is open again, the allowed API step included").toBeUndefined();
     expect((await row(inm))!.state).toBe("SENT");
     expect(gotIts()).toBe(before + 1);
 
@@ -143,11 +143,11 @@ describe("an answer nobody could use is read again, with a growing wait, on plan
     const reader: Reader = { name: "FIRST_READ", read: async () => ({ ok: true, text: CANNOT, detail: "ok", reader: "CLAUDE" }) };
     const now = new Date();
     await sendUnderstoodReplies(env, now, [reader]);
-    await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1").bind(inm, `WAITING_FOR_READER: next=${now.toISOString()} n=20; x`).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1").bind(inm, `WAITING_FOR_READER: next=${now.toISOString()} n=20 e=0 pin=1 did=0; x`).run();
     const later = new Date(now.getTime() + 60_000);
     await sendUnderstoodReplies(env, later, [reader]);
     const detail = (await row(inm))!.detail!;
-    expect(detail).toMatch(/n=21; /);
+    expect(detail).toMatch(/n=21 e=0 /);
     expect(Date.parse(detail.match(/next=(\S+)/)![1]!) - later.getTime()).toBe(60 * 60_000);
     await env.WP_OS_DB.prepare("UPDATE partner_understood SET state = 'NOT_SENT' WHERE inbound_message_id = ?1").bind(inm).run();
   });
@@ -168,7 +168,7 @@ describe("the other plan seat, through the real router", () => {
     for (const seat of ["claude_code", "codex"] as const) await recordHeartbeat(env, { seat, deviceId: "mac-test", hostname: "test-mac", capabilities: [] });
   };
   const live = () => makeTestEnv(t.db, { WP_ANTHROPIC_API_KEY: "ant-key" } as Partial<Env>);
-  const understood = (e: Env, extra: { seatsOnly?: boolean } = {}) => understand(e, { subject: "Re: preview", written: WORDS, read: FIRST_READERS, employeeId: null, firmScope: "west-peek", from: SCOOTER, ...extra });
+  const understood = (e: Env, extra: { seatsOnly?: boolean } = {}) => understand(e, { subject: "Re: preview", written: WORDS, read: PARTNER_READERS, employeeId: null, firmScope: "west-peek", from: SCOOTER, ...extra });
 
   it("asks Codex when the Claude seat answers that it could not read, and never pays for it", async () => {
     await awake();
@@ -210,8 +210,8 @@ describe("the other plan seat, through the real router", () => {
 describe("the second opinion belongs to the partner-reply readers only", () => {
   const spies = () => {
     const out = { ok: false, text: "", detail: "usage spent", out: true };
-    const first = vi.spyOn(FIRST_READERS[0]! as { read: Reader["read"] }, "read").mockResolvedValue(out);
-    const second = vi.spyOn(FIRST_READERS[1]! as { read: Reader["read"] }, "read").mockResolvedValue(out);
+    const first = vi.spyOn(PARTNER_READERS[0]! as { read: Reader["read"] }, "read").mockResolvedValue(out);
+    const second = vi.spyOn(PARTNER_READERS[1]! as { read: Reader["read"] }, "read").mockResolvedValue(out);
     return { first, second, restore: () => { first.mockRestore(); second.mockRestore(); } };
   };
 
@@ -233,5 +233,141 @@ describe("the second opinion belongs to the partner-reply readers only", () => {
       expect(s.first).toHaveBeenCalled();
       expect(s.second).not.toHaveBeenCalled();
     } finally { s.restore(); setOwnerAskReader(async () => "not_an_ask"); }
+  });
+});
+
+describe("a read that stops or throws half way is read again, and only once", () => {
+  const answering = (text: () => string) => {
+    let calls = 0;
+    const reader: Reader = {
+      name: "FIRST_READ",
+      read: async () => {
+        calls += 1;
+        await new Promise((r) => setTimeout(r, 30));
+        return { ok: true, text: text(), detail: "ok", reader: "CLAUDE" };
+      },
+    };
+    return { reader, calls: () => calls };
+  };
+  /** A sweep whose Worker stops inside the model call: started, never awaited, never finishes. */
+  const stopsInTheRead = async (at: Date) => {
+    let reached!: () => void;
+    const inside = new Promise<void>((r) => { reached = r; });
+    void sendUnderstoodReplies(env, at, [{ name: "FIRST_READ", read: () => { reached(); return new Promise<never>(() => {}); } }]);
+    await inside;
+  };
+  const after = (start: number, minutes: number) => new Date(start + minutes * 60_000);
+
+  it("a stop after the first claim: the lease runs out and the next sweep reads it", async () => {
+    const inm = await partnerEmail("stopfirst");
+    const start = Date.now();
+    const before = gotIts();
+    await stopsInTheRead(after(start, 0));
+    const next = answering(() => CAN);
+    await sendUnderstoodReplies(env, after(start, 10), [next.reader]);
+    expect(next.calls(), "another sweep's read is left alone while its lease runs").toBe(0);
+    await sendUnderstoodReplies(env, after(start, 21), [next.reader]);
+    expect(next.calls()).toBe(1);
+    expect((await row(inm))!.state).toBe("SENT");
+    expect(gotIts()).toBe(before + 1);
+  });
+
+  it("a stop after a retake: the lease runs out and the next sweep reads it", async () => {
+    const inm = await partnerEmail("stopretake");
+    const start = Date.now();
+    const before = gotIts();
+    await sendUnderstoodReplies(env, after(start, 0), [answering(() => CANNOT).reader]);
+    await stopsInTheRead(after(start, 2));
+    const next = answering(() => CAN);
+    await sendUnderstoodReplies(env, after(start, 10), [next.reader]);
+    expect(next.calls()).toBe(0);
+    await sendUnderstoodReplies(env, after(start, 23), [next.reader]);
+    expect(next.calls()).toBe(1);
+    expect((await row(inm))!.state).toBe("SENT");
+    expect(gotIts()).toBe(before + 1);
+  });
+
+  it("two sweeps at once read it once, on the first claim and on a retake", async () => {
+    const inm = await partnerEmail("twice");
+    const start = Date.now();
+    const before = gotIts();
+    let answer = CANNOT;
+    const one = answering(() => answer);
+    const both = (minutes: number) => Promise.all([0, 1].map(() => sendUnderstoodReplies(env, after(start, minutes), [one.reader])));
+    await both(0);
+    expect(one.calls(), "the first claim").toBe(1);
+    answer = CAN;
+    await both(2);
+    expect(one.calls(), "the retake").toBe(2);
+    expect((await row(inm))!.state).toBe("SENT");
+    expect(gotIts()).toBe(before + 1);
+  });
+
+  it("an email waiting its turn never takes the place of one that is due", async () => {
+    await env.WP_OS_DB.prepare("UPDATE partner_understood SET state = 'NOT_SENT' WHERE state = 'CLAIMED'").run();
+    const start = Date.now();
+    const emails = [await partnerEmail("notdue1"), await partnerEmail("notdue2"), await partnerEmail("due")];
+    const declining = answering(() => CANNOT);
+    await sendUnderstoodReplies(env, after(start, 0), [declining.reader]);
+    await sendUnderstoodReplies(env, after(start, 0), [declining.reader]);
+    expect(declining.calls(), "all three are waiting").toBe(3);
+    for (const early of emails.slice(0, 2)) {
+      await env.WP_OS_DB.prepare("UPDATE partner_understood SET detail = ?2 WHERE inbound_message_id = ?1").bind(early, (await row(early))!.detail!.replace(/next=\S+?;?(?= )/, "next=2999-01-01T00:00:00.000Z")).run();
+    }
+    const next = answering(() => CAN);
+    await sendUnderstoodReplies(env, after(start, 5), [next.reader]);
+    expect(next.calls()).toBe(1);
+    expect((await row(emails[2]!))!.state).toBe("SENT");
+  });
+
+  it("a throw is not an answer: it backs off and is retried, and nothing is done twice", async () => {
+    const words = "Please fix the footer. Add a map too.";
+    const inm = await partnerEmail("throws", words);
+    const card = (await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM inbound_message WHERE id = ?1").bind(inm).first<{ id: string }>())!.id;
+    await env.WP_OS_DB.prepare(
+      "INSERT INTO work_steer (id, card_kind, from_card_id, said_by, body, thread_token, firm_scope, message_id) VALUES ('wst_reread_throws', 'GENERAL', ?1, ?2, ?3, NULL, 'west-peek', 'reread-throws@mail.test')",
+    ).bind(card, SCOOTER, words).run();
+    const two = firstRead({ asks: ["Please fix the footer.", "Add a map too."], decision: { kind: "approve", cc: ["sequoia@westpeek.ventures"] } });
+    const one = answering(() => two);
+    const start = Date.now();
+    const before = gotIts();
+    const asks = async () => (await env.WP_OS_DB.prepare("SELECT seq FROM partner_ask WHERE inbound_message_id = ?1 ORDER BY seq").bind(inm).all<{ seq: number }>()).results!.map((a) => a.seq);
+    const logged = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND json_extract(payload_json, '$.what') = 'the cc'").bind(card).first<{ n: number }>())!.n;
+
+    await env.WP_OS_DB.prepare("CREATE TRIGGER reread_throws BEFORE INSERT ON partner_ask WHEN NEW.seq = 2 BEGIN SELECT RAISE(ABORT, 'database went away'); END").run();
+    try {
+      await sendUnderstoodReplies(env, after(start, 0), [one.reader]);
+    } finally {
+      await env.WP_OS_DB.prepare("DROP TRIGGER reread_throws").run();
+    }
+    const held = (await env.WP_OS_DB.prepare("SELECT state, detail FROM partner_understood WHERE inbound_message_id = ?1").bind(inm).first<{ state: string; detail: string }>())!;
+    expect(held.state, "a throw never settles it").toBe("CLAIMED");
+    expect(held.detail).toMatch(/^WAITING_FOR_READER: next=\S+ n=0 e=1 .*failed: .*database went away/);
+    expect(await logged()).toBe(1);
+
+    await sendUnderstoodReplies(env, after(start, 0.5), [one.reader]);
+    expect(one.calls(), "not before its wait is over").toBe(1);
+    await sendUnderstoodReplies(env, after(start, 2), [one.reader]);
+    expect((await row(inm))!.state).toBe("SENT");
+    expect(await asks(), "each ask is kept once").toEqual([1, 2]);
+    expect(await logged(), "what it did the first time is not done again").toBe(1);
+    expect(gotIts()).toBe(before + 1);
+  });
+
+  it("a throw once the Got it is on the wire never sends a second one", async () => {
+    const inm = await partnerEmail("sending");
+    const start = Date.now();
+    const before = gotIts();
+    const one = answering(() => CAN);
+    await env.WP_OS_DB.prepare("CREATE TRIGGER reread_notice BEFORE INSERT ON work_card_notice BEGIN SELECT RAISE(ABORT, 'database went away'); END").run();
+    try {
+      await sendUnderstoodReplies(env, after(start, 0), [one.reader]);
+    } finally {
+      await env.WP_OS_DB.prepare("DROP TRIGGER reread_notice").run();
+    }
+    await sendUnderstoodReplies(env, after(start, 2), [one.reader]);
+    await sendUnderstoodReplies(env, after(start, 25), [one.reader]);
+    expect(gotIts()).toBe(before + 1);
+    expect((await row(inm))!.state).not.toBe("CLAIMED");
   });
 });

@@ -147,8 +147,14 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   sign-in, its lock and `config.toml` (`scripts/lib/codex-seat.mjs`, `codexSeatHome`), and removes it afterwards.
   Codex repo builds are not covered.
 - **A partner's email a reader could not use.** Every reader answers `could_read`; only `true` is taken. Then the
-  other plan seat is asked, and after that the email is read again with a growing wait (1 minute, doubling, at most
-  an hour) on plan seats only, so a re-read never adds a paid API call.
+  other plan seat is asked (partner-reply readers only), and after that the email is read again with a growing wait
+  (1 minute, doubling, at most an hour). The read after an unusable answer is pinned to the plan seat. After an outage
+  the normal ladder is open again, so the order file's allowed API step can serve it.
+- **A read that stops or throws half way is read again.** A claim and a retake write a waiting note with a 20 minute
+  lease; an expired lease is taken by the next sweep, and two sweeps at once take it once. A throw waits and is
+  retried, and what was already done is not done again. Only a throw while the Got it is being sent is settled, so
+  he is never sent it twice. A Worker cron runs at most 15 minutes
+  (https://developers.cloudflare.com/workers/platform/limits/).
 - **Free lanes never see real LP data unmasked** (model plan draft 3). The fence reads EVERY prompt field, not the
   body alone: the purpose (each adapter's system prompt), the inputs, a picture's or a file's label, the answer schema
   and the capability (`promptTexts` in `src/worker/ai/promptTexts.ts`; a new `ProviderRequest` field does not compile

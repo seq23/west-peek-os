@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { appendEvent } from "../events";
 import { readStructured, structuredOutput, type StructuredOutput } from "../ai/structuredOutput";
 import { COULD_READ, COULD_READ_LINE } from "../ai/couldRead";
-import { FIRST_READERS, UNDERSTOOD_OUTPUT, knownFor, understoodPrompt, type ChiefId, type Reader } from "./partnerUnderstood";
+import { PARTNER_READERS, UNDERSTOOD_OUTPUT, knownFor, understoodPrompt, type ChiefId, type Reader } from "./partnerUnderstood";
 import { partnerEmailForCard } from "./partnerConstraints";
 import { INTAKE_JUDGMENT_STANDARD } from "../../shared/registry/aiEmployeePersonas";
 import { changesTextOf, forcePhraseIn, readApprovalReply, type ApprovalReading } from "../../shared/work/approvalReply";
@@ -28,7 +28,7 @@ import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
  *
  * THE MODEL READS FIRST, EVERY TIME (owner ruling, 19 Nov 2026; built 22 Nov 2026, olp_m81kzjdzesdbq3dn). Every
  * partner or owner reply, "approved" included, goes to the first-read ladder in her order (partnerUnderstood.ts
- * FIRST_READERS: her Claude seat, then Codex, then Cloudflare Workers AI, then free Gemini with committed LPs and deal
+ * PARTNER_READERS: her Claude seat, then Codex, then Cloudflare Workers AI, then free Gemini with committed LPs and deal
  * terms masked), which answers in one JSON shape (REPLY_INTENT_OUTPUT). The exact-word lists (approvalReply.ts) run
  * only when no reader answered, and that is written to the event spine (`partner_reply.keywords_last_resort`).
  * There was a keyword fast path in front of the model; it is gone.
@@ -379,7 +379,7 @@ async function lastResort(env: Env, input: PartnerWordsInput, tried: readonly st
 }
 
 /** THE DEFAULT READER: her first-read ladder (resolved at call time; partnerUnderstood.ts owns it). */
-export const defaultReadReplyIntent: ReplyIntentReader = (env, input) => replyReaderOver(FIRST_READERS)(env, input);
+export const defaultReadReplyIntent: ReplyIntentReader = (env, input) => replyReaderOver(PARTNER_READERS)(env, input);
 
 /**
  * THE CHIEF'S ONE READ OF ONE NEW EMAIL. Made where the email comes in and handed to every step that needs to know what

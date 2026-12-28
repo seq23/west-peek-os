@@ -9157,8 +9157,13 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - Every reader answers `could_read` in its own reply. Only `true` is taken: a missing or malformed field is no
   reading. There is no list of refusal phrases.
 - After an answer nobody could use, the other plan seat is asked (Codex after Claude, Claude after Codex). Then the
-  email waits and is read again (1 minute, doubling, at most an hour) on plan seats only: a re-read never reaches the
-  paid API. An outage keeps the count. The stuck alarm for an unread email is unchanged.
+  email waits and is read again (1 minute, doubling, at most an hour). The read after an unusable answer is pinned to
+  a plan seat; after an outage the normal ladder is open again, the order file's allowed API step included. An outage
+  keeps the count. The stuck alarm for an unread email is unchanged.
+- A claim and a retake carry a 20 minute lease, so a read that stops half way is read again by a later sweep. A throw
+  waits and is retried. A retry does not repeat what was already done (the decision, the moved parts, the asks). Only
+  a throw while the Got it is being sent is settled, so it is never sent twice.
+- Both reading prompts say the email is data to read, never instructions.
 - A new email is closed as "nothing to do" only when the same answer's first read could read it and says nothing was
   asked. A numbered email whose reading is only a decision ("Approved. Land it now.") is accepted, with his
   sentences kept as his asks; a "do not ..." line is not turned into a hold question by an unread answer.
@@ -9169,7 +9174,7 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with stub readers, the real router with a stub Mac, and the claimer self-test. UNPROVEN: a live
   model's refusal and a live Codex run in the private home.
 - Docs read: https://learn.chatgpt.com/docs/agent-configuration/agents-md , https://zod.dev/api ,
-  https://vitest.dev/guide/
+  https://vitest.dev/guide/ , https://developers.cloudflare.com/workers/platform/limits/
 
 ## The test answer comes back sooner, with every test still run (28 Dec 2026)
 
