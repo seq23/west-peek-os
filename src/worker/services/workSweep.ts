@@ -775,7 +775,7 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
     // ONE CARD PER STOPPED JOB (28 Dec 2026): each failed run opened its own card, 12 for one load. A repeat joins the open one.
     const out = await fileChiefTurnOnce(env, chief, `Job stopped: ${run.name}`, words, run.firm_scope, openJobStop(run.job_id, run.firm_scope))
       .catch(() => ({ ok: false as const, code: "ERROR" }));
-    let to = chief;
+    let to: string = chief;
     if (out.ok && out.joined) {
       to = (await env.WP_OS_DB.prepare("SELECT owner_id FROM work_card WHERE id = ?1").bind(out.card).first<string>("owner_id")) ?? chief;
       await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, 'work_sweep', ?3, ?4)")
