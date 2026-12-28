@@ -1676,9 +1676,12 @@ export function doneEmailWithAsks(
   const c = asks.counts;
   const parts = [c.DONE ? `${c.DONE} done` : null, c.IN_PROGRESS ? `${c.IN_PROGRESS} in progress` : null, c.NOT_DONE ? `${c.NOT_DONE} not done` : null].filter(Boolean).join(", ");
   const found = detail.split(/\r?\n/).map((l) => l.replace(/^[\s•\-*]+/, "").trim()).filter((l) => l && !l.startsWith('{"asks"')).slice(0, 8);
+  // "done" only when every ask is (27 Dec 2026): otherwise the subject and first line say how many are left.
+  const left = c.NOT_DONE + c.IN_PROGRESS;
+  const total = left + c.DONE;
   return {
-    what: `done — ${asked}`,
-    tldr: `Finished: ${parts}. Each thing you asked is marked below.`,
+    what: left ? `${left} of ${total} not done — ${asked}` : `done — ${asked}`,
+    tldr: `${left ? "Not finished" : "Finished"}: ${parts}. Each thing you asked is marked below.`,
     tldrBullets: [],
     sections: [
       asks.section,
