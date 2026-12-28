@@ -4343,14 +4343,18 @@ async function blockAsQuestion(env: Env, card: WebPropertyChangeCard, classifica
   // with real confidence — the same transparency the escalation event carries for the audit trail.
   // `unsent` is an answer somebody WAS confident of whose email did not go: the card says that and waits for the retry.
   const triedNote = routed?.employeeName ? ` ${routed.employeeName} looked at it first and did not have a confident answer (${routed.reason}).` : "";
-  const why = await blockCard(env, card, {
-    reason: "a_question_for_you",
-    trying: card.title,
-    employee: PORTER_NAME,
-    who: whoFor(card),
-    detail: (unsent ? waitDetail("ANSWER_NOT_SENT", { what: unsent === "no_address" ? unsent : null }) : waitDetail("QUESTION_NOT_A_JOB", { why: `${classification.reason}${triedNote}` })).slice(0, 900),
-    ...(unsent === "retry" ? { context: ANSWER_UNSENT_CONTEXT } : {}),
-  });
+  const stop = { reason: "a_question_for_you" as const, trying: card.title, employee: PORTER_NAME, who: whoFor(card) };
+  // Two stops, each naming its own wait kind at the call, where validate:open-repo-door reads it.
+  const why = unsent
+    ? await blockCard(env, card, {
+        ...stop,
+        detail: waitDetail("ANSWER_NOT_SENT", { what: unsent === "no_address" ? unsent : null }).slice(0, 900),
+        ...(unsent === "retry" ? { context: ANSWER_UNSENT_CONTEXT } : {}),
+      })
+    : await blockCard(env, card, {
+        ...stop,
+        detail: waitDetail("QUESTION_NOT_A_JOB", { why: `${classification.reason}${triedNote}` }).slice(0, 900),
+      });
   if (unsent === "retry") await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = ?2 WHERE id = ?1").bind(card.id, answerRetryAt(new Date(), 0)).run();
   await appendEvent(env, {
     eventType: "work_card.classified_as_question",
