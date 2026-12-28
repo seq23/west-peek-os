@@ -238,8 +238,6 @@ describe("a stuck card climbs Wren, then Simone, then one email", () => {
       if (String(url).includes("api.resend.com") && calls++ === 0) { atTheSender(); await gate; }
       return mail(url, init);
     });
-    const started = Date.now();
-    void inFlight.then(() => process.stdout.write(`PROBE reached the sender after ${Date.now() - started} ms\n`));
     const first = sendHeldStuckAlarms(env, at(AFTER_WREN));
     // Wait for the send itself, not a guess about the machine: the path to the sender is many database reads, and
     // vi.waitFor's 1 second ran out on a busy runner (28 Dec 2026). A call that ends without reaching it says so.

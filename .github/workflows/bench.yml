@@ -6,14 +6,10 @@ on:
 permissions:
   contents: read
 jobs:
-  bench:
-    name: how long to the sender, ${{ matrix.workers }} workers
+  proof:
+    name: the flake reproduced and every changed test mutated
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        workers: [2, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,16 +17,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: the failed shard's files, three times
+      - name: the flake, reproduced
         env:
           NO_COLOR: "1"
-          WORKERS: ${{ matrix.workers }}
+        run: python3 proof/repro.py
+      - name: each changed test goes red when what it proves is broken
+        env:
+          NO_COLOR: "1"
         run: |
-          set -uo pipefail
-          sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
-          for round in 1 2 3; do
-            # shellcheck disable=SC2046
-            npx vitest run --maxWorkers="$WORKERS" --minWorkers=1 $(cat bench-files.txt) > "$RUNNER_TEMP/r.log" 2>&1
-            echo "ROUND $round workers=$WORKERS rc=$?"
-            grep -E "PROBE|Test Files|      Tests |Duration|the first send| × " "$RUNNER_TEMP/r.log" | head -12
-          done
+          python3 proof/mutations.py
+          git status --short
