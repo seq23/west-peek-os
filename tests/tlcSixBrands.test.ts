@@ -269,20 +269,27 @@ describe("six made-up brands write back", () => {
     sends.length = 0;
     const b = await brand("Sidedoor");
     await sql("UPDATE ai_employee SET status = 'ACTIVE' WHERE id = 'aie_wren'").run();
+    await sql("UPDATE outside_email_mode SET mode = 'ONLY_ALLOWED' WHERE id = 1").run();
     await sql("UPDATE outside_email_allow SET allowed = 1 WHERE item_id = 'info_inbox'").run();
     const on = { ...env, WP_OS_SECRET_HANDOFF_KEY: btoa("x".repeat(32)) } as Env;
     const owner = PARTNERS.find((p) => p.firmUserId === SHE)!;
-    const post = (path: string, type: string, body: string) => handleRequest(
-      new Request(`https://fixture.example${path}`, { method: "POST", headers: { "x-wpos-dev-user": owner.email, "content-type": type }, body }), on);
+    const post = (path: string, type: string, body: string, as = owner.email) => handleRequest(
+      new Request(`https://fixture.example${path}`, { method: "POST", headers: { "x-wpos-dev-user": as, "content-type": type }, body }), on);
     const card = ((await (await post("/api/workforce/employees/aie_wren/messages", "application/json", JSON.stringify({ message: "Write to the brand." }))).json()) as { id: string }).id;
     const draft = await chiefCorrespondence(on, "aie_wren", card, { op: "prepare", to: b.email, subject: "The evening", text: "The evening is open." }) as { id: string };
-    // With no model to read it, the chief's draft asks both partners: each is sent their own link, and both say yes.
-    const tokens = [...new Set(sends.map((s) => s.text.match(/\/api\/chief-approve\/([^\s]+)/)?.[1]).filter(Boolean))];
-    check("the chief's own tool", "a partner is asked to approve it", Boolean(draft.id) && tokens.length > 0);
-    for (const token of tokens) await post(`/api/chief-approve/${token}/decide`, "application/x-www-form-urlencoded", "action=APPROVE");
+    // With no model to read it, the chief's draft asks both partners: each is sent their own link, and each taps their own.
+    const links = PARTNERS.flatMap((p) => {
+      const token = sends.filter((s) => s.to.includes(p.email)).map((s) => s.text.match(/\/api\/chief-approve\/([^\s"<]+)/)?.[1]).find(Boolean);
+      return token ? [{ as: p.email, token }] : [];
+    });
+    check("the chief's own tool", "each partner is asked to approve it", Boolean(draft.id) && links.length === PARTNERS.length);
+    const pages: string[] = [];
+    for (const { as, token } of links) pages.push(await (await post(`/api/chief-approve/${token}/decide`, "application/x-www-form-urlencoded", "action=APPROVE", as)).text());
     const row = await sql("SELECT state, failure FROM chief_correspondence WHERE id = ?1", draft.id).first<{ state: string; failure: string | null }>();
     check("the chief's own tool", "every partner's yes sends nothing to the brand", toBrand(b).length === 0);
     check("the chief's own tool", "and says why", row?.state === "PREPARED" && (row.failure ?? "").includes("belongs to a sponsor"));
+    check("the chief's own tool", "the last yes is told nothing went out, not that it might have",
+      (pages.at(-1) ?? "").includes("Nothing went out") && (pages.at(-1) ?? "").includes("belongs to a sponsor"));
     proven.add("the chief's own tool");
   });
 

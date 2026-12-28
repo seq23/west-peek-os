@@ -9125,6 +9125,7 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - A missing restart date holds. A figure or sheet goes only when the brand asked about price or terms. A deploy from a
   checkout with uncommitted changes is not stamped. Wren is given the agreement's own clauses as the only terms.
 - NOT GATED, on purpose: our own call booking (`tlcCalls.ts`), the outside-email self test and `execEmail.ts`.
+- A partner's yes on a chief's draft to a sponsor address now reads "Not sent: nothing went out", not "Send unconfirmed" (`chiefNewMail.ts`, `chiefApprovals.ts`; proven by `tests/tlcSixBrands.test.ts`).
 - PROVEN by tests with made-up brands. UNPROVEN: the gate against the live records, the stamp on a real deploy.
 - Docs read: https://developers.cloudflare.com/d1/platform/limits/
 

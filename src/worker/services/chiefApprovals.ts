@@ -23,7 +23,7 @@ import { formatExternalEmailApproval, sendPartnerEmail } from "./execEmail";
 import { resolveFirmUser } from "../auth";
 import { escapeHtml, htmlPage } from "./previewApproval";
 import { BOTH_WHY, NEEDS_BOTH } from "./bothPartners";
-import { SPONSOR_LANE_ONLY, WHY_SPONSOR_ONLY } from "./sponsorMailGate";
+import { SPONSOR_LANE_ONLY, WHY_SPONSOR_ONLY, WHY_SPONSOR_UNREADABLE } from "./sponsorMailGate";
 
 export const APPROVAL_KINDS = ["send", "post", "pay", "delete", "accept_terms", "account_settings", "site_action", "agent_limits"] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
@@ -218,6 +218,10 @@ export async function handleDecideChiefApproval(ctx: RouteContext): Promise<Resp
     if (result === "declined") return htmlPage("Declined", `<h1>Declined</h1><p>${escapeHtml(name)} will keep the email unsent.</p>`);
     if (result === "waiting") return htmlPage("Recorded", "<h1>Recorded</h1><p>This one needs both partners. It goes when the other partner says yes.</p>");
     if (result === "stale") return htmlPage("Nothing to do", "<h1>Nothing to do</h1><p>This draft was replaced or already sent. Your tap sent nothing.</p>", 409);
+    if (typeof result === "object") {
+      const why = result.refused === WHY_SPONSOR_ONLY || result.refused === WHY_SPONSOR_UNREADABLE ? result.refused : "the send was refused before anything left";
+      return htmlPage("Not sent", `<h1>Not sent</h1><p>Nothing went out: ${escapeHtml(why)}.</p>`, 409);
+    }
     return result === "sent" ? htmlPage("Sent", "<h1>Sent</h1><p>The email was accepted for delivery.</p>")
       : htmlPage("Send unconfirmed", "<h1>Send unconfirmed</h1><p>It could not be confirmed as sent. Check before anyone sends it again.</p>", 502);
   }
