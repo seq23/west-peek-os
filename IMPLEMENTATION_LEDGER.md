@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The deploy ships only this repo's own main (2026-12-28)
+
+- `deploy.yml` now also requires the CI run to be this repo's own and not a pull request's. `validate:green-means-something`
+  fails if either condition is dropped.
+- PROVEN by the validator's self-test. UNPROVEN until the first deploy after the merge runs.
+
 ## Chief sessions pick up work after the workspace tool limit (2026-12-27)
 
 - An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
@@ -9032,6 +9038,19 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
+## Wren and Walker behaviour tests (27 Dec 2026)
+
+- Owner: "i want all of this shit taken care of ASAP -- get it all done and im sick of u forgetting and dropping the
+  ball", about Wren and Walker having no automatic behaviour tests.
+- Nine cases with no model run for both chiefs on every PR (`tests/agent-behaviour.test.ts`). Five model cases run by
+  hand only (`npm run agents:eval -- --run`), on the plan seat, never the API; off by default, nothing schedules them.
+- No product behaviour changed. What is and is not covered: `docs/AI_GOVERNANCE.md` § Wren and Walker behaviour tests.
+- PROVEN by tests with synthetic data and stand-in mail, GitHub and lanes. UNPROVEN: the by-hand model run, never run.
+- 28 Dec, hand read: the cases had never run on GitHub (the PR was a draft) and 9 of 26 failed, before and after the
+  merge with main. The test drivers were wrong about when a run is parked for the Mac and which refusal each door
+  gives; the drivers were corrected and no product code changed.
+- Docs read: https://vitest.dev/api/ and https://code.claude.com/docs/en/cli-reference
+
 ## A card with an unfinished ask is never done (27 Dec 2026)
 
 - A card closed when any one ask was done, so a card with seven done and one not done was marked done. It now stays open unless every ask is done, settled or replaced, from the run report, the last run and the chief's close tool.
@@ -9081,6 +9100,29 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with invented founders. UNPROVEN until the site repo's side is deployed: a live submission through
   the binding.
 - Docs read: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
+
+## Wren's Monday update to the owner (27 Dec 2026)
+
+- Built: the second half of the 26 Dec look-ahead. `services/chiefLookAhead.ts` takes the chief as an input
+  (`LOOK_AHEAD_CHIEFS`): Walker writes to Scooter and Wren reads it; Wren writes to Sequoia and Walker reads it. A
+  chief never reads its own note; each tick runs both and one failing does not stop the other. Wren's note leaves out
+  what the owner listed (told to the writer and the reader) and ends with a code-counted line on Walker's cards that
+  have not moved. A "stop / less / start / more" reply is read for the chief who sent the note. Both notes now go as
+  email kind `monday_update` (inbox lane). No migration.
+- Walker's note: `tests/chiefLookAheadWalkerGolden.test.ts` was snapshotted before the source change and passes
+  unchanged after it (same prompts, same mail, same row for the same facts).
+- PROVEN: the tests (model and mail stubbed).
+- 28 Dec, hand read: a send that broke part way (dropped connection, 408, 409, 5xx) is kept as unknown and never written
+  or sent again, and a database failure after the send no longer puts the claimed week back to be resent.
+- 28 Dec, second review: only a note still being written or ready may be held, so a sent one cannot go twice. The
+  reader is told which lines the system adds. What Wren leaves out now lives in the private setting
+  `WP_OS_WREN_NOTE_LEAVE_OUT`; until it is set her note is held and says so.
+- 28 Dec, first Monday (Walker's note was refused and nothing went): a card with any pull request merged or closed is
+  no longer listed as waiting; a finished line needs its live link or merged pull request; a refusal with a reason gets
+  one rewrite; the reader is told the "Reply stop" line is a fixed footer.
+- UNPROVEN until merged and deployed: a real Monday note written by Wren's model, read by Walker's, and received.
+- Docs: https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ·
+  https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
 ## Sponsor replies: seats, categories and pairs kept apart (28 Dec 2026)
 
@@ -9143,3 +9185,27 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - A question with no "?" that opens with no question word is still not detected. That is older than this change.
 - PROVEN by tests. UNPROVEN: a live reply.
 - Docs read: https://vitest.dev/guide/
+
+## The test answer comes back sooner, with every test still run (28 Dec 2026)
+
+- A push to main no longer re-runs the files a green pull-request run of this repo already passed on the exact same git
+  tree (`scripts/ci/proof.mjs`, the `plan` job). It runs what that run did not. No proof, an unreadable one, another
+  tree, a fork or one older than 72 hours: every file runs. The nightly run always runs every file.
+- The merge gate now counts the files: it fails when a shard reported nothing or a file passed in no shard and no proof.
+- Both lanes run four test files at a time on each shard (was two on a pull request, one on main), with a wider local
+  port range that starts at 10081, above every port `fetch` refuses (1024 put a test server on one once: `bad port`,
+  run 52329355796). `tests/timings.json` re-measured from a main run.
+- PROVEN by self-tests and one bench run (52327338546). Run times: see the pull request.
+- Docs read: https://vitest.dev/guide/improving-performance.html , https://vitest.dev/guide/reporters.html ,
+  https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+
+## A delete-my-info request reaches founder records (28 Dec 2026)
+
+- `scripts/ops/founder-remove.mjs`: removes one founder's `founder_submission` rows, their `founder-decks/` file and the
+  queued `decks/` copy that is theirs alone: same bytes, same file name, and nobody else sent the same file. Lists
+  first; `--confirm` removes. Another person's rows are not touched; a queued copy whose sender is unclear is kept and
+  printed. That, a read or delete that fails, or a filing still running is a `NAMED STOP` (exit 2).
+- Stays: company, deal and card records, the deck reader's notes, the event log and mail already sent. No route,
+  schema, cron or permission changed.
+- PROVEN by `tests/founderRemove.test.ts` against the local D1 and R2. UNPROVEN: a run against production (none made).
+- Docs read: https://developers.cloudflare.com/r2/api/workers/workers-api-reference/ and `wrangler r2 object --help`.

@@ -189,6 +189,11 @@
       "required": false,
       "purpose": "AES-256-GCM key (base64, 32 bytes) for secret_handoff: a value a partner emailed as SECRET NAME=value, held encrypted until the Mac vaults it (0253). Unset = the door fails closed."
     },
+    "WP_OS_WREN_NOTE_LEAVE_OUT": {
+      "kind": "secret",
+      "required": false,
+      "purpose": "Who and what Wren's Monday update to the owner leaves out, in plain words. Private, so never written in the repo. Unset = the note is held."
+    },
     "WP_OS_EMAIL_SEND": {
       "kind": "var",
       "required": false,

@@ -2,7 +2,7 @@
 name: repo-conventions
 description: Recipes shared across her repos — reading or updating a company brain (any "update the <business> brain" ask, such as a number, a ruling or a fact), a scheduled metric writer, writing a D1/SQL migration (schema_version row, pin test, additive only), scripts that wait on CI with land's bounded wait, and scheduling launchd jobs or Worker crons in Central time. Use when touching a brain, adding a migration, writing anything that waits on a GitHub run, or adding a scheduled job, in any repo.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/repo-conventions at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/repo-conventions at 44afcd58f6cc). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Repo conventions
 
 Rules: follow the repo's `AGENTS.md` and the OS's own rules file (brains; merging and deploying: `land`, live records, additive migrations; waiting is a script's job); this skill is only the how-to.
@@ -41,7 +41,7 @@ INSERT OR IGNORE INTO schema_version (migration) VALUES ('<file stem>');
 - **Note**: where no validator yet rejects `DROP` in a new migration, "additive only" is convention (the OS's add-on says where).
 
 ## Waiting on CI in a script
-- **Copy `wait_run_bounded <run> <ceiling>` from `~/bin/land`**: poll to a conclusion, cancel at the ceiling, return `cancelled-at-ceiling`, which the caller turns into `NAMED STOP [<STEP>_PAST_CEILING]`.
+- **Copy `wait_run_bounded <run> <ceiling>` from `~/bin/land`**: poll to a conclusion; past the ceiling cancel only a run seen to hang (no step moving for a whole ceiling), never one waiting for a machine or still working; return `cancelled-at-ceiling`, which the caller turns into `NAMED STOP [<STEP>_PAST_CEILING]`.
 - **Ceiling = 1.5 × `last_duration`, read from the newest SUCCESSFUL run, floor 10 minutes**:
 ```sh
 last=$(gh run list -R "$repo" -w "$wf" -b main --status success --limit 1 --json startedAt,updatedAt \

@@ -247,7 +247,7 @@ describe("a partner's big reply is read inline, then answered", () => {
     try {
       const doorA = handleInboundEmail(first, env);
       // Into its transcription: the first message is parsed and held, mid-request. The AI stub counts a call after the hold.
-      for (let i = 0; i < 200 && mailParseCount.n - parsesBefore < 1; i += 1) await new Promise((r) => setTimeout(r, 10));
+      for (const until = Date.now() + 30_000; Date.now() < until && mailParseCount.n - parsesBefore < 1;) await new Promise((r) => setTimeout(r, 10));
       await new Promise((r) => setTimeout(r, 100));
       const doorB = handleInboundEmail(second, env);
       await new Promise((r) => setTimeout(r, 200));
