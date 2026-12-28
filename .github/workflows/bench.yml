@@ -17,10 +17,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: the flake, reproduced
-        env:
-          NO_COLOR: "1"
-        run: python3 proof/repro.py
       - name: each changed test goes red when what it proves is broken
         env:
           NO_COLOR: "1"

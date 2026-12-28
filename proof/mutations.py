@@ -47,4 +47,4 @@ mutate("seats: the run is never parked for Codex (switch left off)", "tests/subs
        "    await backupSwitch(true);\n    const stub = failingVendor();", "    await backupSwitch(false);\n    const stub = failingVendor();",
        "tests/subscriptionSeats.test.ts", "an exhausted Claude Code is never parked")
 mutate("meet: the join never records LISTENING", "src/worker/services/meetLive.ts",
-       "meet_live_listening", "meet_live_listening_x", "tests/meetLive.test.ts", "everything granted: join", -1)
+       "meet_live_listening", "meet_live_listening_x", "tests/meetLive.test.ts", "end to end", -1)
