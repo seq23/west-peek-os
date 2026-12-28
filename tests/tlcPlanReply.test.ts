@@ -30,7 +30,7 @@ vi.mock("../src/shared/tlc/sheetPins", async (importOriginal) => {
 import { decideBrandReplyInApp, listReplyQueue, retryApprovedSends, sendHandsOffReplies, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
 import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
-import { makeSheet, NO_SHEET, NOT_WRITTEN, planAnswerStillWaits, planSendRefusal, THEY_WROTE_AGAIN } from "../src/worker/services/tlcPlanReply";
+import { PRICE_UNASKED, makeSheet, NO_SHEET, NOT_WRITTEN, planAnswerStillWaits, planSendRefusal, THEY_WROTE_AGAIN } from "../src/worker/services/tlcPlanReply";
 import { ANSWERED_TOGETHER, sponsorDealOfCard, sweepSponsorDrafts, WREN_WRITING } from "../src/worker/services/tlcWrenAnswer";
 import { parkSession, readSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
@@ -797,7 +797,7 @@ describe("an answer goes on its own only once she has approved one of its kind",
 
 describe("Wren writes the answer, and it waits for approval", () => {
   const GOOD = "Hi Pat,\n\nThank you for writing back. The sponsorship is $1,000 for one evening, and the sheet attached says what it covers.\n\nReply with any question and I will answer it here.\n\nSequoia";
-  const json = (answer: string) => JSON.stringify({ read: "They ask what it costs.", answer, why: "It answers the question asked." });
+  const json = (answer: string, asked_price = true) => JSON.stringify({ read: "They ask what it costs.", answer, why: "It answers the question asked.", asked_price });
   const rows = async <T,>(q: string, ...v: unknown[]) => ((await sql(q, ...v).all<T>()).results ?? []) as T[];
   const cardOf = async (dealId: string) => (await rows<{ id: string; title: string; firm_scope: string; owner_id: string; state: string; kind: string; work_attempts: number; requested_by_email: string | null }>(
     "SELECT w.* FROM work_card w JOIN tlc_brand_reply r ON r.draft_card_id = w.id WHERE r.deal_id = ?1 LIMIT 1", dealId))[0]!;
@@ -917,6 +917,51 @@ describe("Wren writes the answer, and it waits for approval", () => {
     await sendReplyApprovals(env, new Date());
     expect(toBrand(b)).toHaveLength(0);
     expect(await planSendRefusal(env, { id: d.id, deal_id: b.id, kind: "ANSWER", draft_body: d.draft_body, attachments_json: d.attachments_json })).toBeNull();
+  });
+
+  const NO_PRICE = "Hi Pat,\n\nThank you for writing back. The room is small, so people get real time with each other.\n\nWhat would you most want them to try?\n\nSequoia";
+
+  /** One turn that read their message as not asking about price or terms. */
+  async function unaskedTurn(name: string, answer: string) {
+    const b = await brand(name);
+    await reply(b, "Sounds lovely. What kind of people come?");
+    const card = await started(b.id);
+    const run = async () => {
+      await report(card.id, { status: "ok", reply: json(answer, false), asks: [{ words: "Draft the sponsor answer", status: "DONE" }] });
+      await sweep(b.id);
+      return (await state(b.id)).at(-1)!;
+    };
+    return { b, card, run };
+  }
+
+  it("a brand that did not ask the price is not told it, and gets no sheet", async () => {
+    const t = await unaskedTurn("Quietprice", NO_PRICE);
+    const d = await t.run();
+    expect(d).toMatchObject({ state: "DRAFTED", draft_body: NO_PRICE });
+    expect(files(d)).toEqual([]);
+    expect(await planSendRefusal(env, { id: d.id, deal_id: t.b.id, kind: "ANSWER", draft_body: d.draft_body, attachments_json: d.attachments_json })).toBeNull();
+    expect(JSON.parse((await runOf(t.card.id)).job_json).draft_prompt).toContain("Give it only if they asked about price");
+  });
+
+  it("an answer that volunteers the price is asked for again, then held, and no yes opens it", async () => {
+    const t = await unaskedTurn("Loudprice", GOOD);
+    expect((await t.run()).draft_body).toBe("");
+    expect(JSON.parse((await runOf(t.card.id)).job_json).draft_prompt).toContain(PRICE_UNASKED);
+    const d = await t.run();
+    expect(d.held_reason).toContain(PRICE_UNASKED);
+    expect(files(d)).toEqual([]);
+    const words = { id: d.id, deal_id: t.b.id, kind: "ANSWER", draft_body: d.draft_body, attachments_json: d.attachments_json };
+    expect(await planSendRefusal(env, words)).toBe(PRICE_UNASKED);
+    expect(await planSendRefusal(env, words, { beforeTheyAnswer: true })).toBe(PRICE_UNASKED);
+  });
+
+  it("asked, the standard price goes on one yes and a lower one does not", async () => {
+    const { b, d } = await turn("Askedprice");
+    const words = { id: d.id, deal_id: b.id, kind: "ANSWER", draft_body: d.draft_body, attachments_json: d.attachments_json };
+    expect(d.draft_body).toContain("$1,000");
+    expect(await planSendRefusal(env, words, { oneYes: true })).toBeNull();
+    expect(await planSendRefusal(env, { ...words, draft_body: "Hi Pat,\n\nFor you it is $800.\n\nSequoia" }, { oneYes: true })).not.toBeNull();
+    expect(await planSendRefusal(env, { ...words, draft_body: "Hi Pat,\n\nFor you it is $800.\n\nSequoia" })).not.toBeNull();
   });
 
   it("offers nothing to approve while Wren is writing: the card, the notice and the reminder all say so", async () => {

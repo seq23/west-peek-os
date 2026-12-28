@@ -14,7 +14,7 @@ import type { Env } from "../env";
 import { renderHtmlPdf } from "../effects/htmlPdf";
 import { appendEvent } from "../events";
 import { brandDisplayName, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_OWNER } from "../../shared/tlc/learningClub";
-import { isOnePager, ONE_PAGER_PREFIX, sheetFileName, sheetHtml, sheetLockRefusal, sheetRefusal } from "../../shared/tlc/sponsorSheet";
+import { dollarFigures, isOnePager, ONE_PAGER_PREFIX, sheetFileName, sheetHtml, sheetLockRefusal, sheetRefusal } from "../../shared/tlc/sponsorSheet";
 import { isPlanDeal } from "./tlcWords";
 import { planMoney } from "./tlcSponsorPlan";
 import { talksMoneyOrLockIn, type TermsWords } from "./tlcTermsRead";
@@ -35,6 +35,7 @@ export const WAITING_FOR_WREN = "waiting for Wren: no answer is written yet, so 
 export const NOT_WRITTEN = "there is no written answer to send: answer this one yourself, or skip it";
 export const SEAT_GONE = "that seat was taken after this answer was written: skip it, and tell them yourself from your mailbox";
 export const NO_SHEET = "the one-page sheet is not on this answer, and it goes with the first one";
+export const PRICE_UNASKED = "they did not ask about price or terms, so the answer carries no figure and no sheet";
 
 const storedWords = async (env: Env, dealId: string): Promise<Map<string, string>> =>
   new Map(((await env.WP_OS_DB.prepare("SELECT slot, body FROM tlc_words WHERE deal_id = ?1").bind(dealId).all<{ slot: string; body: string }>()).results ?? [])
@@ -83,7 +84,7 @@ export const THEY_WROTE_AGAIN = "they wrote again after this answer was written,
  * question, "could both yeses open this?", so such a draft reaches them; it never sends anything. `sheetAside` checks the
  * words alone, for the writer whose sheet failed to render; no approval or send asks it.
  */
-export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean; sheetAside?: boolean; writing?: boolean } = {}): Promise<string | null> {
+export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean; sheetAside?: boolean; writing?: boolean; asked?: boolean } = {}): Promise<string | null> {
   if (r.kind === "CONFIRM" || !(await isPlanDeal(env, r.deal_id))) return null;
   if (!r.draft_body?.trim()) return NOT_WRITTEN;
   // The thread is read again before every yes, send and retry. The writer checks its own turn (`writing`).
@@ -99,7 +100,16 @@ export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { befor
   if (turned && r.id && (await seatFor(env, r.deal_id)) === "TAKEN" && !(await isOurOwnNo(env, r.id, r.deal_id, r.draft_body))
     && await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply WHERE id = ?1 AND json_extract(wren_answer_json, '$.body') = ?2").bind(r.id, r.draft_body).first()) return SEAT_GONE;
   if (turned && files.length) return "this brand is being turned away, so no sheet goes to them";
-  if (!opts.sheetAside && !turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
+  // The price (and the sheet, which carries it) goes only when they asked. Wren's turn reads that and it is stored with
+  // its words; words a partner wrote have no reading and keep the sheet on the first answer.
+  const wren = opts.asked === undefined && r.id
+    ? await env.WP_OS_DB.prepare("SELECT json_extract(wren_answer_json, '$.asked_price') AS asked, json_extract(wren_answer_json, '$.body') AS body FROM tlc_brand_reply WHERE id = ?1")
+      .bind(r.id).first<{ asked: number | null; body: string | null }>()
+    : null;
+  const unasked = opts.asked === false || wren?.asked === 0;
+  const wrensWords = opts.asked === false || wren?.body === r.draft_body;
+  if (unasked && wrensWords && (files.length > 0 || dollarFigures(r.draft_body).length > 0)) return PRICE_UNASKED;
+  if (!unasked && !opts.sheetAside && !turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
   // The words themselves, as they would leave.
   const brand = (await env.WP_OS_DB.prepare("SELECT brand FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<string>("brand")) ?? "";
   const bothYes = !turned && !opts.oneYes && (opts.beforeTheyAnswer || (r.id !== undefined && await bothPartnersSaidYes(env, r.id)));

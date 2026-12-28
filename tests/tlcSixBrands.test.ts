@@ -148,7 +148,7 @@ async function theyWriteAndWrenAnswers(b: { id: string; email: string; name: str
   const card = async () => (await sql("SELECT w.* FROM work_card w JOIN tlc_brand_reply r ON r.draft_card_id = w.id WHERE r.deal_id = ?1 LIMIT 1", b.id).first<{ id: string }>())!;
   await runPartnerSessionCard(env, (await card()) as never);
   const run = (await sql("SELECT r.id FROM partner_session s JOIN subscription_seat_run r ON r.id = s.current_run_id WHERE s.work_card_id = ?1", (await card()).id).first<{ id: string }>())!;
-  const reply = JSON.stringify({ read: "They ask about the evening.", answer: GOOD, why: "It answers the question asked." });
+  const reply = JSON.stringify({ read: "They ask about the evening.", answer: GOOD, why: "It answers the question asked.", asked_price: true });
   await sql("UPDATE subscription_seat_run SET status = 'REPORTED', output_text = ?2 WHERE id = ?1", run.id,
     JSON.stringify({ phase: "SESSION", status: "ok", reply, asks: [{ words: "Draft the sponsor answer", status: "DONE" }] })).run();
   await runPartnerSessionCard(env, (await card()) as never);
