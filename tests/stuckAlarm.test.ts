@@ -176,6 +176,34 @@ describe("the sweep on a fixed refusal", () => {
     expect(n?.n).toBe(1);
   });
 
+  it("a job that keeps failing joins its one open card; once that card is closed, a new stop opens a new one", async () => {
+    const job = await env.WP_OS_DB.prepare("SELECT id FROM scheduled_job ORDER BY id DESC LIMIT 1").first<{ id: string }>();
+    const fail = (id: string, at: number) => env.WP_OS_DB.prepare(
+      "INSERT INTO job_run (id, job_id, idempotency_key, trigger_kind, status, started_at, error, requested_by) VALUES (?1, ?2, ?1, 'SCHEDULED', 'FAILED', ?3, ?4, 'system')",
+    ).bind(id, job!.id, new Date(at).toISOString(), `it broke in ${id}`).run();
+    const cardOf = (run: string) => env.WP_OS_DB.prepare(
+      "SELECT json_extract(payload_json, '$.chief_card') AS card FROM event_record WHERE object_id = ?1 AND event_type = 'job_run.chief_rung'",
+    ).bind(run).first<string>("card");
+    const t0 = NOW.getTime() + 600_000;
+    await fail("jr_rep1", t0);
+    await ringChiefs(env, new Date(t0 + 60_000), 10);
+    await fail("jr_rep2", t0 + 120_000);
+    await ringChiefs(env, new Date(t0 + 180_000), 10);
+    const first = await cardOf("jr_rep1");
+    expect(first).toBeTruthy();
+    expect(await cardOf("jr_rep2")).toBe(first);
+    const again = await env.WP_OS_DB.prepare(
+      "SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stopped_again'",
+    ).bind(first).all<{ payload_json: string }>();
+    expect(again.results?.map((e) => e.payload_json).join("\n")).toContain("it broke in jr_rep2");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(first).run();
+    await fail("jr_rep3", t0 + 240_000);
+    await ringChiefs(env, new Date(t0 + 300_000), 10);
+    const third = await cardOf("jr_rep3");
+    expect(third).toBeTruthy();
+    expect(third).not.toBe(first);
+  });
+
   it("the same block joins the open turn; a block for a new reason opens a new one", async () => {
     const c = await createWorkCardInternal(env, sweepIdentity(), { title: "Two reasons", description: "test", owner_type: "AI", owner_id: "aie_wyatt", firm_scope: "west-peek" });
     const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;

@@ -758,11 +758,11 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
   });
   // A failed scheduled job is a stop too: the newest failures of the last day, once each.
   const jobs = await env.WP_OS_DB.prepare(
-    `SELECT r.id, r.status, r.error, r.outcome_summary, r.firm_scope, j.name FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
+    `SELECT r.id, r.job_id, r.status, r.error, r.outcome_summary, r.firm_scope, j.name FROM job_run r JOIN scheduled_job j ON j.id = r.job_id
       WHERE r.status IN ('FAILED', 'DEAD_LETTER') AND r.started_at > ?1
         AND NOT EXISTS (SELECT 1 FROM event_record e WHERE e.object_type = 'job_run' AND e.object_id = r.id AND e.event_type = 'job_run.chief_rung')
       ORDER BY r.started_at DESC LIMIT ?2`,
-  ).bind(dayAgo, limit).all<{ id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
+  ).bind(dayAgo, limit).all<{ id: string; job_id: string; status: string; error: string | null; outcome_summary: string; firm_scope: string; name: string }>();
   for (const run of jobs.results ?? []) {
     const chief = await stuckChiefByMeaning(env, { text: `${run.name}\n${(run.error ?? run.outcome_summary ?? "").slice(0, 1000)}`, firmScope: run.firm_scope });
     const words = [
@@ -772,12 +772,23 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
         ? `Do this: it is Scooter's work, so you tail it. Find the cause; hand the fix to Wren for Porter (hand_to_chief), or fix it yourself where it needs nothing of Scooter's accounts; check its next run until it succeeds. A pull request waiting for the developer's hand review is Sequoia's to read: tell her, never ask Scooter. ${await emailScooter(env, "Email Scooter only when the fix truly needs him.")}`
         : `Do this: find the cause; route the fix to Porter (systems work) or fix it yourself; check its next run until it succeeds. Email Sequoia only when the fix truly needs her.`,
     ].join("\n\n");
-    const out = await fileChiefTurnOnce(env, chief, `Job stopped: ${run.name}`, words, run.firm_scope).catch(() => ({ ok: false as const, code: "ERROR" }));
+    // ONE CARD PER STOPPED JOB (28 Dec 2026): each failed run opened its own card, 12 for one load. A repeat joins the open one.
+    const out = await fileChiefTurnOnce(env, chief, `Job stopped: ${run.name}`, words, run.firm_scope, openJobStop(run.job_id, run.firm_scope))
+      .catch(() => ({ ok: false as const, code: "ERROR" }));
+    let to: string = chief;
+    if (out.ok && out.joined) {
+      to = (await env.WP_OS_DB.prepare("SELECT owner_id FROM work_card WHERE id = ?1").bind(out.card).first<string>("owner_id")) ?? chief;
+      // An event on the card, not a work_card_note: a note is a partner's instruction and only a person writes one.
+      await appendEvent(env, {
+        eventType: "work_card.stopped_again", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: out.card, firmScope: run.firm_scope,
+        payload: { run_id: run.id, status: run.status, error: (run.error ?? run.outcome_summary ?? "").slice(0, 1000) },
+      }).catch((error) => console.error("work_sweep: repeat stop not recorded", out.card, error));
+    }
     await appendEvent(env, {
       eventType: "job_run.chief_rung", actorType: "system", actorId: "work_sweep", objectType: "job_run", objectId: run.id, firmScope: run.firm_scope,
-      payload: { to: chief, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card } : { code: out.code }) },
+      payload: { to, at: now.toISOString(), ok: out.ok, ...(out.ok ? { chief_card: out.card, joined: out.joined } : { code: out.code }) },
     }).catch(() => undefined);
-    if (out.ok) n++;
+    if (out.ok && !out.joined) n++;
   }
   return n;
 }
@@ -918,11 +929,24 @@ async function ringQuietAndBackstop(env: Env, now: Date, limit: number): Promise
   return walker + wren;
 }
 
-export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string): Promise<{ ok: true; card: string } | { ok: false; code: string }> {
+/** The open card already tailing this scheduled job's stop, read from the sweep's own event. */
+const openJobStop = (jobId: string, firmScope: string): { sql: string; binds: string[] } => ({
+  sql: `SELECT c.id FROM event_record e
+          JOIN job_run r ON r.id = e.object_id
+          JOIN work_card c ON c.id = json_extract(e.payload_json, '$.chief_card')
+         WHERE e.object_type = 'job_run' AND e.event_type = 'job_run.chief_rung' AND r.job_id = ?1 AND c.firm_scope = ?2
+           AND c.state NOT IN ('DONE', 'CANCELLED')
+         ORDER BY e.created_at LIMIT 1`,
+  binds: [jobId, firmScope],
+});
+
+export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
   const { fileChiefTurn } = await import("./partnerSession");
   const { WorkCardError } = await import("./workCards");
   try {
-    return { ok: true, card: (await fileChiefTurn(env, sweepIdentity(firmScope), chief, "SCHEDULE", words.slice(0, 4000), firmScope, title.slice(0, 120))).card };
+    const filed = await fileChiefTurn(env, sweepIdentity(firmScope), chief, "SCHEDULE", words.slice(0, 4000), firmScope, title.slice(0, 120), undefined,
+      same ? { unless: same, also: () => [] } : undefined);
+    return { ok: true, card: filed.card, joined: filed.joined };
   } catch (err) {
     if (err instanceof WorkCardError && (err.status === 409 || err.status === 403)) return { ok: false, code: "CHIEF_OFF" };
     throw err;

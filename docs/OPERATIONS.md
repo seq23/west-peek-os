@@ -442,6 +442,11 @@ permission for all these typs of things".
   last step failed or its time passed, and never later than nine hours. A step that cannot run (no line to Boss OS, a
   refusal, CANNOT, a half-made step) is recorded and passed over. Wren is never rung about her own card. A security
   problem and a site or app that is down never enter the ladder.
+- **One card per stopped job** (28 Dec 2026; `ringChiefs`, `openJobStop`, `services/workSweep.ts`). A failed
+  scheduled job whose "Job stopped" card is still open opens no new one: the repeat is recorded on that card as a
+  `work_card.stopped_again` event (run id, status, error; not a `work_card_note`, which only a person writes, and
+  not shown on the card's page) and `job_run.chief_rung` records `joined: true`. Once the card is `DONE` or
+  `CANCELLED`, the next failure opens a new one.
 - **The partner tail hands Wren a finding** instead of emailing the owner: `POST /api/chiefs/tail-finding
   { id, line, report, card_id? }` (the Mac's own identity only; `line` 300 characters at most, `report` 12,000; unknown
   or oversize fields refused, never cut; the same id files once). It becomes a turn for Wren, with the report quoted as
