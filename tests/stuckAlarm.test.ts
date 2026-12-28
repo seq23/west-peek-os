@@ -171,8 +171,10 @@ describe("the sweep on a fixed refusal", () => {
     const first = await cardOf("jr_rep1");
     expect(first).toBeTruthy();
     expect(await cardOf("jr_rep2")).toBe(first);
-    const notes = await env.WP_OS_DB.prepare("SELECT body FROM work_card_note WHERE work_card_id = ?1").bind(first).all<{ body: string }>();
-    expect(notes.results?.map((n) => n.body).join("\n")).toContain("it broke in jr_rep2");
+    const again = await env.WP_OS_DB.prepare(
+      "SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stopped_again'",
+    ).bind(first).all<{ payload_json: string }>();
+    expect(again.results?.map((e) => e.payload_json).join("\n")).toContain("it broke in jr_rep2");
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(first).run();
     await fail("jr_rep3", t0 + 240_000);
     await ringChiefs(env, new Date(t0 + 300_000), 10);

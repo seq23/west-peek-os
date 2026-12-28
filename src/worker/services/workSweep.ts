@@ -778,9 +778,11 @@ export async function ringChiefs(env: Env, now: Date, limit = 3): Promise<number
     let to: string = chief;
     if (out.ok && out.joined) {
       to = (await env.WP_OS_DB.prepare("SELECT owner_id FROM work_card WHERE id = ?1").bind(out.card).first<string>("owner_id")) ?? chief;
-      await env.WP_OS_DB.prepare("INSERT INTO work_card_note (id, work_card_id, author_id, body, firm_scope) VALUES (?1, ?2, 'work_sweep', ?3, ?4)")
-        .bind(`wcn_${crypto.randomUUID()}`, out.card, `It stopped again: run ${run.id} ended ${run.status}. ${(run.error ?? run.outcome_summary ?? "").slice(0, 1000)}`, run.firm_scope)
-        .run().catch((error) => console.error("work_sweep: repeat-stop note not written", out.card, error));
+      // An event on the card, not a work_card_note: a note is a partner's instruction and only a person writes one.
+      await appendEvent(env, {
+        eventType: "work_card.stopped_again", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: out.card, firmScope: run.firm_scope,
+        payload: { run_id: run.id, status: run.status, error: (run.error ?? run.outcome_summary ?? "").slice(0, 1000) },
+      }).catch((error) => console.error("work_sweep: repeat stop not recorded", out.card, error));
     }
     await appendEvent(env, {
       eventType: "job_run.chief_rung", actorType: "system", actorId: "work_sweep", objectType: "job_run", objectId: run.id, firmScope: run.firm_scope,

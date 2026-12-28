@@ -9252,7 +9252,8 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 
 ## One card per stopped job (28 Dec 2026)
 
-- A scheduled job that keeps failing now adds a note to its one open "Job stopped" card instead of opening a new card
-  each time (12 such cards for one job were closed by hand on 28 Dec).
+- A scheduled job that keeps failing now joins its one open "Job stopped" card (the repeat is a
+  `work_card.stopped_again` event on it) instead of opening a new card each time (12 such cards for one job were
+  closed by hand on 28 Dec).
 - PROVEN by `tests/stuckAlarm.test.ts` on the local D1. UNPROVEN: a second failure in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
