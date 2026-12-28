@@ -348,12 +348,16 @@ describe("what Wren's note is made of", () => {
     expect(system).toBeTruthy();
     const own = facts!.slice(0, facts!.indexOf("FACTS:"));
     // Every line of the sent note the chief did not write: subject, greeting, the reply line, each heading, the signature.
-    for (const line of [posted[0]!.subject, "Sequoia,", posted[0]!.text.split("\n\n")[1]!, "Her asks marked done since then", "Wren"]) {
-      expect(own).toContain(`"${line}"`);
-    }
-    expect(posted[0]!.text).toContain("Her asks marked done since then");
+    // Read off the sent note itself: the bullets are the chief's, every other line is ours.
+    const ours = posted[0]!.text.split("\n").filter((l) => l.trim() && !l.startsWith("- "));
+    expect(ours).toEqual(expect.arrayContaining(["(B) YOUR TO-DO", "CHANGED SINCE MON 21 DEC"]));
+    for (const line of [posted[0]!.subject, ...ours]) expect(own).toContain(`"${line}"`);
     expect(own).toContain('"Reply stop" line is our fixed footer, not a claim to judge');
-    for (const purpose of [WRITES, READS]) expect(asked(purpose).prompt).toContain(FACTS_ARE_RECORDS);
+    for (const purpose of [WRITES, READS]) {
+      expect(asked(purpose).prompt).toContain(FACTS_ARE_RECORDS);
+      // The heading that sentence speaks of is in the facts both of them are given.
+      expect(asked(purpose).prompt.split("FACTS:")[1]).toContain("Her asks marked done since then");
+    }
   });
 
   it("keeps an old card that is due, however many newer ones are done", async () => {
