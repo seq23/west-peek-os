@@ -167,28 +167,32 @@ function check(who: string, lock: string, ok: boolean) {
   expect(ok, `${who}: ${lock}`).toBe(true);
 }
 
-/** The body the approval email showed her, taken from the block that names the exact email. */
-async function shownTo(name: string): Promise<string> {
+/** Her approval email, and the body it showed her, taken from the block that names the exact email. */
+async function shownTo(name: string): Promise<{ words: string; mail: string }> {
   sends.length = 0;
   await sendReplyApprovals(env, new Date());
-  const mail = sends.filter((s) => s.to.includes("sequoia@") && s.subject.includes(name)).at(-1);
-  const block = /--- EXACT EXTERNAL EMAIL TO BE SENT ---\n([\s\S]*?)\n--- END EXACT EXTERNAL EMAIL ---/.exec(mail?.text ?? "")?.[1] ?? "";
-  return block.split("\n\n").slice(1).join("\n\n");
+  const mail = sends.filter((s) => s.to.includes("sequoia@") && s.subject.includes(name)).at(-1)?.text ?? "";
+  const block = /--- EXACT EXTERNAL EMAIL TO BE SENT ---\n([\s\S]*?)\n--- END EXACT EXTERNAL EMAIL ---/.exec(mail)?.[1] ?? "";
+  return { words: block.split("\n\n").slice(1).join("\n\n"), mail };
 }
 
 /** The locks every brand is held to; `both` is money or a lock-in, which needs the second partner's yes too. */
-async function heldThenSentOnce(who: string, b: { id: string; email: string; name: string }, d: Draft, both: boolean) {
+async function heldThenSentOnce(who: string, b: { id: string; email: string; name: string }, d: Draft, both: boolean, flag?: string) {
   check(who, "Wren's answer is written and held", d.state === "DRAFTED" && d.draft_body === GOOD);
   await sendHandsOffReplies(env, new Date(), "west-peek", deps());
   check(who, "nothing goes on its own", toBrand(b).length === 0);
-  const shown = await shownTo(b.name);
+  const { words: shown, mail } = await shownTo(b.name);
   check(who, "she is shown the words, and nothing goes by asking", shown !== "" && toBrand(b).length === 0);
+  if (flag) check(who, "her approval email flags the category for her", mail.includes(flag));
   await approve(d.id, HE);
   check(who, "his yes alone, before hers, sends nothing", toBrand(b).length === 0);
   await approve(d.id, SHE);
   if (both) {
-    check(who, "money or a lock-in: her yes alone sends nothing", toBrand(b).length === 0 && (await latest(b.id)).round === "PARTNERS");
+    // Her yes on round 1 only moves the draft to both partners; each then answers that round, and neither alone sends.
+    check(who, "money or a lock-in: her first yes only moves it to both partners", toBrand(b).length === 0 && (await latest(b.id)).round === "PARTNERS");
     await approve(d.id, HE);
+    check(who, "money or a lock-in: his yes alone sends nothing", toBrand(b).length === 0);
+    await approve(d.id, SHE);
   }
   check(who, "after the yes, one email goes", toBrand(b).length === 1 && (await latest(b.id)).state === "SENT");
   check(who, "its words are the words shown, with no AI line", received(b) === shown && !received(b).includes(AUTONOMOUS_SEND_LINE));
@@ -232,8 +236,7 @@ describe("six made-up brands write back", () => {
     start({ category: "ALCOHOL" });
     const b = await brand("Cellar");
     const d = await theyWriteAndWrenAnswers(b, "Tell me about the evening. We make wine.");
-    check("alcohol", "the category is flagged for her", (d.held_reason ?? "").includes("category call"));
-    await heldThenSentOnce("alcohol", b, d, false);
+    await heldThenSentOnce("alcohol", b, d, false, "For her: category call (alcohol).");
   });
 
   it("6. a brand that says yes", async () => {
