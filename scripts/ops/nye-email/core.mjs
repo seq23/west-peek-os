@@ -25,7 +25,7 @@ export const COMPLAINT_STOP = 0.0008;
 export const SETTLED_FLOOR = 0.8;
 export const PAUSE_MS = 5 * 60_000;
 export const SETTLE_TRIES = 6;
-export const WAVE_GAP_MS = 18 * 3600_000;
+export const WAVE_GAP_MS = 3 * 3600_000; // The owner, 28 Dec 2026: more than one send a day. Time for bounces and complaints to show first.
 export const REPLAY_MS = 23 * 3600_000; // Resend keeps an idempotency key for 24 hours.
 
 export class Stop extends Error {
@@ -370,7 +370,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
   if (wave > 1) {
     if (!state.done.has(wave - 1)) throw new Stop("WAVE_ORDER", `wave ${wave - 1} has not finished`);
     const last = Math.max(...state.sent.filter((s) => s.wave === wave - 1).map((s) => Date.parse(s.at)));
-    if (!(now() - last >= WAVE_GAP_MS)) throw new Stop("WAVE_TOO_SOON", `wave ${wave - 1} went less than 18 hours ago`);
+    if (!(now() - last >= WAVE_GAP_MS)) throw new Stop("WAVE_TOO_SOON", `wave ${wave - 1} went less than ${WAVE_GAP_MS / 3600_000} hours ago`);
   }
 
   /** Stops on a bad rate; waits while Resend has not said what happened to the mail. */

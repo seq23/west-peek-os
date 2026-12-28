@@ -204,12 +204,12 @@ describe("waves, the ledger and the stops", () => {
     await expect(wave(3, w, ledger, { ...next, now: () => T0 + 2 * WAVE_GAP_MS })).resolves.toBe(300);
   });
 
-  it("keeps the waves in order and a day apart", async () => {
+  it("keeps the waves in order and three hours apart", async () => {
     const w = world();
     const ledger = memoryLedger();
     await expect(wave(2, w, ledger)).rejects.toThrow("WAVE_ORDER");
     await wave(1, w, ledger, { audience: { kind: "network", people: people(1200) } });
-    await expect(wave(2, w, ledger, { audience: { kind: "network", people: people(1200) }, now: () => T0 + 3600_000 })).rejects.toThrow("WAVE_TOO_SOON");
+    await expect(wave(2, w, ledger, { audience: { kind: "network", people: people(1200) }, now: () => T0 + 2 * 3600_000 })).rejects.toThrow("WAVE_TOO_SOON");
   });
 
   it("leaves out someone who opted out after the first wave", async () => {
