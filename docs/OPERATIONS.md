@@ -490,6 +490,15 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   Decks are in `west-peek-os-documents` under `founder-decks/`. Founder text is private-model-only.
   Count what has arrived: `SELECT status, COUNT(*) FROM founder_submission GROUP BY status`
   (a row left at `RECEIVED` is a filing that failed and is waiting for the form server's retry).
+- **Removing a founder (delete-my-info).** First the form server's removal (join-west-peek-main,
+  `node scripts/ops/held_remove.mjs --email <address>`), or a waiting hand-off files them again. Then here:
+  `node scripts/ops/founder-remove.mjs --email <address>` lists, `--confirm <address>` removes the
+  `founder_submission` rows with that `founder_email`, their decks and the queued copy of each deck. A queued copy
+  goes only when it has the same bytes and file name and nobody else could have sent it (another person's submission
+  holding the same file, or a deck that arrived another way on that company or card); otherwise it is kept and printed,
+  and a person decides.
+  The company, deal, card, deck reader's notes, event log and team email stay (ids are printed; remove by hand if
+  asked). `NAMED STOP` and exit 2 mean it is not finished.
 - This Worker deploys before the site's forms Worker: the binding names the entrypoint and will not deploy without it.
 
 ## Calendars and Meet
