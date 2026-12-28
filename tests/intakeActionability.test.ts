@@ -12,10 +12,12 @@ import {
   runWebPropertyChangeCard,
   type ActionabilityClassifier,
 } from "../src/worker/services/webPropertyChange";
+import { resurfaceStaleBlocks, waitAsksHimNothing } from "../src/worker/services/blocks";
+import { resendUnsentAnswer } from "../src/worker/services/webPropertyChange";
 import { recentBanterContext, type BanterReplyGenerator } from "../src/worker/services/banterReply";
 import { EMPLOYEE_PERSONAS } from "../src/shared/registry/aiEmployeePersonas";
 import { purgeNoActionCards } from "../src/worker/services/noActionPurge";
-import type { SweepCard } from "../src/worker/services/workSweep";
+import { sweepOnce, type SweepCard } from "../src/worker/services/workSweep";
 import { parseQuestionAnswer, type QuestionAnswerer } from "../src/worker/services/questionRouting";
 
 // The site each email is about is the model's read of it (9 Dec 2026); these plain fixtures are read by the stand-in.
@@ -346,27 +348,100 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
     expect(payload.sent).toBe(true); // sent, not filed — the correct outcome with the dial off
   });
 
-  it("a confident answer whose email does not go is never recorded as having reached him", async () => {
+  const LONG_ANSWER = `${"A Cloudflare Pages preview link stays live for as long as the branch does. ".repeat(20)}THE-END-OF-THE-ANSWER.`;
+
+  it("a confident answer whose email does not go keeps the card open and is sent again, whole and once", async () => {
     const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
     sent.length = 0;
     refuseSend = true;
+    const later = new Date(Date.now() + 2 * 3_600_000);
     try {
-      await runWebPropertyChangeCard(
-        env,
-        sweepCardFor(cardId, SCOOTER),
-        fixedClassifier("QUESTION_NEEDS_REPLY", "a plain question about how previews work"),
-        neverReply,
-        confidentAnswer("No — a Cloudflare Pages preview link stays live for as long as the branch does."),
-      );
+      const out = await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+      expect(out.answerOwed).toBe(true);
+      const row = (await card(cardId))!;
+      const said = String(row.description);
+      expect(said).toMatch(/has an answer to your question, but no email went \(.+\), so it has not reached you/);
+      expect(said).not.toMatch(/answered your question directly/);
+      // Nothing reached him, so the question is NOT closed.
+      expect(row.state).toBe("BLOCKED");
+      expect(row.question_auto_answered_at).toBeNull();
+      expect(await eventsFor(cardId, "work_card.question_auto_answered")).toEqual([]);
+      expect((await eventsFor(cardId, "work_card.question_answer_unsent")).length).toBe(1);
+      // He is asked for nothing while it waits, so no note asks him for an answer.
+      expect(waitAsksHimNothing(String(row.block_context))).toBe(true);
+
+      // Mail still down when the sweep comes round: tried again, still open, and tried less often.
+      await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = '2099-01-01T00:00:00.000Z' WHERE id <> ?1").bind(cardId).run();
+      await resurfaceStaleBlocks(env, later);
+      const waiting = (await card(cardId))!;
+      expect(waiting.state).toBe("BLOCKED");
+      expect(Number(waiting.block_nags)).toBe(1);
+      expect(String(waiting.block_nag_at) > later.toISOString()).toBe(true);
     } finally {
       refuseSend = false;
     }
     expect(sent).toEqual([]);
-    const said = String((await card(cardId))!.description);
-    expect(said).toMatch(/has an answer to your question, but no email went \(.+\), so it has not reached you/);
-    expect(said).not.toMatch(/answered your question directly/);
-    const payload = JSON.parse((await eventsFor(cardId, "work_card.question_auto_answered"))[0]!.payload_json) as { sent: boolean };
-    expect(payload.sent).toBe(false);
+
+    // A second sweep that read the card before that try was taken sends nothing.
+    const stale = (await card(cardId))!;
+    await resendUnsentAnswer(env, { id: cardId, block_context: String(stale.block_context), block_nags: 0 }, later);
+    expect(sent).toEqual([]);
+
+    // Mail works again: one email, carrying the whole answer, and only then is the question closed.
+    await resurfaceStaleBlocks(env, new Date(later.getTime() + 3 * 3_600_000));
+    expect(sent.length).toBe(1);
+    expect(sent[0]!.to).toBe(SCOOTER);
+    expect(sent[0]!.subject).toContain("answered");
+    expect((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE 'Still waiting%'").bind(cardId).first<{ n: number }>())?.n).toBe(0);
+    expect(sent[0]!.text).toContain("THE-END-OF-THE-ANSWER.");
+    const closed = (await card(cardId))!;
+    expect(closed.state).toBe("CANCELLED");
+    expect(closed.question_auto_answered_at).not.toBeNull();
+    expect((await eventsFor(cardId, "work_card.question_auto_answered")).length).toBe(1);
+
+    // Never a second email once the first has left.
+    await resurfaceStaleBlocks(env, new Date(later.getTime() + 10 * 86_400_000));
+    expect(sent.length).toBe(1);
+  });
+
+  it("an answer with no partner address to go to stays open for a person, and nothing promises to send it again", async () => {
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = NULL WHERE id = ?1").bind(cardId).run();
+    sent.length = 0;
+    const out = await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+    expect(out.answerOwed).toBeUndefined();
+    const row = (await card(cardId))!;
+    expect(row.state).toBe("BLOCKED");
+    expect(row.question_auto_answered_at).toBeNull();
+    expect(row.block_context).toBeNull();
+    expect(String(row.block_needed)).toContain("no partner address");
+    expect(String(row.block_needed)).not.toContain("sent again");
+    // The whole answer is kept for whoever passes it on.
+    expect(String((await eventsFor(cardId, "work_card.question_answer_unsent"))[0]!.payload_json)).toContain("THE-END-OF-THE-ANSWER.");
+    expect(sent).toEqual([]);
+  });
+
+  it("the sweep sends no stop notice for an answer it still owes: the answer is what he gets", async () => {
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = '2099-01-01T00:00:00.000Z' WHERE id <> ?1 AND lease_until IS NULL AND state IN ('OPEN','IN_PROGRESS')").bind(cardId).run();
+    sent.length = 0;
+    try {
+      await sweepOnce(env, new Date(), {
+        webPropertyChange: async (e, c) => {
+          // The answer's send fails; mail is back by the time the sweep writes its outcome.
+          refuseSend = true;
+          try {
+            return await runWebPropertyChangeCard(e, c, fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+          } finally {
+            refuseSend = false;
+          }
+        },
+      });
+    } finally {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE lease_until = '2099-01-01T00:00:00.000Z'").run();
+    }
+    expect((await card(cardId))!.state).toBe("BLOCKED");
+    expect(sent.filter((s) => s.to === SCOOTER)).toEqual([]);
   });
 
   it("with the firm-wide dial explicitly OFF and the card's own tick unset, a CONFIDENT answer sends straight to the partner", async () => {
@@ -450,6 +525,14 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
     const row = (await card(cardId))!;
     expect(row.state).toBe("CANCELLED");
     expect(row.question_auto_answered_at).not.toBeNull();
+    // Waiting for approval is not a failed send, and the record says which.
+    expect(String(row.description)).toContain("has an answer to your question waiting for approval before it is emailed");
+    expect(String(row.description)).not.toContain("no email went");
+    expect(out.detail).toContain("waiting for approval before it is emailed");
+    const filed = JSON.parse((await eventsFor(cardId, "work_card.question_auto_answered"))[0]!.payload_json) as { waiting_for_approval?: boolean; sent: boolean };
+    expect(filed).toMatchObject({ waiting_for_approval: true, sent: false });
+    const payload = JSON.parse((await eventsFor(cardId, "work_card.question_auto_answered"))[0]!.payload_json) as { sent: boolean; waiting_for_approval?: boolean };
+    expect(payload).toMatchObject({ sent: false, waiting_for_approval: true });
   });
 });
 

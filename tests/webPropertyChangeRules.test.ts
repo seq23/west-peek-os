@@ -17,7 +17,7 @@ import { sweepIdentity } from "../src/worker/services/workSweep";
 import { preApprovalIn } from "../src/shared/work/approvalReply";
 import { readLocalJobReport, WEB_PROPERTY_CHANGE_KIND } from "../src/shared/work/localJobs";
 import { planProblems } from "../src/shared/work/everyAsk";
-import { KEPT_FOR_NEXT_BUILD, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, readParts, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
+import { KEPT_FOR_NEXT_BUILD, blockedEmailDetail, finishOriginalAsk, missingSecretsOf, needsPreview, parkPhase, phaseModel, porterNoticeEmail, readParts, readWebPropertyChange, rulesFor, runWebPropertyChangeCard, type WebPropertyChangeRow } from "../src/worker/services/webPropertyChange";
 import { steerFromReply } from "../src/worker/services/emailThread";
 import { threadReference } from "../src/shared/email/thread";
 import { handleDeveloperChanges, handleDeveloperEmail } from "../src/worker/services/developerDirection";
@@ -590,6 +590,14 @@ describe("the v1.0 bar: every built ask says when it is done, and a build that h
     expect(toHim.map((m) => m.text).join("\n")).not.toContain("DROPBOX_APP_SECRET");
     const desk = await env.WP_OS_DB.prepare("SELECT body FROM notification WHERE firm_user_id = 'fu_sequoia_taylor' AND object_id = ?1 AND title LIKE 'KEYS_MISSING%'").bind(id).first<{ body: string }>();
     expect(desk?.body, "the developer is told the keys by name").toMatch(/DROPBOX_APP_KEY[\s\S]*DROPBOX_APP_SECRET/);
+    // 27 Dec 2026: his email claims nobody was told (the notice to the developer is in the app only, and can fail).
+    expect(toHim.map((m) => m.text).join("\n").replace(/\s+/g, " ")).toContain("Adding them is on our side");
+    expect(toHim.map((m) => m.text).join("\n")).not.toMatch(/has been told/);
+    // The same for a stopped-work email with no second line of its own.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_needed = 'the build stopped' WHERE id = ?1").bind(id).run();
+    const stuck = JSON.stringify(await porterNoticeEmail(env, id, "STUCK", "the build stopped"));
+    expect(stuck).toContain("It is ours to fix");
+    expect(stuck).not.toMatch(/has been told/);
   });
 });
 
