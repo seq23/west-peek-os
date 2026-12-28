@@ -60,6 +60,19 @@ const sameKind = (a: string, b: string): boolean => {
 };
 
 /**
+ * IS THIS DEAL'S SEAT GONE? Its evening is full, or a competing product is signed for it. UNKNOWN when a sponsor is
+ * signed there and a category is not set. A deal already signed keeps its own.
+ */
+export function seatState(candidate: SigningDeal, deals: ReadonlyArray<SigningDeal>): "TAKEN" | "UNKNOWN" | null {
+  if (isSigned(candidate.stage)) return null;
+  const here = deals.filter((d) => d.id !== candidate.id && d.event_id === candidate.event_id && isSigned(d.stage));
+  if (here.length >= TLC_MAX_SPONSORS_PER_EVENING) return "TAKEN";
+  const category = candidate.category?.trim();
+  if (category && here.some((d) => d.category?.trim() && sameKind(d.category, category))) return "TAKEN";
+  return here.length && (!category || here.some((d) => !d.category?.trim())) ? "UNKNOWN" : null;
+}
+
+/**
  * MAY THIS DEAL BE SIGNED? Returns why not, or null. `deals` are every deal of the firm; `events` every club.
  * A deal already signed is never refused again (its stage may still move to PAID and DELIVERED).
  */

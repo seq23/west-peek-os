@@ -64,12 +64,14 @@ interface Deal {
   backfilled: boolean;
   source_channel: string | null;
   arrived_by_email: boolean;
+  arrived_by_website: boolean;
+  founder_deck_href: string | null;
   recommendation: "PASS" | "LOOK_CLOSER" | null;
   recommendation_note: string | null;
   recommended_by: string | null;
   /** Why the firm passed or the deal went away. Required on the way out, so never empty in practice. */
   exit_reason: string | null;
-  /** Arrived by email and has not moved since. Derived, so it clears itself the moment it does. */
+  /** Arrived by email or from the website and has not moved since. Derived, so it clears itself the moment it does. */
   unreviewed: boolean;
 }
 
@@ -787,6 +789,14 @@ function DealRow({ deal, open, onChanged, onOpen }: {
         </div>
         <div className="deal-sub">
           {dealTypeLabel(deal.opportunity_type)}
+          {deal.founder_deck_href && (
+            <>
+              {" · "}
+              <a href={deal.founder_deck_href} target="_blank" rel="noopener noreferrer" data-testid={`deal-deck-${deal.id}`} aria-label={`Open ${deal.company_name}'s deck in a new tab`}>
+                Deck
+              </a>
+            </>
+          )}
           {deal.backfilled && (
             <>
               {" · "}
@@ -794,14 +804,14 @@ function DealRow({ deal, open, onChanged, onOpen }: {
             </>
           )}
           {/*
-            ARRIVED BY EMAIL AND NOBODY HAS LOOKED AT IT. The badge is derived from the deal having
+            ARRIVED ON ITS OWN AND NOBODY HAS LOOKED AT IT. The badge is derived from the deal having
             never moved off NEW, so it clears itself the moment anybody acts.
           */}
           {deal.unreviewed && (
             <>
               {" · "}
               <span className="badge badge-attention" data-testid={`deal-unreviewed-${deal.id}`} title={`Filed from ${deal.source_channel}. Nobody has looked at it yet.`}>
-                by email · not yet looked at
+                {deal.arrived_by_website ? "from the website" : "by email"} · not yet looked at
               </span>
             </>
           )}
@@ -1586,6 +1596,83 @@ type RecordFace = "standing" | "deal" | "known" | "committee" | "history";
  * terms; what do we know and how, and what is still unanswered; what has the committee said; what
  * has happened to it. Adding a second deal — the rare act — nests on the terms face.
  */
+interface FounderSubmission {
+  submission_id: string;
+  form: string;
+  received_at: string;
+  founder_name: string | null;
+  founder_email: string | null;
+  website: string | null;
+  city: string | null;
+  description: string | null;
+  primary_customer: string | null;
+  community_leverage: string | null;
+  deck_url: string | null;
+  deck_filename: string | null;
+  deck_href: string | null;
+}
+
+/**
+ * WHAT THE FOUNDER TOLD US, in their words, from the website forms. It is shown as their claim and
+ * is never read as an instruction or as checked fact. Nothing renders for a company that did not
+ * apply; a read that failed says so, because "they sent nothing" and "it could not be read" differ.
+ */
+function FounderSubmissions({ companyId }: { companyId: string }) {
+  const read = useApi<{ submissions: FounderSubmission[] }>(`/api/companies/${companyId}/founder-submissions`, [companyId]);
+  if (!read.loading && !read.data && read.status !== null) {
+    return (
+      <p className="notice" data-testid="founder-submissions-error" role="alert">
+        What this company sent through the website could not be read. Reload the page to try again.
+      </p>
+    );
+  }
+  const list = read.data?.submissions ?? [];
+  if (list.length === 0) return null;
+  return (
+    <section className="card founder-told" data-testid="founder-submissions">
+      <h4>What they told us</h4>
+      {list.map((s) => (
+        <article key={s.submission_id} data-testid={`founder-submission-${s.submission_id}`}>
+          <p className="muted small">
+            {s.form === "founder_pitch" ? "Pitch form" : "Application form"} on the website · {day(s.received_at)} · their own words, not checked
+          </p>
+          <div className="fact-grid">
+            <Fact label="Founder" value={s.founder_name ?? "not given"} note={s.founder_email ? <a href={`mailto:${s.founder_email}`}>{s.founder_email}</a> : undefined} />
+            <Fact label="City" value={s.city ?? "not given"} />
+            <Fact label="Website" value={s.website ? <a href={s.website} target="_blank" rel="noopener noreferrer">{s.website}</a> : "not given"} />
+            <Fact
+              label="Deck"
+              value={
+                s.deck_href ? (
+                  <a href={s.deck_href} target="_blank" rel="noopener noreferrer" data-testid={`founder-deck-${s.submission_id}`}>
+                    Open the deck
+                  </a>
+                ) : s.deck_url ? (
+                  <a href={s.deck_url} target="_blank" rel="noopener noreferrer" data-testid={`founder-deck-${s.submission_id}`}>
+                    Their deck link
+                  </a>
+                ) : (
+                  "none sent"
+                )
+              }
+              note={s.deck_href && s.deck_url ? <a href={s.deck_url} target="_blank" rel="noopener noreferrer">and a link they gave</a> : (s.deck_filename ?? undefined)}
+            />
+          </div>
+          {([["What they are building", s.description], ["Who it is for", s.primary_customer], ["Community they bring", s.community_leverage]] as const).map(
+            ([label, text]) =>
+              text ? (
+                <div key={label}>
+                  <p className="eyebrow">{label}</p>
+                  <p className="founder-words">{text}</p>
+                </div>
+              ) : null,
+          )}
+        </article>
+      ))}
+    </section>
+  );
+}
+
 function CompanyDealRecord({
   companyId,
   companyName,
@@ -2038,6 +2125,8 @@ function CompanyDealRecord({
           </p>
         )}
       </section>
+
+      <FounderSubmissions companyId={companyId} />
 
       <Faces label={`${companyName}'s deal record`} faces={faces} active={face} onPick={(k) => setFace(k as RecordFace)} idPrefix="deal" testId="deal-face" />
 
@@ -2836,10 +2925,15 @@ export function DealflowPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
       parts.push(inFront.length === 1 ? `${inFront[0]!.company_name ?? inFront[0]!.title} is in front of the partners.` : `${inFront.length} deals are in front of the partners.`);
     }
     if (unreviewed.length > 0) {
+      const how = unreviewed.every((dd) => dd.arrived_by_website)
+        ? "from the website"
+        : unreviewed.every((dd) => !dd.arrived_by_website)
+          ? "by email"
+          : "by email or from the website";
       parts.push(
         unreviewed.length === 1
-          ? `${unreviewed[0]!.company_name} arrived by email and nobody has looked at it yet.`
-          : `${unreviewed.length} companies arrived by email and nobody has looked at them yet.`,
+          ? `${unreviewed[0]!.company_name} arrived ${how} and nobody has looked at it yet.`
+          : `${unreviewed.length} companies arrived ${how} and nobody has looked at them yet.`,
       );
     }
     if (parts.length === 0) {
@@ -3036,13 +3130,18 @@ export function DealflowPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
               <div className="card" key={dd.id} data-testid={`waiting-unreviewed-${dd.id}`}>
                 <div className="row between">
                   <div className="grow">
-                    <p className="eyebrow">Arrived by email</p>
+                    <p className="eyebrow">{dd.arrived_by_website ? "Applied on the website" : "Arrived by email"}</p>
                     <p>
                       <strong>{dd.company_name}</strong>{" "}
-                      <span className="muted">arrived by email and nobody has looked at it. It stays until you do.</span>
+                      <span className="muted">{dd.arrived_by_website ? "applied on the website" : "arrived by email"} and nobody has looked at it. It stays until you do.</span>
                     </p>
                   </div>
                   <div className="deal-actions">
+                    {dd.founder_deck_href && (
+                      <a href={dd.founder_deck_href} target="_blank" rel="noopener noreferrer" data-testid={`waiting-deck-${dd.id}`}>
+                        Open the deck
+                      </a>
+                    )}
                     <button type="button" className="btn-strong" data-testid={`waiting-look-${dd.id}`} onClick={() => openRecord(dd.company_id, dd.company_name)}>
                       Look at it
                     </button>
@@ -3086,7 +3185,7 @@ export function DealflowPage({ me, onNavigate }: { me: MeResponse; onNavigate: (
         */}
         <p className="muted small" data-testid="dealflow-other-routes">
           Companies also arrive by email to {INTAKE_MAILBOX} tagged {EMAIL_TRIGGERS.map((t) => t.tag).join(" or ")},
-          pushed across from Network OS, and from {DEAL_INTAKE_EMPLOYEE}'s own scouting. Every one enters at New,
+          pushed across from Network OS, from the founder forms on the website, and from {DEAL_INTAKE_EMPLOYEE}'s own scouting. Every one enters at New,
           however it arrived, and stays until a person has looked at it.{" "}
           <button type="button" className="link-button" data-testid="dealflow-thesis" onClick={() => onNavigate("thesis")}>
             What we are looking for →

@@ -5194,6 +5194,9 @@ body {
 
 /* What is being approved, with its own line breaks: the words are read here exactly as they will go. */
 .approval-words { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What a founder typed on a website form: their line breaks kept, never wider than the card. */
+.founder-words { margin: 0 0 var(--space-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.founder-told article + article { border-top: 1px solid var(--wp-line); padding-top: var(--space-md); }
 .approval-email { min-width: 0; }
 .approval-email-head { overflow-wrap: anywhere; }
 .work-card-lean.is-open { background: var(--wp-surface-2); }

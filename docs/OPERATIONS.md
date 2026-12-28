@@ -269,6 +269,11 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   conversation found means `NAMED STOP [TLC_BRAND_THREAD_NOT_FOUND]` and nothing goes out; the last
   door (`brandMailAsOwner` in `effects/executor.ts`) refuses any such email without Gmail's thread
   id and an In-Reply-To (`TLC_BRAND_THREAD_REQUIRED`).
+- **Seats and categories on a 2027-plan reply (`services/tlcSeatHold.ts`):** a category is a seat. A brand whose seat
+  is taken (a signed competing product, or three sponsors signed for the evening) gets a short no drafted; so does a
+  peptide brand or a sportsbook. The no goes only on a partner's yes, with no sheet. Alcohol, prediction markets and
+  financial promotion, an unsure reading or no reading at all are held and marked "For her: category call". A model names
+  the category from our own record of the brand, never from their mail. Not checked at the signing door.
 - **Wynn writes only to a named person (13 Dec 2026, migration 0331, `services/tlcNamedPerson.ts`):** a contact's name
   is read by a model once (`tlc_person_check`), and a first email also needs a live source page to show the name with a
   partnership, brand, marketing, community or events role beside it (15 Dec 2026, migration 0337: "Loosen the rule"). The
@@ -284,7 +289,10 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   --list <list.md> --evening <1-4> --contacts <contacts.json> --apart <apart.json>` (or `--plan <plan.md>` instead of
   `--list` and `--evening`; `node` works too). A dry run unless `--apply`; `--local` uses the local database. `--apart`
   is required: `{"keep_apart": [["Brand A","Brand B"]]}`, no two brands of one group on the same evening, `[]` if there
-  are none. It reads no prose out of the list or plan, so a new "keep apart" sentence there must be added to that file.
+  are none. A list must carry one `Pairs to keep apart:` line (clauses end at `;`, brackets are side notes, `none` if
+  there are none): a brand named in a clause must share an `--apart` group with another brand of that clause, or the load
+  stops (`PAIRS_LINE_MISSING`, `PAIR_NOT_READ`, `KEEP_APART_INCOMPLETE`). The check reads names only, so "any two of
+  three" is not told apart from a chain; no other prose is read.
   It stops and writes nothing on a cancelled or past evening (the day is the Central one), on a pair kept apart (brands
   already on the evening count) and, in list mode, on a kept-apart name that is neither on the list nor seated on any evening (a real
   brand not loaded yet goes in the same file under `"elsewhere": ["Brand C"]`). In both modes an address
@@ -459,6 +467,15 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
 - The community Pages project is `join-west-peek-main` (alias `west-peek-community.pages.dev`);
   only its production environment carries the Network OS intake variables. Network OS health is
   `https://network.joinwestpeek.com/api/health` (`siteFormIntake.ready`).
+- **Founder forms reach Deal flow** (`founder_apply`, `founder_pitch`). The site's forms Worker calls this Worker's
+  `FounderDoor` entrypoint over a Cloudflare service binding: there is no URL, no Access path and no key, and the door
+  takes only a submission the form server marked `lane: checked` and `test: false`. One `founder_submission` row per
+  form submission id; the deal is made by the same funnel as every other arrival (`services/founderDoor.ts`).
+  A second submission for a company is added to its open deal. Nothing moves a website deal off New but a person.
+  Decks are in `west-peek-os-documents` under `founder-decks/`. Founder text is private-model-only.
+  Count what has arrived: `SELECT status, COUNT(*) FROM founder_submission GROUP BY status`
+  (a row left at `RECEIVED` is a filing that failed and is waiting for the form server's retry).
+- This Worker deploys before the site's forms Worker: the binding names the entrypoint and will not deploy without it.
 
 ## Calendars and Meet
 
