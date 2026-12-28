@@ -18,7 +18,7 @@ import { readStructured, structuredOutput } from "../ai/structuredOutput";
 import { PARTNERS, partnerByEmail, partnerByName } from "../../shared/registry/partners";
 import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { RETRYABLE_BLOCK_REASONS } from "../../shared/work/blocks";
-import { WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
+import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { abandonRun } from "../ai/subscriptionSeats";
 import { readMail } from "../effects/mail";
 import type { Env } from "../env";
@@ -239,6 +239,13 @@ export async function chiefCloseCard(env: Env, chief: ChiefActor, args: { card_i
     }
   }
 
+  // A SESSION CARD IS NOT CLOSED AS DONE WITH AN ASK OPEN, by the chief either (27 Dec 2026). A duplicate still closes.
+  if (!carrier && card.kind === PARTNER_SESSION_KIND) {
+    const open = await openAsksOnCard(env, card.id);
+    if (open === null) return no("ASKS_NOT_READ", 409, "What this card's session finished cannot be read, so it is not closed. Send it back (retry) instead.");
+    if (open.length) return no("ASKS_NOT_FINISHED", 409, `${open.length} ask(s) on this card are not finished: ${open.join("; ").slice(0, 600)}. Send it back (retry); its run marks each ask done when it is true.`);
+  }
+
   const to = carrier ? "CANCELLED" : "DONE";
   const said = carrier ? `Closed by ${chief.name} as a duplicate of card ${carrier.id}, which carries the work.` : `Closed by ${chief.name} as done.`;
   const before = await snapshot(env, card.id);
@@ -250,6 +257,18 @@ export async function chiefCloseCard(env: Env, chief: ChiefActor, args: { card_i
   if (!(wrote.meta.changes ?? 0)) return no("CARD_MOVED_FIRST");
   await logged(env, chief, "chief.card_closed", card, { reason: args.reason, proof: args.proof, state: to, duplicate_of: carrier?.id ?? null, before, after: await snapshot(env, card.id), cleared_by: chief.id });
   return { status: 200, body: { ok: true, card_id: card.id, state: to } };
+}
+
+/** The words of a session card's unfinished asks. Null when its report cannot be read: unknown, never "all done". */
+async function openAsksOnCard(env: Env, cardId: string): Promise<string[] | null> {
+  const { unfinishedAsks } = await import("./partnerSession");
+  try {
+    const row = await env.WP_OS_DB.prepare("SELECT report_json FROM partner_session WHERE work_card_id = ?1").bind(cardId).first<{ report_json: string | null }>();
+    const report = JSON.parse(row?.report_json ?? "{}") as { asks?: Parameters<typeof unfinishedAsks>[0] };
+    return unfinishedAsks(report.asks ?? []).map((a) => a.words);
+  } catch {
+    return null;
+  }
 }
 
 /** The developer's firm_user ids (people holding the role who are partners on the registry). */
