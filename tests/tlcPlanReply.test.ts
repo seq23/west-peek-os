@@ -1205,7 +1205,7 @@ describe("Wren writes the answer, and it waits for approval", () => {
     expect(mail.text).not.toContain("Nothing in the words changed");
     const block = blockOf(mail.text);
     const [head, ...rest] = block.split("\n\n");
-    expect(head!.split("\n")).toEqual(["From: Sequoia Taylor <sequoia@westpeek.ventures>", `To: ${b.email}`, "Cc: (none)", expect.stringMatching(/^Subject: Re: /)]);
+    expect(head!.split("\n")).toEqual([`From: ${TLC_OWNER.name} <${TLC_OWNER.email}>`, `To: ${b.email}`, "Cc: (none)", expect.stringMatching(/^Subject: Re: /)]);
     // Then her yes: what reaches the brand is that body, byte for byte.
     const d = (await state(b.id)).at(-1)!;
     expect((await approve(d.id, SHE)).ok).toBe(true);

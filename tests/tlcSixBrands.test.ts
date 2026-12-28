@@ -18,6 +18,8 @@ import { decideBrandReplyInApp, sendHandsOffReplies, sendReplyApprovals, takeBra
 import { brandSendingHold, WHY_SIX_BRANDS } from "../src/worker/services/tlcSendGuard";
 import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
+import { PARTNERS } from "../src/shared/registry/partners";
+import { TLC_OWNER } from "../src/shared/tlc/learningClub";
 
 /** The pins of the real sheet are of private words, so these are of made-up ones. The agreement's pin stays real. */
 const made = vi.hoisted(() => ({
@@ -69,7 +71,7 @@ beforeAll(async () => {
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" });
   env = {
     ...makeTestEnv(t.db, { WP_OS_AI_EMAIL_PARTNERS: "enabled", WP_OS_DOCUMENTS: t.docs } as Partial<Env>),
-    RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: "os@westpeek.ventures",
+    RESEND_API_KEY: "re_test", WP_OS_EMAIL_SEND: "enabled", WP_OS_EMAIL_FROM: TLC_OWNER.email,
     WP_OS_GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({ client_email: "sa@firm.iam.example", private_key: key }),
   } as Env;
   await contactsAreChecked(t.db);
@@ -95,8 +97,8 @@ beforeAll(async () => {
     return new Response("{}", { status: 200 });
   });
   vi.spyOn(htmlPdf, "renderHtmlPdf").mockImplementation(async () => ({ pdfBase64: Buffer.from("%PDF-1.4 made up").toString("base64"), pageCount: 1 }) as never);
-  for (const [id, email, name] of [[SHE, "sequoia@westpeek.ventures", "Sequoia Taylor"], [HE, "scooter@westpeek.ventures", "Scooter Taylor"]]) {
-    await sql("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES (?1, ?2, ?3, 'ACTIVE')", id, email, name).run();
+  for (const p of PARTNERS) {
+    await sql("INSERT OR IGNORE INTO firm_user (id, email, full_name, status) VALUES (?1, ?2, ?3, 'ACTIVE')", p.firmUserId, p.email, p.fullName).run();
   }
   await sql("INSERT INTO tlc_event (id, month, event_date, slot, topic, angle, status, sponsor_categories_json, pitch_token, switch_deadline, go_no_go_date) VALUES ('tlc_2027-03', '2027-03', '2027-03-18', 'EVENING', 'Building with AI', 'a made-up angle', 'TOPIC_READY', '[]', ?1, '2027-02-01', '2027-02-15')", "202703".padEnd(32, "c")).run();
   await set("brand_send", "on");
