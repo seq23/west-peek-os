@@ -435,6 +435,11 @@ export async function transitionOpportunity(
   const row = await getOpportunity(env, id);
   if (!row) throw new InvestmentError(404, "not_found");
   await mustAuthorize(env, actor, "opportunity.transition", "investment_opportunity", id, row.firm_scope);
+  // A STAGE MOVE IS A PERSON'S. An AI seat and the system both recommend; neither advances, passes
+  // or closes a deal (founder applications are filed by both, and nothing may decide on them).
+  if (actor.type !== "HUMAN" || actor.firmUserId?.startsWith("system:")) {
+    throw new InvestmentError(403, "person_decides", "Only a person moves a deal from one stage to another.");
+  }
   const allowed = OPPORTUNITY_TRANSITIONS[row.status];
   if (!allowed.includes(to)) {
     throw new InvestmentError(409, "illegal_transition", `opportunity cannot transition ${row.status} → ${to}`);
@@ -2484,6 +2489,12 @@ export async function handleDealflowBoard(ctx: RouteContext): Promise<Response> 
             o.price_per_share, o.quantity, o.source_channel, o.exit_reason,
             o.recommendation, o.recommendation_note, o.recommended_by, o.recommended_at,
             c.canonical_name AS company_name, c.id AS company_id,
+            (SELECT f.submission_id FROM founder_submission f
+              WHERE f.opportunity_id = o.id AND f.deck_object_key IS NOT NULL
+              ORDER BY f.received_at DESC LIMIT 1) AS deck_submission_id,
+            (SELECT f.deck_url FROM founder_submission f
+              WHERE f.opportunity_id = o.id AND f.deck_url IS NOT NULL
+              ORDER BY f.received_at DESC LIMIT 1) AS founder_deck_url,
             (SELECT MAX(e.created_at)
                FROM event_record e
               WHERE e.object_id = o.id
@@ -2519,7 +2530,12 @@ export async function handleDealflowBoard(ctx: RouteContext): Promise<Response> 
        * thing that can disagree with what actually happened.
        */
       arrived_by_email: String(r.source_channel ?? "").startsWith("email:"),
-      unreviewed: String(r.source_channel ?? "").startsWith("email:") && r.status === "NEW" && !r.last_moved_at,
+      arrived_by_website: String(r.source_channel ?? "").startsWith("website:"),
+      // The founder's deck, one press from the row: the file they attached, else the link they typed.
+      founder_deck_href: r.deck_submission_id
+        ? `/api/founder-submissions/${String(r.deck_submission_id)}/deck`
+        : ((r.founder_deck_url as string | null) ?? null),
+      unreviewed: /^(email|website):/.test(String(r.source_channel ?? "")) && r.status === "NEW" && !r.last_moved_at,
     };
   });
 
