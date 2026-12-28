@@ -273,6 +273,7 @@ describe("a reply on a card a developer has taken over", () => {
     const desk = await env.WP_OS_DB.prepare("SELECT title, body FROM notification WHERE firm_user_id = 'fu_sequoia_taylor' AND object_id = ?1").bind(cardId).all<{ title: string; body: string }>();
     expect(desk.results!.map((n) => n.title)).toEqual(["Scooter replied on a card a developer has taken over"]);
     expect(desk.results![0]!.body).toContain(cardId);
+    expect(desk.results![0]!.body, "nothing told him when it starts").not.toContain("was told");
   });
 
   it("the five-minute no-Got-it alarm never fires for a reply on a taken-over card", async () => {

@@ -384,6 +384,34 @@ describe("step 4 · start the clear parts, ask about the rest", () => {
 });
 
 describe("step 5 · a correction redirects running work", () => {
+  it("queues one continuation for asks that hit the workspace tool limit", async () => {
+    const accepted = await handleRequest(new Request("https://test.local/api/workforce/employees/aie_walker/messages", {
+      method: "POST", headers: { "x-wpos-dev-user": SCOOTER, "content-type": "application/json" },
+      body: JSON.stringify({ message: "Check the fixtures, draft a summary, and prepare an index." }),
+    }), env);
+    expect(accepted.status).toBe(202);
+    const { id } = await accepted.json() as { id: string };
+    // Keep this fixture out of the shared database's hourly card count.
+    await env.WP_OS_DB.prepare("UPDATE work_card SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1").bind(id).run();
+    await runPartnerSessionCard(env, await card(id));
+    const [first] = await runs(id);
+    const done = { words: "Check the fixtures", status: "DONE", why: "Verified the sample rows.", options: [] };
+    const unfinished = ["Draft a summary", "Prepare an index"].map((words) => ({ words, status: "NOT_DONE", why: "CHIEF_TOOL_LIMIT", options: [] }));
+    expect((await macReports(first!.id, {
+      phase: "SESSION", status: "ok", asks: [done, ...unfinished], email_partner: true, reply: "Checked the fixtures.",
+    })).accepted).toBe(true);
+
+    expect(await runPartnerSessionCard(env, await card(id))).toMatchObject({ finished: false, held: true });
+    expect((await card(id)).state).toBe("IN_PROGRESS");
+    await runPartnerSessionCard(env, await card(id));
+    const queued = await runs(id);
+    expect(queued.map((run) => run.status)).toEqual(["REPORTED", "QUEUED"]);
+    expect(JSON.parse(queued[1]!.job_json).earlier_asks).toEqual([
+      done, ...unfinished.map((ask) => ({ ...ask, status: "IN_PROGRESS" })),
+    ]);
+    expect(await notices(id, "DONE")).toHaveLength(0);
+  });
+
   it("a mid-run reply leaves one ABANDONED run, one new run with his words above the brief, a Changed course note, and no stale result", async () => {
     const id = await emailed("Deck notes", "Write up notes on the February deck for Scooter's call.");
     await runPartnerSessionCard(env, await card(id));

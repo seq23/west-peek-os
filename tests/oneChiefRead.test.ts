@@ -89,6 +89,7 @@ describe("one new email costs one read, by the writer's own chief", () => {
     const brief = await briefBlockFor(env, card!.id);
     expect(brief).toContain(ASK);
     expect(brief).toContain("nothing signed yet");
+    expect(brief, "this Got it did go").toContain("the Got it told him exactly these");
   });
 
   it("the read follows the work: handed to Wynn, the brief is on Wynn's card", async () => {

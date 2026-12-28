@@ -77,6 +77,8 @@ async function notificationsFor(cardId: string): Promise<Array<{ title: string; 
 }
 
 const sent: Array<{ to: string; subject: string; text: string }> = [];
+/** True for the one test where the mail door refuses the send. */
+let refuseSend = false;
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -89,6 +91,7 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
+      if (refuseSend) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: 500 });
       sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
@@ -348,6 +351,28 @@ describe("a confident answer, when the card's kind has a registered, ACTIVE owne
     const previews = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM preview_approval WHERE work_card_id = ?1").bind(CARD_ID).first<{ n: number }>();
     expect(previews?.n ?? 0, "nothing is filed waiting for her Send it").toBe(0);
   });
+
+  it("an answer whose email does not go is never noted as answered", async () => {
+    const id = "wc_done_confident_unsent";
+    await doneCard(id, "Porter: header links", KIND);
+    const { token } = await startThread(env, { objectType: "work_card", objectId: id, cardKind: KIND, employee: "Porter", to: "scooter@westpeek.ventures", subject: "Porter: header links", firmScope: "west-peek" });
+    sent.length = 0;
+    refuseSend = true;
+    try {
+      await steerFromReply(
+        env,
+        { fromHeader: SCOOTER_FROM, authenticationResults: GOOD_AUTH, subject: "Re: Porter: header links", raw: gmailReply("does the preview link expire?", "Landed the header links.", "Porter: header links"), inReplyTo: threadReference(token), references: null, emlKey: null },
+        { answerQuestion: async () => ({ confident: true, answer: "No, it stays live as long as the branch does.", reason: "documented", aiRunId: null }) },
+      );
+    } finally {
+      refuseSend = false;
+    }
+    expect(sent).toEqual([]);
+    const notes = await noteFor(id);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.body).toMatch(/^\[Answer after DONE, NOT sent\] .+ answered, but no email went \(.+\)/);
+    expect(notes[0]!.body).not.toContain("without reaching you again");
+  });
 });
 
 describe("a reply asking for a finished Productions note to be redone reopens it (2 Nov 2026)", () => {
@@ -425,6 +450,17 @@ describe("a reply asking for a finished Productions note to be redone reopens it
     expect(facts.join("\n"), "Walker answers from the note he sent, not blind").toContain("1. MDRC — Trigger: launched a mobility initiative");
     expect(sent.filter((m) => m.to === "scooter@westpeek.ventures").map((m) => m.text).join("\n")).toContain("Lead with the case study.");
     expect((await noteFor(CARD_ID)).some((n) => /asking for it to be redone/.test(n.body)), "no rework note").toBe(false);
+  });
+
+  it.each([
+    { said: "Leave the title as ‘What next?’", question: null, kind: "CONTINUE" as const },
+    { said: "I wonder when the draft will be ready", question: "When will the draft be ready?", kind: "QUESTION" as const },
+  ])("the model's reading, not the punctuation, decides whether a question was asked: $said", async ({ said, question, kind }) => {
+    const id = `wc_done_model_${kind}`;
+    await doneCard(id, "Example monthly note", KIND);
+    const answerer: QuestionAnswerer = vi.fn(async () => ({ confident: true, answer: "The draft will be ready on Tuesday.", reason: "test", aiRunId: null }));
+    await replyOn(id, { kind, question, nothing: !question }, said, answerer);
+    expect(answerer).toHaveBeenCalledTimes(question ? 1 : 0);
   });
 
   it("a thank-you leaves the note done", async () => {

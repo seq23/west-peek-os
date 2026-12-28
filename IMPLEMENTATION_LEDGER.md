@@ -3,6 +3,14 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief sessions pick up work after the workspace tool limit (2026-12-27)
+
+- An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
+  continuation before sending a final reply, subject to the existing run ceiling.
+- The session prompt names the 40-call ceiling and tells the chief to prioritize essential writes and save unfinished
+  asks. The broker reports the remaining count from five down to zero. Waiting on a worker still spends no calls.
+- PROVEN on synthetic data in `tests/partnerSession.test.ts` and `tests/chiefTasks.test.ts`. UNPROVEN on a live session.
+
 ## A reply on a chief's finished note becomes work, and chiefs close finished cards (2026-12-27)
 
 A partner answered a finished daily note with instructions. The reply was read as a question about the closed card, its
@@ -8991,3 +8999,24 @@ person's HOME, with no command guard and no walls. Found while fixing the chiefs
 The chief report and save tool carry who the ask depends on and when to check again. The session keeps the
 wait across reports, continues other runnable asks, and gives back a run used to record a hold. The original
 daily card owns the check when a newer daily session finishes. Verified with synthetic local D1 sessions.
+
+## No "started" note, and no record that says a partner was told when no mail went (27 Dec 2026)
+
+- Owner: "i do not want all these emails i want wren and walker to take care of things themselves". The "I've started" and
+  "taking longer" partner notes never sent; they are retired (switched off in `partnerProgress.ts`, code kept), and no
+  `work_card.partner_told_started` or `_slipped` record is written. A record already on file brings no late note.
+- A question on a closed or running card that is answered but not emailed (held for the Notifications page, or the send
+  failed) is now recorded as not emailed in the card note, the finding, the mail to the developer and the notification.
+- A build asked for on a closed card: "partner told" only when the note actually left.
+- A takeover notice no longer says the partner was told before the note is sent; the work list says whether the "Got it"
+  that listed it reached him.
+- Not changed: card states, who is mailed and when. No new mail is sent by any of this.
+- PROVEN by tests with a stand-in mail door. UNPROVEN: a live partner reply after the merge.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## A closed card's question is the model's call (27 Dec 2026)
+
+- On a reply to a closed card, a model's reading decides whether a question was asked. The written-words check
+  (`containsGenuineQuestion`) is used only when no model read the reply.
+- A reply on a chief's own finished note is new work for that chief (the section above), not this path.
+- PROVEN by tests with synthetic mail and a stand-in reader. UNPROVEN: a live reply.
