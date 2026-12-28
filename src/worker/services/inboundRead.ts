@@ -40,7 +40,8 @@ export async function readInbound(
 ): Promise<{ read: InboundRead | null; tried: string[]; sender: InboundSenderClass }> {
   const ladder = await inboundLadder(env, input);
   // A committed LP's email reaches her seat alone, whatever readers a caller hands in.
-  const readers = (stub ?? ladder.readers).filter((r) => ladder.sender !== "COMMITTED_LP" || r.name === "FIRST_READ" || r.name === "SEAT");
+  // The second opinion belongs to the partner-reply readers, which know who declined; this read keeps the one first read.
+  const readers = (stub ?? ladder.readers).filter((r) => !r.secondOpinion && (ladder.sender !== "COMMITTED_LP" || r.name === "FIRST_READ" || r.name === "SEAT"));
   const sender = ladder.sender;
   const tried: string[] = [];
   if (!input.words.trim()) return { read: null, tried: ["no words to read"], sender };

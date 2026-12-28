@@ -143,6 +143,12 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   `exhausted_until` on the device row (migration 0245) and `allSeatAvailability` reads it, so nothing is
   parked and nothing waits 90 seconds on a seat that will refuse. A seat that answers clears it; the
   cooldown otherwise expires by itself (30 minutes when the notice names no time).
+- **A Codex answer loads no global rules.** The claimer runs each one in a private `CODEX_HOME` that links only the
+  sign-in, its lock and `config.toml` (`scripts/lib/codex-seat.mjs`, `codexSeatHome`), and removes it afterwards.
+  Codex repo builds are not covered.
+- **A partner's email a reader could not use.** Every reader answers `could_read`; only `true` is taken. Then the
+  other plan seat is asked, and after that the email is read again with a growing wait (1 minute, doubling, at most
+  an hour) on plan seats only, so a re-read never adds a paid API call.
 - **Free lanes never see real LP data unmasked** (model plan draft 3). The fence reads EVERY prompt field, not the
   body alone: the purpose (each adapter's system prompt), the inputs, a picture's or a file's label, the answer schema
   and the capability (`promptTexts` in `src/worker/ai/promptTexts.ts`; a new `ProviderRequest` field does not compile

@@ -23,8 +23,8 @@
  * it makes the fallback UNAVAILABLE WITH A SENTENCE, not a silent failure.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { retryAfterFrom } from "./seat-usage-limit.mjs";
 
@@ -60,6 +60,39 @@ export function codexSeatUsable(home = homedir()) {
     };
   }
   return { ok: true, why: "auth_mode=chatgpt" };
+}
+
+/**
+ * A CODEX HOME FOR ONE ANSWER, WITHOUT THE MAC USER'S OWN RULES. Codex reads `AGENTS.override.md` or `AGENTS.md` from
+ * CODEX_HOME into every run (https://learn.chatgpt.com/docs/agent-configuration/agents-md), so a seat answering for the
+ * OS was also told her personal rules and sometimes declined the read. No flag turns that file off:
+ * `--ignore-user-config` skips config.toml only, and `project_doc_max_bytes=0` drops project files only (codex-cli
+ * 0.179.0, `codex debug prompt-input`). So the run gets a private CODEX_HOME that links just these, never copies them:
+ *   auth.json    the same sign-in; a refreshed token is written through the link, so her own login never goes stale
+ *   auth.lock    the same lock, so two Codex runs never refresh that sign-in at once (Codex may create it)
+ *   config.toml  the same model and settings as before
+ * Returns the child's env and `remove()`, which deletes the links and the run's own files, never what they point at.
+ */
+export function codexSeatHome(env, home = homedir()) {
+  const from = path.resolve(env.CODEX_HOME || path.join(home, ".codex"));
+  const dir = mkdtempSync(path.join(tmpdir(), "wp-codex-seat-"));
+  const remove = () => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch (e) {
+      // The answer stands; what is left is links and this run's own files.
+      console.error(`codex seat: ${dir} could not be removed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  try {
+    for (const name of ["auth.json", "auth.lock", "config.toml"]) {
+      if (name === "auth.lock" || existsSync(path.join(from, name))) symlinkSync(path.join(from, name), path.join(dir, name));
+    }
+  } catch (e) {
+    remove();
+    throw e;
+  }
+  return { env: { ...env, CODEX_HOME: dir }, remove };
 }
 
 /**

@@ -9154,15 +9154,22 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 
 ## A reader that declines does not close or misread a partner's email (28 Dec 2026)
 
-- A NOTHING answer whose own words say the email was not read goes to the next reader. A new email is closed as
-  "nothing to do" only when the same answer's first read says nothing was asked. With no usable reader the words are
-  carried and the card stays open.
-- A numbered email's first read with no asks, holds, questions, unclear words or files, and not saying nothing was
-  asked, is no read: the next reader is asked, and a "do not ..." line is not turned into a question by it.
-- NOT BUILT: a reply on an existing thread (no first read) that declines in words outside the listed phrases is still
-  taken as nothing to do.
-- PROVEN by tests with stub readers. UNPROVEN: a live model's refusal.
-- Docs read: https://vitest.dev/guide/
+- Every reader answers `could_read` in its own reply. Only `true` is taken: a missing or malformed field is no
+  reading. There is no list of refusal phrases.
+- After an answer nobody could use, the other plan seat is asked (Codex after Claude, Claude after Codex). Then the
+  email waits and is read again (1 minute, doubling, at most an hour) on plan seats only: a re-read never reaches the
+  paid API. An outage keeps the count. The stuck alarm for an unread email is unchanged.
+- A new email is closed as "nothing to do" only when the same answer's first read could read it and says nothing was
+  asked. A numbered email whose reading is only a decision ("Approved. Land it now.") is accepted, with his
+  sentences kept as his asks; a "do not ..." line is not turned into a hold question by an unread answer.
+- A read stored at the door counts only when it says it could read.
+- A Codex answer runs in a private `CODEX_HOME` with no global rules (`codexSeatHome`).
+- NOT BUILT: a reader that says `could_read: true` while declining in its words is taken at its word. Codex builds
+  (`scripts/duties/web-property-change.mjs`) still load the Mac user's global rules.
+- PROVEN by tests with stub readers, the real router with a stub Mac, and the claimer self-test. UNPROVEN: a live
+  model's refusal and a live Codex run in the private home.
+- Docs read: https://learn.chatgpt.com/docs/agent-configuration/agents-md , https://zod.dev/api ,
+  https://vitest.dev/guide/
 
 ## The test answer comes back sooner, with every test still run (28 Dec 2026)
 

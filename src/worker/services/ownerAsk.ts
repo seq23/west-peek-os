@@ -62,7 +62,8 @@ export function ownerAskPrompt(ask: OwnerAsk): string {
 
 const ladderReader: OwnerAskReader = async (env, ask) => {
   const { FIRST_READERS } = await import("./partnerUnderstood");
-  for (const r of FIRST_READERS) {
+  // Without the second opinion: that reader is for an answer nobody could use, and this loop does not track one.
+  for (const r of FIRST_READERS.filter((x) => !x.secondOpinion)) {
     const out = await r.read(env, { prompt: ownerAskPrompt(ask), firmScope: "west-peek", employeeId: null, purpose: OWNER_ASK_PURPOSE, output: OUTPUT })
       .catch(() => null);
     const read = out?.ok ? readStructured(OUTPUT, out.text) : null;

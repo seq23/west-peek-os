@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { z } from "zod/v4";
 import { appendEvent } from "../events";
 import { readStructured, structuredOutput, type StructuredOutput } from "../ai/structuredOutput";
+import { COULD_READ, COULD_READ_LINE } from "../ai/couldRead";
 import { FIRST_READERS, UNDERSTOOD_OUTPUT, knownFor, understoodPrompt, type ChiefId, type Reader } from "./partnerUnderstood";
 import { partnerEmailForCard } from "./partnerConstraints";
 import { INTAKE_JUDGMENT_STANDARD } from "../../shared/registry/aiEmployeePersonas";
@@ -165,6 +166,7 @@ export const FAULT_PREFIX = "Fix what the partner reports does not work, in his 
  * AI boundary (`runAi`'s `output`): a reply in any other shape walks to the next lane, never a regex over prose.
  */
 const REPLY_FIELDS = z.object({
+  could_read: COULD_READ,
   intent: z.enum(["CONTINUE", "FIX", "QUESTION", "STOP", "NOTHING"]),
   approval: z
     .enum(["APPROVED", "PREVIEW", "PUBLISH", "FORCED", "NONE"])
@@ -207,13 +209,10 @@ export function parseReplyIntent(outputText: string | null | undefined, text: st
   return intent;
 }
 
-// A failed classification can still satisfy the JSON schema. Check the model's
-// explanation of NOTHING before letting it close work.
-const CLASSIFICATION_FAILED = /\b(?:unprocessed|seat (?:is )?unavailable|no classification (?:was |has been )?performed|classification (?:was )?not performed|(?:cannot|can['’]t|could not|couldn['’]t|unable to|failed to|did not|didn['’]t) (?:classify|read|(?:perform|complete) (?:the )?classification)|(?:declined|refused) to (?:classify|read|(?:perform|complete) (?:the )?classification))\b|^(?:declined|refused)[.!]?$/i;
-
 /** The reader's checked fields as the runner's intent. Pure. */
 function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId"> | null {
-  if (read.intent === "NOTHING" && [read.reason, read.changes, read.question].some((value) => value && CLASSIFICATION_FAILED.test(value.trim()))) return null;
+  // The reader says it did not read them: nothing it answered beside that is theirs, a stop or a question included.
+  if (read.could_read !== true) return null;
   const words = text.trim().slice(0, PARTNER_ANSWER_MAX) || null;
   const said = read.intent;
   const door: PartnerDoor = read.door;
@@ -270,6 +269,7 @@ export function partnerWordsPrompt(input: PartnerWordsInput, known = ""): string
     `${INTAKE_JUDGMENT_STANDARD}\n\n` +
     `A Managing Partner of West Peek wrote to the firm's operating system, the way they would talk to a capable colleague. ` +
     `What they wrote arrives on: ${input.where ?? "a reply to an email from Porter about work he is building for them (a plan or a preview with his recommendations)"}.\n\n` +
+    `${COULD_READ_LINE}\n\n` +
     "Decide two things.\n\n" +
     "1. intent, what the words mean for the work in hand:\n" +
     "CONTINUE — go ahead, with or without instructions, corrections or answers to apply (put those in changes). Agreement in any words is CONTINUE.\n" +
@@ -332,21 +332,26 @@ export function replyReaderOver(readers: readonly Reader[]): ReplyIntentReader {
     const from = input.from ?? (await partnerEmailForCard(env, input.cardId).catch(() => null));
     const known = from ? (await knownFor(env, null, input.firmScope, from, input.text)).text : "";
     const output = input.firstRead ? newEmailOutput() : REPLY_INTENT_OUTPUT;
+    // The reader that answered and could not be used: the next one asked is a different seat.
+    let declinedBy: string | null = null;
     for (const r of readers) {
-      const out = await r
-        .read(env, { prompt: partnerWordsPrompt(input, known), from, firmScope: input.firmScope, employeeId: "aie_porter", purpose: "reading a partner's words: what they mean for the work, and whether to answer, route or build", output, ...(input.firstRead ? { expectedOutputTokens: 1400 } : {}) })
+      if (r.secondOpinion && !declinedBy) continue;
+      const out: Awaited<ReturnType<Reader["read"]>> = await r
+        .read(env, { prompt: partnerWordsPrompt(input, known), from, firmScope: input.firmScope, employeeId: "aie_porter", purpose: "reading a partner's words: what they mean for the work, and whether to answer, route or build", output, ...(input.firstRead ? { expectedOutputTokens: 1400 } : {}), ...(declinedBy ? { declinedBy } : {}) })
         .catch((err: unknown) => ({ ok: false, text: "", detail: err instanceof Error ? err.message : String(err), runId: null, out: false }) as Awaited<ReturnType<Reader["read"]>>);
       if (out.runId) lastRun = out.runId;
-      const read = out.ok ? (readStructured(output, out.text) as (ReplyRead & { first_read?: unknown }) | null) : null;
+      const read = out.ok ? (readStructured(output, out.text) as (ReplyRead & { first_read?: { could_read?: boolean; none?: boolean } | null }) | null) : null;
       let intent = read && fromReader(read, input.text);
-      // A new email is closed as "nothing to do" only when the same answer's first read says nothing was asked:
-      // a reader that declined can word its reason any way, but it has no such first read.
-      if (intent?.nothing && input.firstRead && (read?.first_read as { none?: boolean } | null | undefined)?.none !== true) intent = null;
+      // A new email is closed as "nothing to do" only when the same answer's first read was really made and says
+      // nothing was asked. The sweep is handed that first read only when it was really made.
+      const first = read?.first_read?.could_read === true ? read.first_read : null;
+      if (intent?.nothing && input.firstRead && first?.none !== true) intent = null;
       tried.push(`${r.name}: ${intent ? "read it" : read ? "answered with no usable reading" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
       if (read && intent) {
-        const firstRead = input.firstRead && read.first_read ? { words: input.firstRead.words, text: JSON.stringify(read.first_read), reader: out.reader ?? r.name, runId: out.runId ?? null } : null;
+        const firstRead = input.firstRead && first ? { words: input.firstRead.words, text: JSON.stringify(first), reader: out.reader ?? r.name, runId: out.runId ?? null } : null;
         return { ...intent, chief: (out.chief as ChiefId | null | undefined) ?? null, ...(firstRead ? { firstRead } : {}), aiRunId: out.runId ?? null, reason: `${out.reader ?? r.name}: ${intent.reason}`.slice(0, 400) };
       }
+      if (out.ok) declinedBy = out.reader ?? r.name;
       if (!out.ok && out.out && NO_READER_HERE.test(out.detail)) break;
     }
     return lastResort(env, input, tried, lastRun);

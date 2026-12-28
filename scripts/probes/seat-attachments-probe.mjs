@@ -31,6 +31,7 @@ import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
+import { codexSeatHome } from "../lib/codex-seat.mjs";
 import { claudeChildEnv, claudeSeatEnv } from "../lib/vault-env.mjs";
 import { claudeAttachArgs, codexAttachArgs, mergeProof, proofPath, readProof, writeProof } from "../lib/seat-attachments.mjs";
 
@@ -139,13 +140,15 @@ export function promptFor(kind, fileName, seat = "codex") {
 // ── The run ──────────────────────────────────────────────────────────────────────────────────
 
 function runCli(bin, args, cwd) {
-  return new Promise((resolve) => {
+  // The claimer's own Codex home (no global instructions), so the proof is of the run the claimer makes.
+  const codexHome = bin === "codex" ? codexSeatHome(claudeChildEnv(process.env)) : null;
+  const ran = new Promise((resolve) => {
     let out = "";
     let err = "";
     let done = false;
     let child;
     try {
-      child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: bin === "claude" ? claudeSeatEnv(process.env) : claudeChildEnv(process.env) });
+      child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: bin === "claude" ? claudeSeatEnv(process.env) : codexHome?.env ?? claudeChildEnv(process.env) });
     } catch (e) {
       resolve({ started: false, out: "", err: String(e?.message ?? e) });
       return;
@@ -171,6 +174,7 @@ function runCli(bin, args, cwd) {
       resolve({ started: true, code, out, err });
     });
   });
+  return ran.finally(() => codexHome?.remove());
 }
 
 /** PROVEN / FAILED / UNTESTED for one seat and one file type. Pure given the CLI's result. */
