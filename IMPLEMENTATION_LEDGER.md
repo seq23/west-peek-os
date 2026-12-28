@@ -9042,3 +9042,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - A missing-keys developer notice that did not write is written by a later sweep, one per set of keys.
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://resend.com/docs/dashboard/emails/idempotency-keys
+
+## An answer that went and its card finish together (27 Dec 2026)
+
+- Repair of the unsent-answer path: the record that an owed answer went and the finish of the card waiting on it are one
+  D1 batch, on the first send and on the sweep's retry. Recorded first and alone, a run that died in between left the
+  card waiting for good, and a rerun could write a second answer under a new key.
+- A batch that fails records neither half: the next try sends the same bytes under the same key.
+- No migration: the live database held no card blocked on ANSWER_NOT_SENT (read 27 Dec 2026), so 0369 moved none.
+- PROVEN by two tests that fail the card finish inside the database. UNPROVEN: a live failed run.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/d1-database/ and
+  https://resend.com/docs/dashboard/emails/idempotency-keys
