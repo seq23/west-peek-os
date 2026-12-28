@@ -9172,8 +9172,9 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - THE FLOOR (second review): no brand email before 2027-01-05T14:00Z, in code (`src/shared/tlc/sendFloor.ts`); the hold is the later of it and the live `brand_send_resume_at` row. PROVEN by `tests/tlcSendFloor.test.ts` and a send-door case in `tests/tlcPlan2.test.ts`; other test files stand the floor in the past.
 - ONE ATTEMPT PER SEND (third review): a lost mail-service answer on a first email or follow-up is parked "Send
   unconfirmed", not redrafted; a partner-Gmail send with a lost answer is not handed to a second transport; the roundup
-  no longer says "Wynn retries them". A hand re-run of a FAILED request (`POST /api/effects/requests/:id/execute`) is now
-  refused. PROVEN by `tests/sendOnce.test.ts` and `tests/tlcStopsThatStick.test.ts`. UNPROVEN: against the real mail
+  no longer says "Wynn retries them". A hand re-run (`POST /api/effects/requests/:id/execute`) is now
+  refused only for a request whose answer was lost or whose pass was killed mid-send. A send that certainly did not go
+  (our own refusal, or a clear one by the mail service) gives the attempt back. PROVEN by `tests/sendOnce.test.ts` and `tests/tlcStopsThatStick.test.ts`. UNPROVEN: against the real mail
   services.
 - A lost mail-service reply on a brand answer reads "Send unconfirmed: check Sent first", not "NOT sent". Swapped and replayed approval links are tested. A chief's Drive upload goes only into a folder shared with the firm alone (`confinedToFirm`, `tests/chiefTasks.test.ts`), and no code writes Drive sharing, so it cannot reach a sponsor.
 - Docs read: https://developers.cloudflare.com/d1/platform/limits/

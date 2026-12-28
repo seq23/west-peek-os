@@ -10,6 +10,7 @@ import type { Env } from "../src/worker/env";
 let partnerAnswer: "lost" | "refused" = "lost";
 let partnerSends = 0;
 let firmSends = 0;
+let firmRefuses = false;
 vi.mock("../src/worker/services/authorize", async (orig) => ({ ...(await orig<object>()), authorize: async () => ({ decision: "ALLOW" }) }));
 vi.mock("../src/worker/services/sendAs", async (orig) => ({ ...(await orig<object>()), fromAddressFor: async () => "partner@westpeek.ventures" }));
 vi.mock("../src/worker/services/googleConnect", async (orig) => ({
@@ -28,7 +29,11 @@ const human = { type: "HUMAN" as const, firmUserId: "fu_sequoia_taylor", roles: 
 beforeAll(async () => {
   db = await createTestDb();
   vi.stubGlobal("fetch", async (url: string | URL | Request) => {
-    if (String(url).includes("api.resend.com")) { firmSends++; return Response.json({ id: `re_${firmSends}` }); }
+    if (String(url).includes("api.resend.com")) {
+      if (firmRefuses) return new Response("bad request", { status: 400 });
+      firmSends++;
+      return Response.json({ id: `re_${firmSends}` });
+    }
     throw new Error(`unexpected fetch ${String(url)}`);
   });
 });
@@ -37,12 +42,14 @@ beforeEach(() => {
   env = makeTestEnv(db.db, { WP_OS_EMAIL_SEND: "enabled", RESEND_API_KEY: "re_test_fixture", WP_OS_EMAIL_FROM: "os@westpeek.ventures" } as Partial<Env>);
   partnerSends = 0;
   firmSends = 0;
+  firmRefuses = false;
 });
 
+// To a partner's own address: the firm transport takes nothing to anyone outside the firm without her yes.
 async function request(): Promise<string> {
   const id = `eer_once_${++n}`;
   await db.db.prepare(`INSERT INTO external_effect_request (id, effect_type, destination, payload_json, requested_by_type, requested_by_id)
-    VALUES (?1, 'email.send', 'friend@nobody.example', '{"subject":"Hello","text":"Hello"}', 'HUMAN', 'fu_sequoia_taylor')`).bind(id).run();
+    VALUES (?1, 'email.send', 'sequoia@westpeek.ventures', '{"subject":"Hello","text":"Hello"}', 'HUMAN', 'fu_sequoia_taylor')`).bind(id).run();
   return id;
 }
 const send = (id: string) => executeExternalEffect(env, human, id, "apc_once").then(() => null, (e: unknown) => e as EffectError);
@@ -58,6 +65,17 @@ describe("one attempt per request", () => {
     expect(again!.message).toMatch(/^Send unconfirmed/);
     expect(partnerSends).toBe(1);
     expect(firmSends).toBe(0);
+  });
+
+  it("an email that nothing took can be sent again", async () => {
+    partnerAnswer = "refused";
+    firmRefuses = true;
+    const id = await request();
+    expect(await send(id)).toMatchObject({ code: "effect_failed", unknownOutcome: false });
+    expect(firmSends).toBe(0);
+    firmRefuses = false;
+    await send(id);
+    expect(firmSends).toBe(1);
   });
 
   it("a clear refusal by the partner's Gmail still goes by the firm transport", async () => {

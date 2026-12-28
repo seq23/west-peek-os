@@ -433,6 +433,9 @@ describe("every other switch still holds an approved email of the plan", () => {
   it("an earlier restart date in the live row sends nothing before 8 AM Central on 5 January, and sends after it", async () => {
     const id = await brandOnPlan("Earlyco");
     await set("brand_send_resume_at", "2026-01-01T00:00:00Z");
+    // The spam-complaint case above stamped the switch at its own clock. This case is about the restart date,
+    // so the switch here was turned on long before her yes.
+    await sql("UPDATE tlc_setting SET set_at = '2026-01-01T00:00:00.000Z' WHERE key = 'brand_send'").run();
     await pass(0);
     await approve(id, 0);
     await sql("UPDATE approval_card SET decided_at = '2027-01-05T13:00:00.000Z' WHERE id = ?1", (await card(id, 0))!.card).run();

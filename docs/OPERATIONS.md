@@ -345,7 +345,9 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   `WP_OS_SIX_BRANDS_PASSED` to the code's hash only on a pass, and a missing or different value refuses every sponsor
   send with that reason. A deploy whose test fails still ships, and says `SPONSOR EMAIL STAYS HELD` in its log.
 - **One attempt per send, and a lost answer is parked (28 Dec 2026, `effects/executor.ts`):** a request is marked
-  `FAILED` before the mail service is called and `EXECUTED` when it answers, so no request is ever tried twice. When the
+  `FAILED` before the send and `EXECUTED` when the mail service answers, so a pass killed mid-send is never run again. A
+  send that certainly did not go (our own refusal, such as a missing partner approval or brand thread, or a clear
+  refusal by the mail service) gives the attempt back, and the request can be run again once the cause is fixed. When the
   answer is lost (a dropped connection, a timeout, 408, 409 or 5xx) the first email or follow-up is held as
   `Send unconfirmed: check the Sent mail`: it is not sent again, no new approval card is filed, the Monday roundup says
   it may or may not have gone, and that brand's sequence stays paused. A clear refusal (another 4xx) is drafted again

@@ -582,7 +582,11 @@ export async function executeExternalEffect(
   try {
     delivery = await performEffect(env, request, receiptId);
   } catch (err) {
-    await env.WP_OS_DB.prepare("UPDATE external_effect_request SET state = 'FAILED' WHERE id = ?1").bind(request.id).run();
+    // Only a lost answer uses up the attempt. Anything else (our own refusals inside performEffect included)
+    // never reached a mail service or was clearly refused by it, so the claim is handed back.
+    const unknown = (err as { unknownOutcome?: boolean }).unknownOutcome === true;
+    await env.WP_OS_DB.prepare("UPDATE external_effect_request SET state = ?2 WHERE id = ?1")
+      .bind(request.id, unknown ? "FAILED" : request.state).run();
     await appendEvent(env, {
       eventType: "effect.failed",
       actorType: actor.type === "HUMAN" ? "firm_user" : actor.type === "AI" ? "ai_employee" : "system",
@@ -592,7 +596,7 @@ export async function executeExternalEffect(
       payload: { effect_type: request.effect_type, error: err instanceof Error ? err.message : String(err) },
     });
     const failed = new EffectError(500, "effect_failed", err instanceof Error ? err.message : String(err));
-    failed.unknownOutcome = (err as { unknownOutcome?: boolean }).unknownOutcome === true;
+    failed.unknownOutcome = unknown;
     throw failed;
   }
 
