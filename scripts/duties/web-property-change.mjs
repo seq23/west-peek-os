@@ -2118,6 +2118,19 @@ export async function landingReads({ job, pr, cwd, jobDir, ctx }, deps = {}) {
   return reading;
 }
 
+/**
+ * What a stopped `land` said, short. A named stop is printed on stdout from "what happened:" on, so it is cut from there:
+ * git and gh write to stderr, and three such lines after the stop pushed the reason off the card (28 Dec 2026). With no
+ * named stop, the last three lines of everything. Pure.
+ */
+export function stopTail(stdout, stderr) {
+  const all = (text) => text.trim().split("\n").filter(Boolean);
+  const said = all(String(stdout ?? ""));
+  const at = said.findLastIndex((line) => /^\s*what happened:/.test(line));
+  const lines = at >= 0 ? said.slice(at, at + 3) : all(`${stdout ?? ""}\n${stderr ?? ""}`).slice(-3);
+  return lines.join(" | ").slice(0, 700);
+}
+
 /** ~/bin/land on one PR, with the yes asked for again right before the merge (merge-gate.mjs). */
 export async function landOne({ land, pr, cwd, jobDir, ctx, job, read = landingReads }) {
   const reading = await read({ job, pr, cwd, jobDir, ctx });
@@ -2143,7 +2156,7 @@ export async function landOne({ land, pr, cwd, jobDir, ctx, job, read = landingR
         return { ok: true, output: `${stdout}\n${stderr}` };
       } catch (err) {
         const output = `${err?.stdout ?? ""}\n${err?.stderr ?? ""}`;
-        return { ok: false, output, tail: output.trim().split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 700) };
+        return { ok: false, output, tail: stopTail(err?.stdout, err?.stderr) };
       }
     },
   });

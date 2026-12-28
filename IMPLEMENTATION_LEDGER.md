@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A stopped landing tells the card the named stop (2026-12-28)
+
+- The card's tail is now `land`'s own "what happened" lines from stdout (`stopTail`), not the last three lines of stdout
+  and stderr together, so git or gh chatter on stderr can no longer push a conflict stop out of what the card is told.
+- PROVEN by `tests/stuckAlarm.test.ts` on synthetic text. UNPROVEN on a live landing.
+
 ## A landing that conflicts with main stops on the first try (2026-12-28)
 
 - `FIXED_REFUSALS` names `land`'s two conflict stops, so the card blocks at once and the chiefs are rung. A merge state

@@ -7,6 +7,7 @@ import { PARTNER_SESSION_KIND } from "../src/shared/work/localJobs";
 import { handStuckToChief, ringChiefs, sendHeldStuckAlarms, stuckChiefFor, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
+import { stopTail } from "../scripts/duties/web-property-change.mjs";
 
 /**
  * Owner, 14 Dec 2026: "if something is stuck we should get an email (well me the developer should get an emaiL)" …
@@ -29,6 +30,13 @@ describe("fixed refusals are named", () => {
     expect(fixedRefusal(landStop(CONFLICTING))).toBe(name);
     expect(fixedRefusal(landStop("PR #7 conflicts with main, so GitHub runs no CI on it. Merge origin/main into the branch, resolve, push, then land 7 again."))).toBe(name);
     expect(fixedRefusal(NEEDS_REVIEWER), "a review wait keeps its own name").toBe(WAITS_ON_REVIEW);
+  });
+
+  it("keeps the conflict in what the card is told, whatever git and gh wrote to stderr after it (28 Dec 2026)", () => {
+    const stdout = `\nSTOPPED: ${CONFLICTING}\n  expected:      PR #7 to merge cleanly\n  what happened: ${CONFLICTING}\n  where to look: gh pr checks 7; gh pr view 7\n`;
+    const stderr = "From github.com:seq23/site\n * branch main -> FETCH_HEAD\nwarning: one\nwarning: two\n";
+    expect(fixedRefusal(`LAND failed: ${stopTail(stdout, stderr)}`)).toBe("the pull request conflicts with main");
+    expect(stopTail("building\n", "a\nfatal: could not read from remote\n"), "with no named stop, stderr still says why").toBe("building | a | fatal: could not read from remote");
   });
 
   it.each([
