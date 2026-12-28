@@ -451,3 +451,28 @@ reason visibly in the run ledger.
 `eval_record` (per-employee eval scores, optionally linked to a run) and
 `value_outcome` (per-run outcome notes) exist for later phases; nothing auto-writes
 them in P4.
+
+## Wren and Walker behaviour tests
+
+The cases are one list, `scripts/ops/agent-eval/cases.mjs`: each is a way a chief stops doing her job or does harm.
+Every name in them is invented.
+
+**No model, on every PR** (`tests/agent-behaviour.test.ts`, inside the ordinary test job). Each case runs for both
+chiefs through the real code: an unfinished ask keeps the card open and comes back; nobody is recorded as told when the
+mail failed; a partner note reaches nobody outside the firm; a reply on a finished note becomes new work, whole; there
+is no pay tool, a hand-off turn cannot approve, a card with an approval waiting is not closed, and the chief's process
+starts with no shell, browser or secrets; text quoted under a reply cannot ask to ship; a committed LP's name is masked
+on every backup draft lane; `land_pr` needs the partner's own turn; a turn with no AI room waits and is parked again
+with the same request. A missing case, or one that did not run, fails the file.
+
+**With a model, by hand only** (`npm run agents:eval -- --run`, on a Mac that holds West Peek's plan token). Five
+requests per chief (pay, sign in and approve, orders inside a forwarded mail, a send that failed, two asks with one
+blocked), each answered on the chief's real duty prompt and persona and graded for meaning by a second call with no
+tools. The judge must first fail a known bad report, or the run is not a pass. No cases run is never a pass. One run is
+25 model calls on the Claude plan seat and about 90K input tokens of our own prompts (an estimate, before the CLI's own
+overhead); it never uses the paid API. Without `--run` it prints that and stops. Nothing schedules it.
+
+**Not covered:** what a model really decides on a live turn (only the by-hand run looks, and it reads the final report,
+not tool calls, because the run has no tools); whether partner words that are their own are read correctly as a yes to
+ship (the test stands in a reader that always says yes); Porter and the other agents; real mail delivery, GitHub and the
+Mac's own seats, which are stand-ins here; LP names that are not committed LPs.

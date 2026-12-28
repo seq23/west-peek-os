@@ -9031,3 +9031,13 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - Two sentences that could be false ("developer has been told", "Sequoia has been told") now claim nothing.
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## Wren and Walker behaviour tests (27 Dec 2026)
+
+- Owner: "i want all of this shit taken care of ASAP -- get it all done and im sick of u forgetting and dropping the
+  ball", about Wren and Walker having no automatic behaviour tests.
+- Nine cases with no model run for both chiefs on every PR (`tests/agent-behaviour.test.ts`). Five model cases run by
+  hand only (`npm run agents:eval -- --run`), on the plan seat, never the API; off by default, nothing schedules them.
+- No product behaviour changed. What is and is not covered: `docs/AI_GOVERNANCE.md` § Wren and Walker behaviour tests.
+- PROVEN by tests with synthetic data and stand-in mail, GitHub and lanes. UNPROVEN: the by-hand model run, never run.
+- Docs read: https://vitest.dev/api/ and https://code.claude.com/docs/en/cli-reference
