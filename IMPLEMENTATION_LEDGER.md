@@ -9132,12 +9132,52 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   financial promotion and "cannot tell" wait for her call; peptides and sportsbooks get a drafted polite no. No model
   means a hold.
 - The list loader reads "Pairs to keep apart" and refuses a load that would seat two of them as separate categories.
-- Migration 0373 (`tlc_brand_reply.category_call`), additive. Sending stays off.
+- Migration 0373 (`tlc_brand_reply.category_call`), additive. No send setting changed.
 - NOT BUILT: Wren writing the answers (decisions 1, 3, 4, 7, 9, 17, 23), the six-brand simulation (29), decisions 18,
   19, 22, 24 to 28 and 31. The signing door does not read the category call, and follow-ups to a brand whose seat is
   taken are not stopped.
 - PROVEN by tests with stub models. UNPROVEN: the category read on a live model.
 - Docs read: https://zod.dev/v4
+
+## Sponsor plan: Wren writes the answer (28 December 2026, migration 0374)
+
+- BUILT: decisions 1, 3, 4, 7, 9, 17 and 23: a draft-only Wren turn writes the answer into the held reply
+  (`src/worker/services/tlcWrenAnswer.ts`). The signing door reads the category call; follow-ups to a brand whose seat
+  is taken stop.
+- BUILT: words Wren wrote never go without a partner's yes; an answer is never filed past a newer message from the
+  brand; a partner approves the exact email that leaves.
+- BUILT: decision 29 and the owner's condition of 24 December: the deploy runs `tests/tlcSixBrands.test.ts` and
+  stamps the Worker only on a pass. Without the stamp for the running code the brand lane refuses its sends
+  (`brandSendingHold`), whatever the switch and the date say.
+- No send setting changed. On 28 December the live switch read `on`, held by a restart date of 5 January 2027, 08:00
+  Central, after which a partner's yes sends from code that carries the stamp.
+- NOT BUILT: rewriting a plan answer from a partner's note; one notice instead of two (one when the brand writes, one
+  with the answer); a retry for a sheet that failed to render; decisions 18, 19, 22, 24 to 28 and 31.
+- PROVEN by tests with recorded replies. UNPROVEN: the turn on a live model, and the stamp on a real deploy.
+- Docs read: https://zod.dev/v4, https://docs.claude.com/en/docs/build-with-claude/structured-outputs
+
+## Sponsor mail is gated by who it goes to (28 December 2026, review of the entry above)
+
+- A chief's own mail, invite, calendar and preview tools could reach a sponsor without the date, the check or a sponsor
+  yes, because the gate read the job label. The executor now asks by recipient and thread
+  (`src/worker/services/sponsorMailGate.ts`): a sponsor's address or conversation goes through sponsor replies only.
+  Company domains match by domain, shared mail domains by full address, unreadable records refuse.
+- One `EXISTS` per source: D1 takes at most five terms in a compound `SELECT`, and a sixth made every outside email read
+  as unreadable (caught by CI).
+- A missing restart date holds. A figure or sheet goes only when the brand asked about price or terms. A deploy from a
+  checkout with uncommitted changes is not stamped. Wren is given the agreement's own clauses as the only terms.
+- NOT GATED, on purpose: our own call booking (`tlcCalls.ts`), the outside-email self test and `execEmail.ts`.
+- A partner's yes on a chief's draft to a sponsor address now reads "Not sent: nothing went out", not "Send unconfirmed" (`chiefNewMail.ts`, `chiefApprovals.ts`; proven by `tests/tlcSixBrands.test.ts`).
+- PROVEN by tests with made-up brands. UNPROVEN: the gate against the live records, the stamp on a real deploy.
+- THE FLOOR (second review): no brand email before 2027-01-05T14:00Z, in code (`src/shared/tlc/sendFloor.ts`); the hold is the later of it and the live `brand_send_resume_at` row. PROVEN by `tests/tlcSendFloor.test.ts` and a send-door case in `tests/tlcPlan2.test.ts`; other test files stand the floor in the past.
+- ONE ATTEMPT PER SEND (third review): a lost mail-service answer on a first email or follow-up is parked "Send
+  unconfirmed", not redrafted; a partner-Gmail send with a lost answer is not handed to a second transport; the roundup
+  no longer says "Wynn retries them". A hand re-run (`POST /api/effects/requests/:id/execute`) is now
+  refused once the send step started (mailbox sign-in included), whether the service refused or did not answer, and
+  after a pass killed mid-send. Only one of our own refusals, made before that, gives the attempt back. PROVEN by `tests/sendOnce.test.ts` and `tests/tlcStopsThatStick.test.ts`. UNPROVEN: against the real mail
+  services.
+- A lost mail-service reply on a brand answer reads "Send unconfirmed: check Sent first", not "NOT sent". Swapped and replayed approval links are tested. A chief's Drive upload goes only into a folder shared with the firm alone (`confinedToFirm`, `tests/chiefTasks.test.ts`), and no code writes Drive sharing, so it cannot reach a sponsor.
+- Docs read: https://developers.cloudflare.com/d1/platform/limits/
 
 ## A partner's question is never dropped, and a long stop is never missed (28 Dec 2026)
 

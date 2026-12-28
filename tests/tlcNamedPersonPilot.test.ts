@@ -21,6 +21,9 @@ import { PILOT_WORDS, withPilotLine } from "../src/shared/tlc/pilot";
 import { MONEY_WORDS } from "../src/shared/tlc/brandReply";
 import { FOLLOW_UPS_OFF } from "../src/shared/tlc/learningClub";
 import { seeHeld } from "./helpers/ownerPage";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 // Her "approved" is read by the stand-in model, as in tlcBrandReply.test.ts.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 

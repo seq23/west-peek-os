@@ -14,7 +14,7 @@ import type { Env } from "../env";
 import { renderHtmlPdf } from "../effects/htmlPdf";
 import { appendEvent } from "../events";
 import { brandDisplayName, TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_OWNER } from "../../shared/tlc/learningClub";
-import { isOnePager, ONE_PAGER_PREFIX, sheetFileName, sheetHtml, sheetLockRefusal, sheetRefusal } from "../../shared/tlc/sponsorSheet";
+import { dollarFigures, isOnePager, ONE_PAGER_PREFIX, sheetFileName, sheetHtml, sheetLockRefusal, sheetRefusal } from "../../shared/tlc/sponsorSheet";
 import { isPlanDeal } from "./tlcWords";
 import { planMoney } from "./tlcSponsorPlan";
 import { talksMoneyOrLockIn, type TermsWords } from "./tlcTermsRead";
@@ -23,12 +23,19 @@ import { isOurOwnNo, politeNo, readCategoryCall, seatFor, seatOrCategoryHold, tu
 import { storePdf, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { TlcDealRow } from "./learningClub";
 import type { BrandReplyIntent } from "../../shared/tlc/brandReply";
+import { fileSponsorDraft, returnOutrunAnswers } from "./tlcWrenAnswer";
 
 const WYNN = "aie_wynn";
 
+/** No answer is written yet (not filed, being written, or stopped): there is nothing to approve. Words anyone has
+ *  since written on the row are an answer. */
+export const noAnswerYet = (r: { draft_body?: string | null; held_reason?: string | null; draft_card_id?: string | null }) =>
+  !r.draft_body?.trim() && (r.held_reason === WAITING_FOR_WREN || Boolean(r.draft_card_id));
 export const WAITING_FOR_WREN = "waiting for Wren: no answer is written yet, so nothing goes to them. Answer it yourself if it cannot wait, or skip it.";
 export const NOT_WRITTEN = "there is no written answer to send: answer this one yourself, or skip it";
+export const SEAT_GONE = "that seat was taken after this answer was written: skip it, and tell them yourself from your mailbox";
 export const NO_SHEET = "the one-page sheet is not on this answer, and it goes with the first one";
+export const PRICE_UNASKED = "they did not ask about price or terms, so the answer carries no figure and no sheet";
 
 const storedWords = async (env: Env, dealId: string): Promise<Map<string, string>> =>
   new Map(((await env.WP_OS_DB.prepare("SELECT slot, body FROM tlc_words WHERE deal_id = ?1").bind(dealId).all<{ slot: string; body: string }>()).results ?? [])
@@ -61,23 +68,48 @@ export async function bothPartnersSaidYes(env: Env, replyId: string): Promise<bo
 type PlanReplyWords = { id?: string; deal_id: string; kind?: string | null; draft_body?: string | null; attachments_json?: string | null };
 
 /**
+ * A message of theirs newer than anything the answer on row `o` was written to. `seen` is the newest one Wren read; a row
+ * she did not write counts from its own message. An automatic reply, or the same words sent again, is not news.
+ */
+export const newerThanAnswered = (o: string): string =>
+  `EXISTS (SELECT 1 FROM tlc_brand_reply n WHERE n.deal_id = ${o}.deal_id AND n.id <> ${o}.id AND n.intent <> 'AUTO_REPLY' AND n.their_text <> ${o}.their_text
+     AND n.received_at > COALESCE(json_extract(${o}.wren_answer_json, '$.seen'), ${o}.received_at))`;
+export const THEY_WROTE_AGAIN = "they wrote again after this answer was written, so it does not go; Wren writes it again with their newer message";
+
+/**
  * Why this reply to a plan brand may not be approved or sent, or null. Asked again at approval, at send and by the send
  * guard, so a draft written before the agreement drifted is held too. A CONFIRM (the agreement itself) has its own gates.
  *
  * Money talk and a lock-in pass only with both partners' recorded yes. `beforeTheyAnswer` is the approval screen's
- * question, "could both yeses open this?", so such a draft reaches them; it never sends anything.
+ * question, "could both yeses open this?", so such a draft reaches them; it never sends anything. `sheetAside` checks the
+ * words alone, for the writer whose sheet failed to render; no approval or send asks it.
  */
-export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean } = {}): Promise<string | null> {
+export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean; sheetAside?: boolean; writing?: boolean; asked?: boolean } = {}): Promise<string | null> {
   if (r.kind === "CONFIRM" || !(await isPlanDeal(env, r.deal_id))) return null;
   if (!r.draft_body?.trim()) return NOT_WRITTEN;
+  // The thread is read again before every yes, send and retry. The writer checks its own turn (`writing`).
+  if (!opts.writing && r.id && await env.WP_OS_DB.prepare(`SELECT 1 AS x FROM tlc_brand_reply o WHERE o.id = ?1 AND o.kind = 'ANSWER' AND ${newerThanAnswered("o")}`).bind(r.id).first()) {
+    return THEY_WROTE_AGAIN;
+  }
   const lock = await lockFor(await storedWords(env, r.deal_id));
   if (lock) return lock;
   const files = filesIn(r.attachments_json);
   if (files.some((f) => !isOnePager(f.name))) return "only the one-page sheet goes to this brand, and this answer carries another file";
   // A no carries no sheet, and nothing it says can confirm them, whoever has said yes.
   const turned = await turnedAway(env, r.id, r.deal_id);
+  if (turned && r.id && (await seatFor(env, r.deal_id)) === "TAKEN" && !(await isOurOwnNo(env, r.id, r.deal_id, r.draft_body))
+    && await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply WHERE id = ?1 AND json_extract(wren_answer_json, '$.body') = ?2").bind(r.id, r.draft_body).first()) return SEAT_GONE;
   if (turned && files.length) return "this brand is being turned away, so no sheet goes to them";
-  if (!turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
+  // The price (and the sheet, which carries it) goes only when they asked. Wren's turn reads that and it is stored with
+  // its words; words a partner wrote have no reading and keep the sheet on the first answer.
+  const wren = opts.asked === undefined && r.id
+    ? await env.WP_OS_DB.prepare("SELECT json_extract(wren_answer_json, '$.asked_price') AS asked, json_extract(wren_answer_json, '$.body') AS body FROM tlc_brand_reply WHERE id = ?1")
+      .bind(r.id).first<{ asked: number | null; body: string | null }>()
+    : null;
+  const unasked = opts.asked === false || wren?.asked === 0;
+  const wrensWords = opts.asked === false || wren?.body === r.draft_body;
+  if (unasked && wrensWords && (files.length > 0 || dollarFigures(r.draft_body).length > 0)) return PRICE_UNASKED;
+  if (!unasked && !opts.sheetAside && !turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
   // The words themselves, as they would leave.
   const brand = (await env.WP_OS_DB.prepare("SELECT brand FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<string>("brand")) ?? "";
   const bothYes = !turned && !opts.oneYes && (opts.beforeTheyAnswer || (r.id !== undefined && await bothPartnersSaidYes(env, r.id)));
@@ -114,7 +146,7 @@ export async function planNeedsBoth(env: Env, r: PlanReplyWords & TermsWords, re
  * partner and passes every other gate may go without her. A model names the kinds. No model, or an answer that will not
  * parse, names none, so the answer waits.
  */
-const ANSWER_KINDS = {
+export const ANSWER_KINDS = {
   MORE: "what the evening is, who comes, what a sponsor gets",
   WHEN: "which dates or months are open",
   PRICE: "the standard price",
@@ -122,7 +154,7 @@ const ANSWER_KINDS = {
   NO_HAPPEN: "cancellation, refunds, what happens if the evening does not happen",
   TWO_SOLD: "more than one sponsor, or an evening already taken",
   YES: "they want to go ahead, or we move them toward it",
-  OTHER: "anything else at all, a complaint, a request to stop, legal or press included",
+  OTHER: "anything else at all, a complaint, a request to stop, legal or press included, and whether AI or a person wrote our mail",
 } as const;
 type AnswerKind = keyof typeof ANSWER_KINDS | "SHEET";
 
@@ -168,16 +200,21 @@ const approvedKinds = async (env: Env, firmScope: string): Promise<ReadonlySet<A
 const allApproved = (kinds: readonly AnswerKind[], approved: ReadonlySet<AnswerKind>): boolean =>
   kinds.length > 0 && kinds.every((k) => !ALWAYS_HERS.has(k) && approved.has(k));
 
+/** Words Wren wrote go only on a partner's yes: no sponsor email of hers goes out on its own (owner, 24 Dec 2026). */
+const WREN_WROTE = "Wren wrote it, so it waits for a partner's yes";
+const wrenWrote = async (env: Env, id: string): Promise<string | null> =>
+  (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply WHERE id = ?1 AND wren_answer_json IS NOT NULL").bind(id).first()) ? WREN_WROTE : null;
+
 /**
  * The send policy's own re-check of a plan answer that is about to go without her, from the stored row: no model and
  * no caller's word. The kinds are the ones `planAnswerWaits` stored when it let the answer through.
  */
 export async function planAnswerStillWaits(
   env: Env,
-  r: PlanReplyWords & HandsOffReplyFacts & { firm_scope: string; answer_kinds: string | null; change_note: string | null },
+  r: PlanReplyWords & HandsOffReplyFacts & { id: string; firm_scope: string; answer_kinds: string | null; change_note: string | null },
 ): Promise<string | null> {
   const held = planAnswerWaitsForHer(r) ?? (r.change_note ? "you asked for a change to it" : null)
-    ?? (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r));
+    ?? (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r)) ?? (await wrenWrote(env, r.id));
   if (held) return held;
   let kinds: unknown;
   try { kinds = JSON.parse(r.answer_kinds ?? "[]"); } catch { return FIRST_OF_KIND; }
@@ -199,7 +236,7 @@ export async function planAnswerWaits(
   if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply_version WHERE reply_id = ?1 AND TRIM(draft_body) != '' LIMIT 1").bind(r.id).first()) {
     return "you have been asked to approve it, so it waits for you";
   }
-  const refusal = (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r));
+  const refusal = (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r)) ?? (await wrenWrote(env, r.id));
   if (refusal) return refusal;
   const approved = await approvedKinds(env, r.firm_scope);
   if (approved.size === 0) return FIRST_OF_KIND;
@@ -277,5 +314,9 @@ export async function planReply(
     eventType: "tlc.brand_reply_drafted", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope: deal.firm_scope,
     payload: { intent, plan: true, held: true },
   });
+  // An answer written before this message is not sent: it is answered with this one.
+  await returnOutrunAnswers(env, deal.id);
+  // Our own no is already the answer; anything else is Wren's to write.
+  if (!no) await fileSponsorDraft(env, deal.id);
   return "DRAFTED";
 }

@@ -53,6 +53,7 @@ import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
 import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
+import { parkSponsorDraft, runSponsorDraftCard, sponsorDealOfCard } from "./tlcWrenAnswer";
 import { actorFromIdentity, HOME_FIRM_SCOPE } from "./authorize";
 import { dailyMailGap } from "./chiefDailyMail";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine } from "./brandSendAsk";
@@ -82,7 +83,7 @@ export interface PartnerSessionRow {
   source: "EMAIL" | "PAGE" | "SCHEDULE";
 }
 
-interface SessionCard {
+export interface SessionCard {
   id: string;
   title: string;
   kind: string | null;
@@ -265,11 +266,12 @@ export const OPEN_HANDOFF_SQL = `SELECT c.id FROM partner_session s JOIN work_ca
  * to them; the chief.handoff mark leaves the turn no change power, and chiefTools refuses it every account tool.
  */
 export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
-  handoff?: { from: string; fromCard: string | null; askedBy: string | null }): Promise<{ card: string; joined: boolean }> {
+  handoff?: { from: string; fromCard: string | null; askedBy: string | null },
+  mark?: { unless: { sql: string; binds: (string | null)[] }; also: (cardId: string) => D1PreparedStatement[] }): Promise<{ card: string; joined: boolean }> {
   const chief = chiefSessionFor(employeeId);
   if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
-  const same = handoff?.fromCard
-    ? { sql: OPEN_HANDOFF_SQL, binds: [handoff.fromCard, employeeId, handoff.askedBy ? null : request.slice(0, MAX_REQUEST_CHARS)] } : undefined;
+  const same = mark?.unless ?? (handoff?.fromCard
+    ? { sql: OPEN_HANDOFF_SQL, binds: [handoff.fromCard, employeeId, handoff.askedBy ? null : request.slice(0, MAX_REQUEST_CHARS)] } : undefined);
   // A repeat joins before the seat and the card limits are asked: it opens nothing. The insert below asks again.
   const open = same && await env.WP_OS_DB.prepare(same.sql).bind(...same.binds).first<string>("id");
   if (open) return { card: open, joined: true };
@@ -287,6 +289,7 @@ export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employ
     unless: same,
     also: (cardId) => [
       ...sessionStatements(env, session(cardId)),
+      ...(mark?.also(cardId) ?? []),
       ...(handoff ? [env.WP_OS_DB.prepare(`INSERT INTO event_record (id, event_type, actor_type, actor_id, object_type, object_id, firm_scope, payload_json)
           SELECT ?1, 'chief.handoff', 'ai_employee', ?2, 'work_card', ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM work_card WHERE id = ?3)`)
         .bind(`evt_${crypto.randomUUID()}`, handoff.from, cardId, firmScope,
@@ -413,6 +416,9 @@ export function sessionAsker(card: { requested_by_email?: string | null }, row: 
  * keeps it alive, so there is no per-call deadline anywhere on its path.
  */
 export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "title" | "firm_scope" | "owner_id">, row: PartnerSessionRow, why: string, now = new Date()): Promise<{ parked: true; runId: string } | { parked: false; reason: string }> {
+  // A sponsor answer is a draft-only turn: it never takes the ordinary session's tools, memory or lanes.
+  const sponsorDeal = await sponsorDealOfCard(env, card.id);
+  if (sponsorDeal) return parkSponsorDraft(env, card as SessionCard, row, sponsorDeal);
   if (await operatingStopped(env)) return { parked: false, reason: "The owner paused West Peek OS agents." };
   const chief = chiefSessionFor(card.owner_id);
   if (!chief || chief.principal.email !== row.requested_by) return { parked: false, reason: "The session has no verified request from this chief's partner." };
@@ -610,6 +616,8 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     await openPartnerSession(env, { cardId: card.id, request: d?.description ?? card.title, requestedBy: requester ?? "", firmScope: card.firm_scope, source: card.requested_by_email ? "EMAIL" : "PAGE" });
     row = (await readSession(env, card.id))!;
   }
+  const sponsorDeal = await sponsorDealOfCard(env, card.id);
+  if (sponsorDeal) return runSponsorDraftCard(env, card, row, sponsorDeal, now);
   if (chiefSessionFor(card.owner_id)?.principal.email !== row.requested_by) {
     return stopSession(env, card, "a_question_for_you", "Open the session from the chief’s employee page or from their partner’s verified email.");
   }

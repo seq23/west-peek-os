@@ -273,7 +273,19 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   is taken (a signed competing product, or three sponsors signed for the evening) gets a short no drafted; so does a
   peptide brand or a sportsbook. The no goes only on a partner's yes, with no sheet. Alcohol, prediction markets and
   financial promotion, an unsure reading or no reading at all are held and marked "For her: category call". A model names
-  the category from our own record of the brand, never from their mail. Not checked at the signing door.
+  the category from our own record of the brand, never from their mail. The signing door reads the latest call: a refused
+  category never signs, and any other category but NONE signs only on her. A follow-up to a brand whose seat is taken
+  is stopped (`SEAT_TAKEN_NO_FOLLOW_UP`).
+- **Wren writes the answer (`services/tlcWrenAnswer.ts`):** a 2027-plan reply opens one card and one Wren turn per
+  brand. The turn is draft only: the Mac's duty (`scripts/duties/partner-session.mjs`, `draft_only`) asks West Peek's
+  Claude for words and nothing else, with no tools, no workspace and no free lane. It reads the whole thread, the company
+  note, the stored plan words, price and sheet, and her standing rules; the brand's words are fenced as data. Its answer
+  goes through the same final locks as any words. A refused draft gets one redraft, then is held with the reason. Lane
+  down: it waits 30 minutes, up to 8 times. A failed or empty turn: 3 tries, then the card is BLOCKED by name. In every
+  case the reply stays in the queue with why, and nothing sends. A newer message before the answer is written gets one
+  answer covering both. Words a partner writes on the row while the turn runs are kept. An answer written before the
+  seat was taken is refused at the door. A reply with no card yet is picked up by the reply sweep. Words Wren wrote
+  never go on their own, whatever the first-of-each-kind record says: each waits for a partner's yes.
 - **Wynn writes only to a named person (13 Dec 2026, migration 0331, `services/tlcNamedPerson.ts`):** a contact's name
   is read by a model once (`tlc_person_check`), and a first email also needs a live source page to show the name with a
   partnership, brand, marketing, community or events role beside it (15 Dec 2026, migration 0337: "Loosen the rule"). The
@@ -324,10 +336,26 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   unsent emails lose their yes and are filed again with the new one. Exit 2 means a brand is not settled (a page or
   NeverBounce could not be reached, or no deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
-  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
-  `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the
+  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the later of 8:00 AM Central
+  on 5 Jan 2027 (`src/shared/tlc/sendFloor.ts`, fixed in code) and the restart date `brand_send_resume_at` (one
+  `tlc_setting` row, an ISO instant; a missing or unreadable one holds; an earlier one cannot open sending early) has passed, the
   club is still on, a first approach or follow-up is not to a shared inbox, and the words do not repeat our research
-  note (`why_fit`, which is never put in a brand email). Brand emails are ON by default (owner, 25 Dec 2026): a partner
+  note (`why_fit`, which is never put in a brand email). No sponsor email leaves either until the running code has
+  passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy runs `tests/tlcSixBrands.test.ts` and sets
+  `WP_OS_SIX_BRANDS_PASSED` to the code's hash only on a pass, and a missing or different value refuses every sponsor
+  send with that reason. A deploy whose test fails still ships, and says `SPONSOR EMAIL STAYS HELD` in its log.
+- **One attempt per send, and a lost answer is parked (28 Dec 2026, `effects/executor.ts`):** a request is marked
+  `FAILED` before the send and `EXECUTED` when the mail service answers, so a pass killed mid-send is never run again. A
+  request can be run again only after one of our own refusals, made before the send step started: a missing partner
+  approval, a missing brand thread or an address outside the firm with no approval. Once the send step has started
+  (the mailbox sign-in included), the attempt is used, whether the service refused or did not answer. When the
+  answer is lost (a dropped connection, a timeout, 408, 409 or 5xx) the first email or follow-up is held as
+  `Send unconfirmed: check the Sent mail`: it is not sent again, no new approval card is filed, the Monday roundup says
+  it may or may not have gone, and that brand's sequence stays paused. A clear refusal (another 4xx) is drafted again
+  for a new yes. There is no button yet to mark a parked email sent or not sent.
+  A checkout with any uncommitted or untracked file, or one that changes while the test runs, deploys unstamped too:
+  only committed code can be stamped.
+  Brand emails are ON by default (owner, 25 Dec 2026): a partner
   who wants them off emails Wren, whose session turns the switch off with `brand_emails` (`{op:"off"}`, a partner's own
   email only; there is no "on"). That is a rule about what a chief asks, not a second way for mail to leave: the
   switch, the restart date and every other check here are as before. `tlc_setting` refuses a key that is not in `TLC_SETTING_KEYS` /

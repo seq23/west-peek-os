@@ -151,5 +151,8 @@ export async function decideNewMail(env: Env, actionJson: string, approved: bool
   if (!(await hasEveryYes(env, row))) return "waiting" as const;
   const sent = await releaseNewMail(env, row);
   if (!sent) return "stale" as const;
-  return sent.ok ? ("sent" as const) : ("unconfirmed" as const);
+  if (sent.ok) return "sent" as const;
+  // Refused before anything left is not "unconfirmed": the partner is told nothing went out, and why when it is the sponsor gate.
+  if ("code" in sent && sent.code === "DELIVERY_REFUSED") return { refused: "why" in sent ? String(sent.why) : "" };
+  return "unconfirmed" as const;
 }

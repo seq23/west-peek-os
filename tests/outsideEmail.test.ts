@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -14,6 +14,9 @@ import {
   readMode,
   type OutsideEmailState,
 } from "../src/shared/policy/outsideEmail";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 
 /**
  * OUTSIDE EMAIL: WHAT MAY SEND (owner, 23 Oct 2026): "We need a universal narrow switch and i can

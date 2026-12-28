@@ -14,6 +14,9 @@ import { runJob } from "../src/worker/services/jobs";
 import { prepareSupervision } from "../src/worker/services/supervision";
 import { tellSendPause } from "../src/worker/services/tlcSendPause";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 let t: TestDb;
 let env: Env;
 const realFetch = globalThis.fetch;

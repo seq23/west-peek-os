@@ -16,6 +16,9 @@ import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 // @ts-expect-error — a plain .mjs script with no type declarations.
 import { brandEmailOff } from "../scripts/ops/brand-email-off.mjs";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * THE RESTART DATE, AND AN OFF THAT IS REAL (24 Dec 2026). Brand mail restarts Monday 28 Dec at 8:00 AM Central and not
  * before; a cancelled club, a shared inbox or our own research note is refused where the email leaves; and a setting
@@ -35,7 +38,7 @@ const sql = (q: string, ...v: Array<string | number | null>) => env.WP_OS_DB.pre
 // clock, and from 28 Dec 8:00 AM Central every yes in this file read as older than the switch.
 const setting = (key: string, value: string) =>
   sql("INSERT INTO tlc_setting (key, value, set_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_at = excluded.set_at", key, value, new Date().toISOString()).run();
-const noRestartRow = () => sql("DELETE FROM tlc_setting WHERE key = ?1", BRAND_RESUME_SETTING).run();
+const pastRestart = () => setting(BRAND_RESUME_SETTING, "2026-01-01T00:00:00.000Z");
 const pass = async (at: Date) => { vi.setSystemTime(at); return runDrip(env, at, "west-peek", DRIP_DEPS); };
 
 interface Queued { id: string; state: string; held_reason: string | null; effect_request_id: string; approval_card_id: string; deal: string; email: string }
@@ -49,7 +52,7 @@ async function approvedEmail(brand: string, opts: { event?: string; email?: stri
   const email = opts.email ?? `pat@${brand.toLowerCase()}.example`;
   const deal = `tld_${brand}`;
   const due = "2026-12-22T15:00:00.000Z";
-  await noRestartRow();
+  await pastRestart();
   await sql("INSERT INTO tlc_deal (id, event_id, brand, contact_name, contact_email, contact_source_url, why_fit, stage, drip_step, next_send_at, firm_scope) VALUES (?1, ?2, ?3, 'Pat Example', ?4, 'https://example.test/team', 'they make memory', 'PROSPECT', 0, ?5, 'west-peek')", deal, event, brand, email, due).run();
   const out = await pass(new Date(Date.parse(due) + 60_000));
   const row = await sql("SELECT id, state, held_reason, effect_request_id, approval_card_id FROM tlc_drip_message WHERE deal_id = ?1 AND step = 0", deal).first<Omit<Queued, "deal" | "email">>();
@@ -140,6 +143,18 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     expect(sentTo("holdco"), "one email, once").toHaveLength(1);
     await pass(new Date("2026-12-28T14:10:00.000Z"));
     expect(sentTo("holdco"), "and no follow-up comes after it").toHaveLength(1);
+  });
+
+  it("no restart date at all holds everything too: a missing row is never \"go\"", async () => {
+    expect(brandRestartHold({}, AT)).toBe("no restart date is set for brand emails, so nothing goes; a partner has to set one");
+    const m = await approvedEmail("Blankco");
+    await sql("DELETE FROM tlc_setting WHERE key = ?1", BRAND_RESUME_SETTING).run();
+    await pass(new Date("2026-12-29T15:00:00.000Z"));
+    await expect(send(m)).rejects.toMatchObject({ code: "tlc_sending_held", message: expect.stringContaining("no restart date is set") });
+    expect(sentTo("blankco")).toHaveLength(0);
+    await sql("UPDATE tlc_deal SET stop_reason = 'REPLIED' WHERE id = ?1", m.deal).run(); // out of the way of the tests below
+    vi.setSystemTime(BEFORE);
+    await setting(BRAND_RESUME_SETTING, RELEASE);
   });
 
   it("a restart date nobody can read holds everything, however late it is, and so does the switch set to off", async () => {

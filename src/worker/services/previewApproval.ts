@@ -23,6 +23,7 @@ import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
 import { footerAtSend } from "./outsideFooter";
 import { hasAskedToStop } from "./outsideStop";
+import { sponsorMailRefusal } from "./sponsorMailGate";
 import { partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
 import { notifyQuietly } from "./notifications";
 import {
@@ -724,6 +725,10 @@ async function sendApproved(env: Env, row: PreviewApprovalRow): Promise<EmailSen
   const approvedEnv = { ...env, [APPROVED_SEND_ENV_KEY]: marker } as Env;
   // 0239: the cc frozen on the row when it was filed; partners only (ccList), never the recipient.
   const cc = ccList(row.cc_emails).filter((a) => a !== row.recipient.trim().toLowerCase());
+  // A sponsor's address is the brand lane's alone (services/sponsorMailGate.ts), approved preview or not. Asked before
+  // anything is minted for the send.
+  const sponsor = await sponsorMailRefusal(env, { recipients: [row.recipient, ...cc] });
+  if (sponsor) return { sent: false, provider: "resend", provider_message_id: null, detail: sponsor };
   /*
    * AN APPROVED SEND CARRIES ITS CARD'S THREAD TOKEN (9 Oct 2026). A preview-first email went out with
    * no `wpt_` token, so a partner's reply to it — Scooter answering a partner message Sequoia had

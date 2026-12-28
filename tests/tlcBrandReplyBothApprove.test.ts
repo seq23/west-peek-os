@@ -8,6 +8,10 @@ import { applyBrandReplyApproval, approvalWords, changedLines, decideBrandReplyI
 import { THREE_THINGS_OFFER, classifyBrandReply } from "../src/shared/tlc/brandReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { seeHeld } from "./helpers/ownerPage";
+import { stripUnsubscribeLines } from "../src/shared/email/unsubscribe";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -158,13 +162,15 @@ describe("round 1 is hers alone", () => {
     // The shape she approved: the version and ref in the subject, the reply word for word, one readable link.
     // Both must approve: the subject starts ACTION REQUIRED and line 1 says so plainly (owner, 7 Nov 2026).
     // The thread's ref stays in the subject for every version (owner, 7 Nov 2026); this email's own ref is in the footer.
-    expect(two.subject).toBe(`ACTION REQUIRED: Price Co Partner one-pager · v1 · ready for your OK · ${ref}`);
+    expect(two.subject).toBe(`[ACTION: WILL SEND EXTERNAL EMAIL] ACTION REQUIRED: Price Co Partner one-pager · v1 · ready for your OK · ${ref}`);
     expect(r.notice_ref).toBe(ref);
     expect(two.text.trimEnd().endsWith(`Ref ${ref}`)).toBe(true);
     expect(two.text.split("\n")[0]).toContain('You both need to reply "approved"');
     expect(two.text).toContain("THE REPLY, WORD FOR WORD");
     expect(two.text).toContain("https://os.joinwestpeek.com/tlc/price-co/reply");
-    expect(two.text).not.toMatch(/\/api\/|\*\*|individual inboxes/);
+    // The one /api/ address allowed is the brand's own unsubscribe line inside the exact email a yes sends.
+    expect(two.text.replace(/--- EXACT EXTERNAL EMAIL TO BE SENT ---[\s\S]*?--- END EXACT EXTERNAL EMAIL ---/, "")).not.toMatch(/\/api\//);
+    expect(stripUnsubscribeLines(two.text)).not.toMatch(/\/api\/|\*\*|individual inboxes/);
   });
 });
 
@@ -211,7 +217,7 @@ describe("round 2: nothing goes until both have approved", () => {
     const again = toUs().find((s) => s.text.includes(`Ref ${r.notice_ref}`))!;
     expect(again.cc).toBe(SCOOTER);
     // vN counts up, and every note has its own line naming whose it was.
-    expect(again.subject).toMatch(/^ACTION REQUIRED: Wait Co Partner one-pager · v2 · ready for your OK · TLR-[A-Z0-9]{6}$/);
+    expect(again.subject).toMatch(/^\[ACTION: WILL SEND EXTERNAL EMAIL\] ACTION REQUIRED: Wait Co Partner one-pager · v2 · ready for your OK · TLR-[A-Z0-9]{6}$/);
     expect(again.subject.endsWith(` · ${r.notice_ref}`)).toBe(true);
     expect(again.text).toContain("WHAT CHANGED SINCE V1");
     expect(again.text).toMatch(/- Sequoia: "Keep the opening warm\." → applied/);

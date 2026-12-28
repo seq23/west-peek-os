@@ -85,8 +85,11 @@ read the brain. New business facts go to the brain through Boss OS, never into t
   Dec 2026, `src/worker/services/tlcPlanReply.ts`):** a 2027-plan answer may go without her only with hands-off mode and
   brand sending both on, only when a model names every topic of their email and our answer and she has already approved
   an answer on each, and only when it needs no second partner and passes every other send gate. A yes-or-go-ahead or
-  "anything else" topic always waits; no model reading means it waits. **Not built:** Wren writing the answers (a plan
-  reply is held with nothing to send, so none of this fires until she does), and pitches or follow-ups without her yes.
+  "anything else" topic always waits; no model reading means it waits. **Wren writes the answer (28 Dec 2026,
+  `src/worker/services/tlcWrenAnswer.ts`):** a draft-only turn on West Peek's Claude; see docs/OPERATIONS.md.
+  **Not built:** pitches or follow-ups without her yes.
+  Sponsor email leaves only from code that passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy
+  runs it and stamps the Worker (`docs/OPERATIONS.md`).
   TLC brand emails are ON by default (owner, 25 Dec 2026): a partner turns them off by emailing Wren. TLC hands-off
   mode (`src/shared/tlc/handsOff.ts`) stays off until the owner switches it on.
 - **To stop brand emails:** the switch on the Learning Club page, or `node scripts/ops/brand-email-off.mjs`, which reads

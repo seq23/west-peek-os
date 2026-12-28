@@ -34,7 +34,7 @@ export const CORRESPONDENCE_DAILY_LIMIT = 20;
 /** A reservation older than this belongs to a run that died before its review card was written. */
 const RESERVATION_STALE_MS = 10 * 60_000;
 /** Refusals the executor raises before any delivery attempt: the message was certainly not sent. */
-const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required"]);
+const NOT_ATTEMPTED = new Set(["operations_paused", "preview_cannot_send", "not_found", "denied", "unknown_effect_type", "ai_email_disabled", "authorization_required", "tlc_sponsor_lane"]);
 type Row = NewMailRow & { words_key?: string | null };
 /** Codes that mean an approved message did not go: each is recorded on the row and told to the owner. */
 const FAILED = new Set(["DELIVERY_REFUSED", "DELIVERY_UNCONFIRMED", "OUTSIDE_EMAIL_NOT_ALLOWED", "APPROVAL_DOES_NOT_MATCH", "RECIPIENT_ASKED_TO_STOP",
@@ -215,7 +215,7 @@ async function attempt(env: Env, actor: Actor, row: Row): Promise<Delivery> {
       // Refused before any delivery attempt: release the claim so the same approved message can go once permission returns.
       await releaseOutsideOnce(env, row.id);
       await back();
-      return { ok: false, id: row.id, code: "DELIVERY_REFUSED", why: err.code };
+      return { ok: false, id: row.id, code: "DELIVERY_REFUSED", why: err.code === "tlc_sponsor_lane" ? err.message : err.code };
     }
     // Anything else may have happened after the provider accepted the mail: never retry blind.
     await env.WP_OS_DB.prepare("UPDATE chief_correspondence SET state='UNCONFIRMED' WHERE id=?1").bind(row.id).run();

@@ -13,6 +13,9 @@ import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { stageAfterReply } from "../src/shared/tlc/brandReply";
 import { FOLLOW_UPS_OFF, TLC_RECIPIENTS } from "../src/shared/tlc/learningClub";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * TLC PIPELINE REPAIRS (31 Oct 2026). Fake brands and addresses only.
  *   A · a draft filed after the week's email was in no email at all (28 first emails + 6 follow-ups, 26–30 Oct);

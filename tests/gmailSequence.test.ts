@@ -7,6 +7,9 @@ import type { Actor } from "../src/worker/services/authorize";
 import type { Env } from "../src/worker/env";
 import type { ThreadFinder } from "../src/worker/services/tlcBrandThread";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 let t: TestDb;
 let env: Env;
 const sent: Array<{ threadId?: string; raw: string }> = [];

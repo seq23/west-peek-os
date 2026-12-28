@@ -13,6 +13,9 @@ import { goNoGoDate } from "../src/shared/tlc/goNoGo";
 import { liveStatus } from "../src/shared/work/liveStatus";
 import { sweepOnce } from "../src/worker/services/workSweep";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * A DROPPED MONTH (owner, 25 Dec 2026): "if they replied we should have escalated them and they shouldnt keep getting
  * emails abou t the event moving". Fake brands and addresses only.

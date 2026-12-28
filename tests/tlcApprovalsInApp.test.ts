@@ -7,6 +7,9 @@ import { contentHashes } from "../src/worker/services/learningClub";
 import { decideBrandReplyInApp, listReplyQueue, type ReplyDrafter } from "../src/worker/services/tlcBrandReply";
 import { handleTlcV2Overview, handleTlcV2ReplyDecide } from "../src/worker/services/tlcOutreach";
 import { THREE_THINGS_OFFER } from "../src/shared/tlc/brandReply";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
 /**
@@ -24,6 +27,7 @@ const drafter: ReplyDrafter = async (_e, _a, i) => ({ ok: true, body: `Hi,\n\nRe
 const PDF = { renderPdf: async () => ({ pdfBase64: btoa("%PDF-1.4 sheet"), reason: null }) } as never;
 const deps = { now: AT, drafter, samples: PDF };
 const toBrand = () => sends.filter((s) => s.via === "gmail");
+let loseReply = false;
 const mailbox = gmailReadStub();
 const SEQUOIA = "fu_sequoia_taylor";
 const SCOOTER = "fu_scooter_taylor";
@@ -66,6 +70,8 @@ beforeAll(async () => {
       const raw = Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString();
       const to = /^To: (.*)$/m.exec(raw.split("\r\n\r\n")[0]!)?.[1] ?? "";
       sends.push({ via: "gmail", to, subject: /^Subject: (.*)$/m.exec(raw)?.[1] ?? "" });
+      // The mail service took it and its answer never came back.
+      if (loseReply) { loseReply = false; throw new TypeError("network connection lost"); }
       return new Response(JSON.stringify({ id: `gm_${sends.length}` }), { status: 200 });
     }
     throw new Error(`unexpected fetch ${String(url)}`);
@@ -118,6 +124,20 @@ describe("Wynn's answers to brands are listed and decided in the Drafts Queue", 
     expect(toBrand()).toHaveLength(0);
     const his = await decideBrandReplyInApp(env, id, SCOOTER, { decision: "approve" }, deps);
     expect(his).toMatchObject({ ok: true, detail: expect.stringContaining("sent from") });
+    expect(toBrand()).toHaveLength(1);
+  });
+
+  it("a lost reply from the mail service says Send unconfirmed, never NOT sent, and nothing goes again", async () => {
+    const id = await draft("lost", "Lost Co", "pat@lost.example", "Hi Pat,\n\nThanks for writing back.");
+    loseReply = true;
+    const out = await decideBrandReplyInApp(env, id, SEQUOIA, { decision: "approve" }, deps);
+    expect(out.detail).toContain("Send unconfirmed: check ");
+    expect(out.detail).toContain("Sent mail before sending anything again");
+    expect(out.detail).not.toMatch(/not sent/i);
+    const row = await env.WP_OS_DB.prepare("SELECT state, held_reason, send_retry_due FROM tlc_brand_reply WHERE id = ?1").bind(id).first<{ state: string; held_reason: string; send_retry_due: string | null }>();
+    expect(row).toMatchObject({ state: "FAILED", send_retry_due: null });
+    expect(row!.held_reason).toContain("Send unconfirmed");
+    expect(await decideBrandReplyInApp(env, id, SEQUOIA, { decision: "approve" }, deps)).toMatchObject({ ok: false, status: 409 });
     expect(toBrand()).toHaveLength(1);
   });
 
