@@ -107,6 +107,7 @@ export async function sendViaResend(
       headers: {
         authorization: `Bearer ${env.RESEND_API_KEY}`,
         "content-type": "application/json",
+        ...(payload.idempotencyKey ? { "idempotency-key": payload.idempotencyKey } : {}),
       },
       body: JSON.stringify({
         from,
@@ -125,13 +126,17 @@ export async function sendViaResend(
           : {}),
       }),
       signal: controller.signal,
+    }).catch((err: unknown) => {
+      // The request may have arrived before the connection broke: not sent is not proven.
+      throw Object.assign(err instanceof Error ? err : new Error(String(err)), { unknownOutcome: true });
     });
 
     const bodyText = await res.text().catch(() => "");
     if (!res.ok) {
       // Deliberately does not echo the whole provider body: it can contain the message we tried to
       // send, and this string ends up in an event payload and an error surface.
-      throw new Error(`resend rejected the send (HTTP ${res.status})`);
+      // 408, 409 (this key is in flight or already used) and a 5xx do not say the message stayed here.
+      throw Object.assign(new Error(`resend rejected the send (HTTP ${res.status})`), { unknownOutcome: res.status === 408 || res.status === 409 || res.status >= 500 });
     }
     let messageId: string | null = null;
     try {

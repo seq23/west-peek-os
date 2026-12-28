@@ -29,6 +29,7 @@ export {
 };
 import { COMMITTED_RUN_STATUSES } from "../ai/spend";
 import { recordThreadDelivery, startThread } from "./emailThread";
+import { sha256Hex } from "../../shared/tlc/sponsorSheet";
 import { answerHeaders, messageReference, threadReference } from "../../shared/email/thread";
 import { EmployeeSenderError, employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { TLC_BRAND_REPLY_NOTICE_CC_IDS, TLC_PRICING_NOTICE_OBJECT, TLC_RECIPIENTS, isTlcKind, isTlcMail } from "../../shared/tlc/learningClub";
@@ -94,6 +95,8 @@ export function tlcAddressed(to: readonly string[]): string[] {
  */
 
 export interface PartnerEmailInput {
+  /** The send-once key of a note that may be tried again (`EmailPayload.idempotencyKey`). */
+  idempotencyKey?: string;
   /** What this is, for the gate on the owner's inbox (shared/email/ownerMail.ts). */
   kind: OwnerMailKind;
   to: string;
@@ -227,6 +230,8 @@ export interface PartnerEmailOutcome {
   wordsRefused?: true;
   /** Nothing was emailed: the note is on the Notifications page and counts as delivered. */
   held?: true;
+  /** `sent` is false and the provider may still have it: the request broke off, or it answered 408, 409 or 5xx. */
+  unknown?: true;
 }
 
 /**
@@ -263,9 +268,10 @@ function senderFor(employee: string): { from: string } | { refusal: string } {
 async function transport(
   env: Env,
   message: { to: string | readonly string[]; cc?: readonly string[]; subject: string; text: string; html: string; from: string; headers?: Record<string, string>; attachments?: readonly EmailAttachment[] },
+  idempotencyKey?: string,
 ): Promise<EmailSendResult> {
   // A re-read that corrects a wrong-thread answer: under the partner's email, to both, with an apology (mailCorrection.ts).
-  const payload = { ...correctPartnerMail(activeCorrection(), message), replyTo: INTAKE_MAILBOX };
+  const payload = { ...correctPartnerMail(activeCorrection(), message), replyTo: INTAKE_MAILBOX, ...(idempotencyKey ? { idempotencyKey } : {}) };
   return isCloudflareEmailEnabled(env) ? await sendViaCloudflare(env, payload) : await sendViaResend(env, payload);
 }
 
@@ -453,16 +459,20 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
     to: sendTo,
     subject: rendered.subject,
     firmScope: input.firmScope,
+    ...(input.idempotencyKey ? { token: `wpt_${(await sha256Hex(input.idempotencyKey)).slice(0, 32)}` } : {}),
   });
 
   let result: EmailSendResult;
+  let unknown = false;
   try {
     const headers = (input.answering ? answerHeaders(thread.token, input.answering) : null)
       ?? (input.replyOnThread
         ? { References: `${threadReference(input.replyOnThread)} ${thread.headers.References}`, "In-Reply-To": threadReference(input.replyOnThread) }
         : thread.headers);
-    result = await transport(env, { to: sendTo, cc: sendCc, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
+    result = await transport(env, { to: sendTo, cc: sendCc, subject: rendered.subject, text: rendered.text, html: rendered.html, from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) }, input.idempotencyKey);
   } catch (err) {
+    // Cloudflare's binding says nothing about what it did before it threw.
+    unknown = isCloudflareEmailEnabled(env) || (err as { unknownOutcome?: boolean }).unknownOutcome === true;
     result = { sent: false, provider: "resend", detail: err instanceof Error ? err.message : String(err), provider_message_id: null };
   }
   if (result.sent) await recordThreadDelivery(env, thread.token, result);
@@ -470,7 +480,7 @@ export async function sendPartnerEmail(env: Env, input: PartnerEmailInput): Prom
     to: sendTo, ...(sendCc.length ? { cc: sendCc } : {}), subject: rendered.subject, detail: result.detail, provider_message_id: result.provider_message_id,
     thread_token: thread.token,
   });
-  return { sent: result.sent, to: sendTo, reason: result.detail, subject: rendered.subject, threadToken: thread.token };
+  return { sent: result.sent, to: sendTo, reason: result.detail, subject: rendered.subject, threadToken: thread.token, ...(unknown ? { unknown: true as const } : {}) };
 }
 
 /**

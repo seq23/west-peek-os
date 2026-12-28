@@ -43,6 +43,8 @@ import { attachmentBytes, decodeHeader, readMail } from "../effects/mail";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../auth";
 import { strippedSubject } from "../../shared/intake/emailTriggers";
 import { etaDay, isFaultOnOurSide, OUR_SIDE_REASONS } from "../../shared/work/blocks";
+import { sha256Hex } from "../../shared/tlc/sponsorSheet";
+import { isCloudflareEmailEnabled } from "../effects/cloudflareEmailClient";
 import { INTAKE_JUDGMENT_STANDARD } from "../../shared/registry/aiEmployeePersonas";
 import { defaultGenerateBanterReply, replyToBanter, type BanterReplyGenerator } from "./banterReply";
 import { answerQuestionForCard, type QuestionAnswerer, type QuestionAnswerResult } from "./questionRouting";
@@ -236,13 +238,26 @@ async function tellDeveloperKeysMissing(env: Env, card: WebPropertyChangeCard, m
   });
 }
 
+/** A notice that did not write is written by a later sweep; the dedupe key keeps it to one per set of keys. */
+export async function retryKeysMissingNotices(env: Env, now: Date): Promise<void> {
+  const rows = (
+    await env.WP_OS_DB.prepare(
+      `SELECT c.id, c.title, c.firm_scope, w.missing_secrets_json FROM web_property_change w JOIN work_card c ON c.id = w.work_card_id
+        WHERE COALESCE(w.missing_secrets_json, '[]') <> '[]' AND c.state <> 'CANCELLED' AND c.updated_at >= ?1`,
+    )
+      .bind(new Date(now.getTime() - 7 * 86_400_000).toISOString())
+      .all<WebPropertyChangeCard & { missing_secrets_json: string }>()
+  ).results ?? [];
+  for (const row of rows) await tellDeveloperKeysMissing(env, row, missingSecretsOf(row));
+}
+
 // A card's files and its missing materials live in one shared module (0237) — every employee's
 // runs read them the same way. Re-exported so existing callers and tests are unchanged.
 export { attachmentsFor };
 export type { RequestAttachment };
 import { attachmentsFor, missingFor, recordMissing, type RequestAttachment } from "./requestMaterials";
 import { approvalReply, cleanPreviewUrls, currentPreviewLine, pagePathsFrom, withChangedPages, decidedSoFar, decisionResolutionIn, doneNotice, liveUrlsFrom, MATERIALS_ADDED_PHRASE, planNotice, previewNotice, questionNotice, STAGE, stageSubject, stuckNotice, PORTER_IF_SILENT, cardLinkFor, type NoticeEmail } from "../../shared/work/porterNotices";
-import type { ActionAsk } from "../../shared/email/execEmail";
+import type { ActionAsk, ExecEmailInput } from "../../shared/email/execEmail";
 import { reAskEmail } from "../../shared/work/blocks";
 import { porterContext } from "./porterContext";
 import type { MissingMaterial } from "../../shared/work/missingMaterials";
@@ -259,6 +274,9 @@ const ANSWER_UNSENT_CONTEXT = JSON.stringify({ wait: "ANSWER_NOT_SENT" });
 
 /** An hour after the first failed try, then doubling, never more than two days apart. */
 const answerRetryAt = (now: Date, tried: number) => new Date(now.getTime() + Math.min(48, 2 ** tried) * 3_600_000).toISOString();
+
+/** Resend keeps an idempotency key 24 hours (resend.com/docs/dashboard/emails/idempotency-keys): past this, no resend of an unsure one. */
+const UNSURE_RESEND_MS = 23 * 3_600_000;
 
 /**
  * WHICH EMAIL THIS IS, so it is sent at most once per cause (her rule, 21 Sep 2026). PLAN when the
@@ -3899,9 +3917,6 @@ export async function handQuestionToChief(env: Env, card: WebPropertyChangeCard,
     "SELECT 1 AS hit FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.question_handed_to_chief' AND json_extract(payload_json, '$.question') = ?2 AND created_at >= ?3 LIMIT 1",
   ).bind(card.id, asked, card.block_answered_at ?? "").first<{ hit: number }>();
   if (had) return true;
-  const { stuckChiefFor, sweepIdentity } = await import("./workSweep");
-  const { fileChiefTurn } = await import("./partnerSession");
-  const first = stuckChiefFor({ kind: card.kind, requested_by_email: card.requested_by_email });
   const who = (card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner";
   const words = [
     `A PARTNER'S QUESTION NOBODY HAS ANSWERED, yours to answer. ${who} asked on "${card.title.slice(0, 120)}" (${card.id}). The exact words:`,
@@ -3909,16 +3924,26 @@ export async function handQuestionToChief(env: Env, card: WebPropertyChangeCard,
     `Porter had no sure answer and said the answer comes by email. No further build is coming, so no preview will carry it.${row?.preview_url ? ` The preview: ${row.preview_url}` : ""}`,
     `Do this: find the answer (the card, its pull request, the preview), then send it to ${who} with tell_partner, saying only what you have checked. If you cannot answer it, tell the developer. This approves nothing: the job and its preview stay as they are.`,
   ].join("\n\n");
+  const handed = await fileCardTurn(env, card, words, `Answer a question: ${card.title}`);
+  if (!handed) return false;
+  await appendEvent(env, { eventType: "work_card.question_handed_to_chief", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { question: asked, to: handed.chief, chief_card: handed.card } });
+  return true;
+}
+
+/** A turn for the chief of staff who takes this card's partner: Walker then Wren, or Wren. Null when neither can be filed. */
+async function fileCardTurn(env: Env, card: WebPropertyChangeCard, words: string, title: string): Promise<{ chief: string; card: unknown } | null> {
+  const { stuckChiefFor, sweepIdentity } = await import("./workSweep");
+  const { fileChiefTurn } = await import("./partnerSession");
+  const first = stuckChiefFor({ kind: card.kind, requested_by_email: card.requested_by_email });
   for (const chief of first === "aie_walker" ? ["aie_walker", "aie_wren"] : ["aie_wren"]) {
     try {
-      const turn = await fileChiefTurn(env, sweepIdentity(card.firm_scope), chief, "SCHEDULE", words.slice(0, 4000), card.firm_scope, `Answer a question: ${card.title}`.slice(0, 120), { from: PORTER_ID, fromCard: null, askedBy: null });
-      await appendEvent(env, { eventType: "work_card.question_handed_to_chief", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { question: asked, to: chief, chief_card: turn.card } });
-      return true;
+      const turn = await fileChiefTurn(env, sweepIdentity(card.firm_scope), chief, "SCHEDULE", words.slice(0, 4000), card.firm_scope, title.slice(0, 120), { from: PORTER_ID, fromCard: null, askedBy: null });
+      return { chief, card: turn.card };
     } catch (err) {
       console.error("open question: not handed", chief, err);
     }
   }
-  return false;
+  return null;
 }
 
 /** How the owed question is handed to the next build, whose `answers` lead the next preview. */
@@ -3958,7 +3983,10 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       : open
       ? noBuild ? QUESTION_OPEN_NO_BUILD : QUESTION_STILL_OPEN
       : "Good question — I don't know that one for certain, so I've passed it to Sequoia rather than guess. The work carries on with my recommendations in the meantime; nothing goes live until you approve the preview.";
-  const sent = await sendQuestionAnswer(env, card, question, { ...routed, employeeName: routed.employeeName ?? PORTER_NAME, answer }, standing.length || !row ? standing : [jobPhaseLine(row)], open);
+  const toSend = { ...routed, employeeName: routed.employeeName ?? PORTER_NAME, answer };
+  const mail = await answerMail(env, card, question, toSend, standing.length || !row ? standing : [jobPhaseLine(row)], open);
+  // The job never waits on this email: one that does not go is kept and tried by the sweep.
+  const sent: AnswerSent = mail ? await sendOwedNow(env, card, { question, routed: toSend, mail, asker: mail.to, closesCard: false, ...(open ? { stillOpen: true } : {}) }) : NO_ADDRESS;
   // What is recorded follows what left: an email held for the Notifications page, or refused, told nobody by email.
   const emailed = sent.sent && !sent.held;
   let flagged = "";
@@ -3970,7 +3998,7 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       cardId: card.id,
       to: PREVIEW_PARTNER,
       label: "A question Porter could not answer",
-      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know${emailed ? ` and told him ${open ? "the answer would come by email" : "it was passed to you"}` : ", and no email has told him so"}. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
+      line: `${(card.requested_by_email ? partnerByEmail(card.requested_by_email)?.firstName : null) ?? "A partner"} asked on this job: "${question.replace(/\s+/g, " ").slice(0, 300)}". Porter did not know${emailed ? ` and told him ${open ? "the answer would come by email" : "it was passed to you"}` : sent.unknown ? ", and whether an email has told him so is not known" : ", and no email has told him so"}. Nobody has answered it yet: please answer him directly. The work carries on meanwhile.`,
       subjectTail: "question",
     });
     flagged = out.held ? "it is on Sequoia's Notifications page" : out.sent ? "Sequoia was told" : "the email to Sequoia did not go";
@@ -3978,14 +4006,14 @@ async function answerMidFlowQuestion(env: Env, card: WebPropertyChangeCard, ques
       kind: "MEETING",
       severity: "INFO",
       title: `A question from ${card.requested_by_email ?? "a partner"} Porter could not answer`,
-      body: `On "${card.title.slice(0, 80)}": "${question.slice(0, 300)}". ${emailed ? "Porter told them he would pass it to you" : "No email has told them it is with you"}; the work carries on with the recommendations.`,
+      body: `On "${card.title.slice(0, 80)}": "${question.slice(0, 300)}". ${emailed ? "Porter told them he would pass it to you" : sent.unknown ? "Whether an email told them it is with you is not known" : "No email has told them it is with you"}; the work carries on with the recommendations.`,
       objectType: "work_card",
       objectId: card.id,
       firmUserId: PREVIEW_PARTNER.firmUserId,
       dedupeKey: `work_card:${card.id}:question:${question.slice(0, 40)}`,
     });
   }
-  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? `not answered: ${emailed ? "told it is still open" : "still open, and no email has told them that"}, ${handed ? "handed to the chief of staff to answer" : noBuild ? flagged : "it comes with the next preview"}` : `Porter could not answer with confidence; ${flagged}`}${sent.held ? " (on the Notifications page, not emailed)" : sent.sent ? ", by email on the card's thread" : sent.previewed ? " (waiting for approval before it is emailed)" : ` (the email did not go: ${sent.reason})`}. The work continues.`);
+  await appendFinding(env, card.id, `${card.requested_by_email ?? "The partner"} asked: "${question.slice(0, 300)}" — ${routed.confident && routed.answer ? `answered by ${routed.employeeName}` : fromCard ? "answered with where the job stands" : open ? `not answered: ${emailed ? "told it is still open" : "still open, and no email has told them that"}, ${handed ? "handed to the chief of staff to answer" : noBuild ? flagged : "it comes with the next preview"}` : `Porter could not answer with confidence; ${flagged}`}${sent.held ? " (on the Notifications page, not emailed)" : sent.sent ? ", by email on the card's thread" : sent.previewed ? " (waiting for approval before it is emailed)" : sent.unknown ? ` (whether the email went is not known: ${sent.reason}; it is tried again without sending twice)` : ` (the email did not go: ${sent.reason}; it is tried again)`}. The work continues.`);
   await appendEvent(env, {
     eventType: "work_card.question_answered_mid_flow",
     actorType: "ai_employee",
@@ -4355,7 +4383,6 @@ async function blockAsQuestion(env: Env, card: WebPropertyChangeCard, classifica
         ...stop,
         detail: waitDetail("QUESTION_NOT_A_JOB", { why: `${classification.reason}${triedNote}` }).slice(0, 900),
       });
-  if (unsent === "retry") await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = ?2 WHERE id = ?1").bind(card.id, answerRetryAt(new Date(), 0)).run();
   await appendEvent(env, {
     eventType: "work_card.classified_as_question",
     actorType: "ai_employee",
@@ -4390,31 +4417,150 @@ async function closeAnsweredQuestion(env: Env, card: WebPropertyChangeCard, rout
   });
 }
 
-/**
- * THE SAME ANSWER, TRIED AGAIN (27 Dec 2026). The reminder sweep calls this for a blocked card before it reminds anyone.
- * False: the card is not waiting on an unsent answer, so it is reminded as usual. True: the answer was tried here; the
- * card closes when it goes and is tried later when it does not, so it leaves once.
- */
-export async function resendUnsentAnswer(env: Env, row: { id: string; block_context?: string | null; block_nags: number }, now: Date): Promise<boolean> {
-  if (row.block_context !== ANSWER_UNSENT_CONTEXT) return false;
-  const card = await env.WP_OS_DB.prepare("SELECT id, title, kind, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id FROM work_card WHERE id = ?1").bind(row.id).first<WebPropertyChangeCard>();
-  const kept = await env.WP_OS_DB.prepare(
-    "SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.question_answer_unsent' ORDER BY created_at DESC, rowid DESC LIMIT 1",
-  )
-    .bind(row.id)
-    .first<{ payload_json: string }>();
-  if (!card || !kept) return false;
-  const owed = JSON.parse(kept.payload_json) as { question: string; answer: string; employee: string; employee_id: string | null; reason: string; ai_run_id: string | null };
-  const routed: QuestionAnswerResult = { confident: true, answer: owed.answer, employeeName: owed.employee, employeeId: owed.employee_id, reason: owed.reason, aiRunId: owed.ai_run_id };
-  // The try is taken before it is made, so two sweeps running at once send one email, not two.
-  const tried = (row.block_nags ?? 0) + 1;
-  const claim = await env.WP_OS_DB.prepare("UPDATE work_card SET block_nags = ?2, block_nag_at = ?3 WHERE id = ?1 AND state = 'BLOCKED' AND COALESCE(block_nags, 0) = ?4")
-    .bind(card.id, tried, answerRetryAt(now, tried), row.block_nags ?? 0)
+/** The answer's email, built once: every try sends this, on the same thread. */
+interface AnswerMail { to: string; email: ExecEmailInput; what: string; replyOnThread: string | null }
+type AnswerSent = { sent: boolean; held?: boolean; previewed?: boolean; unknown?: boolean; expired?: boolean; reason: string };
+/** `closesCard`: the card is the question itself and closes when the answer goes. Otherwise it is a job that runs on. */
+interface OwedAnswer { question: string; routed: QuestionAnswerResult; asker: string; closesCard: boolean; stillOpen?: boolean; mail?: AnswerMail }
+interface OwedRow { id: string; card_id: string; payload_json: string; tried: number; unsure_since: string | null }
+
+const NO_ADDRESS: AnswerSent = { sent: false, reason: "no authenticated partner address to answer, or nothing to send" };
+
+async function openOwed(env: Env, cardId: string, question: string): Promise<OwedRow | null> {
+  return env.WP_OS_DB.prepare("SELECT id, card_id, payload_json, tried, unsure_since FROM unsent_answer WHERE card_id = ?1 AND question = ?2 AND closed_at IS NULL LIMIT 1")
+    .bind(cardId, question)
+    .first<OwedRow>();
+}
+
+/** The first send: the answer is written down before it goes, and tried by the same step as every later try. */
+async function sendOwedNow(env: Env, card: WebPropertyChangeCard, owed: OwedAnswer): Promise<AnswerSent> {
+  const now = new Date();
+  let row = await openOwed(env, card.id, owed.question);
+  if (!row) {
+    // A card waits on one answer at a time: an older question's owed one is let go.
+    if (owed.closesCard) await env.WP_OS_DB.prepare("UPDATE unsent_answer SET closed_at = ?2 WHERE card_id = ?1 AND closes_card = 1 AND closed_at IS NULL").bind(card.id, now.toISOString()).run();
+    const before = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM unsent_answer WHERE card_id = ?1 AND question = ?2").bind(card.id, owed.question).first<{ n: number }>();
+    // The provider's idempotency key, from the card and the answer (at most 256 characters).
+    const key = `answer/${card.id}/${await sha256Hex(JSON.stringify([card.block_answered_at ?? "", owed.question, owed.routed.answer, before?.n ?? 0]))}`;
+    await env.WP_OS_DB.prepare("INSERT OR IGNORE INTO unsent_answer (id, card_id, firm_scope, question, closes_card, payload_json, next_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+      .bind(key, card.id, card.firm_scope, owed.question, owed.closesCard ? 1 : 0, JSON.stringify(owed), answerRetryAt(now, 0))
+      .run();
+    row = await openOwed(env, card.id, owed.question);
+  }
+  const sent = row ? await tryOwed(env, card, row, now) : null;
+  return sent ?? { sent: false, unknown: true, reason: "another run is sending it" };
+}
+
+/** One try. Null: another tick took this one. `expired`: it may already have gone and the provider has forgotten the key. */
+async function tryOwed(env: Env, card: WebPropertyChangeCard, row: OwedRow, now: Date): Promise<AnswerSent | null> {
+  // Cloudflare's binding takes no key, so an unsure send is never repeated on it.
+  const window = isCloudflareEmailEnabled(env) ? 0 : UNSURE_RESEND_MS;
+  if (row.unsure_since && now.getTime() - Date.parse(row.unsure_since) >= window) {
+    return { sent: false, unknown: true, expired: true, reason: "an earlier try may have gone, and the provider can no longer tell a second one from it" };
+  }
+  const tried = row.tried + 1;
+  // Taken before it is made, and marked unsure until the provider says otherwise: a try that dies may have gone.
+  const claim = await env.WP_OS_DB.prepare("UPDATE unsent_answer SET tried = ?2, next_at = ?3, unsure_since = COALESCE(unsure_since, ?4) WHERE id = ?1 AND tried = ?5 AND closed_at IS NULL")
+    .bind(row.id, tried, answerRetryAt(now, row.tried), now.toISOString(), row.tried)
     .run();
-  if (!claim.meta.changes) return true;
-  const sent = await sendQuestionAnswer(env, card, owed.question, routed);
-  if (sent.sent || sent.held || sent.previewed) await closeAnsweredQuestion(env, card, routed, sent);
-  else await appendEvent(env, { eventType: "work_card.reask_not_emailed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { nag: tried, reason: sent.reason, will_retry: true } });
+  if (!claim.meta.changes) return null;
+  const owed = JSON.parse(row.payload_json) as OwedAnswer;
+  const mail = owed.mail ?? (await answerMail(env, { ...card, requested_by_email: owed.asker }, owed.question, owed.routed));
+  const sent = mail ? await postAnswer(env, card, mail, owed.routed, row.id) : NO_ADDRESS;
+  if (sent.sent || sent.held || sent.previewed) {
+    await env.WP_OS_DB.prepare("UPDATE unsent_answer SET closed_at = ?2 WHERE id = ?1").bind(row.id, now.toISOString()).run();
+  } else if (!sent.unknown) {
+    // Plainly not sent: this try adds no doubt.
+    await env.WP_OS_DB.prepare("UPDATE unsent_answer SET unsure_since = ?2 WHERE id = ?1").bind(row.id, row.unsure_since).run();
+  } else {
+    // Never left to wait past the moment a person has to look.
+    const limit = new Date(Date.parse(row.unsure_since ?? now.toISOString()) + window).toISOString();
+    await env.WP_OS_DB.prepare("UPDATE unsent_answer SET next_at = MIN(next_at, ?2) WHERE id = ?1").bind(row.id, limit).run();
+  }
+  return sent;
+}
+
+/**
+ * THE SAME ANSWER, TRIED AGAIN (27 Dec 2026), for a card that waits on it and for a job that runs on: the reminder
+ * sweep calls this. A card that is the question closes when it goes; a job is only told on its record.
+ */
+export async function resendUnsentAnswers(env: Env, now: Date): Promise<void> {
+  const rows = (
+    await env.WP_OS_DB.prepare("SELECT id, card_id, payload_json, tried, unsure_since FROM unsent_answer WHERE closed_at IS NULL AND next_at <= ?1 ORDER BY next_at ASC LIMIT 10")
+      .bind(now.toISOString())
+      .all<OwedRow>()
+  ).results ?? [];
+  for (const row of rows) {
+    await resendUnsentAnswer(env, row, now).catch((err) => console.error("unsent answer: not tried", row.card_id, err));
+  }
+}
+
+async function resendUnsentAnswer(env: Env, row: OwedRow, now: Date): Promise<void> {
+  const card = await env.WP_OS_DB.prepare("SELECT id, title, kind, firm_scope, requested_by_email, preview_first, preview_owner_id, assigned_from_card_id, state, block_context, held_at, block_answered_at FROM work_card WHERE id = ?1").bind(row.card_id).first<WebPropertyChangeCard & { state: string; held_at: string | null; block_context: string | null }>();
+  if (!card) return;
+  const owed = JSON.parse(row.payload_json) as OwedAnswer;
+  const later = () => env.WP_OS_DB.prepare("UPDATE unsent_answer SET next_at = ?2 WHERE id = ?1").bind(row.id, answerRetryAt(now, 0)).run();
+  if (owed.closesCard) {
+    if (card.state === "DONE" || card.state === "CANCELLED") {
+      await env.WP_OS_DB.prepare("UPDATE unsent_answer SET closed_at = ?2 WHERE id = ?1").bind(row.id, now.toISOString()).run();
+      return;
+    }
+    // Held, or moved on by a reply: it waits, and the card's own next read of the question finds it.
+    if (card.state !== "BLOCKED" || card.block_context !== ANSWER_UNSENT_CONTEXT || card.held_at) {
+      await later();
+      return;
+    }
+  }
+  const sent = await tryOwed(env, card, row, now);
+  if (!sent) return;
+  if (sent.expired) {
+    if (!(await handUnsureAnswer(env, card, row, owed, now))) await later();
+    return;
+  }
+  if (!sent.sent && !sent.held && !sent.previewed) {
+    await appendEvent(env, { eventType: "work_card.reask_not_emailed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { nag: row.tried + 1, reason: sent.reason, will_retry: true } });
+    return;
+  }
+  if (owed.closesCard) {
+    await closeAnsweredQuestion(env, card, owed.routed, sent);
+    return;
+  }
+  await appendFinding(env, card.id, `The answer to "${owed.question.slice(0, 300)}" ${sent.held ? "is on the Notifications page (not emailed)" : sent.previewed ? "is waiting for approval before it is emailed" : "has now gone by email on the card's thread"}. The work continued meanwhile.`);
+  await appendEvent(env, {
+    eventType: "work_card.question_answered_mid_flow",
+    actorType: "ai_employee",
+    actorId: owed.routed.employeeId ?? PORTER_ID,
+    objectType: "work_card",
+    objectId: card.id,
+    firmScope: card.firm_scope,
+    payload: { question: owed.question.slice(0, 400), confident: owed.routed.confident, ...(owed.stillOpen ? { still_open: true } : {}), sent: sent.sent, sent_reason: sent.reason, ai_run_id: owed.routed.aiRunId },
+  });
+}
+
+/** No further try: a chief of staff checks whether it went, and sends it once if it did not. False: nobody could take it yet. */
+async function handUnsureAnswer(env: Env, card: WebPropertyChangeCard, row: OwedRow, owed: OwedAnswer, now: Date): Promise<boolean> {
+  const who = partnerByEmail(owed.asker)?.firstName ?? "the partner";
+  const words = [
+    `AN ANSWER THAT MAY OR MAY NOT HAVE BEEN EMAILED, yours to check. ${who} asked on "${card.title.slice(0, 120)}" (${card.id}):`,
+    `"${owed.question.slice(0, 1000)}"`,
+    `The answer: "${(owed.routed.answer ?? "").slice(0, 1800)}"`,
+    `The send broke off, so it was not tried again: a second copy could reach ${who}. Do this: check this card's thread and record for whether it arrived; only if it did not, send it to ${who} with tell_partner. If you cannot tell, tell the developer. This approves nothing.`,
+  ].join("\n\n");
+  const handed = await fileCardTurn(env, card, words, `Check an answer went: ${card.title}`);
+  if (!handed) return false;
+  await env.WP_OS_DB.prepare("UPDATE unsent_answer SET gave_up_at = ?2, closed_at = ?2 WHERE id = ?1").bind(row.id, now.toISOString()).run();
+  await appendEvent(env, { eventType: "work_card.question_answer_maybe_sent", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { question: owed.question.slice(0, 400), to: handed.chief, chief_card: handed.card } });
+  await appendFinding(env, card.id, `Whether the answer to "${owed.question.slice(0, 300)}" was emailed is not known. It is not sent again by itself; ${handed.chief === "aie_walker" ? "Walker" : "Wren"} is checking.`);
+  if (owed.closesCard) {
+    await blockCard(env, card, {
+      reason: "a_question_for_you",
+      trying: card.title,
+      employee: PORTER_NAME,
+      who: whoFor(card),
+      detail: waitDetail("ANSWER_NOT_SENT", { what: "maybe_sent" }).slice(0, 900),
+      context: ANSWER_UNSENT_CONTEXT,
+    });
+  }
   return true;
 }
 
@@ -4442,11 +4588,15 @@ async function handleQuestionNeedsReply(
   senderMessage: string,
   answerQuestion: QuestionAnswerer | undefined,
 ): Promise<RunOutcome> {
-  const routed = await answerQuestionForCard(
-    env,
-    { cardId: card.id, firmScope: card.firm_scope, kind: card.kind ?? WEB_PROPERTY_CHANGE_KIND, cardTitle: card.title, question: senderMessage },
-    answerQuestion,
-  );
+  // A run that died between the send and the record finds its own answer and sends that one, never a fresh one.
+  const owed = await openOwed(env, card.id, senderMessage);
+  const routed = owed
+    ? (JSON.parse(owed.payload_json) as OwedAnswer).routed
+    : await answerQuestionForCard(
+        env,
+        { cardId: card.id, firmScope: card.firm_scope, kind: card.kind ?? WEB_PROPERTY_CHANGE_KIND, cardTitle: card.title, question: senderMessage },
+        answerQuestion,
+      );
 
   if (!routed.confident || !routed.answer) {
     await appendEvent(env, {
@@ -4461,7 +4611,8 @@ async function handleQuestionNeedsReply(
     return blockAsQuestion(env, card, classification, routed);
   }
 
-  const sent = await sendQuestionAnswer(env, card, senderMessage, routed);
+  const mail = await answerMail(env, card, senderMessage, routed);
+  const sent: AnswerSent = mail ? await sendOwedNow(env, card, { question: senderMessage, routed, mail, asker: mail.to, closesCard: true }) : NO_ADDRESS;
   // 27 Dec 2026: not sent, not on the Notifications page and not waiting for approval means nobody has the answer.
   const unsent = !sent.sent && !sent.held && !sent.previewed;
   const answered = sent.held
@@ -4470,7 +4621,9 @@ async function handleQuestionNeedsReply(
       ? "answered your question directly, without reaching the Mac"
       : sent.previewed
         ? "has an answer to your question waiting for approval before it is emailed, so it has not reached you yet"
-        : `has an answer to your question, but no email went (${sent.reason}), so it has not reached you`;
+        : sent.unknown
+          ? `has an answer to your question, but whether its email went is not known (${sent.reason})`
+          : `has an answer to your question, but no email went (${sent.reason}), so it has not reached you`;
   await appendFinding(env, card.id, `${routed.employeeName} ${answered}: "${routed.answer.slice(0, 300)}"`);
   if (unsent) {
     // The card stays open on the block an unsure answer takes, and the answer is kept whole for the retry.
@@ -4512,23 +4665,42 @@ async function handleQuestionNeedsReply(
  * are the lifecycle of a card that is still being WORKED; an auto-answered question never enters
  * that lifecycle at all, so it is not one of them.
  */
-async function sendQuestionAnswer(
+async function answerMail(
   env: Env,
   card: WebPropertyChangeCard,
   senderMessage: string,
   routed: QuestionAnswerResult,
   standing: readonly string[] = [],
   stillOpen = false,
-): Promise<{ sent: boolean; held?: boolean; previewed?: boolean; reason: string; failed?: boolean }> {
+): Promise<AnswerMail | null> {
   const to = (card.requested_by_email ?? "").trim().toLowerCase();
   const partner = to ? partnerByEmail(to) : null;
-  if (!partner || !routed.employeeName || !routed.answer) {
-    return { sent: false, reason: "no authenticated partner address to answer, or nothing to send" };
-  }
+  if (!partner || !routed.employeeName || !routed.answer) return null;
 
   const asked = card.title.replace(/^From [^:]+@[^:]+:\s*/i, "").trim() || card.title;
   const routedBy = await routedByFor(env, card.assigned_from_card_id, routed.employeeName);
   const replyOnThread = await threadRootFor(env, card.id);
+  const subject = `${stillOpen ? "your question is still open" : "answered"} — ${asked.slice(0, 60)}`;
+  return {
+    to,
+    what: subject,
+    replyOnThread,
+    email: {
+      employee: routed.employeeName,
+      what: subject,
+      tldr: routed.answer.slice(0, 300),
+      sections: [
+        { label: "What you asked", bullets: [senderMessage.replace(/\s+/g, " ").trim().slice(0, 300) || asked] },
+        // A question on a JOB's thread gets the job's own state; only a question that is not a job gets the plain line.
+        { label: "Where things stand", bullets: standing.length ? [...standing] : ["Nothing is being built for this — it was a question, not a job. Reply if you'd like something done."] },
+      ],
+      details: routed.answer,
+      routedBy,
+    },
+  };
+}
+
+async function postAnswer(env: Env, card: WebPropertyChangeCard, mail: AnswerMail, routed: QuestionAnswerResult, idempotencyKey: string): Promise<AnswerSent> {
   // The card's own tick, OR'd with the firm-wide dial — the same asymmetry `doneReplyLaneFor` uses:
   // either one can ADD a preview, neither can remove one the other already asked for.
   const cardOwnTick = card.preview_first === 1 ? true : card.preview_first === 0 ? false : null;
@@ -4542,22 +4714,10 @@ async function sendQuestionAnswer(
    */
   const tickedByFirmUserId = card.preview_owner_id ?? PREVIEW_PARTNER.firmUserId;
 
-  const subject = `${stillOpen ? "your question is still open" : "answered"} — ${asked.slice(0, 60)}`;
   const out = await sendOrPreview(env, {
     kind: "request_result",
-    to,
-    email: {
-      employee: routed.employeeName,
-      what: subject,
-      tldr: routed.answer.slice(0, 300),
-      sections: [
-        { label: "What you asked", bullets: [senderMessage.replace(/\s+/g, " ").trim().slice(0, 300) || asked] },
-        // A question on a JOB's thread gets the job's own state; only a question that is not a job gets the plain line.
-        { label: "Where things stand", bullets: standing.length ? [...standing] : ["Nothing is being built for this — it was a question, not a job. Reply if you'd like something done."] },
-      ],
-      details: routed.answer,
-      routedBy,
-    },
+    to: mail.to,
+    email: mail.email,
     objectType: "work_card",
     objectId: card.id,
     firmScope: card.firm_scope,
@@ -4566,11 +4726,12 @@ async function sendQuestionAnswer(
     workCardId: card.id,
     cardAsked: cardAsked,
     tickedByFirmUserId: tickedByFirmUserId,
-    requestedByEmail: to,
-    what: subject,
-    replyOnThread,
+    requestedByEmail: mail.to,
+    what: mail.what,
+    replyOnThread: mail.replyOnThread,
+    idempotencyKey,
   });
-  return { sent: out.sent, held: out.held === true, previewed: out.previewed, reason: out.reason };
+  return { sent: out.sent, held: out.held === true, previewed: out.previewed, reason: out.reason, ...(out.unknown ? { unknown: true } : {}) };
 }
 
 // ── The runner ────────────────────────────────────────────────────────────────────────────────

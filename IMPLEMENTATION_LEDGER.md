@@ -9042,3 +9042,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - Cards closed wrongly before this change are not reopened; a read-only SELECT counts them.
 - PROVEN by tests with stand-in model and mail doors. UNPROVEN: a live run after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## An unsent answer is tried by one path and never sent twice (27 Dec 2026)
+
+- A question asked on a running job's thread whose answer email fails is now tried again by the same path as a blocked
+  question (`unsent_answer`, migration 0369). The job runs on meanwhile.
+- Every try sends the same bytes under one idempotency key made from the card and the answer. Resend keeps a key 24 hours:
+  a send whose outcome is unknown is repeated only inside 23 hours, then a chief of staff is asked to check instead.
+  Cloudflare's binding takes no key, so there an unknown outcome goes straight to the chief.
+- A missing-keys developer notice that did not write is written by a later sweep, one per set of keys.
+- PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
+- Docs read: https://resend.com/docs/dashboard/emails/idempotency-keys
