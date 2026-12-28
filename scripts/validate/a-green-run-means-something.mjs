@@ -351,37 +351,60 @@ export function checkGate(raw) {
         "playwright.yml (owner, 21 Sep 2026); here they cost every PR ~9 minutes and make the deploy wait",
     );
   }
-  const matrix = /^\s+shard:\s*\[([^\]]*)\]/m.exec(source);
-  // `--shard=n/N` was vitest's count split; `shard-tests.mjs --shard n/N` is the measured one.
-  const divisors = [...source.matchAll(/--shard[= ]\$\{\{\s*matrix\.shard\s*\}\}\/(\d+)/g)].map((m) => Number(m[1]));
-  if (!matrix || divisors.length === 0) {
+  const jobs = jobsOf(source);
+  const full = [...jobs.entries()].find(([, b]) => /matrix\.shard\b/.test(b));
+  const pr = [...jobs.entries()].find(([, b]) => /matrix\.pr_shard\b/.test(b));
+  // THE SPLIT (28 Dec 2026). The full lane's shard count is planned at run time (`proof.mjs plan`), so
+  // its matrix and its `/N` must both come from that one job: a typed number against a planned matrix
+  // leaves files that run nowhere. `--shard=n/N` was vitest's count split; `shard-tests.mjs` measures.
+  if (!full || !/shard-tests\.mjs --shard/.test(full[1])) {
     bad.push(
-      "ci.yml no longer shards the vitest suite (no `shard: [..]` matrix with a `--shard ${{ matrix.shard }}/N` " +
-        "step) — the 16-minute serial suite is back in the gate",
+      "ci.yml no longer shards the vitest suite by measured time (`scripts/ci/shard-tests.mjs --shard`) — " +
+        "the 16-minute serial suite is back in the gate, or split by file count (PR #155)",
     );
   } else {
-    if (!/shard-tests\.mjs --shard/.test(source)) {
+    const [name, block] = full;
+    const planned =
+      /^\s+shard:\s*\$\{\{\s*fromJSON\(needs\.plan\.outputs\.shards\)\s*\}\}\s*$/m.test(block) &&
+      /^\s+N:\s*\$\{\{\s*needs\.plan\.outputs\.n\s*\}\}/m.test(block) &&
+      /shard-tests\.mjs --shard "\$SHARD\/\$N"/.test(block);
+    if (!planned) {
       bad.push(
-        "the tests step splits by file count (`vitest --shard`) instead of by measured time " +
-          "(`scripts/ci/shard-tests.mjs --shard`) — on PR #155 that made shard 4 twice as long as shard 3",
+        `\`${name}\` must take both its matrix and its \`/N\` from the plan job (\`fromJSON(needs.plan.outputs.shards)\`, ` +
+          '`N: ${{ needs.plan.outputs.n }}` and `--shard "$SHARD/$N"`) — otherwise some files run nowhere',
       );
     }
     if (!/npm run validate:shards/.test(source)) {
-      bad.push("no job runs `validate:shards` — nothing in CI proves the four shards are a whole partition of tests/");
+      bad.push("no job runs `validate:shards` — nothing in CI proves the shards are a whole partition of tests/");
     }
-    const entries = matrix[1].split(",").map((x) => Number(x.trim())).filter((x) => !Number.isNaN(x));
-    const expected = entries.length;
-    const ok = entries.every((v, i) => v === i + 1);
-    if (!ok) {
-      bad.push(`the shard matrix is [${matrix[1].trim()}] — it must be exactly 1..${expected}, or some slice of the suite never runs`);
-    }
-    for (const n of divisors) {
-      if (n !== expected) {
-        bad.push(
-          `the tests step splits the suite \`/${n}\` but the matrix has ${expected} entr${expected === 1 ? "y" : "ies"} — ` +
-            `${n > expected ? "some files run NOWHERE" : "some files run twice and the split is a lie"}`,
-        );
+  }
+  if (!shardCount(raw)) bad.push("no job runs `proof.mjs plan --max N` — the full lane has no shard count");
+  if (!/^\s+REUSE:\s*\$\{\{\s*github\.event_name == 'push' \|\| inputs\.reuse_proof == true\s*\}\}\s*$/m.test(jobs.get("plan") ?? "")) {
+    bad.push(
+      "the plan job may skip files a pull-request run passed only on a push, or when an on-demand run asks " +
+        "(`REUSE: ${{ github.event_name == 'push' || inputs.reuse_proof == true }}`) — the nightly run runs every file",
+    );
+  }
+  // GREEN JOBS ARE NOT ENOUGH: a shard that never ran is green too. The gate counts what each passed.
+  const gate = [...jobs.entries()].find(([, b]) => /proof\.mjs verify/.test(b));
+  if (!gate) {
+    bad.push("no job runs `proof.mjs verify` — a shard that never ran, or a file nobody was given, would be green");
+  } else {
+    const [name, block] = gate;
+    for (const [lane, job] of [["full", full], ["pr", pr]]) {
+      if (!job) continue;
+      if (!new RegExp(`proof\\.mjs verify --lane ${lane}\\b`).test(block)) bad.push(`\`${name}\` does not verify the ${lane} lane`);
+      if (!new RegExp(`needs:\\s*\\[[^\\]]*\\b${job[0]}\\b`).test(block)) bad.push(`\`${name}\` does not wait on \`${job[0]}\``);
+      if (!job[1].includes(`name: results-${lane}-`) || !/proof\.mjs compact/.test(job[1])) {
+        bad.push(`\`${job[0]}\` does not hand in what its shards passed (\`proof.mjs compact\` and the \`results-${lane}-*\` upload)`);
       }
+    }
+    if (/continue-on-error|proof\.mjs verify[^\n]*\|\|/.test(block)) bad.push(`\`${name}\` swallows a failed \`proof.mjs verify\``);
+    if (full && !/proof\.mjs verify --lane full --of "\$N"/.test(block)) bad.push(`\`${name}\` must expect the planned number of full shards (\`--of "$N"\`)`);
+    if (pr) {
+      const entries = (/^\s+pr_shard:\s*\[([^\]]*)\]/m.exec(pr[1]) ?? ["", ""])[1].split(",").filter((x) => x.trim()).length;
+      const of = Number((/proof\.mjs verify --lane pr --of (\d+)/.exec(block) ?? [])[1] ?? 0);
+      if (of !== entries) bad.push(`\`${name}\` expects ${of} PR shard(s) but the PR matrix runs ${entries}`);
     }
   }
   if (!source.includes("Test Files +[0-9]+ passed")) {
@@ -404,18 +427,18 @@ export function checkGate(raw) {
   return bad;
 }
 
-/** How many shards ci.yml's matrix declares, or 0. */
+/** The most shards the full lane is planned into (`proof.mjs plan --max N`), or 0. */
 export function shardCount(raw) {
-  const m = /^\s+shard:\s*\[([^\]]*)\]/m.exec(withoutComments(raw));
-  return m ? m[1].split(",").filter((x) => x.trim()).length : 0;
+  const m = /proof\.mjs plan --max (\d+)/.exec(withoutComments(raw));
+  return m ? Number(m[1]) : 0;
 }
 
-/** `validate:shards` must check the SAME shard count the matrix runs — the two are in different files. */
+/** `validate:shards` must check the SAME shard count the plan can reach — the two are in different files. */
 export function checkShardScript(packageJson, ciRaw) {
   const m = /shard-tests\.mjs --check (\d+)/.exec(packageJson);
   if (!m) return ["package.json has no `validate:shards` running `shard-tests.mjs --check N` — the partition is never proven"];
   const n = shardCount(ciRaw);
-  if (Number(m[1]) !== n) return [`\`validate:shards\` checks ${m[1]} shard(s) but ci.yml's matrix runs ${n} — the proof is about a different split`];
+  if (Number(m[1]) !== n) return [`\`validate:shards\` checks ${m[1]} shard(s) but ci.yml plans up to ${n} — the proof is about a different split`];
   return [];
 }
 
@@ -471,6 +494,10 @@ export function checkLanes(raw) {
     else {
       if (!/issues:\s*write/.test(signal[1])) bad.push(`\`${signal[0]}\` writes the red-main issue without \`issues: write\``);
       if (full && !new RegExp(`needs:\\s*\\[[^\\]]*\\b${full[0]}\\b`).test(signal[1])) bad.push(`\`${signal[0]}\` does not wait on the full lane \`${full[0]}\` — it cannot know main went red`);
+      const gate = [...jobs.entries()].find(([, b]) => /proof\.mjs verify/.test(b));
+      if (gate && !new RegExp(`needs:\\s*\\[[^\\]]*\\b${gate[0]}\\b`).test(signal[1])) {
+        bad.push(`\`${signal[0]}\` does not wait on \`${gate[0]}\` — a run that lost a test file would close the red-main issue as green`);
+      }
       if (!/^ {4}if:.*!cancelled\(\)/m.test(signal[1])) bad.push(`\`${signal[0]}\` must run whatever the tests did (\`if: \${{ !cancelled() … }}\`) — a red run would skip it`);
     }
   }
@@ -633,39 +660,62 @@ function selfTest() {
     "the e2e job conditioned on the event name (boss-os's shape, where the journeys share the gate's run)",
     checkWorkflow(PW_ON + "\n  e2e:\n    if: github.event_name != 'pull_request'\n    steps:\n      - run: npm run e2e && npm run e2e\n"),
   );
+  const PLAN =
+    "  plan:\n    timeout-minutes: 3\n    steps:\n      - env:\n          REUSE: ${{ github.event_name == 'push' || inputs.reuse_proof == true }}\n" +
+    "        run: node scripts/ci/proof.mjs plan --max 4\n";
+  const FULL_STEPS =
+    "    strategy:\n      matrix:\n        shard: ${{ fromJSON(needs.plan.outputs.shards) }}\n    steps:\n      - env:\n          N: ${{ needs.plan.outputs.n }}\n        run: |\n" +
+    "          files=\"$(node scripts/ci/shard-tests.mjs --shard \"$SHARD/$N\")\"\n" +
+    "          npx vitest run --no-file-parallelism $files 2>&1 | tee log\n" +
+    "          n=\"$(grep -oE 'Test Files +[0-9]+ passed' log)\"\n" +
+    "          node scripts/ci/proof.mjs compact report.json results/full.json\n" +
+    "      - with:\n          name: results-full-${{ matrix.shard }}\n";
   const GATE_OK =
     "name: CI\non:\n  push:\n    branches: [main]\njobs:\n  typecheck:\n    timeout-minutes: 5\n    steps:\n      - run: npm run typecheck\n" +
-    "  tests:\n    timeout-minutes: 20\n    strategy:\n      matrix:\n        shard: [1, 2, 3, 4]\n    steps:\n      - run: |\n" +
-    "          files=\"$(node scripts/ci/shard-tests.mjs --shard ${{ matrix.shard }}/4)\"\n" +
-    "          npx vitest run --no-file-parallelism $files 2>&1 | tee log\n" +
-    "          files=\"$(grep -oE 'Test Files +[0-9]+ passed' log | grep -oE '[0-9]+' | head -1)\"\n" +
+    PLAN +
+    "  tests:\n    needs: [plan]\n    timeout-minutes: 20\n" + FULL_STEPS +
     "  validators:\n    timeout-minutes: 12\n    steps:\n      - run: npm run validate:shards\n" +
-    "  gate:\n    needs: [typecheck, tests]\n    timeout-minutes: 2\n    steps:\n      - run: echo ok\n";
+    "  gate:\n    needs: [plan, typecheck, tests]\n    timeout-minutes: 2\n    steps:\n      - run: node scripts/ci/proof.mjs verify --lane full --of \"$N\" --results results\n";
   expectClean("the shipped gate shape", checkGate(GATE_OK));
-  expectCaught("the count split back in place of the measured one", checkGate(GATE_OK.replace("node scripts/ci/shard-tests.mjs --shard ${{ matrix.shard }}/4", "echo").replace("$files", "--shard=${{ matrix.shard }}/4")));
-  expectClean("validate:shards checking the matrix's count", checkShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 4"', GATE_OK));
-  expectCaught("validate:shards checking a different count than the matrix", checkShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 3"', GATE_OK));
+  const gateWith = (from, to) => {
+    // A case whose text is no longer in the fixture would test the untouched fixture.
+    if (!GATE_OK.includes(from)) throw new Error(`gate fixture has no \`${from}\``);
+    return checkGate(GATE_OK.replace(from, to));
+  };
+  expectCaught("the count split back in place of the measured one", gateWith('node scripts/ci/shard-tests.mjs --shard "$SHARD/$N"', "echo --shard=$SHARD/$N"));
+  expectClean("validate:shards checking the planned count", checkShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 4"', GATE_OK));
+  expectCaught("validate:shards checking a different count than the plan", checkShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 3"', GATE_OK));
   expectCaught("no validate:shards script at all", checkShardScript('"validate:x": "node x.mjs"', GATE_OK));
-  expectCaught("no job proving the partition", checkGate(GATE_OK.replace("npm run validate:shards", "npm run build")));
+  expectCaught("no job proving the partition", gateWith("npm run validate:shards", "npm run build"));
   expectCaught("the journeys back in the gate", checkGate(GATE_OK + "  e2e:\n    timeout-minutes: 45\n    steps:\n      - run: npm run e2e && npm run e2e\n"));
-  expectCaught("a /4 split over a three-entry matrix (a quarter of the suite runs nowhere)", checkGate(GATE_OK.replace("shard: [1, 2, 3, 4]", "shard: [1, 2, 3]")));
-  expectCaught("a /3 split over a four-entry matrix (files run twice, the split is a lie)", checkGate(GATE_OK.replace("}}/4", "}}/3")));
-  expectCaught("a matrix that is not 1..N", checkGate(GATE_OK.replace("shard: [1, 2, 3, 4]", "shard: [1, 2, 4, 4]")));
-  expectCaught("the suite unsharded again", checkGate(GATE_OK.replace("shard: [1, 2, 3, 4]", "os: [ubuntu]").replace(" --shard=${{ matrix.shard }}/4", "")));
-  expectCaught("a shard that no longer proves it ran a file", checkGate(GATE_OK.replace("Test Files +[0-9]+ passed", "Tests +[0-9]+")));
-  expectCaught("a job without a ceiling", checkGate(GATE_OK.replace("  gate:\n    needs: [typecheck, tests]\n    timeout-minutes: 2\n", "  gate:\n    needs: [typecheck, tests]\n")));
-  expectCaught("a shard count only ever mentioned in a comment", checkGate(GATE_OK.replace("shard: [1, 2, 3, 4]", "# shard: [1, 2, 3, 4]")));
+  expectCaught("a typed /N beside a planned matrix (files run nowhere)", gateWith('"$SHARD/$N"', '"$SHARD/10"'));
+  expectCaught("a typed matrix beside a planned /N", gateWith("shard: ${{ fromJSON(needs.plan.outputs.shards) }}", "shard: [1, 2, 3]"));
+  expectCaught("the suite unsharded again", gateWith('shard-tests.mjs --shard "$SHARD/$N"', "shard-tests.mjs --self-test"));
+  expectCaught("the nightly run skipping files on a proof", gateWith("REUSE: ${{ github.event_name == 'push' || inputs.reuse_proof == true }}", "REUSE: true"));
+  expectCaught("no plan job to count the shards", gateWith("node scripts/ci/proof.mjs plan --max 4", "true"));
+  expectCaught("a shard count only ever mentioned in a comment", gateWith("        run: node scripts/ci/proof.mjs plan", "        # run: node scripts/ci/proof.mjs plan"));
+  expectCaught("a shard that no longer proves it ran a file", gateWith("Test Files +[0-9]+ passed", "Tests +[0-9]+"));
+  expectCaught("a job without a ceiling", gateWith("    timeout-minutes: 2\n", ""));
+  expectCaught("a gate that never counts what ran", gateWith("proof.mjs verify", "proof.mjs --self-test"));
+  expectCaught("a gate that swallows a failed count", gateWith("--results results\n", "--results results || true\n"));
+  expectCaught("a gate that does not wait on the shards", gateWith("needs: [plan, typecheck, tests]", "needs: [plan, typecheck]"));
+  expectCaught("shards that hand nothing in", gateWith("name: results-full-", "name: log-"));
+  expectCaught("a gate expecting a typed shard count", gateWith('--of \"$N\"'.replaceAll("\\", ""), "--of 3"));
   // THE TWO LANES (27 Nov 2026).
   const LANES_OK =
     "name: CI\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\n  schedule:\n    - cron: \"30 8 * * *\"\njobs:\n" +
+    PLAN +
     "  pr-tests:\n    if: github.event_name == 'pull_request'\n    timeout-minutes: 10\n    strategy:\n      matrix:\n        pr_shard: [1, 2, 3]\n    steps:\n      - run: |\n" +
     "          files=\"$(node scripts/ci/shard-tests.mjs --shard ${{ matrix.pr_shard }}/3 --lane pr --changed-from HEAD^1)\"\n" +
     "          n=\"$(grep -oE 'Test Files +[0-9]+ passed' log)\"\n" +
-    "  tests:\n    if: github.event_name != 'pull_request'\n    timeout-minutes: 12\n    strategy:\n      matrix:\n        shard: [1, 2]\n    steps:\n      - run: |\n" +
-    "          files=\"$(node scripts/ci/shard-tests.mjs --shard ${{ matrix.shard }}/2)\"\n" +
-    "          n=\"$(grep -oE 'Test Files +[0-9]+ passed' log)\"\n" +
+    "          node scripts/ci/proof.mjs compact report.json results/pr.json\n" +
+    "      - with:\n          name: results-pr-${{ matrix.pr_shard }}\n" +
+    "  tests:\n    needs: [plan]\n    if: github.event_name != 'pull_request'\n    timeout-minutes: 12\n" + FULL_STEPS +
     "  validators:\n    timeout-minutes: 12\n    steps:\n      - run: npm run validate:shards\n" +
-    "  main-red:\n    needs: [typecheck, tests, validators]\n    if: ${{ !cancelled() && github.event_name != 'pull_request' }}\n    timeout-minutes: 3\n    permissions:\n      issues: write\n    steps:\n      - run: echo \"[main-red] CI is red on main\"\n";
+    "  gate:\n    needs: [plan, typecheck, pr-tests, tests]\n    timeout-minutes: 2\n    steps:\n      - run: |\n" +
+    "          node scripts/ci/proof.mjs verify --lane pr --of 3 --results results\n" +
+    "          node scripts/ci/proof.mjs verify --lane full --of \"$N\" --results results\n" +
+    "  main-red:\n    needs: [typecheck, tests, validators, gate]\n    if: ${{ !cancelled() && github.event_name != 'pull_request' }}\n    timeout-minutes: 3\n    permissions:\n      issues: write\n    steps:\n      - run: echo \"[main-red] CI is red on main\"\n";
   expectClean("the two-lane shape", [...checkLanes(LANES_OK), ...checkGate(LANES_OK)]);
   expectClean("the one-lane shape (no PR lane, full lane on every event)", checkLanes(GATE_OK));
   expectCaught("the PR lane running on every event", checkLanes(LANES_OK.replace("    if: github.event_name == 'pull_request'\n", "")));
@@ -674,12 +724,15 @@ function selfTest() {
   expectCaught("the validators (the guards) taken off pull requests", checkLanes(LANES_OK.replace("  validators:\n", "  validators:\n    if: github.event_name != 'pull_request'\n")));
   expectCaught("a /3 PR split over a two-entry PR matrix", checkLanes(LANES_OK.replace("pr_shard: [1, 2, 3]", "pr_shard: [1, 2]")));
   expectCaught("the PR lane planned without the PR's diff", checkLanes(LANES_OK.replace(" --lane pr --changed-from HEAD^1", "")));
-  expectCaught("the PR lane not reading its Test Files line back", checkLanes(LANES_OK.replace("          n=\"$(grep -oE 'Test Files +[0-9]+ passed' log)\"\n  tests:", "  tests:")));
+  expectCaught("the PR lane not reading its Test Files line back", checkLanes(LANES_OK.replace("          n=\"$(grep -oE 'Test Files +[0-9]+ passed' log)\"\n", "")));
   expectCaught("no nightly schedule for the full lane", checkLanes(LANES_OK.replace("  schedule:\n    - cron: \"30 8 * * *\"\n", "")));
   expectCaught("the full lane not run on a push to main", checkLanes(LANES_OK.replace("  push:\n    branches: [main]\n", "")));
   expectCaught("no red-main signal job", checkLanes(LANES_OK.replace("[main-red]", "[nothing]")));
   expectCaught("the red-main job skipped when the tests fail", checkLanes(LANES_OK.replace("if: ${{ !cancelled() && github.event_name != 'pull_request' }}", "if: success()")));
-  expectCaught("the red-main job not waiting on the full lane", checkLanes(LANES_OK.replace("needs: [typecheck, tests, validators]", "needs: [typecheck, validators]")));
+  expectCaught("the red-main job not waiting on the full lane", checkLanes(LANES_OK.replace("needs: [typecheck, tests, validators, gate]", "needs: [typecheck, validators, gate]")));
+  expectCaught("the red-main job not waiting on the count", checkLanes(LANES_OK.replace("needs: [typecheck, tests, validators, gate]", "needs: [typecheck, tests, validators]")));
+  expectCaught("the PR lane never counted", checkGate(LANES_OK.replace("proof.mjs verify --lane pr", "echo")));
+  expectCaught("the gate expecting fewer PR shards than run", checkGate(LANES_OK.replace("--lane pr --of 3", "--lane pr --of 2")));
   expectCaught("the red-main job unable to write an issue", checkLanes(LANES_OK.replace("issues: write", "issues: read")));
   expectClean("validate:shards checking the PR lane at the PR matrix's count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 3 --lane pr"', LANES_OK));
   expectCaught("validate:shards checking the PR lane at another count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 6 --lane pr"', LANES_OK));
