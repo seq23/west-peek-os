@@ -56,27 +56,24 @@
 const QUESTION_OPENERS =
   /^(?:so\s+|and\s+|but\s+)?(what|who|whom|whose|where|when|why|how|which|is|isn't|are|aren't|am|was|wasn't|were|weren't|do|don't|does|doesn't|did|didn't|can|can't|could|couldn't|would|wouldn't|will|won't|shall|should|shouldn't|may|might|have|haven't|has|hasn't)'?s?\b/i;
 
-/** "Do not send it" and "don't send it" tell us what to do; "don't you think" and "don't we" still ask. */
-const NEGATIVE_COMMAND = /^(?:(?:so|and|but|also|please)\s+)*(?:do\s+not|don['’]?t)\b(?!\s+(?:you|we|they|i)\b)/i;
-
 /**
- * A mail client breaks a long line near 70 characters, and what follows is the same sentence: a wrapped line that
- * starts "is booked…" asks nothing. Only a long line with no end mark, continued in lower case, is joined: a short
- * line, typed on a phone without punctuation, still stands alone.
+ * "Do not invite the caterer." tells us what to do and asks nothing. Only that bare shape is excused: a few plain
+ * words after "do not", with no break, no one asked and no second clause. Anything more ("do not book it yet, is it
+ * free", "don't those guys owe us") may be a question, and doubt counts as one: a question dropped here reaches no one.
+ * NOTHING IS JOINED ACROSS LINES: a line a phone left unpunctuated would swallow the question typed under it, so a
+ * mail-wrapped line that happens to start "is …" costs one extra note instead.
  */
-const WRAP_WIDTH = 65;
-function unwrapped(text: string): string {
-  const lines = text.replace(/\r/g, "").split("\n").map((line) => line.trim());
-  return lines.reduce((joined, line, i) => {
-    const before = lines[i - 1]!;
-    const wrapped = /^[a-z]/.test(line) && before !== "" && !/[.!?:;]$/.test(before) && before.length + 1 + line.split(/\s+/)[0]!.length > WRAP_WIDTH;
-    return `${joined}${wrapped ? " " : "\n"}${line}`;
-  });
+const BARE_NEGATIVE = /^(?:(?:so|and|but|also|please)\s+)*(?:do\s+not|don['’]?t)((?:\s+[a-z]+(?:['’-][a-z]+)*){1,6})[.!]*$/i;
+const MAY_ASK = /^\s*(?:we|they|i|the|this|that|these|those|it|he|she|there|our|your|their|people)\b|\b(?:you|me|us|any\w*|what|who|whom|whose|where|when|why|how|which|whether|if|is|are|was|were|can|could|would|will|should|does|did|has|have|know|sure)\b/i;
+
+function isBareInstruction(chunk: string): boolean {
+  const rest = BARE_NEGATIVE.exec(chunk)?.[1];
+  return rest !== undefined && !MAY_ASK.test(rest);
 }
 
 /** Split written text into sentence-ish chunks on `.`, `!`, `?`, and newlines — good enough for a heuristic scan. */
 function chunksOf(text: string): string[] {
-  return unwrapped(text)
+  return text
     .split(/(?<=[.!?])\s+|\n+/)
     .map((c) => c.trim())
     .filter((c) => c.length > 0);
@@ -88,11 +85,11 @@ function chunksOf(text: string): string[] {
  *
  * Biased toward yes: a literal "?" anywhere is sufficient by itself. Failing that, any chunk that
  * OPENS with an interrogative word — a real leading word, not one merely present anywhere in the
- * text, so "I know what you mean" is not mis-read as a question — counts. A negative command does not.
+ * text, so "I know what you mean" is not mis-read as a question — counts. A bare negative instruction does not.
  */
 export function containsGenuineQuestion(written: string): boolean {
   const text = (written ?? "").trim();
   if (!text) return false;
   if (text.includes("?")) return true;
-  return chunksOf(text).some((chunk) => QUESTION_OPENERS.test(chunk) && !NEGATIVE_COMMAND.test(chunk));
+  return chunksOf(text).some((chunk) => QUESTION_OPENERS.test(chunk) && !isBareInstruction(chunk));
 }

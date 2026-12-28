@@ -285,6 +285,18 @@ describe("his stop", () => {
     expect((await readLookAheadSwitch(env, "aie_walker", "monday_update")).unread).toBe(reply);
   });
 
+  it.each([4_100, 7_900])("holds an update reply of %d characters, too long to read as a request", async (length) => {
+    expect(await runLookAhead(env, MONDAY)).toBe("sent");
+    const thread = await t.db.prepare("SELECT token FROM email_thread WHERE object_type = 'chief_look_ahead'").first<{ token: string }>();
+    const reply = `${"x".repeat(length - 30)} And no more of these, please.`;
+    await readChiefReminderReply(env, {
+      partnerAddress: scooter.email, fromHeader: scooter.email, subject: "Re: Monday update", words: reply,
+      inReplyTo: threadReference(thread!.token), references: null, messageId: "<long@example.test>",
+    });
+    expect((await readLookAheadSwitch(env, "aie_walker", "monday_update")).unread).toBe(reply);
+    expect(await runLookAhead(env, hours(168))).toBe("held");
+  });
+
   it("stops one kind on 'less of this' and brings it back on 'more'", async () => {
     await applyNoteReply(env, { chiefId: "aie_walker", wish: "less", by: scooter.firmUserId, words: "less of this", partnerName: "Scooter" });
     expect((await readLookAheadSwitch(env, "aie_walker", "monday_update")).on).toBe(false);

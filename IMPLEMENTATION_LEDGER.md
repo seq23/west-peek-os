@@ -9042,3 +9042,16 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - A missing-keys developer notice that did not write is written by a later sweep, one per set of keys.
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://resend.com/docs/dashboard/emails/idempotency-keys
+
+## A partner's question is never dropped, and a long stop is never missed (28 Dec 2026)
+
+- The written-words check is used only when no model read the reply. It now joins no lines: a line a phone left
+  unpunctuated swallowed the question typed under it. A mail-wrapped line that starts "is ..." is counted as a
+  question again, which costs one extra note.
+- "Do not ..." is excused only in its bare shape (a few plain words, no break, no one asked, no second clause). In
+  doubt it counts as a question.
+- A Monday-update reply over 4,000 characters was never held, so a "no more" inside it was missed. It is now held for
+  reading (the first 8,000 characters are kept).
+- A question with no "?" that opens with no question word is still not detected. That is older than this change.
+- PROVEN by tests. UNPROVEN: a live reply.
+- Docs read: https://vitest.dev/guide/
