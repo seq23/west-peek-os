@@ -71,9 +71,10 @@ type PlanReplyWords = { id?: string; deal_id: string; kind?: string | null; draf
  * guard, so a draft written before the agreement drifted is held too. A CONFIRM (the agreement itself) has its own gates.
  *
  * Money talk and a lock-in pass only with both partners' recorded yes. `beforeTheyAnswer` is the approval screen's
- * question, "could both yeses open this?", so such a draft reaches them; it never sends anything.
+ * question, "could both yeses open this?", so such a draft reaches them; it never sends anything. `sheetAside` checks the
+ * words alone, for the writer whose sheet failed to render; no approval or send asks it.
  */
-export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean } = {}): Promise<string | null> {
+export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { beforeTheyAnswer?: boolean; oneYes?: boolean; sheetAside?: boolean } = {}): Promise<string | null> {
   if (r.kind === "CONFIRM" || !(await isPlanDeal(env, r.deal_id))) return null;
   if (!r.draft_body?.trim()) return NOT_WRITTEN;
   const lock = await lockFor(await storedWords(env, r.deal_id));
@@ -85,7 +86,7 @@ export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { befor
   if (turned && r.id && (await seatFor(env, r.deal_id)) === "TAKEN" && !(await isOurOwnNo(env, r.id, r.deal_id, r.draft_body))
     && await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply WHERE id = ?1 AND json_extract(wren_answer_json, '$.body') = ?2").bind(r.id, r.draft_body).first()) return SEAT_GONE;
   if (turned && files.length) return "this brand is being turned away, so no sheet goes to them";
-  if (!turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
+  if (!opts.sheetAside && !turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
   // The words themselves, as they would leave.
   const brand = (await env.WP_OS_DB.prepare("SELECT brand FROM tlc_deal WHERE id = ?1").bind(r.deal_id).first<string>("brand")) ?? "";
   const bothYes = !turned && !opts.oneYes && (opts.beforeTheyAnswer || (r.id !== undefined && await bothPartnersSaidYes(env, r.id)));

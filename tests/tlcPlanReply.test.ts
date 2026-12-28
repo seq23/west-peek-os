@@ -10,6 +10,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
+import * as htmlPdf from "../src/worker/effects/htmlPdf";
 
 /** The pins of the real sheet are of private words, so these are of made-up ones. The agreement's pin stays real. */
 const made = vi.hoisted(() => ({
@@ -822,7 +823,14 @@ describe("Wren writes the answer, and it waits for approval", () => {
     await sql("UPDATE tlc_deal SET category = 'Coding tool' WHERE id IN (?1, ?2)", dealId, rival.id).run();
     await sql("UPDATE tlc_deal SET stage = 'AGREED' WHERE id = ?1", rival.id).run();
   };
+  /** The sheet is rendered by the Worker's browser, which a test does not have. */
+  let browser: { pdfBase64: string; pageCount: number } | { pdfBase64: null; reason: string };
+  beforeEach(() => {
+    browser = { pdfBase64: Buffer.from("%PDF-1.4 made up").toString("base64"), pageCount: 1 };
+    vi.spyOn(htmlPdf, "renderHtmlPdf").mockImplementation(async () => browser as never);
+  });
   afterEach(async () => {
+    vi.mocked(htmlPdf.renderHtmlPdf).mockRestore();
     await sql("UPDATE tlc_deal SET stage = 'PITCHED', category = NULL WHERE stage = 'AGREED' OR category IS NOT NULL").run();
   });
 
@@ -854,6 +862,7 @@ describe("Wren writes the answer, and it waits for approval", () => {
 
   it("on the Mac, a draft-only job is one model call for words: no work folder, no tools, and a wait when it cannot answer", async () => {
     const asked: string[] = [];
+    const duty = runDuty as unknown as (job: unknown, ctx: unknown, deps: unknown) => Promise<Record<string, unknown>>;
     const ctx = { jobDir: "/nonexistent/never-made" };
     const job = { phase: "SESSION", draft_only: true, draft_prompt: "PROMPT", model: "m", max_seconds: 60, employee: { name: "Wren" }, card: { id: "wc_draft" } };
     const draft = (text: string | null | Error) => async (prompt: string) => {
@@ -861,10 +870,20 @@ describe("Wren writes the answer, and it waits for approval", () => {
       if (text instanceof Error) throw text;
       return text;
     };
-    expect(await runDuty(job, ctx, { draft: draft("THE WORDS") })).toMatchObject({ status: "ok", reply: "THE WORDS" });
-    expect(await runDuty(job, ctx, { draft: draft(null) })).toMatchObject({ status: "failed", waits_seconds: 1800 });
-    expect(await runDuty(job, ctx, { draft: draft(new Error("no seat token")) })).toMatchObject({ status: "failed", waits_seconds: 1800 });
+    expect(await duty(job, ctx, { draft: draft("THE WORDS") })).toMatchObject({ status: "ok", reply: "THE WORDS" });
+    expect(await duty(job, ctx, { draft: draft(null) })).toMatchObject({ status: "failed", waits_seconds: 1800 });
+    expect(await duty(job, ctx, { draft: draft(new Error("no seat token")) })).toMatchObject({ status: "failed", waits_seconds: 1800 });
     expect(asked).toEqual(["PROMPT", "PROMPT", "PROMPT"]);
+  });
+
+  it("still checks the words when the sheet cannot be made, and says why the reply waits", async () => {
+    browser = { pdfBase64: null, reason: "the browser is down" };
+    const bad = await turn("Nosheetbad", undefined, "Hi Pat,\n\nFor you it is $500.\n\nSequoia");
+    expect(bad.d.draft_body).toBe("");
+    const good = await turn("Nosheetgood");
+    expect(good.d.draft_body).toBe(GOOD);
+    expect(files(good.d)).toEqual([]);
+    expect(good.d.held_reason).toContain("the browser is down");
   });
 
   it("writes the answer and the sheet onto the held reply, and sends nothing", async () => {

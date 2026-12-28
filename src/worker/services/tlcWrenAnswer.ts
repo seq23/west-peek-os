@@ -249,20 +249,22 @@ async function apply(env: Env, card: SessionCard, row: PartnerSessionRow, dealId
   const taken = (await seatFor(env, dealId)) === "TAKEN" ? politeNo(deal, newest.category_call ?? "NONE", "TAKEN") : null;
   const body = taken?.body ?? answer;
   let attachments: string | null = null;
-  let refusal = taken ? null : await planSendRefusal(env, { id: newest.id, deal_id: dealId, kind: "ANSWER", draft_body: body, attachments_json: null }, { oneYes: true });
+  const unsheeted = { id: newest.id, deal_id: dealId, kind: "ANSWER", draft_body: body, attachments_json: null };
+  let refusal = taken ? null : await planSendRefusal(env, unsheeted, { oneYes: true });
   let noSheet: string | null = null;
   if (refusal === NO_SHEET) {
     const stored = new Map(((await env.WP_OS_DB.prepare("SELECT slot, body FROM tlc_words WHERE deal_id = ?1").bind(dealId).all<{ slot: string; body: string }>()).results ?? []).map((w) => [w.slot, w.body]));
     const sheet = await makeSheet(env, deal, stored);
     if (typeof sheet === "string") noSheet = sheet;
     else attachments = JSON.stringify([sheet]);
-    refusal = noSheet ? null : await planSendRefusal(env, { id: newest.id, deal_id: dealId, kind: "ANSWER", draft_body: body, attachments_json: attachments }, { oneYes: true });
+    // The words are checked whether or not the sheet could be made: a failed render must not let them through unread.
+    refusal = await planSendRefusal(env, { ...unsheeted, attachments_json: attachments }, { oneYes: true, sheetAside: true });
   }
   if (refusal && !state.refused) return again(state.tries, refusal);
 
   const held = taken?.held
-    ?? (noSheet ? `Wren's answer is written, but the one-page sheet could not be made: ${noSheet}. It cannot go without it.`
-      : refusal ? `Wren's answer cannot go as written: ${refusal}. Edit it or skip it.`
+    ?? (refusal ? `Wren's answer cannot go as written: ${refusal}. Edit it or skip it.`
+      : noSheet ? `Wren's answer is written, but the one-page sheet could not be made: ${noSheet}. It cannot go without it.`
         : "Wren's answer is written. It goes only on approval.");
   const written = await env.WP_OS_DB.prepare(`UPDATE tlc_brand_reply SET draft_body = ?2, attachments_json = ?3, held_reason = ?4, wren_answer_json = ?5, state = 'DRAFTED', notice_ref = NULL,
       approved_by_json = NULL WHERE id = ?1 AND ${PENDING}`)
