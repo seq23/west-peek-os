@@ -354,6 +354,8 @@ function previewEmailFor(
 // ── THE ONE DOOR AN EMPLOYEE'S FINISHED WORK LEAVES THROUGH ───────────────────────────────────
 
 export interface SendOrPreviewInput {
+  /** Passed to the direct send only (`PartnerEmailInput.idempotencyKey`). */
+  idempotencyKey?: string;
   /** What this is, for the gate on the owner's inbox (shared/email/ownerMail.ts). */
   kind: OwnerMailKind;
   to: string;
@@ -403,6 +405,8 @@ export interface SendOrPreviewOutcome {
   previewed: boolean;
   /** Nothing was emailed: it is on the Notifications page. */
   held?: true;
+  /** `PartnerEmailOutcome.unknown`. */
+  unknown?: true;
   to: string;
   reason: string;
   subject: string;
@@ -457,8 +461,9 @@ export async function sendOrPreview(env: Env, input: SendOrPreviewInput): Promis
       replyOnThread: input.replyOnThread ?? null,
       ...(input.answering ? { answering: input.answering } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     });
-    return { sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null, ...(out.wordsRefused ? { wordsRefused: true as const } : {}), ...(out.held ? { held: true as const } : {}) };
+    return { ...(out.unknown ? { unknown: true as const } : {}), sent: out.sent, previewed: false, to, reason: out.reason, subject: out.subject, threadToken: out.threadToken ?? null, ...(out.wordsRefused ? { wordsRefused: true as const } : {}), ...(out.held ? { held: true as const } : {}) };
   }
 
   const rendered = renderExecEmail(input.email);
