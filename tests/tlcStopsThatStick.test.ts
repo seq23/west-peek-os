@@ -204,7 +204,7 @@ describe("a send whose answer was lost is parked, never sent or drafted again", 
     const failed = await one<{ payload_json: string }>("SELECT payload_json FROM event_record WHERE event_type = 'effect.failed' AND object_id = ?1", before.effect_request_id);
     expect(failed!.payload_json).toContain("HTTP 400");
     // The refused request keeps its attempt: nothing was handed to anyone.
-    expect(await one("SELECT state FROM external_effect_request WHERE id = ?1", before.effect_request_id)).not.toEqual({ state: "FAILED" });
+    expect(await one("SELECT state FROM external_effect_request WHERE id = ?1", before.effect_request_id)).toEqual({ state: "FAILED" });
     // The new card has no yes yet, so another pass sends nothing.
     gmail = "ok";
     await drip(at(0.1));

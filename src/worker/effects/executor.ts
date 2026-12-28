@@ -13,7 +13,7 @@ import { aiOutboundSwitches, audienceOf, mayAiEmail } from "../../shared/policy/
 import { outsideEmailAllowed } from "../services/outsideEmail";
 import { isPartnerEmail, PARTNERS, PARTNER_EMAILS } from "../../shared/registry/partners";
 import { employeeSenderAddress } from "../../shared/registry/employeeMail";
-import { DEVELOPER_ALARM_ENV_KEY, OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, isPreviewEnv, type EmailAttachment, type EmailSendResult } from "./emailTransport";
+import { DEVELOPER_ALARM_ENV_KEY, OUTBOUND_ATTACHMENTS_MAX_BYTES, assertPreviewLane, attachmentsBytes, isPreviewEnv, SendBlocked, type EmailAttachment, type EmailSendResult } from "./emailTransport";
 import { ASSIGNING_PARTNERS } from "../../shared/intake/partnerAuthority";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { INFO_INBOX_JOB, TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
@@ -152,6 +152,9 @@ export interface EffectExecutionResult {
   receipt_id: string;
 }
 
+/** Set when the send step starts (mailbox sign-in included): from then on the request's one attempt is used up. */
+type Wire = { called: boolean };
+
 /**
  * A LEARNING CLUB BRAND EMAIL GOES FROM HER OWN GMAIL (owner, 24 Oct 2026: she signs these, so they come from her
  * and sit in her Sent folder). They used to leave through the firm transport as the employee who drafted them,
@@ -172,6 +175,7 @@ async function brandMailAsOwner(
   requestId: string,
   receiptId: string | undefined,
   message: { to: string; cc?: readonly string[]; subject: string; text: string; replyTo?: readonly string[]; attachments?: readonly EmailAttachment[]; inReplyTo?: string; threadId?: string; references?: readonly string[] },
+  wire: Wire,
 ): Promise<EmailSendResult> {
   // Her decision on this card (a follow-up's is the one her yes to email 1 gave it), or the hands-off policy's on an answer.
   const herApproval = receiptId ? await env.WP_OS_DB.prepare(
@@ -202,7 +206,7 @@ async function brandMailAsOwner(
   if (!firstEmail && !(message.threadId && message.inReplyTo)) {
     throw new Error("NAMED STOP [TLC_BRAND_THREAD_REQUIRED]: nothing sent; this email is not a reply on the brand's conversation thread");
   }
-  return sendBrandGmail(env, message, [INTAKE_MAILBOX]);
+  return sendBrandGmail(env, message, [INTAKE_MAILBOX], wire);
 }
 
 /** The brand lane's transport: the footer's one-click headers are read from the words, here as on every brand send. */
@@ -210,9 +214,12 @@ async function sendBrandGmail(
   env: Env,
   message: Parameters<typeof brandMailAsOwner>[3],
   bcc: readonly string[],
+  wire?: Wire,
 ): Promise<EmailSendResult> {
   // Reply-all: a copied address is held to the outside-mail rule exactly like `to` (each one on her approval).
   assertPreviewLane(env, { to: message.to, ...(message.cc?.length ? { cc: message.cc } : {}), subject: message.subject, text: message.text });
+  // Signing in to the mailbox is the first step of the send: a failure from here on uses the attempt up.
+  if (wire) wire.called = true;
   const token = await serviceAccountToken(env, [GMAIL_COMPOSE_SCOPE], TLC_OWNER.email);
   const sent = await sendViaGmail(token, {
     to: message.to,
@@ -274,7 +281,7 @@ export async function executeOutsideEmailTest(env: Env): Promise<EmailSendResult
  * the approval was genuinely granted and swallowing it would lose the receipt. The summary says
  * which of the three happened, so nobody has to guess whether a message actually went out.
  */
-async function performEffect(env: Env, request: ExternalEffectRequestRow, receiptId?: string): Promise<SimulatedDelivery> {
+async function performEffect(env: Env, request: ExternalEffectRequestRow, receiptId: string | undefined, wire: Wire): Promise<SimulatedDelivery> {
   const cloudflareReady = isCloudflareEmailEnabled(env);
   if (request.effect_type === "email.send" && (cloudflareReady || isEmailSendEnabled(env))) {
     const payload = JSON.parse(request.payload_json || "{}") as { subject?: string; text?: string; body?: string; mailbox?: unknown; reply_to?: unknown; attachments?: unknown; in_reply_to?: unknown; gmail_thread_id?: unknown; references?: unknown };
@@ -370,13 +377,15 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
     if (asInfo) {
       const employee = await env.WP_OS_DB.prepare("SELECT name FROM ai_employee WHERE id = ?1").bind(request.requested_by_id).first<{ name: string }>();
       assertPreviewLane(env, { to: message.to, subject: message.subject, text: message.text });
+      wire.called = true;
       const sent = await sendAsInfo(env, { to: message.to, subject: message.subject, text: message.text, fromName: `${employee?.name ?? "West Peek"} at West Peek`,
         ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(message.references ? { references: message.references } : {}) });
       result = { sent: true, provider: "gmail", provider_message_id: sent.id, gmail_thread_id: sent.threadId, rfc_message_id: sent.messageId, detail: `Delivered to ${message.to} from the info mailbox` };
     } else if (ownerSigned) {
-      result = await brandMailAsOwner(env, request.id, receiptId, { ...message, ...(cc.length ? { cc } : {}) });
+      result = await brandMailAsOwner(env, request.id, receiptId, { ...message, ...(cc.length ? { cc } : {}) }, wire);
     } else if (requestedBy && from && from !== env.WP_OS_EMAIL_FROM) {
       try {
+        wire.called = true;
         const gmail = await trySendAsPartner(env, requestedBy, { ...message, from });
         if (gmail) {
           result = {
@@ -398,6 +407,7 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
 
     const headers = unsubscribeHeaders(message.text);
     const firm = headers ? { ...message, headers } : message;
+    if (!result) wire.called = true;
     result ??= cloudflareReady
       ? await sendViaCloudflare(env, firm)
       : await sendViaResend(env, firm);
@@ -579,14 +589,16 @@ export async function executeExternalEffect(
   if ((claimed.meta?.changes ?? 0) === 0) throw triedBefore();
 
   let delivery: SimulatedDelivery;
+  const wire: Wire = { called: false };
   try {
-    delivery = await performEffect(env, request, receiptId);
+    delivery = await performEffect(env, request, receiptId, wire);
   } catch (err) {
-    // Only a lost answer uses up the attempt. Anything else (our own refusals inside performEffect included)
-    // never reached a mail service or was clearly refused by it, so the claim is handed back.
+    // The claim is handed back only for one of our own refusals, before the send step started, the transport's
+    // included (SendBlocked). Once a service was asked, refused or not answering, this request is never sent again.
     const unknown = (err as { unknownOutcome?: boolean }).unknownOutcome === true;
+    const reached = wire.called && !(err instanceof SendBlocked);
     await env.WP_OS_DB.prepare("UPDATE external_effect_request SET state = ?2 WHERE id = ?1")
-      .bind(request.id, unknown ? "FAILED" : request.state).run();
+      .bind(request.id, reached ? "FAILED" : request.state).run();
     await appendEvent(env, {
       eventType: "effect.failed",
       actorType: actor.type === "HUMAN" ? "firm_user" : actor.type === "AI" ? "ai_employee" : "system",

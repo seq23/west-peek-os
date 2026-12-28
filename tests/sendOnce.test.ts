@@ -68,15 +68,25 @@ describe("one attempt per request", () => {
     expect(firmSends).toBe(0);
   });
 
-  it("an email that nothing took can be sent again", async () => {
+  it("an email our own check refused used up nothing, and is refused the same way again", async () => {
+    partnerAnswer = "refused";
+    const id = await request();
+    await db.db.prepare("UPDATE external_effect_request SET destination = 'someone@outsider.example' WHERE id = ?1").bind(id).run();
+    const first = await send(id);
+    expect(first!.message).toMatch(/outside the firm/);
+    const again = await send(id);
+    expect(again!.message).toBe(first!.message);
+    expect(firmSends).toBe(0);
+  });
+
+  it("a mail service's refusal uses up the attempt: the same request is never sent again", async () => {
     partnerAnswer = "refused";
     firmRefuses = true;
     const id = await request();
     expect(await send(id)).toMatchObject({ code: "effect_failed", unknownOutcome: false });
-    expect(firmSends).toBe(0);
     firmRefuses = false;
-    await send(id);
-    expect(firmSends).toBe(1);
+    expect(await send(id)).not.toBeNull();
+    expect(firmSends).toBe(0);
   });
 
   it("a clear refusal by the partner's Gmail still goes by the firm transport", async () => {
