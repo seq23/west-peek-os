@@ -712,7 +712,7 @@ describe("a seat whose plan is out of usage is skipped until it resets (0245)", 
 
     // Play the Codex claimer: wait for the parked row, claim it, answer it.
     let parkedId: string | null = null;
-    for (let i = 0; i < 200 && !parkedId; i++) {
+    for (const until = Date.now() + 30_000; Date.now() < until && !parkedId;) {
       const row = await t.db.prepare("SELECT id, seat FROM subscription_seat_run WHERE status = 'QUEUED'").first<{ id: string; seat: string }>();
       if (row) {
         expect(row.seat, "the exhausted seat was never offered the run").toBe("codex");

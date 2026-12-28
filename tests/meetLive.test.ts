@@ -508,13 +508,13 @@ describe("7. end to end: the listener's loop against a fake Meet media server", 
     // fixed 80ms sleep here was a guess about the machine: on a loaded CI runner it read the row
     // before the join had landed (19 Sep 2026, meet_live_unavailable_preview — the previous
     // test's state — instead of meet_live_listening). Wait for the condition, not the clock.
-    await vi.waitFor(() => expect(peers).toHaveLength(2), { timeout: 5_000, interval: 20 });
+    await vi.waitFor(() => expect(peers).toHaveLength(2), { timeout: 30_000, interval: 20 });
     const peer = peers[1];
     expect(peer.answer).toContain("fake-meet");
     expect(g.offers).toHaveLength(1);
     await vi.waitFor(
       async () => expect((await env.WP_OS_DB.prepare("SELECT meet_live_state FROM meeting WHERE id = ?1").bind(meeting.id).first<any>()).meet_live_state).toBe("meet_live_listening"),
-      { timeout: 5_000, interval: 20 },
+      { timeout: 30_000, interval: 20 },
     );
 
     peer.sliceCb({ audio_base64: Buffer.from("Good morning everyone let us start with the pipeline").toString("base64"), content_type: "audio/webm;codecs=opus", seconds: 60 });
