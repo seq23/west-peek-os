@@ -56,9 +56,27 @@
 const QUESTION_OPENERS =
   /^(?:so\s+|and\s+|but\s+)?(what|who|whom|whose|where|when|why|how|which|is|isn't|are|aren't|am|was|wasn't|were|weren't|do|don't|does|doesn't|did|didn't|can|can't|could|couldn't|would|wouldn't|will|won't|shall|should|shouldn't|may|might|have|haven't|has|hasn't)'?s?\b/i;
 
+/** "Do not send it" and "don't send it" tell us what to do; "don't you think" and "don't we" still ask. */
+const NEGATIVE_COMMAND = /^(?:(?:so|and|but|also|please)\s+)*(?:do\s+not|don['’]?t)\b(?!\s+(?:you|we|they|i)\b)/i;
+
+/**
+ * A mail client breaks a long line near 70 characters, and what follows is the same sentence: a wrapped line that
+ * starts "is booked…" asks nothing. Only a long line with no end mark, continued in lower case, is joined: a short
+ * line, typed on a phone without punctuation, still stands alone.
+ */
+const WRAP_WIDTH = 65;
+function unwrapped(text: string): string {
+  const lines = text.replace(/\r/g, "").split("\n").map((line) => line.trim());
+  return lines.reduce((joined, line, i) => {
+    const before = lines[i - 1]!;
+    const wrapped = /^[a-z]/.test(line) && before !== "" && !/[.!?:;]$/.test(before) && before.length + 1 + line.split(/\s+/)[0]!.length > WRAP_WIDTH;
+    return `${joined}${wrapped ? " " : "\n"}${line}`;
+  });
+}
+
 /** Split written text into sentence-ish chunks on `.`, `!`, `?`, and newlines — good enough for a heuristic scan. */
 function chunksOf(text: string): string[] {
-  return text
+  return unwrapped(text)
     .split(/(?<=[.!?])\s+|\n+/)
     .map((c) => c.trim())
     .filter((c) => c.length > 0);
@@ -70,11 +88,11 @@ function chunksOf(text: string): string[] {
  *
  * Biased toward yes: a literal "?" anywhere is sufficient by itself. Failing that, any chunk that
  * OPENS with an interrogative word — a real leading word, not one merely present anywhere in the
- * text, so "I know what you mean" is not mis-read as a question — counts.
+ * text, so "I know what you mean" is not mis-read as a question — counts. A negative command does not.
  */
 export function containsGenuineQuestion(written: string): boolean {
   const text = (written ?? "").trim();
   if (!text) return false;
   if (text.includes("?")) return true;
-  return chunksOf(text).some((chunk) => QUESTION_OPENERS.test(chunk));
+  return chunksOf(text).some((chunk) => QUESTION_OPENERS.test(chunk) && !NEGATIVE_COMMAND.test(chunk));
 }

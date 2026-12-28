@@ -18,7 +18,7 @@ vi.mock("../src/worker/services/partnerUnderstood", async (original) => ({
 
 import { partnerByName } from "../src/shared/registry/partners";
 import { updateDue } from "../src/shared/work/lookAhead";
-import { applyNoteReply, readLookAheadSwitch, runLookAhead } from "../src/worker/services/chiefLookAhead";
+import { applyNoteReply, holdForUnreadReply, readLookAheadSwitch, runLookAhead } from "../src/worker/services/chiefLookAhead";
 import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequests";
 import { threadReference } from "../src/shared/email/thread";
 
@@ -276,6 +276,13 @@ describe("his stop", () => {
     await t.db.prepare("UPDATE chief_look_ahead_switch SET unread_reply = 'maybe not these' WHERE chief_id = 'aie_walker'").run();
     expect(await runLookAhead(env, MONDAY)).toBe("held");
     expect(posted).toHaveLength(0);
+  });
+
+  it("keeps a long reply whole until a model can read it", async () => {
+    const reply = `${"Some thoughts on the picnic. ".repeat(100)}And no more of these, please.`;
+    expect(reply.length).toBeGreaterThan(2000);
+    await holdForUnreadReply(env, "aie_walker", reply);
+    expect((await readLookAheadSwitch(env, "aie_walker", "monday_update")).unread).toBe(reply);
   });
 
   it("stops one kind on 'less of this' and brings it back on 'more'", async () => {

@@ -120,6 +120,20 @@ describe("containsGenuineQuestion — biased toward yes, never a silent drop", (
     expect(containsGenuineQuestion("whats her email do you have it")).toBe(true);
     expect(containsGenuineQuestion("can you send the folder link")).toBe(true);
   });
+
+  it("a negative command is an instruction, not a question", () => {
+    expect(containsGenuineQuestion("Do not invite the caterer.")).toBe(false);
+    expect(containsGenuineQuestion("Please don't move the picnic.\nAnd do not print the map yet")).toBe(false);
+    expect(containsGenuineQuestion("Don’t book the pavilion")).toBe(false);
+    expect(containsGenuineQuestion("don't we have a map of the park")).toBe(true);
+    expect(containsGenuineQuestion("Do not book it yet. Is the pavilion free")).toBe(true);
+  });
+
+  it("a wrapped line that happens to start with 'is' is the middle of a sentence, not a question", () => {
+    expect(containsGenuineQuestion("Please add the rain plan to the picnic sheet, and note that the pavilion\nis booked for the whole afternoon.")).toBe(false);
+    // A short line, typed on a phone with no punctuation, still stands alone.
+    expect(containsGenuineQuestion("looks good\nis the pavilion free")).toBe(true);
+  });
 });
 
 describe("a reply on a DONE card — pure steering only (must not regress)", () => {
