@@ -210,6 +210,7 @@ describe("waves, the ledger and the stops", () => {
     await expect(wave(2, w, ledger)).rejects.toThrow("WAVE_ORDER");
     await wave(1, w, ledger, { audience: { kind: "network", people: people(1200) } });
     await expect(wave(2, w, ledger, { audience: { kind: "network", people: people(1200) }, now: () => T0 + 2 * 3600_000 })).rejects.toThrow("WAVE_TOO_SOON");
+    await expect(wave(2, w, ledger, { audience: { kind: "network", people: people(1200) }, now: () => T0 + 3 * 3600_000 })).resolves.toBe(200);
   });
 
   it("leaves out someone who opted out after the first wave", async () => {
