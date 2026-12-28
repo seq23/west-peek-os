@@ -538,15 +538,15 @@ describe("what an employee may throw away", () => {
 
 // ── The consolidation itself ──
 
-describe("all four routes converge on one entry point", () => {
-  it("has exactly four routes, every one of them writes the pipeline, and the policy cannot say otherwise", () => {
-    expect([...INTAKE_ROUTES].sort()).toEqual(["EMAIL", "MANUAL", "NETWORK_OS", "SCOUT"]);
+describe("all five routes converge on one entry point", () => {
+  it("has exactly five routes, every one of them writes the pipeline, and the policy cannot say otherwise", () => {
+    expect([...INTAKE_ROUTES].sort()).toEqual(["EMAIL", "MANUAL", "NETWORK_OS", "SCOUT", "WEBSITE"]);
     // `opensRecord` was the switch that let three routes skip the pipeline. It is gone as a
     // concept, and this pins that nobody re-introduces a switch under another name.
     for (const route of INTAKE_ROUTES) {
       expect(Object.keys(ROUTE_POLICY[route]).filter((k) => /open|write|record|pipeline|skip/i.test(k))).toEqual([]);
     }
-    // The three unattended routes raise work for a named seat. None of them may land on nobody.
+    // The unattended routes raise work for a named seat. None of them may land on nobody.
     for (const route of INTAKE_ROUTES.filter((r) => r !== "MANUAL")) {
       expect(ROUTE_POLICY[route].owner, `${route} must land on somebody`).toBeTruthy();
     }
@@ -579,6 +579,7 @@ describe("all four routes converge on one entry point", () => {
       },
       { route: "NETWORK_OS", entry: await intakeCompanyFromNetworkOs(env, { company: "Exactly One Network Co", pushed_by: "network-os" }) },
       { route: "SCOUT", entry: await intakeScoutedCompany(env, { company: "Exactly One Scout Co" }) },
+      { route: "WEBSITE", entry: await openIntoFunnel(env, { route: "WEBSITE", company: "Exactly One Website Co", source: "founder_apply" }) },
     ];
     for (const { route, entry } of results) {
       expect(entry.outcome, route).toBe("IN_FUNNEL");
@@ -623,6 +624,7 @@ describe("all four routes converge on one entry point", () => {
         event: (await intakeCompanyFromNetworkOs(env, { company: "Convergence Network Co", pushed_by: "network-os" })).arrival_event_id,
       },
       { route: "SCOUT", event: (await intakeScoutedCompany(env, { company: "Convergence Scout Co" })).arrival_event_id },
+      { route: "WEBSITE", event: (await openIntoFunnel(env, { route: "WEBSITE", company: "Convergence Website Co", source: "founder_pitch" })).arrival_event_id },
     ];
 
     // The manual one is found by its object rather than a returned id, because that route answers

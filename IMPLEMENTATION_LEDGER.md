@@ -9065,6 +9065,23 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - Docs read: https://developers.cloudflare.com/d1/worker-api/d1-database/ and
   https://resend.com/docs/dashboard/emails/idempotency-keys
 
+## Founders from the website forms arrive in Deal flow (27 Dec 2026)
+
+- Before: `founder_apply` and `founder_pitch` on westpeek.ventures reached the form email and Network OS, never Deal flow.
+- Now: `FounderDoor`, a named Worker entrypoint reachable only by a Cloudflare service binding, files each real
+  submission as one company and one deal at New, through `openIntoFunnel` (new route `WEBSITE`), with what the founder
+  typed, their deck and their link. Deal flow shows "from the website · not yet looked at", a Deck link on the row and
+  "What they told us" on the record. TEST and unchecked submissions are refused; a retry or a second submission never
+  makes a second deal; two companies with one name and two websites stay two.
+- Only a signed-in person may move a deal's stage (`transitionOpportunity` refuses AI and system actors, 403
+  `person_decides`).
+- Migration `0370_founder_submission.sql` (additive).
+- Chosen over the Network OS pull, which flattens the answers into one record and keeps neither the deck file nor the
+  form's TEST and bot marks; and over a signed public route, which would have needed a new Access bypass.
+- PROVEN by tests with invented founders. UNPROVEN until the site repo's side is deployed: a live submission through
+  the binding.
+- Docs read: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
+
 ## Sponsor replies: seats, categories and pairs kept apart (28 Dec 2026)
 
 - A category is a seat at its evening: once a sponsor there is signed, a second brand in that category gets a short no
