@@ -1489,7 +1489,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
 
   // 3 · The pitch emails to brands that said yes: execute the approved ones, file the held ones.
   if (gate.open) {
-    const { executeExternalEffect } = await import("../effects/executor");
+    const { EffectError, executeExternalEffect } = await import("../effects/executor");
     const approvedPitch = (await env.WP_OS_DB.prepare(
       "SELECT f.deal_id, f.effect_request_id, f.approval_card_id, d.contact_email, a.decided_at FROM tlc_pitch_followup f JOIN approval_card a ON a.id = f.approval_card_id JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'AWAITING_APPROVAL' AND a.state = 'approved'",
     ).all<{ deal_id: string; effect_request_id: string; approval_card_id: string; contact_email: string; decided_at: string | null }>()).results ?? [];
