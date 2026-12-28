@@ -9156,3 +9156,13 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   schema, cron or permission changed.
 - PROVEN by `tests/founderRemove.test.ts` against the local D1 and R2. UNPROVEN: a run against production (none made).
 - Docs read: https://developers.cloudflare.com/r2/api/workers/workers-api-reference/ and `wrangler r2 object --help`.
+
+## A seat that just went quiet is a wait, and a landed hand-back can close quietly (28 Dec 2026)
+
+- A run skipped because the seat's last check-in was just outside the freshness window now hands the attempt back and
+  tries again by itself, like an awake seat that did not answer. The one-day limit is unchanged (`isSeatNoAnswer`).
+- A developer hand-back with landed proof may say how the partner who asked already knows (`landed.already_told`,
+  `--already-told` on the script). The card closes with the approver, PR and merge recorded, sends no email, and records
+  why. Without it the partner is emailed as before; an empty or very short reason is refused.
+- PROVEN by tests on the local D1. UNPROVEN: a run in production.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/

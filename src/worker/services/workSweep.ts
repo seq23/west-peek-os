@@ -1354,10 +1354,13 @@ function titleCase(key: string): string {
 /** How many times an awake seat that answered too late may hand an attempt back before the card counts it. */
 export const SEAT_NO_ANSWER_WAITS = 6; // the old count bound; kept only as a number tests compare against
 
-/** The router's own words when an awake seat's run was closed unanswered (providers/subscriptionSeat.ts). */
+/**
+ * The router's own words when an awake seat's run was closed unanswered (providers/subscriptionSeat.ts), or when the seat was
+ * skipped because its last check-in was just outside the freshness window (`seatVerdict`): the same quiet seat, a moment later.
+ */
 export function isSeatNoAnswer(detail: string | null | undefined): boolean {
   const t = detail ?? "";
-  return t.includes(SEAT_UNAVAILABLE) && /awake but returned nothing|no machine returned an answer|closed while it was waiting/i.test(t);
+  return t.includes(SEAT_UNAVAILABLE) && /awake but returned nothing|no machine returned an answer|closed while it was waiting|outside the \d+-second freshness window/i.test(t);
 }
 
 /**
