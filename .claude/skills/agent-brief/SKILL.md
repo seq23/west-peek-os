@@ -1,8 +1,8 @@
 ---
 name: agent-brief
-description: Writing the brief for any agent that builds, fixes or reviews something (Claude subagent, build-phases, an OS's own builder), in any repo or project. Use BEFORE launching a build agent (and, from 2 Jan 2027, a review agent). The brief is written from the fresh reviewer's point of view, so the builder works to the exact checks it will be failed on.
+description: Writing the brief for any agent that builds, fixes or reviews something (Claude subagent, build-phases, an OS's own builder), in any repo or project. Use BEFORE launching a build agent (and a review agent). The brief is written from the fresh reviewer's point of view, so the builder works to the exact checks it will be failed on.
 ---
-<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/agent-brief at e07f7aefab74). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
+<!-- methods-sync: copied from the shared methods library (seq23/seq-bin methods/agent-brief at 44afcd58f6cc). Do not edit here: change the method in seq-bin, or this repo's add-on in skills/addons/. -->
 # Agent brief: built from the reviewer's point of view (her ruling 21 Nov 2026)
 
 Her words: "if the point of each brief is to get ready for review, we should use the reviewer's POV to build the brief."
@@ -10,7 +10,7 @@ Why: a storage PR (21 Nov) built every listed feature and still failed review on
 
 **Rule: write the reviewer's verdict first, then the build brief from it.** The builder gets the same checklist the reviewer will use. It runs that checklist on its own real output before handing off. The reviewer still judges independently; the builder never signs its own pass.
 
-**Who reviews (her words 17 Dec 2026: "i want reviewer agents back after jan 1 —its just that they are slow and im doing a lot of stff right now to set up").** Builder agents only until 1 Jan 2027: brief-gate refuses a `reviewer` agent for a PR before then, and the coordinator reviews each PR's diff by hand against the Step 1 lines and lands it with `land <pr> --reads="…" --owner="<her words>"`. From 2 Jan 2027 reviewer agents run again (brief-gate `REVIEWERS_FROM`), briefed with the reviewer template below.
+**Who reviews (the owner, 28 Dec 2026: "YES make this split perma").** A fresh `helper` or `reviewer` agent, read-only and never the builder, reads anything touching money, private data, deleting, a store, a launch or outside email, and anything the coordinator wrote itself. The coordinator hand-reads the small low-risk rest and lands everything with `land <pr> --reads="…" --owner="<the owner's words>"`; a must-fix stops the landing. The review starts at the first push and runs beside CI. After it lands, a helper checks the live result.
 
 ## Step 1: write the review first (`REVIEW.md` or the reviewer section)
 Pick every check the fresh reviewer will run on this work:
@@ -42,6 +42,7 @@ HER YES: "<her words>" naming the thing, only when the brief creates a new agent
 PANEL: <absolute path> for a new thing (Step 0), or `NEW: no — <why>` for a repair.
 EXPERT POV: REQUIRED (code: brief-gate on builder briefs, her ask 4 Dec 2026: 4+ words, a role and its field; the card comes from the `expert-pov` skill). The named expert whose judgement decides "good" for this work and the market bar they compare against (store listing / screenshots → senior app-store marketer vs the top 5 apps in the category; email or post → direct-response copywriter; page or screen → senior product designer; legal page → tech lawyer; pricing → growth lead). The builder works as that expert, studies the top competitors' real output first, and the reviewer judges side by side with them. A reviewer brief also carries `LAWYER POV: <a lawyer or counsel for this work, 4+ words>`, never none (her rule 5 Dec 2026; advice, no code checks it). A floor like "every required size" never stands in for this (her words 29 Nov 2026: "u r supposed to enact the correct POV everytime u do a job so it gives a veteran's touch", after the store screenshots shipped at 3–4 per store with a price screen first).
 CUSTOMER POV: REQUIRED (code: brief-gate on builder briefs, her yes 4 Dec 2026: "YES: add the customer POV"; a reviewer brief carries it too, unchecked). A real buyer in a real moment, 4+ words: who they are and where they meet the work ("a bride 6 months out, on her phone at 11pm, comparing free checklists"), or `none — <why no customer sees it, 4+ words>` for code, jobs, backups. How to fill it: take the customer from the business's brain and real voice of customer (reviews, Reddit, Search Console queries, her email replies), never an invented persona; quote their words under it. Never "the user", "customers" or "our target audience". The reviewer runs the customer read on it (`expert-pov` → Customer POV), and failing it fails the work.
+CUSTOMER-FACING LINES: any brief that touches words a customer reads says: write and read them as a top direct-response closer working right up to the legal line, never over it (her words 24 Dec 2026: "we need to put our best foot forward and stop sabatging ourselves"). Never cut or soften a true strength for caution; volunteer no caveat that no law, store or settled ruling requires; a required limit is the shortest true wording, after the benefit. Always: true and provable, no fake urgency or reviews, price and renewal clear, no promised results.
 DOCS: REQUIRED in builder briefs (code: brief-gate, task 30, her go 12 Dec 2026). Before writing the brief, read the CURRENT docs of every library, API or CLI the build writes code against and name each as something openable (URL, file path, or `<cli> --help`); the builder codes from those docs, never from memory. No library code: `DOCS: n/a — <why, 4+ words>`.
 HER WORDS: the owner's rulings, verbatim, with dates, INCLUDING every Settled decision in the business's brain that the work touches (the coordinator greps the brain for the area; a PR failed because her owner-password ruling was not in the brief).
 HER CALLS: anything that changes who gets in, codes, passwords, accepted file types, prices, new spend, or removes something people use today is listed here as "ask her first" and is NOT built until she says yes.
@@ -67,9 +68,9 @@ SELF-PROOF (22 Nov 2026: most first reviews failed on tests that could not fail)
 OUTCOME + NOT BUILT (24 Nov 2026): the PR body carries `Outcome:` (real output, read-only check command, expect, by-date; or `none — <why>`) and `## Not built` (every brief item not done, or `Nothing cut.`); the coordinator quotes Not built to her word for word.
 SELF-REVIEW: before asking for review, a `## Self-review` section in the PR body, one line per builder.md check and per claim, each `- <what is true>: `<command run>` → <what it printed>` or `n/a — <why>`; land refuses a live change without it (SELF_REVIEW_MISSING, 24 Nov 2026).
 PROOF TO HAND OVER: the real outputs the reviewer will open (preview URL, capture run ids, rendered email, PDF pages), and how to reach every paid or hidden state (preview flags).
-AGENT: launch with subagent_type `builder`. Reviews: by hand until 1 Jan 2027; a `reviewer` agent from 2 Jan 2027. TASK SHEET: `~/Work/tasks/<job-slug>.md` (format in ~/.claude/agents/builder.md); name the slug here.
+AGENT: launch with subagent_type `builder`. Reviews: see Who reviews above. TASK SHEET: `~/Work/tasks/<job-slug>.md` (format in ~/.claude/agents/builder.md); name the slug here.
 ENDING: after the review passes, `land-after <pr> --reads="expert: … | buyer: … | lawyer: …" --task <job-slug>` and end (no --reads, it stops: READS_MISSING); never wait on CI or land in the agent (her ruling 22 Nov 2026: waiting agents re-read their whole context, 14-20% of usage).
-RULES: own worktree; heavy runs on GitHub; send each usable piece to `main` when it exists; locally only the typecheck and changed-file tests, in one call; one blocking wait only where `land-after` cannot do it (a loop with a hard time limit that checks a PR or run state; never `pgrep -f "<text>"`, which matches the loop's own command line and never ends: 21 Nov 2026 left 12 such loops running); no agents of its own; the same check failing twice is root-caused, never re-run; no money; nothing merged, deployed, sent or submitted unless the brief says so; a found problem is fixed now (its own PR if big), never parked as a row on the OS's open-items list: only her decision, money or her-only accounts become rows (her ruling 22 Nov 2026); a row there waiting on someone else (Apple, a reviewer, a PR) is PARKED with its trigger in the next step, never re-dated to tomorrow (her ruling 22 Nov 2026).
+RULES: own worktree; heavy runs on GitHub (a full test suite: commit, then `ci-run`, which pushes the branch and waits on that commit's runs, green or a named stop; `~/bin/heavy` only for one quick test file); send each usable piece to `main` when it exists; locally only the typecheck and changed-file tests, in one call; one blocking wait only where `land-after` cannot do it (a loop with a hard time limit that checks a PR or run state; never `pgrep -f "<text>"`, which matches the loop's own command line and never ends: 21 Nov 2026 left 12 such loops running); no agents of its own; the same check failing twice is root-caused, never re-run; no money; nothing merged, deployed, sent or submitted unless the brief says so; a found problem is fixed now (its own PR if big), never parked as a row on the OS's open-items list: only her decision, money or her-only accounts become rows (her ruling 22 Nov 2026); a row there waiting on someone else (Apple, a reviewer, a PR) is PARKED with its trigger in the next step, never re-dated to tomorrow (her ruling 22 Nov 2026).
 REPORT: ≤10 lines: what is done, the proof, what is not done and why, and a 🔴/✅ last line.
 ```
 
@@ -86,7 +87,7 @@ The checklist is the FLOOR, never the ceiling. The builder works to the list; th
 **Learning loop:** every "Beyond the list" finding is added to the Step 1 checks for that kind of work the same day (here, or in the matching `ship-ready` section), so the next builder is briefed on it.
 
 ## Reviewer brief (template)
-For a `reviewer` agent from 2 Jan 2027. Until then the coordinator runs these same lines by hand on the diff.
+For the reviewing agent. The coordinator runs these same lines by hand on the small changes it reads itself.
 ```
 You are a FRESH, independent reviewer of <PR/output>. You did not build it.
 LOAD: the Step 1 skills and files.
@@ -103,6 +104,7 @@ ENGINEERING (every review, any size; ship-ready engineering.md automatic fails 1
   6. anything that stores, deletes, caps, charges or holds data has abuse, data-loss and outage tests;
   7. no pipeline deletes output that fails a check: it repairs first, applies the margin rule and holds a real fail.
   Plus the one question: "built from scratch today with our tools, would it look like this?"
+CUSTOMER-FACING LINES (advice, warns only, never a fail): what true strength did this cut, and what caveat did nobody ask for?
 BEYOND THE LIST: a required verdict section with what you looked for on your own and what you found.
 LOOK AT: the real outputs (captures on GitHub, live reads with GET only).
 RULES: read-only, own worktree removed after, no agents, no money.
