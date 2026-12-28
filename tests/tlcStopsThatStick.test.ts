@@ -6,6 +6,7 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, DRIP_PASS_WALL_MS, fileDraft, runDrip, runTlcDaily, type TlcDealRow } from "../src/worker/services/learningClub";
 import { killDraft } from "../src/worker/services/tlcOutreach";
+import { buildRoundup } from "../src/worker/services/tlcRoundup";
 import type { NameDeps } from "../src/worker/services/tlcNamedPerson";
 
 // The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
@@ -26,6 +27,8 @@ const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", pr
 const mailbox = gmailReadStub({ sentMail: true });
 
 let mailDown = false;
+/** What Gmail does with a send: takes it, takes it and the reply is lost, takes it and answers 500, or refuses it. */
+let gmail: "ok" | "lost" | 500 | 400 = "ok";
 const people: string[] = [];
 const yes: NameDeps = { person: async (_e, i) => { people.push(i.name); return !/team/i.test(i.name); }, page: async () => "Partnerships: Maya Chen maya@brand.example, Rhode Team team@brand.example" };
 const drip = (now = NOW, names: NameDeps = yes) => runDrip(env, now, "west-peek", { ...DRIP_DEPS, mailbox: null, names });
@@ -38,8 +41,11 @@ beforeAll(() => {
     if (u.startsWith("https://api.neverbounce.com/")) return Response.json({ status: "success", result: "valid" });
     if (u === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "ya29.test" });
     if (u.endsWith("/messages/send")) {
+      if (gmail === 400) return new Response("bad request", { status: 400 });
       const raw = Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString();
       sends.push({ to: /^To: (.*)$/m.exec(raw)?.[1] ?? "", subject: /^Subject: (.*)$/m.exec(raw)?.[1] ?? "", text: raw });
+      if (gmail === "lost") throw new TypeError("network connection lost");
+      if (gmail === 500) return new Response("server error", { status: 500 });
       return Response.json({ id: `gm_${sends.length}` });
     }
     if (u.includes("api.resend.com")) {
@@ -64,6 +70,7 @@ beforeEach(async () => {
   }
   sends.length = 0;
   mailDown = false;
+  gmail = "ok";
   people.length = 0;
 });
 afterEach(async () => { await disposeTestDb(t); });
@@ -152,5 +159,75 @@ describe("one approved email, one send", () => {
     expect((await msg("dailyco", 0))!.state).toBe("AWAITING_APPROVAL");
     await drip();
     expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
+  });
+});
+
+/*
+ * A LOST REPLY IS NEVER A REASON TO SEND AGAIN (28 Dec 2026). The mail service may have taken the message, so the row
+ * is parked for a person to check the Sent mail: no second copy, no second approval card.
+ */
+describe("a send whose answer was lost is parked, never sent or drafted again", () => {
+  const cards = () => one("SELECT (SELECT COUNT(*) FROM external_effect_request) AS requests, (SELECT COUNT(*) FROM approval_card) AS cards");
+
+  for (const answer of ["lost", 500] as const) {
+    it(`Gmail's answer is ${answer}: one send, no new card, and the roundup says check Sent`, async () => {
+      const id = await approvedEmail("lostco");
+      const before = await cards();
+      gmail = answer;
+      await drip();
+      gmail = "ok";
+      await drip(at(0.1));
+      await drip(at(10));
+      expect(toBrands()).toHaveLength(1);
+      expect(await cards()).toEqual(before);
+      const m = (await msg("lostco", 0))!;
+      expect(m).toMatchObject({ id, state: "HELD" });
+      expect(m.held_reason).toMatch(/^Send unconfirmed: check the Sent mail/);
+      const said = JSON.stringify(await buildRoundup(env, at(0.1)));
+      expect(said).toContain("may or may not have gone");
+      expect(said).not.toContain("did not send");
+    });
+  }
+
+  it("a clear refusal by the mail service may still be drafted again, and waits for a new yes", async () => {
+    await approvedEmail("refusedco");
+    gmail = 400;
+    await drip();
+    const m = (await msg("refusedco", 0))!;
+    expect(m.state).toBe("FAILED");
+    expect(m.held_reason).toContain("HTTP 400");
+    expect(JSON.stringify(await buildRoundup(env, NOW))).toContain("Wynn drafts them again for your approval");
+    gmail = "ok";
+    await drip(at(0.1));
+    expect((await msg("refusedco", 0))!.state).toBe("AWAITING_APPROVAL");
+    expect(toBrands()).toEqual([]);
+  });
+
+  it("a pass killed in the middle of a send leaves an email nothing sends again", async () => {
+    const id = await approvedEmail("midsend");
+    const m = (await msg("midsend", 0))!;
+    await run("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", id, new Date(NOW.getTime() - DRIP_PASS_WALL_MS - 60_000).toISOString());
+    // What the door leaves behind when the Worker dies between the call to Gmail and its answer.
+    await run("UPDATE external_effect_request SET state = 'FAILED' WHERE id = ?1", m.effect_request_id);
+    await drip();
+    expect(toBrands()).toEqual([]);
+    expect((await msg("midsend", 0))!.held_reason).toMatch(/^Send unconfirmed/);
+  });
+
+  it("a pitch follow-up whose answer was lost says check Sent, and is not sent again", async () => {
+    await approvedEmail("pitchco");
+    const m = (await msg("pitchco", 0))!;
+    await run("UPDATE tlc_drip_message SET state = 'SENT', sent_at = ?2 WHERE id = ?1", m.id, NOW.toISOString());
+    await run("UPDATE tlc_deal SET next_send_at = NULL WHERE id = 'pitchco'");
+    await insert("tlc_pitch_followup", { deal_id: "pitchco", subject: "s", body: "b", state: "AWAITING_APPROVAL", effect_request_id: m.effect_request_id, approval_card_id: m.approval_card_id });
+    gmail = "lost";
+    await drip();
+    gmail = "ok";
+    await drip(at(0.1));
+    expect(toBrands()).toHaveLength(1);
+    const f = await one<{ state: string; held_reason: string }>("SELECT state, held_reason FROM tlc_pitch_followup WHERE deal_id = 'pitchco'");
+    expect(f!.state).toBe("FAILED");
+    expect(f!.held_reason).toMatch(/^Send unconfirmed: check the Sent mail/);
+    expect(JSON.stringify(await buildRoundup(env, at(0.1)))).toContain("may or may not have gone");
   });
 });

@@ -1,3 +1,4 @@
+import { SEND_UNCONFIRMED } from "../../shared/email/sendUnconfirmed";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { FOLLOW_UPS_WAIT } from "../../shared/tlc/approvalEmail";
 import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
@@ -1247,7 +1248,11 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
           await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET send_claimed_at = NULL WHERE id = ?1").bind(m.id).run();
           continue;
         }
-        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = ?3, held_reason = ?2 WHERE id = ?1").bind(m.id, err instanceof Error ? err.message.slice(0, 300) : "failed", code.startsWith("tlc_") ? "HELD" : "FAILED").run();
+        // A LOST ANSWER IS PARKED, NEVER REDRAFTED: the due search skips it, so no second card and no second copy.
+        // Anything that is not the door's own refusal is as unknown as a lost answer.
+        const unknown = !(err instanceof EffectError) || err.unknownOutcome;
+        const why = err instanceof Error ? err.message : "failed";
+        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = ?3, held_reason = ?2 WHERE id = ?1").bind(m.id, (unknown ? `${SEND_UNCONFIRMED}: check the Sent mail before anything goes again (${why})` : why).slice(0, 300), unknown || code.startsWith("tlc_") ? "HELD" : "FAILED").run();
       }
     }
   }
@@ -1267,6 +1272,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'AWAITING_APPROVAL')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')
+        AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'HELD' AND m.held_reason LIKE '${SEND_UNCONFIRMED}%')
       ORDER BY e.month, d.next_send_at`,
   ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString()).all<TlcDealRow>()).results ?? [];
   result.due = due.length;
@@ -1492,14 +1498,17 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       // The same rule as the sequence: an old yes is taken back here, and the loop below files a new card.
       if (pitchFloor !== null && yesTooOld(f.decided_at, pitchFloor)) { await takeBack(env, { pitch: f.deal_id }, f, WHY_YES_TOO_OLD, now); continue; }
       try {
-        await executeExternalEffect(approvedFor(env, f.approval_card_id, f.contact_email), wynn, f.effect_request_id, f.approval_card_id);
+        await executeExternalEffect(approvedFor(env, f.approval_card_id, f.contact_email), wynn, f.effect_request_id, f.approval_card_id)
+          .catch((err: unknown) => { if (!(err instanceof EffectError && err.code === "already_executed")) throw err; });
         await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'SENT', sent_at = ?2 WHERE deal_id = ?1").bind(f.deal_id, now.toISOString()).run();
         await env.WP_OS_DB.prepare("UPDATE tlc_deal SET yes_at = COALESCE(yes_at, ?2), updated_at = ?2 WHERE id = ?1").bind(f.deal_id, now.toISOString()).run();
         result.sent += 1;
       } catch (err) {
         const code = (err as { code?: string }).code;
         if (code === "tlc_sending_held" || code === "tlc_yes_too_old") continue;
-        await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'FAILED', held_reason = ?2 WHERE deal_id = ?1").bind(f.deal_id, err instanceof Error ? err.message.slice(0, 300) : "failed").run();
+        const why = err instanceof Error ? err.message : "failed";
+        const unknown = !(err instanceof EffectError) || err.unknownOutcome;
+        await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'FAILED', held_reason = ?2 WHERE deal_id = ?1").bind(f.deal_id, (unknown ? `${SEND_UNCONFIRMED}: check the Sent mail before anything goes again (${why})` : why).slice(0, 300)).run();
       }
     }
     const heldPitch = (await env.WP_OS_DB.prepare("SELECT f.*, d.contact_email, d.brand, d.event_id FROM tlc_pitch_followup f JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'HELD' AND d.stop_reason = 'REPLIED'").all<{ deal_id: string; subject: string; body: string; contact_email: string; brand: string; event_id: string }>()).results ?? [];

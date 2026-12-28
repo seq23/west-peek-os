@@ -344,6 +344,12 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy runs `tests/tlcSixBrands.test.ts` and sets
   `WP_OS_SIX_BRANDS_PASSED` to the code's hash only on a pass, and a missing or different value refuses every sponsor
   send with that reason. A deploy whose test fails still ships, and says `SPONSOR EMAIL STAYS HELD` in its log.
+- **One attempt per send, and a lost answer is parked (28 Dec 2026, `effects/executor.ts`):** a request is marked
+  `FAILED` before the mail service is called and `EXECUTED` when it answers, so no request is ever tried twice. When the
+  answer is lost (a dropped connection, a timeout, 408, 409 or 5xx) the first email or follow-up is held as
+  `Send unconfirmed: check the Sent mail`: it is not sent again, no new approval card is filed, the Monday roundup says
+  it may or may not have gone, and that brand's sequence stays paused. A clear refusal (another 4xx) is drafted again
+  for a new yes. There is no button yet to mark a parked email sent or not sent.
   A checkout with any uncommitted or untracked file, or one that changes while the test runs, deploys unstamped too:
   only committed code can be stamped.
   Brand emails are ON by default (owner, 25 Dec 2026): a partner

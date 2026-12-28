@@ -1,3 +1,4 @@
+import { SEND_UNCONFIRMED } from "../../shared/email/sendUnconfirmed";
 import { infoMailbox, sendAsInfo } from "../services/firmMailbox";
 import type { Env } from "../env";
 import { operatingStopped } from "../services/chiefControls";
@@ -77,6 +78,9 @@ export interface ExternalEffectRequestRow {
 }
 
 export class EffectError extends Error {
+  /** True when the message may already have gone. Nothing may send it again on its own. */
+  unknownOutcome = false;
+
   constructor(
     public status: number,
     public code: string,
@@ -384,7 +388,9 @@ async function performEffect(env: Env, request: ExternalEffectRequestRow, receip
             detail: `Delivered to ${message.to} as ${from} through their own Gmail`,
           };
         }
-      } catch {
+      } catch (err) {
+        // Google's answer was lost: it may have gone, so a second transport would send it twice.
+        if ((err as { unknownOutcome?: boolean }).unknownOutcome === true) throw err;
         // Refused by Google — fall through to the firm transport rather than dropping the message.
         result = null;
       }
@@ -482,6 +488,14 @@ export async function executeExternalEffect(
   if (request.state === "DENIED") {
     throw new EffectError(409, "denied", "external effect request is DENIED");
   }
+  // ONE ATTEMPT PER REQUEST (28 Dec 2026). A tried request is FAILED, or was never heard from again: either way it
+  // is not tried twice. A caller that knows the service refused files a new request.
+  const triedBefore = () => {
+    const err = new EffectError(409, "effect_failed", `${SEND_UNCONFIRMED}: this request was already tried once`);
+    err.unknownOutcome = true;
+    return err;
+  };
+  if (request.state === "FAILED") throw triedBefore();
   if (!isKnownEffectType(request.effect_type)) {
     throw new EffectError(409, "unknown_effect_type", request.effect_type);
   }
@@ -558,6 +572,12 @@ export async function executeExternalEffect(
     );
   }
 
+  // Claimed BEFORE the transport is called, so a pass killed mid-send leaves a request nothing will send again.
+  const claimed = await env.WP_OS_DB.prepare(
+    "UPDATE external_effect_request SET state = 'FAILED' WHERE id = ?1 AND state IN ('REQUESTED','APPROVED')",
+  ).bind(request.id).run();
+  if ((claimed.meta?.changes ?? 0) === 0) throw triedBefore();
+
   let delivery: SimulatedDelivery;
   try {
     delivery = await performEffect(env, request, receiptId);
@@ -571,7 +591,9 @@ export async function executeExternalEffect(
       objectId: request.id,
       payload: { effect_type: request.effect_type, error: err instanceof Error ? err.message : String(err) },
     });
-    throw new EffectError(500, "effect_failed", err instanceof Error ? err.message : String(err));
+    const failed = new EffectError(500, "effect_failed", err instanceof Error ? err.message : String(err));
+    failed.unknownOutcome = (err as { unknownOutcome?: boolean }).unknownOutcome === true;
+    throw failed;
   }
 
   const executedAt = new Date().toISOString();

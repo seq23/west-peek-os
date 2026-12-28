@@ -1,3 +1,4 @@
+import { SEND_UNCONFIRMED } from "../../shared/email/sendUnconfirmed";
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { pilotInvite, withPilotLine } from "../../shared/tlc/pilot";
 import { atItsHeight, brandCommunityWords, overstatedCommunityClaims } from "../../shared/community/size";
@@ -1777,7 +1778,6 @@ export class PlanHeldError extends Error {
   constructor(readonly reason: string) { super(`NAMED STOP [TLC_PLAN_HELD] ${reason}; nothing went to the brand`); this.name = "PlanHeldError"; }
 }
 
-const SEND_UNCONFIRMED = "Send unconfirmed";
 
 async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unknown, now: Date): Promise<string> {
   const why = err instanceof Error ? err.message : String(err);
