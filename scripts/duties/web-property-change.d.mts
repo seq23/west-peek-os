@@ -127,6 +127,8 @@ export function landingReads(
   input: { job: { property_host?: string | null; request?: string | null; model?: string | null }; pr: { number: number; url?: string }; cwd: string; jobDir: string; ctx: { signal?: AbortSignal; progress?: (line: string) => void } },
   deps?: { diff?: () => Promise<string>; turn?: (prompt: string, outPath: string) => Promise<{ said: unknown; spent: { reason: string; waits_seconds?: number } | null }> },
 ): Promise<LandingReading>;
+/** What a stopped `land` said, short: from its last "what happened:" line, else the last lines of stdout and stderr. */
+export function stopTail(stdout: unknown, stderr: unknown): string;
 export function landOne(input: {
   land: string;
   pr: { number: number; url: string };
