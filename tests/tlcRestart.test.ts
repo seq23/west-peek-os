@@ -31,7 +31,10 @@ const BEFORE = new Date("2026-12-28T13:59:00.000Z");
 const AT = new Date(RELEASE);
 const sentTo = (brand: string) => sends.filter((s) => s.to.includes(`${brand}.example`));
 const sql = (q: string, ...v: Array<string | number | null>) => env.WP_OS_DB.prepare(q).bind(...v);
-const setting = (key: string, value: string) => sql("INSERT INTO tlc_setting (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value).run();
+// Stamped with this file's clock, as the real switch stamps its own: left to the database's default it took the real
+// clock, and from 28 Dec 8:00 AM Central every yes in this file read as older than the switch.
+const setting = (key: string, value: string) =>
+  sql("INSERT INTO tlc_setting (key, value, set_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_at = excluded.set_at", key, value, new Date().toISOString()).run();
 const noRestartRow = () => sql("DELETE FROM tlc_setting WHERE key = ?1", BRAND_RESUME_SETTING).run();
 const pass = async (at: Date) => { vi.setSystemTime(at); return runDrip(env, at, "west-peek", DRIP_DEPS); };
 
@@ -149,6 +152,7 @@ describe("brand mail restarts on 28 Dec at 8:00 AM Central, not before", () => {
     await pass(new Date("2026-12-29T15:05:00.000Z"));
     await expect(send(m)).rejects.toMatchObject({ code: "tlc_sending_held" });
     expect(sentTo("fogco")).toHaveLength(0);
+    vi.setSystemTime(BEFORE); // back on, for the tests below, from before the restart
     await setting("brand_send", "on");
   });
 
