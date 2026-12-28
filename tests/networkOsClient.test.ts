@@ -104,6 +104,52 @@ describe("pulling a snapshot", () => {
     expect(r.detail).toMatch(/Google Sheets/);
   });
 
+  /** Answers each call with the next status in turn; the last one repeats. */
+  function inTurn(statuses: number[], headers: Record<string, string> = {}) {
+    const waits: number[] = [];
+    let calls = 0;
+    const fetchImpl = (async () => {
+      const status = statuses[Math.min(calls++, statuses.length - 1)]!;
+      const body = status === 200 ? { ok: true, data: { contacts: [{ contact_id: "c1" }] } } : { ok: false, error: "429 Quota exceeded" };
+      return new Response(JSON.stringify(body), { status, headers });
+    }) as unknown as typeof fetch;
+    const sleep = async (ms: number) => { waits.push(ms); };
+    return { fetchImpl, sleep, waits, calls: () => calls };
+  }
+
+  it("waits out a 429 and then reads", async () => {
+    const t = inTurn([429, 200]);
+    const r = await pullSnapshot(CONFIGURED, t.fetchImpl, { sleep: t.sleep });
+    expect(r.ok).toBe(true);
+    expect(r.snapshot?.contacts).toHaveLength(1);
+    expect(t.waits).toEqual([20_000]);
+  });
+
+  it("gives up after two more tries and says why", async () => {
+    const t = inTurn([429]);
+    const r = await pullSnapshot(CONFIGURED, t.fetchImpl, { sleep: t.sleep });
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/HTTP 429: 429 Quota exceeded/);
+    expect(t.calls()).toBe(3);
+    expect(t.waits).toEqual([20_000, 40_000]);
+  });
+
+  it("honours Retry-After, bounded to a minute", async () => {
+    const short = inTurn([429, 200], { "retry-after": "5" });
+    await pullSnapshot(CONFIGURED, short.fetchImpl, { sleep: short.sleep });
+    expect(short.waits).toEqual([5_000]);
+    const long = inTurn([429, 200], { "retry-after": "3600" });
+    await pullSnapshot(CONFIGURED, long.fetchImpl, { sleep: long.sleep });
+    expect(long.waits).toEqual([60_000]);
+  });
+
+  it("does not retry any other failure", async () => {
+    const t = inTurn([503]);
+    await pullSnapshot(CONFIGURED, t.fetchImpl, { sleep: t.sleep });
+    expect(t.calls()).toBe(1);
+    expect(t.waits).toEqual([]);
+  });
+
   it("survives a tab the snapshot did not return", async () => {
     const r = await pullSnapshot(CONFIGURED, respond({ ok: true, data: { contacts: [{ contact_id: "c1" }] } }));
     expect(r.ok).toBe(true);
