@@ -57,7 +57,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **A fault another try cannot change** (`deterministicFault`, `src/shared/work/stuckAlarm.ts`): a failed git or
   worktree command, a missing file or program (ENOENT) and a schema error block on the first try. A 429, a 5xx, a
   timeout, a lost connection and a held git lock are still tried three times. A push the repository refused also
-  blocks on the first try.
+  blocks on the first try, and so does a landing `~/bin/land` stopped because the pull request conflicts with main
+  (`FIXED_REFUSALS`): no landing merges main into the branch, so another try meets the same conflict.
 - **After a deploy, one try, only if the failing part changed** (`retryFaultBlocksAfterDeploy`,
   `src/worker/services/blocks.ts`). A block records `work_card.failing_side` (`mac`, `worker`, `lane`, `partner`),
   `failing_step` and `failing_code`. `scripts/deploy/production.mjs` tells the Worker what it carries:
