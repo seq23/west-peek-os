@@ -23,6 +23,7 @@ import { employeeSenderHeader } from "../../shared/registry/employeeMail";
 import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
 import { footerAtSend } from "./outsideFooter";
 import { hasAskedToStop } from "./outsideStop";
+import { sponsorMailRefusal } from "./sponsorMailGate";
 import { partnerByFirmUserId, type Partner } from "../../shared/registry/partners";
 import { notifyQuietly } from "./notifications";
 import {
@@ -764,6 +765,9 @@ async function sendApproved(env: Env, row: PreviewApprovalRow): Promise<EmailSen
     const wire = words === row.body_text
       ? payload
       : { ...payload, text: words, html: undefined, headers: { ...thread?.headers, ...unsubscribeHeaders(words) } };
+    // A sponsor's address is the brand lane's alone (services/sponsorMailGate.ts), approved preview or not.
+    const sponsor = await sponsorMailRefusal(env, { recipients: [row.recipient, ...cc] });
+    if (sponsor) return { sent: false, provider: "resend", provider_message_id: null, detail: sponsor };
     const result = isCloudflareEmailEnabled(env)
       ? await sendViaCloudflare(approvedEnv, wire)
       : await sendViaResend(approvedEnv, wire);

@@ -48,6 +48,7 @@ import { brandLevels, CANT_COMMIT, sponsorOf, type TlcSponsorView } from "../../
 import { herBusy, makeEvent as defaultMakeEvent, callEvent, type BusyReader, type EventMaker } from "./tlcCalls";
 import { SamplesPdfError, buildSamples, finalizeSamplesPdf, reviseSamples, samplesForDeal, samplesPreviewLink, samplesRevisions, tlcRevisionWriter, storePdf, storedAttachment, textPage, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { OwnerMailKind } from "../../shared/email/ownerMail";
+import { emailDomain, FREE_MAIL_DOMAINS } from "../../shared/tlc/freeMail";
 
 /**
  * WYNN ANSWERS A BRAND'S REPLY, SEQUOIA APPROVES IT (owner, 26 Oct 2026).
@@ -976,13 +977,6 @@ export async function offeredSamples(env: Env, dealId: string): Promise<boolean>
   ).bind(dealId, offer, room).first();
   return hit !== null;
 }
-
-/**
- * FREE-MAIL DOMAINS NEVER MAKE SOMEONE PART OF A BRAND (owner, 4 Nov 2026): a sender at one of these belongs to a deal
- * only as its own contact address or on a thread we sent. The one list.
- */
-export const FREE_MAIL_DOMAINS: ReadonlySet<string> = new Set(["gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "aol.com", "proton.me"]);
-export const emailDomain = (email: string): string => email.trim().toLowerCase().split("@")[1] ?? "";
 
 /** The Message-IDs a raw message answers: its In-Reply-To and References headers (folded lines unfolded). */
 export function referencedIds(raw: string | undefined): string[] {

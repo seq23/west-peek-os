@@ -26,6 +26,7 @@ import { GMAIL_COMPOSE_SCOPE, sendViaGmail, type GmailMessage } from "./googleCl
 import { chiefCalendarEventRequest, uploadToDrive, writeChiefWorkspace, type workspaceWriteRequest } from "./chiefGoogleWorkspace";
 import type { Upload } from "./chiefDriveUpload";
 import { NEEDS_BOTH, needsBothPartners } from "../services/bothPartners";
+import { SPONSOR_LANE_ONLY, sponsorMailRefusal, type OutgoingMail } from "../services/sponsorMailGate";
 import PostalMime from "postal-mime";
 import { serviceAccountToken } from "./googleWorkspaceClient";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
@@ -527,11 +528,18 @@ export async function executeExternalEffect(
     }
   }
 
-  // Brand mail is checked again where it leaves, whichever route asked (services/tlcSendGuard.ts).
-  if (request.effect_type === "email.send" && request.outside_job === TLC_BRAND_SALES_JOB && audienceOf(request.destination, managingPartnerEmails(env)) === "EXTERNAL") {
-    const { brandMailRefusal } = await import("../services/tlcSendGuard");
-    const refused = await brandMailRefusal(env, request);
-    if (refused) throw new EffectError(409, refused.code, refused.reason);
+  // Brand mail is checked again where it leaves, whichever route asked (services/tlcSendGuard.ts). Any other label is
+  // checked by who it goes to and what thread it is on: a sponsor's is the brand lane's alone (services/sponsorMailGate.ts).
+  if (request.effect_type === "email.send") {
+    const mail = mailOf(request);
+    if (request.outside_job !== TLC_BRAND_SALES_JOB) {
+      const why = await sponsorMailRefusal(env, mail);
+      if (why) throw new EffectError(409, "tlc_sponsor_lane", why);
+    } else if (mail.recipients.some((to) => audienceOf(to, managingPartnerEmails(env)) === "EXTERNAL")) {
+      const { brandMailRefusal } = await import("../services/tlcSendGuard");
+      const refused = await brandMailRefusal(env, request);
+      if (refused) throw new EffectError(409, refused.code, refused.reason);
+    }
   }
 
   const actionKey = EFFECT_TYPE_ACTION_KEYS[request.effect_type]!;
@@ -595,6 +603,17 @@ export async function executeExternalEffect(
 }
 
 
+/** Every address and conversation an email effect would reach. A payload that cannot be parsed throws: nothing goes. */
+function mailOf(request: ExternalEffectRequestRow): OutgoingMail & { recipients: string[] } {
+  const p = JSON.parse(request.payload_json || "{}") as { cc?: unknown; bcc?: unknown; gmail_thread_id?: unknown; in_reply_to?: unknown; references?: unknown };
+  const strings = (value: unknown) => (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string");
+  return {
+    recipients: [request.destination, ...strings(p.cc), ...strings(p.bcc)],
+    threadId: typeof p.gmail_thread_id === "string" ? p.gmail_thread_id : null,
+    messageIds: [...strings(p.in_reply_to), ...strings(p.references)],
+  };
+}
+
 /**
  * The addresses that count as "the partners" for the outbound switch.
  *
@@ -622,6 +641,8 @@ export async function executeChiefReply(env: Env, chief: string, id: string, tok
   const actor: Actor = { type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] };
   const decision = await authorize(env, actor, "effect.email.send", { objectType: "chief_reply", objectId: id, firmScope: HOME_FIRM_SCOPE });
   if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
+  if (await sponsorMailRefusal(env, { recipients: [message.to, ...(message.cc ?? []), ...(message.bcc ?? [])], threadId: message.threadId,
+    messageIds: [message.inReplyTo, ...(message.references ?? [])] })) return SPONSOR_LANE_ONLY;
   const result = await sendViaGmail(token, { ...message, preserveThreadSubject: true });
   return result.id && result.threadId === message.threadId ? result : undefined;
 }
@@ -655,7 +676,28 @@ async function writeWords({ url, method, body }: WorkspaceRequest): Promise<stri
   return `${method} ${url.hostname}${url.pathname}${url.search}\n${shown}`;
 }
 
+/**
+ * Everyone a calendar write reaches: the guests it names, and for an edit or cancel that writes to them
+ * (sendUpdates=all) the ones already on the event. Null when the event cannot be read.
+ */
+async function calendarGuests({ url, method, body }: WorkspaceRequest, access: string): Promise<string[] | null> {
+  if (!url.pathname.startsWith("/calendar/")) return [];
+  try {
+    const guests = (JSON.parse(body || "{}") as { attendees?: { email?: string }[] }).attendees ?? [];
+    if (method !== "POST" && url.searchParams.get("sendUpdates") === "all") {
+      const event = await chiefCalendarEventRequest(access, decodeURIComponent(url.pathname.split("/").pop()!));
+      if (!event.ok) return null;
+      guests.push(...((await event.json()) as { attendees?: { email?: string }[] }).attendees ?? []);
+    }
+    return guests.flatMap((g) => (typeof g.email === "string" ? [g.email] : []));
+  } catch {
+    return null;
+  }
+}
+
 export async function executeChiefWorkspaceWrite(env: Env, write: WorkspaceRequest, access: string) {
+  const guests = await calendarGuests(write, access);
+  if (guests === null || await sponsorMailRefusal(env, { recipients: guests })) return SPONSOR_LANE_ONLY;
   return bothPartnersFirst(env, await writeWords(write), () => writeChiefWorkspace(write, access));
 }
 
@@ -665,10 +707,12 @@ export async function executeChiefUpload(env: Env, upload: Upload, access: strin
 }
 
 export async function executeChiefRsvp(env: Env, chief: string, approvalId: string, token: string, eventId: string,
-    attendee: { email: string; responseStatus: string; comment?: string }, etag: string, event: string) {
+    attendee: { email: string; responseStatus: string; comment?: string }, etag: string, event: string, others: readonly string[]) {
   const actor: Actor = { type: "AI", aiEmployeeId: chief, roles: [], firmScopes: [HOME_FIRM_SCOPE] };
   const decision = await authorize(env, actor, "effect.message.send", { objectType: "chief_calendar_rsvp", objectId: approvalId, firmScope: HOME_FIRM_SCOPE });
   if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
+  // The organiser and the other guests see the answer and its comment.
+  if (await sponsorMailRefusal(env, { recipients: others })) return SPONSOR_LANE_ONLY;
   const words = `Calendar answer: ${attendee.responseStatus} to "${event}"\n${attendee.comment ?? ""}`;
   return bothPartnersFirst(env, words, () => chiefCalendarEventRequest(token, eventId, { method: "PATCH", headers: { "if-match": etag },
     body: JSON.stringify({ attendeesOmitted: true, attendees: [attendee] }) }));
