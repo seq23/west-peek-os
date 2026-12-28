@@ -1,6 +1,6 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { addressesPassed } from "./helpers/addressCheck";
 import type { Env } from "../src/worker/env";
@@ -9,6 +9,9 @@ import { approvedDayZeroEmail, brandSendGate, TLC_OPT_OUT_LINE } from "../src/sh
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { buildBrandBatchPrompt, contentHashes, openBrandBatchCard, runDrip, runTlcCard } from "../src/worker/services/learningClub";
 import { sweepOnce } from "../src/worker/services/workSweep";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 
 /**
  * BRANDS WE MUST PITCH (owner, 23 Oct 2026: "are we reaching out to anthropic i think that is important
@@ -324,7 +327,7 @@ describe("the gate is unchanged", () => {
     // The gate's answer is the same function of the same inputs: nothing about must-pitch reaches it.
     const h = await contentHashes(env);
     const onList = { allowed: true, code: "ALLOWED", reason: "TLC brand sales is on your Outside email list." };
-    expect(brandSendGate({ brand_send: "on", pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook }, onList, h)).toEqual({ open: true, reasons: [], outside_email_allowed: true });
+    expect(brandSendGate({ brand_send: "on", brand_send_resume_at: "2026-01-01T00:00:00Z", pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook }, onList, h)).toEqual({ open: true, reasons: [], outside_email_allowed: true });
     expect(brandSendGate({ pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook }, onList, h).open).toBe(false);
     // Open it fully: every email, Google's (her contact) included, waits for an approval card. None is sent.
     await env.WP_OS_DB.prepare("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')").run();

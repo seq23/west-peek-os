@@ -14,13 +14,13 @@
 #
 #   · `typecheck`   — npm ci + tsc. About a minute.
 #   · `tests`       — the vitest suite as FOUR SHARDS on four runners (`--shard=n/4`), each shard
-#                     still serial inside (`--no-file-parallelism`) so no shard can exhaust
-#                     its own ports. About 4–5 minutes a shard, side by side. Every shard has to
+#                     serial inside then so no shard could exhaust its own ports (four files
+#                     in flight since 28 Dec 2026, below). About 4–5 minutes a shard. Every shard has to
 #                     prove it ran something: a shard that exits 0 on zero test files is failed
 #                     by name (Rule 0). `validate:green-means-something` pins the shard count to
 #                     the matrix so a `/4` with a three-entry matrix cannot drop a quarter of the suite.
 #   · `validators`  — npm ci + every registered boundary scan + the client build. About 2–3 minutes.
-#   · `gate`        — a no-op that `needs` all three, so one check name means "the gate is green".
+#   · `gate`        — `needs` them all, so one check name means "the gate is green".
 #
 # The Playwright journeys are NOT here any more. They run on demand only (`workflow_dispatch`), in
 # `playwright.yml` (owner, 2 Oct 2026; monthly + on demand from 23 Sep, after every merge from 21 Sep). `deploy.yml` fires on THIS workflow's success, so a commit the
@@ -37,7 +37,7 @@
 # serial shards 200–370s each, and 13 runners a run, so a busy account queued shards for minutes.
 #
 #   · PULL REQUEST: `typecheck`, every boundary validator (the guards — they never move after the
-#     merge), and `pr-tests`: the PR lane of the vitest suite on SEVEN runners, two files in flight on
+#     merge), and `pr-tests`: the PR lane of the vitest suite on SEVEN runners, four files in flight on
 #     each. The PR lane is every test file except the long end-to-end flows `tests/lanes.json` lists
 #     under `after_merge`; one of those still runs here when the PR changes it or a file it imports
 #     directly, and EVERY file runs when the PR changes what all of them stand on (helpers,
@@ -46,9 +46,20 @@
 #     Measured on #599 itself, which changes lanes.json and so runs EVERY file — the slowest the
 #     PR lane can be: 289s wall on run 46054588509, the seven shards 169–242s each in their runners.
 #   · PUSH TO MAIN, NIGHTLY, ON DEMAND: `typecheck`, the validators, and `tests`: the FULL suite on
-#     ten serial shards, exactly as before. `deploy.yml` still fires only on this run's success, so
-#     nothing reaches production before every test has passed. A red full lane opens (or comments on)
-#     ONE issue on this repo, "[main-red] CI is red on main", and the next green run closes it.
+#     up to ten serial shards. `deploy.yml` still fires only on this run's success, so nothing reaches
+#     production before every test has passed. A red full lane opens (or comments on) ONE issue on
+#     this repo, "[main-red] CI is red on main", and the next green run closes it.
+#
+# ─── NOT THE SAME TREE TWICE (28 Dec 2026) ─────────────────────────────────
+#
+# Her words: "why the fuck is nothing live - this is taking fucking forever". In 20 of the last 25
+# merges `main` had exactly the git tree the PR run had tested, and re-ran all of it before the
+# deploy could start. Now a green PR run uploads `proved-tree-<tree hash>` (every file it passed,
+# with its test counts). On a push, `plan` looks for one for this tree and `tests` runs only what it
+# does not cover. THE GATE COUNTS: `scripts/ci/proof.mjs verify` fails unless every shard reported
+# and every test file the lane owes passed on this tree, in this run or in that proof. No proof, an
+# unreadable one, another tree, a fork's, or one older than 72 h means every file runs. The nightly
+# run never uses a proof; an on-demand run does only when asked (`reuse_proof`).
 #
 # Every job carries `timeout-minutes` at roughly four times its normal wall time (at least twice
 # its measured p90): a fault
@@ -78,6 +89,11 @@ on:
   schedule:
     - cron: "30 8 * * *"
   workflow_dispatch:
+    inputs:
+      reuse_proof:
+        description: "Skip the test files a green PR run already passed on exactly this tree (what a push to main does)"
+        type: boolean
+        default: false
 
 # A nightly run has its own group, so it can never cancel the push run a deploy is waiting on.
 concurrency:
@@ -113,10 +129,10 @@ jobs:
       - name: No undefined name in a duty script
         run: npm run validate:duty-names
 
-  # THE PR LANE (27 Nov 2026). Seven runners, two test files in flight on each: measured on the
-  # full suite (runs 46053107632 and 46053110876, all 340 files green twice) two in flight took the
-  # ten shards from 200–370s to 127–233s. Two, not more: past ~8 Miniflares in flight a runner
-  # runs out of ephemeral ports (vitest.config.ts). The full lane below stays serial.
+  # THE PR LANE (27 Nov 2026). Seven runners. FOUR FILES IN FLIGHT ON EACH, both lanes (28 Dec 2026):
+  # the same 30 files on one runner took 155s one at a time, 115s two at a time and 59s four at a time
+  # (run 52327338546, 340 tests passed each time). Four is vitest.config.ts's own cap, under the
+  # ~8 Miniflares at which a runner ran out of ephemeral ports; each shard also widens its port range.
   pr-tests:
     name: PR tests (shard ${{ matrix.pr_shard }}/7)
     if: github.event_name == 'pull_request'
@@ -147,6 +163,11 @@ jobs:
       - name: Install (reproducible, from package-lock)
         run: npm ci
 
+      # Every test file boots its own Miniflare; four at a time open many short-lived local ports.
+      # Never below 10081: fetch refuses its "bad ports" (the highest is 10080) with `bad port`.
+      - name: Give the runner more local ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="10081 65535" net.ipv4.tcp_tw_reuse=1
+
       - name: PR-lane tests
         env:
           NO_COLOR: "1"
@@ -157,7 +178,7 @@ jobs:
           [ -n "$files" ] || { echo "::error::PR shard ${{ matrix.pr_shard }}/7 planned no files — Rule 0"; exit 1; }
           planned="$(printf '%s\n' "$files" | wc -l | tr -d ' ')"
           # shellcheck disable=SC2086
-          npx vitest run --maxWorkers=2 --minWorkers=1 $files 2>&1 | tee "$log"
+          npx vitest run --maxWorkers=4 --minWorkers=1 --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/report.json" $files 2>&1 | tee "$log"
           rc=${PIPESTATUS[0]}
           [ "$rc" -eq 0 ] || exit "$rc"
           passed="$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE 'Test Files +[0-9]+ passed' | grep -oE '[0-9]+' | head -1)"
@@ -171,9 +192,52 @@ jobs:
           fi
           echo "OUTPUT $passed test files passed (PR shard ${{ matrix.pr_shard }}/7)"
           node scripts/ci/shard-tests.mjs --drift ${{ matrix.pr_shard }}/7 "$log" --lane pr --changed-from HEAD^1 || true
+          mkdir -p "$RUNNER_TEMP/results"
+          node scripts/ci/proof.mjs compact "$RUNNER_TEMP/report.json" "$RUNNER_TEMP/results/pr-${{ matrix.pr_shard }}.json" --lane pr --shard ${{ matrix.pr_shard }}/7
+
+      - name: Hand the results to the merge gate
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-pr-${{ matrix.pr_shard }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
+  # WHAT MAIN STILL HAS TO RUN. No npm install: proof.mjs uses node built-ins only. Anything it
+  # cannot read is "no proof", and no proof is every file on ten shards.
+  plan:
+    name: Plan the full lane
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proof: ${{ steps.plan.outputs.proof }}
+      n: ${{ steps.plan.outputs.n }}
+      shards: ${{ steps.plan.outputs.shards }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Has a pull-request run already passed on this tree?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ github.event_name == 'push' || inputs.reuse_proof == true }}
+        run: node scripts/ci/proof.mjs plan --max 10
 
   tests:
-    name: Unit and integration tests (shard ${{ matrix.shard }}/10)
+    name: Unit and integration tests (shard ${{ matrix.shard }}/${{ needs.plan.outputs.n }})
+    needs: [plan]
     # THE FULL LANE: every push to main, every night, every dispatch. Never a pull request.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -185,7 +249,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
 
     steps:
       - name: Checkout
@@ -200,16 +264,21 @@ jobs:
       - name: Install (reproducible, from package-lock)
         run: npm ci
 
+      # Every test file boots its own Miniflare; four at a time open many short-lived local ports.
+      # Never below 10081: fetch refuses its "bad ports" (the highest is 10080) with `bad port`.
+      - name: Give the runner more local ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="10081 65535" net.ipv4.tcp_tw_reuse=1
+
+      # THE SHARD COUNT COMES FROM `plan`: ten when every file runs, fewer when a proof leaves little.
+      #
       # THE SPLIT IS BY MEASURED TIME, NOT BY FILE COUNT. `vitest --shard=n/N` deals the file list
       # out evenly by count; on the first sharded run (PR #155) that gave shard 3 3m18s and shard 4
       # 7m04s, because 186 files run from 2ms to 95s. `scripts/ci/shard-tests.mjs` reads
       # `tests/timings.json` (each file's last measured duration) and assigns longest-first to the
       # emptiest shard, so all four project to ~228s. A file with no timing still runs (placed at
       # the median); `validate:shards` in the validators job fails unless every test file is in
-      # exactly one shard. `--no-file-parallelism` keeps each shard serial inside, because every
-      # file boots its own Miniflare on its own port and past ~8 in flight the runner runs out of
-      # ephemeral ports (vitest.config.ts). Ten shards, one runner each: the parallelism is
-      # between jobs, never inside one.
+      # exactly one shard. Each shard runs four files at a time (the PR lane's comment above says
+      # why four); a shard is never quicker than its longest single file.
       #
       # TEN, AND THE MAP KEEPS ITSELF HONEST (15 Nov 2026; eight that day, ten once a slow runner put
       # one eight-way shard at 6m18s). Four shards had grown to 6–11.5 min
@@ -217,7 +286,7 @@ jobs:
       # behind, and webPropertyChange.test.ts at 311s against a recorded 61s. Ten shards at
       # ~3.5 min, and every shard ends with `--drift`, which puts a warning on the run the moment
       # what it measured is off what timings.json projected; `npm run timings:refresh` rebuilds
-      # the map from the latest green main run.
+      # the map from the latest green nightly run.
       #
       # RULE 0: A SHARD THAT RAN NOTHING IS A FAILED SHARD. vitest's summary line is read back and
       # the job fails unless at least one test file passed in this shard. Without this, a shard
@@ -231,24 +300,44 @@ jobs:
       - name: Unit and integration tests
         env:
           NO_COLOR: "1"
+          PROOF: ${{ needs.plan.outputs.proof }}
+          N: ${{ needs.plan.outputs.n }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -uo pipefail
-          log="$RUNNER_TEMP/vitest-shard-${{ matrix.shard }}.log"
-          files="$(node scripts/ci/shard-tests.mjs --shard ${{ matrix.shard }}/10)"
-          [ -n "$files" ] || { echo "::error::shard ${{ matrix.shard }}/10 planned no files — Rule 0"; exit 1; }
+          log="$RUNNER_TEMP/vitest-shard-$SHARD.log"
+          mkdir -p "$RUNNER_TEMP/results"
+          printf '%s' "$PROOF" > "$RUNNER_TEMP/proof.json"
+          files="$(node scripts/ci/shard-tests.mjs --shard "$SHARD/$N" --proven "$RUNNER_TEMP/proof.json")" || { echo "::error::shard $SHARD/$N could not be planned"; exit 1; }
+          if [ -z "$files" ]; then
+            [ -n "$PROOF" ] || { echo "::error::shard $SHARD/$N planned no files — Rule 0"; exit 1; }
+            node scripts/ci/proof.mjs compact - "$RUNNER_TEMP/results/full-$SHARD.json" --lane full --shard "$SHARD/$N"
+            echo "OUTPUT 0 test files left for shard $SHARD/$N: the pull-request proof covers them"
+            exit 0
+          fi
           # The plan is one path per line and each line is one argument, so it is deliberately unquoted.
           # shellcheck disable=SC2086
-          npx vitest run --no-file-parallelism $files 2>&1 | tee "$log"
+          npx vitest run --maxWorkers=4 --minWorkers=1 --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/report.json" $files 2>&1 | tee "$log"
           rc=${PIPESTATUS[0]}
           [ "$rc" -eq 0 ] || exit "$rc"
           files="$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE 'Test Files +[0-9]+ passed' | grep -oE '[0-9]+' | head -1)"
           if [ -z "$files" ] || [ "$files" -lt 1 ]; then
-            echo "::error::shard ${{ matrix.shard }}/10 exited 0 having run no test file — Rule 0, this is a failure"
+            echo "::error::shard $SHARD/$N exited 0 having run no test file — Rule 0, this is a failure"
             exit 1
           fi
-          echo "shard ${{ matrix.shard }}/10: $files test file(s) passed"
-          echo "OUTPUT $files test files passed (full shard ${{ matrix.shard }}/10)"
-          node scripts/ci/shard-tests.mjs --drift ${{ matrix.shard }}/10 "$log" || true
+          echo "shard $SHARD/$N: $files test file(s) passed"
+          echo "OUTPUT $files test files passed (full shard $SHARD/$N)"
+          node scripts/ci/proof.mjs compact "$RUNNER_TEMP/report.json" "$RUNNER_TEMP/results/full-$SHARD.json" --lane full --shard "$SHARD/$N"
+          node scripts/ci/shard-tests.mjs --drift "$SHARD/$N" "$log" --proven "$RUNNER_TEMP/proof.json" || true
+
+      - name: Hand the results to the merge gate
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-full-${{ matrix.shard }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
 
   validators:
     name: Boundary validators and client build
@@ -782,10 +871,10 @@ jobs:
     # a failed shard is refused with or without this job. It runs whatever its needs did (never on a
     # cancelled run) and passes only when the lane this event owes ran green: on a pull request the
     # PR lane, on anything else the full lane — and the other lane skipped, never silently both.
-    needs: [typecheck, pr-tests, tests, validators]
+    needs: [plan, typecheck, pr-tests, tests, validators]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     permissions:
       contents: read
 
@@ -804,6 +893,52 @@ jobs:
             || { echo "::error::the merge gate is not green for ${{ github.sha }} on $EVENT"; exit 1; }
           echo "gate green for ${{ github.sha }} on $EVENT"
 
+      # GREEN JOBS ARE NOT ENOUGH: a shard that never ran, or a file nobody was given, is green too.
+      # So every shard hands in what it really passed and this counts it against the files on disk.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch what every shard passed
+        uses: actions/download-artifact@v4
+        with:
+          pattern: results-${{ github.event_name == 'pull_request' && 'pr' || 'full' }}-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+
+      - name: Every test file the lane owes passed on this tree
+        id: verify
+        env:
+          EVENT: ${{ github.event_name }}
+          PROOF: ${{ needs.plan.outputs.proof }}
+          N: ${{ needs.plan.outputs.n }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/proved"
+          if [ "$EVENT" = pull_request ]; then
+            node scripts/ci/proof.mjs verify --lane pr --of 7 --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/proved/proof.json"
+          else
+            printf '%s' "$PROOF" > "$RUNNER_TEMP/proof.json"
+            node scripts/ci/proof.mjs verify --lane full --of "$N" --results "$RUNNER_TEMP/results" --proven "$RUNNER_TEMP/proof.json"
+          fi
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the proof, named by the tree it was made on
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: proved-tree-${{ steps.verify.outputs.tree }}
+          path: ${{ runner.temp }}/proved/proof.json
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
   # RED MAIN IS SAID OUT LOUD (27 Nov 2026). The long tests now run after the merge, so a PR can
   # land green and turn main red. The Deploy already refuses a red run; this makes it visible:
   # ONE open issue on this repo — the channel the CI sweep and the partner tail already file to —
@@ -814,7 +949,7 @@ jobs:
   # red anyway); on a GREEN run it is a warning, so an issues hiccup can never hold a deploy.
   main-red:
     name: Red main is said out loud
-    needs: [typecheck, tests, validators]
+    needs: [typecheck, tests, validators, gate]
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -834,6 +969,7 @@ jobs:
           TYPECHECK: ${{ needs.typecheck.result }}
           TESTS: ${{ needs.tests.result }}
           VALIDATORS: ${{ needs.validators.result }}
+          GATE: ${{ needs.gate.result }}
         run: |
           set -uo pipefail
           if [ "$REF_NAME" = main ]; then title="[main-red] CI is red on main"; else title="[main-red] CI is red on $REF_NAME (a dispatch on a branch, not main)"; fi
@@ -841,6 +977,7 @@ jobs:
           [ "$TYPECHECK" = success ] || red="$red Typecheck ($TYPECHECK);"
           [ "$TESTS" = success ] || red="$red the full test suite ($TESTS);"
           [ "$VALIDATORS" = success ] || red="$red the boundary validators ($VALIDATORS);"
+          [ "$GATE" = success ] || red="$red the merge gate, which counts every test file ($GATE);"
           case "$EVENT" in push) what="the merge commit"; ship="The Deploy did not ship it: deploy.yml ships only a green CI run.";; schedule) what="tonight's full re-run of"; ship="This run deploys nothing; production keeps what it last shipped.";; *) what="an on-demand run of"; ship="This run deploys nothing.";; esac
           export TITLE="$title"
           open="$(gh issue list -R "$REPO" --state open --limit 100 --json number,title --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty' 2>&1)" || open="UNREADABLE: $open"

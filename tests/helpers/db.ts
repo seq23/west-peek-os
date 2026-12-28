@@ -195,8 +195,9 @@ export async function createTestDb(): Promise<TestDb> {
   const { TLC_DRIP_DAYS } = await import("../../src/shared/tlc/learningClub");
   await db.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('drip_timed_for_days', ?1, 'test', '2026-01-01T00:00:00.000Z')").bind(TLC_DRIP_DAYS.join(",")).run();
 
-  // Migration 0344 dates the brand-email restart at 28 Dec 2026; fixtures start past it. tests/tlcRestart.test.ts puts it back.
-  await db.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+  // Migration 0344 dates the brand-email restart at 28 Dec 2026; fixtures start past it (no row would hold every send).
+  // tests/tlcRestart.test.ts puts the real date back.
+  await db.prepare("INSERT OR REPLACE INTO tlc_setting (key, value, set_by, set_at) VALUES ('brand_send_resume_at', '2026-01-01T00:00:00.000Z', 'test', '2026-01-01T00:00:00.000Z')").run();
 
   return { mf, db, docs, dir };
 }
@@ -344,6 +345,9 @@ export function makeTestEnv(db: D1Database, overrides: Partial<Env> = {}): Env {
     ...ledgerEnv(),
     WP_OS_DB: db,
     WP_OS_ENV: "local",
+    // A deploy whose six-brand test passed; the tests of the hold itself override these.
+    WP_OS_WORKER_CODE: "test-code",
+    WP_OS_SIX_BRANDS_PASSED: "test-code",
     ASSETS: {
       fetch: async () => new Response("<html>spa</html>", {
         headers: { "content-type": "text/html" },

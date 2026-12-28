@@ -37,6 +37,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { NEEDS_BOTH } from "./bothPartners";
+import { SPONSOR_LANE_ONLY, WHY_SPONSOR_ONLY } from "./sponsorMailGate";
 import { chiefAccountGate, chiefGoogleAccess } from "./chiefAccounts";
 import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
@@ -268,11 +269,11 @@ export async function sendReply(env: Env, id: string) {
   if (!claimed) return { ok: false, id, sent: false, code: "ALREADY_HANDLED" } as const;
   const to = JSON.parse(claimed.to_json) as string[];
   const cc = JSON.parse(claimed.cc_json) as string[];
-  const fail = async (code: string) => {
+  const fail = async (code: string, why = "Nothing was sent twice.") => {
     await env.WP_OS_DB.prepare("UPDATE chief_reply SET state = 'FAILED', failure = ?2 WHERE id = ?1").bind(id, code).run();
     const seat = chiefSessionFor(claimed.chief_id);
     if (seat) await notifyQuietly(env, { firmUserId: seat.principal.firmUserId, kind: "EMPLOYEE_EXCEPTION", severity: "WARNING",
-      title: `${seat.employee.name}'s reply did not go: ${code}`, body: `To ${to.join(", ")}: ${claimed.subject}. Nothing was sent twice.`,
+      title: `${seat.employee.name}'s reply did not go: ${code}`, body: `To ${to.join(", ")}: ${claimed.subject}. ${why}`,
       objectType: "chief_reply", objectId: id, dedupeKey: `chief_reply:${id}:${code}`, firmScope: HOME_FIRM_SCOPE }).catch(() => null);
     return { ok: false, id, sent: false, code } as const;
   };
@@ -296,6 +297,10 @@ export async function sendReply(env: Env, id: string) {
       subject: claimed.subject, text, inReplyTo: claimed.in_reply_to,
       references: (JSON.parse(claimed.references_json) as string[]).filter((r) => r !== claimed.in_reply_to), threadId: claimed.thread_id,
     });
+    if (out === SPONSOR_LANE_ONLY) {
+      await releaseOutsideOnce(env, id);
+      return fail(SPONSOR_LANE_ONLY, `Not sent: ${WHY_SPONSOR_ONLY}.`);
+    }
     if (out === null) {
       await releaseOutsideOnce(env, id);
       return fail("DELIVERY_REFUSED");
@@ -386,8 +391,10 @@ export async function decideRsvp(env: Env, approvalId: string, chief: string, ac
     }
     const changed = await executeChiefRsvp(env, chief, approvalId, invite.token, action.args.event_id, {
       email: invite.attendee, responseStatus: action.args.response, ...(action.args.note ? { comment: action.args.note } : {}),
-    }, invite.etag, invite.event.summary ?? "(no title)");
+    }, invite.etag, invite.event.summary ?? "(no title)",
+      [invite.event.organizer?.email, ...(invite.event.attendees ?? []).map((a) => a.email)].filter((a): a is string => Boolean(a)));
     if (changed === NEEDS_BOTH) return { ok: false, code: NEEDS_BOTH } as const;
+    if (changed === SPONSOR_LANE_ONLY) return { ok: false, code: SPONSOR_LANE_ONLY } as const;
     await changed?.body?.cancel();
     if (!changed?.ok) return { ok: false, code: "GOOGLE_COULD_NOT_CHANGE" } as const;
     await env.WP_OS_DB.prepare("UPDATE chief_action_approval SET status = 'USED', used_at = ?2 WHERE id = ?1 AND status = 'APPROVED'")

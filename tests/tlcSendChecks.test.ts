@@ -12,6 +12,9 @@ import { MAX_ACTIVE_PROSPECTS } from "../src/worker/services/tlcOutreach";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import type { NameDeps } from "../src/worker/services/tlcNamedPerson";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * TLC FIX 3 OF 5 (15 Dec 2026): THE DEC 14 RULES RUN WHERE MAIL ACTUALLY GOES. The stage rule, the shared-inbox ban, the
  * ten-brand cap and the pilot rule are asked by the drip when it writes a draft and again before it sends one, by the

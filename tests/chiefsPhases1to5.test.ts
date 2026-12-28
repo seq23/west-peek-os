@@ -404,8 +404,9 @@ describe("Phase 3 — Calendar for real (DELETE, external guests + sendUpdates=a
     });
     expect(ok.status).toBe(200);
     expect(ok.body.ok).toBe(true);
-    expect(googleCalls[0]?.method).toBe("DELETE");
-    expect(googleCalls[0]?.url.searchParams.get("sendUpdates")).toBe("all");
+    // The event is read first, so a sponsor who is on it is seen (services/sponsorMailGate.ts).
+    expect(googleCalls.map((call) => call.method)).toEqual(["GET", "DELETE"]);
+    expect(googleCalls[1]?.url.searchParams.get("sendUpdates")).toBe("all");
 
     // Second run on the SAME card & Scooter email: replaying the exact same DELETE is refused
     await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'REPORTED' WHERE id = ?1").bind(emailRun.run_id).run();

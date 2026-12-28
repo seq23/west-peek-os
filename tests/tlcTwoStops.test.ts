@@ -6,6 +6,9 @@ import { sendDraftNotice } from "../src/worker/services/tlcDraftNotice";
 import { HANDS_OFF_SETTING, namesAPrice } from "../src/shared/tlc/handsOff";
 import { PITCH_TEMPLATE_APPROVAL_HASH_SETTING, pitchApprovalState, type ContentHashes } from "../src/shared/tlc/learningClub";
 import { roomChoices } from "../src/shared/tlc/roomChoices";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
 /**

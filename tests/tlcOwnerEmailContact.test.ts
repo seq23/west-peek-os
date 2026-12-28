@@ -10,6 +10,9 @@ import { ownerContactLines } from "../src/worker/services/tlcDraftNotice";
 import { angleLineProblems, ownerAngleFirstEmail, ownerContactInstructions } from "../src/shared/tlc/ownerInstruction";
 import { standingRulesIn } from "../src/shared/tlc/brandReply";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * HER EMAILED BRAND CONTACT REACHES THE BRAND'S DEAL (29 Oct 2026 incident, fixed 31 Oct 2026). Fake brand, fake
  * person, fake addresses only: the real contact goes in as data through this same path, never in the repo.

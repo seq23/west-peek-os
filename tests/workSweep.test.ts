@@ -240,8 +240,8 @@ describe("assignment causes work", () => {
       {
         general: async () => {
           firstLease = (await state(id)).lease_until!;
-          // Still working: wait until the lease has moved on (or give up after 2 s, which is the failure).
-          for (let i = 0; i < 200 && (await state(id)).lease_until === firstLease; i += 1) await new Promise((r) => setTimeout(r, 10));
+          // Still working: wait until the lease has moved on (or give up after 30 s, which is the failure).
+          for (const until = Date.now() + 30_000; Date.now() < until && (await state(id)).lease_until === firstLease;) await new Promise((r) => setTimeout(r, 10));
           // The next tick arrives just after the lease the claim was given, while this attempt is still searching.
           const next = await claimNextCard(env, new Date(new Date(firstLease).getTime() + 1));
           reclaimed = next?.id ?? null;

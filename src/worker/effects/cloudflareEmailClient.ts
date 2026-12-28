@@ -103,6 +103,7 @@ export async function sendViaCloudflare(
   // the array form is spread because the payload's is readonly and the platform's type is not.
   const to: string | string[] = typeof payload.to === "string" ? payload.to : [...payload.to];
   const cc = [...(payload.cc ?? [])];
+  // Once handed to the binding, a throw cannot prove it did not go.
   const result = await email.send({
     to,
     ...(cc.length ? { cc } : {}),
@@ -120,7 +121,9 @@ export async function sendViaCloudflare(
      * `shared/email/thread.ts` writes those two and nothing else.
      */
     ...(payload.headers && Object.keys(payload.headers).length > 0 ? { headers: payload.headers } : {}),
-  } as Parameters<SendEmailBinding["send"]>[0]);
+  } as Parameters<SendEmailBinding["send"]>[0]).catch((err: unknown) => {
+    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { unknownOutcome: true });
+  });
 
   // The real message id, straight from the platform. It is what makes the receipt checkable against
   // Cloudflare's own delivery log rather than merely our claim that we sent something.

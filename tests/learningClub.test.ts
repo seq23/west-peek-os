@@ -1,6 +1,6 @@
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
 import { contactsAreChecked } from "./helpers/namedContacts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
@@ -49,6 +49,9 @@ import {
 } from "../src/worker/services/learningClub";
 import { sweepOnce } from "../src/worker/services/workSweep";
 import { brandPitchProblems, clubWhen, renderBrandPitch, renderInternalOnePager, type TlcClubView, type TlcInternalView } from "../src/shared/tlc/pitch";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 
 /**
  * THE LEARNING CLUB (owner-approved 22 Oct 2026), proven offline. What has to be true: the owner's
@@ -209,7 +212,7 @@ describe("the rules, pure", () => {
 
   it("keeps the send gate shut until both approvals OF THE CURRENT CONTENT, the switch and her Outside email list", () => {
     const h = { pitch: "a".repeat(64), playbook: "b".repeat(64) };
-    const approved = { pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook };
+    const approved = { pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook, brand_send_resume_at: "2026-01-01T00:00:00Z" };
     const notOnList = { allowed: false, code: "NOT_ON_LIST", reason: "TLC brand sales is not on your Outside email list." };
     const onList = { allowed: true, code: "ALLOWED", reason: "TLC brand sales is on your Outside email list." };
     expect(brandSendGate({}, notOnList, h).open).toBe(false);
@@ -224,7 +227,7 @@ describe("the rules, pure", () => {
     expect(brandSendGate({ ...approved }, onList, h).reasons).toEqual(["the TLC brand-send switch is off"]);
     expect(brandSendGate({ brand_send: "on", ...approved }, onList, h)).toEqual({ open: true, reasons: [], outside_email_allowed: true });
     // The old time-stamped approvals predate the content: they are not approvals.
-    expect(brandSendGate({ brand_send: "on", onepager_mock_approved_at: "2026-10-22T19:34:00Z", playbook_approved_at: "x" }, onList, h).reasons).toEqual([
+    expect(brandSendGate({ brand_send: "on", brand_send_resume_at: "2026-01-01T00:00:00Z", onepager_mock_approved_at: "2026-10-22T19:34:00Z", playbook_approved_at: "x" }, onList, h).reasons).toEqual([
       "the owner has not approved the brand pitch",
       "the owner has not approved the sales playbook",
     ]);

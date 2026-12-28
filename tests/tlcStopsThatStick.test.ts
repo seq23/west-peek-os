@@ -6,7 +6,11 @@ import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
 import { contentHashes, DRIP_PASS_WALL_MS, fileDraft, runDrip, runTlcDaily, type TlcDealRow } from "../src/worker/services/learningClub";
 import { killDraft } from "../src/worker/services/tlcOutreach";
+import { buildRoundup } from "../src/worker/services/tlcRoundup";
 import type { NameDeps } from "../src/worker/services/tlcNamedPerson";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 // Her "approved" is read by the stand-in model, as in tlcBrandReply.test.ts.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -23,6 +27,8 @@ const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", pr
 const mailbox = gmailReadStub({ sentMail: true });
 
 let mailDown = false;
+/** What Gmail does with a send: takes it, takes it and the reply is lost, takes it and answers 500, or refuses it. */
+let gmail: "ok" | "lost" | 500 | 400 = "ok";
 const people: string[] = [];
 const yes: NameDeps = { person: async (_e, i) => { people.push(i.name); return !/team/i.test(i.name); }, page: async () => "Partnerships: Maya Chen maya@brand.example, Rhode Team team@brand.example" };
 const drip = (now = NOW, names: NameDeps = yes) => runDrip(env, now, "west-peek", { ...DRIP_DEPS, mailbox: null, names });
@@ -35,8 +41,11 @@ beforeAll(() => {
     if (u.startsWith("https://api.neverbounce.com/")) return Response.json({ status: "success", result: "valid" });
     if (u === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "ya29.test" });
     if (u.endsWith("/messages/send")) {
+      if (gmail === 400) return new Response("bad request", { status: 400 });
       const raw = Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString();
       sends.push({ to: /^To: (.*)$/m.exec(raw)?.[1] ?? "", subject: /^Subject: (.*)$/m.exec(raw)?.[1] ?? "", text: raw });
+      if (gmail === "lost") throw new TypeError("network connection lost");
+      if (gmail === 500) return new Response("server error", { status: 500 });
       return Response.json({ id: `gm_${sends.length}` });
     }
     if (u.includes("api.resend.com")) {
@@ -61,6 +70,7 @@ beforeEach(async () => {
   }
   sends.length = 0;
   mailDown = false;
+  gmail = "ok";
   people.length = 0;
 });
 afterEach(async () => { await disposeTestDb(t); });
@@ -149,5 +159,92 @@ describe("one approved email, one send", () => {
     expect((await msg("dailyco", 0))!.state).toBe("AWAITING_APPROVAL");
     await drip();
     expect(toBrands().map((s) => s.to)).toEqual(["maya@brand.example"]);
+  });
+});
+
+/*
+ * A LOST REPLY IS NEVER A REASON TO SEND AGAIN (28 Dec 2026). The mail service may have taken the message, so the row
+ * is parked for a person to check the Sent mail: no second copy, no second approval card.
+ */
+describe("a send whose answer was lost is parked, never sent or drafted again", () => {
+  const cards = () => one("SELECT (SELECT COUNT(*) FROM external_effect_request) AS requests, (SELECT COUNT(*) FROM approval_card) AS cards");
+
+  for (const answer of ["lost", 500] as const) {
+    it(`Gmail's answer is ${answer}: one send, no new card, and the roundup says check Sent`, async () => {
+      const id = await approvedEmail("lostco");
+      const before = await cards();
+      gmail = answer;
+      await drip();
+      gmail = "ok";
+      await drip(at(0.1));
+      await drip(at(10));
+      expect(toBrands()).toHaveLength(1);
+      expect(await cards()).toEqual(before);
+      const m = (await msg("lostco", 0))!;
+      expect(m).toMatchObject({ id, state: "HELD" });
+      expect(m.held_reason).toMatch(/^Send unconfirmed: check the Sent mail/);
+      const said = JSON.stringify(await buildRoundup(env, at(0.1)));
+      expect(said).toContain("may or may not have gone");
+      expect(said).not.toContain("did not send");
+    });
+  }
+
+  it("a clear refusal by the mail service may still be drafted again, and waits for a new yes", async () => {
+    await approvedEmail("refusedco");
+    const before = (await msg("refusedco", 0))!;
+    const filed = await cards();
+    gmail = 400;
+    await drip();
+    // The same pass writes it again on a new card; the refusal stays on the record.
+    const m = (await msg("refusedco", 0))!;
+    expect(m.state).toBe("AWAITING_APPROVAL");
+    expect(m.effect_request_id).not.toBe(before.effect_request_id);
+    expect(m.approval_card_id).not.toBe(before.approval_card_id);
+    expect(await cards()).not.toEqual(filed);
+    const failed = await one<{ payload_json: string }>("SELECT payload_json FROM event_record WHERE event_type = 'effect.failed' AND object_id = ?1", before.effect_request_id);
+    expect(failed!.payload_json).toContain("HTTP 400");
+    // The refused request keeps its attempt: nothing was handed to anyone.
+    expect(await one("SELECT state FROM external_effect_request WHERE id = ?1", before.effect_request_id)).toEqual({ state: "FAILED" });
+    // The new card has no yes yet, so another pass sends nothing.
+    gmail = "ok";
+    await drip(at(0.1));
+    expect((await msg("refusedco", 0))!.state).toBe("AWAITING_APPROVAL");
+    expect(toBrands()).toEqual([]);
+    // What the roundup says while a refused row has not been written again yet.
+    await run("UPDATE tlc_drip_message SET state = 'FAILED', held_reason = 'Gmail refused it: HTTP 400' WHERE id = ?1", m.id);
+    expect(JSON.stringify(await buildRoundup(env, NOW))).toContain("Wynn drafts them again for your approval");
+  });
+
+  it("a pass killed in the middle of a send leaves an email nothing sends again", async () => {
+    const id = await approvedEmail("midsend");
+    const m = (await msg("midsend", 0))!;
+    await run("UPDATE tlc_drip_message SET send_claimed_at = ?2 WHERE id = ?1", id, new Date(NOW.getTime() - DRIP_PASS_WALL_MS - 60_000).toISOString());
+    // What the door leaves behind when the Worker dies between the call to Gmail and its answer.
+    await run("UPDATE external_effect_request SET state = 'FAILED' WHERE id = ?1", m.effect_request_id);
+    await drip();
+    expect(toBrands()).toEqual([]);
+    expect((await msg("midsend", 0))!.held_reason).toMatch(/^Send unconfirmed/);
+  });
+
+  it("a pitch follow-up whose answer was lost says check Sent, and is not sent again", async () => {
+    await approvedEmail("pitchco");
+    const m = (await msg("pitchco", 0))!;
+    // The approved, unsent request becomes the pitch follow-up's own, so the send reaches the mail service.
+    await run("DELETE FROM tlc_drip_message WHERE id = ?1", m.id);
+    // A follow-up is a reply on the brand's conversation: it carries the thread and the message it answers.
+    for (const [table, key] of [["external_effect_request", "id"], ["tlc_approved_email", "request_id"]]) {
+      await run(`UPDATE ${table} SET payload_json = json_set(payload_json, '$.gmail_thread_id', 'th_pitch', '$.in_reply_to', 'first@brand.example') WHERE ${key} = ?1`, m.effect_request_id);
+    }
+    await run("UPDATE tlc_deal SET next_send_at = NULL WHERE id = 'pitchco'");
+    await insert("tlc_pitch_followup", { deal_id: "pitchco", subject: "s", body: "b", state: "AWAITING_APPROVAL", effect_request_id: m.effect_request_id, approval_card_id: m.approval_card_id });
+    gmail = "lost";
+    await drip();
+    gmail = "ok";
+    await drip(at(0.1));
+    expect(toBrands()).toHaveLength(1);
+    const f = await one<{ state: string; held_reason: string }>("SELECT state, held_reason FROM tlc_pitch_followup WHERE deal_id = 'pitchco'");
+    expect(f!.state).toBe("FAILED");
+    expect(f!.held_reason).toMatch(/^Send unconfirmed: check the Sent mail/);
+    expect(JSON.stringify(await buildRoundup(env, at(0.1)))).toContain("may or may not have gone");
   });
 });

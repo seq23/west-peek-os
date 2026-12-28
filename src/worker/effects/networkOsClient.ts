@@ -53,6 +53,18 @@ const SNAPSHOT_PATH = "/api/sheets/snapshot";
  */
 const INTAKE_PATH = "/api/intake/create";
 const TIMEOUT_MS = 15_000;
+/**
+ * A 429 is Google's per-minute Sheets read quota, passed on by Network OS. Its own retries are over
+ * in 2 s, so the pull waits long enough for the minute to roll: two more tries and no more.
+ */
+const RATE_LIMIT_DELAYS_MS = [20_000, 40_000];
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/** The far end's Retry-After in seconds, when it names one (bounded); otherwise ours. */
+function rateLimitDelay(res: Response, fallbackMs: number): number {
+  const seconds = Number(res.headers.get("retry-after") ?? "");
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_AFTER_MS) : fallbackMs;
+}
 
 /** Tabs Network OS returns. Only the ones West Peek OS has a use for are mapped. */
 export interface NetworkSnapshot {
@@ -174,15 +186,17 @@ export async function probeNetworkOs(env: Env, fetchImpl: typeof fetch = fetch):
  * unconfigured and unreachable are both normal states the adapter records as a receipt, not
  * exceptions to bubble up.
  */
-export async function pullSnapshot(env: Env, fetchImpl: typeof fetch = fetch, opts: { since?: string | null } = {}): Promise<NetworkPullResult> {
+export async function pullSnapshot(env: Env, fetchImpl: typeof fetch = fetch, opts: { since?: string | null; sleep?: (ms: number) => Promise<unknown> } = {}): Promise<NetworkPullResult> {
   const blocked = networkOsBlockedReason(env);
   if (blocked) return { ok: false, snapshot: null, detail: blocked, source: null };
 
   const base = env.WP_OS_NETWORK_OS_BASE_URL!.replace(/\/+$/, "");
   const session = await mintSession(env.WP_OS_NETWORK_OS_SESSION_SECRET!, env.WP_OS_NETWORK_OS_USER_EMAIL!);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const sleep = opts.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  // One timer per attempt: the wait between tries is not Network OS failing to answer.
+  let controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     // fresh=1 so a sync reads current state rather than Network OS's 45-second snapshot cache;
     // a sync receipt recording stale rows would be worse than a slower call.
@@ -193,11 +207,21 @@ export async function pullSnapshot(env: Env, fetchImpl: typeof fetch = fetch, op
     // every fifteen minutes to learn nothing is new — 107 ms of CPU (15 Sep 2026). With `since`,
     // Network OS keeps the rows updated at or after it; a quiet quarter-hour is a few bytes.
     const since = opts.since ? `&since=${encodeURIComponent(opts.since)}` : "";
-    const res = await fetchImpl(`${base}${SNAPSHOT_PATH}?fresh=1&tabs=contacts,relationship_touches${since}`, {
+    const request = () => fetchImpl(`${base}${SNAPSHOT_PATH}?fresh=1&tabs=contacts,relationship_touches${since}`, {
       method: "GET",
       headers: { cookie: `wpn_session=${session}`, accept: "application/json" },
       signal: controller.signal,
     });
+    let res = await request();
+    for (const delay of RATE_LIMIT_DELAYS_MS) {
+      if (res.status !== 429) break;
+      clearTimeout(timer);
+      await res.body?.cancel().catch(() => undefined);
+      await sleep(rateLimitDelay(res, delay));
+      controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      res = await request();
+    }
 
     if (res.status === 401) {
       return {

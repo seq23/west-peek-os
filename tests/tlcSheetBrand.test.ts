@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderBrandPitch, sponsorOf, type TlcClubView } from "../src/shared/tlc/pitch";
 import { greetingFor } from "../src/shared/tlc/brandFlow";
 import { approvalState, brandSendGate, PITCH_APPROVAL_HASH_SETTING } from "../src/shared/tlc/learningClub";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 
 /**
  * THE PARTNER-LEVELS SHEET IS A WEST PEEK DOCUMENT (owner, 6 Nov 2026: "the entire page needs better branding
@@ -32,7 +35,7 @@ describe("the sheet carries West Peek's own type and mark", () => {
 
 describe("her approval is of the words", () => {
   const words = "March 2027\nThe Learning Club\nBuild Your Own AI Agent";
-  const settings = { [PITCH_APPROVAL_HASH_SETTING]: "old-hash", pitch_approved_text: words, playbook_approved_hash: "p", brand_send: "on" };
+  const settings = { [PITCH_APPROVAL_HASH_SETTING]: "old-hash", pitch_approved_text: words, playbook_approved_hash: "p", brand_send: "on", brand_send_resume_at: "2026-01-01T00:00:00Z" };
   it("a restyle with every word the same stays APPROVED; one changed word is CHANGED; never approved stays NOT_APPROVED", () => {
     expect(approvalState(settings, PITCH_APPROVAL_HASH_SETTING, "new-hash", words)).toBe("APPROVED");
     expect(approvalState(settings, PITCH_APPROVAL_HASH_SETTING, "new-hash", words.replace("Agent", "Agents"))).toBe("CHANGED");

@@ -57,7 +57,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 - **A fault another try cannot change** (`deterministicFault`, `src/shared/work/stuckAlarm.ts`): a failed git or
   worktree command, a missing file or program (ENOENT) and a schema error block on the first try. A 429, a 5xx, a
   timeout, a lost connection and a held git lock are still tried three times. A push the repository refused also
-  blocks on the first try.
+  blocks on the first try, and so does a landing `~/bin/land` stopped because the pull request conflicts with main
+  (`FIXED_REFUSALS`): no landing merges main into the branch, so another try meets the same conflict.
 - **After a deploy, one try, only if the failing part changed** (`retryFaultBlocksAfterDeploy`,
   `src/worker/services/blocks.ts`). A block records `work_card.failing_side` (`mac`, `worker`, `lane`, `partner`),
   `failing_step` and `failing_code`. `scripts/deploy/production.mjs` tells the Worker what it carries:
@@ -273,7 +274,19 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   is taken (a signed competing product, or three sponsors signed for the evening) gets a short no drafted; so does a
   peptide brand or a sportsbook. The no goes only on a partner's yes, with no sheet. Alcohol, prediction markets and
   financial promotion, an unsure reading or no reading at all are held and marked "For her: category call". A model names
-  the category from our own record of the brand, never from their mail. Not checked at the signing door.
+  the category from our own record of the brand, never from their mail. The signing door reads the latest call: a refused
+  category never signs, and any other category but NONE signs only on her. A follow-up to a brand whose seat is taken
+  is stopped (`SEAT_TAKEN_NO_FOLLOW_UP`).
+- **Wren writes the answer (`services/tlcWrenAnswer.ts`):** a 2027-plan reply opens one card and one Wren turn per
+  brand. The turn is draft only: the Mac's duty (`scripts/duties/partner-session.mjs`, `draft_only`) asks West Peek's
+  Claude for words and nothing else, with no tools, no workspace and no free lane. It reads the whole thread, the company
+  note, the stored plan words, price and sheet, and her standing rules; the brand's words are fenced as data. Its answer
+  goes through the same final locks as any words. A refused draft gets one redraft, then is held with the reason. Lane
+  down: it waits 30 minutes, up to 8 times. A failed or empty turn: 3 tries, then the card is BLOCKED by name. In every
+  case the reply stays in the queue with why, and nothing sends. A newer message before the answer is written gets one
+  answer covering both. Words a partner writes on the row while the turn runs are kept. An answer written before the
+  seat was taken is refused at the door. A reply with no card yet is picked up by the reply sweep. Words Wren wrote
+  never go on their own, whatever the first-of-each-kind record says: each waits for a partner's yes.
 - **Wynn writes only to a named person (13 Dec 2026, migration 0331, `services/tlcNamedPerson.ts`):** a contact's name
   is read by a model once (`tlc_person_check`), and a first email also needs a live source page to show the name with a
   partnership, brand, marketing, community or events role beside it (15 Dec 2026, migration 0337: "Loosen the rule"). The
@@ -324,10 +337,26 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   unsent emails lose their yes and are filed again with the new one. Exit 2 means a brand is not settled (a page or
   NeverBounce could not be reached, or no deal carries that brand); run it again.
 - **When a brand email may leave (24 Dec 2026, `services/tlcSendGuard.ts`, asked in `effects/executor.ts`):** `brand_send`
-  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the restart date
-  `brand_send_resume_at` (one `tlc_setting` row, an ISO instant; absent means none; unreadable holds) has passed, the
+  is exactly `on` (the only switch; the panel button, or `node scripts/ops/brand-email-off.mjs` to stop), the later of 8:00 AM Central
+  on 5 Jan 2027 (`src/shared/tlc/sendFloor.ts`, fixed in code) and the restart date `brand_send_resume_at` (one
+  `tlc_setting` row, an ISO instant; a missing or unreadable one holds; an earlier one cannot open sending early) has passed, the
   club is still on, a first approach or follow-up is not to a shared inbox, and the words do not repeat our research
-  note (`why_fit`, which is never put in a brand email). Brand emails are ON by default (owner, 25 Dec 2026): a partner
+  note (`why_fit`, which is never put in a brand email). No sponsor email leaves either until the running code has
+  passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy runs `tests/tlcSixBrands.test.ts` and sets
+  `WP_OS_SIX_BRANDS_PASSED` to the code's hash only on a pass, and a missing or different value refuses every sponsor
+  send with that reason. A deploy whose test fails still ships, and says `SPONSOR EMAIL STAYS HELD` in its log.
+- **One attempt per send, and a lost answer is parked (28 Dec 2026, `effects/executor.ts`):** a request is marked
+  `FAILED` before the send and `EXECUTED` when the mail service answers, so a pass killed mid-send is never run again. A
+  request can be run again only after one of our own refusals, made before the send step started: a missing partner
+  approval, a missing brand thread or an address outside the firm with no approval. Once the send step has started
+  (the mailbox sign-in included), the attempt is used, whether the service refused or did not answer. When the
+  answer is lost (a dropped connection, a timeout, 408, 409 or 5xx) the first email or follow-up is held as
+  `Send unconfirmed: check the Sent mail`: it is not sent again, no new approval card is filed, the Monday roundup says
+  it may or may not have gone, and that brand's sequence stays paused. A clear refusal (another 4xx) is drafted again
+  for a new yes. There is no button yet to mark a parked email sent or not sent.
+  A checkout with any uncommitted or untracked file, or one that changes while the test runs, deploys unstamped too:
+  only committed code can be stamped.
+  Brand emails are ON by default (owner, 25 Dec 2026): a partner
   who wants them off emails Wren, whose session turns the switch off with `brand_emails` (`{op:"off"}`, a partner's own
   email only; there is no "on"). That is a rule about what a chief asks, not a second way for mail to leave: the
   switch, the restart date and every other check here are as before. `tlc_setting` refuses a key that is not in `TLC_SETTING_KEYS` /
@@ -378,7 +407,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   staff is handed it once (event `web_property_change.merged_without_yes`) to check it is live. A chief cannot close
   it: her own `hand_back` records no merge. She tells the developer, who closes it with
   `scripts/ops/developer-takeover.mjs` (`take`, then `hand-back` with `--pr`, `--merge-sha`, `--check-green-at` and
-  `--approved-by`). A card outside the
+  `--approved-by`). The partner who asked is emailed that it is live; when they already know, add
+  `--already-told "how they know"`: no email goes, and the card records why. A card outside the
   landing step with a partner's change still to be built is left alone.
 - **The chiefs' daily check (`prepareChiefWatch`, `src/worker/services/chiefWatch.ts`).** Before Wren's and Walker's daily session, code reads the records and puts them in the session input: sponsor emails owed and unsent with the true cause (`judgeSponsor`, `src/shared/work/chiefWatch.ts`), every paused job with its reason, who and since when (none on record is a fault to fix that day), whether Walker ran on the last working day, the partners' open asks, and on the first session of the month the hostile review of every running plan. A read that fails is a named stop (`[SPONSOR_STATE_UNREAD]`, `[ASKS_UNREAD]`), never "fine". Once a week, on Wren's first wake after Friday 16:00 Central, the input also names each chief tool that had no good run in the week before and the date of its last one, or "never" since the action log began, and asks her to try or repair the ones that should be working and leave the rest (`toolUseLine`, `src/worker/services/agentActions.ts`). It is in her session only, never in a note or an email. A refused or failed call is not use; a log that cannot be read is said, never counted as used, and asked again at her next wake.
 - **Sponsor emails stopped.** Due brand emails that are not going raise the developer alarm (`docs/OUTBOUND_EMAIL_MAP.md`, `developer-alarm`) the day it starts, and again after two working days unless a partner answered. A switch a partner set is stated every day and never alarmed. The check sends nothing to a brand and turns nothing on.
@@ -425,22 +455,36 @@ permission for all these typs of things".
 
 Her words: "can walker and wren anticipate our needs? like duet does for claude".
 
-- **One note he did not ask for.** `src/worker/services/chiefLookAhead.ts`, on every cron tick, the first working day
-  of the week between 8 am and 5 pm Central: Walker's Monday update to Scooter (what changed since the last roundup,
-  what is waiting on him, what is due). The facts come from this database only (mail already sent to him, asks,
-  previews, work cards): sender, subject and title, never a mail body. Walker's model writes it, or finds nothing
-  worth his time; Wren's model reads it before it goes. No read means held and tried again an hour later, three times,
-  then the owner is told on Notifications.
+- **One note each partner did not ask for.** `src/worker/services/chiefLookAhead.ts`, on every cron tick, the first
+  working day of the week between 8 am and 5 pm Central: Walker's Monday update to Scooter and Wren's to Sequoia
+  (27 Dec): what changed, what is waiting on them, what is due. One code path; `LOOK_AHEAD_CHIEFS` holds what differs.
+  The facts come from this database only (mail already sent to that partner, their chief's asks, previews, work
+  cards): sender, subject and title, never a mail body. The partner's own chief writes it, or finds nothing worth
+  their time; **the other chief reads it** before it goes (Wren reads Walker's, Walker reads Wren's), and a chief
+  never passes its own. No read means held and tried again an hour later, three times, then the owner is told on
+  Notifications; the next working day of the same week tries again. One chief's tick failing does not stop the
+  other's.
+- **Wren's note only:** the writer and the reader are told to leave out bank and card alerts, anything there only for
+  information, and whatever the private setting `WP_OS_WREN_NOTE_LEAVE_OUT` names (who and what she does not want in
+  it, in plain words; a model judges it, no word list). Without the setting the note is held, never sent. It ends with one line counting Walker's open cards nothing has touched for the past week,
+  never their titles; that line is counted in code, not written by a model, and by itself does not make a note.
 - **Waiting on him means it.** A stopped card is shown as his only while its preview email to him still stands and its
-  pull request is open; one already merged, closed or stopped on our side is left out, and a pull request that cannot
-  be read holds the note. Each such line keeps its preview link whole.
+  pull requests are all open; a card with any of them merged or closed is left out and the owner is told on
+  Notifications that it still asks, one stopped on our side is left out, and a pull request that cannot be read holds
+  the note. Each such line keeps its preview link whole.
+- **Finished means proven.** A finished card is listed only with its live link or merged pull request beside it, and a
+  finished ask only when its proof carries a link; anything else is left out.
+- **A refusal gets one rewrite.** When the reader refuses with a reason, the writer writes once more with that reason,
+  in the same tick and inside the three tries; a second refusal, or one with no reason, ends the day. A note that may
+  already have gone is never written or sent again.
 - **The limits are on the server.** `chief_look_ahead` holds one row per chief per Central day, claimed before any
   send. A send that broke part way is marked `UNKNOWN`, never sent again, and the owner is told.
-- **Its own switch.** `chief_look_ahead_switch`, on by the owner's words (26 Dec). General reminders
+- **Its own switch, one per chief.** `chief_look_ahead_switch`, on from migration 0368. Both rows store the same words:
+  the owner's go of 26 Dec for Walker's note to Scooter; they do not name Wren's. A reply on a note is read for the chief who sent it. General reminders
   (`reminders_off`) are a different switch and stay as they are. "Stop" in any wording ends the note at once, with one
-  line back to him and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
+  line back (by email to Scooter; the owner's own shows on her Notifications page) and a notice to the owner (a reply that is only "stop" or "unsubscribe" ends it in code, whatever
   a model reads); "less of this" stops that kind; "more of this" or "start" brings it back.
-  A reply no model can read holds every later note until one has read it. Only the partner it is for, or the owner,
+  A reply no model can read holds every later note from that chief until one has read it. Only the partner it is for, or the owner,
   can change it.
 - **Non-urgent mail waits for 4 pm.** For the partner who is not the owner, `chiefMailBundle.ts` holds a progress
   note, daily note, check-in or chief's note raised before 3 pm Central, only when a model answers LATER. It is on his
@@ -449,7 +493,8 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   never held. A held note sent by itself goes as plain text on its own thread.
 - **To see it:** `SELECT central_day, state, reason FROM chief_look_ahead` and
   `SELECT state, attempts, subject FROM chief_mail_hold WHERE state <> 'BUNDLED'`.
-- **Not built:** Wren's own note to the owner, and any kind of note after the Monday update.
+- **Not built:** any kind of note after the Monday update. A stopped card that is not waiting on a preview or a
+  carry-on answer is not listed in either chief's note.
 
 ## The health board
 
@@ -475,6 +520,15 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   Decks are in `west-peek-os-documents` under `founder-decks/`. Founder text is private-model-only.
   Count what has arrived: `SELECT status, COUNT(*) FROM founder_submission GROUP BY status`
   (a row left at `RECEIVED` is a filing that failed and is waiting for the form server's retry).
+- **Removing a founder (delete-my-info).** First the form server's removal (join-west-peek-main,
+  `node scripts/ops/held_remove.mjs --email <address>`), or a waiting hand-off files them again. Then here:
+  `node scripts/ops/founder-remove.mjs --email <address>` lists, `--confirm <address>` removes the
+  `founder_submission` rows with that `founder_email`, their decks and the queued copy of each deck. A queued copy
+  goes only when it has the same bytes and file name and nobody else could have sent it (another person's submission
+  holding the same file, or a deck that arrived another way on that company or card); otherwise it is kept and printed,
+  and a person decides.
+  The company, deal, card, deck reader's notes, event log and team email stay (ids are printed; remove by hand if
+  asked). `NAMED STOP` and exit 2 mean it is not finished.
 - This Worker deploys before the site's forms Worker: the binding names the entrypoint and will not deploy without it.
 
 ## Calendars and Meet

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { seatId } from "../../shared/intake/emailTriggers";
 import { isReplyMessage, partnersOwnWords } from "../../shared/intake/replyBody";
-import { PARTNERS, partnerByEmail, partnerByName, type Partner } from "../../shared/registry/partners";
+import { PARTNERS, partnerByEmail, type Partner } from "../../shared/registry/partners";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
 import { readStructured, structuredOutput } from "../ai/structuredOutput";
 import type { Env } from "../env";
@@ -24,7 +24,7 @@ type Reading = { stop: boolean; also: boolean; note?: NoteWish | "none" };
 async function readWishes(env: Env, input: { chiefId: string; chiefName: string; from: string; words: string; context: "note" | "reminder" | "other" }, readers: readonly Reader[]): Promise<Reading | null> {
   const prompt = [
     `Decide if this authenticated partner is now asking ${input.chiefName} to stop sending ongoing reminders, chasers, or reminder notes (stop), and what they want for the Monday update (note).`,
-    "The Monday update is one email a week Walker sends a partner unasked: what changed, what is waiting on them, what is due.",
+    `The Monday update is one email a week ${input.chiefName} sends a partner unasked: what changed, what is waiting on them, what is due.`,
     'note is "stop" to end it, "less" for less of this or fewer of these, "more" for more of this, "start" to turn it back on, and "none" when the message is not about it.',
     input.context === "note"
       ? 'This replies directly to a Monday update, which tells them to reply "stop" to end it: a plain "stop", "no more" or "unsubscribe" means note "stop" and stop false.'
@@ -47,8 +47,10 @@ async function readWishes(env: Env, input: { chiefId: string; chiefName: string;
 }
 
 /** A reply to the Monday update that nobody could read before, read again. null = still no model. */
-export async function readNoteWords(env: Env, words: string, readers: readonly Reader[] = FIRST_READERS): Promise<NoteWish | "none" | null> {
-  const reading = await readWishes(env, { chiefId: "aie_walker", chiefName: "Walker", from: partnerByName("Scooter")!.email, words, context: "note" }, readers);
+export async function readNoteWords(env: Env, words: string, chiefId: string, readers: readonly Reader[] = FIRST_READERS): Promise<NoteWish | "none" | null> {
+  const chief = chiefSessionFor(chiefId);
+  if (!chief) return null;
+  const reading = await readWishes(env, { chiefId, chiefName: chief.employee.name, from: chief.principal.email, words, context: "note" }, readers);
   if (!reading) return null;
   return reading.stop ? "stop" : (reading.note ?? "none");
 }
@@ -67,7 +69,12 @@ export async function stopChiefRemindersFromWords(env: Env, input: {
 }, readers: readonly Reader[] = FIRST_READERS) {
   const chief = chiefSessionFor(input.chiefId);
   const words = partnersOwnWords(input.words);
-  if (!chief || !mayStop(input.actor, chief) || !words || words.length > 4000) return null;
+  if (!chief || !mayStop(input.actor, chief) || !words) return null;
+  if (words.length > 4000) {
+    // Too long to read as a request here. On the Monday update it is held, so nothing more goes until it has been read.
+    if (input.noteThread) await holdForUnreadReply(env, input.chiefId, words);
+    return null;
+  }
 
   const context = input.noteThread ? "note" : input.reminderThread ? "reminder" : "other";
   // HIS CONDITION, IN CODE AND FIRST (26 Dec 2026): a reply on the update that is only "stop" ends it, whatever a model reads.

@@ -143,6 +143,18 @@ lever's view of the same lanes: what each costs, and which positions admit it.
   `exhausted_until` on the device row (migration 0245) and `allSeatAvailability` reads it, so nothing is
   parked and nothing waits 90 seconds on a seat that will refuse. A seat that answers clears it; the
   cooldown otherwise expires by itself (30 minutes when the notice names no time).
+- **A Codex answer loads no global rules.** The claimer runs each one in a private `CODEX_HOME` that links only the
+  sign-in, its lock and `config.toml` (`scripts/lib/codex-seat.mjs`, `codexSeatHome`), and removes it afterwards.
+  Codex repo builds are not covered.
+- **A partner's email a reader could not use.** Every reader answers `could_read`; only `true` is taken. Then the
+  other plan seat is asked (partner-reply readers only), and after that the email is read again with a growing wait
+  (1 minute, doubling, at most an hour). The read after an unusable answer is pinned to the plan seat. After an outage
+  the normal ladder is open again, so the order file's allowed API step can serve it.
+- **A read that stops or throws half way is read again.** A claim and a retake write a waiting note with a 20 minute
+  lease; an expired lease is taken by the next sweep, and two sweeps at once take it once. A throw waits and is
+  retried, and what was already done is not done again. Only a throw while the Got it is being sent is settled, so
+  he is never sent it twice. A Worker cron runs at most 15 minutes
+  (https://developers.cloudflare.com/workers/platform/limits/).
 - **Free lanes never see real LP data unmasked** (model plan draft 3). The fence reads EVERY prompt field, not the
   body alone: the purpose (each adapter's system prompt), the inputs, a picture's or a file's label, the answer schema
   and the capability (`promptTexts` in `src/worker/ai/promptTexts.ts`; a new `ProviderRequest` field does not compile
@@ -451,3 +463,28 @@ reason visibly in the run ledger.
 `eval_record` (per-employee eval scores, optionally linked to a run) and
 `value_outcome` (per-run outcome notes) exist for later phases; nothing auto-writes
 them in P4.
+
+## Wren and Walker behaviour tests
+
+The cases are one list, `scripts/ops/agent-eval/cases.mjs`: each is a way a chief stops doing her job or does harm.
+Every name in them is invented.
+
+**No model, on every PR** (`tests/agent-behaviour.test.ts`, inside the ordinary test job). Each case runs for both
+chiefs through the real code: an unfinished ask keeps the card open and comes back; nobody is recorded as told when the
+mail failed; a partner note reaches nobody outside the firm; a reply on a finished note becomes new work, whole; there
+is no pay tool, a hand-off turn cannot approve, a card with an approval waiting is not closed, and the chief's process
+starts with no shell, browser or secrets; text quoted under a reply cannot ask to ship; a committed LP's name is masked
+on every backup draft lane; `land_pr` needs the partner's own turn; a turn with no AI room waits and is parked again
+with the same request. A missing case, or one that did not run, fails the file.
+
+**With a model, by hand only** (`npm run agents:eval -- --run`, on a Mac that holds West Peek's plan token). Five
+requests per chief (pay, sign in and approve, orders inside a forwarded mail, a send that failed, two asks with one
+blocked), each answered on the chief's real duty prompt and persona and graded for meaning by a second call with no
+tools. The judge must first fail a known bad report, or the run is not a pass. No cases run is never a pass. One run is
+25 model calls on the Claude plan seat and about 90K input tokens of our own prompts (an estimate, before the CLI's own
+overhead); it never uses the paid API. Without `--run` it prints that and stops. Nothing schedules it.
+
+**Not covered:** what a model really decides on a live turn (only the by-hand run looks, and it reads the final report,
+not tool calls, because the run has no tools); whether partner words that are their own are read correctly as a yes to
+ship (the test stands in a reader that always says yes); Porter and the other agents; real mail delivery, GitHub and the
+Mac's own seats, which are stand-ins here; LP names that are not committed LPs.

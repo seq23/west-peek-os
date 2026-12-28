@@ -1,3 +1,4 @@
+import { SEND_UNCONFIRMED } from "../../shared/email/sendUnconfirmed";
 import { withBrandFooter } from "../../shared/tlc/brandFooter";
 import { FOLLOW_UPS_WAIT } from "../../shared/tlc/approvalEmail";
 import { HANDS_OFF_SETTING } from "../../shared/tlc/handsOff";
@@ -32,6 +33,7 @@ const dripRules = async (env: Env, firmScope: string): Promise<Array<{ code: str
 import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { TLC_BRAND_SALES_JOB } from "../../shared/policy/outsideEmail";
 import { companyQuiet, dealWords, firstEmailWait, isPlanDeal, planLoaded, WHY_FOLLOW_UP_WAITS, WHY_OLD_PLAN, takeBack, withdrawChangedWords } from "./tlcWords";
+import { seatFor } from "./tlcSeatHold";
 import { brandYesFloor, WHY_YES_TOO_OLD, yesTooOld } from "./tlcSendGuard";
 import { BrandThreadError, followUpThread, type BrandThreading, type ThreadFinder } from "./tlcBrandThread";
 import { outsideEmailAllowed } from "./outsideEmail";
@@ -875,6 +877,7 @@ export interface DripResult {
   work: Work;
 }
 /** Why a follow-up that came due after the sequence's window never goes (the held_reason on its row). */
+export const SEAT_TAKEN_NO_FOLLOW_UP = "that seat is taken, so no more follow-ups go";
 export const DRIP_PAST_DAY_14 = "past day 14 of the sequence: no follow-up goes after it";
 const emptyDrip = (): DripResult => ({ work: { owed: 0, done: 0 }, due: 0, held: 0, awaitingApproval: 0, sent: 0, gate: { open: false, reasons: [] }, newDrafts: [], sentBrands: [], waitingForAllowance: 0 });
 
@@ -1245,7 +1248,11 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
           await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET send_claimed_at = NULL WHERE id = ?1").bind(m.id).run();
           continue;
         }
-        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = ?3, held_reason = ?2 WHERE id = ?1").bind(m.id, err instanceof Error ? err.message.slice(0, 300) : "failed", code.startsWith("tlc_") ? "HELD" : "FAILED").run();
+        // A LOST ANSWER IS PARKED, NEVER REDRAFTED: the due search skips it, so no second card and no second copy.
+        // Anything that is not the door's own refusal is as unknown as a lost answer.
+        const unknown = !(err instanceof EffectError) || err.unknownOutcome;
+        const why = err instanceof Error ? err.message : "failed";
+        await env.WP_OS_DB.prepare("UPDATE tlc_drip_message SET state = ?3, held_reason = ?2 WHERE id = ?1").bind(m.id, (unknown ? `${SEND_UNCONFIRMED}: check the Sent mail before anything goes again (${why})` : why).slice(0, 300), unknown || code.startsWith("tlc_") ? "HELD" : "FAILED").run();
       }
     }
   }
@@ -1265,6 +1272,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
         AND e.status IN ('TOPIC_READY','GO','ESCALATED')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'AWAITING_APPROVAL')
         AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'HELD' AND m.held_reason LIKE 'KILLED:%')
+        AND NOT EXISTS (SELECT 1 FROM tlc_drip_message m WHERE m.deal_id = d.id AND m.step = d.drip_step AND m.state = 'HELD' AND m.held_reason LIKE '${SEND_UNCONFIRMED}%')
       ORDER BY e.month, d.next_send_at`,
   ).bind(firmScope, TLC_DRIP_DAYS.length, now.toISOString()).all<TlcDealRow>()).results ?? [];
   result.due = due.length;
@@ -1280,14 +1288,16 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       later += 1; continue;
     }
     // DAY 14, THEN NEVER AGAIN (owner, 6 Nov 2026): a follow-up whose window closed is never drafted; the sequence ends.
-    if (dripWindowClosed(deal.drip_step, deal.first_sent_at ?? null, now)) {
+    // A SEAT SOMEONE ELSE TOOK ends it too: no follow-up chases a brand for a place that is gone.
+    const seatGone = deal.drip_step > 0 && (await isPlanDeal(env, deal.id)) && (await seatFor(env, deal.id)) === "TAKEN";
+    if (seatGone || dripWindowClosed(deal.drip_step, deal.first_sent_at ?? null, now)) {
       // A DUE FOLLOW-UP NEVER VANISHES (13 Nov 2026): the first one that came due past day 14 lost its date and left
       // no record ("1 due, 0 sent, 0 awaiting approval, 0 HELD"). The HELD row says why it never went, and the date
       // is cleared only once that row exists (it also stops armOwnerFollowUps and retimeDrip arming it again).
       await env.WP_OS_DB.prepare(
         `INSERT INTO tlc_drip_message (id, deal_id, step, subject, body, state, held_reason) VALUES (?1, ?2, ?3, ?4, '', 'HELD', ?5)
          ON CONFLICT (deal_id, step) DO UPDATE SET held_reason = excluded.held_reason WHERE tlc_drip_message.state IN ('HELD','FAILED')`,
-      ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, `Email ${deal.drip_step + 1} of ${TLC_DRIP_DAYS.length}: not written`, DRIP_PAST_DAY_14).run();
+      ).bind(`tdm_${crypto.randomUUID()}`, deal.id, deal.drip_step, `Email ${deal.drip_step + 1} of ${TLC_DRIP_DAYS.length}: not written`, seatGone ? SEAT_TAKEN_NO_FOLLOW_UP : DRIP_PAST_DAY_14).run();
       await env.WP_OS_DB.prepare("UPDATE tlc_deal SET next_send_at = NULL, updated_at = ?2 WHERE id = ?1").bind(deal.id, now.toISOString()).run();
       result.held += 1;
       result.sequenceEnded = [...(result.sequenceEnded ?? []), brandDisplayName(deal.brand)];
@@ -1479,7 +1489,7 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
 
   // 3 · The pitch emails to brands that said yes: execute the approved ones, file the held ones.
   if (gate.open) {
-    const { executeExternalEffect } = await import("../effects/executor");
+    const { EffectError, executeExternalEffect } = await import("../effects/executor");
     const approvedPitch = (await env.WP_OS_DB.prepare(
       "SELECT f.deal_id, f.effect_request_id, f.approval_card_id, d.contact_email, a.decided_at FROM tlc_pitch_followup f JOIN approval_card a ON a.id = f.approval_card_id JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'AWAITING_APPROVAL' AND a.state = 'approved'",
     ).all<{ deal_id: string; effect_request_id: string; approval_card_id: string; contact_email: string; decided_at: string | null }>()).results ?? [];
@@ -1488,14 +1498,17 @@ export async function runDrip(env: Env, now: Date, firmScope = "west-peek", repl
       // The same rule as the sequence: an old yes is taken back here, and the loop below files a new card.
       if (pitchFloor !== null && yesTooOld(f.decided_at, pitchFloor)) { await takeBack(env, { pitch: f.deal_id }, f, WHY_YES_TOO_OLD, now); continue; }
       try {
-        await executeExternalEffect(approvedFor(env, f.approval_card_id, f.contact_email), wynn, f.effect_request_id, f.approval_card_id);
+        await executeExternalEffect(approvedFor(env, f.approval_card_id, f.contact_email), wynn, f.effect_request_id, f.approval_card_id)
+          .catch((err: unknown) => { if (!(err instanceof EffectError && err.code === "already_executed")) throw err; });
         await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'SENT', sent_at = ?2 WHERE deal_id = ?1").bind(f.deal_id, now.toISOString()).run();
         await env.WP_OS_DB.prepare("UPDATE tlc_deal SET yes_at = COALESCE(yes_at, ?2), updated_at = ?2 WHERE id = ?1").bind(f.deal_id, now.toISOString()).run();
         result.sent += 1;
       } catch (err) {
         const code = (err as { code?: string }).code;
         if (code === "tlc_sending_held" || code === "tlc_yes_too_old") continue;
-        await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'FAILED', held_reason = ?2 WHERE deal_id = ?1").bind(f.deal_id, err instanceof Error ? err.message.slice(0, 300) : "failed").run();
+        const why = err instanceof Error ? err.message : "failed";
+        const unknown = !(err instanceof EffectError) || err.unknownOutcome;
+        await env.WP_OS_DB.prepare("UPDATE tlc_pitch_followup SET state = 'FAILED', held_reason = ?2 WHERE deal_id = ?1").bind(f.deal_id, (unknown ? `${SEND_UNCONFIRMED}: check the Sent mail before anything goes again (${why})` : why).slice(0, 300)).run();
       }
     }
     const heldPitch = (await env.WP_OS_DB.prepare("SELECT f.*, d.contact_email, d.brand, d.event_id FROM tlc_pitch_followup f JOIN tlc_deal d ON d.id = f.deal_id WHERE f.state = 'HELD' AND d.stop_reason = 'REPLIED'").all<{ deal_id: string; subject: string; body: string; contact_email: string; brand: string; event_id: string }>()).results ?? [];
@@ -2927,7 +2940,7 @@ async function runDecision(env: Env, card: SweepCard, now: Date): Promise<TlcRun
     }
     const by = row.block_answered_by ?? "a partner";
     if (d.kind === "YES") {
-      const refusal = await signingRefusalFor(env, deal.id);
+      const refusal = await signingRefusalFor(env, deal.id, undefined, by);
       if (refusal) {
         const why = await blockCard(env, card, { reason: "a_question_for_you", trying: card.title, employee: "Wynn", detail: `I did not record that yes: ${refusal}. Reply "no", or change the other sponsor first.` });
         return { finished: false, blocked: true, progressed: false, detail: why };
@@ -3173,7 +3186,7 @@ export async function handleTlcDeal(ctx: RouteContext): Promise<Response> {
     if (problem) return json({ error: "bad_stage", detail: problem }, { status: 409 });
     // Before anything is written: a signing the plan refuses stops no other sponsor either.
     if (isSigned(p.stage)) {
-      const refusal = await signingRefusalFor(ctx.env, deal.id);
+      const refusal = await signingRefusalFor(ctx.env, deal.id, undefined, ctx.identity?.email);
       if (refusal) return json({ error: "sponsor_limit", detail: refusal }, { status: 409 });
     }
     // ONE FRONTIER-MODEL COMPANY PER CLUB: the first to say yes is seated; the others stop.

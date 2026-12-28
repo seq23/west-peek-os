@@ -16,6 +16,7 @@ type Decision = {
 };
 
 export function firstRead(o: {
+  could_read?: boolean;
   none?: boolean;
   asks?: string[];
   holds?: string[];
@@ -30,6 +31,7 @@ export function firstRead(o: {
 } = {}): string {
   const d = o.decision;
   return JSON.stringify({
+    could_read: o.could_read ?? true,
     none: o.none ?? false,
     asks: o.asks ?? [],
     holds: o.holds ?? [],
@@ -43,6 +45,7 @@ export function firstRead(o: {
 }
 
 export function replyIntent(o: {
+  could_read?: boolean;
   intent?: "CONTINUE" | "FIX" | "QUESTION" | "STOP" | "NOTHING";
   approval?: "APPROVED" | "PREVIEW" | "PUBLISH" | "FORCED" | "NONE";
   door?: "ANSWER" | "BUILD" | "ROUTE";
@@ -54,7 +57,7 @@ export function replyIntent(o: {
   sites?: string[];
   websiteJob?: string;
 } = {}): string {
-  return JSON.stringify({ intent: "CONTINUE", approval: "NONE", door: "ANSWER", seat: null, buildIn: null, changes: null, question: null, reason: "test", ...o });
+  return JSON.stringify({ could_read: true, intent: "CONTINUE", approval: "NONE", door: "ANSWER", seat: null, buildIn: null, changes: null, question: null, reason: "test", ...o });
 }
 
 export function questionAnswer(o: { confident: boolean; answer?: string | null; reason?: string; asks_where_it_stands?: boolean }): string {

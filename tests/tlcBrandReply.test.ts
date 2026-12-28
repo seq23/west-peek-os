@@ -13,6 +13,9 @@ import { ownUnsubscribeUrl } from "../src/shared/email/unsubscribe";
 import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { STOP_LINE } from "../src/worker/services/outsideStop";
 import { seeHeld } from "./helpers/ownerPage";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 // The send guard runs for real; one test steps past it to prove the executor's own owner check holds by itself.
@@ -28,6 +31,8 @@ vi.mock("../src/worker/services/tlcSendGuard", async (orig) => {
 let t: TestDb;
 let env: Env;
 const sends: Array<{ to: string; from: string; subject: string; text: string; inReplyTo: string; replyTo: string; files?: string[]; cc?: string; listUnsubscribe?: string; listUnsubscribePost?: string }> = [];
+/** An approval email's subject without the mark that says a yes sends an email outside. */
+const titleOf = (s: { subject: string }) => s.subject.replace("[ACTION: WILL SEND EXTERNAL EMAIL] ", "");
 seeHeld((n) => sends.push({ to: n.to, from: "", subject: n.subject, text: n.text, inReplyTo: "", replyTo: "" }));
 const SERVICE_ACCOUNT = JSON.stringify({ client_email: "sa@firm.iam.example", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
 const APPROVER = "owner.personal@example.test";
@@ -169,7 +174,10 @@ describe("a brand replied", () => {
     expect(drafts).toHaveLength(2);
     expect(new Set(drafts.map((d) => d.notice_ref)).size).toBe(2);
     for (const [k, d] of drafts.entries()) {
-      expect(sends[k]!.text).toContain(d.draft_body);
+      // The approval shows the email exactly as a yes sends it: the draft word for word, with their unsubscribe link.
+      const link = ownUnsubscribeUrl(sends[k]!.text);
+      expect(link).toBeDefined();
+      expect(sends[k]!.text).toContain(d.draft_body.replace("\n\n2055 Lombard", () => `\n\nUnsubscribe: ${link}\n\n2055 Lombard`));
       expect(d.draft_body).toMatch(/Sequoia Taylor\nWest Peek Ventures\nsequoia@westpeek\.ventures\n\n2055 Lombard St #471024, San Francisco, CA 94147$/);
     }
     // Send-once: the next passes send nothing more; her stage is untouched until she approves.
@@ -439,7 +447,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     const { sendReplyApprovals } = await import("../src/worker/services/tlcBrandReply");
     await sendReplyApprovals(e, MON);
     // One email per draft (owner, 7 Nov 2026): Sample Co's is its own.
-    const mine = sends.filter((x) => x.subject.startsWith("Sample Co "));
+    const mine = sends.filter((x) => titleOf(x).startsWith("Sample Co "));
     expect(mine).toHaveLength(1);
     const toHer = mine[0]!;
     expect(toHer.to).toBe("sequoia@westpeek.ventures");
@@ -487,9 +495,9 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     const renderPdf = async (html: string) => { rendered.push(html); return THREE_PAGES; };
     await take(e, "tld_edit", "Please send the materials", "edit@meadow.example", { samples: { renderPdf } });
     await sendReplyApprovals(e, MON);
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools ")).at(-1)!.files).toEqual([]);
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools ")).at(-1)!.text).toContain("Here's a short 3-page PDF");
-    const url = PREVIEW_URL.exec(sends.filter((x) => x.subject.startsWith("Meadow Tools ")).at(-1)!.text)![0];
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools ")).at(-1)!.files).toEqual([]);
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools ")).at(-1)!.text).toContain("Here's a short 3-page PDF");
+    const url = PREVIEW_URL.exec(sends.filter((x) => titleOf(x).startsWith("Meadow Tools ")).at(-1)!.text)![0];
     const note = "Replace the series with a practice lab and make the footer say Dates agreed together";
     let patch = { seriesHeading: "A practice lab", footer2: "Dates agreed together" };
     const writer = async (_e: Env, _actor: unknown, prompt: string) => {
@@ -510,13 +518,13 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(rendered).toHaveLength(0);
     expect(edited.pdf_r2_key).toBeNull();
     expect(await samplesAttachment(e, edited.id)).toBeNull();
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools "))).toHaveLength(1);
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools "))[0]!.files).toEqual([]);
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools "))[0]!.text).toContain("Here's the attached PDF with a practice lab.");
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools "))[0]!.text).not.toContain("/api/documents/");
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools "))).toHaveLength(1);
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools "))[0]!.files).toEqual([]);
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools "))[0]!.text).toContain("Here's the attached PDF with a practice lab.");
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools "))[0]!.text).not.toContain("/api/documents/");
     // The same link as before (one page per deal), with the latest change named in the email.
-    expect(PREVIEW_URL.exec(sends.filter((x) => x.subject.startsWith("Meadow Tools "))[0]!.text)![0]).toBe(url);
-    expect(sends.filter((x) => x.subject.startsWith("Meadow Tools "))[0]!.text).toContain('Last change: Changed the page 2 heading and the page 2 footer (your note: "Replace the series');
+    expect(PREVIEW_URL.exec(sends.filter((x) => titleOf(x).startsWith("Meadow Tools "))[0]!.text)![0]).toBe(url);
+    expect(sends.filter((x) => titleOf(x).startsWith("Meadow Tools "))[0]!.text).toContain('Last change: Changed the page 2 heading and the page 2 footer (your note: "Replace the series');
     let page = await (await openPreview(e, url)).text();
     expect(page).toContain("A practice lab");
     expect(page).toContain("Dates agreed together");
@@ -586,11 +594,11 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
       },
     });
     expect(drafted).toBe(true);
-    expect(sends.filter((x) => x.subject.startsWith("Sandstone Tools "))).toHaveLength(1);
-    expect(sends.filter((x) => x.subject.startsWith("Sandstone Tools "))[0]!.text).toContain("The edited Field practice PDF is attached.");
-    expect(sends.filter((x) => x.subject.startsWith("Sandstone Tools "))[0]!.files).toEqual([]);
-    expect(sends.filter((x) => x.subject.startsWith("Sandstone Tools "))[0]!.text).toMatch(PREVIEW_URL);
-    expect(await (await openPreview(e, PREVIEW_URL.exec(sends.filter((x) => x.subject.startsWith("Sandstone Tools "))[0]!.text)![0])).text()).toContain("Field practice");
+    expect(sends.filter((x) => titleOf(x).startsWith("Sandstone Tools "))).toHaveLength(1);
+    expect(sends.filter((x) => titleOf(x).startsWith("Sandstone Tools "))[0]!.text).toContain("The edited Field practice PDF is attached.");
+    expect(sends.filter((x) => titleOf(x).startsWith("Sandstone Tools "))[0]!.files).toEqual([]);
+    expect(sends.filter((x) => titleOf(x).startsWith("Sandstone Tools "))[0]!.text).toMatch(PREVIEW_URL);
+    expect(await (await openPreview(e, PREVIEW_URL.exec(sends.filter((x) => titleOf(x).startsWith("Sandstone Tools "))[0]!.text)![0])).text()).toContain("Field practice");
   });
 
   it("an approved send whose PDF cannot be made keeps trying on its own for 24 hours, then comes back to her ONCE", async () => {
@@ -626,13 +634,13 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     // Past 24 hours: nothing to the brand, and ONE email to her saying so, with the one thing to do.
     expect(await row()).toMatchObject({ state: "NOTIFIED", send_tries: 0, send_retry_due: null });
     expect(sends.filter((x) => x.to.includes("quarry.example"))).toHaveLength(0);
-    const alarm = sends.filter((x) => x.subject.startsWith("Quarry Labs "));
+    const alarm = sends.filter((x) => titleOf(x).startsWith("Quarry Labs "));
     expect(alarm).toHaveLength(1);
     expect(alarm[0]!.text).toContain("nothing went to Quarry Labs");
     expect(alarm[0]!.text).toContain("approve it again");
     sends.length = 0;
     await processBrandReplies(e, new Date(at + 3_600_000), "west-peek", { mailbox: null, drafter, ...busy });
-    expect(sends.filter((x) => x.subject.startsWith("Quarry Labs "))).toHaveLength(0);
+    expect(sends.filter((x) => titleOf(x).startsWith("Quarry Labs "))).toHaveLength(0);
   });
 
   it("her approved: the PDF is named from the CURRENT title; a busy renderer retries on its own; a 4-page PDF comes back to her; a sent row is never touched", async () => {
@@ -646,7 +654,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     await sendReplyApprovals(e, MON);
     const titleWriter = async () => ({ ok: true, text: JSON.stringify({ title: "Agents at Work" }) });
     await applyBrandReplyApproval(e, { fromHeader: APPROVER, authenticationResults: auth(APPROVER), subject: await refOf("tld_final"), body: "Call it Agents at Work" }, { now: MON, drafter, samples: { writer: titleWriter } });
-    const url = PREVIEW_URL.exec(sends.filter((x) => x.subject.startsWith("Harbor Tools ")).at(-1)!.text)![0];
+    const url = PREVIEW_URL.exec(sends.filter((x) => titleOf(x).startsWith("Harbor Tools ")).at(-1)!.text)![0];
     const page = await (await openPreview(e, url)).text();
     expect(page).toContain("<title>The Learning Club: Agents at Work · Harbor Tools</title>");
     expect(page).toContain("Changed the title");
@@ -655,7 +663,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     const FOUR = { pdfBase64: Buffer.from("%PDF-1.4").toString("base64"), pageCount: 4 };
     await approve(e, await refOf("tld_final"), { samples: { renderPdf: async () => FOUR } });
     expect(sends.filter((x) => x.to.includes("harbor.example"))).toHaveLength(0);
-    const again = sends.find((x) => x.subject.startsWith("Harbor Tools "))!;
+    const again = sends.find((x) => titleOf(x).startsWith("Harbor Tools "))!;
     expect(again.text).toContain("Not sent yet: the PDF came to 4 pages, not 3. Open the samples page and reply with what to shorten or change.");
     expect(again.text).toContain(url);
     expect((await samplesForDeal(e, "tld_final"))!.pdf_r2_key).toBeNull();
@@ -795,7 +803,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     const again = (await row())!;
     // One ref for the conversation's life (owner, 7 Nov 2026): the new email keeps it; the approvals given before it were cleared.
     expect(again.notice_ref).toBe(first.notice_ref);
-    const remade = sends.find((x) => x.subject.startsWith("Old Co "))!;
+    const remade = sends.find((x) => titleOf(x).startsWith("Old Co "))!;
     expect(remade.text.replace(/\s+/g, " ")).toContain(SHEET_CHANGE_WORDS);
     // The sheet is in the email itself, and round 1 carries the remade PDF too (owner, 16 Nov 2026: "what about the attachment").
     expect(remade.files).toEqual(["The Learning Club - Build Your Own AI Agent - partner levels - Old Co.pdf"]);
@@ -824,7 +832,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(JSON.parse(p.attachments_json)).toEqual([expect.objectContaining({ name: "The Learning Club - Build Your Own AI Agent - partner levels - Flow Co.pdf" })]);
     const { sendReplyApprovals } = await import("../src/worker/services/tlcBrandReply");
     await sendReplyApprovals(e, MON);
-    const proposal = sends.find((x) => x.subject.startsWith("Flow Co Partner one-pager · v1"))!;
+    const proposal = sends.find((x) => titleOf(x).startsWith("Flow Co Partner one-pager · v1"))!;
     // Round 1 carries the one-pager's PDF (owner, 16 Nov 2026: "what about the attachment"). Her approval moves it to both partners.
     expect(proposal.files).toEqual(["The Learning Club - Build Your Own AI Agent - partner levels - Flow Co.pdf"]);
     expect(proposal.text).toContain("it goes to you and Scooter for both of you to approve");
@@ -839,7 +847,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(c.draft_body).toContain("we're thrilled to have Flow Co as Title sponsor. Attached are a one-page agreement and the invoice.");
     expect((JSON.parse(c.attachments_json) as Array<{ name: string }>).map((f) => f.name)).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
     await sendReplyApprovals(e, MON);
-    expect(sends.find((x) => x.subject.startsWith("Flow Co Agreement"))!.files).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
+    expect(sends.find((x) => titleOf(x).startsWith("Flow Co Agreement"))!.files).toEqual(["The Learning Club - Flow Co - agreement.pdf", "The Learning Club - Flow Co - invoice.pdf"]);
     expect((await e.WP_OS_DB.prepare("SELECT stage FROM tlc_deal WHERE id = 'tld_flow'").first<{ stage: string }>())!.stage).toBe("PITCHED");
     sends.length = 0;
     const ref = await refOf("tld_flow");
@@ -878,7 +886,7 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(r.draft_body).not.toMatch(/\$\s?\d/);
     expect(JSON.parse(r.changes_json)).toEqual([expect.objectContaining({ who: "Sequoia", done: expect.stringMatching(/partner one-pager/) })]);
     // Round 1 goes to her alone, the PDF attached, named as the one-pager; nothing to the brand.
-    const mail = sends.find((x) => x.subject.startsWith("Sheet Co Partner one-pager · v2 · ready for your OK · "))!;
+    const mail = sends.find((x) => titleOf(x).startsWith("Sheet Co Partner one-pager · v2 · ready for your OK · "))!;
     expect(mail.subject.endsWith(ref)).toBe(true);
     expect(mail.files).toEqual(["The Learning Club - Build Your Own AI Agent - partner levels - Sheet Co.pdf"]);
     expect(mail.cc ?? "").not.toMatch(/scooter/i);
@@ -935,8 +943,8 @@ describe("a yes to the samples gets the 3-page PDF; a call they asked for is sch
     expect(await e.WP_OS_DB.prepare("SELECT send_to, send_cc_json FROM tlc_brand_reply WHERE deal_id = 'tld_cc'").first()).toEqual({ send_to: "mike@copy.example", send_cc_json: JSON.stringify(["aaron@copy.example"]) });
     sends.length = 0;
     await processBrandReplies(e, MON, "west-peek", { mailbox: null });
-    const notice = sends.find((x) => x.subject.startsWith("Copy Co "))!;
-    expect(notice.text).toContain("To: mike@copy.example · Cc: aaron@copy.example");
+    const notice = sends.find((x) => titleOf(x).startsWith("Copy Co "))!;
+    expect(notice.text).toContain("To: mike@copy.example\nCc: aaron@copy.example");
     sends.length = 0;
     await approve(e, await refOf("tld_cc"));
     const out = sends.filter((x) => x.to.includes("copy.example"));
@@ -992,12 +1000,12 @@ describe("brand colleagues and the approval boundary", () => {
     expect(sheet).toContain("<h1>Build Your Own AI Agent, with Brand Co</h1>");
     expect(sheet).toContain("Brand Co is the vector database every guest uses in the hands-on hour, with a starter account set up in the room");
     expect(sheet).not.toMatch(/Product partner|in kind|Title partner/);
-    expect(sends.filter((x) => x.subject.startsWith("Brand Co "))).toHaveLength(1);
+    expect(sends.filter((x) => titleOf(x).startsWith("Brand Co "))).toHaveLength(1);
     expect(sends[0]!.to).toBe("sequoia@westpeek.ventures");
     expect(sends.some((x) => x.to.includes("brand.example"))).toBe(false);
     // Seen once: the next pass drafts nothing and sends nothing.
     expect(await processBrandReplies(e, MORNING, "west-peek", { drafter, mailbox, samples })).toContain("0 drafted");
-    expect(sends.filter((x) => x.subject.startsWith("Brand Co "))).toHaveLength(1);
+    expect(sends.filter((x) => titleOf(x).startsWith("Brand Co "))).toHaveLength(1);
   });
 
   it("a stranger at an unrelated domain, or at a free-mail address not on our thread, is not taken", async () => {

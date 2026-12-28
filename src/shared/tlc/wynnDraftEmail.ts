@@ -1,4 +1,5 @@
-import { ACTION_REQUIRED } from "../email/execEmail";
+import { ACTION_REQUIRED, EXTERNAL_EMAIL_APPROVAL_PREFIX, formatExternalEmailApproval, type ExternalEmailApprovalSpec } from "../email/execEmail";
+import { stripUnsubscribeLines } from "../email/unsubscribe";
 /**
  * EVERY WYNN DRAFT EMAIL TO THE PARTNERS, ONE SHAPE (owner, 7 Nov 2026, on the Pinecone Pricing Reply v2 mock-up: "go
  * this is perfect! all emails from wynn should be like this").
@@ -58,6 +59,8 @@ export interface WynnDraftEmailInput {
   bothMustApprove?: boolean;
   /** No answer is written yet: the email asks for nothing and shows no reply. */
   waiting?: boolean;
+  /** THE EXACT EMAIL A YES SENDS, or null when this yes sends nothing (waiting, or the first of two rounds). */
+  send?: ExternalEmailApprovalSpec | null;
 }
 export interface RenderedDraftEmail { subject: string; text: string; html: string }
 
@@ -68,6 +71,7 @@ export interface RenderedDraftEmail { subject: string; text: string; html: strin
  * KNOWS HE NEEDS TO DO SOMETHING"); the round-1 email to her alone never does.
  */
 export { ACTION_REQUIRED };
+const SEND_BLOCK_SLOT = "%%SEND_BLOCK%%";
 const READY = "ready for your OK";
 const WAITING = "waiting for Wren";
 export const docSubject = (brand: string, docName: string, version: number, ref: string, both = false, waiting = false): string => `${both ? ACTION_REQUIRED : ""}${brand} ${docName} · v${version} · ${waiting ? WAITING : READY} · ${ref}`;
@@ -78,7 +82,11 @@ const recipientsLine = (r: WynnDraftEmailInput["reply"]): string => `To: ${r.to}
 
 export function renderWynnDraftEmail(i: WynnDraftEmailInput): RenderedDraftEmail {
   const thread = i.threadRef ?? i.ref;
-  const subject = docSubject(i.brand, i.docName, i.version, thread, i.bothMustApprove === true, i.waiting === true);
+  const approval = i.send ? formatExternalEmailApproval(i.send) : null;
+  const titled = (brand: string): string => `${approval ? `${EXTERNAL_EMAIL_APPROVAL_PREFIX} ` : ""}${docSubject(brand, i.docName, i.version, thread, i.bothMustApprove === true, i.waiting === true)}`;
+  // A long brand name is cut, never the ref or the prefix: the owner-mail gate holds a prefixed subject to 140.
+  const over = approval ? titled(i.brand).length - 140 : 0;
+  const subject = titled(over > 0 ? `${i.brand.slice(0, Math.max(1, i.brand.length - over - 1))}…` : i.brand);
   const refLine = thread === i.ref ? `Ref ${i.ref}` : `Ref ${i.ref} · thread ${thread}`;
   const changesHead = `What changed since v${i.version - 1}`;
   const showChanges = i.version > 1 || (i.changes?.length ?? 0) > 0 || Boolean(i.unchangedNote);
@@ -93,7 +101,7 @@ export function renderWynnDraftEmail(i: WynnDraftEmailInput): RenderedDraftEmail
     ...(showChanges ? [changesHead.toUpperCase(), ...(i.changes?.length ? i.changes.map((c) => `- ${changeText(c)}`) : [`- ${i.unchangedNote ?? "Nothing in the words changed."}`]), ""] : []),
     ...(i.waiting
       ? ["NO ANSWER IS WRITTEN YET", `${recipientsLine(i.reply)} (when there is one)`, ""]
-      : ["THE REPLY, WORD FOR WORD", recipientsLine(i.reply), i.reply.subject, "", i.reply.body.trim(), ""]),
+      : ["THE REPLY, WORD FOR WORD", ...(approval ? [SEND_BLOCK_SLOT] : [recipientsLine(i.reply), i.reply.subject, "", i.reply.body.trim()]), ""]),
     ...(i.sheet
       ? [
         `THE SHEET THEY GET${i.attachmentsWord ? ` (${i.attachmentsWord})` : ""}`,
@@ -110,7 +118,8 @@ export function renderWynnDraftEmail(i: WynnDraftEmailInput): RenderedDraftEmail
     i.link.url,
     "",
     `${i.replyHint} ${refLine}`,
-  ].join("\n").replace(/\n{3,}/g, "\n\n");
+  // The block goes in AFTER the blank lines are collapsed, so the body stays byte for byte what is sent.
+  ].join("\n").replace(/\n{3,}/g, "\n\n").replace(SEND_BLOCK_SLOT, () => approval?.block ?? "");
 
   const h4 = (t: string) => `<p style="margin:20px 0 6px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#6b655d;font-weight:600">${esc(t)}</p>`;
   const para = (t: string) => esc(t).replace(/\n/g, "<br>");
@@ -133,7 +142,7 @@ ${i.quote ? `${h4(i.quote.label)}<div style="border-left:3px solid #b8892e;paddi
 ${top.map((x) => `${h4(x.label)}<p style="margin:0;font-size:14px">${para(x.text)}</p>`).join("\n")}
 ${showChanges ? `${h4(changesHead)}<ul style="margin:0;padding-left:18px;font-size:14px">${(i.changes?.length ? i.changes.map((c) => `<li style="margin:3px 0">${c.who ? `<b>${esc(c.who)}:</b> ` : ""}${c.note ? `"${esc(c.note)}" → ` : ""}${esc(c.done)}</li>`) : [`<li style="margin:3px 0">${esc(i.unchangedNote ?? "Nothing in the words changed.")}</li>`]).join("")}</ul>` : ""}
 ${h4(i.waiting ? "No answer is written yet" : "The reply, word for word")}
-${i.waiting ? "" : `<div style="border-left:3px solid #F05A1A;background:#faf7f2;padding:10px 12px;font-size:14px;overflow-wrap:anywhere"><span style="color:#555">${esc(recipientsLine(i.reply))}<br>${esc(i.reply.subject)}</span><br><br>${para(i.reply.body.trim())}</div>`}
+${i.waiting ? "" : `<div style="border-left:3px solid #F05A1A;background:#faf7f2;padding:10px 12px;font-size:14px;overflow-wrap:anywhere"><span style="color:#555">${i.send ? `From: ${esc(i.send.from)}<br>` : ""}${esc(recipientsLine(i.reply))}<br>${esc(i.reply.subject)}</span><br><br>${para((i.send?.body ?? i.reply.body).trim())}</div>`}
 ${sheetHtml}
 ${extras.map((x) => `${h4(x.label)}<p style="margin:0;font-size:14px">${para(x.text)}${x.url ? `<br><a href="${esc(x.url)}" style="color:#8a6418">${esc(x.url)}</a>` : ""}</p>`).join("\n")}
 <p style="margin:18px 0 6px"><a href="${esc(i.link.url)}" style="display:inline-block;border:1.5px solid #2f7a4f;color:#2f7a4f;border-radius:8px;padding:11px 14px;font-weight:600;text-decoration:none">${esc(i.link.label)} ›</a></p>
@@ -150,7 +159,8 @@ export function draftEmailProblems(e: RenderedDraftEmail, ref: string, threadRef
   if (/\*\*|TL;DR/.test(e.text)) out.push("markdown stars or a TL;DR in the plain text");
   if (/individual inboxes/i.test(e.text)) out.push("the inbox footer");
   // The samples preview is the one /api/ page meant to be opened (the public pitch path); nothing else is.
-  if (/\/api\/(?!tlc-pitch\/samples\/)/.test(e.text)) out.push("an /api/ address");
+  // The brand's own unsubscribe line is part of the exact email that a yes sends; its page changes nothing when opened.
+  if (/\/api\/(?!tlc-pitch\/samples\/)/.test(stripUnsubscribeLines(e.text))) out.push("an /api/ address");
   if (!e.text.trimEnd().endsWith(threadRef === ref ? `Ref ${ref}` : `Ref ${ref} · thread ${threadRef}`)) out.push("the ref is not the last thing");
   if (!(state === WAITING ? /NO ANSWER IS WRITTEN YET/ : /THE REPLY, WORD FOR WORD/).test(e.text)) out.push("the reply is not in it word for word");
   if (/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(e.text)) out.push("a machine timestamp");

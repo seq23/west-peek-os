@@ -601,7 +601,7 @@ describe("a reply for another of his jobs goes to that job (#621)", () => {
 
   it("the read's parts are kept only in his own words", () => {
     const decision = { kind: "change", property: null, handOffTo: null, planApproved: null, holds: [], takeBack: null, cc: [], backBy: null, deadline: null, handOffAnswer: null, aboutThisCard: false, elsewhere: [{ card: "wc_abc", words: DEMO_PART }, { card: "wc_def", words: "make the logo bigger" }, { card: "not-a-card", words: DEMO_PART }] };
-    const text = JSON.stringify({ none: false, asks: [DEMO_PART], holds: [], questions: [], unclear: [], files: [], next: null, decision });
+    const text = JSON.stringify({ could_read: true, none: false, asks: [DEMO_PART], holds: [], questions: [], unclear: [], files: [], next: null, decision });
     expect(parseUnderstood(text, DEMO_TRACK).decision?.elsewhere).toEqual([{ card: "wc_abc", words: DEMO_PART }]);
   });
 });

@@ -23,6 +23,9 @@ export const FIXED_REFUSALS: readonly { name: string; re: RegExp }[] = [
   { name: "repo not checked out", re: /is not checked out and the registry names no GitHub repo/i },
   { name: "waits on the partner before deploy", re: /NAMED STOP \[PRE_LAND_CHECK\]/i },
   { name: WAITS_ON_REVIEW, re: /NAMED STOP \[LAND_NEEDS_REVIEWER\]/i },
+  // `land`'s two conflict stops, read only on its "what happened" line: its "tried before" line quotes an older stop that
+  // may be fixed by now, and "PR #7 is UNKNOWN/UNKNOWN, resolve conflicts BY HAND" is GitHub still working it out.
+  { name: "the pull request conflicts with main", re: /what happened:\s*PR #\d+ (?:is CONFLICTING\/|conflicts with main\b)/ },
 ];
 
 /** The fixed refusal this failure is, or null when another try may clear it. Pure. */

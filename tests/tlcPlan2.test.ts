@@ -8,7 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
-import { contentHashes, DRIP_PAST_DAY_14, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
+import { contentHashes, DRIP_PAST_DAY_14, SEAT_TAKEN_NO_FOLLOW_UP, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
 import { listDraftsQueue } from "../src/worker/services/tlcOutreach";
 import { applyTlcDraftReply, sendDraftNotice } from "../src/worker/services/tlcDraftNotice";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
@@ -21,6 +21,10 @@ import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { WHY_FOLLOW_UP_WAITS, WHY_OLD_PLAN } from "../src/worker/services/tlcWords";
 import { FOLLOW_UPS_WAIT } from "../src/shared/tlc/approvalEmail";
 import { SPAM_PAUSE_SETTING } from "../src/shared/tlc/learningClub";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+const floor = vi.hoisted(() => ({ at: "2020-01-01T00:00:00.000Z" }));
+vi.mock("../src/shared/tlc/sendFloor", () => ({ get BRAND_SEND_FLOOR() { return floor.at; } }));
 
 /**
  * THE 2027 SPONSOR PLAN (owner, 24 Dec 2026). Made-up brands and made-up words only: the real words are private and
@@ -203,6 +207,22 @@ describe("her yes is for email 1 only; follow-ups are held for Wren", () => {
       expect(to(brand), "only email 1").toHaveLength(1);
     });
   }
+});
+
+describe("a seat someone else took ends the follow-ups", () => {
+  it("writes no more follow-ups to that brand, and says why", async () => {
+    const id = await brandOnPlan("Seatless");
+    await pass(0);
+    await approve(id, 0);
+    await pass(0);
+    const rival = await brandOnPlan("Seatwinner");
+    await sql("UPDATE tlc_deal SET category = 'Coding tool' WHERE id IN (?1, ?2)", id, rival).run();
+    await sql("UPDATE tlc_deal SET stage = 'AGREED', next_send_at = NULL WHERE id = ?1", rival).run();
+    await pass(3);
+    expect(await card(id, 1)).toMatchObject({ state: "HELD", held_reason: SEAT_TAKEN_NO_FOLLOW_UP, card: null });
+    expect(await sql("SELECT next_send_at FROM tlc_deal WHERE id = ?1", id).first("next_send_at")).toBeNull();
+    await sql("UPDATE tlc_deal SET stage = 'PITCHED', category = NULL WHERE id IN (?1, ?2)", id, rival).run();
+  });
 });
 
 describe("only her approval, only the words she saw", () => {
@@ -394,7 +414,8 @@ describe("every other switch still holds an approved email of the plan", () => {
   for (const [name, brand, hold, release] of [
     ["the brand switch off", "Switchco", () => set("brand_send", "off"), () => set("brand_send", "on")],
     ["the switch value unreadable", "Muddleco", () => set("brand_send", "yes please"), () => set("brand_send", "on")],
-    ["a restart date ahead", "Restartco", () => set("brand_send_resume_at", "2030-01-01T00:00:00Z"), () => sql("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run()],
+    ["a restart date ahead", "Restartco", () => set("brand_send_resume_at", "2030-01-01T00:00:00Z"), () => set("brand_send_resume_at", "2026-01-01T00:00:00Z")],
+    ["no restart date at all", "Dateless", () => sql("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run(), () => set("brand_send_resume_at", "2026-01-01T00:00:00Z")],
     ["a spam complaint", "Spamco", () => pauseForSpamComplaint(env, { brands: ["Spamco"], subject: "complaint", now: day(0), firmScope: "west-peek" }), () => set("brand_send", "on")],
     ["outside email not allowed", "Outco", () => sql("UPDATE outside_email_allow SET allowed = 0").run(), () => sql("UPDATE outside_email_allow SET allowed = 1").run()],
   ] as const) {
@@ -408,6 +429,33 @@ describe("every other switch still holds an approved email of the plan", () => {
       await release();
     });
   }
+
+  it("an earlier restart date in the live row sends nothing before 8 AM Central on 5 January, and sends after it", async () => {
+    const id = await brandOnPlan("Earlyco");
+    await set("brand_send_resume_at", "2026-01-01T00:00:00Z");
+    // The spam-complaint case above stamped the switch at its own clock. This case is about the restart date,
+    // so the switch here was turned on long before her yes.
+    await sql("UPDATE tlc_setting SET set_at = '2026-01-01T00:00:00.000Z' WHERE key = 'brand_send'").run();
+    await pass(0);
+    await approve(id, 0);
+    await sql("UPDATE approval_card SET decided_at = '2027-01-05T13:00:00.000Z' WHERE id = ?1", (await card(id, 0))!.card).run();
+    await sql("UPDATE tlc_deal SET next_send_at = '2027-01-05T13:00:00.000Z' WHERE id = ?1", id).run();
+    // The real floor, and the send door's own clock standing either side of it.
+    const stoodBack = floor.at;
+    floor.at = (await vi.importActual<typeof import("../src/shared/tlc/sendFloor")>("../src/shared/tlc/sendFloor")).BRAND_SEND_FLOOR;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-01-05T13:59:59Z"));
+      await runDrip(env, new Date("2027-01-05T13:59:59Z"), "west-peek", DRIP_DEPS);
+      expect(to("Earlyco")).toEqual([]);
+      vi.setSystemTime(day(0, 5));
+      await runDrip(env, day(0, 5), "west-peek", DRIP_DEPS);
+      expect(to("Earlyco")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      floor.at = stoodBack;
+    }
+  });
 
   it("an address NeverBounce does not pass gets no first email, even one she gave herself", async () => {
     bounceAnswer = "catchall";

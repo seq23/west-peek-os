@@ -2,7 +2,8 @@ import type { Env } from "../env";
 import { z } from "zod/v4";
 import { appendEvent } from "../events";
 import { readStructured, structuredOutput, type StructuredOutput } from "../ai/structuredOutput";
-import { FIRST_READERS, UNDERSTOOD_OUTPUT, knownFor, understoodPrompt, type ChiefId, type Reader } from "./partnerUnderstood";
+import { COULD_READ, COULD_READ_LINE } from "../ai/couldRead";
+import { PARTNER_READERS, UNDERSTOOD_OUTPUT, knownFor, understoodPrompt, type ChiefId, type Reader } from "./partnerUnderstood";
 import { partnerEmailForCard } from "./partnerConstraints";
 import { INTAKE_JUDGMENT_STANDARD } from "../../shared/registry/aiEmployeePersonas";
 import { changesTextOf, forcePhraseIn, readApprovalReply, type ApprovalReading } from "../../shared/work/approvalReply";
@@ -27,7 +28,7 @@ import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
  *
  * THE MODEL READS FIRST, EVERY TIME (owner ruling, 19 Nov 2026; built 22 Nov 2026, olp_m81kzjdzesdbq3dn). Every
  * partner or owner reply, "approved" included, goes to the first-read ladder in her order (partnerUnderstood.ts
- * FIRST_READERS: her Claude seat, then Codex, then Cloudflare Workers AI, then free Gemini with committed LPs and deal
+ * PARTNER_READERS: her Claude seat, then Codex, then Cloudflare Workers AI, then free Gemini with committed LPs and deal
  * terms masked), which answers in one JSON shape (REPLY_INTENT_OUTPUT). The exact-word lists (approvalReply.ts) run
  * only when no reader answered, and that is written to the event spine (`partner_reply.keywords_last_resort`).
  * There was a keyword fast path in front of the model; it is gone.
@@ -165,6 +166,7 @@ export const FAULT_PREFIX = "Fix what the partner reports does not work, in his 
  * AI boundary (`runAi`'s `output`): a reply in any other shape walks to the next lane, never a regex over prose.
  */
 const REPLY_FIELDS = z.object({
+  could_read: COULD_READ,
   intent: z.enum(["CONTINUE", "FIX", "QUESTION", "STOP", "NOTHING"]),
   approval: z
     .enum(["APPROVED", "PREVIEW", "PUBLISH", "FORCED", "NONE"])
@@ -199,15 +201,18 @@ type ReplyRead = typeof REPLY_INTENT_OUTPUT extends StructuredOutput<infer T> ? 
 export function parseReplyIntent(outputText: string | null | undefined, text: string): Omit<ReplyIntent, "aiRunId"> {
   const out = (outputText ?? "").trim();
   const read = readStructured(REPLY_INTENT_OUTPUT, out);
-  if (!read) {
+  const intent = read && fromReader(read, text);
+  if (!intent) {
     const words = text.trim().slice(0, PARTNER_ANSWER_MAX) || null;
     return { kind: "CONTINUE", changes: words, question: null, reading: { kind: "ANSWERS", text: text.trim() }, approves: false, source: "FALLBACK", door: null, seat: null, nothing: false, reason: out ? `could not read the intent — carried on with the words as instructions. Raw: "${out.slice(0, 120)}"` : "the reader returned nothing — carried on with the words as instructions" };
   }
-  return fromReader(read, text);
+  return intent;
 }
 
 /** The reader's checked fields as the runner's intent. Pure. */
-function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId"> {
+function fromReader(read: ReplyRead, text: string): Omit<ReplyIntent, "aiRunId"> | null {
+  // The reader says it did not read them: nothing it answered beside that is theirs, a stop or a question included.
+  if (read.could_read !== true) return null;
   const words = text.trim().slice(0, PARTNER_ANSWER_MAX) || null;
   const said = read.intent;
   const door: PartnerDoor = read.door;
@@ -264,6 +269,7 @@ export function partnerWordsPrompt(input: PartnerWordsInput, known = ""): string
     `${INTAKE_JUDGMENT_STANDARD}\n\n` +
     `A Managing Partner of West Peek wrote to the firm's operating system, the way they would talk to a capable colleague. ` +
     `What they wrote arrives on: ${input.where ?? "a reply to an email from Porter about work he is building for them (a plan or a preview with his recommendations)"}.\n\n` +
+    `${COULD_READ_LINE}\n\n` +
     "Decide two things.\n\n" +
     "1. intent, what the words mean for the work in hand:\n" +
     "CONTINUE — go ahead, with or without instructions, corrections or answers to apply (put those in changes). Agreement in any words is CONTINUE.\n" +
@@ -326,18 +332,26 @@ export function replyReaderOver(readers: readonly Reader[]): ReplyIntentReader {
     const from = input.from ?? (await partnerEmailForCard(env, input.cardId).catch(() => null));
     const known = from ? (await knownFor(env, null, input.firmScope, from, input.text)).text : "";
     const output = input.firstRead ? newEmailOutput() : REPLY_INTENT_OUTPUT;
+    // The reader that answered and could not be used: the next one asked is a different seat.
+    let declinedBy: string | null = null;
     for (const r of readers) {
-      const out = await r
-        .read(env, { prompt: partnerWordsPrompt(input, known), from, firmScope: input.firmScope, employeeId: "aie_porter", purpose: "reading a partner's words: what they mean for the work, and whether to answer, route or build", output, ...(input.firstRead ? { expectedOutputTokens: 1400 } : {}) })
+      if (r.secondOpinion && !declinedBy) continue;
+      const out: Awaited<ReturnType<Reader["read"]>> = await r
+        .read(env, { prompt: partnerWordsPrompt(input, known), from, firmScope: input.firmScope, employeeId: "aie_porter", purpose: "reading a partner's words: what they mean for the work, and whether to answer, route or build", output, ...(input.firstRead ? { expectedOutputTokens: 1400 } : {}), ...(declinedBy ? { declinedBy } : {}) })
         .catch((err: unknown) => ({ ok: false, text: "", detail: err instanceof Error ? err.message : String(err), runId: null, out: false }) as Awaited<ReturnType<Reader["read"]>>);
       if (out.runId) lastRun = out.runId;
-      const read = out.ok ? (readStructured(output, out.text) as (ReplyRead & { first_read?: unknown }) | null) : null;
-      tried.push(`${r.name}: ${read ? "read it" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
-      if (read) {
-        const intent = fromReader(read, input.text);
-        const firstRead = input.firstRead && read.first_read ? { words: input.firstRead.words, text: JSON.stringify(read.first_read), reader: out.reader ?? r.name, runId: out.runId ?? null } : null;
+      const read = out.ok ? (readStructured(output, out.text) as (ReplyRead & { first_read?: { could_read?: boolean; none?: boolean } | null }) | null) : null;
+      let intent = read && fromReader(read, input.text);
+      // A new email is closed as "nothing to do" only when the same answer's first read was really made and says
+      // nothing was asked. The sweep is handed that first read only when it was really made.
+      const first = read?.first_read?.could_read === true ? read.first_read : null;
+      if (intent?.nothing && input.firstRead && first?.none !== true) intent = null;
+      tried.push(`${r.name}: ${intent ? "read it" : read ? "answered with no usable reading" : out.ok ? "answered in no readable shape" : `${out.out ? "out" : "failed"} (${out.detail.slice(0, 100)})`}`);
+      if (read && intent) {
+        const firstRead = input.firstRead && first ? { words: input.firstRead.words, text: JSON.stringify(first), reader: out.reader ?? r.name, runId: out.runId ?? null } : null;
         return { ...intent, chief: (out.chief as ChiefId | null | undefined) ?? null, ...(firstRead ? { firstRead } : {}), aiRunId: out.runId ?? null, reason: `${out.reader ?? r.name}: ${intent.reason}`.slice(0, 400) };
       }
+      if (out.ok) declinedBy = out.reader ?? r.name;
       if (!out.ok && out.out && NO_READER_HERE.test(out.detail)) break;
     }
     return lastResort(env, input, tried, lastRun);
@@ -365,7 +379,7 @@ async function lastResort(env: Env, input: PartnerWordsInput, tried: readonly st
 }
 
 /** THE DEFAULT READER: her first-read ladder (resolved at call time; partnerUnderstood.ts owns it). */
-export const defaultReadReplyIntent: ReplyIntentReader = (env, input) => replyReaderOver(FIRST_READERS)(env, input);
+export const defaultReadReplyIntent: ReplyIntentReader = (env, input) => replyReaderOver(PARTNER_READERS)(env, input);
 
 /**
  * THE CHIEF'S ONE READ OF ONE NEW EMAIL. Made where the email comes in and handed to every step that needs to know what

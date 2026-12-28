@@ -120,6 +120,36 @@ describe("containsGenuineQuestion — biased toward yes, never a silent drop", (
     expect(containsGenuineQuestion("whats her email do you have it")).toBe(true);
     expect(containsGenuineQuestion("can you send the folder link")).toBe(true);
   });
+
+  it("a negative command is an instruction, not a question", () => {
+    expect(containsGenuineQuestion("Do not invite the caterer.")).toBe(false);
+    expect(containsGenuineQuestion("Please don't move the picnic.\nAnd do not print the map yet")).toBe(false);
+    expect(containsGenuineQuestion("Don’t book the pavilion")).toBe(false);
+    expect(containsGenuineQuestion("don't we have a map of the park")).toBe(true);
+    expect(containsGenuineQuestion("Do not book it yet. Is the pavilion free")).toBe(true);
+  });
+
+  it("never joins a line to the one above: the line underneath may be the question", () => {
+    expect(containsGenuineQuestion("Thanks for sending all of this over this morning, it looks really good to me\nis the pavilion free")).toBe(true);
+    expect(containsGenuineQuestion(`${"and the picnic plan reads well to everyone here ".repeat(3)}\ncan you send me the final headcount`)).toBe(true);
+    expect(containsGenuineQuestion("looks good\nis the pavilion free")).toBe(true);
+    // The price of that: a mail-wrapped sentence starting "is" counts too. One extra note, never a lost question.
+    expect(containsGenuineQuestion("Please add the rain plan to the picnic sheet, and note that the pavilion\nis booked for the whole afternoon.")).toBe(true);
+  });
+
+  it.each([
+    "Do not book it yet, is the pavilion free",
+    "Do not book it until you tell me what it costs",
+    "Don't forget to tell me when the pavilion is free",
+    "Don't know if the pavilion is free",
+    "don't those guys owe us a reply",
+    "don't those people owe a reply",
+    "do not book, send the price",
+    "don't book it is it free",
+    "don't book the pavilion before the committee meets on Friday",
+  ])("doubt after 'do not' counts as a question: %s", (words) => {
+    expect(containsGenuineQuestion(words)).toBe(true);
+  });
 });
 
 describe("a reply on a DONE card — pure steering only (must not regress)", () => {

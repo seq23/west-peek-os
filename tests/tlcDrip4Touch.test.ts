@@ -10,6 +10,9 @@ import { DRIP_PAST_DAY_14, DRIP_TIMED_FOR_SETTING, contentHashes, recordBrandMai
 import { FOLLOW_UPS_OFF, SPAM_PAUSE_SETTING } from "../src/shared/tlc/learningClub";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 const verified = (a: string) => `${TRUSTED_AUTHSERV_ID}; dkim=pass header.d=${a.split("@")[1]} header.s=s1; spf=pass smtp.mailfrom=${a}; dmarc=pass header.from=${a.split("@")[1]}`;
 
 /**

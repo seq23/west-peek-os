@@ -12,6 +12,9 @@ import { gmailRaw } from "../src/worker/effects/googleClient";
 import { decideApproval } from "../src/worker/services/approvals";
 import { actorForFirmUser } from "../src/worker/services/authorize";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * 24 Oct 2026, the owner: a Learning Club brand email is signed by her, so it comes FROM her own Gmail and sits in
  * her Sent folder; and a brand is named the way a person would write it ("Osmo", not "Osmo (Generation)").

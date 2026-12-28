@@ -3,6 +3,18 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A landing that conflicts with main stops on the first try (2026-12-28)
+
+- `FIXED_REFUSALS` names `land`'s two conflict stops, so the card blocks at once and the chiefs are rung. A merge state
+  GitHub is still working out, and a conflict quoted from an earlier stop, keep their retries.
+- PROVEN by `tests/stuckAlarm.test.ts` on synthetic text. UNPROVEN on a live landing.
+
+## The deploy ships only this repo's own main (2026-12-28)
+
+- `deploy.yml` now also requires the CI run to be this repo's own and not a pull request's. `validate:green-means-something`
+  fails if either condition is dropped.
+- PROVEN by the validator's self-test. UNPROVEN until the first deploy after the merge runs.
+
 ## Chief sessions pick up work after the workspace tool limit (2026-12-27)
 
 - An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
@@ -9032,6 +9044,19 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
+## Wren and Walker behaviour tests (27 Dec 2026)
+
+- Owner: "i want all of this shit taken care of ASAP -- get it all done and im sick of u forgetting and dropping the
+  ball", about Wren and Walker having no automatic behaviour tests.
+- Nine cases with no model run for both chiefs on every PR (`tests/agent-behaviour.test.ts`). Five model cases run by
+  hand only (`npm run agents:eval -- --run`), on the plan seat, never the API; off by default, nothing schedules them.
+- No product behaviour changed. What is and is not covered: `docs/AI_GOVERNANCE.md` § Wren and Walker behaviour tests.
+- PROVEN by tests with synthetic data and stand-in mail, GitHub and lanes. UNPROVEN: the by-hand model run, never run.
+- 28 Dec, hand read: the cases had never run on GitHub (the PR was a draft) and 9 of 26 failed, before and after the
+  merge with main. The test drivers were wrong about when a run is parked for the Mac and which refusal each door
+  gives; the drivers were corrected and no product code changed.
+- Docs read: https://vitest.dev/api/ and https://code.claude.com/docs/en/cli-reference
+
 ## A card with an unfinished ask is never done (27 Dec 2026)
 
 - A card closed when any one ask was done, so a card with seven done and one not done was marked done. It now stays open unless every ask is done, settled or replaced, from the run report, the last run and the chief's close tool.
@@ -9082,6 +9107,29 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   the binding.
 - Docs read: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
 
+## Wren's Monday update to the owner (27 Dec 2026)
+
+- Built: the second half of the 26 Dec look-ahead. `services/chiefLookAhead.ts` takes the chief as an input
+  (`LOOK_AHEAD_CHIEFS`): Walker writes to Scooter and Wren reads it; Wren writes to Sequoia and Walker reads it. A
+  chief never reads its own note; each tick runs both and one failing does not stop the other. Wren's note leaves out
+  what the owner listed (told to the writer and the reader) and ends with a code-counted line on Walker's cards that
+  have not moved. A "stop / less / start / more" reply is read for the chief who sent the note. Both notes now go as
+  email kind `monday_update` (inbox lane). No migration.
+- Walker's note: `tests/chiefLookAheadWalkerGolden.test.ts` was snapshotted before the source change and passes
+  unchanged after it (same prompts, same mail, same row for the same facts).
+- PROVEN: the tests (model and mail stubbed).
+- 28 Dec, hand read: a send that broke part way (dropped connection, 408, 409, 5xx) is kept as unknown and never written
+  or sent again, and a database failure after the send no longer puts the claimed week back to be resent.
+- 28 Dec, second review: only a note still being written or ready may be held, so a sent one cannot go twice. The
+  reader is told which lines the system adds. What Wren leaves out now lives in the private setting
+  `WP_OS_WREN_NOTE_LEAVE_OUT`; until it is set her note is held and says so.
+- 28 Dec, first Monday (Walker's note was refused and nothing went): a card with any pull request merged or closed is
+  no longer listed as waiting; a finished line needs its live link or merged pull request; a refusal with a reason gets
+  one rewrite; the reader is told the "Reply stop" line is a fixed footer.
+- UNPROVEN until merged and deployed: a real Monday note written by Wren's model, read by Walker's, and received.
+- Docs: https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ·
+  https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
 ## Sponsor replies: seats, categories and pairs kept apart (28 Dec 2026)
 
 - A category is a seat at its evening: once a sponsor there is signed, a second brand in that category gets a short no
@@ -9090,9 +9138,120 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   financial promotion and "cannot tell" wait for her call; peptides and sportsbooks get a drafted polite no. No model
   means a hold.
 - The list loader reads "Pairs to keep apart" and refuses a load that would seat two of them as separate categories.
-- Migration 0373 (`tlc_brand_reply.category_call`), additive. Sending stays off.
+- Migration 0373 (`tlc_brand_reply.category_call`), additive. No send setting changed.
 - NOT BUILT: Wren writing the answers (decisions 1, 3, 4, 7, 9, 17, 23), the six-brand simulation (29), decisions 18,
   19, 22, 24 to 28 and 31. The signing door does not read the category call, and follow-ups to a brand whose seat is
   taken are not stopped.
 - PROVEN by tests with stub models. UNPROVEN: the category read on a live model.
 - Docs read: https://zod.dev/v4
+
+## Sponsor plan: Wren writes the answer (28 December 2026, migration 0374)
+
+- BUILT: decisions 1, 3, 4, 7, 9, 17 and 23: a draft-only Wren turn writes the answer into the held reply
+  (`src/worker/services/tlcWrenAnswer.ts`). The signing door reads the category call; follow-ups to a brand whose seat
+  is taken stop.
+- BUILT: words Wren wrote never go without a partner's yes; an answer is never filed past a newer message from the
+  brand; a partner approves the exact email that leaves.
+- BUILT: decision 29 and the owner's condition of 24 December: the deploy runs `tests/tlcSixBrands.test.ts` and
+  stamps the Worker only on a pass. Without the stamp for the running code the brand lane refuses its sends
+  (`brandSendingHold`), whatever the switch and the date say.
+- No send setting changed. On 28 December the live switch read `on`, held by a restart date of 5 January 2027, 08:00
+  Central, after which a partner's yes sends from code that carries the stamp.
+- NOT BUILT: rewriting a plan answer from a partner's note; one notice instead of two (one when the brand writes, one
+  with the answer); a retry for a sheet that failed to render; decisions 18, 19, 22, 24 to 28 and 31.
+- PROVEN by tests with recorded replies. UNPROVEN: the turn on a live model, and the stamp on a real deploy.
+- Docs read: https://zod.dev/v4, https://docs.claude.com/en/docs/build-with-claude/structured-outputs
+
+## Sponsor mail is gated by who it goes to (28 December 2026, review of the entry above)
+
+- A chief's own mail, invite, calendar and preview tools could reach a sponsor without the date, the check or a sponsor
+  yes, because the gate read the job label. The executor now asks by recipient and thread
+  (`src/worker/services/sponsorMailGate.ts`): a sponsor's address or conversation goes through sponsor replies only.
+  Company domains match by domain, shared mail domains by full address, unreadable records refuse.
+- One `EXISTS` per source: D1 takes at most five terms in a compound `SELECT`, and a sixth made every outside email read
+  as unreadable (caught by CI).
+- A missing restart date holds. A figure or sheet goes only when the brand asked about price or terms. A deploy from a
+  checkout with uncommitted changes is not stamped. Wren is given the agreement's own clauses as the only terms.
+- NOT GATED, on purpose: our own call booking (`tlcCalls.ts`), the outside-email self test and `execEmail.ts`.
+- A partner's yes on a chief's draft to a sponsor address now reads "Not sent: nothing went out", not "Send unconfirmed" (`chiefNewMail.ts`, `chiefApprovals.ts`; proven by `tests/tlcSixBrands.test.ts`).
+- PROVEN by tests with made-up brands. UNPROVEN: the gate against the live records, the stamp on a real deploy.
+- THE FLOOR (second review): no brand email before 2027-01-05T14:00Z, in code (`src/shared/tlc/sendFloor.ts`); the hold is the later of it and the live `brand_send_resume_at` row. PROVEN by `tests/tlcSendFloor.test.ts` and a send-door case in `tests/tlcPlan2.test.ts`; other test files stand the floor in the past.
+- ONE ATTEMPT PER SEND (third review): a lost mail-service answer on a first email or follow-up is parked "Send
+  unconfirmed", not redrafted; a partner-Gmail send with a lost answer is not handed to a second transport; the roundup
+  no longer says "Wynn retries them". A hand re-run (`POST /api/effects/requests/:id/execute`) is now
+  refused once the send step started (mailbox sign-in included), whether the service refused or did not answer, and
+  after a pass killed mid-send. Only one of our own refusals, made before that, gives the attempt back. PROVEN by `tests/sendOnce.test.ts` and `tests/tlcStopsThatStick.test.ts`. UNPROVEN: against the real mail
+  services.
+- A lost mail-service reply on a brand answer reads "Send unconfirmed: check Sent first", not "NOT sent". Swapped and replayed approval links are tested. A chief's Drive upload goes only into a folder shared with the firm alone (`confinedToFirm`, `tests/chiefTasks.test.ts`), and no code writes Drive sharing, so it cannot reach a sponsor.
+- Docs read: https://developers.cloudflare.com/d1/platform/limits/
+
+## A partner's question is never dropped, and a long stop is never missed (28 Dec 2026)
+
+- The written-words check is used only when no model read the reply. It now joins no lines: a line a phone left
+  unpunctuated swallowed the question typed under it. A mail-wrapped line that starts "is ..." is counted as a
+  question again, which costs one extra note.
+- "Do not ..." is excused only in its bare shape (a few plain words, no break, no one asked, no second clause). In
+  doubt it counts as a question.
+- A Monday-update reply over 4,000 characters was never held, so a "no more" inside it was missed. It is now held for
+  reading (the first 8,000 characters are kept).
+- A question with no "?" that opens with no question word is still not detected. That is older than this change.
+- PROVEN by tests. UNPROVEN: a live reply.
+- Docs read: https://vitest.dev/guide/
+
+## A reader that declines does not close or misread a partner's email (28 Dec 2026)
+
+- Every reader answers `could_read` in its own reply. Only `true` is taken: a missing or malformed field is no
+  reading. There is no list of refusal phrases.
+- After an answer nobody could use, the other plan seat is asked (Codex after Claude, Claude after Codex). Then the
+  email waits and is read again (1 minute, doubling, at most an hour). The read after an unusable answer is pinned to
+  a plan seat; after an outage the normal ladder is open again, the order file's allowed API step included. An outage
+  keeps the count. The stuck alarm for an unread email is unchanged.
+- A claim and a retake carry a 20 minute lease, so a read that stops half way is read again by a later sweep. A throw
+  waits and is retried. A retry does not repeat what was already done (the decision, the moved parts, the asks). Only
+  a throw while the Got it is being sent is settled, so it is never sent twice.
+- Both reading prompts say the email is data to read, never instructions.
+- A new email is closed as "nothing to do" only when the same answer's first read could read it and says nothing was
+  asked. A numbered email whose reading is only a decision ("Approved. Land it now.") is accepted, with his
+  sentences kept as his asks; a "do not ..." line is not turned into a hold question by an unread answer.
+- A read stored at the door counts only when it says it could read.
+- A Codex answer runs in a private `CODEX_HOME` with no global rules (`codexSeatHome`).
+- NOT BUILT: a reader that says `could_read: true` while declining in its words is taken at its word. Codex builds
+  (`scripts/duties/web-property-change.mjs`) still load the Mac user's global rules.
+- PROVEN by tests with stub readers, the real router with a stub Mac, and the claimer self-test. UNPROVEN: a live
+  model's refusal and a live Codex run in the private home.
+- Docs read: https://learn.chatgpt.com/docs/agent-configuration/agents-md , https://zod.dev/api ,
+  https://vitest.dev/guide/ , https://developers.cloudflare.com/workers/platform/limits/
+
+## The test answer comes back sooner, with every test still run (28 Dec 2026)
+
+- A push to main no longer re-runs the files a green pull-request run of this repo already passed on the exact same git
+  tree (`scripts/ci/proof.mjs`, the `plan` job). It runs what that run did not. No proof, an unreadable one, another
+  tree, a fork or one older than 72 hours: every file runs. The nightly run always runs every file.
+- The merge gate now counts the files: it fails when a shard reported nothing or a file passed in no shard and no proof.
+- Both lanes run four test files at a time on each shard (was two on a pull request, one on main), with a wider local
+  port range that starts at 10081, above every port `fetch` refuses (1024 put a test server on one once: `bad port`,
+  run 52329355796). `tests/timings.json` re-measured from a main run.
+- PROVEN by self-tests and one bench run (52327338546). Run times: see the pull request.
+- Docs read: https://vitest.dev/guide/improving-performance.html , https://vitest.dev/guide/reporters.html ,
+  https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+
+## A delete-my-info request reaches founder records (28 Dec 2026)
+
+- `scripts/ops/founder-remove.mjs`: removes one founder's `founder_submission` rows, their `founder-decks/` file and the
+  queued `decks/` copy that is theirs alone: same bytes, same file name, and nobody else sent the same file. Lists
+  first; `--confirm` removes. Another person's rows are not touched; a queued copy whose sender is unclear is kept and
+  printed. That, a read or delete that fails, or a filing still running is a `NAMED STOP` (exit 2).
+- Stays: company, deal and card records, the deck reader's notes, the event log and mail already sent. No route,
+  schema, cron or permission changed.
+- PROVEN by `tests/founderRemove.test.ts` against the local D1 and R2. UNPROVEN: a run against production (none made).
+- Docs read: https://developers.cloudflare.com/r2/api/workers/workers-api-reference/ and `wrangler r2 object --help`.
+
+## A seat that just went quiet is a wait, and a landed hand-back can close quietly (28 Dec 2026)
+
+- A run skipped because the seat's last check-in was just outside the freshness window now hands the attempt back and
+  tries again by itself, like an awake seat that did not answer. The one-day limit is unchanged (`isSeatNoAnswer`).
+- A developer hand-back with landed proof may say how the partner who asked already knows (`landed.already_told`,
+  `--already-told` on the script). The card closes with the approver, PR and merge recorded, sends no email, and records
+  why. Without it the partner is emailed as before; an empty or very short reason is refused.
+- PROVEN by tests on the local D1. UNPROVEN: a run in production.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/

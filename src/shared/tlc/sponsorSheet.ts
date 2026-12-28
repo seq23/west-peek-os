@@ -19,6 +19,9 @@ export function agreementClauses(agreement: string): string {
 const currentAgreement = (): string =>
   sponsorshipAgreement({ brand: "", topic: "", eventDate: "", cashUsd: 0, inKind: null, deliverables: null });
 
+/** The same clauses of today's agreement, as the only terms an answer may state. */
+export const agreementTerms = (): string => agreementClauses(currentAgreement());
+
 /**
  * Null while the agreement and the stored words say the same thing; otherwise why it is held. Pass the
  * sheet, the refund answer, or both: whichever is about to go.

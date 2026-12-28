@@ -17,6 +17,8 @@ export interface Env {
   /** The deployed code of the Mac runner (scripts/) and of the Worker, set by scripts/deploy/production.mjs. */
   WP_OS_MAC_CODE?: string;
   WP_OS_WORKER_CODE?: string;
+  /** Equals WP_OS_WORKER_CODE only when the six-brand recorded-reply test passed on that code; sponsor email is held otherwise. */
+  WP_OS_SIX_BRANDS_PASSED?: string;
   /**
    * Provider credentials (P16). Names only — values live in the encrypted vault and are
    * injected as Worker secrets by the operator. Absent in every current environment, which is
@@ -102,6 +104,8 @@ export interface Env {
    * fails closed: nothing is stored, the partner is told, the value is still scrubbed.
    */
   WP_OS_SECRET_HANDOFF_KEY?: string;
+  /** Who and what Wren's Monday update to the owner leaves out, in plain words. Private, so never written in the repo. Unset = the note is held. */
+  WP_OS_WREN_NOTE_LEAVE_OUT?: string;
   RESEND_API_KEY?: string;
   /** Runware image generation. Absent means the capability is simply off, not broken. */
   RUNWARE_API_KEY?: string;
