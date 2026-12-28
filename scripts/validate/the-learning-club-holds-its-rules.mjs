@@ -80,7 +80,7 @@ export function check(src) {
 
   // 7 · The four-email drip: never after day 14, no policy decides a drip email, a spam complaint stops everything.
   if (!/due > dripEndsAt\(firstSentAt\) \? null/.test(shared)) f.push("nextDripAt no longer refuses a follow-up after day 14");
-  if (!/if \(dripWindowClosed\(deal\.drip_step, deal\.first_sent_at/.test(service) || !/if \(dripWindowClosed\(m\.step, deal\.first_sent_at/.test(service)) f.push("the drip no longer checks day 14 both before drafting and before sending a follow-up");
+  if (!/if \(seatGone \|\| dripWindowClosed\(deal\.drip_step, deal\.first_sent_at/.test(service) || !/if \(dripWindowClosed\(m\.step, deal\.first_sent_at/.test(service)) f.push("the drip no longer checks day 14 both before drafting and before sending a follow-up");
   if (!/if \(drip\) return \{ ok: false, reason: drip\.step === 0 \? "a_first_email_waits_for_the_owner" : "a_follow_up_waits_for_a_partner" \};/.test(handsOffService)) f.push("hands-off mode can decide a drip email: a first email and a follow-up are refused by name");
   if (/approveByHandsOff\(/.test(service)) f.push("the drip files a hands-off yes: a first email always waits for her");
   if (!/if \(card\.decided_by === DRIP_STEP_2_POLICY\)\s*\{\s*return \{ ok: false, reason: "receipt_policy_not_applicable" \};/.test(authorize)) f.push("the authorizer no longer refuses silent DRIP_STEP_2_POLICY auto-approval");
@@ -155,8 +155,8 @@ export function check(src) {
   const { sponsorPlan } = src;
   if (!/TLC_MAX_SPONSORS_PER_EVENING = 3;/.test(sponsorPlan) || !/here\.length >= TLC_MAX_SPONSORS_PER_EVENING\)/.test(sponsorPlan)) f.push("the owner's number moved: three sponsors an evening");
   if (!/TLC_EVENINGS_BEFORE_FIRST = 2;/.test(sponsorPlan) || !/sold\.size >= TLC_EVENINGS_BEFORE_FIRST\)/.test(sponsorPlan)) f.push("the owner's number moved: two evenings before the first");
-  if (!/signingRefusalFor\(env, deal\.id\)/.test(service)) f.push("a yes by reply is recorded without asking the signing rules");
-  if (!/signingRefusalFor\(ctx\.env, deal\.id\)/.test(service)) f.push("a partner signs a deal without the signing rules being asked");
+  if (!/signingRefusalFor\(env, deal\.id, undefined, by\)/.test(service)) f.push("a yes by reply is recorded without asking the signing rules");
+  if (!/signingRefusalFor\(ctx\.env, deal\.id, undefined, ctx\.identity\?\.email\)/.test(service)) f.push("a partner signs a deal without the signing rules being asked");
 
   // 5 · Brands we must pitch: first, the same address check, never dropped, one insert.
   // The batch works one club per tick (24 Oct 2026): runBrandBatch must hand each club to brandBatchForClub,
@@ -270,7 +270,8 @@ function selfTest() {
     ["sponsor row in a migration", { migrations: [...good.migrations, ["9999_x.sql", "INSERT INTO tlc_deal (id) VALUES ('x');"]] }],
     ["drip moved", { shared: good.shared.replace("TLC_DRIP_DAYS = [0, 3, 7, 14] as const", "TLC_DRIP_DAYS = [0, 3, 7, 14, 21] as const") }],
     ["no end after day 14", { shared: good.shared.replace("due > dripEndsAt(firstSentAt) ? null", "false ? null") }],
-    ["late follow-up drafted", { service: good.service.replace("if (dripWindowClosed(deal.drip_step, deal.first_sent_at", "if (false && dripWindowClosed(deal.drip_step, deal.first_sent_at") }],
+    ["late follow-up drafted", { service: good.service.replace("if (seatGone || dripWindowClosed(deal.drip_step, deal.first_sent_at", "if (false && dripWindowClosed(deal.drip_step, deal.first_sent_at") }],
+    ["follow-up to a brand whose seat is gone", { service: good.service.replace("if (seatGone || dripWindowClosed(", "if (dripWindowClosed(") }],
     ["late follow-up sent", { service: good.service.replace("if (dripWindowClosed(m.step, deal.first_sent_at", "if (false && dripWindowClosed(m.step, deal.first_sent_at") }],
     ["hands-off decides a drip email", { handsOffService: good.handsOffService.replace("if (drip) return", "if (drip && false) return") }],
     ["the drip approves its own first email", { service: `${good.service}\nawait approveByHandsOff(env, cardId, firmScope);\n` }],
@@ -281,8 +282,8 @@ function selfTest() {
     ["a price typed into the repo", { shared: good.shared.replace('TITLE: { label: "Title sponsor", priceUsd: null', 'TITLE: { label: "Title sponsor", priceUsd: 1_234') }],
     ["a fourth sponsor an evening", { sponsorPlan: good.sponsorPlan.replace("TLC_MAX_SPONSORS_PER_EVENING = 3;", "TLC_MAX_SPONSORS_PER_EVENING = 4;") }],
     ["a third evening sold early", { sponsorPlan: good.sponsorPlan.replace("sold.size >= TLC_EVENINGS_BEFORE_FIRST)", "false)") }],
-    ["signed by reply without the rules", { service: good.service.replace("signingRefusalFor(env, deal.id)", "Promise.resolve(null)") }],
-    ["signed by a partner without the rules", { service: good.service.replace("signingRefusalFor(ctx.env, deal.id)", "Promise.resolve(null)") }],
+    ["signed by reply without the rules", { service: good.service.replace("signingRefusalFor(env, deal.id, undefined, by)", "Promise.resolve(null)") }],
+    ["signed by a partner without the rules", { service: good.service.replace("signingRefusalFor(ctx.env, deal.id, undefined, ctx.identity?.email)", "Promise.resolve(null)") }],
     ["non-AI gate loosened", { shared: good.shared.replace("TLC_FUNDED_EVENTS_BEFORE_NON_AI = 6;", "TLC_FUNDED_EVENTS_BEFORE_NON_AI = 2;") }],
     ["veto window shortened", { shared: good.shared.replace("TLC_VETO_DAYS = 3;", "TLC_VETO_DAYS = 1;") }],
     ["approval not tied to content", { shared: good.shared.replace('if (stored === current) return "APPROVED";', 'return "APPROVED";') }],
