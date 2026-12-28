@@ -343,6 +343,8 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   passed the six-brand recorded-reply test (owner, 24 Dec 2026): the deploy runs `tests/tlcSixBrands.test.ts` and sets
   `WP_OS_SIX_BRANDS_PASSED` to the code's hash only on a pass, and a missing or different value refuses every sponsor
   send with that reason. A deploy whose test fails still ships, and says `SPONSOR EMAIL STAYS HELD` in its log.
+  A checkout with any uncommitted or untracked file, or one that changes while the test runs, deploys unstamped too:
+  only committed code can be stamped.
   Brand emails are ON by default (owner, 25 Dec 2026): a partner
   who wants them off emails Wren, whose session turns the switch off with `brand_emails` (`{op:"off"}`, a partner's own
   email only; there is no "on"). That is a rule about what a chief asks, not a second way for mail to leave: the

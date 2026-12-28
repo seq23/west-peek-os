@@ -94,15 +94,32 @@ try {
   // Sponsor email stays held unless the six made-up brands pass on exactly this code (owner, 24 Dec 2026). A failure
   // holds sponsor email only: the rest of the deploy still goes.
   let sixBrands = "";
+  // wrangler ships the files on disk, the stamp names the commit: they are the same code only on a clean tree at an
+  // unmoved HEAD. Anything else (a laptop with an edit not committed) is deployed without the stamp.
+  const commit = run("git rev-parse HEAD").trim();
+  const unproven = () => run("git status --porcelain --untracked-files=all").trim() !== "" || run("git rev-parse HEAD").trim() !== commit;
+  const held = (why) => {
+    say(`     ${why}`);
+    if (process.env.GITHUB_ACTIONS) say(`::error title=Six-brand test::${why}`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${why}\n`);
+  };
+  const UNCOMMITTED = "this checkout has changes that are not committed, so the deploy cannot be stamped and SPONSOR EMAIL STAYS HELD on it";
   try {
+    if (unproven()) throw new Error("uncommitted");
     run("npx vitest run tests/tlcSixBrands.test.ts");
     sixBrands = ` --var WP_OS_SIX_BRANDS_PASSED:${workerCode}`;
     say("     six-brand recorded-reply test passed on this code");
   } catch (err) {
-    const why = `the six-brand recorded-reply test did not pass, so SPONSOR EMAIL STAYS HELD on this deploy (exit code ${err?.status ?? "none"})`;
-    say(`     ${why}\n${String(err?.stdout ?? err?.message ?? "").slice(-3000)}`);
-    if (process.env.GITHUB_ACTIONS) say(`::error title=Six-brand test::${why}`);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${why}\n`);
+    if (err?.message === "uncommitted") held(UNCOMMITTED);
+    else {
+      held(`the six-brand recorded-reply test did not pass, so SPONSOR EMAIL STAYS HELD on this deploy (exit code ${err?.status ?? "none"})`);
+      say(String(err?.stdout ?? err?.message ?? "").slice(-3000));
+    }
+  }
+  // An edit made while the test ran would ship untested.
+  if (sixBrands && unproven()) {
+    sixBrands = "";
+    held(UNCOMMITTED);
   }
   const out = run(`npx wrangler deploy --env production --var WP_OS_MAC_CODE:${macCode} --var WP_OS_WORKER_CODE:${workerCode}${sixBrands}`);
   const version = out.match(/Current Version ID:\s*([0-9a-f-]+)/)?.[1];

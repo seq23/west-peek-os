@@ -166,3 +166,9 @@ It refuses a dirty tree, which is correct: a snapshot named after a commit must 
 Admission then proves every member byte-for-byte against the commit and refuses any file containing
 a vault credential value — so deploy from the committed HEAD *before* packaging, or the artifact
 will claim a deployment that was built from something else.
+
+## Rolling back past the sponsor send gate
+
+The check that holds sponsor email until the six-brand test has passed is part of the Worker's own code. A rollback to a
+version from before it (pull request 926) has no such check: turn brand emails off first
+(`node scripts/ops/brand-email-off.mjs`, which reads the switch back), and only then roll back.
