@@ -189,4 +189,19 @@ describe("the duty that lands, run for real", () => {
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("YES_NOT_CONFIRMED") });
     expect(existsSync(ran)).toBe(false);
   });
+
+  it("a land that stops passes on its named stop, not the lines git wrote to stderr after it (28 Dec 2026)", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "duty gh "));
+    writeFileSync(path.join(dir, "gh"), `#!/bin/bash\necho '{"state":"MERGED","mergeCommit":{"oid":"abc123"}}'\n`);
+    chmodSync(path.join(dir, "gh"), 0o755);
+    process.env.PATH = `${dir}:${realPath}`;
+    const land = path.join(dir, "land");
+    writeFileSync(land, `#!/bin/bash\nprintf 'STOPPED: the deploy did not finish\\n  what happened: the deploy did not finish\\n  where to look: gh run list\\n'\nprintf 'warning: one\\nwarning: two\\nwarning: three\\n' >&2\nexit 1\n`);
+    chmodSync(land, 0o755);
+    const duty = (await import(`${"../scripts/duties/web-property-change.mjs"}`)) as { landOne: (input: unknown) => Promise<{ ok: boolean; output: string }> };
+    const out = await duty.landOne({ land, pr: { url: "https://github.com/seq23/x/pull/7", number: 7 }, cwd: dir, jobDir: dir, ctx: {},
+      read: async () => ({ ok: true, reads: "expert: a small copy change only | buyer: the page reads as asked | lawyer: nothing here makes any claim" }) });
+    expect(out.ok).toBe(true);
+    expect(out.output).toContain("DID NOT FINISH:   what happened: the deploy did not finish |   where to look: gh run list");
+  });
 });
