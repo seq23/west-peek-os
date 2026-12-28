@@ -490,6 +490,18 @@ export function checkPrShardScript(packageJson, ciRaw) {
   return [];
 }
 
+/** The one condition the production deploy may run under. */
+const DEPLOY_IF =
+  "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && " +
+  "github.event.workflow_run.event != 'schedule' && github.event.workflow_run.event != 'pull_request' && " +
+  "github.event.workflow_run.head_repository.full_name == github.repository)";
+
+/** The deploy job's folded `if:` as one line, comments included, so nothing in it goes unread. */
+function deployCondition(raw) {
+  const m = /^    if: >-\n((?:      .*\n)+)/m.exec(raw);
+  return m ? m[1].trim().replace(/\s+/g, " ") : "";
+}
+
 /** The deploy fires on the gate, and only the gate. */
 export function checkDeploy(raw, ciRaw = "") {
   const bad = [];
@@ -503,6 +515,11 @@ export function checkDeploy(raw, ciRaw = "") {
     return bad;
   }
   const names = m[1].split(",").map((x) => x.trim().replace(/^["']|["']$/g, ""));
+  // ci.yml also runs on pull requests, so the deploy must say whose run it ships. The whole condition is compared,
+  // not searched: a dropped line left in a comment, or an `&&` turned into `||`, must not pass.
+  if (/^\s+pull_request:/m.test(withoutComments(ciRaw)) && deployCondition(raw) !== DEPLOY_IF) {
+    bad.push(`deploy.yml's job condition must be exactly: ${DEPLOY_IF} — a pull request's run, or another repo's, must never deploy`);
+  }
   if (!names.includes("CI")) bad.push(`deploy.yml waits on [${names.join(", ")}] — it must fire on the merge gate, \`CI\``);
   if (names.includes("Playwright")) {
     bad.push("deploy.yml waits on `Playwright` — the deploy does not wait the journeys out (owner, 21 Sep 2026)");
@@ -684,9 +701,27 @@ function selfTest() {
   expectClean("validate:shards checking the PR lane at the PR matrix's count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 3 --lane pr"', LANES_OK));
   expectCaught("validate:shards checking the PR lane at another count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 6 --lane pr"', LANES_OK));
   expectCaught("validate:shards never checking the PR lane", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2"', LANES_OK));
-  const DEPLOY_OK = "name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs:\n  deploy:\n    if: >-\n      github.event.workflow_run.conclusion == 'success' &&\n      github.event.workflow_run.event != 'schedule'\n";
-  expectClean("a deploy that skips the nightly run", checkDeploy(DEPLOY_OK, LANES_OK));
-  expectCaught("a deploy that would ship a nightly run", checkDeploy(DEPLOY_OK.replace(" &&\n      github.event.workflow_run.event != 'schedule'", ""), LANES_OK));
+  const OWN = `name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\njobs:\n  deploy:\n    if: >-\n      ${DEPLOY_IF.replaceAll(" && ", " &&\n      ")}\n    runs-on: x\n`;
+  expectClean("a deploy that skips the nightly run", checkDeploy(OWN, LANES_OK));
+  const NIGHTLY = "      github.event.workflow_run.event != 'schedule' &&\n";
+  if (!OWN.includes(NIGHTLY)) throw new Error("self-test case changes nothing: nightly");
+  const nightly = checkDeploy(OWN.replace(NIGHTLY, ""), LANES_OK);
+  expectCaught("a deploy that would ship a nightly run", nightly.filter((x) => x.includes("runs nightly")));
+  const PR_CI = "on:\n  push:\n  pull_request:\n    branches: [main]\n";
+  const PR_LINE = "github.event.workflow_run.event != 'pull_request' &&";
+  const REPO_LINE = "github.event.workflow_run.head_repository.full_name == github.repository";
+  expectClean("a deploy of this repo's own main", checkDeploy(OWN, PR_CI));
+  for (const [what, from, to] of [
+    ["ships a pull request's run", `      ${PR_LINE}\n`, ""],
+    ["does not ask whose run it is", REPO_LINE, "true"],
+    ["keeps the pull request line only in a comment", PR_LINE, `# ${PR_LINE}`],
+    ["keeps the repo line only in a trailing comment", REPO_LINE, `true # ${REPO_LINE}`],
+    ["joins the pull request line with or", PR_LINE, PR_LINE.replace("&&", "||")],
+    ["has no condition at all", "    if: >-\n", "    unless: >-\n"],
+  ]) {
+    if (!OWN.includes(from)) throw new Error(`self-test case changes nothing: ${what}`);
+    expectCaught(`a deploy that ${what}`, checkDeploy(OWN.replace(from, to), PR_CI));
+  }
   expectClean("the shipped deploy trigger", checkDeploy("name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\n"));
   expectCaught("a deploy that waits on the journeys", checkDeploy("name: Deploy\non:\n  workflow_run:\n    workflows: [CI, Playwright]\n    types: [completed]\n"));
   expectCaught("a deploy that waits on nothing", checkDeploy("name: Deploy\non:\n  workflow_dispatch:\n"));

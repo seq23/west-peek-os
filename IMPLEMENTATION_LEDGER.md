@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The deploy ships only this repo's own main (2026-12-28)
+
+- `deploy.yml` now also requires the CI run to be this repo's own and not a pull request's. `validate:green-means-something`
+  fails if either condition is dropped.
+- PROVEN by the validator's self-test. UNPROVEN until the first deploy after the merge runs.
+
 ## Chief sessions pick up work after the workspace tool limit (2026-12-27)
 
 - An ask reported as `NOT_DONE` solely because of `CHIEF_TOOL_LIMIT` goes back to `IN_PROGRESS`. The session queues a
