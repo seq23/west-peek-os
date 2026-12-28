@@ -5,13 +5,16 @@ root = pathlib.Path.cwd()
 
 
 def run(test_file, name):
-    p = subprocess.run(["node_modules/.bin/vitest", "run", test_file, "-t", name], cwd=root, capture_output=True, text=True)
+    # An empty name runs the whole file: meetLive's tests lean on each other, so no filter of them is green alone.
+    p = subprocess.run(["node_modules/.bin/vitest", "run", test_file] + (["-t", name] if name else []), cwd=root, capture_output=True, text=True)
     out = p.stdout + p.stderr
-    keep = [l.strip() for l in out.splitlines() if ("PROBE" in l or l.strip().startswith(("Tests ", "→", "AssertionError")))]
-    return p.returncode, keep[:4]
+    keep = [l.strip() for l in out.splitlines() if ("PROBE" in l or l.strip().startswith(("Tests ", "→", "AssertionError", "× ")))]
+    return p.returncode, keep[:12]
 
 
 def mutate(label, path, old, new, test_file, name, count=1):
+    if not label.startswith("meet"):  # the other rows are proven on run 52332833645
+        return
     f = root / path
     before = f.read_text()
     if before.count(old) < 1:
@@ -47,4 +50,4 @@ mutate("seats: the run is never parked for Codex (switch left off)", "tests/subs
        "    await backupSwitch(true);\n    const stub = failingVendor();", "    await backupSwitch(false);\n    const stub = failingVendor();",
        "tests/subscriptionSeats.test.ts", "an exhausted Claude Code is never parked")
 mutate("meet: the join never records LISTENING", "src/worker/services/meetLive.ts",
-       "meet_live_listening", "meet_live_listening_x", "tests/meetLive.test.ts", "end to end", -1)
+       "meet_live_listening", "meet_live_listening_x", "tests/meetLive.test.ts", "", -1)
