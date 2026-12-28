@@ -4395,18 +4395,19 @@ async function blockAsQuestion(env: Env, card: WebPropertyChangeCard, classifica
   return { finished: false, blocked: true, progressed: false, detail: why, ...(unsent === "retry" ? { answerOwed: true } : {}) };
 }
 
-/** A question is closed only here: its answer was emailed, shown on the Notifications page, or put up for approval. */
-async function closeAnsweredQuestion(env: Env, card: WebPropertyChangeCard, routed: QuestionAnswerResult, sent: { sent: boolean; previewed?: boolean; reason: string }): Promise<void> {
-  await env.WP_OS_DB.prepare(
+/**
+ * A question is closed only here: its answer was emailed, shown on the Notifications page, or put up for approval.
+ * Statements, not writes: they commit in one batch with the record that the answer went (`tryOwed`).
+ */
+function answeredQuestionStatements(env: Env, card: WebPropertyChangeCard, routed: QuestionAnswerResult, sent: { sent: boolean; previewed?: boolean; reason: string }): D1PreparedStatement[] {
+  const finish = env.WP_OS_DB.prepare(
     `UPDATE work_card
         SET state = 'CANCELLED', next_action = NULL, lease_until = NULL, block_nag_at = NULL,
             question_auto_answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
       WHERE id = ?1`,
-  )
-    .bind(card.id)
-    .run();
-  await appendEvent(env, {
+  ).bind(card.id);
+  const { statement: event } = eventStatement(env, {
     eventType: "work_card.question_auto_answered",
     actorType: "ai_employee",
     actorId: routed.employeeId ?? PORTER_ID,
@@ -4415,6 +4416,7 @@ async function closeAnsweredQuestion(env: Env, card: WebPropertyChangeCard, rout
     firmScope: card.firm_scope,
     payload: { employee: routed.employeeName, reason: routed.reason, ai_run_id: routed.aiRunId, sent: sent.sent, ...(sent.previewed ? { waiting_for_approval: true } : {}), sent_reason: sent.reason },
   });
+  return [finish, event];
 }
 
 /** The answer's email, built once: every try sends this, on the same thread. */
@@ -4468,7 +4470,11 @@ async function tryOwed(env: Env, card: WebPropertyChangeCard, row: OwedRow, now:
   const mail = owed.mail ?? (await answerMail(env, { ...card, requested_by_email: owed.asker }, owed.question, owed.routed));
   const sent = mail ? await postAnswer(env, card, mail, owed.routed, row.id) : NO_ADDRESS;
   if (sent.sent || sent.held || sent.previewed) {
-    await env.WP_OS_DB.prepare("UPDATE unsent_answer SET closed_at = ?2 WHERE id = ?1").bind(row.id, now.toISOString()).run();
+    const record = env.WP_OS_DB.prepare("UPDATE unsent_answer SET closed_at = ?2 WHERE id = ?1").bind(row.id, now.toISOString());
+    // 27 Dec 2026: the record and the card waiting on it finish together. Recorded first and alone, a crash in
+    // between left the card waiting for good: the sweep reads open records only, and a rerun wrote a second answer.
+    if (owed.closesCard) await env.WP_OS_DB.batch([record, ...answeredQuestionStatements(env, card, owed.routed, sent)]);
+    else await record.run();
   } else if (!sent.unknown) {
     // Plainly not sent: this try adds no doubt.
     await env.WP_OS_DB.prepare("UPDATE unsent_answer SET unsure_since = ?2 WHERE id = ?1").bind(row.id, row.unsure_since).run();
@@ -4521,10 +4527,7 @@ async function resendUnsentAnswer(env: Env, row: OwedRow, now: Date): Promise<vo
     await appendEvent(env, { eventType: "work_card.reask_not_emailed", actorType: "system", actorId: "work_sweep", objectType: "work_card", objectId: card.id, firmScope: card.firm_scope, payload: { nag: row.tried + 1, reason: sent.reason, will_retry: true } });
     return;
   }
-  if (owed.closesCard) {
-    await closeAnsweredQuestion(env, card, owed.routed, sent);
-    return;
-  }
+  if (owed.closesCard) return;
   await appendFinding(env, card.id, `The answer to "${owed.question.slice(0, 300)}" ${sent.held ? "is on the Notifications page (not emailed)" : sent.previewed ? "is waiting for approval before it is emailed" : "has now gone by email on the card's thread"}. The work continued meanwhile.`);
   await appendEvent(env, {
     eventType: "work_card.question_answered_mid_flow",
@@ -4639,7 +4642,6 @@ async function handleQuestionNeedsReply(
     // With no partner address there is no email to try again: the card waits on a person instead.
     return blockAsQuestion(env, card, classification, routed, card.requested_by_email && partnerByEmail(card.requested_by_email) ? "retry" : "no_address");
   }
-  await closeAnsweredQuestion(env, card, routed, sent);
   return {
     finished: false,
     blocked: false,
