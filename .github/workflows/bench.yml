@@ -28,7 +28,7 @@ jobs:
         run: |
           set -uo pipefail
           nproc; free -g; df -h /tmp /dev/shm; cat /proc/sys/net/ipv4/ip_local_port_range
-          files="$(node scripts/ci/shard-tests.mjs --shard 1/20)"
+          files="$(node scripts/ci/shard-tests.mjs --shard 8/20)"
           one() {
             name="$1"; shift
             start=$(date +%s)
