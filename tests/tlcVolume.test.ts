@@ -13,6 +13,9 @@ import { actorForFirmUser } from "../src/worker/services/authorize";
 import { TLC_NEW_BRANDS_PER_EVENT_WEEK, orderProspects, progressLine, weekStartUtc } from "../src/shared/tlc/volume";
 import { warmupDailyCap } from "../src/shared/tlc/learningClub";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * MORE SPONSOR VOLUME (owner, 26 Oct 2026): Parker's list, Wynn's ten a week nearest club first, stop at $25,000,
  * NeverBounce before any first email, never a follow-up to a bounce — and every earlier rule kept (one brand per

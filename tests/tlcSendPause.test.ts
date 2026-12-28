@@ -11,6 +11,9 @@ import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
 import type { Reader } from "../src/worker/services/partnerUnderstood";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 // A question like "what changed exactly?" is read by the stand-in model as not an answer; outage tests pass `[]`.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 

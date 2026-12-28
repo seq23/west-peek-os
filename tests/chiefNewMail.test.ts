@@ -98,6 +98,54 @@ describe("money talk and an unread draft wait for both partners", () => {
     expect(sentTo(to)).toHaveLength(1);
   });
 
+  it("refuses one partner's link in the other's hands, and a used link pressed again sends nothing more", async () => {
+    read.verdict = MONEY;
+    const c = await card();
+    const to = "swap@brand.example";
+    const draft = await prepare(c, to, "The sponsorship is $5,000. Shall we lock it in?");
+    const mine = askFor(owner.email);
+    const theirs = askFor(other.email);
+    expect(mine).not.toBe(theirs);
+    expect((await tap(other.email, mine, "APPROVE")).status).toBe(404);
+    expect((await tap(owner.email, theirs, "APPROVE")).status).toBe(404);
+    expect(await env.WP_OS_DB.prepare("SELECT COUNT(*) AS waiting FROM chief_action_approval WHERE chief_id = 'aie_wren' AND status = 'PENDING'").first<number>("waiting")).toBe(2);
+    expect((await row(draft.id!))?.state).toBe("PREPARED");
+    expect(sentTo(to)).toHaveLength(0);
+    await tap(owner.email, mine, "APPROVE");
+    await tap(other.email, theirs, "APPROVE");
+    expect(sentTo(to)).toHaveLength(1);
+    for (const [who, token] of [[owner.email, mine], [other.email, theirs]] as const) {
+      const again = await tap(who, token, "APPROVE");
+      expect(again.status).toBe(409);
+      expect(await again.text()).toContain("Nothing to do");
+    }
+    expect(sentTo(to)).toHaveLength(1);
+  });
+
+  it("says Send unconfirmed when the mail service's answer is lost, never that nothing went, and nothing goes again", async () => {
+    read.verdict = MONEY;
+    const c = await card();
+    const to = "lost@brand.example";
+    const draft = await prepare(c, to, "The sponsorship is $5,000. Shall we lock it in?");
+    await tap(owner.email, askFor(owner.email), "APPROVE");
+    // The mail service takes the brand's email and its answer never comes back.
+    const answering = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const out = await answering(input, init);
+      if ([JSON.parse(String(init?.body)).to].flat().includes(to)) throw new TypeError("network connection lost");
+      return out;
+    });
+    const theirs = askFor(other.email);
+    const page = await tap(other.email, theirs, "APPROVE");
+    const words = await page.text();
+    expect(page.status).toBe(502);
+    expect(words).toContain("Send unconfirmed");
+    expect(words).not.toMatch(/nothing went out|not sent/i);
+    expect((await tap(other.email, theirs, "APPROVE")).status).toBe(409);
+    expect((await send(c, draft.id!)).ok).toBe(false);
+    expect(sentTo(to)).toHaveLength(1);
+  });
+
   it("holds for both when no model could read it", async () => {
     read.verdict = null;
     const c = await card();

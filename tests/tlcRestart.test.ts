@@ -16,6 +16,9 @@ import { HANDS_OFF_SETTING } from "../src/shared/tlc/handsOff";
 // @ts-expect-error — a plain .mjs script with no type declarations.
 import { brandEmailOff } from "../scripts/ops/brand-email-off.mjs";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /**
  * THE RESTART DATE, AND AN OFF THAT IS REAL (24 Dec 2026). Brand mail restarts Monday 28 Dec at 8:00 AM Central and not
  * before; a cancelled club, a shared inbox or our own research note is refused where the email leaves; and a setting

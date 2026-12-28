@@ -1777,6 +1777,8 @@ export class PlanHeldError extends Error {
   constructor(readonly reason: string) { super(`NAMED STOP [TLC_PLAN_HELD] ${reason}; nothing went to the brand`); this.name = "PlanHeldError"; }
 }
 
+const SEND_UNCONFIRMED = "Send unconfirmed";
+
 async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unknown, now: Date): Promise<string> {
   const why = err instanceof Error ? err.message : String(err);
   if (err instanceof PlanHeldError) {
@@ -1821,8 +1823,12 @@ async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unkno
       .bind(r.id, `Not sent yet: ${why}. Open the samples page and reply with what to shorten or change.`.slice(0, 300)).run();
     return `NOT sent (${why.slice(0, 160)}); a new email asks what to change`;
   }
-  await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'FAILED', send_retry_due = NULL, send_tries = ?3, held_reason = ?2 WHERE id = ?1").bind(r.id, why.slice(0, 300), tries).run();
-  return `NOT sent (${why.slice(0, 160)})`;
+  // THE MAIL SERVICE MAY HAVE TAKEN IT: the send was tried and failed or its answer never came back (the executor's
+  // "effect_failed"), so it is never called "not sent", and nothing sends it again on its own.
+  const unconfirmed = (err as { code?: string }).code === "effect_failed";
+  await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'FAILED', send_retry_due = NULL, send_tries = ?3, held_reason = ?2 WHERE id = ?1")
+    .bind(r.id, (unconfirmed ? `${SEND_UNCONFIRMED}: check the Sent mail before anything goes again (${why})` : why).slice(0, 300), tries).run();
+  return unconfirmed ? `${SEND_UNCONFIRMED}: check ${TLC_OWNER.email}'s Sent mail before sending anything again (${why.slice(0, 120)})` : `NOT sent (${why.slice(0, 160)})`;
 }
 
 /**
@@ -2419,6 +2425,7 @@ export async function handleTlcReplyPage(ctx: RouteContext): Promise<Response> {
   const inputs = inputsOf(r.inputs_json);
   const status = r.state === "SENT" ? `Sent to ${brand}.`
     : r.state === "NOTIFIED" ? answeredWords(needed, inputs)
+    : r.state === "FAILED" && r.held_reason?.startsWith(SEND_UNCONFIRMED) ? `Approved. ${r.held_reason}.`
     : r.state === "FAILED" ? `Approved; not sent yet: ${r.held_reason ?? "the send is tried again"}.`
     : r.held_reason ? `Held: ${r.held_reason}` : "Wynn is updating this draft.";
   const { to, cc } = answerRecipients({ ...r, contact_email: deal.contact_email });

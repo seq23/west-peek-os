@@ -23,6 +23,9 @@ import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { TLC_OWNER } from "../src/shared/tlc/learningClub";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 /** The pins of the real sheet are of private words, so these are of made-up ones. The agreement's pin stays real. */
 const made = vi.hoisted(() => ({
   PROTECTED: "Your money is protected: if the evening is not held you get it all back.",

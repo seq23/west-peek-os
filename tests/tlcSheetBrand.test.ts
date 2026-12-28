@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderBrandPitch, sponsorOf, type TlcClubView } from "../src/shared/tlc/pitch";
 import { greetingFor } from "../src/shared/tlc/brandFlow";
 import { approvalState, brandSendGate, PITCH_APPROVAL_HASH_SETTING } from "../src/shared/tlc/learningClub";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 
 /**
  * THE PARTNER-LEVELS SHEET IS A WEST PEEK DOCUMENT (owner, 6 Nov 2026: "the entire page needs better branding

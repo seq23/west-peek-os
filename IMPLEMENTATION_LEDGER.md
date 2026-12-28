@@ -9127,6 +9127,8 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - NOT GATED, on purpose: our own call booking (`tlcCalls.ts`), the outside-email self test and `execEmail.ts`.
 - A partner's yes on a chief's draft to a sponsor address now reads "Not sent: nothing went out", not "Send unconfirmed" (`chiefNewMail.ts`, `chiefApprovals.ts`; proven by `tests/tlcSixBrands.test.ts`).
 - PROVEN by tests with made-up brands. UNPROVEN: the gate against the live records, the stamp on a real deploy.
+- THE FLOOR (second review): no brand email before 2027-01-05T14:00Z, in code (`src/shared/tlc/sendFloor.ts`); the hold is the later of it and the live `brand_send_resume_at` row. PROVEN by `tests/tlcSendFloor.test.ts` and a send-door case in `tests/tlcPlan2.test.ts`; other test files stand the floor in the past.
+- A lost mail-service reply on a brand answer reads "Send unconfirmed: check Sent first", not "NOT sent". Swapped and replayed approval links are tested. A chief's Drive upload goes only into a folder shared with the firm alone (`confinedToFirm`, `tests/chiefTasks.test.ts`), and no code writes Drive sharing, so it cannot reach a sponsor.
 - Docs read: https://developers.cloudflare.com/d1/platform/limits/
 
 ## A partner's question is never dropped, and a long stop is never missed (28 Dec 2026)

@@ -43,6 +43,9 @@ import { BRAND_MAILING_ADDRESS } from "../src/shared/tlc/brandFooter";
 import { sponsorshipAgreement } from "../src/shared/tlc/learningClub";
 import { heldForOwner, seeHeld } from "./helpers/ownerPage";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
+
 const SHE = "fu_sequoia_taylor";
 const HE = "fu_scooter_taylor";
 const PRICE = 1000;

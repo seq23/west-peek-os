@@ -22,6 +22,10 @@ import { WHY_FOLLOW_UP_WAITS, WHY_OLD_PLAN } from "../src/worker/services/tlcWor
 import { FOLLOW_UPS_WAIT } from "../src/shared/tlc/approvalEmail";
 import { SPAM_PAUSE_SETTING } from "../src/shared/tlc/learningClub";
 
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+const floor = vi.hoisted(() => ({ at: "2020-01-01T00:00:00.000Z" }));
+vi.mock("../src/shared/tlc/sendFloor", () => ({ get BRAND_SEND_FLOOR() { return floor.at; } }));
+
 /**
  * THE 2027 SPONSOR PLAN (owner, 24 Dec 2026). Made-up brands and made-up words only: the real words are private and
  * live in the database. Her approval of email 1 approves email 1 only: every follow-up is held, waiting for Wren. Only
@@ -425,6 +429,30 @@ describe("every other switch still holds an approved email of the plan", () => {
       await release();
     });
   }
+
+  it("an earlier restart date in the live row sends nothing before 8 AM Central on 5 January, and sends after it", async () => {
+    const id = await brandOnPlan("Earlyco");
+    await set("brand_send_resume_at", "2026-01-01T00:00:00Z");
+    await pass(0);
+    await approve(id, 0);
+    await sql("UPDATE approval_card SET decided_at = '2027-01-05T13:00:00.000Z' WHERE id = ?1", (await card(id, 0))!.card).run();
+    await sql("UPDATE tlc_deal SET next_send_at = '2027-01-05T13:00:00.000Z' WHERE id = ?1", id).run();
+    // The real floor, and the send door's own clock standing either side of it.
+    const stoodBack = floor.at;
+    floor.at = (await vi.importActual<typeof import("../src/shared/tlc/sendFloor")>("../src/shared/tlc/sendFloor")).BRAND_SEND_FLOOR;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-01-05T13:59:59Z"));
+      await runDrip(env, new Date("2027-01-05T13:59:59Z"), "west-peek", DRIP_DEPS);
+      expect(to("Earlyco")).toEqual([]);
+      vi.setSystemTime(day(0, 5));
+      await runDrip(env, day(0, 5), "west-peek", DRIP_DEPS);
+      expect(to("Earlyco")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      floor.at = stoodBack;
+    }
+  });
 
   it("an address NeverBounce does not pass gets no first email, even one she gave herself", async () => {
     bounceAnswer = "catchall";
