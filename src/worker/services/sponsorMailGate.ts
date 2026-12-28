@@ -27,6 +27,11 @@ export interface OutgoingMail {
 
 const addressesIn = (value: string): string[] => value.toLowerCase().match(/[^\s<>,;:"'()]+@[^\s<>,;:"'()]+/g) ?? [];
 
+/** SQL: a written-down address is one being sent to, or is at a company domain being sent to. */
+const theirs = (column: string): string =>
+  `(lower(trim(${column})) IN (SELECT value FROM json_each(?1))
+    OR substr(lower(trim(${column})), instr(trim(${column}), '@') + 1) IN (SELECT value FROM json_each(?2)))`;
+
 /** Null when nothing here belongs to a sponsor. Partners and the firm's own mailboxes never do. */
 export async function sponsorMailRefusal(env: Env, mail: OutgoingMail): Promise<string | null> {
   const ours = new Set([...PARTNER_EMAILS, INTAKE_MAILBOX, env.WP_OS_INFO_MAILBOX ?? ""].map((a) => a.toLowerCase()).filter(Boolean));
@@ -36,24 +41,20 @@ export async function sponsorMailRefusal(env: Env, mail: OutgoingMail): Promise<
   const domains = [...new Set(outside.map(emailDomain))].filter((d) => d && !FREE_MAIL_DOMAINS.has(d) && !ourDomains.has(d));
   const ids = (mail.messageIds ?? []).flatMap((m) => (m ? [m.trim().replace(/^<|>$/g, "")] : [])).filter(Boolean);
   try {
+    // One EXISTS per place a sponsor is written down. Never a UNION: D1 takes at most five terms in a compound
+    // SELECT, and past that every outside email is refused as unreadable.
     const hit = await env.WP_OS_DB.prepare(
-      `WITH sponsor(address) AS (
-         SELECT contact_email FROM tlc_deal
-         UNION SELECT j.key FROM tlc_deal d, json_each(d.people_json) j WHERE d.people_json IS NOT NULL
-         UNION SELECT contact_email FROM tlc_prospect
-         UNION SELECT contact_email FROM tlc_way_in
-         UNION SELECT found_email FROM tlc_way_in
-         UNION SELECT contact_email FROM tlc_owner_instruction
-         UNION SELECT send_to FROM tlc_brand_reply
-         UNION SELECT j.value FROM tlc_brand_reply r, json_each(r.send_cc_json) j WHERE r.send_cc_json IS NOT NULL
-       )
-       SELECT 1 AS x FROM sponsor
-        WHERE lower(trim(address)) IN (SELECT value FROM json_each(?1))
-           OR substr(lower(trim(address)), instr(trim(address), '@') + 1) IN (SELECT value FROM json_each(?2))
-       UNION ALL SELECT 1 FROM external_effect_request e
-        WHERE e.outside_job = ?3 AND (e.gmail_thread_id = ?4 OR trim(e.rfc_message_id, '<>') IN (SELECT value FROM json_each(?5)))
-       UNION ALL SELECT 1 FROM tlc_brand_reply WHERE trim(brand_message_id, '<>') IN (SELECT value FROM json_each(?5))
-       LIMIT 1`,
+      `SELECT 1 AS x
+        WHERE EXISTS (SELECT 1 FROM tlc_deal WHERE ${theirs("contact_email")})
+           OR EXISTS (SELECT 1 FROM tlc_deal d, json_each(d.people_json) j WHERE ${theirs("j.key")})
+           OR EXISTS (SELECT 1 FROM tlc_prospect WHERE ${theirs("contact_email")})
+           OR EXISTS (SELECT 1 FROM tlc_way_in WHERE ${theirs("contact_email")} OR ${theirs("found_email")})
+           OR EXISTS (SELECT 1 FROM tlc_owner_instruction WHERE ${theirs("contact_email")})
+           OR EXISTS (SELECT 1 FROM tlc_brand_reply WHERE ${theirs("send_to")})
+           OR EXISTS (SELECT 1 FROM tlc_brand_reply r, json_each(r.send_cc_json) j WHERE ${theirs("j.value")})
+           OR EXISTS (SELECT 1 FROM external_effect_request e
+                       WHERE e.outside_job = ?3 AND (e.gmail_thread_id = ?4 OR trim(e.rfc_message_id, '<>') IN (SELECT value FROM json_each(?5))))
+           OR EXISTS (SELECT 1 FROM tlc_brand_reply WHERE trim(brand_message_id, '<>') IN (SELECT value FROM json_each(?5)))`,
     ).bind(JSON.stringify(outside), JSON.stringify(domains), TLC_BRAND_SALES_JOB, mail.threadId ?? null, JSON.stringify(ids)).first<{ x: number }>();
     return hit ? WHY_SPONSOR_ONLY : null;
   } catch {

@@ -696,9 +696,12 @@ async function calendarGuests({ url, method, body }: WorkspaceRequest, access: s
 }
 
 export async function executeChiefWorkspaceWrite(env: Env, write: WorkspaceRequest, access: string) {
-  const guests = await calendarGuests(write, access);
-  if (guests === null || await sponsorMailRefusal(env, { recipients: guests })) return SPONSOR_LANE_ONLY;
-  return bothPartnersFirst(env, await writeWords(write), () => writeChiefWorkspace(write, access));
+  // The partners' rule reads only the request, so a write it refuses never reaches Google, not even to read the event.
+  return bothPartnersFirst(env, await writeWords(write), async () => {
+    const guests = await calendarGuests(write, access);
+    if (guests === null || await sponsorMailRefusal(env, { recipients: guests })) return SPONSOR_LANE_ONLY;
+    return writeChiefWorkspace(write, access);
+  });
 }
 
 /** The file's own contents are not read (PDF and images only): its name and kind are what the reader judges. */
