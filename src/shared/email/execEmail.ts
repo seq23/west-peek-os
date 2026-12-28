@@ -1,4 +1,5 @@
 import { INTAKE_MAILBOX } from "../intake/emailTriggers";
+import { stripUnsubscribeLines } from "./unsubscribe";
 import { AI_EMPLOYEE_ROSTER } from "../registry/aiEmployees";
 
 /**
@@ -420,7 +421,8 @@ export function laidOutProblems(e: RenderedExecEmail): string[] {
   if (!e.subject.trim() || e.subject.length > maxLen || /[\r\n]/.test(e.subject)) v.push(`the subject is empty, over ${maxLen} characters or on two lines`);
   if (!e.text.trim() || !e.html.trim()) v.push("a part is empty");
   if (/\*\*|TL;DR/.test(e.text)) v.push("markdown stars or a TL;DR in the plain text");
-  if (/\/api\/(?!tlc-pitch\/samples\/)/.test(e.text)) v.push("an /api/ address in the text");
+  // Our own unsubscribe line rides in the verbatim copy of an email waiting for a yes; no other /api/ address does.
+  if (/\/api\/(?!tlc-pitch\/samples\/)/.test(stripUnsubscribeLines(e.text))) v.push("an /api/ address in the text");
   return v;
 }
 

@@ -17,7 +17,28 @@ import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal
 /** What a LAND that only a reviewer can clear reports (scripts/duties/web-property-change.mjs, `landLinesFirst`). */
 const NEEDS_REVIEWER = "LAND failed: NAMED STOP [LAND_NEEDS_REVIEWER] PR #7 is in a review class and waits on a fresh reviewer's PASS (REVIEW_PASS_MISSING), which the builder never signs";
 
+/** What a LAND reports when `~/bin/land` stops on a conflict: the last lines it printed, joined (`landOne`, `landWithTheYes`). */
+const landStop = (happened: string, before = "") =>
+  `LAND failed: ~/bin/land stopped:   expected:      PR #7 to merge cleanly |   what happened: ${happened} |   where to look: gh pr checks 7; gh pr view 7${before && ` |   tried before:  27 Dec 09:00 CT, it stopped with: ${before}`}`;
+const CONFLICTING = "PR #7 is CONFLICTING/DIRTY \u2014 resolve conflicts BY HAND, never with a union script";
+
 describe("fixed refusals are named", () => {
+  it("names a landing refused because the pull request conflicts with main (28 Dec 2026)", () => {
+    const name = "the pull request conflicts with main";
+    expect(fixedRefusal("land stopped: what happened: PR #7 is CONFLICTING/DIRTY, resolve conflicts BY HAND")).toBe(name);
+    expect(fixedRefusal(landStop(CONFLICTING))).toBe(name);
+    expect(fixedRefusal(landStop("PR #7 conflicts with main, so GitHub runs no CI on it. Merge origin/main into the branch, resolve, push, then land 7 again."))).toBe(name);
+    expect(fixedRefusal(NEEDS_REVIEWER), "a review wait keeps its own name").toBe(WAITS_ON_REVIEW);
+  });
+
+  it.each([
+    ["GitHub still working out whether it merges", landStop("PR #7 is UNKNOWN/UNKNOWN \u2014 resolve conflicts BY HAND, never with a union script")],
+    ["a conflict already fixed, quoted from an earlier stop", landStop("GitHub did not answer in time, so nothing was checked", CONFLICTING)],
+    ["a conflict a build reports, which the builder can merge", "BUILD failed: https://github.com/example/site/pull/7 conflicts with main, so GitHub runs no checks on it"],
+  ])("keeps its retries: %s", (_what, detail) => {
+    expect(fixedRefusal(detail)).toBeNull();
+  });
+
   it("names the refusals that never change on a retry, and nothing else", () => {
     expect(fixedRefusal("WRONG_TARGET_REPO: the card names seq23/x")).not.toBeNull();
     expect(fixedRefusal("PLAN: repo foo is not checked out and the registry names no GitHub repo")).not.toBeNull();
@@ -329,6 +350,22 @@ describe("the developer alarm waits for the chiefs", () => {
     expect(out.outcome, out.summary).toBe("BLOCKED");
     return c;
   }
+
+  it("a LAND that conflicts with main blocks at attempt 1, is never run again, and rings the chief (28 Dec 2026)", async () => {
+    const c = await blocked("Landing conflicts with main", landStop(CONFLICTING));
+    let again = 0;
+    await sweepOnce(env, at(HOUR), { general: async (_e: Env, _c: unknown, id: string) => {
+      if (id === c.id) again++;
+      return { finished: false, blocked: false, detail: landStop(CONFLICTING), steps: [] };
+    } });
+    expect(again).toBe(0);
+    const row = await env.WP_OS_DB.prepare("SELECT state, work_attempts FROM work_card WHERE id = ?1").bind(c.id).first<{ state: string; work_attempts: number }>();
+    expect(row).toEqual({ state: "BLOCKED", work_attempts: 1 });
+    await ringChiefs(env, at(HOUR + 60_000));
+    const rung = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(c.id).first<{ n: number }>();
+    expect(rung?.n).toBe(1);
+    expect(alarms(), "the chiefs have their time before the developer is emailed").toEqual([]);
+  });
 
   it("the tick rings Wren, waits her three hours, then emails once and names what was tried", async () => {
     await blocked("Refused card");

@@ -11,6 +11,9 @@ import { NO_MODEL_READER } from "../src/shared/intake/inboundRead";
 import type { Reader } from "../src/worker/services/partnerUnderstood";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { DRIP_DEPS } from "./helpers/tlcSamplesPdf";
+
+// The 5 January floor on brand email has its own tests (tests/tlcSendFloor.test.ts); it is stood in the past here.
+vi.mock("../src/shared/tlc/sendFloor", () => ({ BRAND_SEND_FLOOR: "2020-01-01T00:00:00.000Z" }));
 // A question like "what changed exactly?" is read by the stand-in model as not an answer; outage tests pass `[]`.
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -171,11 +174,11 @@ describe("brand email held for a partner's approval says so until it is approved
     expect((await runDrip(env, later(171), "west-peek", DRIP_DEPS)).pause).toMatch(/^paused; she was told \(TLP-/);
     expect(said()).toHaveLength(1);
     expect(said()[0]!.text).toContain("since November 12, 2026");
-    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = '2026-01-01T00:00:00.000Z' WHERE key = 'brand_send_resume_at'").run();
   });
 
   it("approved on the page before the restart date: the stop clears and the reminders end, and nothing goes early", async () => {
-    await env.WP_OS_DB.prepare("INSERT INTO tlc_setting (key, value) VALUES ('brand_send_resume_at', '2026-12-28T14:00:00.000Z')").run();
+    await env.WP_OS_DB.prepare("INSERT OR REPLACE INTO tlc_setting (key, value) VALUES ('brand_send_resume_at', '2026-12-28T14:00:00.000Z')").run();
     const h = await contentHashes(env);
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = CASE key WHEN 'pitch_approved_hash' THEN ?1 ELSE ?2 END WHERE key IN ('pitch_approved_hash', 'playbook_approved_hash')").bind(h.pitch, h.playbook).run();
     const done = await runDrip(env, later(121), "west-peek", DRIP_DEPS);
@@ -185,7 +188,7 @@ describe("brand email held for a partner's approval says so until it is approved
     await runDrip(env, later(150), "west-peek", DRIP_DEPS);
     expect(said()).toEqual([]);
     expect(await sendPauseLine(env, later(150))).toBeNull();
-    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = '2026-01-01T00:00:00.000Z' WHERE key = 'brand_send_resume_at'").run();
   });
 
   it("with no token here the reporter sends nothing and says so; a refused post never fails the caller", async () => {
@@ -242,7 +245,7 @@ describe("a reply to a retired approval email is answered, through the real inbo
 
 describe("once the 2027 plan's words are loaded, the old pause notice is closed for good", () => {
   it("no notice, no reminder, no line in the roundup, and a late yes approves nothing and is told it is closed", async () => {
-    await env.WP_OS_DB.prepare("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+    await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = '2026-01-01T00:00:00.000Z' WHERE key = 'brand_send_resume_at'").run();
     await env.WP_OS_DB.prepare("UPDATE tlc_setting SET value = 'on' WHERE key = 'brand_send'").run();
     await changeAngle("A newer made-up angle.");
     await runDrip(env, later(1000), "west-peek", DRIP_DEPS);

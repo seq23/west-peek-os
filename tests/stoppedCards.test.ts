@@ -2,13 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { MAX_WORK_ATTEMPTS, SEAT_NO_ANSWER_WAITS, isSeatNoAnswer, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
+import { MAX_WORK_ATTEMPTS, SEAT_NO_ANSWER_WAITS, isSeatNoAnswer, isSeatTrouble, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
 import { answerBlock, blockOf, LANE_PAUSE_HOURS, LANE_STAND_DOWN_HOURS, TECHNICAL_BLOCK_NAG_HOURS } from "../src/worker/services/blocks";
 import { attemptsAllowedFor, readLaneFailure } from "../src/shared/ai/laneFailure";
 import { blockProblems, describeBlock } from "../src/shared/work/blocks";
 import { vendorMessageFrom } from "../src/worker/ai/providers/httpError";
 import { laneIsStoodDown } from "../src/worker/ai/routing";
-import { clearSeatExhaustion } from "../src/worker/ai/subscriptionSeats";
+import { clearSeatExhaustion, seatVerdict, type DeviceRow } from "../src/worker/ai/subscriptionSeats";
 
 /**
  * A WORK CARD SAYS WHY IT STOPPED, AND SHE CAN FIX IT (17 Sep 2026).
@@ -538,6 +538,40 @@ describe("a quiet seat at Free only is a wait, not a spend question", () => {
     expect(during.card?.id ?? null).not.toBe(id);
     c = await row(id);
     expect(c.state).not.toBe("BLOCKED");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
+  });
+
+  it("a seat skipped because its last check-in was just outside the freshness window is the same wait: the attempt is handed back, for a day at most (28 Dec 2026)", async () => {
+    await clearSeats();
+    const device = (at: Date): DeviceRow => ({ seat: "claude_code", device_id: "dev_mac", hostname: "Test-Mac", agent_version: "test", last_seen_at: new Date(at.getTime() - 130_000).toISOString(), exhausted_until: null, exhausted_reason: null, capabilities_json: "[]" } as DeviceRow);
+    // The reason is the router's own, never a copy of it, so a reworded reason fails here.
+    const stale = seatVerdict("claude_code", [device(T0)], T0);
+    expect(stale.available).toBe(false);
+    const STALE = `provider_failure:subscription_seat_unavailable:${stale.reason}`;
+    expect(isSeatTrouble(STALE)).toBe(true);
+    expect(isSeatTrouble(stale.reason), "the words alone, without the router's code, are not a seat failure").toBe(false);
+    // Out of usage, or no machine ever checked in: not this wait.
+    const spent = seatVerdict("claude_code", [{ ...device(T0), last_seen_at: T0.toISOString(), exhausted_until: new Date(T0.getTime() + 3_600_000).toISOString() }], T0);
+    expect(isSeatNoAnswer(`provider_failure:subscription_seat_unavailable:${spent.reason}`)).toBe(false);
+    expect(isSeatNoAnswer(`provider_failure:subscription_seat_unavailable:${seatVerdict("claude_code", [], T0).reason}`)).toBe(false);
+
+    const id = await card("Parker: a seat that had just gone quiet", "aie_parker");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id <> ?1 AND state IN ('OPEN', 'IN_PROGRESS')").bind(id).run();
+    const runner = refusedRunner(id, STALE, "prov_claude_code");
+    for (let k = 0; k < MAX_WORK_ATTEMPTS + 1; k++) {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(id).run();
+      expect((await sweepOnce(env, new Date(T0.getTime() + k * 11 * 60_000), { general: runner })).outcome, `try ${k + 1} is a wait`).toBe("WAITING_ON_SEAT");
+      expect(Number((await row(id)).work_attempts), "no attempt is spent").toBe(0);
+    }
+    // A day after the first wait the tries count again, and the card stops.
+    let last = "";
+    for (let k = 0; k < MAX_WORK_ATTEMPTS && last !== "BLOCKED"; k++) {
+      await env.WP_OS_DB.prepare("UPDATE work_card SET lease_until = NULL WHERE id = ?1").bind(id).run();
+      last = (await sweepOnce(env, new Date(T0.getTime() + 24 * 3_600_000 + (1 + k * 6) * 60_000), { general: runner })).outcome;
+    }
+    const c = await row(id);
+    expect(c.state).toBe("BLOCKED");
+    expect(c.block_who).toBe("ENGINEER");
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id = ?1").bind(id).run();
   });
 

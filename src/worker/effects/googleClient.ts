@@ -414,14 +414,21 @@ export async function sendViaGmail(
       body: JSON.stringify({ raw: encoded, ...(message.threadId ? { threadId: message.threadId } : {}) }),
       signal: controller.signal,
     });
+  } catch (err) {
+    // No answer (a dropped connection, a timeout): Gmail may or may not have taken it.
+    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { unknownOutcome: true });
   } finally {
     clearTimeout(timer);
   }
 
   if (res.status === 401 || res.status === 403) throw new Error("google_unauthorised");
   // Never echoes Google's body: it can contain the message that was being sent, and this string
-  // reaches an error surface and an event payload.
-  if (!res.ok) throw new Error(`gmail refused the send (HTTP ${res.status})`);
+  // reaches an error surface and an event payload. A 4xx is a clear refusal; anything else may have gone.
+  if (!res.ok) {
+    throw Object.assign(new Error(`gmail refused the send (HTTP ${res.status})`), {
+      unknownOutcome: res.status < 400 || res.status === 408 || res.status === 409 || res.status >= 500,
+    });
+  }
 
   const body = (await res.json().catch(() => ({}))) as { id?: string; threadId?: string };
   return { id: body.id ?? null, threadId: body.threadId ?? null, messageId };

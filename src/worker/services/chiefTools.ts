@@ -51,6 +51,7 @@ import { applyNoteReply } from "./chiefLookAhead";
 import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs, setChiefSwitch } from "./chiefReplies";
 import { executeChiefUpload, executeChiefWorkspaceWrite } from "../effects/executor";
 import { BOTH_WHY, NEEDS_BOTH } from "./bothPartners";
+import { SPONSOR_LANE_ONLY, WHY_SPONSOR_ONLY } from "./sponsorMailGate";
 
 const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
@@ -264,7 +265,7 @@ export function chiefMayChange(chief: string, source: string): boolean {
 
 /** The turn's source; a session the other chief opened with hand_to_chief (its chief.handoff event) is HANDOFF. */
 async function turnSource(env: Env, input: Lease) {
-  const row = await env.WP_OS_DB.prepare(`SELECT s.source, EXISTS (SELECT 1 FROM event_record ev WHERE ev.event_type = 'chief.handoff'
+  const row = await env.WP_OS_DB.prepare(`SELECT s.source, EXISTS (SELECT 1 FROM event_record ev WHERE ev.event_type IN ('chief.handoff','chief.sponsor_draft')
       AND ev.object_type = 'work_card' AND ev.object_id = r.work_card_id) AS handoff
     FROM subscription_seat_run r JOIN partner_session s ON s.current_run_id = r.id
     WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count)
@@ -1033,6 +1034,12 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
         return refused("OUTSIDE_THE_FIRM", 403);
       }
       const response = await executeChiefWorkspaceWrite(ctx.env, write, tokens.access);
+      if (response === SPONSOR_LANE_ONLY) {
+        await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
+          objectId: account.ref, payload: { service, method: change.method, path: change.path, code: SPONSOR_LANE_ONLY } });
+        await releaseYes(ctx.env, input, bound);
+        return reply({ ok: false, code: SPONSOR_LANE_ONLY, why: WHY_SPONSOR_ONLY }, 403);
+      }
       if (response === NEEDS_BOTH) {
         await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
           objectId: account.ref, payload: { service, method: change.method, path: change.path, code: NEEDS_BOTH } });

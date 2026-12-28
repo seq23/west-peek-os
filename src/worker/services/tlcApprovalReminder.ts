@@ -75,7 +75,7 @@ async function brandReplyItems(env: Env, firmScope: string, now: Date): Promise<
     `SELECT r.id, r.kind, r.draft_body, r.round, r.inputs_json, r.approved_by_json, r.received_at, r.notice_ref, d.brand, d.contact_name,
             n.sent_at AS notice_sent_at, n.approvers_json
        FROM tlc_brand_reply r JOIN tlc_deal d ON d.id = r.deal_id JOIN tlc_brand_reply_notice n ON n.ref = r.notice_ref
-      WHERE r.firm_scope = ?1 AND r.state = 'NOTIFIED' AND IFNULL(r.held_reason, '') <> ?2`,
+      WHERE r.firm_scope = ?1 AND r.state = 'NOTIFIED' AND NOT (TRIM(IFNULL(r.draft_body, '')) = '' AND (IFNULL(r.held_reason, '') = ?2 OR r.draft_card_id IS NOT NULL))`,
   ).bind(firmScope, WAITING_FOR_WREN).all<{ id: string; kind: string | null; draft_body: string; round: string | null; inputs_json: string | null; approved_by_json: string | null; received_at: string; notice_ref: string; brand: string; contact_name: string | null; notice_sent_at: string; approvers_json: string | null }>()).results ?? [];
   const out: Due[] = [];
   for (const r of rows) {

@@ -108,7 +108,12 @@ export async function buildRoundup(env: Env, now: Date, firmScope = "west-peek")
   if (paused) yours.unshift(paused);
   const stuck: string[] = [];
   const failed = (await db.prepare("SELECT d.brand FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE d.firm_scope = ?1 AND m.state = 'FAILED'").bind(firmScope).all<{ brand: string }>()).results ?? [];
-  if (failed.length) stuck.push(`${failed.length} approved email${failed.length === 1 ? "" : "s"} did not send: ${[...new Set(failed.map((f) => brandDisplayName(f.brand)))].join(", ")}. Wynn retries them.`);
+  if (failed.length) stuck.push(`${failed.length} approved email${failed.length === 1 ? "" : "s"} did not send: ${[...new Set(failed.map((f) => brandDisplayName(f.brand)))].join(", ")}. Wynn drafts them again for your approval.`);
+  const unsure = (await db.prepare(
+    `SELECT d.brand FROM tlc_drip_message m JOIN tlc_deal d ON d.id = m.deal_id WHERE d.firm_scope = ?1 AND m.state = 'HELD' AND m.held_reason LIKE ?2
+     UNION ALL SELECT d.brand FROM tlc_pitch_followup f JOIN tlc_deal d ON d.id = f.deal_id WHERE d.firm_scope = ?1 AND f.state = 'FAILED' AND f.held_reason LIKE ?2`,
+  ).bind(firmScope, "Send unconfirmed%").all<{ brand: string }>()).results ?? [];
+  if (unsure.length) stuck.push(`${unsure.length} approved email${unsure.length === 1 ? "" : "s"} may or may not have gone: ${[...new Set(unsure.map((f) => brandDisplayName(f.brand)))].join(", ")}. Check the Sent mail. Nothing is sent again on its own.`);
   const ways = (await db.prepare("SELECT brand FROM tlc_way_in WHERE firm_scope = ?1 AND state = 'OPEN'").bind(firmScope).all<{ brand: string }>()).results ?? [];
   if (ways.length) stuck.push(`Must-pitch brands with no named person yet: ${ways.map((w) => w.brand).join(", ")}. Wynn looks for a named person each week; add a contact on the TLC page if you have one.`);
 
