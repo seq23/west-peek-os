@@ -28,6 +28,7 @@ import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
 import { needsBothYes, planAnswerWaits, planNeedsBoth, planReply, planSendRefusal, recordApprovedKinds, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { sweepSponsorDrafts } from "./tlcWrenAnswer";
 import { categoryNote } from "./tlcSeatHold";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
 import { docNameFor, peopleOf, replyPageUrl, sheetMini, splitContactName } from "../../shared/tlc/replyDoc";
@@ -1227,6 +1228,8 @@ export function changedLines(before: string, after: string): { removed: string[]
  * waiting for the research she asked for (research_due) is not sent until the research ran.
  */
 export async function sendReplyApprovals(env: Env, now: Date, firmScope = "west-peek"): Promise<string> {
+  // Plan replies still with no answer and no card writing one: file Wren's card for them.
+  await sweepSponsorDrafts(env).catch((error) => console.error("sponsor drafts not filed", (error as Error).message));
   const drafted = (await env.WP_OS_DB.prepare(
     `SELECT r.*, d.brand, d.contact_name, d.contact_email, d.people_json, e.month, e.topic,
             COALESCE((SELECT CASE WHEN s.state = 'PLANNED' AND COALESCE(NULLIF(TRIM(s.approved_prices_json), ''), '[]') = '[]' THEN 1 ELSE 0 END FROM tlc_samples s WHERE s.id = r.samples_id), 0) AS samples_building
@@ -1543,7 +1546,7 @@ export async function applyBrandReplyApproval(
   for (const c of parsed.change) {
     const r = await rowOf(c.n);
     if (!r || r.state !== "NOTIFIED") continue;
-    if (await isPlanDeal(env, r.deal_id)) { lines.push(`${c.n} · ${brandDisplayName(r.brand)}: waiting for Wren, so nothing can be rewritten yet and your note was not saved`); continue; }
+    if (await isPlanDeal(env, r.deal_id)) { lines.push(`${c.n} · ${brandDisplayName(r.brand)}: ${r.draft_body?.trim() ? "a plan answer is not rewritten from a note yet, so edit the words or skip it" : "waiting for Wren, so nothing can be rewritten yet"} and your note was not saved`); continue; }
     // The standing parts of HER note are Wynn's rules from now on, for every later draft — this one included. A note
     // from Scooter changes this one draft; it does not become a standing rule.
     if (approverId === TLC_OWNER.firmUserId) learned += await learnRules(env, c.note, ref, firmScope);
@@ -1661,7 +1664,7 @@ export async function decideBrandReplyInApp(env: Env, replyId: string, approverI
   if (choice.decision === "notes") {
     const note = choice.note.trim();
     if (!note) return { ok: false, status: 400, detail: "write what to change" };
-    if (await isPlanDeal(env, r.deal_id)) return { ok: false, status: 409, detail: `${brand}: waiting for Wren, so nothing can be rewritten yet. Nothing was saved or sent.` };
+    if (await isPlanDeal(env, r.deal_id)) return { ok: false, status: 409, detail: `${brand}: ${r.draft_body?.trim() ? "a plan answer is not rewritten from a note yet, so edit the words or skip it" : "waiting for Wren, so nothing can be rewritten yet"}. Nothing was saved or sent.` };
     if (approverId === TLC_OWNER.firmUserId) await learnRules(env, note, `queue:${r.id}`, r.firm_scope);
     if (partnerRound) {
       const inputs = await recordInput({ approved: false, note });

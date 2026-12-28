@@ -25,7 +25,7 @@ type Call = keyof typeof CALLS;
 
 export const CATEGORY_OUTPUT = structuredOutput("sponsor_category_call", z.object({ call: z.enum(Object.keys(CALLS) as [Call]) }));
 
-const REFUSED: ReadonlySet<string> = new Set<Call>(["PEPTIDES", "SPORTSBOOK"]);
+export const REFUSED: ReadonlySet<string> = new Set<Call>(["PEPTIDES", "SPORTSBOOK"]);
 
 /** The category from our own record: the brand, its seat, why we picked it and the first email we wrote. */
 export async function readCategoryCall(env: Env, deal: TlcDealRow, readers: readonly Reader[]): Promise<Call | "UNREAD"> {

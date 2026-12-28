@@ -23,11 +23,13 @@ import { isOurOwnNo, politeNo, readCategoryCall, seatFor, seatOrCategoryHold, tu
 import { storePdf, type SamplesDeps, type StoredFile } from "./tlcSamples";
 import type { TlcDealRow } from "./learningClub";
 import type { BrandReplyIntent } from "../../shared/tlc/brandReply";
+import { fileSponsorDraft } from "./tlcWrenAnswer";
 
 const WYNN = "aie_wynn";
 
 export const WAITING_FOR_WREN = "waiting for Wren: no answer is written yet, so nothing goes to them. Answer it yourself if it cannot wait, or skip it.";
 export const NOT_WRITTEN = "there is no written answer to send: answer this one yourself, or skip it";
+export const SEAT_GONE = "that seat was taken after this answer was written: edit it to a no, or skip it";
 export const NO_SHEET = "the one-page sheet is not on this answer, and it goes with the first one";
 
 const storedWords = async (env: Env, dealId: string): Promise<Map<string, string>> =>
@@ -76,6 +78,8 @@ export async function planSendRefusal(env: Env, r: PlanReplyWords, opts: { befor
   if (files.some((f) => !isOnePager(f.name))) return "only the one-page sheet goes to this brand, and this answer carries another file";
   // A no carries no sheet, and nothing it says can confirm them, whoever has said yes.
   const turned = await turnedAway(env, r.id, r.deal_id);
+  if (turned && r.id && (await seatFor(env, r.deal_id)) === "TAKEN" && !(await isOurOwnNo(env, r.id, r.deal_id, r.draft_body))
+    && await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply WHERE id = ?1 AND json_extract(wren_answer_json, '$.body') = ?2").bind(r.id, r.draft_body).first()) return SEAT_GONE;
   if (turned && files.length) return "this brand is being turned away, so no sheet goes to them";
   if (!turned && files.length === 0 && !(await sheetSent(env, r.deal_id))) return NO_SHEET;
   // The words themselves, as they would leave.
@@ -277,5 +281,7 @@ export async function planReply(
     eventType: "tlc.brand_reply_drafted", actorType: "ai_employee", actorId: WYNN, objectType: "tlc_deal", objectId: deal.id, firmScope: deal.firm_scope,
     payload: { intent, plan: true, held: true },
   });
+  // Our own no is already the answer; anything else is Wren's to write.
+  if (!no) await fileSponsorDraft(env, deal.id);
   return "DRAFTED";
 }

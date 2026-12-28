@@ -264,7 +264,7 @@ export function chiefMayChange(chief: string, source: string): boolean {
 
 /** The turn's source; a session the other chief opened with hand_to_chief (its chief.handoff event) is HANDOFF. */
 async function turnSource(env: Env, input: Lease) {
-  const row = await env.WP_OS_DB.prepare(`SELECT s.source, EXISTS (SELECT 1 FROM event_record ev WHERE ev.event_type = 'chief.handoff'
+  const row = await env.WP_OS_DB.prepare(`SELECT s.source, EXISTS (SELECT 1 FROM event_record ev WHERE ev.event_type IN ('chief.handoff','chief.sponsor_draft')
       AND ev.object_type = 'work_card' AND ev.object_id = r.work_card_id) AS handoff
     FROM subscription_seat_run r JOIN partner_session s ON s.current_run_id = r.id
     WHERE r.id = ?1 AND r.claimed_by = ?2 AND r.attempt_count = ?3`).bind(input.run_id, input.device_id, input.attempt_count)

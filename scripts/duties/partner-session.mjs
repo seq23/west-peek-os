@@ -757,6 +757,22 @@ export function chiefToolServerMissing(installed = (name) => existsSync(path.joi
   return "";
 }
 
+/**
+ * A sponsor answer: one tool-less prompt to the Claude seat, and its words back. No tools, no connectors, no other lane
+ * (not Codex, not the API, not a free one). The Worker reads and checks the words; a seat that cannot answer is a wait.
+ */
+async function draftOnly(job, draft, signal, seconds) {
+  const wait = (reason) => ({ phase: PHASE, status: "failed", reason: reason.slice(0, 300), waits_seconds: 1800 });
+  let text;
+  try {
+    text = await draft(String(job.draft_prompt ?? ""), job.model, signal, seconds * 1000);
+  } catch (error) {
+    return wait(`West Peek's Claude could not be reached: ${error.message}`);
+  }
+  if (text === null) return wait("West Peek's Claude returned no result");
+  return { phase: PHASE, status: "ok", reply: String(text).slice(0, 12000), asks: [{ words: "Draft the sponsor answer", status: "DONE" }] };
+}
+
 export async function run(job, ctx, dependencies = {}) {
   const progress = ctx.progress ?? (() => {});
   if (job.phase !== PHASE) return { phase: PHASE, status: "failed", reason: `a partner session has one phase, SESSION (got ${job.phase})` };
@@ -764,6 +780,7 @@ export async function run(job, ctx, dependencies = {}) {
   const seconds = Number.isSafeInteger(job.max_seconds) && job.max_seconds > 0 ? Math.min(job.max_seconds, MAX_SECONDS) : MAX_SECONDS;
   const timeout = AbortSignal.timeout(seconds * 1000);
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+  if (job.draft_only) return draftOnly(job, dependencies.draft ?? judgeOnClaude, signal, seconds);
   const workDir = mkdtempSync(path.join(ctx.jobDir, "chief-attempt-"));
   let broker;
   let tools;

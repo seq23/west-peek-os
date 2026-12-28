@@ -416,7 +416,7 @@ async function runJob(run) {
   try {
     const mod = await import(dutyModuleUrl(duty.script));
     if (typeof mod.run !== "function") return { ok: false, error: `${duty.script} exports no run()` };
-    const workspace = duty.kind === "PARTNER_SESSION" && BASE_URL === "https://os.joinwestpeek.com" && process.env.WP_OS_CHIEF_WORKSPACE_ENABLED === "true"
+    const workspace = duty.kind === "PARTNER_SESSION" && !job.draft_only && BASE_URL === "https://os.joinwestpeek.com" && process.env.WP_OS_CHIEF_WORKSPACE_ENABLED === "true"
       ? async (tool, args, signal) => (await call("/api/subscription-seats/chief-tool", {
         run_id: run.id, device_id: DEVICE_ID, attempt_count: run.attempt_count, tool, args,
       }, signal)).body ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" } : undefined;
