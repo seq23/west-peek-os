@@ -952,6 +952,10 @@ describe("Wren writes the answer, and it waits for approval", () => {
     const [older, newer] = await state(b.id);
     expect(newer).toMatchObject({ draft_body: GOOD, state: "DRAFTED" });
     expect(older).toMatchObject({ state: "CLOSED", held_reason: ANSWERED_TOGETHER, draft_body: "" });
+    // There is no way to edit a plan answer, so she is never told to.
+    const noted = await decideBrandReplyInApp(env, newer!.id, SHE, { decision: "notes", note: "shorter" }, deps());
+    expect(noted.ok).toBe(false);
+    expect(noted.detail).toContain("skip it, or answer them yourself from your mailbox");
   });
 
   it.each([
