@@ -93,6 +93,36 @@ export function listEmails(doc) {
   return out;
 }
 
+/**
+ * The list's own "Pairs to keep apart:" line against --apart, so a pair she wrote cannot be left out of the file. Clauses
+ * end at ";" and brackets are side notes. A brand named in a clause must share a group with another brand of that clause.
+ * Names only: what a clause means stays hers ("any two of three" is not told apart from a chain). `unread` holds the
+ * clauses naming fewer than two brands we know.
+ */
+export function listPairs(doc, apart, names) {
+  const line = /^Pairs to keep apart:[ \t]*(.+)$/im.exec(doc)?.[1]?.trim();
+  if (!line) return null;
+  const out = { missing: [], unread: [] };
+  if (/^none\.?$/i.test(line)) return out;
+  const longestFirst = [...new Map(names.map((b) => [same(b), b.trim()])).values()].sort((a, b) => b.length - a.length);
+  const clauses = line.replace(/\([^()]*\)/g, " ").split(";").map((c) => c.trim()).filter(Boolean);
+  for (const [i, clause] of clauses.entries()) {
+    let left = clause;
+    const named = [];
+    for (const brand of longestFirst) {
+      const whole = new RegExp(`(?<![\\p{L}\\p{N}])${brand.replace(/[.*+?^$${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
+      if (!whole.test(left)) continue;
+      named.push(brand);
+      left = left.replace(whole, " | ");
+    }
+    if (named.length < 2) { out.unread.push(i + 1); continue; }
+    const paired = (b) => apart.some((g) => g.map(same).includes(same(b)) && named.some((o) => same(o) !== same(b) && g.map(same).includes(same(o))));
+    const alone = named.filter((b) => !paired(b));
+    if (alone.length) out.missing.push(named.join(" and "));
+  }
+  return out;
+}
+
 export async function loadSponsorPlan({ run, event, doc, list, evening, contacts, apart, elsewhere = [], apply = false, now = new Date(), newId = () => `tld_${randomUUID()}` }) {
   const lines = [];
   const stop = (name, why) => ({ code: 2, lines: [...lines, `NAMED STOP [${name}] ${why}`] });
@@ -162,6 +192,12 @@ export async function loadSponsorPlan({ run, event, doc, list, evening, contacts
     const unknownNames = [...new Set(apart.flat().filter((b) => !known.has(same(b))))];
     if (fromList && unknownNames.length) return stop("KEEP_APART_UNKNOWN_BRAND", `not on the list, on any evening or in the file's "elsewhere", so the rule would never apply: ${unknownNames.join(", ")}; nothing was written`);
     if (unknownNames.length) notes.push(`kept-apart names this plan does not have: ${unknownNames.join(", ")}`);
+    if (fromList) {
+      const pairs = listPairs(list, apart, [...anywhere, ...elsewhere, ...emails.map((e) => e.brand), ...apart.flat()]);
+      if (!pairs) return stop("PAIRS_LINE_MISSING", 'the list has no "Pairs to keep apart:" line (write "Pairs to keep apart: none" if there are none); nothing was written');
+      if (pairs.unread.length) return stop("PAIR_NOT_READ", `clause ${pairs.unread.join(", ")} of the list's "Pairs to keep apart:" line does not name two brands we know; nothing was written`);
+      if (pairs.missing.length) return stop("KEEP_APART_INCOMPLETE", `the list keeps these apart and --apart does not: ${pairs.missing.join("; ")}; nothing was written`);
+    }
 
     if (!stored) {
       lines.push(apply ? "price: stored" : "price: would store");

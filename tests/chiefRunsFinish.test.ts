@@ -12,10 +12,12 @@ import type { Env } from "../src/worker/env";
 import { handleRequest } from "../src/worker/index";
 import { reportRun } from "../src/worker/ai/subscriptionSeats";
 import { partnerByName, PARTNERS } from "../src/shared/registry/partners";
-import { askKey, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { askKey, MAX_CONTINUATIONS, MAX_SESSION_ASKS, MAX_SESSION_RUNS, mergeAsks, redirectSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { centralDay, centralDayBounds } from "../src/shared/centralDay";
 import { answerBlock, resurfaceStaleBlocks } from "../src/worker/services/blocks";
 import { sweepOnce } from "../src/worker/services/workSweep";
+import { chiefCloseCard } from "../src/worker/services/chiefCards";
+import { doneEmailWithAsks } from "../src/worker/services/partnerUnderstood";
 import { readPartnerSessionReport } from "../src/shared/work/localJobs";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
@@ -361,7 +363,7 @@ it("only a proven limit stops the card: another ask that failed for its own reas
   expect((await cardRow(outage.id))?.block_reason).not.toBe("daily_limit_reached");
 });
 
-it("two asks that both met the limit stop on the first try; a card with an earlier finished ask finishes with it and holds nothing", async () => {
+it("two asks that both met the limit stop on the first try; a card with an earlier finished ask is still not done: it stops on the limit and holds nothing", async () => {
   const both = await wrenTurn("Brief me twice");
   await toolRefused(both.runId, "briefing", "DAILY_LIMIT");
   await macReports(both.runId, notDone(["Brief me on funds", BRIEFING_LINE], ["Brief me on brands", BRIEFING_LINE]));
@@ -373,9 +375,9 @@ it("two asks that both met the limit stop on the first try; a card with an earli
   await toolRefused(part.runId, "briefing", "DAILY_LIMIT");
   await macReports(part.runId, notDone(["Brief me", BRIEFING_LINE]));
   const out = await sweep(part.id);
-  expect(out).toMatchObject({ finished: true, blocked: false });
-  expect((await sweepCard(part.id)).state).toBe("DONE");
-  expect((await cardRow(part.id))?.block_reason).not.toBe("daily_limit_reached");
+  expect(out).toMatchObject({ finished: false, blocked: true });
+  expect((await sweepCard(part.id)).state).toBe("BLOCKED");
+  expect((await cardRow(part.id))?.block_reason).toBe("daily_limit_reached");
   expect(await runsOf(part.id)).toHaveLength(1);
 });
 
@@ -488,35 +490,34 @@ it("on the Mac: Wren's session carries NOT TAILING and her tell_partner goes to 
 
 const STOPPED = "Stopped before this was finished: it ran as many times as a session may.";
 
-it("the last run a session may have: an ask still in progress is NOT_DONE saying why; finished asks are never touched; the card is done", async () => {
+it("the last run a session may have: unfinished asks go into a new continuation, the finished ones are not redone, the card stays open", async () => {
   const { id, runId } = await wrenTurn();
   for (const words of FIVE) await saveAsk(runId, { words, status: "IN_PROGRESS" });
   for (const words of FIVE.slice(0, 3)) await saveAsk(runId, { words, status: "DONE", why: `did: ${words}` });
   await lastRun(id);
   await macReports(runId, limitHit);
-  const out = await sweep(id);
-  expect(out.finished).toBe(true);
-  expect((await sweepCard(id)).state).toBe("DONE");
+  expect(await sweep(id)).toMatchObject({ finished: false, blocked: false, held: true });
+  expect((await sweepCard(id)).state).not.toBe("DONE");
   const asks = (await sessionRow(id)).report.asks!;
-  expect(asks.map((a) => a.status)).toEqual(["DONE", "DONE", "DONE", "NOT_DONE", "NOT_DONE"]);
+  expect(asks.map((a) => a.status)).toEqual(["DONE", "DONE", "DONE", "IN_PROGRESS", "IN_PROGRESS"]);
   expect(asks.slice(0, 3).map((a) => a.why)).toEqual(FIVE.slice(0, 3).map((w) => `did: ${w}`));
   expect(asks.slice(3).every((a) => a.why === STOPPED)).toBe(true);
-  // What he reads says the same: nothing "In progress" on work nothing will continue.
-  const reply = (await sessionRow(id)).report.reply!;
-  expect(reply).not.toMatch(/In progress/);
-  expect(reply).toMatch(/it ran as many times as a session may/);
-  // No seventh run.
-  expect(await runsOf(id)).toHaveLength(1);
+  expect(await runsOf(id)).toHaveLength(2);
+  expect((await earlierAsks(id)).filter((a) => a.status !== "DONE").map((a) => a.words)).toEqual(FIVE.slice(3));
 });
 
-it("the last run with ONE ask still in progress in an ok result file: that one is not done, and the reply names it", async () => {
+it("the last run with ONE ask still in progress in an ok result file: a continuation carries that one, and the card finishes only when it is done", async () => {
   const { id, runId } = await wrenTurn("Tidy the inbox labels; File the receipts");
   await lastRun(id);
   await macReports(runId, { phase: "SESSION", status: "ok", reply: "Labels are tidy; the receipts are next.",
     asks: [{ words: "Tidy the inbox labels", status: "DONE", why: "tidied" }, { words: "File the receipts", status: "IN_PROGRESS", why: "half filed" }] });
+  expect(await sweep(id)).toMatchObject({ finished: false, blocked: false, held: true });
+  expect(await statuses(id)).toEqual(["DONE:Tidy the inbox labels", "IN_PROGRESS:File the receipts"]);
+  const next = await claimLatest(id);
+  await macReports(next, { phase: "SESSION", status: "ok", reply: "Filed.", asks: [{ words: "File the receipts", status: "DONE", why: "filed" }] });
   expect((await sweep(id)).finished).toBe(true);
-  expect(await statuses(id)).toEqual(["DONE:Tidy the inbox labels", "NOT_DONE:File the receipts"]);
-  expect((await sessionRow(id)).report.reply).toBe(`Labels are tidy; the receipts are next.\nI stopped here (it ran as many times as a session may), so this was not finished:\nNot done: File the receipts — ${STOPPED}`);
+  expect((await sweepCard(id)).state).toBe("DONE");
+  expect(await statuses(id)).toEqual(["DONE:Tidy the inbox labels", "DONE:File the receipts"]);
 });
 
 it("the last run with NO ask in progress finishes as it always did; with EVERY ask in progress the card stops, never done", async () => {
@@ -536,7 +537,7 @@ it("the last run with NO ask in progress finishes as it always did; with EVERY a
   expect((await sessionRow(all.id)).report.asks!.every((a) => a.status === "NOT_DONE" && a.why === STOPPED)).toBe(true);
 });
 
-it("outage at the last run: the store cannot write the stopped asks, so the card is NOT done; the next sweep finishes it with none in progress", async () => {
+it("outage at the last run: the store cannot write the stopped asks, so the card is NOT done; the next sweep carries the open ask into a new run", async () => {
   const { id, runId } = await wrenTurn("Tidy the inbox labels; File the receipts");
   await saveAsk(runId, { words: "Tidy the inbox labels", status: "DONE", why: "tidied" });
   await saveAsk(runId, { words: "File the receipts", status: "IN_PROGRESS" });
@@ -545,8 +546,9 @@ it("outage at the last run: the store cannot write the stopped asks, so the card
   const down = failing(/^UPDATE partner_session SET report_json = \?2/);
   await expect(runPartnerSessionCard(down, await sweepCard(id) as never)).rejects.toThrow(/D1 unavailable/);
   expect((await sweepCard(id)).state).not.toBe("DONE");
-  expect((await sweep(id)).finished).toBe(true);
-  expect(await statuses(id)).toEqual(["DONE:Tidy the inbox labels", "NOT_DONE:File the receipts"]);
+  expect(await sweep(id)).toMatchObject({ finished: false, held: true });
+  expect((await sweepCard(id)).state).not.toBe("DONE");
+  expect(await statuses(id)).toEqual(["DONE:Tidy the inbox labels", "IN_PROGRESS:File the receipts"]);
 });
 
 it(`the ask bound: exactly ${MAX_SESSION_ASKS} are kept, the next new one is refused as TOO_MANY_ASKS, a kept one may still be saved again`, async () => {
@@ -617,7 +619,7 @@ it("a question not yet sent to him stays a question through a correction; only q
   expect(await statuses(id)).toEqual(["QUESTION:Tidy the inbox labels"]);
 });
 
-it("the desk line after a second empty run counts what earlier runs finished, and the card finishes with them", async () => {
+it("the desk line after a second empty run counts what earlier runs finished, and the card stays open with them", async () => {
   const { id, runId } = await wrenTurn();
   for (const words of FIVE) await saveAsk(runId, { words, status: "IN_PROGRESS" });
   for (const words of FIVE.slice(0, 2)) await saveAsk(runId, { words, status: "DONE", why: "done" });
@@ -631,7 +633,7 @@ it("the desk line after a second empty run counts what earlier runs finished, an
   expect(notes).toHaveLength(1);
   expect(notes[0]!.title).toMatch(/^Wren stopped on ".*" after one retry \(earlier runs finished 2 of 5 asks\): .+\.$/);
   expect(notes[0]!.title).not.toMatch(/nothing finished/);
-  expect((await sweepCard(id)).state).toBe("DONE");
+  expect(await cardRow(id)).toMatchObject({ state: "BLOCKED", block_reason: "stopped_part_way" });
   expect(await statuses(id)).toEqual([...FIVE.slice(0, 2).map((w) => `DONE:${w}`), ...FIVE.slice(2).map((w) => `NOT_DONE:${w}`)]);
 });
 
@@ -691,4 +693,101 @@ it("a card nobody stopped or sent back keeps its count of runs", async () => {
   ]);
   expect((await sweep(id)).blocked).toBe(true);
   expect(await runsOf(id)).toHaveLength(1);
+});
+
+// ---- 27 Dec 2026: a card is never done with an ask open (wc_a7cbd4f3, rebuilt here with made-up asks).
+
+const EIGHT = ["Label the mail", "File the receipts", "Draft the recap", "Check the calendar", "Reply to the applications", "Update the roster", "Book the room", "Send me the numbers"];
+const FIFTH = EIGHT[4]!;
+const result = (asks: [string, string, string][]) => ({ phase: "SESSION", status: "ok", reply: "Here is where it stands.", asks: asks.map(([words, status, why]) => ({ words, status, why })) });
+const sevenDone = () => result(EIGHT.map((w) => w === FIFTH ? [w, "NOT_DONE", "could not reach the list"] : [w, "DONE", `did: ${w}`]));
+const fifthStill = () => result([[FIFTH, "NOT_DONE", "could not reach the list"]]);
+/** Seven done and one not, then every continuation fails the same way, until the card stops. */
+async function toTheCap() {
+  const { id, runId } = await wrenTurn(EIGHT.join("; "));
+  await macReports(runId, sevenDone());
+  let out = await sweep(id);
+  for (let turn = 0; turn < 12 && !out.blocked && !out.finished; turn += 1) {
+    await macReports(await claimLatest(id), fifthStill());
+    out = await sweep(id);
+  }
+  return { id, out };
+}
+
+it("seven asks done and one not done never closes the card: the next run's only open work is that one", async () => {
+  const { id, runId } = await wrenTurn(EIGHT.join("; "));
+  await macReports(runId, sevenDone());
+  expect(await sweep(id)).toMatchObject({ finished: false, blocked: false, held: true });
+  expect((await sweepCard(id)).state).not.toBe("DONE");
+  expect((await earlierAsks(id)).filter((a) => a.status !== "DONE").map((a) => `${a.status}:${a.words}`)).toEqual([`IN_PROGRESS:${FIFTH}`]);
+  expect(await runsOf(id)).toHaveLength(2);
+  // The continuation that leaves the ask out of its result does not finish the card either.
+  await macReports(await claimLatest(id), result([["Label the mail", "DONE", "did"]]));
+  await sweep(id);
+  expect((await sweepCard(id)).state).not.toBe("DONE");
+  expect((await sessionRow(id)).report.asks!.find((a) => a.words === FIFTH)!.status).toBe("IN_PROGRESS");
+});
+
+it("continuations are capped: after them the card goes to the ladder naming the unfinished ask, and nothing more is queued", async () => {
+  const { id, out } = await toTheCap();
+  expect(out).toMatchObject({ finished: false, blocked: true });
+  expect((await sweepCard(id)).state).toBe("BLOCKED");
+  expect((await cardRow(id))?.block_reason).toBe("stopped_part_way");
+  expect(await runsOf(id)).toHaveLength(1 + MAX_CONTINUATIONS);
+  expect(await statuses(id)).toEqual(EIGHT.map((w) => `${w === FIFTH ? "NOT_DONE" : "DONE"}:${w}`));
+  expect(out.detail).toMatch(/Reply to the applications|stopped|part way/i);
+});
+
+it("a stopped card that is sent back really runs again, with the unfinished ask as open work", async () => {
+  const { id } = await toTheCap();
+  const before = (await runsOf(id)).length;
+  expect((await answerBlock(env, id, "fu_sequoia_taylor", { action: "RETRY" } as never)).ok).toBe(true);
+  expect(await sweep(id)).toMatchObject({ blocked: false, held: true });
+  expect(await runsOf(id)).toHaveLength(before + 1);
+  expect((await earlierAsks(id)).filter((a) => a.status !== "DONE").map((a) => `${a.status}:${a.words}`)).toEqual([`IN_PROGRESS:${FIFTH}`]);
+  await macReports(await claimLatest(id), result([[FIFTH, "DONE", "replied"]]));
+  expect((await sweep(id)).finished).toBe(true);
+  expect((await sweepCard(id)).state).toBe("DONE");
+});
+
+it("a question that never left is work again after a send-back", async () => {
+  const { id } = await toTheCap();
+  const before = (await runsOf(id)).length;
+  await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = json_set(report_json, '$.asks[4].status', 'QUESTION') WHERE work_card_id = ?1").bind(id).run();
+  expect((await answerBlock(env, id, "fu_sequoia_taylor", { action: "RETRY" } as never)).ok).toBe(true);
+  expect(await sweep(id)).toMatchObject({ blocked: false, held: true });
+  expect(await runsOf(id)).toHaveLength(before + 1);
+  expect((await sessionRow(id)).report.asks!.find((a) => a.words === FIFTH)!.status).toBe("IN_PROGRESS");
+});
+
+it("a session waiting on seats wakes by itself once the wait is over: the sweep parks the next run, no button", async () => {
+  const { id, runId } = await wrenTurn("Tidy the inbox labels");
+  await macReports(runId, { phase: "SESSION", status: "failed", reason: "No seat in the plan's order could take the turn.", waits_seconds: 28000 });
+  await sweepOnce(env, new Date());
+  expect((await sweepCard(id)).state).toBe("IN_PROGRESS");
+  expect(await runsOf(id)).toHaveLength(1);
+  await sweepOnce(env, new Date(Date.now() + 60_000));
+  expect(await runsOf(id)).toHaveLength(1);
+  await sweepOnce(env, new Date(Date.now() + 28_100_000));
+  expect(await runsOf(id)).toHaveLength(2);
+  expect((await runsOf(id)).at(-1)!.status).toBe("QUEUED");
+});
+
+it("the chief cannot close a session card as done while an ask is open", async () => {
+  const { id } = await toTheCap();
+  const wren = { id: "aie_wren", name: "Wren", firmScope: (await env.WP_OS_DB.prepare("SELECT firm_scope FROM work_card WHERE id = ?1").bind(id).first<{ firm_scope: string }>())!.firm_scope, onlyFor: null, stuckCards: [] };
+  const closed = await chiefCloseCard(env, wren, { card_id: id, reason: "looks finished", proof: "checked it" });
+  expect(closed).toMatchObject({ status: 409 });
+  expect(JSON.stringify(closed.body)).toMatch(/ASKS_NOT_FINISHED/);
+  expect((await sweepCard(id)).state).toBe("BLOCKED");
+});
+
+it("the done email says done only when every ask is done; otherwise how many are left", () => {
+  const section = { label: "Each thing you asked", bullets: ["x"] };
+  const some = doneEmailWithAsks("the weekend list", "found", { section, counts: { DONE: 7, IN_PROGRESS: 0, NOT_DONE: 1 } }, "wc_x");
+  expect(some.what).toBe("1 of 8 not done — the weekend list");
+  expect(some.tldr).toMatch(/^Not finished: 7 done, 1 not done/);
+  const all = doneEmailWithAsks("the weekend list", "found", { section, counts: { DONE: 8, IN_PROGRESS: 0, NOT_DONE: 0 } }, "wc_x");
+  expect(all.what).toBe("done — the weekend list");
+  expect(all.tldr).toMatch(/^Finished: 8 done/);
 });

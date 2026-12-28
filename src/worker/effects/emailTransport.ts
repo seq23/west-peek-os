@@ -15,6 +15,8 @@ import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
  */
 
 export interface EmailPayload {
+  /** Resend's `Idempotency-Key`: the same key and body within 24 hours is one email. Cloudflare has no such thing. */
+  idempotencyKey?: string;
   /**
    * One address, or SEVERAL when one message is addressed to more than one person.
    *

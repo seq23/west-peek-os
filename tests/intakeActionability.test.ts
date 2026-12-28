@@ -13,7 +13,9 @@ import {
   type ActionabilityClassifier,
 } from "../src/worker/services/webPropertyChange";
 import { resurfaceStaleBlocks, waitAsksHimNothing } from "../src/worker/services/blocks";
-import { resendUnsentAnswer } from "../src/worker/services/webPropertyChange";
+import { resendUnsentAnswers } from "../src/worker/services/webPropertyChange";
+import { appendEvent } from "../src/worker/events";
+import { readFileSync } from "node:fs";
 import { recentBanterContext, type BanterReplyGenerator } from "../src/worker/services/banterReply";
 import { EMPLOYEE_PERSONAS } from "../src/shared/registry/aiEmployeePersonas";
 import { purgeNoActionCards } from "../src/worker/services/noActionPurge";
@@ -35,9 +37,11 @@ vi.mock("../src/worker/ai/runAi", async (orig) => (await import("./helpers/siteS
 
 let t: TestDb;
 let env: Env;
-const sent: Array<{ to: string; subject: string; text: string }> = [];
-/** True for the one test where the mail door refuses the send. */
+const sent: Array<{ to: string; subject: string; text: string; key: string | null; raw: string }> = [];
+/** True where the mail door plainly refuses the send (HTTP 422). */
 let refuseSend = false;
+/** True where the message arrives and the connection breaks before the reply: nobody can tell it went. */
+let loseReply = false;
 
 const SCOOTER = "scooter@westpeek.ventures";
 const SEQUOIA = "sequoia@westpeek.ventures";
@@ -128,8 +132,9 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).includes("api.resend.com")) {
       const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
-      if (refuseSend) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: 500 });
-      sent.push({ to: body.to[0]!, subject: body.subject, text: body.text });
+      if (refuseSend) return new Response(JSON.stringify({ message: "stand-in refusal" }), { status: 422 });
+      sent.push({ to: body.to[0]!, subject: body.subject, text: body.text, key: new Headers(init?.headers).get("idempotency-key"), raw: String(init?.body) });
+      if (loseReply) throw new TypeError("connection reset");
       return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
     }
     throw new Error(`unexpected fetch in test: ${String(url)}`);
@@ -278,6 +283,10 @@ describe("QUESTION_NEEDS_REPLY skips the Mac and reuses the existing needs-a-rep
 // ── Addendum 12: a question tries its owner before it tries her ─────────────────────────────────
 
 describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only when unsure", () => {
+  // These add cards; the loop guard counts the ones this file opened in the last hour.
+  afterAll(async () => {
+    await env.WP_OS_DB.prepare("UPDATE work_card SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-2 hours')").run();
+  });
   it("a not-confident answer (any reason) escalates to a_question_for_you exactly as before, with an audit event naming who was tried", async () => {
     const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "what does 'publish ready' actually mean here?");
     sent.length = 0;
@@ -348,6 +357,9 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
     expect(payload.sent).toBe(true); // sent, not filed — the correct outcome with the dial off
   });
 
+  const owedFor = (cardId: string) =>
+    env.WP_OS_DB.prepare("SELECT tried, next_at, unsure_since, closed_at FROM unsent_answer WHERE card_id = ?1").bind(cardId).first<{ tried: number; next_at: string; unsure_since: string | null; closed_at: string | null }>();
+
   const LONG_ANSWER = `${"A Cloudflare Pages preview link stays live for as long as the branch does. ".repeat(20)}THE-END-OF-THE-ANSWER.`;
 
   it("a confident answer whose email does not go keeps the card open and is sent again, whole and once", async () => {
@@ -373,22 +385,20 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
       // Mail still down when the sweep comes round: tried again, still open, and tried less often.
       await env.WP_OS_DB.prepare("UPDATE work_card SET block_nag_at = '2099-01-01T00:00:00.000Z' WHERE id <> ?1").bind(cardId).run();
       await resurfaceStaleBlocks(env, later);
-      const waiting = (await card(cardId))!;
-      expect(waiting.state).toBe("BLOCKED");
-      expect(Number(waiting.block_nags)).toBe(1);
-      expect(String(waiting.block_nag_at) > later.toISOString()).toBe(true);
+      expect((await card(cardId))!.state).toBe("BLOCKED");
+      const waiting = (await owedFor(cardId))!;
+      expect(waiting.tried).toBe(2);
+      expect(waiting.next_at > later.toISOString()).toBe(true);
+      // A plain refusal leaves no doubt behind it.
+      expect(waiting.unsure_since).toBeNull();
     } finally {
       refuseSend = false;
     }
     expect(sent).toEqual([]);
 
-    // A second sweep that read the card before that try was taken sends nothing.
-    const stale = (await card(cardId))!;
-    await resendUnsentAnswer(env, { id: cardId, block_context: String(stale.block_context), block_nags: 0 }, later);
-    expect(sent).toEqual([]);
-
-    // Mail works again: one email, carrying the whole answer, and only then is the question closed.
-    await resurfaceStaleBlocks(env, new Date(later.getTime() + 3 * 3_600_000));
+    // Mail works again: two sweeps at once send one email, carrying the whole answer, and only then is it closed.
+    const due = new Date(later.getTime() + 3 * 3_600_000);
+    await Promise.all([resendUnsentAnswers(env, due), resendUnsentAnswers(env, due)]);
     expect(sent.length).toBe(1);
     expect(sent[0]!.to).toBe(SCOOTER);
     expect(sent[0]!.subject).toContain("answered");
@@ -402,6 +412,160 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
     // Never a second email once the first has left.
     await resurfaceStaleBlocks(env, new Date(later.getTime() + 10 * 86_400_000));
     expect(sent.length).toBe(1);
+  });
+
+  const hours = (n: number) => new Date(Date.now() + n * 3_600_000);
+  const chiefTurns = async (cardId: string) => (await eventsFor(cardId, "work_card.question_answer_maybe_sent")).length;
+
+  /** A card whose one answer arrived and whose reply was lost. */
+  async function lostReply(): Promise<string> {
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    sent.length = 0;
+    loseReply = true;
+    try {
+      await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+    } finally {
+      loseReply = false;
+    }
+    expect(sent.length).toBe(1);
+    return cardId;
+  }
+
+  it("a send whose outcome nobody knows is repeated only as the same bytes under the same key", async () => {
+    const cardId = await lostReply();
+    const first = sent[0]!;
+    expect(first.key).toMatch(new RegExp(`^answer/${cardId}/[0-9a-f]{64}$`));
+    expect(first.key!.length).toBeLessThanOrEqual(256);
+    const row = (await card(cardId))!;
+    expect(String(row.description)).toContain("whether its email went is not known");
+    expect(String(row.description)).not.toContain("no email went");
+    expect((await owedFor(cardId))!.unsure_since).not.toBeNull();
+
+    // The same card run again before the retry (a tick that died) sends that answer, even with no model to answer.
+    await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, noConfidentAnswer);
+    for (const again of sent.slice(1)) {
+      expect(again.key).toBe(first.key);
+      expect(again.raw).toBe(first.raw);
+    }
+    expect(sent.length).toBe(2);
+    expect((await card(cardId))!.state).toBe("CANCELLED");
+  });
+
+  it("an unsure send is retried within the provider's 24 hours, and past them a chief of staff checks instead", async () => {
+    const retried = await lostReply();
+    await resendUnsentAnswers(env, hours(3));
+    expect(sent.length).toBe(2);
+    expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(sent[1]!.raw).toBe(sent[0]!.raw);
+    expect((await card(retried))!.state).toBe("CANCELLED");
+
+    const tooOld = await lostReply();
+    await resendUnsentAnswers(env, hours(24));
+    await resendUnsentAnswers(env, hours(72));
+    expect(sent.length).toBe(1);
+    expect(await chiefTurns(tooOld)).toBe(1);
+    const row = (await card(tooOld))!;
+    expect(row.state).toBe("BLOCKED");
+    expect(String(row.block_needed)).toContain("sending it again could give them two copies");
+    expect(row.question_auto_answered_at).toBeNull();
+  });
+
+  it("a plain refusal is tried again however late it is", async () => {
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    sent.length = 0;
+    refuseSend = true;
+    try {
+      await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+    } finally {
+      refuseSend = false;
+    }
+    await resendUnsentAnswers(env, hours(72));
+    expect(sent.length).toBe(1);
+    expect(await chiefTurns(cardId)).toBe(0);
+    expect((await card(cardId))!.state).toBe("CANCELLED");
+  });
+
+  it("a card already waiting before 0369 moves to the one path: refused is sent, unsure goes to a person", async () => {
+    const backfill = /INSERT OR IGNORE INTO unsent_answer[\s\S]*?;\n/.exec(readFileSync("migrations/0369_unsent_answer.sql", "utf8"))![0];
+    const waitingCard = async (sentReason: string) => {
+      const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+      await env.WP_OS_DB.prepare(`UPDATE work_card SET state = 'BLOCKED', block_context = '{"wait":"ANSWER_NOT_SENT"}', block_who = 'SCOOTER', block_trying = 'Answer a question', block_stopped = 'The email did not go.', block_needed = 'Nothing from you.', block_actions_json = '[{"kind":"reply"}]' WHERE id = ?1`).bind(cardId).run();
+      await appendEvent(env, { eventType: "work_card.question_answer_unsent", actorType: "ai_employee", actorId: "aie_porter", objectType: "work_card", objectId: cardId, firmScope: "west-peek", payload: { question: "does it expire?", answer: `KEPT ${cardId}`, employee: "Porter", employee_id: "aie_porter", reason: "r", ai_run_id: null, sent_reason: sentReason } });
+      return cardId;
+    };
+    const refused = await waitingCard("resend rejected the send (HTTP 403)");
+    const unsure = await waitingCard("resend rejected the send (HTTP 503)");
+    await env.WP_OS_DB.prepare(backfill).run();
+    sent.length = 0;
+    await resendUnsentAnswers(env, hours(1));
+    expect(sent.length).toBe(1);
+    expect(sent[0]!.text).toContain(`KEPT ${refused}`);
+    expect((await card(refused))!.state).toBe("CANCELLED");
+    expect(await chiefTurns(unsure)).toBe(1);
+  });
+
+  // The card's finish fails inside the database, as a run dying between the record and the finish would leave it.
+  // Cards opened above are aged first, so the hourly loop guard does not count them against these two.
+  const ageCards = () => env.WP_OS_DB.prepare("UPDATE work_card SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-2 hours')").run();
+  const failCardFinish = (cardId: string) =>
+    env.WP_OS_DB.prepare(`CREATE TRIGGER test_finish_dies BEFORE UPDATE ON work_card WHEN NEW.state = 'CANCELLED' AND NEW.id = '${cardId}' BEGIN SELECT RAISE(ABORT, 'the run died here'); END`).run();
+  const finishWorksAgain = () => env.WP_OS_DB.prepare("DROP TRIGGER IF EXISTS test_finish_dies").run();
+
+  it("a retried answer that went, on a run that dies before the card finishes, is finished by the next sweep with the same key", async () => {
+    await ageCards();
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    refuseSend = true;
+    try {
+      await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+    } finally {
+      refuseSend = false;
+    }
+    sent.length = 0;
+    const hours = (n: number) => new Date(Date.now() + n * 3_600_000);
+    await failCardFinish(cardId);
+    try {
+      await resendUnsentAnswers(env, hours(2));
+    } finally {
+      await finishWorksAgain();
+    }
+    expect(sent.length).toBe(1);
+    // Neither half is recorded without the other.
+    expect((await card(cardId))!.state).toBe("BLOCKED");
+    expect((await owedFor(cardId))!.closed_at).toBeNull();
+
+    await resendUnsentAnswers(env, hours(12));
+    const row = (await card(cardId))!;
+    expect(row.state).toBe("CANCELLED");
+    expect(row.question_auto_answered_at).not.toBeNull();
+    expect((await owedFor(cardId))!.closed_at).not.toBeNull();
+    expect((await eventsFor(cardId, "work_card.question_auto_answered")).length).toBe(1);
+    // The same key and the same message: the provider sends it once.
+    expect(sent.length).toBe(2);
+    expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(sent[1]!.raw).toBe(sent[0]!.raw);
+  });
+
+  it("a first send that went, on a run that dies before the card finishes, is finished by the rerun without a second answer", async () => {
+    await ageCards();
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    sent.length = 0;
+    await failCardFinish(cardId);
+    try {
+      await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER)).catch(() => undefined);
+    } finally {
+      await finishWorksAgain();
+    }
+    expect(sent.length).toBe(1);
+    expect((await card(cardId))!.state).not.toBe("CANCELLED");
+    expect((await owedFor(cardId))!.closed_at).toBeNull();
+
+    await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer("A SECOND, DIFFERENT ANSWER."));
+    expect((await card(cardId))!.state).toBe("CANCELLED");
+    expect((await owedFor(cardId))!.closed_at).not.toBeNull();
+    expect((await eventsFor(cardId, "work_card.question_auto_answered")).length).toBe(1);
+    expect(sent.length).toBe(2);
+    expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(sent[1]!.raw).toBe(sent[0]!.raw);
   });
 
   it("an answer with no partner address to go to stays open for a person, and nothing promises to send it again", async () => {

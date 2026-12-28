@@ -136,8 +136,10 @@ export const PORTER_WAITS: Record<PorterWaitKind, (f: PorterWaitFill) => PorterW
   }),
   // 27 Dec 2026: an answer whose email did not go keeps the card open until a later try gets it to them.
   ANSWER_NOT_SENT: (f) =>
-    // `what` set: there is no partner address to email, so no later try can work.
-    f.what
+    // `what` set: "maybe_sent" may already be in their inbox; anything else is no partner address, so no later try can work.
+    f.what === "maybe_sent"
+      ? { waiting: "someone to check whether the answer went", why: "the send broke off, and sending it again could give them two copies", clear: "nothing: a chief of staff is checking", selfClearing: false }
+      : f.what
       ? { waiting: "someone to pass the answer on", why: "there is an answer, and there is no partner address to email it to", clear: "reply with who should get it", selfClearing: false }
       : { waiting: "the email with the answer to go out", why: "there is an answer, and the email carrying it did not go", clear: "nothing: the email is sent again by itself", selfClearing: true },
   /*
