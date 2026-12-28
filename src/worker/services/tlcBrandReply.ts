@@ -2,7 +2,7 @@ import { INTAKE_MAILBOX } from "../../shared/intake/emailTriggers";
 import { pilotInvite, withPilotLine } from "../../shared/tlc/pilot";
 import { atItsHeight, brandCommunityWords, overstatedCommunityClaims } from "../../shared/community/size";
 import type { Env } from "../env";
-import { brandSendingHold } from "./tlcSendGuard";
+import { brandSendingHold, WHY_SIX_BRANDS } from "./tlcSendGuard";
 import type { RouteContext } from "../router";
 import { appendEvent } from "../events";
 import { mailOf, type Mail } from "../effects/mail";
@@ -1794,7 +1794,9 @@ async function sendFailed(env: Env, r: ReplyRow & { brand?: string }, err: unkno
     const due = new Date(now.getTime() + SEND_RETRY_MINUTES * 60_000).toISOString();
     await env.WP_OS_DB.prepare("UPDATE tlc_brand_reply SET state = 'FAILED', send_retry_due = ?2, held_reason = ?3 WHERE id = ?1")
       .bind(r.id, due, `approved; ${why}`.slice(0, 300)).run();
-    return `approved, not sent yet: ${why.replace(/^NAMED STOP \[TLC_SENDING_OFF\] /, "")}. It goes on its own once brand sending is on again`;
+    // A failed check on our side is not "sending is off": nothing they can switch on would clear it.
+    const clears = why.includes(WHY_SIX_BRANDS) ? "that check passes" : "brand sending is on again";
+    return `approved, not sent yet: ${why.replace(/^NAMED STOP \[TLC_SENDING_OFF\] /, "")}. It goes on its own once ${clears}`;
   }
   const tries = (r.send_tries ?? 0) + 1;
   // Her mailbox could not be read to find the conversation (services/tlcBrandThread.ts): tried again the same way.

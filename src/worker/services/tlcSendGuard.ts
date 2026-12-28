@@ -25,7 +25,8 @@ import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
 import { hasAskedToStop } from "./outsideStop";
 
-export const WHY_SIX_BRANDS = "the six-brand recorded-reply test has not passed on the code that is running, so nothing goes";
+/** Said to a partner as it is, so it is in their words: the six-brand test has not passed on the running code. */
+export const WHY_SIX_BRANDS = "it is waiting on a check on our side";
 
 /**
  * The restart date alone never opens sponsor sending (owner, 24 Dec 2026). `scripts/deploy/production.mjs` writes this

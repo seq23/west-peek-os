@@ -267,7 +267,9 @@ describe("the restart date alone opens nothing", () => {
     const b = await brand("Unproven");
     const d = await theyWriteAndWrenAnswers(b, "What does it cost?");
     sends.length = 0;
-    await approve(d.id, SHE, unstamped);
+    const told = JSON.stringify(await approve(d.id, SHE, unstamped));
+    expect(told).toContain("waiting on a check on our side; nothing went to the brand. It goes on its own once that check passes");
+    expect(told).not.toContain("brand sending is on again");
     expect(toBrand(b)).toHaveLength(0);
     expect((await latest(b.id)).state).not.toBe("SENT");
   });
