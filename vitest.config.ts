@@ -6,6 +6,7 @@ export default defineConfig({
     alias: {
       "@shared": fileURLToPath(new URL("./src/shared", import.meta.url)),
       "@worker": fileURLToPath(new URL("./src/worker", import.meta.url)),
+      "cloudflare:workers": fileURLToPath(new URL("./tests/helpers/cloudflareWorkers.ts", import.meta.url)),
     },
   },
   test: {

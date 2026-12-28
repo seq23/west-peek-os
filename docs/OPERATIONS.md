@@ -468,6 +468,15 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
 - The community Pages project is `join-west-peek-main` (alias `west-peek-community.pages.dev`);
   only its production environment carries the Network OS intake variables. Network OS health is
   `https://network.joinwestpeek.com/api/health` (`siteFormIntake.ready`).
+- **Founder forms reach Deal flow** (`founder_apply`, `founder_pitch`). The site's forms Worker calls this Worker's
+  `FounderDoor` entrypoint over a Cloudflare service binding: there is no URL, no Access path and no key, and the door
+  takes only a submission the form server marked `lane: checked` and `test: false`. One `founder_submission` row per
+  form submission id; the deal is made by the same funnel as every other arrival (`services/founderDoor.ts`).
+  A second submission for a company is added to its open deal. Nothing moves a website deal off New but a person.
+  Decks are in `west-peek-os-documents` under `founder-decks/`. Founder text is private-model-only.
+  Count what has arrived: `SELECT status, COUNT(*) FROM founder_submission GROUP BY status`
+  (a row left at `RECEIVED` is a filing that failed and is waiting for the form server's retry).
+- This Worker deploys before the site's forms Worker: the binding names the entrypoint and will not deploy without it.
 
 ## Calendars and Meet
 

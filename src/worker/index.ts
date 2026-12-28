@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { handleInboundEmail } from "./effects/inboundEmail";
 import { handleReadCompanyDeck } from "./services/deckReader";
+import { handleFounderDeck, handleFounderSubmissions } from "./services/founderDoor";
 import {
   handleDraftLpReport,
   handleFundPerformance,
@@ -967,6 +968,9 @@ const router = new Router()
   .get("/api/security-classes", handleListSecurityClasses)
   // P6 — investment opportunities (secondaries keep seller/broker/class provenance).
   .get("/api/dealflow/board", handleDealflowBoard)
+  // What a founder told us on the website, and their deck. The way IN is not a route: FounderDoor below.
+  .get("/api/companies/:id/founder-submissions", handleFounderSubmissions)
+  .get("/api/founder-submissions/:id/deck", handleFounderDeck)
   // Item 7, route 1: the manual door a partner drives herself. It runs through openIntoFunnel.
   .post("/api/opportunities", handleCreateOpportunity)
   // Item 7, route 4: the analyst's own scouting. His list, so his to cut — but it still arrives
@@ -1701,6 +1705,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   return matched.route.handler({ request, env, identity, params: matched.params });
 }
+
+export { FounderDoor } from "./founderDoorEntrypoint";
 
 export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {

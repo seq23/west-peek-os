@@ -717,6 +717,8 @@ export interface SessionAsk {
   wait?: { who: string; until: string };
   /** The briefing request that failed on this ask (scripts/chiefs/briefing.mjs settleBriefings); its own email names why. */
   failed_briefing?: string;
+  /** Set by the system only (never read from a report): closed for good, so it does not keep the card open. */
+  settled?: boolean;
 }
 
 export interface PartnerSessionReport {

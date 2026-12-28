@@ -9032,6 +9032,56 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
+## A card with an unfinished ask is never done (27 Dec 2026)
+
+- A card closed when any one ask was done, so a card with seven done and one not done was marked done. It now stays open unless every ask is done, settled or replaced, from the run report, the last run and the chief's close tool.
+- Unfinished asks go into a new run by themselves, at most 2 times, then the card goes to the ladder with the count. Asks already done are not redone.
+- A sent-back card turns its unfinished asks back into work, so the next run really tries them.
+- The partner's status email says how many asks are not done, never "done", while one is open.
+- A session waiting for a seat already wakes by itself (workSweep hands the attempt back with the wait as its lease); a test now holds that.
+- Cards closed wrongly before this change are not reopened; a read-only SELECT counts them.
+- PROVEN by tests with stand-in model and mail doors. UNPROVEN: a live run after the merge.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## An unsent answer is tried by one path and never sent twice (27 Dec 2026)
+
+- A question asked on a running job's thread whose answer email fails is now tried again by the same path as a blocked
+  question (`unsent_answer`, migration 0369). The job runs on meanwhile.
+- Every try sends the same bytes under one idempotency key made from the card and the answer. Resend keeps a key 24 hours:
+  a send whose outcome is unknown is repeated only inside 23 hours, then a chief of staff is asked to check instead.
+  Cloudflare's binding takes no key, so there an unknown outcome goes straight to the chief.
+- A missing-keys developer notice that did not write is written by a later sweep, one per set of keys.
+- PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
+- Docs read: https://resend.com/docs/dashboard/emails/idempotency-keys
+
+## An answer that went and its card finish together (27 Dec 2026)
+
+- Repair of the unsent-answer path: the record that an owed answer went and the finish of the card waiting on it are one
+  D1 batch, on the first send and on the sweep's retry. Recorded first and alone, a run that died in between left the
+  card waiting for good, and a rerun could write a second answer under a new key.
+- A batch that fails records neither half: the next try sends the same bytes under the same key.
+- No migration: the live database held no card blocked on ANSWER_NOT_SENT (read 27 Dec 2026), so 0369 moved none.
+- PROVEN by two tests that fail the card finish inside the database. UNPROVEN: a live failed run.
+- Docs read: https://developers.cloudflare.com/d1/worker-api/d1-database/ and
+  https://resend.com/docs/dashboard/emails/idempotency-keys
+
+## Founders from the website forms arrive in Deal flow (27 Dec 2026)
+
+- Before: `founder_apply` and `founder_pitch` on westpeek.ventures reached the form email and Network OS, never Deal flow.
+- Now: `FounderDoor`, a named Worker entrypoint reachable only by a Cloudflare service binding, files each real
+  submission as one company and one deal at New, through `openIntoFunnel` (new route `WEBSITE`), with what the founder
+  typed, their deck and their link. Deal flow shows "from the website · not yet looked at", a Deck link on the row and
+  "What they told us" on the record. TEST and unchecked submissions are refused; a retry or a second submission never
+  makes a second deal; two companies with one name and two websites stay two.
+- Only a signed-in person may move a deal's stage (`transitionOpportunity` refuses AI and system actors, 403
+  `person_decides`).
+- Migration `0370_founder_submission.sql` (additive).
+- Chosen over the Network OS pull, which flattens the answers into one record and keeps neither the deck file nor the
+  form's TEST and bot marks; and over a signed public route, which would have needed a new Access bypass.
+- PROVEN by tests with invented founders. UNPROVEN until the site repo's side is deployed: a live submission through
+  the binding.
+- Docs read: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
+
 ## Wren's Monday update to the owner (27 Dec 2026)
 
 - Built: the second half of the 26 Dec look-ahead. `services/chiefLookAhead.ts` takes the chief as an input
