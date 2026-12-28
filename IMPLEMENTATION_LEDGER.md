@@ -9107,3 +9107,16 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   to 28 and 31.
 - PROVEN by tests with recorded replies. UNPROVEN: the turn on a live model.
 - Docs read: https://zod.dev/v4, https://docs.claude.com/en/docs/build-with-claude/structured-outputs
+
+## A partner's question is never dropped, and a long stop is never missed (28 Dec 2026)
+
+- The written-words check is used only when no model read the reply. It now joins no lines: a line a phone left
+  unpunctuated swallowed the question typed under it. A mail-wrapped line that starts "is ..." is counted as a
+  question again, which costs one extra note.
+- "Do not ..." is excused only in its bare shape (a few plain words, no break, no one asked, no second clause). In
+  doubt it counts as a question.
+- A Monday-update reply over 4,000 characters was never held, so a "no more" inside it was missed. It is now held for
+  reading (the first 8,000 characters are kept).
+- A question with no "?" that opens with no question word is still not detected. That is older than this change.
+- PROVEN by tests. UNPROVEN: a live reply.
+- Docs read: https://vitest.dev/guide/

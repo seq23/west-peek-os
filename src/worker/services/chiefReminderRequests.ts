@@ -67,7 +67,12 @@ export async function stopChiefRemindersFromWords(env: Env, input: {
 }, readers: readonly Reader[] = FIRST_READERS) {
   const chief = chiefSessionFor(input.chiefId);
   const words = partnersOwnWords(input.words);
-  if (!chief || !mayStop(input.actor, chief) || !words || words.length > 4000) return null;
+  if (!chief || !mayStop(input.actor, chief) || !words) return null;
+  if (words.length > 4000) {
+    // Too long to read as a request here. On the Monday update it is held, so nothing more goes until it has been read.
+    if (input.noteThread) await holdForUnreadReply(env, input.chiefId, words);
+    return null;
+  }
 
   const context = input.noteThread ? "note" : input.reminderThread ? "reminder" : "other";
   // HIS CONDITION, IN CODE AND FIRST (26 Dec 2026): a reply on the update that is only "stop" ends it, whatever a model reads.
