@@ -92,20 +92,20 @@ const allNotices = async () =>
 /** Only what this test raised: earlier tests' notices stay in the table. */
 const notices = async () => (await allNotices()).filter((n) => !older.has(n.id)).map(({ title, body }) => ({ title, body }));
 
-/** A database that fails on one statement: every time, or only when bound to `value`. */
-const breaks = (sqlPart: string, value?: string) =>
+/** A database that fails on one statement: every time, or only when bound to one of `values`. */
+const breaks = (sqlPart: string, ...values: string[]) =>
   new Proxy(t.db, {
     get(target, key) {
       const v = Reflect.get(target, key) as unknown;
       if (key !== "prepare") return typeof v === "function" ? v.bind(target) : v;
       return (sql: string) => {
         if (!sql.includes(sqlPart)) return target.prepare(sql);
-        if (value === undefined) throw new Error("D1 is down");
+        if (values.length === 0) throw new Error("D1 is down");
         const stmt = target.prepare(sql);
         return new Proxy(stmt, {
           get(s, k) {
             const x = Reflect.get(s, k) as unknown;
-            if (k === "bind") return (...binds: unknown[]) => { if (binds.includes(value)) throw new Error("D1 is down"); return s.bind(...binds); };
+            if (k === "bind") return (...binds: unknown[]) => { if (values.some((v) => binds.includes(v))) throw new Error("D1 is down"); return s.bind(...binds); };
             return typeof x === "function" ? x.bind(s) : x;
           },
         });
@@ -211,6 +211,40 @@ describe("Wren's note", () => {
     expect((await notices()).map((n) => n.title)).toContain("Wren's Monday update may not have reached Sequoia");
     await run(hours(24));
     expect(toHer()).toHaveLength(0);
+  });
+
+  /** Resend as it breaks: the request left, and what came back does not say the mail stayed. */
+  const resendAnswers = (answer: () => Response) =>
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => { posted.push(JSON.parse(String(init?.body))); return answer(); });
+
+  it.each([
+    ["a dropped connection", (): Response => { throw new TypeError("network connection lost"); }],
+    ["a 502", () => new Response("bad gateway", { status: 502 })],
+  ])("writes no second note after %s, because the first may have arrived", async (_name, answer) => {
+    resendAnswers(answer);
+    expect(await run()).toBe("unknown");
+    expect((await rowFor("2026-12-28"))!.state).toBe("UNKNOWN");
+    expect((await notices()).map((n) => n.title)).toEqual(["Wren's Monday update may not have reached Sequoia"]);
+    await run(hours(24));
+    expect(posted).toHaveLength(1);
+  });
+
+  it("writes a fresh one the next day when Resend plainly refused it", async () => {
+    resendAnswers(() => new Response("bad address", { status: 422 }));
+    expect(await run()).toBe("failed");
+    expect((await rowFor("2026-12-28"))!.state).toBe("FAILED");
+    await run(hours(24));
+    expect(posted).toHaveLength(2);
+  });
+
+  it("stays claimed as sending when the database goes away after the send, and never goes twice", async () => {
+    const down = { ...env, WP_OS_DB: breaks("SET state = ?2", "SENT", "UNKNOWN") } as Env;
+    expect(await runLookAhead(down, MONDAY, WREN_NOTE)).toBe("unknown");
+    expect((await rowFor("2026-12-28"))!.state).toBe("SENDING");
+    await run(hours(1));
+    expect((await rowFor("2026-12-28"))!.state).toBe("SENT");
+    await run(hours(24));
+    expect(toHer()).toHaveLength(1);
   });
 });
 

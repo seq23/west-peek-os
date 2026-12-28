@@ -351,6 +351,12 @@ async function send(env: Env, chief: LookAheadChief, row: Row, now: Date): Promi
     .bind(row.id, now.toISOString())
     .run();
   if (claimed.meta.changes !== 1) return "done_today";
+  // It may have gone. Not knowing is not a reason to send it twice.
+  const mayHaveGone = async (reason: string): Promise<LookAheadOutcome> => {
+    await setRow(env, row.id, "UNKNOWN", now, { reason });
+    await tellOwner(env, `${name}'s Monday update may not have reached ${partner.firstName}`, "The send broke part way. It was not sent again.", row.id, now);
+    return "unknown";
+  };
   try {
     const { sendPartnersLetter } = await import("./execEmail");
     const result = await sendPartnersLetter(env, {
@@ -369,15 +375,14 @@ async function send(env: Env, chief: LookAheadChief, row: Row, now: Date): Promi
       await setRow(env, row.id, "SENT", now, { sentAt: now.toISOString() });
       return "sent";
     }
+    // A broken connection comes back as not sent; FAILED would write and send another one.
+    if (result.unknown) return await mayHaveGone(result.reason ?? "the send broke part way");
     await setRow(env, row.id, "FAILED", now, { reason: result.reason ?? "not sent" });
     await tellOwner(env, `${name}'s Monday update did not send`, `${result.reason ?? "No reason given"}. ${partner.subjectPronoun} gets a fresh one on the next working day.`, row.id, now);
     return "failed";
   } catch (err) {
-    // It may have gone. Not knowing is not a reason to send it twice.
     console.error("look-ahead: the send broke", err);
-    await setRow(env, row.id, "UNKNOWN", now, { reason: err instanceof Error ? err.message : String(err) });
-    await tellOwner(env, `${name}'s Monday update may not have reached ${partner.firstName}`, "The send broke part way. It was not sent again.", row.id, now);
-    return "unknown";
+    return await mayHaveGone(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -430,7 +435,11 @@ export async function runLookAhead(env: Env, now = new Date(), chief: LookAheadC
   }
 
   const hold = async (reason: string): Promise<LookAheadOutcome> => {
-    await setRow(env, row.id, "HELD", now, { reason });
+    // Never over a SENDING row: the mail may have gone, and a held note is written and sent again.
+    // settleStaleSends closes it instead.
+    const held = await db.prepare("UPDATE chief_look_ahead SET state = 'HELD', updated_at = ?2, reason = ?3 WHERE id = ?1 AND state <> 'SENDING'")
+      .bind(row.id, now.toISOString(), reason.slice(0, 500)).run();
+    if (held.meta.changes !== 1) return "unknown";
     if (row.attempts >= MAX_TRIES) await tellOwner(env, `${name}'s Monday update is held`, `Not sent to ${partner.firstName} today: ${reason}.`, row.id, now);
     return "held";
   };
