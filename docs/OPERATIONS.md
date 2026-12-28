@@ -273,7 +273,18 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   is taken (a signed competing product, or three sponsors signed for the evening) gets a short no drafted; so does a
   peptide brand or a sportsbook. The no goes only on a partner's yes, with no sheet. Alcohol, prediction markets and
   financial promotion, an unsure reading or no reading at all are held and marked "For her: category call". A model names
-  the category from our own record of the brand, never from their mail. Not checked at the signing door.
+  the category from our own record of the brand, never from their mail. The signing door reads the latest call: a refused
+  category never signs, and any other category but NONE signs only on her. A follow-up to a brand whose seat is taken
+  is stopped (`SEAT_TAKEN_NO_FOLLOW_UP`).
+- **Wren writes the answer (`services/tlcWrenAnswer.ts`):** a 2027-plan reply opens one card and one Wren turn per
+  brand. The turn is draft only: the Mac's duty (`scripts/duties/partner-session.mjs`, `draft_only`) asks West Peek's
+  Claude for words and nothing else, with no tools, no workspace and no free lane. It reads the whole thread, the company
+  note, the stored plan words, price and sheet, and her standing rules; the brand's words are fenced as data. Its answer
+  goes through the same final locks as any words. A refused draft gets one redraft, then is held with the reason. Lane
+  down: it waits 30 minutes, up to 8 times. A failed or empty turn: 3 tries, then the card is BLOCKED by name. In every
+  case the reply stays in the queue with why, and nothing sends. A newer message before the answer is written gets one
+  answer covering both. Words a partner writes on the row while the turn runs are kept. An answer written before the
+  seat was taken is refused at the door. A reply with no card yet is picked up by the reply sweep.
 - **Wynn writes only to a named person (13 Dec 2026, migration 0331, `services/tlcNamedPerson.ts`):** a contact's name
   is read by a model once (`tlc_person_check`), and a first email also needs a live source page to show the name with a
   partnership, brand, marketing, community or events role beside it (15 Dec 2026, migration 0337: "Loosen the rule"). The

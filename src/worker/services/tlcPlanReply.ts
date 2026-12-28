@@ -27,6 +27,10 @@ import { fileSponsorDraft } from "./tlcWrenAnswer";
 
 const WYNN = "aie_wynn";
 
+/** No answer is written yet (not filed, being written, or stopped): there is nothing to approve. Words anyone has
+ *  since written on the row are an answer. */
+export const noAnswerYet = (r: { draft_body?: string | null; held_reason?: string | null; draft_card_id?: string | null }) =>
+  !r.draft_body?.trim() && (r.held_reason === WAITING_FOR_WREN || Boolean(r.draft_card_id));
 export const WAITING_FOR_WREN = "waiting for Wren: no answer is written yet, so nothing goes to them. Answer it yourself if it cannot wait, or skip it.";
 export const NOT_WRITTEN = "there is no written answer to send: answer this one yourself, or skip it";
 export const SEAT_GONE = "that seat was taken after this answer was written: edit it to a no, or skip it";

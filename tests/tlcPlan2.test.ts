@@ -8,7 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import { gmailReadStub } from "./helpers/gmailMailbox";
 import type { Env } from "../src/worker/env";
-import { contentHashes, DRIP_PAST_DAY_14, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
+import { contentHashes, DRIP_PAST_DAY_14, SEAT_TAKEN_NO_FOLLOW_UP, openBrandBatchCard, recordBrandMail, runDrip } from "../src/worker/services/learningClub";
 import { listDraftsQueue } from "../src/worker/services/tlcOutreach";
 import { applyTlcDraftReply, sendDraftNotice } from "../src/worker/services/tlcDraftNotice";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
@@ -203,6 +203,22 @@ describe("her yes is for email 1 only; follow-ups are held for Wren", () => {
       expect(to(brand), "only email 1").toHaveLength(1);
     });
   }
+});
+
+describe("a seat someone else took ends the follow-ups", () => {
+  it("writes no more follow-ups to that brand, and says why", async () => {
+    const id = await brandOnPlan("Seatless");
+    await pass(0);
+    await approve(id, 0);
+    await pass(0);
+    const rival = await brandOnPlan("Seatwinner");
+    await sql("UPDATE tlc_deal SET category = 'Coding tool' WHERE id IN (?1, ?2)", id, rival).run();
+    await sql("UPDATE tlc_deal SET stage = 'AGREED', next_send_at = NULL WHERE id = ?1", rival).run();
+    await pass(3);
+    expect(await card(id, 1)).toMatchObject({ state: "HELD", held_reason: SEAT_TAKEN_NO_FOLLOW_UP, card: null });
+    expect(await sql("SELECT next_send_at FROM tlc_deal WHERE id = ?1", id).first("next_send_at")).toBeNull();
+    await sql("UPDATE tlc_deal SET stage = 'PITCHED', category = NULL WHERE id IN (?1, ?2)", id, rival).run();
+  });
 });
 
 describe("only her approval, only the words she saw", () => {

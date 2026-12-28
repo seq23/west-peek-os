@@ -27,7 +27,7 @@ import { renderWynnDraftEmail, draftEmailProblems, unansweredNotes, type ChangeL
 import { planMoney, signingRefusalFor } from "./tlcSponsorPlan";
 import { clubDateWords } from "../../shared/tlc/sponsorPlan";
 import { isPlanDeal, planLoaded } from "./tlcWords";
-import { needsBothYes, planAnswerWaits, planNeedsBoth, planReply, planSendRefusal, recordApprovedKinds, WAITING_FOR_WREN } from "./tlcPlanReply";
+import { needsBothYes, planAnswerWaits, planNeedsBoth, planReply, planSendRefusal, recordApprovedKinds, noAnswerYet, WAITING_FOR_WREN } from "./tlcPlanReply";
 import { sweepSponsorDrafts } from "./tlcWrenAnswer";
 import { categoryNote } from "./tlcSeatHold";
 import { isOnePager, ONE_PAGER_PREFIX } from "../../shared/tlc/sponsorSheet";
@@ -1335,9 +1335,9 @@ async function sendRound(env: Env, now: Date, firmScope: string, rows: WaitingRo
     // The sample event answers their desk on another address: say so, and never call the desk's words the addressee's.
     const desk = r.kind === "SAMPLE_EVENT";
     const what = `Our ${doc.toLowerCase()} to ${asker.name} at ${brand}${about ? ` (${about})` : ""}.${desk ? ` Their team asked us to write to this address with what we do, where we post and what we have in mind; it has no prices.` : ""}`;
-    const waiting = r.held_reason === WAITING_FOR_WREN;
+    const waiting = noAnswerYet(r);
     const lead = waiting
-      ? `${asker.name} at ${brand} replied. Waiting for Wren: no answer is written, so there is nothing to approve and nothing goes to them. Answer them yourself from your mailbox if it cannot wait, or reply "skip" to close this card.`
+      ? `${asker.name} at ${brand} replied. ${r.held_reason === WAITING_FOR_WREN ? "Waiting for Wren: no answer is written, so there is nothing to approve and nothing goes to them." : `${r.held_reason} There is nothing to approve yet.`} Answer them yourself from your mailbox if it cannot wait, or reply "skip" to close this card.`
       : partnerRound
       ? `${what} You both need to reply "approved": nothing goes to ${brand} until both of you do. Or reply with your notes.`
       : both
@@ -1613,7 +1613,7 @@ export async function listReplyQueue(env: Env, firmScope = "west-peek"): Promise
     const plan = await isPlanDeal(env, r.deal_id);
     out.push({
       id: r.id, deal_id: r.deal_id, event_id: r.event_id, event_month: r.event_month, brand: brandDisplayName(r.brand), kind: r.kind ?? null, intent: r.intent,
-      to, cc, subject: r.draft_subject, body: r.held_reason === WAITING_FOR_WREN ? "" : withBrandFooter(r.draft_body), waiting: r.held_reason === WAITING_FOR_WREN, their_text: theirGist(r.their_text), state: r.state,
+      to, cc, subject: r.draft_subject, body: noAnswerYet(r) ? "" : withBrandFooter(r.draft_body), waiting: noAnswerYet(r), their_text: theirGist(r.their_text), state: r.state,
       round: inPartnerRound(r) ? "PARTNERS" : "OWNER", pricing: carriesPricing(r), needed: needed.map(firstNameOf),
       plan, both: await bothByWords(env, r, plan),
       answered: answeredWords(needed, inputsOf(r.inputs_json)), held_reason: [categoryNote(r.category_call), r.held_reason].filter(Boolean).join(" ") || null,
@@ -2452,7 +2452,7 @@ ${thread.map((t) => `<div class="card mail${t.ours ? " us" : ""}"><div class="hd
 </details></section>
 ${version > 1 && changes.length ? `<section><h2>What changed since v${version - 1}</h2><ul>${changes.map((c) => `<li>${c.who ? `<b>${esc(c.who)}:</b> ` : ""}${c.note ? `"${esc(c.note)}" → ` : ""}${esc(c.done)}</li>`).join("")}</ul></section>` : ""}
 <section><h2>The reply (v${version})</h2><p class="sub">Word for word, as it would go.</p>
-<div class="card quote"><div class="sub">To: ${esc(asker.full)}${cc.length ? ` · Cc: ${esc(cc.map((a) => personWords(a, deal).full).join(", "))}` : ""}<br>${esc(r.draft_subject)}</div><br>${para(r.held_reason === WAITING_FOR_WREN ? "No answer is written yet." : withBrandFooter(r.draft_body))}</div></section>
+<div class="card quote"><div class="sub">To: ${esc(asker.full)}${cc.length ? ` · Cc: ${esc(cc.map((a) => personWords(a, deal).full).join(", "))}` : ""}<br>${esc(r.draft_subject)}</div><br>${para(noAnswerYet(r) ? "No answer is written yet." : withBrandFooter(r.draft_body))}</div></section>
 ${sheet ? `<section><h2>The pricing sheet (v${version})</h2><p class="sub">The full sheet ${esc(brand)} gets. The PDF is made from this, once you have both approved.</p>${embeddedSheet(sheet)}</section>` : ""}
 <section><h2>Version history</h2>${versions.length ? versions.map((v) => `<p style="margin:6px 0 0"><b>v${v.version}</b> · ${esc(herClock(v.sent_at))} · ${v.round === "PARTNERS" ? "to Sequoia and Scooter" : "to Sequoia"}${(() => { try { const c = changeLinesOf(JSON.parse(v.changes_json ?? "null")); return c.length ? `: ${esc(c.map((x) => `${x.who ? `${x.who}: ` : ""}${x.done}`).join("; "))}` : ""; } catch { return ""; } })()}</p>${v.version !== version ? `<details><summary>Show v${v.version} in full ▾</summary><div class="card">${para(withBrandFooter(v.draft_body))}</div></details>` : ""}`).join("") : `<p class="sub" style="margin:0">v${version} is the first version.</p>`}</section>
 <section><h2>To approve</h2><p style="margin:0">Reply to the email "approved", or with your notes. ${needed.length > 1 ? `Nothing goes to ${esc(brand)} until ${esc(namesOf(needed))} have both replied "approved". Wynn waits for both of you, applies every note (Scooter's wins when they conflict), and the next version comes back here.` : "Wynn applies every note and the next version comes back here."}</p></section>

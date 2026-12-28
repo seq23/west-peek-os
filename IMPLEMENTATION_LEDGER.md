@@ -9079,3 +9079,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   taken are not stopped.
 - PROVEN by tests with stub models. UNPROVEN: the category read on a live model.
 - Docs read: https://zod.dev/v4
+
+## Sponsor plan: Wren writes the answer (28 December 2026, migration 0374)
+
+- BUILT: decisions 1, 3, 4, 7, 9, 17 and 23: a draft-only Wren turn writes the answer into the held reply
+  (`src/worker/services/tlcWrenAnswer.ts`). The signing door reads the category call; follow-ups to a brand whose seat
+  is taken stop. Sending stays off.
+- NOT BUILT: rewriting a plan answer from a partner's note; one notice instead of two (one when the brand writes, one
+  with the answer); a retry for a sheet that failed to render; the six-brand simulation (29); decisions 18, 19, 22, 24
+  to 28 and 31.
+- PROVEN by tests with recorded replies. UNPROVEN: the turn on a live model.
+- Docs read: https://zod.dev/v4, https://docs.claude.com/en/docs/build-with-claude/structured-outputs
