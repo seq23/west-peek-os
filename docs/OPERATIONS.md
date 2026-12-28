@@ -478,9 +478,12 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
 - **Removing a founder (delete-my-info).** First the form server's removal (join-west-peek-main,
   `node scripts/ops/held_remove.mjs --email <address>`), or a waiting hand-off files them again. Then here:
   `node scripts/ops/founder-remove.mjs --email <address>` lists, `--confirm <address>` removes the
-  `founder_submission` rows with that `founder_email`, their decks and the queued copy of each deck. The company, deal
-  and card stay (their ids are printed; remove by hand if asked). `NAMED STOP` and exit 2 mean it is not finished.
-  It does not touch mail already sent to the team.
+  `founder_submission` rows with that `founder_email`, their decks and the queued copy of each deck. A queued copy
+  goes only when it has the same bytes and file name and nobody else could have sent it (another person's submission
+  holding the same file, or a deck that arrived another way on that company or card); otherwise it is kept and printed,
+  and a person decides.
+  The company, deal, card, deck reader's notes, event log and team email stay (ids are printed; remove by hand if
+  asked). `NAMED STOP` and exit 2 mean it is not finished.
 - This Worker deploys before the site's forms Worker: the binding names the entrypoint and will not deploy without it.
 
 ## Calendars and Meet

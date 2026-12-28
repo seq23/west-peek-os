@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { fileFounderSubmission, type FounderHandoff } from "../src/worker/services/founderDoor";
+import { intakeDealFromEmail } from "../src/worker/services/dealIntake";
 // @ts-expect-error a plain node script, no types
 import { removeFounder, wranglerObjects } from "../scripts/ops/founder-remove.mjs";
 
@@ -33,7 +34,13 @@ const objects = {
 };
 
 let n = 0;
-async function apply(who: string, company: string, deck: string | null, fields: Record<string, unknown> = {}) {
+async function apply(
+  who: string,
+  company: string,
+  deck: string | null,
+  fields: Record<string, unknown> = {},
+  filename = `${company}.pdf`,
+) {
   n += 1;
   const id = `sub_rm_${String(n).padStart(6, "0")}`;
   const handoff: FounderHandoff = {
@@ -43,7 +50,7 @@ async function apply(who: string, company: string, deck: string | null, fields: 
     lane: "checked",
     test: false,
     fields: { name: "Invented Person", email: who, company, ...fields },
-    ...(deck ? { deck: { filename: `${company}.pdf`, content: btoa(deck) } } : {}),
+    ...(deck ? { deck: { filename, content: btoa(deck) } } : {}),
   };
   expect(await fileFounderSubmission(env, handoff)).toMatchObject({ ok: true });
   return id;
@@ -94,10 +101,80 @@ describe("removing one founder", () => {
     const company = await companyOf(first);
     expect(await companyOf(second)).toBe(company);
     expect((await queuedFor(company)).length).toBe(2);
-    expect((await removeFounder({ run, objects, email: "one@invented.example", apply: true })).code).toBe(0);
+    const out = await removeFounder({ run, objects, email: "one@invented.example", apply: true });
+    expect(out.code).toBe(0);
+    expect(out.lines.join("\n")).toContain("left queued copy");
     expect((await queuedFor(company)).length).toBe(1);
     expect(await hasDeck(second)).toBe(true);
     expect(await rowsFor(second)).toBe(1);
+  });
+
+  it("keeps both queued copies when two founders sent the same file, and says a person decides", async () => {
+    const first = await apply("twin-a@invented.example", "Garnet Pier", "%PDF-1.4 the shared deck");
+    const second = await apply("twin-b@invented.example", "Garnet Pier", "%PDF-1.4 the shared deck");
+    const company = await companyOf(first);
+    const copies = await queuedFor(company);
+    expect(copies.length).toBe(2);
+
+    const out = await removeFounder({ run, objects, email: "twin-a@invented.example", apply: true });
+    expect(out.code).toBe(2);
+    const said = out.lines.join("\n");
+    expect(said).toContain(`NOT SETTLED: kept queued copies`);
+    expect(said).toContain(`submission ${second} could own it too`);
+    for (const copy of copies) {
+      expect(said).toContain(copy.object_key);
+      expect(await t.docs.head(copy.object_key)).not.toBeNull();
+    }
+    expect((await queuedFor(company)).length).toBe(2);
+    // What is certainly theirs still goes.
+    expect(await rowsFor(first)).toBe(0);
+    expect(await hasDeck(first)).toBe(false);
+    expect(await rowsFor(second)).toBe(1);
+    expect(await hasDeck(second)).toBe(true);
+    // Everything that stays is named.
+    for (const kept of ["sector, one-liner, website or other name", "description included", "deck reader's own card", "email the form sent"]) {
+      expect(said).toContain(kept);
+    }
+  });
+
+  it("keeps a copy of the same file queued under another name", async () => {
+    const first = await apply("name-a@invented.example", "Heron Vale", "%PDF-1.4 one file two names");
+    await apply("name-b@invented.example", "Heron Vale", "%PDF-1.4 one file two names", {}, "another-name.pdf");
+    const company = await companyOf(first);
+    const out = await removeFounder({ run, objects, email: "name-a@invented.example", apply: true });
+    expect(out.code).toBe(2);
+    expect(out.lines.join("\n")).toContain("the same file under another name");
+    const after = await run(`SELECT filename FROM pending_deck WHERE company_id = '${company}'`);
+    expect(after).toEqual([{ filename: "another-name.pdf" }]);
+  });
+
+  it("keeps a copy that the same file arriving by email could own", async () => {
+    const id = await apply("mailed@invented.example", "Iris Ford", "%PDF-1.4 also forwarded");
+    const company = await companyOf(id);
+    const content = btoa("%PDF-1.4 also forwarded");
+    await intakeDealFromEmail(env, {
+      company: "Iris Ford",
+      from: "partner@invented.example",
+      isDeck: true,
+      raw: "Forwarding their deck",
+      attachments: [{ filename: "Iris Ford.pdf", mediaType: "application/pdf", dataBase64: content, bytes: atob(content).length }],
+    } as Parameters<typeof intakeDealFromEmail>[1]);
+    expect((await queuedFor(company)).length).toBe(2);
+    const out = await removeFounder({ run, objects, email: "mailed@invented.example", apply: true });
+    expect(out.code).toBe(2);
+    expect(out.lines.join("\n")).toContain("could own it too");
+    expect((await queuedFor(company)).length).toBe(2);
+  });
+
+  it("removes both of one person's submissions when they sent two different decks", async () => {
+    const first = await apply("again@invented.example", "Juniper Hall", "%PDF-1.4 version one");
+    const second = await apply("again@invented.example", "Juniper Hall", "%PDF-1.4 version two");
+    const company = await companyOf(first);
+    const out = await removeFounder({ run, objects, email: "again@invented.example", apply: true });
+    expect(out.code).toBe(0);
+    expect(await queuedFor(company)).toEqual([]);
+    expect(await rowsFor(first)).toBe(0);
+    expect(await rowsFor(second)).toBe(0);
   });
 
   it("keeps the row and stops by name when a deck cannot be read or deleted", async () => {

@@ -9113,8 +9113,10 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 ## A delete-my-info request reaches founder records (28 Dec 2026)
 
 - `scripts/ops/founder-remove.mjs`: removes one founder's `founder_submission` rows, their `founder-decks/` file and the
-  queued `decks/` copy that is byte for byte the same file. Lists first; `--confirm` removes. Another person's rows are
-  not touched; a read or delete that fails, a filing still running, or a copy it cannot match is a `NAMED STOP` (exit 2).
-- Stays: company, deal and card records, and mail already sent. No route, schema, cron or permission changed.
+  queued `decks/` copy that is theirs alone: same bytes, same file name, and nobody else sent the same file. Lists
+  first; `--confirm` removes. Another person's rows are not touched; a queued copy whose sender is unclear is kept and
+  printed. That, a read or delete that fails, or a filing still running is a `NAMED STOP` (exit 2).
+- Stays: company, deal and card records, the deck reader's notes, the event log and mail already sent. No route,
+  schema, cron or permission changed.
 - PROVEN by `tests/founderRemove.test.ts` against the local D1 and R2. UNPROVEN: a run against production (none made).
 - Docs read: https://developers.cloudflare.com/r2/api/workers/workers-api-reference/ and `wrangler r2 object --help`.
