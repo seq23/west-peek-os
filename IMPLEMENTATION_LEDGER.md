@@ -9081,3 +9081,18 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with invented founders. UNPROVEN until the site repo's side is deployed: a live submission through
   the binding.
 - Docs read: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
+
+## Sponsor replies: seats, categories and pairs kept apart (28 Dec 2026)
+
+- A category is a seat at its evening: once a sponsor there is signed, a second brand in that category gets a short no
+  drafted for the owner's yes. A signed sponsor beside a brand with no category recorded also waits for her.
+- The category is named by a first-read model from our own notes, never from their mail. Alcohol, prediction markets,
+  financial promotion and "cannot tell" wait for her call; peptides and sportsbooks get a drafted polite no. No model
+  means a hold.
+- The list loader reads "Pairs to keep apart" and refuses a load that would seat two of them as separate categories.
+- Migration 0373 (`tlc_brand_reply.category_call`), additive. Sending stays off.
+- NOT BUILT: Wren writing the answers (decisions 1, 3, 4, 7, 9, 17, 23), the six-brand simulation (29), decisions 18,
+  19, 22, 24 to 28 and 31. The signing door does not read the category call, and follow-ups to a brand whose seat is
+  taken are not stopped.
+- PROVEN by tests with stub models. UNPROVEN: the category read on a live model.
+- Docs read: https://zod.dev/v4
