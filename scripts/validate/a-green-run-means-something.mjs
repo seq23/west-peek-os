@@ -345,6 +345,11 @@ export function checkWorkflow(raw) {
 export function checkGate(raw) {
   const bad = [];
   const source = withoutComments(raw);
+  for (const [, low] of source.matchAll(/ip_local_port_range="?(\d+)/g)) {
+    if (Number(low) <= 10080) {
+      bad.push(`the local port range starts at ${low}: fetch refuses ports up to 10080, so a test server given one fails as \`bad port\``);
+    }
+  }
   if (/npm run e2e\b/.test(source)) {
     bad.push(
       "ci.yml runs `npm run e2e` — the journeys are back in the merge gate. They run post-merge in " +
@@ -732,6 +737,9 @@ function selfTest() {
   expectCaught("the red-main job not waiting on the full lane", checkLanes(LANES_OK.replace("needs: [typecheck, tests, validators, gate]", "needs: [typecheck, validators, gate]")));
   expectCaught("the red-main job not waiting on the count", checkLanes(LANES_OK.replace("needs: [typecheck, tests, validators, gate]", "needs: [typecheck, tests, validators]")));
   expectCaught("the PR lane never counted", checkGate(LANES_OK.replace("proof.mjs verify --lane pr", "echo")));
+  const PORTS = (low) => LANES_OK + `  ports:\n    timeout-minutes: 1\n    steps:\n      - run: sudo sysctl -w net.ipv4.ip_local_port_range="${low} 65535"\n`;
+  expectClean("a port range above every port fetch refuses", checkGate(PORTS(10081)));
+  expectCaught("a port range holding ports fetch refuses", checkGate(PORTS(1024)));
   expectCaught("the gate expecting fewer PR shards than run", checkGate(LANES_OK.replace("--lane pr --of 3", "--lane pr --of 2")));
   expectCaught("the red-main job unable to write an issue", checkLanes(LANES_OK.replace("issues: write", "issues: read")));
   expectClean("validate:shards checking the PR lane at the PR matrix's count", checkPrShardScript('"validate:shards": "node scripts/ci/shard-tests.mjs --check 2 && node scripts/ci/shard-tests.mjs --check 3 --lane pr"', LANES_OK));

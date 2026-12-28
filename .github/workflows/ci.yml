@@ -164,8 +164,9 @@ jobs:
         run: npm ci
 
       # Every test file boots its own Miniflare; four at a time open many short-lived local ports.
+      # Never below 10081: fetch refuses its "bad ports" (the highest is 10080) with `bad port`.
       - name: Give the runner more local ports
-        run: sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="10081 65535" net.ipv4.tcp_tw_reuse=1
 
       - name: PR-lane tests
         env:
@@ -264,8 +265,9 @@ jobs:
         run: npm ci
 
       # Every test file boots its own Miniflare; four at a time open many short-lived local ports.
+      # Never below 10081: fetch refuses its "bad ports" (the highest is 10080) with `bad port`.
       - name: Give the runner more local ports
-        run: sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="10081 65535" net.ipv4.tcp_tw_reuse=1
 
       # THE SHARD COUNT COMES FROM `plan`: ten when every file runs, fewer when a proof leaves little.
       #

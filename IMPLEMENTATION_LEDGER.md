@@ -9117,7 +9117,8 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   tree, a fork or one older than 72 hours: every file runs. The nightly run always runs every file.
 - The merge gate now counts the files: it fails when a shard reported nothing or a file passed in no shard and no proof.
 - Both lanes run four test files at a time on each shard (was two on a pull request, one on main), with a wider local
-  port range. `tests/timings.json` re-measured from a main run.
+  port range that starts at 10081, above every port `fetch` refuses (1024 put a test server on one once: `bad port`,
+  run 52329355796). `tests/timings.json` re-measured from a main run.
 - PROVEN by self-tests and one bench run (52327338546). Run times: see the pull request.
 - Docs read: https://vitest.dev/guide/improving-performance.html , https://vitest.dev/guide/reporters.html ,
   https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
