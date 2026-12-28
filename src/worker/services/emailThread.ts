@@ -1106,7 +1106,11 @@ async function handleReplyOnClosedCard(
     });
     return;
   }
-  if (!containsGenuineQuestion(written)) return; // pure steering — filed to work_steer above, by design.
+  // A model's reading decides whether a question was asked; the written-words check is only for a reply no model read.
+  const hasQuestion = wordsRead?.source === "MODEL"
+    ? !wordsRead.nothing && (wordsRead.kind === "QUESTION" || Boolean(wordsRead.question))
+    : containsGenuineQuestion(written);
+  if (!hasQuestion) return; // pure steering — filed to work_steer above, by design.
 
   /*
    * ANSWER IT FROM WHAT THE FIRM ACTUALLY HAS, THE SAME WAY A LIVE CARD'S QUESTION IS TRIED FIRST

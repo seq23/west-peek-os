@@ -36,7 +36,7 @@ import { ASKS, gradeAsk, mark, preflight, readRecord, tagFor, WREN_PRINCIPAL } f
 import { MAX_UPLOAD_BYTES, readWorkingFile, uploadFromWorkingFolder } from "../scripts/chiefs/upload.mjs";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { CHIEF_MCP_TOOLS, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote, tailOutage, watchFor } from "../scripts/duties/partner-session.mjs";
+import { CHIEF_MCP_TOOLS, buildSessionPrompt, carriesSecret, chiefClaudeArgs, chiefToolCall, scooterWatchNote, tailOutage, watchFor } from "../scripts/duties/partner-session.mjs";
 import { setBothReader } from "../src/worker/services/bothPartners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
@@ -1139,7 +1139,7 @@ it("11 'hand this heavy work to a worker': Codex or Claude only, the named files
 it("waiting on a worker does not spend the session's 40 tool calls; other tools still stop at 40", async () => {
   const stop = new AbortController();
   const broker = await listenForChiefWorkspace(async () => ({ ok: true }), stop.signal);
-  const send = (tool: string) => new Promise<{ ok: boolean; code?: string }>((resolve, reject) => {
+  const send = (tool: string) => new Promise<{ ok: boolean; code?: string; calls_remaining?: number }>((resolve, reject) => {
     const socket = connectSocket(broker.socket);
     let out = "";
     socket.setEncoding("utf8").on("data", (c) => { out += c; }).on("end", () => resolve(JSON.parse(out))).on("error", reject);
@@ -1147,12 +1147,25 @@ it("waiting on a worker does not spend the session's 40 tool calls; other tools 
   });
   try {
     for (let i = 0; i < 45; i += 1) expect((await send("worker_result")).ok).toBe(true);
-    for (let i = 0; i < 40; i += 1) expect((await send("read_team")).ok).toBe(true);
-    expect(await send("read_team")).toEqual({ ok: false, code: "CHIEF_TOOL_LIMIT" });
+    const replies = [];
+    for (let i = 0; i < 40; i += 1) {
+      const reply = await send("read_team");
+      expect(reply.ok).toBe(true);
+      replies.push(reply);
+    }
+    expect(replies.slice(-6).map((reply) => reply.calls_remaining)).toEqual([5, 4, 3, 2, 1, 0]);
+    expect(await send("read_team")).toEqual({ ok: false, code: "CHIEF_TOOL_LIMIT", calls_remaining: 0 });
+    expect(await send("worker_result")).toMatchObject({ ok: true, calls_remaining: 0 });
   } finally {
     stop.abort();
     await broker.close();
   }
+});
+
+it("tells the session its workspace tool ceiling and to save unfinished asks", () => {
+  const prompt = buildSessionPrompt({}, "", { workDir: "/fixture", resultPath: "/fixture/result.json" });
+  expect(prompt).toContain("40 workspace tool calls");
+  expect(prompt).toMatch(/calls_remaining.*save.*unfinished asks as IN_PROGRESS/i);
 });
 
 const pdf = (size = 2048) => { const b = Buffer.alloc(size, 0x20); b.write("%PDF-1.7\n"); return b; };
