@@ -90,7 +90,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   sends.length = 0;
   vi.setSystemTime(day(0, -120));
-  await sql("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run();
+  await sql("UPDATE tlc_setting SET value = '2026-01-01T00:00:00.000Z' WHERE key = 'brand_send_resume_at'").run();
   await brandSwitch("on", new Date("2026-12-20T00:00:00.000Z"));
   await setting(HANDS_OFF_SETTING, "off", "2026-12-20T00:00:00.000Z");
   // Each case starts with only its own brand due, and with an earlier case's sends out of today's warm-up count.

@@ -666,8 +666,8 @@ export const BRAND_SEND_SETTING = "brand_send";
 export const SPAM_PAUSE_SETTING = "brand_send_spam_pause";
 /**
  * THE RESTART DATE (owner, 24 Dec 2026: "let set TLC brand emails to start back on Dec 28th"). One ISO instant with its
- * offset; nothing goes to a brand before it, and from that minute the other checks decide as before. No row: no date is
- * set. A value that cannot be read holds, never sends.
+ * offset; nothing goes to a brand before it, and from that minute the other checks decide as before. No row holds too
+ * (28 Dec 2026): a date that is missing or cannot be read never sends.
  */
 export const BRAND_RESUME_SETTING = "brand_send_resume_at";
 /**
@@ -684,7 +684,7 @@ export const TLC_SETTING_KEYS = [
 export const TLC_SETTING_PREFIXES = ["brand_reply_resend:", "brand_pilot_invite:", "topics_draft:"] as const;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 export function brandRestartHold(settings: Record<string, string | null | undefined>, now: Date): string | null {
-  if (!(BRAND_RESUME_SETTING in settings)) return null;
+  if (!(BRAND_RESUME_SETTING in settings)) return "no restart date is set for brand emails, so nothing goes; a partner has to set one";
   const raw = settings[BRAND_RESUME_SETTING];
   const at = typeof raw === "string" && ISO_INSTANT.test(raw) ? Date.parse(raw) : Number.NaN;
   if (Number.isNaN(at)) return "the restart date for brand emails cannot be read, so nothing goes; a partner has to set it again";

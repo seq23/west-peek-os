@@ -200,6 +200,7 @@ export function check(src) {
   const oldOnly = /\n  if \(!newPlan\) \{\n([\s\S]*?)\n  \}\n/.exec(sendGate)?.[1] ?? "";
   if (!oldOnly || !oldOnly.split("\n").every((l) => /^\s*if \((pitch|playbook) === "(NOT_APPROVED|CHANGED)"\) reasons\.push\(/.test(l)) || (sendGate.match(/newPlan/g) ?? []).length !== 2) f.push("the plan's gate skips more than the old pitch page and playbook approvals");
   if (!/const restart = brandRestartHold\(settings, now\);\s*if \(restart\) reasons\.push\(restart\);/.test(sendGate)) f.push("brandSendGate does not hold until the restart date");
+  if (!/if \(!\(BRAND_RESUME_SETTING in settings\)\) return "[^"]+";/.test(shared)) f.push("a missing restart date does not hold brand email");
   if (!/const planGate = brandSendGate\(settings, outside, hashes, now, true\);/.test(dripBody)) f.push("the plan's gate is not brandSendGate on the same settings, outside list and clock");
   if (!/if \(!\(plan \? planGate : gate\)\.open\) continue;/.test(dripBody)) f.push("an approved email of the plan is sent without asking its gate");
   if (!/if \(plan\) \{\s*if \(!planGate\.open\) \{ await holdOnGate\(planGate\.reasons\); continue; \}/.test(dripBody) || dripBody.indexOf("if (!planGate.open) {") > fileAt) f.push("an email of the plan can be filed past its closed gate");
@@ -335,6 +336,7 @@ function selfTest() {
     ["plan path skips the restart date", { shared: good.shared.replace("if (restart) reasons.push(restart);", "if (restart && !newPlan) reasons.push(restart);") }],
     ["plan path skips the spam pause", { shared: good.shared.replace("settings[SPAM_PAUSE_SETTING] ?", "settings[SPAM_PAUSE_SETTING] && !newPlan ?") }],
     ["plan path skips the outside list", { shared: good.shared.replace("if (!outside.allowed) reasons.push(", "if (!outside.allowed && !newPlan) reasons.push(") }],
+    ["a missing restart date lets brand email go", { shared: good.shared.replace(/return "no restart date[^"]*";/, "return null;") }],
     ["restart date folded into the old-plan block", { shared: good.shared.replace("\n  }\n  if (settings[BRAND_SEND_SETTING]", "\n    if (brandRestartHold(settings, now)) reasons.push(\"late\");\n  }\n  if (settings[BRAND_SEND_SETTING]") }],
     ["plan gate not asked at the send", { service: good.service.replace("if (!(plan ? planGate : gate).open) continue;", "") }],
     ["plan drafted past its gate", { service: good.service.replace("if (!planGate.open) { await holdOnGate(planGate.reasons); continue; }", "") }],

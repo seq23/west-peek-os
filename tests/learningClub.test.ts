@@ -209,7 +209,7 @@ describe("the rules, pure", () => {
 
   it("keeps the send gate shut until both approvals OF THE CURRENT CONTENT, the switch and her Outside email list", () => {
     const h = { pitch: "a".repeat(64), playbook: "b".repeat(64) };
-    const approved = { pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook };
+    const approved = { pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook, brand_send_resume_at: "2026-01-01T00:00:00Z" };
     const notOnList = { allowed: false, code: "NOT_ON_LIST", reason: "TLC brand sales is not on your Outside email list." };
     const onList = { allowed: true, code: "ALLOWED", reason: "TLC brand sales is on your Outside email list." };
     expect(brandSendGate({}, notOnList, h).open).toBe(false);
@@ -224,7 +224,7 @@ describe("the rules, pure", () => {
     expect(brandSendGate({ ...approved }, onList, h).reasons).toEqual(["the TLC brand-send switch is off"]);
     expect(brandSendGate({ brand_send: "on", ...approved }, onList, h)).toEqual({ open: true, reasons: [], outside_email_allowed: true });
     // The old time-stamped approvals predate the content: they are not approvals.
-    expect(brandSendGate({ brand_send: "on", onepager_mock_approved_at: "2026-10-22T19:34:00Z", playbook_approved_at: "x" }, onList, h).reasons).toEqual([
+    expect(brandSendGate({ brand_send: "on", brand_send_resume_at: "2026-01-01T00:00:00Z", onepager_mock_approved_at: "2026-10-22T19:34:00Z", playbook_approved_at: "x" }, onList, h).reasons).toEqual([
       "the owner has not approved the brand pitch",
       "the owner has not approved the sales playbook",
     ]);

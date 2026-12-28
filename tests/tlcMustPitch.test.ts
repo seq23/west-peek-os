@@ -324,7 +324,7 @@ describe("the gate is unchanged", () => {
     // The gate's answer is the same function of the same inputs: nothing about must-pitch reaches it.
     const h = await contentHashes(env);
     const onList = { allowed: true, code: "ALLOWED", reason: "TLC brand sales is on your Outside email list." };
-    expect(brandSendGate({ brand_send: "on", pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook }, onList, h)).toEqual({ open: true, reasons: [], outside_email_allowed: true });
+    expect(brandSendGate({ brand_send: "on", brand_send_resume_at: "2026-01-01T00:00:00Z", pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook }, onList, h)).toEqual({ open: true, reasons: [], outside_email_allowed: true });
     expect(brandSendGate({ pitch_approved_hash: h.pitch, playbook_approved_hash: h.playbook }, onList, h).open).toBe(false);
     // Open it fully: every email, Google's (her contact) included, waits for an approval card. None is sent.
     await env.WP_OS_DB.prepare("INSERT INTO outside_email_allow (item_type, item_id, allowed, changed_by) VALUES ('JOB','tlc_brand_sales',1,'test')").run();

@@ -32,7 +32,7 @@ describe("the sheet carries West Peek's own type and mark", () => {
 
 describe("her approval is of the words", () => {
   const words = "March 2027\nThe Learning Club\nBuild Your Own AI Agent";
-  const settings = { [PITCH_APPROVAL_HASH_SETTING]: "old-hash", pitch_approved_text: words, playbook_approved_hash: "p", brand_send: "on" };
+  const settings = { [PITCH_APPROVAL_HASH_SETTING]: "old-hash", pitch_approved_text: words, playbook_approved_hash: "p", brand_send: "on", brand_send_resume_at: "2026-01-01T00:00:00Z" };
   it("a restyle with every word the same stays APPROVED; one changed word is CHANGED; never approved stays NOT_APPROVED", () => {
     expect(approvalState(settings, PITCH_APPROVAL_HASH_SETTING, "new-hash", words)).toBe("APPROVED");
     expect(approvalState(settings, PITCH_APPROVAL_HASH_SETTING, "new-hash", words.replace("Agent", "Agents"))).toBe("CHANGED");

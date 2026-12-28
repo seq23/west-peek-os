@@ -410,7 +410,8 @@ describe("every other switch still holds an approved email of the plan", () => {
   for (const [name, brand, hold, release] of [
     ["the brand switch off", "Switchco", () => set("brand_send", "off"), () => set("brand_send", "on")],
     ["the switch value unreadable", "Muddleco", () => set("brand_send", "yes please"), () => set("brand_send", "on")],
-    ["a restart date ahead", "Restartco", () => set("brand_send_resume_at", "2030-01-01T00:00:00Z"), () => sql("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run()],
+    ["a restart date ahead", "Restartco", () => set("brand_send_resume_at", "2030-01-01T00:00:00Z"), () => set("brand_send_resume_at", "2026-01-01T00:00:00Z")],
+    ["no restart date at all", "Dateless", () => sql("DELETE FROM tlc_setting WHERE key = 'brand_send_resume_at'").run(), () => set("brand_send_resume_at", "2026-01-01T00:00:00Z")],
     ["a spam complaint", "Spamco", () => pauseForSpamComplaint(env, { brands: ["Spamco"], subject: "complaint", now: day(0), firmScope: "west-peek" }), () => set("brand_send", "on")],
     ["outside email not allowed", "Outco", () => sql("UPDATE outside_email_allow SET allowed = 0").run(), () => sql("UPDATE outside_email_allow SET allowed = 1").run()],
   ] as const) {
