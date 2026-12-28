@@ -504,6 +504,70 @@ describe("QUESTION_NEEDS_REPLY tries the kind's owner first, and escalates only 
     expect(await chiefTurns(unsure)).toBe(1);
   });
 
+  // The card's finish fails inside the database, as a run dying between the record and the finish would leave it.
+  // Cards opened above are aged first, so the hourly loop guard does not count them against these two.
+  const ageCards = () => env.WP_OS_DB.prepare("UPDATE work_card SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-2 hours')").run();
+  const failCardFinish = (cardId: string) =>
+    env.WP_OS_DB.prepare(`CREATE TRIGGER test_finish_dies BEFORE UPDATE ON work_card WHEN NEW.state = 'CANCELLED' AND NEW.id = '${cardId}' BEGIN SELECT RAISE(ABORT, 'the run died here'); END`).run();
+  const finishWorksAgain = () => env.WP_OS_DB.prepare("DROP TRIGGER IF EXISTS test_finish_dies").run();
+
+  it("a retried answer that went, on a run that dies before the card finishes, is finished by the next sweep with the same key", async () => {
+    await ageCards();
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    refuseSend = true;
+    try {
+      await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER));
+    } finally {
+      refuseSend = false;
+    }
+    sent.length = 0;
+    const hours = (n: number) => new Date(Date.now() + n * 3_600_000);
+    await failCardFinish(cardId);
+    try {
+      await resendUnsentAnswers(env, hours(2));
+    } finally {
+      await finishWorksAgain();
+    }
+    expect(sent.length).toBe(1);
+    // Neither half is recorded without the other.
+    expect((await card(cardId))!.state).toBe("BLOCKED");
+    expect((await owedFor(cardId))!.closed_at).toBeNull();
+
+    await resendUnsentAnswers(env, hours(12));
+    const row = (await card(cardId))!;
+    expect(row.state).toBe("CANCELLED");
+    expect(row.question_auto_answered_at).not.toBeNull();
+    expect((await owedFor(cardId))!.closed_at).not.toBeNull();
+    expect((await eventsFor(cardId, "work_card.question_auto_answered")).length).toBe(1);
+    // The same key and the same message: the provider sends it once.
+    expect(sent.length).toBe(2);
+    expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(sent[1]!.raw).toBe(sent[0]!.raw);
+  });
+
+  it("a first send that went, on a run that dies before the card finishes, is finished by the rerun without a second answer", async () => {
+    await ageCards();
+    const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
+    sent.length = 0;
+    await failCardFinish(cardId);
+    try {
+      await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer(LONG_ANSWER)).catch(() => undefined);
+    } finally {
+      await finishWorksAgain();
+    }
+    expect(sent.length).toBe(1);
+    expect((await card(cardId))!.state).not.toBe("CANCELLED");
+    expect((await owedFor(cardId))!.closed_at).toBeNull();
+
+    await runWebPropertyChangeCard(env, sweepCardFor(cardId, SCOOTER), fixedClassifier("QUESTION_NEEDS_REPLY"), neverReply, confidentAnswer("A SECOND, DIFFERENT ANSWER."));
+    expect((await card(cardId))!.state).toBe("CANCELLED");
+    expect((await owedFor(cardId))!.closed_at).not.toBeNull();
+    expect((await eventsFor(cardId, "work_card.question_auto_answered")).length).toBe(1);
+    expect(sent.length).toBe(2);
+    expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(sent[1]!.raw).toBe(sent[0]!.raw);
+  });
+
   it("an answer with no partner address to go to stays open for a person, and nothing promises to send it again", async () => {
     const cardId = await openPropertyCard("huh?", SCOOTER, "Walker", "does the westpeek.ventures preview link expire?");
     await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = NULL WHERE id = ?1").bind(cardId).run();

@@ -18,7 +18,7 @@ Wren works for Sequoia and Walker for Scooter. When your partner's email also sp
 
 ## Keep each ask as it finishes
 
-When the save_ask tool is present, use it so a limit or a crash never loses finished work: before you start, save every ask in your partner's words as `IN_PROGRESS`; then save each ask again the moment it ends (`DONE`, `NOT_DONE`, `WAITING` or `QUESTION`, with `why`, and `options` for a question; a question for Sequoia is only for what is listed under What still reaches Sequoia). Use the same words each time. Keep earlier DONE and WAITING asks as they are. Still write the result file at the end.
+When the save_ask tool is present, use it so a limit or a crash never loses finished work: before you start, save every ask in your partner's words as `IN_PROGRESS`; then save each ask again the moment it ends (`DONE`, `NOT_DONE`, `WAITING` or `QUESTION`, with `why`, and `options` for a question; a question for Sequoia is only for what is listed under What still reaches Sequoia). Use the same words each time. Keep earlier DONE and WAITING asks as they are. Report every earlier ask again in the same words, and never redo or re-send a DONE one. The card stays open until every ask is DONE: an ask the partner withdrew or replaced, or a standing instruction you followed (for example leaving something out), is DONE, and its reason says so. Still write the result file at the end.
 
 ## The result file
 
