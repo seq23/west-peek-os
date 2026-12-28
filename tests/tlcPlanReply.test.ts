@@ -30,7 +30,7 @@ vi.mock("../src/shared/tlc/sheetPins", async (importOriginal) => {
 import { decideBrandReplyInApp, listReplyQueue, retryApprovedSends, sendHandsOffReplies, sendReplyApprovals, takeBrandReply, type BrandReplyDeps } from "../src/worker/services/tlcBrandReply";
 import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
-import { makeSheet, NO_SHEET, NOT_WRITTEN, planSendRefusal, THEY_WROTE_AGAIN } from "../src/worker/services/tlcPlanReply";
+import { makeSheet, NO_SHEET, NOT_WRITTEN, planAnswerStillWaits, planSendRefusal, THEY_WROTE_AGAIN } from "../src/worker/services/tlcPlanReply";
 import { ANSWERED_TOGETHER, sponsorDealOfCard, sweepSponsorDrafts, WREN_WRITING } from "../src/worker/services/tlcWrenAnswer";
 import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
@@ -874,6 +874,28 @@ describe("Wren writes the answer, and it waits for approval", () => {
     expect(await duty(job, ctx, { draft: draft(null) })).toMatchObject({ status: "failed", waits_seconds: 1800 });
     expect(await duty(job, ctx, { draft: draft(new Error("no seat token")) })).toMatchObject({ status: "failed", waits_seconds: 1800 });
     expect(asked).toEqual(["PROMPT", "PROMPT", "PROMPT"]);
+  });
+
+  it("never goes on its own, with hands-off on and its kind already approved", async () => {
+    await set("hands_off", "on");
+    try {
+      await sql("DELETE FROM tlc_answer_kind_approved").run();
+      const first = await turn("Handsfirst");
+      await approve(first.d.id, SHE);
+      expect((await state(first.b.id)).at(-1)!.state).toBe("SENT");
+      const next = await turn("Handsnext");
+      sends.length = 0;
+      await sendHandsOffReplies(env, new Date(), "west-peek", deps(1));
+      expect(toBrand(next.b)).toHaveLength(0);
+      expect((await state(next.b.id)).at(-1)!.state).toBe("DRAFTED");
+      // The send policy re-checks the stored row on its own, with no caller's word.
+      await sql("UPDATE tlc_brand_reply SET answer_kinds = (SELECT json_group_array(kind) FROM tlc_answer_kind_approved) WHERE id = ?1", next.d.id).run();
+      const row = (await sql("SELECT *, 1 AS samples_free, NULL AS samples_pdf_name FROM tlc_brand_reply WHERE id = ?1", next.d.id).first())!;
+      expect(await planAnswerStillWaits(env, row as never)).toContain("Wren wrote it");
+    } finally {
+      await set("hands_off", "off");
+      await sql("DELETE FROM tlc_answer_kind_approved").run();
+    }
   });
 
   it("still checks the words when the sheet cannot be made, and says why the reply waits", async () => {

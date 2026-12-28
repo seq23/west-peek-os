@@ -190,6 +190,11 @@ const approvedKinds = async (env: Env, firmScope: string): Promise<ReadonlySet<A
 const allApproved = (kinds: readonly AnswerKind[], approved: ReadonlySet<AnswerKind>): boolean =>
   kinds.length > 0 && kinds.every((k) => !ALWAYS_HERS.has(k) && approved.has(k));
 
+/** Words Wren wrote go only on a partner's yes: no sponsor email of hers goes out on its own (owner, 24 Dec 2026). */
+const WREN_WROTE = "Wren wrote it, so it waits for a partner's yes";
+const wrenWrote = async (env: Env, id: string): Promise<string | null> =>
+  (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply WHERE id = ?1 AND wren_answer_json IS NOT NULL").bind(id).first()) ? WREN_WROTE : null;
+
 /**
  * The send policy's own re-check of a plan answer that is about to go without her, from the stored row: no model and
  * no caller's word. The kinds are the ones `planAnswerWaits` stored when it let the answer through.
@@ -199,7 +204,7 @@ export async function planAnswerStillWaits(
   r: PlanReplyWords & HandsOffReplyFacts & { firm_scope: string; answer_kinds: string | null; change_note: string | null },
 ): Promise<string | null> {
   const held = planAnswerWaitsForHer(r) ?? (r.change_note ? "you asked for a change to it" : null)
-    ?? (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r));
+    ?? (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r)) ?? (await wrenWrote(env, r.id));
   if (held) return held;
   let kinds: unknown;
   try { kinds = JSON.parse(r.answer_kinds ?? "[]"); } catch { return FIRST_OF_KIND; }
@@ -221,7 +226,7 @@ export async function planAnswerWaits(
   if (await env.WP_OS_DB.prepare("SELECT 1 AS x FROM tlc_brand_reply_version WHERE reply_id = ?1 AND TRIM(draft_body) != '' LIMIT 1").bind(r.id).first()) {
     return "you have been asked to approve it, so it waits for you";
   }
-  const refusal = (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r));
+  const refusal = (await seatOrCategoryHold(env, r.id, r.deal_id)) ?? (await planSendRefusal(env, r)) ?? (await wrenWrote(env, r.id));
   if (refusal) return refusal;
   const approved = await approvedKinds(env, r.firm_scope);
   if (approved.size === 0) return FIRST_OF_KIND;
