@@ -9032,6 +9032,19 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
+## Wren and Walker behaviour tests (27 Dec 2026)
+
+- Owner: "i want all of this shit taken care of ASAP -- get it all done and im sick of u forgetting and dropping the
+  ball", about Wren and Walker having no automatic behaviour tests.
+- Nine cases with no model run for both chiefs on every PR (`tests/agent-behaviour.test.ts`). Five model cases run by
+  hand only (`npm run agents:eval -- --run`), on the plan seat, never the API; off by default, nothing schedules them.
+- No product behaviour changed. What is and is not covered: `docs/AI_GOVERNANCE.md` § Wren and Walker behaviour tests.
+- PROVEN by tests with synthetic data and stand-in mail, GitHub and lanes. UNPROVEN: the by-hand model run, never run.
+- 28 Dec, hand read: the cases had never run on GitHub (the PR was a draft) and 9 of 26 failed, before and after the
+  merge with main. The test drivers were wrong about when a run is parked for the Mac and which refusal each door
+  gives; the drivers were corrected and no product code changed.
+- Docs read: https://vitest.dev/api/ and https://code.claude.com/docs/en/cli-reference
+
 ## A card with an unfinished ask is never done (27 Dec 2026)
 
 - A card closed when any one ask was done, so a card with seven done and one not done was marked done. It now stays open unless every ask is done, settled or replaced, from the run report, the last run and the chief's close tool.

@@ -11,6 +11,7 @@
     "chiefs:first-read": "node scripts/ops/first-read-check.mjs",
     "chiefs:agy-signin": "node scripts/chiefs/agy-signin.mjs",
     "asks:stalled": "vite-node scripts/ops/stalled-asks.mjs",
+    "agents:eval": "vite-node scripts/ops/agent-eval/run.mjs",
     "launchd:install:local-jobs": "bash scripts/ops/install-local-jobs-launchd.sh",
     "practice": "node scripts/practice/practice.mjs",
     "deploy:production": "node scripts/deploy/production.mjs",
