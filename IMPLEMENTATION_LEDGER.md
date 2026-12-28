@@ -9031,3 +9031,18 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - Two sentences that could be false ("developer has been told", "Sequoia has been told") now claim nothing.
 - PROVEN by tests with a stand-in mail door. UNPROVEN: a live failed send and retry after the merge.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## Wren's Monday update to the owner (27 Dec 2026)
+
+- Built: the second half of the 26 Dec look-ahead. `services/chiefLookAhead.ts` takes the chief as an input
+  (`LOOK_AHEAD_CHIEFS`): Walker writes to Scooter and Wren reads it; Wren writes to Sequoia and Walker reads it. A
+  chief never reads its own note; each tick runs both and one failing does not stop the other. Wren's note leaves out
+  what the owner listed (told to the writer and the reader) and ends with a code-counted line on Walker's cards that
+  have not moved. A "stop / less / start / more" reply is read for the chief who sent the note. Both notes now go as
+  email kind `monday_update` (inbox lane). No migration.
+- Walker's note: `tests/chiefLookAheadWalkerGolden.test.ts` was snapshotted before the source change and passes
+  unchanged after it (same prompts, same mail, same row for the same facts).
+- PROVEN: the tests (model and mail stubbed).
+- UNPROVEN until merged and deployed: a real Monday note written by Wren's model, read by Walker's, and received.
+- Docs: https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ·
+  https://developers.cloudflare.com/d1/worker-api/prepared-statements/

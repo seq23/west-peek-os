@@ -1,9 +1,9 @@
 /**
  * THE CHIEF'S LOOK-AHEAD, the parts with no database and no model (26 Dec 2026).
  *
- * Her ask: "can walker and wren anticipate our needs? like duet does for claude". Once a week Walker sends Scooter a
- * Monday update he did not ask for (what changed since the last roundup, what is waiting on him, what is due), and
- * non-urgent OS mail to a partner waits for one afternoon bundle. services/chiefLookAhead.ts gathers, judges and
+ * Her ask: "can walker and wren anticipate our needs? like duet does for claude". Once a week each chief of staff sends
+ * their own partner a Monday update nobody asked for (Walker to Scooter, Wren to Sequoia: what changed, what is waiting
+ * on them, what is due), and non-urgent OS mail to a partner waits for one afternoon bundle. services/chiefLookAhead.ts gathers, judges and
  * sends; this file says when, what the fact pack looks like and how the note reads. Nothing here decides what a
  * message means.
  */
@@ -98,20 +98,31 @@ export interface LookAheadFacts {
   cardsWaiting: string[];
   cardsDue: string[];
   cardsDone: string[];
+  /** Wren's only: one line on the other chief's cards that have not moved. It rides on a note; it never makes one. */
+  unmoved?: string;
 }
+
+/** The words a note and its prompts use for the partner it is about. */
+export function pronouns(subject: "She" | "He") {
+  return subject === "She"
+    ? { he: "she", him: "her", his: "her", His: "Her" }
+    : { he: "he", him: "him", his: "his", His: "His" };
+}
+type Pronouns = ReturnType<typeof pronouns>;
 
 /** The fact pack stays a few KB: it is never more mail to read. */
 export const FACT_PACK_CAP = 7_000;
 const PER_LIST = 12;
 
-const SECTIONS: ReadonlyArray<[keyof LookAheadFacts & string, string]> = [
-  ["previewsWaiting", "Previews and approvals waiting on him"],
-  ["cardsWaiting", "Work stopped, waiting on him"],
-  ["cardsDue", "Due"],
-  ["asksOpen", "His asks still open"],
-  ["asksDone", "His asks finished since then"],
-  ["cardsDone", "His cards finished since then"],
-  ["mail", "Already emailed to him since then"],
+type ListKey = Exclude<keyof LookAheadFacts, "sinceDay" | "today" | "unmoved">;
+const SECTIONS: ReadonlyArray<[ListKey, (p: Pronouns) => string]> = [
+  ["previewsWaiting", (p) => `Previews and approvals waiting on ${p.him}`],
+  ["cardsWaiting", (p) => `Work stopped, waiting on ${p.him}`],
+  ["cardsDue", () => "Due"],
+  ["asksOpen", (p) => `${p.His} asks still open`],
+  ["asksDone", (p) => `${p.His} asks finished since then`],
+  ["cardsDone", (p) => `${p.His} cards finished since then`],
+  ["mail", (p) => `Already emailed to ${p.him} since then`],
 ];
 
 /** Room for a line: enough for what waits on him and the whole link to it. */
@@ -125,20 +136,25 @@ export function clip(line: string, cap = LINE_CAP): string {
   return `${line.slice(0, space > 0 ? space : cap).trimEnd()}…`;
 }
 
-/** The lists as text. A list too long says how many more there are; the whole pack stays under the cap. */
-export function renderFacts(facts: LookAheadFacts): string {
+/**
+ * The lists as text. A list too long says how many more there are; the whole pack stays under the cap. `roundup` is
+ * false when the partner has never had one, so the pack does not claim they did.
+ */
+export function renderFacts(facts: LookAheadFacts, subject: "She" | "He", roundup = true): string {
+  const p = pronouns(subject);
   const blocks = SECTIONS.map(([key, title]) => {
-    const all = facts[key] as string[];
+    const all = facts[key];
     const lines = all.slice(0, PER_LIST).map((l) => `- ${clip(l.replace(/\s+/g, " "))}`);
     if (all.length > PER_LIST) lines.push(`- and ${all.length - PER_LIST} more`);
-    return `${title} (${all.length}):\n${lines.join("\n") || "- none"}`;
+    return `${title(p)} (${all.length}):\n${lines.join("\n") || "- none"}`;
   });
-  const pack = [`Today is ${shortDay(facts.today)}. The last roundup he got was ${shortDay(facts.sinceDay)}.`, ...blocks].join("\n\n");
+  const since = roundup ? `The last roundup ${p.he} got was ${shortDay(facts.sinceDay)}.` : `These are the facts since ${shortDay(facts.sinceDay)}.`;
+  const pack = [`Today is ${shortDay(facts.today)}. ${since}`, ...blocks].join("\n\n");
   // Over the cap, whole lines are dropped from the end.
   return pack.length <= FACT_PACK_CAP ? pack : pack.slice(0, pack.lastIndexOf("\n", FACT_PACK_CAP));
 }
 
-export const isEmptyFacts = (f: LookAheadFacts): boolean => SECTIONS.every(([key]) => (f[key] as string[]).length === 0);
+export const isEmptyFacts = (f: LookAheadFacts): boolean => SECTIONS.every(([key]) => f[key].length === 0);
 
 /** What the chief judged worth saying. */
 export interface LookAheadNote {
@@ -165,7 +181,7 @@ export const FIRST_NOTE_LINE = 'This is a new Monday update from me, so you do n
 export const LATER_NOTE_LINE = 'Reply "stop" to end these, or "less of this" to get fewer.';
 
 /** The email a person reads on a phone: what needs him first, then what changed, then what is due. */
-export function renderNote(input: { note: LookAheadNote; partnerFirstName: string; sinceDay: string; first: boolean; signer: string; facts: string }): { subject: string; text: string } {
+export function renderNote(input: { note: LookAheadNote; partnerFirstName: string; sinceDay: string; first: boolean; signer: string; facts: string; after?: { title: string; line: string } }): { subject: string; text: string } {
   const notLive = tidy(input.note.notLive, input.facts);
   const todo = tidy(input.note.todo, input.facts);
   const changed = tidy(input.note.changed, input.facts);
@@ -182,6 +198,7 @@ export function renderNote(input: { note: LookAheadNote; partnerFirstName: strin
     section("(B) YOUR TO-DO", todo),
     section(`CHANGED SINCE ${shortDay(input.sinceDay).toUpperCase()}`, changed),
     section("DUE", due),
+    input.after ? section(input.after.title, [input.after.line]) : "",
     input.first ? "" : LATER_NOTE_LINE,
     input.signer,
   ].filter(Boolean).join("\n\n");
