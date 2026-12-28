@@ -81,9 +81,9 @@ beforeEach(async () => {
   await ask("w1", "Hold the venue for the spring dinner", "OPEN", "2026-12-27T18:00:00.000Z");
 });
 
-const ask = (id: string, subject: string, status: string, updatedAt: string, chief = "wren", partner = sequoia.email) =>
-  t.db.prepare("INSERT INTO chief_asks (id, chief, partner, subject, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)")
-    .bind(id, chief, partner.toLowerCase(), subject, status, updatedAt).run();
+const ask = (id: string, subject: string, status: string, updatedAt: string, chief = "wren", partner = sequoia.email, proof: string | null = status === "DONE" ? "https://example.test/done" : null) =>
+  t.db.prepare("INSERT INTO chief_asks (id, chief, partner, subject, status, proof, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?7, ?6, ?6)")
+    .bind(id, chief, partner.toLowerCase(), subject, status, updatedAt, proof).run();
 const card = (id: string, ownerId: string, state: string, updatedAt: string) =>
   t.db.prepare("INSERT OR REPLACE INTO work_card (id, title, state, owner_type, owner_id, created_by, updated_at) VALUES (?1, 'A card nobody names', ?2, 'AI', ?3, 'test', ?4)")
     .bind(id, state, ownerId, updatedAt).run();
@@ -352,6 +352,7 @@ describe("what Wren's note is made of", () => {
       expect(own).toContain(`"${line}"`);
     }
     expect(posted[0]!.text).toContain("Her asks marked done since then");
+    expect(own).toContain('"Reply stop" line is our fixed footer, not a claim to judge');
     for (const purpose of [WRITES, READS]) expect(asked(purpose).prompt).toContain(FACTS_ARE_RECORDS);
   });
 
@@ -452,6 +453,89 @@ describe("her stop", () => {
       },
     });
     expect(await run()).toBe("off");
+    expect(posted).toHaveLength(0);
+  });
+});
+
+describe("what Wren's note claims as finished", () => {
+  const finished = async (id: string, title: string, change: { pr?: string; sha?: string; proof?: string } | null) => {
+    await card(id, "aie_wren", "DONE", "2026-12-27T00:00:00.000Z");
+    await t.db.prepare("UPDATE work_card SET title = ?2, requested_by_email = ?3 WHERE id = ?1").bind(id, title, sequoia.email.toLowerCase()).run();
+    if (!change) return;
+    await t.db.prepare(
+      "INSERT OR REPLACE INTO web_property_change (work_card_id, target_repo, phase, publish_ready, preview_only, pr_url, merge_sha, live_proof) VALUES (?1, 'joinwestpeek', 'BUILD', 0, 1, ?2, ?3, ?4)",
+    ).bind(id, change.pr ?? null, change.sha ?? null, change.proof ?? null).run();
+  };
+
+  it("lists finished work only with its live link or merged pull request beside it", async () => {
+    const pr = "https://github.com/seq23/joinwestpeek/pull/7";
+    await finished("wc_wren_live", "Put the dinner page up", { proof: "curl https://example.test/dinner -> 200" });
+    await finished("wc_wren_merged", "Fix the footer", { pr, sha: "abc1234def" });
+    await finished("wc_wren_bare", "Add the podcast cards", { pr });
+    await finished("wc_wren_plain", "Tidy the guest list", null);
+    await ask("d1", "Send the recap", "DONE", "2026-12-27T12:00:00.000Z", "wren", sequoia.email, "Sent: https://example.test/recap.");
+    await ask("d2", "Ring the florist", "DONE", "2026-12-27T12:00:00.000Z", "wren", sequoia.email, "rang them");
+    expect(await run()).toBe("sent");
+    expect(facts()).toContain("Put the dinner page up, live: https://example.test/dinner");
+    expect(facts()).toContain(`Fix the footer, merged: ${pr}`);
+    expect(facts()).toContain("Send the recap, proof: https://example.test/recap");
+    for (const unproven of ["Add the podcast cards", "Tidy the guest list", "Ring the florist"]) expect(facts()).not.toContain(unproven);
+    await t.db.prepare("DELETE FROM web_property_change WHERE work_card_id LIKE 'wc_wren_%'").run();
+  });
+});
+
+describe("a refusal with a reason", () => {
+  const WHY = "the venue hold is not in the facts";
+  const no = (why = WHY) => json({ approve: false, why });
+  const yes = () => json({ approve: true, why: "useful and true" });
+  const writes = () => read.mock.calls.map(([, i]) => i).filter((i) => i.purpose === WRITES).map((i) => i.prompt);
+  /** The first answer, then the second for ever after. */
+  const inTurn = (first: Answer, then: Answer) => {
+    let n = 0;
+    return () => (n++ ? then : first);
+  };
+
+  it("gets one rewrite carrying the reason, and the draft that passes goes once", async () => {
+    models({ reads: inTurn(no(), yes()) });
+    expect(await run()).toBe("sent");
+    expect(posted).toHaveLength(1);
+    expect(writes()).toHaveLength(2);
+    expect(writes()[0]).not.toContain(WHY);
+    expect(writes()[1]).toContain(WHY);
+    expect(await rowFor("2026-12-28")).toMatchObject({ state: "SENT", attempts: 2 });
+  });
+
+  it.each([["said twice", WHY, 2], ["given no reason", "  ", 1]])("ends the day when %s", async (_name, why, drafts) => {
+    models({ reads: () => no(why) });
+    expect(await run()).toBe("refused");
+    expect(await run(hours(2))).toBe("done_today");
+    expect(writes()).toHaveLength(drafts);
+    expect(posted).toHaveLength(0);
+    expect((await rowFor("2026-12-28"))!.state).toBe("REFUSED");
+  });
+
+  it("is not rewritten on the last try", async () => {
+    models({ writes: () => ({ ok: false, text: "" }) });
+    expect(await run()).toBe("held");
+    expect(await run(hours(1))).toBe("held");
+    models({ reads: () => no() });
+    expect(await run(hours(2))).toBe("refused");
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("keeps the reason when the rewrite cannot be written, and gives no second rewrite", async () => {
+    models({ writes: inTurn(json(NOTE), { ok: false, text: "" }), reads: () => no() });
+    expect(await run()).toBe("held");
+    models({ reads: () => no() });
+    expect(await run(hours(1))).toBe("refused");
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toContain(WHY);
+  });
+
+  it("is refused, not called an empty week, when the rewrite finds nothing", async () => {
+    models({ writes: inTurn(json(NOTE), json({ ...NOTE, send: false })), reads: () => no() });
+    expect(await run()).toBe("refused");
+    expect((await rowFor("2026-12-28"))!.state).toBe("REFUSED");
     expect(posted).toHaveLength(0);
   });
 });

@@ -82,8 +82,8 @@ beforeEach(async () => {
 });
 
 const ask = (id: string, subject: string, status: string, updatedAt: string) =>
-  t.db.prepare("INSERT INTO chief_asks (id, chief, partner, subject, status, created_at, updated_at) VALUES (?1, 'walker', ?2, ?3, ?4, ?5, ?5)")
-    .bind(id, scooter.email.toLowerCase(), subject, status, updatedAt).run();
+  t.db.prepare("INSERT INTO chief_asks (id, chief, partner, subject, status, proof, created_at, updated_at) VALUES (?1, 'walker', ?2, ?3, ?4, ?6, ?5, ?5)")
+    .bind(id, scooter.email.toLowerCase(), subject, status, updatedAt, status === "DONE" ? "https://example.test/done" : null).run();
 const rowFor = (day: string) =>
   t.db.prepare("SELECT state, reason, attempts, subject, wren_read FROM chief_look_ahead WHERE chief_id = 'aie_walker' AND central_day = ?1")
     .bind(day).first<{ state: string; reason: string | null; attempts: number; subject: string | null; wren_read: string | null }>();
@@ -337,6 +337,9 @@ describe("what is waiting on him", () => {
     await t.db.prepare(
       "INSERT INTO work_card (id, title, state, kind, requested_by_email, created_by, updated_at) VALUES ('wc_look_finished', ?1, 'DONE', 'WEB_PROPERTY_CHANGE', ?2, 'test', '2026-12-27T17:00:00.000Z')",
     ).bind(TITLE, scooter.email.toLowerCase()).run();
+    await t.db.prepare(
+      "INSERT OR REPLACE INTO web_property_change (work_card_id, target_repo, phase, publish_ready, preview_only, live_proof) VALUES ('wc_look_finished', 'joinwestpeek', 'BUILD', 0, 1, 'curl https://example.test/live -> 200')",
+    ).run();
     pulls = { "41": "open" };
     models({ walker: () => json({ ...NOTE, notLive: [`The new /nye page, waiting on your word: ${LINK}`] }) });
     expect(await runLookAhead(env, MONDAY)).toBe("sent");
@@ -358,6 +361,18 @@ describe("what is waiting on him", () => {
     pulls = { "42": "merged", "43": "open", "44": "open" };
     expect(await runLookAhead(env, MONDAY)).toBe("sent");
     expect(factsRead()).not.toContain("your word on the preview");
+  });
+
+  it("never lists a card one of whose pull requests is already merged, and tells the owner it still asks", async () => {
+    await waiting("wc_look_half", 46);
+    for (const [repo, pr] of [["joinwestpeek", 46], ["west-peek-network-os", 47]] as const) {
+      await t.db.prepare("INSERT OR REPLACE INTO web_property_change_part (work_card_id, repo, property_host, pr_url, pr_number) VALUES ('wc_look_half', ?1, 'joinwestpeek.com', ?2, ?3)")
+        .bind(repo, `https://github.com/seq23/${repo}/pull/${pr}`, pr).run();
+    }
+    pulls = { "46": "merged", "47": "open" };
+    expect(await runLookAhead(env, MONDAY)).toBe("sent");
+    expect(factsRead()).not.toContain("your word on the preview");
+    expect((await ownerNotices()).map((n) => n.title)).toContain("A card still asks for an answer that is no longer needed");
   });
 
   it("holds the note when the pull request behind a waiting card cannot be read", async () => {

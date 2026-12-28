@@ -439,8 +439,14 @@ Her words: "can walker and wren anticipate our needs? like duet does for claude"
   it, in plain words; a model judges it, no word list). Without the setting the note is held, never sent. It ends with one line counting Walker's open cards nothing has touched for the past week,
   never their titles; that line is counted in code, not written by a model, and by itself does not make a note.
 - **Waiting on him means it.** A stopped card is shown as his only while its preview email to him still stands and its
-  pull request is open; one already merged, closed or stopped on our side is left out, and a pull request that cannot
-  be read holds the note. Each such line keeps its preview link whole.
+  pull requests are all open; a card with any of them merged or closed is left out and the owner is told on
+  Notifications that it still asks, one stopped on our side is left out, and a pull request that cannot be read holds
+  the note. Each such line keeps its preview link whole.
+- **Finished means proven.** A finished card is listed only with its live link or merged pull request beside it, and a
+  finished ask only when its proof carries a link; anything else is left out.
+- **A refusal gets one rewrite.** When the reader refuses with a reason, the writer writes once more with that reason,
+  in the same tick and inside the three tries; a second refusal, or one with no reason, ends the day. A note that may
+  already have gone is never written or sent again.
 - **The limits are on the server.** `chief_look_ahead` holds one row per chief per Central day, claimed before any
   send. A send that broke part way is marked `UNKNOWN`, never sent again, and the owner is told.
 - **Its own switch, one per chief.** `chief_look_ahead_switch`, on from migration 0368. Both rows store the same words:

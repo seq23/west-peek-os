@@ -51,8 +51,8 @@ beforeAll(async () => {
   }));
 
   const ask = (id: string, subject: string, status: string, at: string, kind = "ask", remind: string | null = null) =>
-    t.db.prepare("INSERT INTO chief_asks (id, chief, partner, subject, status, kind, remind_at, created_at, updated_at) VALUES (?1, 'walker', ?2, ?3, ?4, ?5, ?6, ?7, ?7)")
-      .bind(id, to, subject, status, kind, remind, at).run();
+    t.db.prepare("INSERT INTO chief_asks (id, chief, partner, subject, status, kind, remind_at, proof, created_at, updated_at) VALUES (?1, 'walker', ?2, ?3, ?4, ?5, ?6, ?8, ?7, ?7)")
+      .bind(id, to, subject, status, kind, remind, at, status === "DONE" ? "https://example.test/deck" : null).run();
   await ask("g1", "Austin dinner date", "OPEN", "2026-12-27T18:00:00.000Z");
   await ask("g2", "Deck notes filed", "DONE", "2026-12-27T12:00:00.000Z");
   await ask("g3", "Venue deposit", "OPEN", "2026-12-27T11:00:00.000Z", "reminder", "2026-12-30T15:00:00.000Z");
@@ -75,6 +75,7 @@ beforeAll(async () => {
     t.db.prepare("INSERT INTO work_card_notice (id, work_card_id, kind, cause, sent_to, sent, sent_at) VALUES ('wcn_golden', 'wc_look_wait', 'PREVIEW', 'first', ?1, 1, '2026-12-27T17:00:00.000Z')").bind(to),
     t.db.prepare("INSERT INTO work_card (id, title, state, requested_by_email, created_by, due_at, updated_at) VALUES ('wc_look_due', 'Sign the venue form', 'OPEN', ?1, 'test', '2026-12-31T18:00:00.000Z', '2026-12-27T10:00:00.000Z')").bind(to),
     t.db.prepare("INSERT INTO work_card (id, title, state, requested_by_email, created_by, updated_at) VALUES ('wc_look_done', 'Filed the dinner list', 'DONE', ?1, 'test', '2026-12-27T09:00:00.000Z')").bind(to),
+    t.db.prepare("INSERT INTO web_property_change (work_card_id, target_repo, phase, publish_ready, preview_only, live_proof) VALUES ('wc_look_done', 'joinwestpeek', 'BUILD', 0, 1, 'curl https://example.test/dinner -> 200')"),
   ]);
 });
 afterAll(async () => {

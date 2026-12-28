@@ -9098,6 +9098,9 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - 28 Dec, second review: only a note still being written or ready may be held, so a sent one cannot go twice. The
   reader is told which lines the system adds. What Wren leaves out now lives in the private setting
   `WP_OS_WREN_NOTE_LEAVE_OUT`; until it is set her note is held and says so.
+- 28 Dec, first Monday (Walker's note was refused and nothing went): a card with any pull request merged or closed is
+  no longer listed as waiting; a finished line needs its live link or merged pull request; a refusal with a reason gets
+  one rewrite; the reader is told the "Reply stop" line is a fixed footer.
 - UNPROVEN until merged and deployed: a real Monday note written by Wren's model, read by Walker's, and received.
 - Docs: https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ·
   https://developers.cloudflare.com/d1/worker-api/prepared-statements/
