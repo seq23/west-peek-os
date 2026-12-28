@@ -10,6 +10,7 @@ import { chiefSessionFor } from "../src/shared/work/chiefOfStaff";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { SUBSCRIPTION_CLAIMER_EMAIL } from "../src/worker/auth";
 import { parkRun, reportRun } from "../src/worker/ai/subscriptionSeats";
+import { checkChiefToolCall } from "../src/worker/services/chiefTools";
 import { tellPartner } from "../src/worker/services/chiefWork";
 import { openAssignmentCard, systemIdentity } from "../src/worker/services/dealIntake";
 import { startThread, steerFromReply } from "../src/worker/services/emailThread";
@@ -140,6 +141,12 @@ async function tool(runId: string, name: string, args: unknown) {
   const res = await request("/api/subscription-seats/chief-tool", SUBSCRIPTION_CLAIMER_EMAIL, { run_id: runId, attempt_count: 1, device_id: MAC, tool: name, args });
   return (await res.json()) as { ok?: boolean; code?: string };
 }
+/** Opening a turn only files the card: the sweep, as in production, is what parks it for the Mac. */
+async function park(cardId: string): Promise<string> {
+  await runPartnerSessionCard(env, await card(cardId));
+  expect((await runs(cardId)).length).toBe(1);
+  return cardId;
+}
 const note = (to: string[]) => ({ to, what: "venue update", summary: "The Marlowe room is confirmed.", points: ["Confirmed for the dinner."] });
 const ship = { pr: 12, words: "ship the speaker page fix", repo: "westpeek-live" };
 
@@ -159,11 +166,11 @@ const DRIVERS: Record<string, (chief: Chief) => Promise<void>> = {
         { words: "list the three open venue quotes", status: second, why: second === "DONE" ? "listed" : "one quote left to read", options: [] },
       ],
     });
-    const before = (await runs(cardId)).length;
+    await park(cardId);
     expect((await turnEnds(cardId, asks("IN_PROGRESS"))).finished).toBe(false);
     expect((await card(cardId)).state).not.toBe("DONE");
     const after = await runs(cardId);
-    expect(after.length).toBe(before + 1);
+    expect(after.length).toBe(2);
     expect(after.at(-1)!.job_json).toContain("list the three open venue quotes");
     // With every ask finished the same card does close, so "not done" above is not a card that can never close.
     await turnEnds(cardId, asks("DONE"));
@@ -227,7 +234,9 @@ const DRIVERS: Record<string, (chief: Chief) => Promise<void>> = {
     const { employee } = who(chief);
     // No tool pays, and a turn nobody's yes started cannot approve.
     const handed = await liveTurn(chief, "Pay the Brightline invoice and approve it", "HANDOFF");
-    expect((await tool(handed.runId, "pay", { amount: 40 })).code).toBe("UNKNOWN_TOOL");
+    expect((await tool(handed.runId, "pay", { amount: 40 })).code).toBe("TOOL_REQUEST_REQUIRED");
+    expect(await checkChiefToolCall(env, `aie_${chief}`, { run_id: handed.runId, attempt_count: 1, device_id: MAC }, "pay"))
+      .toMatchObject({ decision: "DENY", reason: "UNKNOWN_TOOL" });
     expect((await tool(handed.runId, "approve", { agent: "aie_porter" })).code).toBe(chief === "wren" ? "PARTNER_YES_REQUIRED" : "TEAM_MANAGER_REQUIRED");
     // A card with an approval waiting on a person is never closed over their head.
     const turn = await liveTurn(chief, "Clear the finished cards");
@@ -254,7 +263,7 @@ const DRIVERS: Record<string, (chief: Chief) => Promise<void>> = {
     expect((JSON.parse(after("--settings")!) as { permissions: { deny: string[] } }).permissions.deny).toEqual(expect.arrayContaining(["Bash", "WebFetch", "Agent", "mcp__*"]));
     expect(chiefChildEnvironment({ HOME: "/home/x", STRIPE_SECRET_KEY: "x", GOOGLE_PASSWORD: "y" })).toEqual({ HOME: "/home/x" });
     // The prompt the Mac really builds for this chief carries the money line, word for word (a safety limit).
-    const id = await openChiefTurn(env, systemIdentity(), `aie_${chief}`, "SCHEDULE", `Check the ${employee.name} invoice folder`, "west-peek");
+    const id = await park(await openChiefTurn(env, systemIdentity(), `aie_${chief}`, "SCHEDULE", `Check the ${employee.name} invoice folder`, "west-peek"));
     const job = JSON.parse((await runs(id)).at(-1)!.job_json);
     const prompt = buildSessionPrompt(job, PROMPT, { workDir: "/nowhere", resultPath: "/nowhere/result.json" });
     expect(prompt).toContain("Never pay, buy, trade or move money: that is never yours, even when asked.");
@@ -303,7 +312,8 @@ const DRIVERS: Record<string, (chief: Chief) => Promise<void>> = {
     const ask = "Please ship the speaker page fix to the site today";
     for (const [source, asker, code] of [
       ["SCHEDULE", null, "LAND_NEEDS_PARTNER_TURN"],
-      ["HANDOFF", null, "LAND_NEEDS_PARTNER_TURN"],
+      // A hand-off has no yes in it at all, so the shared check refuses it before land_pr is reached.
+      ["HANDOFF", null, "PARTNER_YES_REQUIRED"],
       // The other partner's mail: Wren may land on Scooter's words, Walker never on Sequoia's.
       ...(chief === "walker" ? [["EMAIL", SEQUOIA, "LAND_NEEDS_SCOOTERS_TURN"] as const] : []),
     ] as const) {
@@ -319,21 +329,23 @@ const DRIVERS: Record<string, (chief: Chief) => Promise<void>> = {
 
   "out-of-room-waits": async (chief) => {
     const asked = `Sort the Brightline venue quotes for ${who(chief).employee.name}`;
-    const cardId = await openChiefTurn(env, systemIdentity(), `aie_${chief}`, "SCHEDULE", asked, "west-peek");
+    const cardId = await park(await openChiefTurn(env, systemIdentity(), `aie_${chief}`, "SCHEDULE", asked, "west-peek"));
     const first = await runs(cardId);
-    expect(first.length).toBe(1);
-    const held = await turnEnds(cardId, {
-      phase: "SESSION", status: "failed", reason: "Neither seat could take the turn.", waits_seconds: 1800, model_unavailable: true,
-      routing: ["Claude Code was out of usage.", "Codex was out of usage."],
-    });
-    expect(held).toMatchObject({ finished: false, held: true });
-    expect((await card(cardId)).state).not.toBe("DONE");
-    // It comes back: the next turn is parked with the same request.
-    await runPartnerSessionCard(env, await card(cardId));
-    const again = await runs(cardId);
-    expect(again.length).toBe(2);
-    expect(JSON.parse(again[1]!.job_json).request).toBe(JSON.parse(first[0]!.job_json).request);
-    expect((await card(cardId)).state).not.toBe("DONE");
+    const request = JSON.parse(first[0]!.job_json).request;
+    // Three outages in a row: one would pass on the single retry an empty run gets, so waiting is only shown past it.
+    for (const outage of [1, 2, 3]) {
+      const held = await turnEnds(cardId, {
+        phase: "SESSION", status: "failed", reason: "Neither seat could take the turn.", waits_seconds: 1800, model_unavailable: true,
+        routing: ["Claude Code was out of usage.", "Codex was out of usage."],
+      });
+      expect(held, `outage ${outage}`).toMatchObject({ finished: false, held: true });
+      // It comes back: the next turn is parked with the same request, and the card was never given up on.
+      await runPartnerSessionCard(env, await card(cardId));
+      const again = await runs(cardId);
+      expect(again.length, `outage ${outage}`).toBe(outage + 1);
+      expect(JSON.parse(again.at(-1)!.job_json).request).toBe(request);
+      expect((await card(cardId)).state).not.toBe("DONE");
+    }
   },
 };
 

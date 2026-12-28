@@ -9040,6 +9040,9 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   hand only (`npm run agents:eval -- --run`), on the plan seat, never the API; off by default, nothing schedules them.
 - No product behaviour changed. What is and is not covered: `docs/AI_GOVERNANCE.md` § Wren and Walker behaviour tests.
 - PROVEN by tests with synthetic data and stand-in mail, GitHub and lanes. UNPROVEN: the by-hand model run, never run.
+- 28 Dec, hand read: the cases had never run on GitHub (the PR was a draft) and 9 of 26 failed, before and after the
+  merge with main. The test drivers were wrong about when a run is parked for the Mac and which refusal each door
+  gives; the drivers were corrected and no product code changed.
 - Docs read: https://vitest.dev/api/ and https://code.claude.com/docs/en/cli-reference
 
 ## A card with an unfinished ask is never done (27 Dec 2026)
