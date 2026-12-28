@@ -8,6 +8,7 @@ import { applyBrandReplyApproval, approvalWords, changedLines, decideBrandReplyI
 import { THREE_THINGS_OFFER, classifyBrandReply } from "../src/shared/tlc/brandReply";
 import { TRUSTED_AUTHSERV_ID } from "../src/shared/intake/partnerAuthority";
 import { seeHeld } from "./helpers/ownerPage";
+import { stripUnsubscribeLines } from "../src/shared/email/unsubscribe";
 // Her plain fixture answers are read by the stand-in model (production: a model; no model decides nothing).
 vi.mock("../src/worker/services/inboundRead", async (orig) => (await import("./helpers/standInModel")).withStandIn(await orig()));
 
@@ -164,7 +165,9 @@ describe("round 1 is hers alone", () => {
     expect(two.text.split("\n")[0]).toContain('You both need to reply "approved"');
     expect(two.text).toContain("THE REPLY, WORD FOR WORD");
     expect(two.text).toContain("https://os.joinwestpeek.com/tlc/price-co/reply");
-    expect(two.text).not.toMatch(/\/api\/|\*\*|individual inboxes/);
+    // The one /api/ address allowed is the brand's own unsubscribe line inside the exact email a yes sends.
+    expect(two.text.replace(/--- EXACT EXTERNAL EMAIL TO BE SENT ---[\s\S]*?--- END EXACT EXTERNAL EMAIL ---/, "")).not.toMatch(/\/api\//);
+    expect(stripUnsubscribeLines(two.text)).not.toMatch(/\/api\/|\*\*|individual inboxes/);
   });
 });
 

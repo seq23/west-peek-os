@@ -171,7 +171,10 @@ describe("a brand replied", () => {
     expect(drafts).toHaveLength(2);
     expect(new Set(drafts.map((d) => d.notice_ref)).size).toBe(2);
     for (const [k, d] of drafts.entries()) {
-      expect(sends[k]!.text).toContain(d.draft_body);
+      // The approval shows the email exactly as a yes sends it: the draft word for word, with their unsubscribe link.
+      const link = ownUnsubscribeUrl(sends[k]!.text);
+      expect(link).toBeDefined();
+      expect(sends[k]!.text).toContain(d.draft_body.replace("\n\n2055 Lombard", () => `\n\nUnsubscribe: ${link}\n\n2055 Lombard`));
       expect(d.draft_body).toMatch(/Sequoia Taylor\nWest Peek Ventures\nsequoia@westpeek\.ventures\n\n2055 Lombard St #471024, San Francisco, CA 94147$/);
     }
     // Send-once: the next passes send nothing more; her stage is untouched until she approves.
