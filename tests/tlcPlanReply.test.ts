@@ -32,7 +32,7 @@ import { handsOffCovers } from "../src/worker/services/tlcHandsOff";
 import { AUTONOMOUS_SEND_LINE } from "../src/shared/tlc/handsOff";
 import { makeSheet, NO_SHEET, NOT_WRITTEN, planAnswerStillWaits, planSendRefusal, THEY_WROTE_AGAIN } from "../src/worker/services/tlcPlanReply";
 import { ANSWERED_TOGETHER, sponsorDealOfCard, sweepSponsorDrafts, WREN_WRITING } from "../src/worker/services/tlcWrenAnswer";
-import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { parkSession, readSession, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { run as runDuty } from "../scripts/duties/partner-session.mjs";
 import { signingRefusalFor } from "../src/worker/services/tlcSponsorPlan";
 import { TLC_OWNER } from "../src/shared/tlc/learningClub";
@@ -958,6 +958,27 @@ describe("Wren writes the answer, and it waits for approval", () => {
     expect(noted.detail).toContain("skip it, or answer them yourself from your mailbox");
   });
 
+  it("does not hold a newer message to the refusal of a turn that never read it", async () => {
+    const b = await brand("Stale");
+    await reply(b, "What does it cost?");
+    const card = await started(b.id);
+    await reply(b, "And who is in the room?");
+    await answered(card.id, "Hi Pat,\n\nFor you it is $500.\n\nSequoia");
+    await sweep(b.id);
+    const prompt = JSON.parse((await runOf(card.id)).job_json).draft_prompt;
+    expect(prompt).toContain("And who is in the room?");
+    expect(prompt).not.toContain("Your last draft could not go");
+  });
+
+  it("parks a draft-only turn even through the ordinary session's door, as a partner's words on the card would", async () => {
+    const b = await brand("Backdoor");
+    await reply(b, "What does it cost?");
+    const card = await cardOf(b.id);
+    const parked = await parkSession(env, card as never, (await readSession(env, card.id))!, "new words from a partner");
+    expect(parked.parked).toBe(true);
+    expect(JSON.parse((await runOf(card.id)).job_json).draft_prompt).toContain("What does it cost?");
+  });
+
   it.each([
     ["another price", "Hi Pat,\n\nFor you it is $500.\n\nSequoia"],
     ["another brand", "Hi Pat,\n\nLoom is in as well.\n\nSequoia"],
@@ -1061,7 +1082,7 @@ describe("Wren writes the answer, and it waits for approval", () => {
   /** A later message of theirs that drew no reply of its own (a note): stored closed, as the intake stores one. */
   const theyNote = async (replyId: string, text: string) => {
     await sql("CREATE TABLE tmp_note AS SELECT * FROM tlc_brand_reply WHERE id = ?1", replyId).run();
-    await sql("UPDATE tmp_note SET id = id || '_note', message_id = message_id || '_note', their_text = ?1, received_at = ?2, state = 'CLOSED', draft_body = '', wren_answer_json = NULL, attachments_json = NULL, draft_card_id = NULL, approved_by_json = NULL, send_retry_due = NULL", text, new Date(Date.now() + 1000).toISOString()).run();
+    await sql("UPDATE tmp_note SET id = id || '_note', brand_message_id = brand_message_id || '_note', their_text = ?1, received_at = ?2, state = 'CLOSED', draft_body = '', wren_answer_json = NULL, attachments_json = NULL, draft_card_id = NULL, approved_by_json = NULL, send_retry_due = NULL", text, new Date(Date.now() + 1000).toISOString()).run();
     await sql("INSERT INTO tlc_brand_reply SELECT * FROM tmp_note").run();
     await sql("DROP TABLE tmp_note").run();
   };
