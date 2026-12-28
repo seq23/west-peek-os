@@ -458,6 +458,7 @@ describe("her stop", () => {
 });
 
 describe("what Wren's note claims as finished", () => {
+  const facts = () => asked(WRITES).prompt.split("FACTS:")[1]!;
   const finished = async (id: string, title: string, change: { pr?: string; sha?: string; proof?: string } | null) => {
     await card(id, "aie_wren", "DONE", "2026-12-27T00:00:00.000Z");
     await t.db.prepare("UPDATE work_card SET title = ?2, requested_by_email = ?3 WHERE id = ?1").bind(id, title, sequoia.email.toLowerCase()).run();
