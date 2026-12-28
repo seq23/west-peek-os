@@ -16,7 +16,8 @@ vi.mock("../src/worker/services/partnerUnderstood", async (original) => ({
 }));
 
 import { partnerByName } from "../src/shared/registry/partners";
-import { FACTS_ARE_RECORDS, LOOK_AHEAD_CHIEFS, WREN_NOTE, applyNoteReply, readLookAheadSwitch, runLookAhead, runLookAheads } from "../src/worker/services/chiefLookAhead";
+import { LOOK_AHEAD_CHIEFS, WREN_NOTE, applyNoteReply, readLookAheadSwitch, runLookAhead, runLookAheads } from "../src/worker/services/chiefLookAhead";
+import { FACTS_ARE_RECORDS } from "../src/shared/work/lookAhead";
 import { readChiefReminderReply } from "../src/worker/services/chiefReminderRequests";
 import { threadReference } from "../src/shared/email/thread";
 
