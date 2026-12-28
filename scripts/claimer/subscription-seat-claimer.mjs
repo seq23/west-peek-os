@@ -50,7 +50,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { detectUsageLimit } from "../lib/seat-usage-limit.mjs";
-import { codexOnSubscription, codexSeatUsable } from "../lib/codex-seat.mjs";
+import { codexOnSubscription, codexSeatHome, codexSeatUsable } from "../lib/codex-seat.mjs";
 import { attachmentNote, capabilitiesFromProof, claudeAttachArgs, codexAttachArgs, missingCapability, readProof, safeFileName } from "../lib/seat-attachments.mjs";
 import { claudeSearchArgs, codexSearchArgs, parseClaudeSearch, parseCodexSearch, searchOutcome } from "../lib/seat-search.mjs";
 import { SEAT_TOKEN_MISSING, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote } from "../lib/vault-env.mjs";
@@ -279,14 +279,21 @@ async function runOnSeat(seat, prompt, { search = false, files = null, cwd = und
   // No plan token is a named stop (WP_SEAT_TOKEN_MISSING), reported as the run's failure: never a run on the Mac login.
   const onStripped = (names) => names.length && console.log(`seat run: withheld ${names.join(", ")}`);
   let env;
+  let codexHome = null;
   try {
     env = seat === "claude_code" ? claudeSeatEnv(process.env, onStripped) : claudeChildEnv(process.env, onStripped);
+    // Only the OS's prompt decides the answer: the Mac user's global Codex instructions are not loaded.
+    if (seat === "codex") {
+      codexHome = codexSeatHome(env);
+      env = codexHome.env;
+      console.log("seat run: Codex home without the Mac user's global instructions");
+    }
   } catch (e) {
     console.error(`seat run: ${e instanceof Error ? e.message : String(e)}`);
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   if (seat === "claude_code") console.log(`seat run: ${seatAccountNote(env)}`);
-  return new Promise((resolve) => {
+  const ran = new Promise((resolve) => {
     const child = spawn(cfg.bin, args, {
       ...(cwd ? { cwd } : {}),
       // stdin closed. Both CLIs block for ever on an open stdin with no terminal, which under
@@ -368,6 +375,7 @@ async function runOnSeat(seat, prompt, { search = false, files = null, cwd = und
       });
     });
   });
+  return ran.finally(() => codexHome?.remove());
 }
 
 /** Fetch one of a held run's files from the Worker as bytes. Throws with a sentence on any failure. */
@@ -576,6 +584,34 @@ async function selfTest() {
     ["a claimed Claude run with no plan token fails by name before any child starts (the real runOnSeat path)", async () => { const had = process.env.WP_CLAUDE_CODE_OAUTH_TOKEN; delete process.env.WP_CLAUDE_CODE_OAUTH_TOKEN; try { const r = await runOnSeat("claude_code", "ping", { maxSeconds: 5 }); return r.ok === false && r.error.startsWith(SEAT_TOKEN_MISSING); } finally { if (had !== undefined) process.env.WP_CLAUDE_CODE_OAUTH_TOKEN = had; } }],
     ["the run's log line names West Peek's plan, never the token value", () => { const n = seatAccountNote(claudeSeatEnv({ WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-secret-value" }, undefined, new Set())); return /West Peek plan token/.test(n) && !n.includes("wp-secret-value"); }],
     ["a Codex child never gets the Claude plan token", () => !("CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set())) && !("WP_CLAUDE_CODE_OAUTH_TOKEN" in claudeChildEnv({ PATH: "/bin", WP_CLAUDE_CODE_OAUTH_TOKEN: "wp-tok" }, undefined, new Set()))],
+    ["a Codex run (plain, files, search) loads none of the Mac user's global instructions, keeps the sign-in and config, and leaves nothing behind (the real runOnSeat path)", async () => {
+      const root = mkdtempSync(path.join(tmpdir(), "wp-seat-selftest-"));
+      const had = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
+      try {
+        for (const [name, text] of [["AGENTS.md", "MARKER"], ["AGENTS.override.md", "MARKER"], ["auth.json", "signed-in"], ["config.toml", "configured"]]) writeFileSync(path.join(root, name), text);
+        // Stands in for Codex: reports what its home holds, and refreshes the sign-in the way the CLI does (in place).
+        writeFileSync(path.join(root, "codex"), `#!/bin/sh
+printf '%s' "$(cat "$CODEX_HOME/AGENTS.md" "$CODEX_HOME/AGENTS.override.md" 2>/dev/null)|$(cat "$CODEX_HOME/auth.json")|$(cat "$CODEX_HOME/config.toml")" > "${root}/seen"
+printf '%s' "$CODEX_HOME" > "${root}/home"
+printf 'refreshed' > "$CODEX_HOME/auth.json"
+echo answered
+`, { mode: 0o755 });
+        process.env.PATH = `${root}:${had.PATH}`;
+        process.env.CODEX_HOME = root;
+        for (const opts of [{}, { files: [{ kind: "document", path: "a.txt", name: "a.txt" }] }, { search: true }]) {
+          writeFileSync(path.join(root, "auth.json"), "signed-in");
+          const r = await runOnSeat("codex", "ping", { ...opts, maxSeconds: 5 });
+          if (!opts.search && !(r.ok && r.output === "answered")) return false;
+          if (readFileSync(path.join(root, "seen"), "utf8") !== "|signed-in|configured") return false;
+          if (readFileSync(path.join(root, "auth.json"), "utf8") !== "refreshed") return false;
+          if (existsSync(path.join(readFileSync(path.join(root, "home"), "utf8"), "auth.json"))) return false;
+        }
+        return true;
+      } finally {
+        for (const [k, v] of Object.entries(had)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        rmSync(root, { recursive: true, force: true });
+      }
+    }],
     ["the seat check finds a real binary, refuses a missing one, and prints no Node deprecation warning (DEP0190, 11 Dec 2026)", async () => {
       const seen = [];
       const onWarn = (w) => seen.push(w.code ?? w.name);
