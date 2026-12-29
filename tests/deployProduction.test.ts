@@ -70,6 +70,24 @@ describe("the production deploy script", () => {
     expect(deploy).toContain(`--var WP_OS_SIX_BRANDS_PASSED:${code}`);
   });
 
+  it.each([
+    ["passes", 0, true],
+    ["fails", 1, false],
+  ])("the run itself says the stamp went out only when the six-brand test %s", (_how, exit, said) => {
+    const dir = stubs("none" as never);
+    writeFileSync(join(dir, "npx"), `#!/bin/sh\ncase "$*" in *tlcSixBrands*) exit ${exit} ;; esac\necho "No migrations to apply"\n`);
+    const summary = join(dir, "summary.md");
+    writeFileSync(summary, "");
+    const r = spawnSync(process.execPath, [SCRIPT], {
+      cwd: join(__dirname, ".."),
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CLOUDFLARE_ACCOUNT_ID: "8d147e242033699dd37c6f5a451f48d2", GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summary },
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout.includes("::notice title=Six-brand test::")).toBe(said);
+    expect(readFileSync(summary, "utf8").includes("stamped for sponsor email")).toBe(said);
+  });
+
   it("a failing six-brand test still deploys, without the stamp that opens sponsor email", () => {
     const dir = stubs("none" as never);
     const log = join(dir, "npx.log");

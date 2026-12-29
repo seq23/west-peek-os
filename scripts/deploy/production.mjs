@@ -124,6 +124,12 @@ try {
   const out = run(`npx wrangler deploy --env production --var WP_OS_MAC_CODE:${macCode} --var WP_OS_WORKER_CODE:${workerCode}${sixBrands}`);
   const version = out.match(/Current Version ID:\s*([0-9a-f-]+)/)?.[1];
   say(`     deployed ${version ?? "(version id not reported)"}`);
+  // Said on the run itself, not only in its log: a green run alone does not show that the stamp went out.
+  if (sixBrands) {
+    const stamped = `the six-brand recorded-reply test passed and this deploy is stamped for sponsor email (code ${workerCode})`;
+    if (process.env.GITHUB_ACTIONS) say(`::notice title=Six-brand test::${stamped}`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${stamped}\n`);
+  }
 } catch (err) {
   fail("deploy failed", err);
 }

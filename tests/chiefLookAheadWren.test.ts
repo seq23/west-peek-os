@@ -234,6 +234,15 @@ describe("Wren's note", () => {
     expect(posted).toHaveLength(1);
   });
 
+  it("is held and tried again, not recorded unknown, when it breaks before the mail leaves", async () => {
+    const down = { ...env, WP_OS_DB: breaks("INTO email_thread") } as Env;
+    expect(await runLookAhead(down, MONDAY, WREN_NOTE)).toBe("held");
+    expect((await rowFor("2026-12-28"))!.state).toBe("HELD");
+    expect(posted).toHaveLength(0);
+    expect(await run(hours(2))).toBe("sent");
+    expect(toHer()).toHaveLength(1);
+  });
+
   it("writes a fresh one the next day when Resend plainly refused it", async () => {
     resendAnswers(() => new Response("bad address", { status: 422 }));
     expect(await run()).toBe("failed");
