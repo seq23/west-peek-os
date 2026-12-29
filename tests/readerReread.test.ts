@@ -497,13 +497,13 @@ describe("a Got it that was started and never reported back", () => {
 describe("asking the mail provider whether a send went", () => {
   const KEY = "got_it:asked";
   const at = new Date("2026-12-29T12:00:00Z");
-  const theirsAndOthers = async (theirs: number, others: number, tagged: boolean, first: number[] = []) => {
+  const theirsAndOthers = async (theirs: number, others: number, tagged: boolean, first: number[] = [], olderMail = true) => {
     const tags = [{ name: "key", value: await keyTagOf(KEY) }];
     const mail = (id: string, to: string) => ({ id, to: [to], created_at: at.toISOString() });
     const list = [
       ...Array.from({ length: others }, (_, i) => mail(`other${i}`, `reader${i}@example.com`)),
       ...Array.from({ length: theirs }, (_, i) => mail(`theirs${i}`, SCOOTER)),
-      { id: "seed", to: [SCOOTER], created_at: "2020-01-01 00:00:00+00" },
+      ...(olderMail ? [{ id: "seed", to: [SCOOTER], created_at: "2020-01-01 00:00:00+00" }] : []),
     ];
     const fake = (async (url: string) => {
       const status = first.shift();
@@ -522,6 +522,11 @@ describe("asking the mail provider whether a send went", () => {
   it("reads up to forty of the addressee's own, and past that says unknown", async () => {
     expect(await theirsAndOthers(40, 0, true)).toBe("found");
     expect(await theirsAndOthers(41, 0, true)).toBe("unknown");
+  });
+
+  it("confirms a send when the list ends inside those minutes, and without the tag says unknown", async () => {
+    expect(await theirsAndOthers(1, 0, true, [], false)).toBe("found");
+    expect(await theirsAndOthers(1, 0, false, [], false)).toBe("unknown");
   });
 
   it("waits once when told to slow down", async () => {

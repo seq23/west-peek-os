@@ -8,6 +8,7 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - A stuck send is marked not sent only once its notice exists; if the notice cannot be written the next sweep raises it.
 - The provider read now looks at the addressee's own mail only (up to 40), so a newsletter going out in the same
   minutes no longer turns the answer into "nobody knows". One 429 is waited out (two seconds at most).
+- A send is confirmed even when the provider's list ends inside those minutes; without the tag it stays "nobody knows".
 - Stuck sends are reported however old the partner's email is, not only for seven days.
 - "No record at the provider" now reads "most likely did not go".
 - Limits: "most likely" rests on the provider's list being up to date 20 minutes after a send. Notices go to the

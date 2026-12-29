@@ -180,7 +180,8 @@ const providerTime = (at: unknown) => Date.parse(String(at).replace(" ", "T").re
 /**
  * Whether Resend took the mail sent under `idempotencyKey` between `from` and `until`. READ ONLY: it sends nothing.
  * The list carries no tags and takes no filter, so each email of those minutes is read for the tag.
- * "not_found" only once the list has been read back past `from` without it; anything unread is "unknown".
+ * "found" whenever one of them carries the tag, also when the list ends first. "not_found" only once the list
+ * has been read back past `from` without it; anything unread is "unknown".
  */
 export async function lookForSent(
   env: Env,
@@ -211,9 +212,11 @@ export async function lookForSent(
     const theirs: string[] = [];
     let after = "";
     let newer = Number.POSITIVE_INFINITY;
+    // Whether the list was read back to before the window: without that, a missing tag proves nothing.
+    let older = false;
     for (let page = 0; page < LOOK_PAGES; page++) {
       const list = await read<{ data?: { id: string; to?: string[]; created_at?: string }[]; has_more?: boolean }>(`?limit=100${after}`);
-      if (!list.data?.length) return "unknown";
+      if (!list.data?.length) break;
       for (const row of list.data) {
         const at = providerTime(row.created_at);
         // Out of order or undated: "older than the window" would prove nothing.
@@ -224,17 +227,18 @@ export async function lookForSent(
           if (at <= until && (row.to ?? []).some((a) => a.toLowerCase().includes(mail.to.toLowerCase()))) theirs.push(row.id);
           continue;
         }
-        if (theirs.length > LOOK_READS) return "unknown";
-        for (const id of theirs) {
-          const full = await read<{ tags?: { name: string; value: string }[] }>(`/${encodeURIComponent(id)}`);
-          if (full.tags?.some((t) => t.name === "key" && t.value === tag)) return "found";
-        }
-        return "not_found";
+        older = true;
+        break;
       }
-      if (!list.has_more) return "unknown";
+      if (older || !list.has_more) break;
       after = `&after=${encodeURIComponent(list.data[list.data.length - 1]!.id)}`;
     }
-    return "unknown";
+    if (theirs.length > LOOK_READS) return "unknown";
+    for (const id of theirs) {
+      const full = await read<{ tags?: { name: string; value: string }[] }>(`/${encodeURIComponent(id)}`);
+      if (full.tags?.some((t) => t.name === "key" && t.value === tag)) return "found";
+    }
+    return older ? "not_found" : "unknown";
   } catch {
     return "unknown";
   }
