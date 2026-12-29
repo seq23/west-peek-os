@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The seat claimer keeps checking in while it works (2026-12-28)
+
+- `subscription-seat-claimer.mjs` sent one heartbeat per cycle, so any run over 120 s made every seat on that machine read
+  as stale. It now pings every 30 s while a run is in progress and stops when the run ends. Still one run at a time, so a
+  call offered during a long run waits its turn, up to its own deadline, then moves to the next lane.
+- PROVEN by the claimer's `--self-test` with a stubbed API and a stand-in seat command. UNPROVEN on a live long run.
+
 ## A stuck "Got it" is reported through a burst, at any age, and never marked with nobody told (29 Dec 2026)
 
 - A stuck send is marked not sent only once its notice exists; if the notice cannot be written the next sweep raises it.
