@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
-import { MAX_WORK_ATTEMPTS, claimNextCard, settleAbandonedCards, sweepIdentity, sweepOnce } from "../src/worker/services/workSweep";
+import { MAX_WORK_ATTEMPTS, claimNextCard, settleAbandonedCards, sweepIdentity, sweepOnce, sweepTick, type SweepCard } from "../src/worker/services/workSweep";
+import { openPartnerSession } from "../src/worker/services/partnerSession";
 import { runDueJobs } from "../src/worker/services/jobs";
 import { STEPS_PER_TICK } from "../src/shared/work/employeeLoop";
 import { blockCard } from "../src/worker/services/blocks";
@@ -497,5 +498,96 @@ describe("a card that has spent every attempt", () => {
     const claimed = await claimNextCard(env, NOW);
     expect(claimed).not.toBeNull();
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED' WHERE id IN (?1, ?2)").bind(fresh, claimed!.id).run();
+  });
+});
+
+/**
+ * WHOSE TURN IT IS (28 Dec 2026). The queue was created_at alone: a partner's email waited behind every older batch
+ * card, and URGENT meant nothing.
+ */
+describe("a partner's email goes before batch work, and batch work still gets its turn", () => {
+  const WHEN = new Date("2026-12-28T12:00:00.000Z");
+  const minutesOld = (m: number) => new Date(WHEN.getTime() - m * 60_000).toISOString();
+  let db: TestDb;
+  let e: Env;
+
+  async function put(title: string, ageMinutes: number, o: { source?: "EMAIL" | "PAGE" | "SCHEDULE"; priority?: string } = {}): Promise<string> {
+    const { id } = await createWorkCardInternal(e, sweepIdentity(), {
+      title, description: "test", owner_type: "AI", owner_id: o.source ? "aie_wren" : "aie_wyatt", firm_scope: "west-peek",
+    });
+    await e.WP_OS_DB.prepare("UPDATE work_card SET created_at = ?2, priority = ?3 WHERE id = ?1").bind(id, minutesOld(ageMinutes), o.priority ?? "NORMAL").run();
+    if (o.source) await openPartnerSession(e, { cardId: id, request: title, requestedBy: "partner@example.com", source: o.source, employeeId: "aie_wren" });
+    return id;
+  }
+  /** Runners that finish a batch card or park a session, note who was worked, and move the clock `ms` per card. */
+  function bench(ms = 0) {
+    const worked: string[] = [];
+    let at = 0;
+    const general = async (_e: Env, _c: unknown, id: string) => {
+      worked.push(id);
+      at += ms;
+      await e.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(id).run();
+      return { finished: true, blocked: false, detail: "done", steps: [] };
+    };
+    const partnerSession = async (_e: Env, card: SweepCard) => {
+      worked.push(card.id);
+      at += ms;
+      return { finished: false, blocked: false, progressed: true, held: true, detail: "parked" };
+    };
+    return { worked, runners: { general, partnerSession } as never, clock: () => at };
+  }
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    e = makeTestEnv(db.db);
+  });
+  afterAll(async () => {
+    await disposeTestDb(db);
+  });
+  beforeEach(async () => {
+    await e.WP_OS_DB.prepare("UPDATE work_card SET state = 'CANCELLED', lease_until = NULL").run();
+  });
+
+  it("a newer partner email is claimed before 20 older batch cards; a scheduled or page session is not", async () => {
+    const batch: string[] = [];
+    for (let i = 0; i < 20; i++) batch.push(await put(`Batch ${i}`, 600 - i));
+    await put("Daily work", 20, { source: "SCHEDULE" });
+    await put("From the page", 15, { source: "PAGE" });
+    const email = await put("A partner's email", 5, { source: "EMAIL" });
+    expect((await claimNextCard(e, WHEN))?.id).toBe(email);
+    // The email is leased now, so it is not due: the oldest batch card is next.
+    expect((await claimNextCard(e, WHEN))?.id).toBe(batch[0]);
+  });
+
+  it("URGENT goes first among partner emails, then among the rest", async () => {
+    const batch = await put("Batch", 600);
+    const urgentBatch = await put("Urgent batch", 300, { priority: "URGENT" });
+    const email = await put("Email", 50, { source: "EMAIL" });
+    const urgentEmail = await put("Urgent email", 5, { source: "EMAIL", priority: "URGENT" });
+    const order: Array<string | undefined> = [];
+    for (let i = 0; i < 4; i++) order.push((await claimNextCard(e, WHEN))?.id);
+    expect(order).toEqual([urgentEmail, email, urgentBatch, batch]);
+  });
+
+  it("a tick full of partner emails still works the oldest batch cards", async () => {
+    const batch = [await put("Batch a", 600), await put("Batch b", 500), await put("Batch c", 400)];
+    const emails: string[] = [];
+    for (let i = 0; i < 8; i++) emails.push(await put(`Email ${i}`, 60 - i, { source: "EMAIL" }));
+    const b = bench();
+    await sweepTick(e, WHEN, b.runners, { clock: b.clock });
+    expect(b.worked).toEqual([emails[0], batch[0], emails[1], batch[1], emails[2], batch[2]]);
+  });
+
+  it("an email that uses the whole tick does not cost the oldest card its turn; a long batch card still ends the tick", async () => {
+    const oldest = await put("Oldest", 600);
+    const second = await put("Second", 500);
+    await put("Third", 400);
+    const email = await put("Email", 5, { source: "EMAIL" });
+    const long = bench(90_000);
+    await sweepTick(e, WHEN, long.runners, { clock: long.clock });
+    expect(long.worked).toEqual([email, oldest]);
+    const alone = bench(90_000);
+    await sweepTick(e, WHEN, alone.runners, { clock: alone.clock });
+    expect(alone.worked).toEqual([second]);
   });
 });

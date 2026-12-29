@@ -35,8 +35,9 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
 ## How work moves
 
 - **The sweep.** `employee_work_sweep` (every 5 minutes, `src/worker/services/workSweep.ts`) claims
-  the oldest waiting AI-owned card (the lease is the lock) and ends it DONE or BLOCKED; three failed
-  attempts end it BLOCKED. The cron runs one due job per tick (`runDueJobs`, `limit` 1).
+  a waiting AI-owned card (the lease is the lock) and ends it DONE or BLOCKED; three failed
+  attempts end it BLOCKED. A partner's email session goes first (URGENT ahead), then other URGENT cards, then the
+  oldest; every second claim in a tick is the oldest card whatever it is, so batch work never starves. The cron runs one due job per tick (`runDueJobs`, `limit` 1).
 - **Stops on our side** (`OUR_SIDE_REASONS`, `src/shared/work/blocks.ts`): `tried_and_could_not_finish`,
   `stopped_part_way`, `nothing_good_enough_to_send`, `the_brief_is_missing` block `who=ENGINEER` whatever the caller
   says and offer a plain retry only. The diagnosis stays in `block_raw` on the Work page, never in a partner's mail.

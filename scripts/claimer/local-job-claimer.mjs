@@ -45,6 +45,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { JOB_CLASSES, loadRoles } from "../lib/model-roles.mjs";
 import { openSignInWindow } from "../chiefs/browser.mjs";
+import { chiefToolMs } from "../chiefs/workspace-client.mjs";
 import { PACKAGES_STUCK, packagesReady } from "./packages.mjs";
 
 /**
@@ -349,10 +350,10 @@ function accessHeaders() {
   return { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret, "content-type": "application/json" };
 }
 
-async function call(pathname, body, signal) {
+async function call(pathname, body, signal, ms = 30_000) {
   const headers = accessHeaders();
   if (!headers) throw new Error("WP_OS_MAC_ACCESS_CLIENT_ID / WP_OS_MAC_ACCESS_CLIENT_SECRET are not in the environment");
-  const timeout = AbortSignal.timeout(30_000);
+  const timeout = AbortSignal.timeout(ms);
   const res = await fetch(`${BASE_URL}${pathname}`, { method: "POST", headers, body: JSON.stringify(body),
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout, ...(signal ? { redirect: "error" } : {}),
   });
@@ -419,7 +420,7 @@ async function runJob(run) {
     const workspace = duty.kind === "PARTNER_SESSION" && !job.draft_only && BASE_URL === "https://os.joinwestpeek.com" && process.env.WP_OS_CHIEF_WORKSPACE_ENABLED === "true"
       ? async (tool, args, signal) => (await call("/api/subscription-seats/chief-tool", {
         run_id: run.id, device_id: DEVICE_ID, attempt_count: run.attempt_count, tool, args,
-      }, signal)).body ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" } : undefined;
+      }, signal, chiefToolMs(tool))).body ?? { ok: false, code: "CHIEF_TOOL_UNAVAILABLE" } : undefined;
     const report = await mod.run(job, {
       repoRoot: REPO_ROOT,
       jobDir,

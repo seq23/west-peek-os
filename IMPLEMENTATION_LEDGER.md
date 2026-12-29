@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## The seat claimer keeps checking in while it works (2026-12-28)
+
+- `subscription-seat-claimer.mjs` sent one heartbeat per cycle, so any run over 120 s made every seat on that machine read
+  as stale. It now pings every 30 s while a run is in progress and stops when the run ends. Still one run at a time, so a
+  call offered during a long run waits its turn, up to its own deadline, then moves to the next lane.
+- PROVEN by the claimer's `--self-test` with a stubbed API and a stand-in seat command. UNPROVEN on a live long run.
+
 ## A stuck "Got it" is reported through a burst, at any age, and never marked with nobody told (29 Dec 2026)
 
 - A stuck send is marked not sent only once its notice exists; if the notice cannot be written the next sweep raises it.
@@ -114,6 +121,12 @@ the replaced-run rule reads recurring card kinds, and a daily session is a `PART
   the link.
 - Not built: landing one repo of a several-repo job first (0236 lands every part or none; the owner's rule).
 - Tested on synthetic data and a local page only. No live card, mailbox, model plan or preview has exercised it: UNPROVEN.
+
+## The send tool is given time for the models that read the note (2026-12-29)
+
+- `tell_partner` had the same 30 s limit as every chief tool, and the Worker's checks outlast it, so a chief was told a send
+  failed. It now has 120 s at every layer (client, broker, claimer, Codex 126 s); every other tool keeps 30 s (`CHIEF_TOOL_MS`).
+- PROVEN by `tests/chiefSendTimeout.test.ts` with scaled-down limits. UNPROVEN: a live send from the Mac through the Worker.
 
 ## Stuck work is tried by the chiefs and Simone before one email (2026-12-27)
 
@@ -9300,6 +9313,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   why. Without it the partner is emailed as before; an empty or very short reason is refused.
 - PROVEN by tests on the local D1. UNPROVEN: a run in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## A partner's email is worked before batch cards (28 Dec 2026)
+
+- The sweep claimed cards by age alone. A session opened by a partner's email now goes first (URGENT ahead), then other
+  URGENT cards, then the oldest. Every second claim in a tick is the oldest card whatever it is, and that claim is made
+  even when the first card used the tick's time, so older batch cards still get a turn (`claimNextCard`, `sweepTick`).
+- PROVEN by `tests/workSweep.test.ts` on the local D1. UNPROVEN: a run in production.
+- Docs read: https://www.sqlite.org/lang_select.html#orderby
 
 ## One card per stopped job (28 Dec 2026)
 
