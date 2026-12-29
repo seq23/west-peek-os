@@ -55,6 +55,9 @@ describe("every employee is a distinct veteran, not a badge on one assistant", (
     // "Best in discipline" has to mean something operational or it is just flattery in a prompt.
     expect(VETERAN_STANDARD).toMatch(/never invent/i);
     expect(VETERAN_STANDARD).toMatch(/outside your competence|unknowable/i);
+    // fix-what-you-notice (owner, 29 Dec 2026): every employee, Porter included, fixes what it notices.
+    expect(VETERAN_STANDARD).toMatch(/notice/i);
+    expect(VETERAN_STANDARD).toMatch(/never the fix/i);
   });
 });
 
