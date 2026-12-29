@@ -3,6 +3,20 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A stuck "Got it" is reported through a burst, at any age, and never marked with nobody told (29 Dec 2026)
+
+- A stuck send is marked not sent only once its notice exists; if the notice cannot be written the next sweep raises it.
+- The provider read now looks at the addressee's own mail only (up to 40), so a newsletter going out in the same
+  minutes no longer turns the answer into "nobody knows". One 429 is waited out (two seconds at most).
+- Stuck sends are reported however old the partner's email is, not only for seven days.
+- "No record at the provider" now reads "most likely did not go".
+- Limits: "most likely" rests on the provider's list being up to date 20 minutes after a send. Notices go to the
+  Notifications page as before. A row reported as "nobody knows" is not read again.
+- Docs read: https://resend.com/docs/api-reference/rate-limit and
+  https://developers.cloudflare.com/workers/platform/limits/.
+- PROVEN by `tests/readerReread.test.ts` on a local D1 with a stand-in Resend. UNPROVEN against a really broken-off send
+  or a real 429.
+
 ## A broken-off "Got it" is checked with the mail provider, and every stuck one is reported (29 Dec 2026)
 
 - A "Got it" whose send broke off (a throw, a stop, an unsure provider answer) is no longer marked not sent without
