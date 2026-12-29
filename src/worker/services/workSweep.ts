@@ -160,6 +160,8 @@ export interface SweepCard {
   prompt?: string | null;
   /** The fallback when `prompt` is empty — a hand-edited card that moved its instruction here. */
   next_action?: string | null;
+  /** Its place in the line as the claim read it (`CLAIM_RANK_SQL`). */
+  claim_rank?: number;
 }
 
 /** Who the sweep is when it works a card: the firm, acting on its own assignment. */
@@ -184,10 +186,24 @@ function sweepContext(env: Env, firmScope: string): RouteContext {
 }
 
 /**
- * Claim the oldest waiting card, or null. The claim is the lock: the UPDATE is conditional on the
+ * WHO GOES FIRST (28 Dec 2026). The line was created_at alone, so a chief session opened by a partner's email waited
+ * behind every older batch card and URGENT was ignored. 0: an URGENT partner email. 1: a partner email. 2: other URGENT
+ * work. 3: everything else, a page or scheduled session included.
+ */
+const ORDINARY_RANK = 3;
+const CLAIM_RANK_SQL = `CASE WHEN kind = '${PARTNER_SESSION_KIND}'
+                  AND EXISTS (SELECT 1 FROM partner_session s WHERE s.work_card_id = work_card.id AND s.source = 'EMAIL')
+             THEN CASE WHEN priority = 'URGENT' THEN 0 ELSE 1 END
+             WHEN priority = 'URGENT' THEN 2 ELSE ${ORDINARY_RANK} END`;
+
+/** RANKED: by `CLAIM_RANK_SQL`, then oldest. OLDEST: age alone, the turn that keeps ordinary work from starving (`sweepTick`). */
+export type ClaimTurn = "RANKED" | "OLDEST";
+
+/**
+ * Claim the next waiting card, or null. The claim is the lock: the UPDATE is conditional on the
  * lease being free, so two runners racing for the same card cannot both win it.
  */
-export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | null> {
+export async function claimNextCard(env: Env, now: Date, turn: ClaimTurn = "RANKED"): Promise<SweepCard | null> {
   const nowIso = now.toISOString();
   const { UNDERSTOOD_WINDOW_MINUTES, UNREAD_HELD_DAYS, WAITING_FOR_READER } = await import("./partnerUnderstood");
   const candidate = await env.WP_OS_DB.prepare(
@@ -199,7 +215,8 @@ export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | nu
             -- PARTNER_MESSAGE's whole instruction lives here — "how to do it", the Create door's own
             -- field, and the email door's parsed ask (services/dealIntake.ts). Carried, never
             -- interpreted here; see services/partnerMessage.ts.
-            prompt, next_action, waiting_until
+            prompt, next_action, waiting_until,
+            ${CLAIM_RANK_SQL} AS claim_rank
        FROM work_card
       WHERE owner_type = 'AI' AND owner_id IS NOT NULL
         AND state IN ('OPEN', 'IN_PROGRESS')
@@ -244,7 +261,7 @@ export async function claimNextCard(env: Env, now: Date): Promise<SweepCard | nu
                OR (m.received_at >= ?5 AND EXISTS (SELECT 1 FROM partner_understood w WHERE w.inbound_message_id = m.id AND w.state = 'CLAIMED' AND w.detail LIKE '${WAITING_FOR_READER}%'))
              )
         )
-      ORDER BY created_at ASC
+      ORDER BY ${turn === "RANKED" ? "claim_rank ASC, " : ""}created_at ASC
       LIMIT 1`,
   )
     .bind(nowIso, MAX_WORK_ATTEMPTS, new Date(now.getTime() - UNDERSTOOD_WINDOW_MINUTES * 60_000).toISOString(), new Date(now.getTime() + 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString())
@@ -1509,6 +1526,10 @@ async function sweepHousekeeping(env: Env, now: Date): Promise<void> {
  * cards cost a tick little (a Mac card is parked or its report read, no model call), so the tick claims the next card
  * until SWEEP_TICK_BUDGET_MS has passed or SWEEP_CARDS_PER_TICK are worked. A long card (a model step, a big park) uses
  * the budget by itself, exactly as one card per tick did. The claim's lease is the lock: no card is worked twice.
+ *
+ * NOTHING STARVES (28 Dec 2026). Partner emails and URGENT work go first, so every second claim is the oldest waiting
+ * card whatever it is. When the first card went ahead of the line and used the whole budget, that one oldest-card claim
+ * is still made, so every tick moves the ordinary line.
  */
 export const SWEEP_CARDS_PER_TICK = 6;
 export const SWEEP_TICK_BUDGET_MS = 60_000;
@@ -1540,8 +1561,13 @@ export async function sweepTick(
   });
   await sendFridayNote(env, now).catch((error: unknown) => console.error("work_sweep: the Friday note failed", error));
   const seen = new Set(results[0]!.card ? [results[0]!.card.id] : []);
-  while (results.length < SWEEP_CARDS_PER_TICK && results[results.length - 1]!.card && clock() - started < SWEEP_TICK_BUDGET_MS) {
-    const next = await sweepOnce(env, new Date(now.getTime() + (clock() - started)), runners, { ...sweep, housekeeping: false });
+  const wentAhead = (results[0]!.card?.claim_rank ?? ORDINARY_RANK) < ORDINARY_RANK;
+  while (
+    results.length < SWEEP_CARDS_PER_TICK && results[results.length - 1]!.card &&
+    (clock() - started < SWEEP_TICK_BUDGET_MS || (wentAhead && results.length === 1))
+  ) {
+    const turn: ClaimTurn = results.length % 2 === 1 ? "OLDEST" : "RANKED";
+    const next = await sweepOnce(env, new Date(now.getTime() + (clock() - started)), runners, { ...sweep, housekeeping: false, turn });
     results.push(next);
     // A card handed straight back (no hold written) would be claimed again: once a tick is enough.
     if (next.card && seen.has(next.card.id)) break;
@@ -1571,12 +1597,12 @@ export async function sweepOnce(
     webPropertyChange?: (env: Env, card: SweepCard) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; waitUntil?: string; autoResolved?: boolean; questionAnswered?: boolean; answerOwed?: boolean; detail: string }>;
     partnerSession?: (env: Env, card: SweepCard, now: Date) => Promise<{ finished: boolean; blocked: boolean; progressed: boolean; held?: boolean; partnerTold?: boolean; asksToTell?: string; stoppedReply?: { text: string; asker: string }; waitUntil?: string; detail: string }>;
   } = {},
-  options: { leaseRenewMs?: number; housekeeping?: boolean } = {},
+  options: { leaseRenewMs?: number; housekeeping?: boolean; turn?: ClaimTurn } = {},
 ): Promise<SweepResult> {
   if (await operatingStopped(env)) return { status: "SUCCEEDED", summary: "Work sweep paused by the owner.", card: null, outcome: "NO_ACTION_NEEDED" };
   // A tick's later cards (sweepTick) skip this: the tick's first card already ran it.
   if (options.housekeeping !== false) await sweepHousekeeping(env, now);
-  const card = await claimNextCard(env, now);
+  const card = await claimNextCard(env, now, options.turn);
   if (!card) {
     return { status: "SUCCEEDED", summary: "nothing waiting: every card an employee owns is done, blocked, or being worked", card: null, outcome: "NOTHING_WAITING" };
   }

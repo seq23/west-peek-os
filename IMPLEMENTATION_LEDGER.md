@@ -9249,3 +9249,11 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   why. Without it the partner is emailed as before; an empty or very short reason is refused.
 - PROVEN by tests on the local D1. UNPROVEN: a run in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## A partner's email is worked before batch cards (28 Dec 2026)
+
+- The sweep claimed cards by age alone. A session opened by a partner's email now goes first (URGENT ahead), then other
+  URGENT cards, then the oldest. Every second claim in a tick is the oldest card whatever it is, and that claim is made
+  even when the first card used the tick's time, so older batch cards still get a turn (`claimNextCard`, `sweepTick`).
+- PROVEN by `tests/workSweep.test.ts` on the local D1. UNPROVEN: a run in production.
+- Docs read: https://www.sqlite.org/lang_select.html#orderby
