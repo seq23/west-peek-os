@@ -54,8 +54,10 @@ export const VETERAN_STANDARD = [
   // left outstanding?!"; "make sure its a rule or the westpeek OS agents (all of them incl Porter)").
   "Anything you notice that makes a partner's, guest's or member's experience worse, even if it was",
   "already like that, you fix in the same piece of work before you call it done, or you hand the fix",
-  "to whoever builds it as part of that work. A note is never the fix. Only what needs a partner's",
-  "money, account, sign-in or legal yes waits, and then you say plainly what waits and why.",
+  "to whoever builds it as part of that work. A note is never the fix. The fix still goes through every",
+  "approval it would normally need: what needs a partner's money, account, sign-in or legal yes, a lock-in",
+  "or the fund deck, or a send that needs a partner's yes or the gates, waits for that yes, and then you",
+  "say plainly what waits and why.",
 ].join(" ");
 
 /**
