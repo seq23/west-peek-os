@@ -68,6 +68,13 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   asks. The broker reports the remaining count from five down to zero. Waiting on a worker still spends no calls.
 - PROVEN on synthetic data in `tests/partnerSession.test.ts` and `tests/chiefTasks.test.ts`. UNPROVEN on a live session.
 
+## A deck no model finished reading is tried again (2026-12-29)
+
+- One failed model read marked a deck FAILED for good; the run of 28 Dec read 0 of 7. It now stays PENDING and is retried daily
+  for 7 days after it arrived; decks never tried go first. Migration 0375 puts back the ones marked FAILED since 14 Dec.
+- A deck read late never replaces the sector, one-liner or website a newer deck gave; it only fills what is empty.
+- PROVEN by `tests/deckReadingRestarts.test.ts` on the local D1 with a stubbed model. UNPROVEN: a daily run in production.
+
 ## A reply on a chief's finished note becomes work, and chiefs close finished cards (2026-12-27)
 
 A partner answered a finished daily note with instructions. The reply was read as a question about the closed card, its
