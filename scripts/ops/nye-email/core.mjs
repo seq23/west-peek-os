@@ -403,7 +403,8 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
   // later run, asked for with the look or not, mails that host alone, under the ordinary checks and limits.
   if (look) {
     checkLook(look, state.sent, await api.events(state.sent.map((s) => s.id)), await api.suppressions(), partners);
-    ledger.append({ t: "look", ...look, onlyHost: low(look.onlyHost) });
+    // `t` goes last: a stray `t` in the look file must never rename this line, or the host hold is lost on the next read.
+    ledger.append({ ...look, t: "look", onlyHost: low(look.onlyHost) });
   } else await gate();
   const onlyHost = ledger.records().findLast((r) => r.t === "look")?.onlyHost;
   const allowed = (email) => !onlyHost || hostOf(email) === onlyHost;

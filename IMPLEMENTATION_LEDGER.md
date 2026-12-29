@@ -3,6 +3,23 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A broken-off "Got it" is checked with the mail provider, and every stuck one is reported (29 Dec 2026)
+
+- A "Got it" whose send broke off (a throw, a stop, an unsure provider answer) is no longer marked not sent without
+  asking. Resend is read first (read only, `lookForSent`): it has it → sent; it has no such email → a notice and not
+  sent; it cannot be read → the row stays open and the notice says nobody knows. It is never sent again.
+- Sends now carry a `key` tag so that the read can name one email.
+- The five capped partner-mail warnings skip rows already reported, so the eleventh and later are reported on later ticks.
+- A `t` key in the New Year look file can no longer relabel the ledger's hold line and drop the host hold.
+- Limits: a row reported as "nobody knows" is not read again. On the Cloudflare email route, on a preview and without a
+  Resend key the answer is always "nobody knows". Sends made before this carry no tag and are reported the same way.
+- Docs read: https://resend.com/docs/api-reference/emails/retrieve-email and
+  https://resend.com/docs/api-reference/emails/list-emails.
+- PROVEN by `tests/readerReread.test.ts` and `tests/nyeEmail.test.ts` on a local D1 with a stand-in Resend. UNPROVEN
+  against a really broken-off send (none has happened in production). PROVEN read only on the live account, 29 Dec
+  2026: the list and per-email reads answer in the shape read here, tags come back on tagged mail, and `lookForSent`
+  answered "not found" for a made-up key over a window holding real mail (7 reads, all 200).
+
 ## A stopped landing tells the card the named stop (2026-12-28)
 
 - The card's tail is now `land`'s own "what happened" lines from stdout (`stopTail`), not the last three lines of stdout
