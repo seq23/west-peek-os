@@ -7,6 +7,7 @@ import { readInbound } from "../src/worker/services/inboundRead";
 import { ownerAskRefusal, setOwnerAskReader } from "../src/worker/services/ownerAsk";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { systemIdentity } from "../src/worker/services/dealIntake";
+import { appendEvent } from "../src/worker/events";
 import { claimRun, recordHeartbeat, reportRun } from "../src/worker/ai/subscriptionSeats";
 
 /**
@@ -442,13 +443,17 @@ describe("a Got it that was started and never reported back", () => {
     return inm;
   }
 
+  // Unreadable on purpose: the rows stay open, so only the told filter can move the list on.
   it("every one is reported when there are more than ten", async () => {
     const all: string[] = [];
     for (let i = 0; i < 12; i++) all.push(await stuckRow(`many${i}`));
-    await raiseUnacknowledgedMail(env, new Date());
-    await raiseUnacknowledgedMail(env, new Date());
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { providerDown = "no"; }
     const counts = [];
-    for (const inm of all) counts.push(await told(inm, "%did not go"));
+    for (const inm of all) counts.push(await told(inm, "%never reported back"));
     expect(counts).toEqual(all.map(() => 1));
   });
 
@@ -462,5 +467,72 @@ describe("a Got it that was started and never reported back", () => {
     expect(await told(inm, "%never reported back")).toBe(1);
     expect((await row(inm))!.state).toBe("CLAIMED");
     expect(gotIts()).toBe(before);
+  });
+});
+
+describe("the other capped warnings report past their ten", () => {
+  const run = (sql: string, ...values: unknown[]) => env.WP_OS_DB.prepare(sql).bind(...values).run();
+  const twice = async (now = new Date()) => {
+    await raiseUnacknowledgedMail(env, now);
+    await raiseUnacknowledgedMail(env, now);
+  };
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const twelve = <T>(make: (i: number) => Promise<T>) => Array.from({ length: 12 }, (_, i) => i).reduce<Promise<T[]>>(async (all, i) => [...(await all), await make(i)], Promise.resolve([]));
+  const reported = async (ids: string[], prefix: string) => {
+    const counts = [];
+    for (const id of ids) {
+      counts.push((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE dedupe_key = ?1").bind(prefix + id).first<{ n: number }>())!.n);
+    }
+    return counts;
+  };
+  const once = Array.from({ length: 12 }, () => 1);
+  const card = async () => (await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM inbound_message WHERE work_card_id IS NOT NULL LIMIT 1").first<{ id: string }>())!.id;
+
+  it("emails the door dropped", async () => {
+    const ids = await twelve(async (i) => {
+      const id = `<died${i}@test>`;
+      await run("INSERT INTO inbound_email_seen (message_id, firm_scope, handled, attempts, seen_at) VALUES (?1, 'west-peek', 0, 1, ?2)", id, ago(30));
+      return id;
+    });
+    await twice();
+    expect(await reported(ids, "inbound_email_door_died:")).toEqual(once);
+  });
+
+  it("partner emails with no Got it", async () => {
+    const cardId = await card();
+    const ids = await twelve((i) => partnerEmail(`nogotit${i}`, WORDS, cardId));
+    for (const id of ids) await run("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1", id, ago(30));
+    await twice();
+    expect(await reported(ids, "partner_email_no_got_it:")).toEqual(once);
+  });
+
+  it("partner emails no model has read", async () => {
+    const cardId = await card();
+    const ids = await twelve((i) => partnerEmail(`noread${i}`, WORDS, cardId));
+    for (const id of ids) {
+      await run("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1", id, ago(30));
+      await run(
+        `INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, detail, firm_scope, created_at)
+         SELECT id, work_card_id, ?2, 'CLAIMED', 'WAITING_FOR_READER', firm_scope, ?3 FROM inbound_message WHERE id = ?1`,
+        id, SCOOTER, ago(30),
+      );
+    }
+    await twice();
+    expect(await reported(ids, "partner_email_no_model_read:")).toEqual(once);
+  });
+
+  it("handed-off emails the Mac has not finished", async () => {
+    const cardId = await card();
+    await run("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?1", cardId);
+    const ids = await twelve(async (i) => {
+      const id = `<slow${i}@test>`;
+      await appendEvent(env, {
+        eventType: "inbound_email.handed_off", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
+        objectId: id, firmScope: "west-peek", payload: { session_card: cardId },
+      });
+      return id;
+    });
+    await twice(new Date(Date.now() + 10 * 60_000));
+    expect(await reported(ids, "inbound_email_mac_slow:")).toEqual(once);
   });
 });
