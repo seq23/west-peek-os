@@ -76,6 +76,12 @@ the replaced-run rule reads recurring card kinds, and a daily session is a `PART
 - Not built: landing one repo of a several-repo job first (0236 lands every part or none; the owner's rule).
 - Tested on synthetic data and a local page only. No live card, mailbox, model plan or preview has exercised it: UNPROVEN.
 
+## The send tool is given time for the models that read the note (2026-12-29)
+
+- `tell_partner` had the same 30 s limit as every chief tool, and the Worker's checks outlast it, so a chief was told a send
+  failed. It now has 120 s at every layer (client, broker, claimer, Codex 126 s); every other tool keeps 30 s (`CHIEF_TOOL_MS`).
+- PROVEN by `tests/chiefSendTimeout.test.ts` with scaled-down limits. UNPROVEN: a live send from the Mac through the Worker.
+
 ## Stuck work is tried by the chiefs and Simone before one email (2026-12-27)
 
 - A stuck job emailed the developer while the agents could still clear it. The alarm is now held: Wren (on Scooter's
