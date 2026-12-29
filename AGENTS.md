@@ -164,6 +164,11 @@ employee, the health board, site forms, test traps) is `docs/OPERATIONS.md`; dep
 
 ## Change rules for agents
 
+- **Fix what you notice** (owner, 29 Dec 2026: "why would we want an issue that is not a good exdperience left
+  outstanding?!", for all West Peek OS agents, Porter included): anything you notice that makes a partner's, guest's
+  or member's experience worse, even if it was already like that, is fixed in the same PR or job, never left as a
+  note. Only what needs a partner's money, account, sign-in or legal yes waits, named with why. Every AI employee
+  carries the same line in `VETERAN_STANDARD` (`src/shared/registry/aiEmployeePersonas.ts`).
 - Keep changes minimal and scoped. Record what each change built in `IMPLEMENTATION_LEDGER.md`.
 - Record canon deviations as ADRs in `ARCHITECTURAL_DECISIONS.md` (canon stays frozen).
 - Do not add dependencies without checking existing usage first; prefer Node/Worker built-ins.
