@@ -164,13 +164,13 @@ export async function sendViaResend(
 }
 
 /** A send's own key as a tag value: Resend takes letters, digits, "_" and "-" only. */
-const keyTagOf = async (key: string) => (await sha256Hex(key)).slice(0, 32);
+export const keyTagOf = async (key: string) => (await sha256Hex(key)).slice(0, 32);
 
 export type SentLookup = "found" | "not_found" | "unknown";
 
 /** Newest first, 100 a page. */
 const LOOK_PAGES = 20;
-/** More mail than this in the minutes looked at is not read one by one: the answer is "unknown". */
+/** More mail than this to the addressee in the minutes looked at is not read one by one: the answer is "unknown". */
 const LOOK_READS = 40;
 /** Our clock and the provider's differ a little. */
 const LOOK_SKEW_MS = 2 * 60_000;
@@ -180,7 +180,8 @@ const providerTime = (at: unknown) => Date.parse(String(at).replace(" ", "T").re
 /**
  * Whether Resend took the mail sent under `idempotencyKey` between `from` and `until`. READ ONLY: it sends nothing.
  * The list carries no tags and takes no filter, so each email of those minutes is read for the tag.
- * "not_found" only once the list has been read back past `from` without it; anything unread is "unknown".
+ * "found" whenever one of them carries the tag, also when the list ends first. "not_found" only once the list
+ * has been read back past `from` without it; anything unread is "unknown".
  */
 export async function lookForSent(
   env: Env,
@@ -191,43 +192,53 @@ export async function lookForSent(
   const since = Date.parse(mail.from) - LOOK_SKEW_MS;
   const until = Date.parse(mail.until);
   if (Number.isNaN(since) || Number.isNaN(until)) return "unknown";
-  const read = async <T>(path: string): Promise<T> => {
-    const res = await fetchImpl(`${RESEND_ENDPOINT}${path}`, {
+  const get = (path: string) =>
+    fetchImpl(`${RESEND_ENDPOINT}${path}`, {
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}` },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+  const read = async <T>(path: string): Promise<T> => {
+    let res = await get(path);
+    // The request limit is shared with the firm's own sends (resend.com/docs/api-reference/rate-limit): wait once, as told.
+    if (res.status === 429) {
+      await new Promise((done) => setTimeout(done, Math.min(Number(res.headers.get("retry-after") ?? 1), 2) * 1000));
+      res = await get(path);
+    }
     if (!res.ok) throw new Error(`resend read failed (HTTP ${res.status})`);
     return (await res.json()) as T;
   };
   try {
     const tag = await keyTagOf(mail.idempotencyKey);
-    const near: { id: string; theirs: boolean }[] = [];
+    const theirs: string[] = [];
     let after = "";
     let newer = Number.POSITIVE_INFINITY;
+    // Whether the list was read back to before the window: without that, a missing tag proves nothing.
+    let older = false;
     for (let page = 0; page < LOOK_PAGES; page++) {
       const list = await read<{ data?: { id: string; to?: string[]; created_at?: string }[]; has_more?: boolean }>(`?limit=100${after}`);
-      if (!list.data?.length) return "unknown";
+      if (!list.data?.length) break;
       for (const row of list.data) {
         const at = providerTime(row.created_at);
         // Out of order or undated: "older than the window" would prove nothing.
         if (Number.isNaN(at) || at > newer) return "unknown";
         newer = at;
         if (at >= since) {
-          if (at <= until) near.push({ id: row.id, theirs: (row.to ?? []).some((a) => a.toLowerCase().includes(mail.to.toLowerCase())) });
+          // Only the addressee's own mail is read: a newsletter going out in those minutes is not.
+          if (at <= until && (row.to ?? []).some((a) => a.toLowerCase().includes(mail.to.toLowerCase()))) theirs.push(row.id);
           continue;
         }
-        if (near.length > LOOK_READS) return "unknown";
-        // The addressee's own mail first; the rest too, because an address can be rewritten on the way out.
-        for (const one of near.sort((a, b) => Number(b.theirs) - Number(a.theirs))) {
-          const full = await read<{ tags?: { name: string; value: string }[] }>(`/${encodeURIComponent(one.id)}`);
-          if (full.tags?.some((t) => t.name === "key" && t.value === tag)) return "found";
-        }
-        return "not_found";
+        older = true;
+        break;
       }
-      if (!list.has_more) return "unknown";
+      if (older || !list.has_more) break;
       after = `&after=${encodeURIComponent(list.data[list.data.length - 1]!.id)}`;
     }
-    return "unknown";
+    if (theirs.length > LOOK_READS) return "unknown";
+    for (const id of theirs) {
+      const full = await read<{ tags?: { name: string; value: string }[] }>(`/${encodeURIComponent(id)}`);
+      if (full.tags?.some((t) => t.name === "key" && t.value === tag)) return "found";
+    }
+    return older ? "not_found" : "unknown";
   } catch {
     return "unknown";
   }

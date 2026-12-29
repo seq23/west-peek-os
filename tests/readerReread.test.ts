@@ -2,6 +2,7 @@ import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
+import { keyTagOf, lookForSent } from "../src/worker/effects/resendClient";
 import { keepDoorRead, PARTNER_READERS, raiseUnacknowledgedMail, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { readInbound } from "../src/worker/services/inboundRead";
 import { ownerAskRefusal, setOwnerAskReader } from "../src/worker/services/ownerAsk";
@@ -457,6 +458,29 @@ describe("a Got it that was started and never reported back", () => {
     expect(counts).toEqual(all.map(() => 1));
   });
 
+  it("one whose email arrived more than seven days ago is still reported", async () => {
+    const inm = await stuckRow("old");
+    await env.WP_OS_DB.prepare("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1").bind(inm, new Date(Date.now() - 30 * 86_400_000).toISOString()).run();
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { providerDown = "no"; }
+    expect(await told(inm, "%never reported back")).toBe(1);
+  });
+
+  it("is not marked not sent while the notice cannot be written", async () => {
+    const inm = await stuckRow("nonotice");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run("CREATE TRIGGER notice_down BEFORE INSERT ON notification WHEN NEW.dedupe_key LIKE 'partner_email_got_it_stuck:%' BEGIN SELECT RAISE(ABORT, 'down'); END");
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+      expect((await row(inm))!.state, "nobody told, so nothing marked").toBe("CLAIMED");
+    } finally { await run("DROP TRIGGER notice_down"); }
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await told(inm, "%most likely did not go")).toBe(1);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
+  });
+
   it("a provider that cannot be read leaves it open and says nobody knows", async () => {
     const inm = await stuckRow("unreadable");
     const before = gotIts();
@@ -467,6 +491,47 @@ describe("a Got it that was started and never reported back", () => {
     expect(await told(inm, "%never reported back")).toBe(1);
     expect((await row(inm))!.state).toBe("CLAIMED");
     expect(gotIts()).toBe(before);
+  });
+});
+
+describe("asking the mail provider whether a send went", () => {
+  const KEY = "got_it:asked";
+  const at = new Date("2026-12-29T12:00:00Z");
+  const theirsAndOthers = async (theirs: number, others: number, tagged: boolean, first: number[] = [], olderMail = true) => {
+    const tags = [{ name: "key", value: await keyTagOf(KEY) }];
+    const mail = (id: string, to: string) => ({ id, to: [to], created_at: at.toISOString() });
+    const list = [
+      ...Array.from({ length: others }, (_, i) => mail(`other${i}`, `reader${i}@example.com`)),
+      ...Array.from({ length: theirs }, (_, i) => mail(`theirs${i}`, SCOOTER)),
+      ...(olderMail ? [{ id: "seed", to: [SCOOTER], created_at: "2020-01-01 00:00:00+00" }] : []),
+    ];
+    const fake = (async (url: string) => {
+      const status = first.shift();
+      if (status) return new Response("{}", { status, headers: { "retry-after": "0" } });
+      const id = /\/emails\/([^/?]+)$/.exec(url)?.[1];
+      return new Response(JSON.stringify(id ? { tags: tagged && id === `theirs${theirs - 1}` ? tags : [] } : { data: list, has_more: false }));
+    }) as typeof fetch;
+    return lookForSent(env, { idempotencyKey: KEY, to: SCOOTER, from: at.toISOString(), until: new Date(at.getTime() + 60_000).toISOString() }, fake);
+  };
+
+  it("answers through a burst of mail to other people", async () => {
+    expect(await theirsAndOthers(1, 60, true)).toBe("found");
+    expect(await theirsAndOthers(1, 60, false)).toBe("not_found");
+  });
+
+  it("reads up to forty of the addressee's own, and past that says unknown", async () => {
+    expect(await theirsAndOthers(40, 0, true)).toBe("found");
+    expect(await theirsAndOthers(41, 0, true)).toBe("unknown");
+  });
+
+  it("confirms a send when the list ends inside those minutes, and without the tag says unknown", async () => {
+    expect(await theirsAndOthers(1, 0, true, [], false)).toBe("found");
+    expect(await theirsAndOthers(1, 0, false, [], false)).toBe("unknown");
+  });
+
+  it("waits once when told to slow down", async () => {
+    expect(await theirsAndOthers(1, 0, true, [429])).toBe("found");
+    expect(await theirsAndOthers(1, 0, true, [429, 429])).toBe("unknown");
   });
 });
 

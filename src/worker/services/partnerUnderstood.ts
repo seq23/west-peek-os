@@ -313,10 +313,10 @@ const NEXT_READ_AT = `${WAITING_FOR_READER}: next=`.length + 1;
 export const READ_LEASE_MINUTES = 20;
 /** The row while the Got it is on the wire: never read again, since a second read could send a second one. */
 const SENDING = "sending the Got it since ";
-/** Where the send's start time begins in that note, for SQL (1-based). */
 const gotItKey = (messageId: string): string => `got_it:${messageId}`;
 /** Ends a sending note whose send carried its key to the mail provider, so the provider can be asked about it. */
 const KEYED = " (keyed)";
+/** Where the send's start time begins in that note, for SQL (1-based). */
 const SENT_AT = SENDING.length + 1;
 
 interface Waiting {
@@ -1619,14 +1619,14 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
       raised += 1;
     }
     // 5 · STOPPED WHILE THE GOT IT WAS GOING (29 Dec 2026, review of #937). Never read or sent again. THE MAIL PROVIDER IS
-    // ASKED FIRST (29 Dec 2026, review of #944): it has it → sent; it has no such email → she is told it did not go; it
+    // ASKED FIRST (29 Dec 2026, review of #944): it has it → sent; it has no such email → she is told it most likely did not go; it
     // cannot say → the row stays open and she is told nobody knows. A note with no start time or no key predates both.
     const stuck = (await env.WP_OS_DB.prepare(
       `SELECT m.id, u.work_card_id, u.partner_email, u.firm_scope, u.detail, m.from_address, m.subject FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
-        WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1 AND m.received_at >= ?2
+        WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1
           AND NOT ${told("partner_email_got_it_stuck:", "m.id")}
         ORDER BY m.received_at LIMIT 10`,
-    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string; partner_email: string; firm_scope: string; detail: string; from_address: string; subject: string }>()).results ?? [];
+    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString()).all<{ id: string; work_card_id: string; partner_email: string; firm_scope: string; detail: string; from_address: string; subject: string }>()).results ?? [];
     for (const m of stuck) {
       const since = m.detail.slice(SENDING.length, SENDING.length + 24);
       const look = m.detail.endsWith(KEYED)
@@ -1639,11 +1639,13 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
       }
       await raiseUnreadMail(env, {
         dedupeKey: `partner_email_got_it_stuck:${m.id}`,
-        title: look === "not_found" ? 'A "Got it" to a partner did not go' : 'A "Got it" to a partner was started and never reported back',
-        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. ${look === "not_found" ? 'The mail provider has no record of the "Got it", so it did not go.' : 'The "Got it" may or may not have gone.'} It is not sent again.`,
+        title: look === "not_found" ? 'A "Got it" to a partner most likely did not go' : 'A "Got it" to a partner was started and never reported back',
+        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. ${look === "not_found" ? 'The mail provider has no record of the "Got it", so it most likely did not go.' : 'The "Got it" may or may not have gone.'} It is not sent again.`,
         objectId: m.id,
       });
       // Told first, marked second: a stop between the two leaves the row open, never marked with nobody told.
+      // Raising never throws, so the notice is read back: none there means nothing is marked and the next sweep raises it.
+      if (!(await env.WP_OS_DB.prepare(`SELECT 1 AS y WHERE ${told("partner_email_got_it_stuck:", "?1")}`).bind(m.id).first())) continue;
       if (look === "not_found") await settle(env, m.id, "NOT_SENT", null, 0, "the mail provider has no record of it");
       raised += 1;
     }
