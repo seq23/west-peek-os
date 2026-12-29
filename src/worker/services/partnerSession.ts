@@ -602,6 +602,30 @@ async function holdSessionWait(env: Env, cardId: string, wait: NonNullable<Sessi
   return { finished: false, blocked: false, progressed: true, held: true, waitUntil: wait.until, detail };
 }
 
+/** Only waits tied to this turn's recorded preview hand-off can use the watched card as proof. */
+async function followPreviewWait(env: Env, card: SessionCard, row: PartnerSessionRow, report: SavedSessionReport, now: Date, refundRunId?: string): Promise<SessionOutcome | null> {
+  const asks = report.asks ?? [];
+  const left = unfinishedAsks(asks);
+  const previewWait = left[0]?.wait;
+  if (!previewWait?.card_id || !left.every((ask) => ask.status === "WAITING" && ask.wait?.card_id === previewWait.card_id)) return null;
+  const { watchedPreviewCard } = await import("./webPropertyChange");
+  const target = await watchedPreviewCard(env, card.id);
+  if (target?.id !== previewWait.card_id) return null;
+  if (target.state === "DONE") {
+    const completed = asks.map((ask) => left.includes(ask)
+      ? { ...ask, status: "DONE" as const, wait: undefined, why: "The watched preview card is done." }
+      : ask);
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1")
+      .bind(card.id, JSON.stringify({ ...report, asks: completed })).run();
+    return finish(env, card, row, report.reply, completed, now);
+  }
+  if (target.state !== "BLOCKED" || target.block_reason !== "a_question_for_you") return null;
+  const wait = refundRunId ? null : await env.WP_OS_DB.prepare("SELECT waiting_until FROM work_card WHERE id = ?1")
+    .bind(card.id).first<string>("waiting_until");
+  const until = wait && wait > now.toISOString() ? wait : new Date(now.getTime() + 86_400_000).toISOString();
+  return holdSessionWait(env, card.id, { who: previewWait.who, until }, refundRunId);
+}
+
 /** The sweep's runner for a PARTNER_SESSION card. Never calls a model: it parks, holds, or reads what came back. */
 export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, now: Date = new Date()): Promise<SessionOutcome> {
   if (await operatingStopped(env)) {
@@ -632,6 +656,8 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     if (run && row.applied_run_id === run.id) {
       row = await freshAfterSendBack(env, card.id, row);
       const report = savedSessionReport(row);
+      const preview = report.status === "ok" ? await followPreviewWait(env, card, row, report, now) : null;
+      if (preview) return preview;
       const asks = report.status === "failed" ? [] : report.asks ?? [];
       const wait = nextSessionWait(asks);
       const going = asks.some((a) => a.status === "IN_PROGRESS");
@@ -1032,6 +1058,8 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     if (parked.parked) return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 6 * 60_000).toISOString(), detail: "Queued to continue the open requests." };
   }
   if (wait && !going.length) {
+    const preview = await followPreviewWait(env, card, row, report, now, run.id);
+    if (preview) return preview;
     return holdSessionWait(env, card.id, wait, Date.parse(wait.until) - now.getTime() >= WAIT_REFUND_MIN_MS ? run.id : undefined);
   }
   if (wait) return { finished: false, blocked: false, progressed: true, held: true, detail: "Waiting to queue the runnable requests." };
@@ -1175,9 +1203,9 @@ async function finish(env: Env, card: SessionCard, row: PartnerSessionRow, reply
   const cardId = card.id;
   const source = row.source;
   // A turn watching a partner wait never closes while the partner still has not answered (26 Dec 2026).
-  const { watchedPartnerWait } = await import("./webPropertyChange");
-  const waiting = await watchedPartnerWait(env, cardId);
-  if (waiting) {
+  const { watchedPreviewCard } = await import("./webPropertyChange");
+  const waiting = await watchedPreviewCard(env, cardId);
+  if (waiting?.state === "BLOCKED" && waiting.block_reason === "a_question_for_you") {
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + 24 * 3600_000).toISOString(), detail: `Still watching: ${waiting.asked} has not replied on "${waiting.title}". This turn closes only when they reply or the change is live.` };
   }
   await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE', next_action = NULL, waiting_until = NULL, waiting_for = NULL WHERE id = ?1").bind(cardId).run();

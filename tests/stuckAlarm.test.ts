@@ -557,6 +557,35 @@ describe("the developer alarm waits for the chiefs", () => {
     for (const c of [...cards, running]) expect(await chiefs(c.id), c.title).toEqual([]);
   });
 
+  it("holds a preview-only wait for a day without spending a run and closes on completion", async () => {
+    const watched = await blocked("Sample preview");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_reason = 'a_question_for_you' WHERE id = ?1").bind(watched.id).run();
+    const target = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(watched.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    await handStuckToChief(env, { ...target, requested_by_email: scooter }, {
+      employee: "Wyatt", why: "preview sent", detail: "", refusal: null, partnerWait: "Fixture partner",
+    }, at(30_000));
+    const turnId = (await handed(watched.id))[0]!.turn!;
+    const step = async (now: Date) => runPartnerSessionCard(env,
+      (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(turnId).first<Parameters<typeof runPartnerSessionCard>[1]>())!, now);
+    const report = { phase: "SESSION", status: "ok", asks: [{
+      words: "Wait for the preview answer", status: "WAITING", why: "The preview checks passed.",
+      wait: { who: "Fixture partner", until: at(HOUR + 120_000).toISOString(), card_id: watched.id },
+    }] };
+    await env.WP_OS_DB.prepare(`INSERT INTO subscription_seat_run
+      (id, seat, purpose, prompt, work_card_id, run_kind, status, output_text)
+      VALUES ('ssr_preview_wait', 'CLAUDE_CODE', 'build', 'x', ?1, 'LOCAL_JOB', 'REPORTED', ?2)`).bind(turnId, JSON.stringify(report)).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id = 'ssr_preview_wait', run_count = 1 WHERE work_card_id = ?1").bind(turnId).run();
+
+    const until = at(25 * HOUR).toISOString();
+    for (const now of [at(HOUR), at(HOUR + 6 * 60_000)]) {
+      expect(await step(now)).toMatchObject({ finished: false, blocked: false, held: true, waitUntil: until });
+      expect(await env.WP_OS_DB.prepare("SELECT run_count FROM partner_session WHERE work_card_id = ?1").bind(turnId).first()).toEqual({ run_count: 0 });
+    }
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(watched.id).run();
+    expect(await step(at(25 * HOUR))).toMatchObject({ finished: true, blocked: false });
+    expect(await env.WP_OS_DB.prepare("SELECT count(*) AS n FROM subscription_seat_run WHERE work_card_id = ?1").bind(turnId).first()).toEqual({ n: 1 });
+  });
+
   it("a chief's watch turn cannot close while the partner has not answered, and each new ring wakes it", async () => {
     const c = await blocked("Top Barz menu page");
     const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;

@@ -714,7 +714,7 @@ export interface SessionAsk {
   /** A QUESTION's likely readings, two or three, each one the partner could answer with. */
   options: string[];
   /** A third-party dependency and the UTC time to check it again. */
-  wait?: { who: string; until: string };
+  wait?: { who: string; until: string; card_id?: string };
   /** The briefing request that failed on this ask (scripts/chiefs/briefing.mjs settleBriefings); its own email names why. */
   failed_briefing?: string;
   /** Set by the system only (never read from a report): closed for good, so it does not keep the card open. */
@@ -755,12 +755,13 @@ export const SESSION_WAIT_MAX_MS = 14 * 86_400_000;
 
 export function readSessionWait(value: unknown): SessionAsk["wait"] {
   if (!value || typeof value !== "object") return;
-  const { who, until } = value as Record<string, unknown>;
+  const { who, until, card_id } = value as Record<string, unknown>;
   if (typeof who !== "string" || !who.trim() || typeof until !== "string") return;
   const time = new Date(until);
   if (!Number.isFinite(time.getTime()) || time.toISOString() !== until) return;
   const latest = Date.now() + SESSION_WAIT_MAX_MS;
-  return { who: who.trim().slice(0, 300), until: time.getTime() > latest ? new Date(latest).toISOString() : until };
+  return { who: who.trim().slice(0, 300), until: time.getTime() > latest ? new Date(latest).toISOString() : until,
+    ...(typeof card_id === "string" && card_id.length <= 100 && card_id ? { card_id } : {}) };
 }
 
 export function readPartnerSessionReport(text: string | null | undefined): { report: PartnerSessionReport | null; problem: string | null } {
