@@ -1,7 +1,9 @@
 import type { Env } from "../env";
 import { markActionSubject } from "../../shared/email/partnerAction";
-import { applyPreviewBoundary, attachmentsBytes, defuseTriggers, OUTBOUND_ATTACHMENTS_MAX_BYTES } from "./emailTransport";
+import { applyPreviewBoundary, attachmentsBytes, defuseTriggers, isPreviewEnv, OUTBOUND_ATTACHMENTS_MAX_BYTES } from "./emailTransport";
 import type { EmailPayload, EmailSendResult } from "./emailTransport";
+import { isCloudflareEmailEnabled } from "./cloudflareEmailClient";
+import { sha256Hex } from "../../shared/tlc/sponsorSheet";
 
 /**
  * Resend transport for the `email.send` external effect (P33).
@@ -99,6 +101,9 @@ export async function sendViaResend(
   const text = defuseTriggers(payload.text);
   const html = payload.html ? defuseTriggers(payload.html) : null;
 
+  // A send that errors is looked up at the provider by this tag before anything is marked (lookForSent).
+  const tags = payload.idempotencyKey ? [{ name: "key", value: await keyTagOf(payload.idempotencyKey) }] : null;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -124,6 +129,7 @@ export async function sendViaResend(
         ...(payload.attachments && payload.attachments.length > 0
           ? { attachments: payload.attachments.map((a) => ({ filename: a.filename, content: a.content, ...(a.contentType ? { content_type: a.contentType } : {}) })) }
           : {}),
+        ...(tags ? { tags } : {}),
       }),
       signal: controller.signal,
     }).catch((err: unknown) => {
@@ -154,5 +160,83 @@ export async function sendViaResend(
     };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** A send's own key as a tag value: Resend takes letters, digits, "_" and "-" only. */
+export const keyTagOf = async (key: string) => (await sha256Hex(key)).slice(0, 32);
+
+export type SentLookup = "found" | "not_found" | "unknown";
+
+/** Newest first, 100 a page. */
+const LOOK_PAGES = 20;
+/** More mail than this to the addressee in the minutes looked at is not read one by one: the answer is "unknown". */
+const LOOK_READS = 40;
+/** Our clock and the provider's differ a little. */
+const LOOK_SKEW_MS = 2 * 60_000;
+/** The provider writes "2026-04-03 22:13:42.674981+00". */
+const providerTime = (at: unknown) => Date.parse(String(at).replace(" ", "T").replace(/\+00$/, "+00:00"));
+
+/**
+ * Whether Resend took the mail sent under `idempotencyKey` between `from` and `until`. READ ONLY: it sends nothing.
+ * The list carries no tags and takes no filter, so each email of those minutes is read for the tag.
+ * "found" whenever one of them carries the tag, also when the list ends first. "not_found" only once the list
+ * has been read back past `from` without it; anything unread is "unknown".
+ */
+export async function lookForSent(
+  env: Env,
+  mail: { idempotencyKey: string; to: string; from: string; until: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<SentLookup> {
+  if (isPreviewEnv(env) || !env.RESEND_API_KEY || isCloudflareEmailEnabled(env)) return "unknown";
+  const since = Date.parse(mail.from) - LOOK_SKEW_MS;
+  const until = Date.parse(mail.until);
+  if (Number.isNaN(since) || Number.isNaN(until)) return "unknown";
+  const get = (path: string) =>
+    fetchImpl(`${RESEND_ENDPOINT}${path}`, {
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  const read = async <T>(path: string): Promise<T> => {
+    let res = await get(path);
+    // The request limit is shared with the firm's own sends (resend.com/docs/api-reference/rate-limit): wait once, as told.
+    if (res.status === 429) {
+      await new Promise((done) => setTimeout(done, Math.min(Number(res.headers.get("retry-after") ?? 1), 2) * 1000));
+      res = await get(path);
+    }
+    if (!res.ok) throw new Error(`resend read failed (HTTP ${res.status})`);
+    return (await res.json()) as T;
+  };
+  try {
+    const tag = await keyTagOf(mail.idempotencyKey);
+    const theirs: string[] = [];
+    let after = "";
+    let newer = Number.POSITIVE_INFINITY;
+    // Whether the list was read back to before the window: without that, a missing tag proves nothing.
+    let older = false;
+    for (let page = 0; page < LOOK_PAGES; page++) {
+      const list = await read<{ data?: { id: string; to?: string[]; created_at?: string }[]; has_more?: boolean }>(`?limit=100${after}`);
+      if (!list.data?.length) break;
+      for (const row of list.data) {
+        const at = providerTime(row.created_at);
+        // Out of order or undated: "older than the window" would prove nothing.
+        if (Number.isNaN(at) || at > newer) return "unknown";
+        newer = at;
+        // The page is read to its end: an oldest-first list shows its order only after the first older row.
+        if (at < since) older = true;
+        // Only the addressee's own mail is read: a newsletter going out in those minutes is not.
+        else if (at <= until && (row.to ?? []).some((a) => a.toLowerCase().includes(mail.to.toLowerCase()))) theirs.push(row.id);
+      }
+      if (older || !list.has_more) break;
+      after = `&after=${encodeURIComponent(list.data[list.data.length - 1]!.id)}`;
+    }
+    if (theirs.length > LOOK_READS) return "unknown";
+    for (const id of theirs) {
+      const full = await read<{ tags?: { name: string; value: string }[] }>(`/${encodeURIComponent(id)}`);
+      if (full.tags?.some((t) => t.name === "key" && t.value === tag)) return "found";
+    }
+    return older ? "not_found" : "unknown";
+  } catch {
+    return "unknown";
   }
 }
