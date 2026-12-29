@@ -436,7 +436,7 @@ describe("a Got it that was started and never reported back", () => {
   const after = (start: number, minutes: number) => new Date(start + minutes * 60_000);
   async function stuckRow(label: string): Promise<string> {
     const card = await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM inbound_message WHERE work_card_id IS NOT NULL LIMIT 1").first<{ id: string }>();
-    const inm = await partnerEmail(label, WORDS, card!.id);
+    const inm = await partnerEmail(label, WORDS, card?.id);
     await env.WP_OS_DB.prepare(
       `INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, detail, firm_scope, created_at)
        SELECT id, work_card_id, ?2, 'CLAIMED', ?3, firm_scope, ?4 FROM inbound_message WHERE id = ?1`,
