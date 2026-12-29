@@ -171,10 +171,11 @@ export async function companyKnowledge(env: Env, title: string, cardId?: string)
   }
   // THE DECK IS FOUND BY THE COMPANY OR BY THE CARD. An oversize email queues its deck against the
   // routing card it opened and against whatever company the subject named; either link is enough.
+  // The newest deck speaks, not the last one tried: a retry of an older deck must not hide a newer one that was read.
   const reading = await env.WP_OS_DB.prepare(
     `SELECT filename, state, applied_json, detail, read_at FROM pending_deck
       WHERE (state IN ('READ', 'FAILED') OR read_at IS NOT NULL) AND (company_id = ?1 OR work_card_id = ?2)
-      ORDER BY read_at DESC LIMIT 1`,
+      ORDER BY created_at DESC, read_at DESC LIMIT 1`,
   )
     .bind(company?.id ?? "", cardId ?? "")
     .first<{ filename: string; state: string; applied_json: string | null; detail: string | null; read_at: string | null }>();

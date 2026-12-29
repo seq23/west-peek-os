@@ -97,6 +97,16 @@ describe("a deck no model finished reading", () => {
       website: "https://example.com",
     });
   });
+
+  it("still failing, never hides a newer deck that was read", async () => {
+    await queue("older", new Date(Date.now() - 3_600_000).toISOString());
+    read.mockResolvedValueOnce(NO_MODEL);
+    await runDeckReading(env);
+    await queue("newer");
+    read.mockResolvedValueOnce({ ok: true, reading: READING }).mockResolvedValueOnce(NO_MODEL);
+    expect(await runDeckReading(env)).toMatchObject({ read: 1, retrying: 1 });
+    expect((await companyKnowledge(env, "Deck: Example Co", "card")).join("\n")).not.toMatch(/could NOT be read/);
+  });
 });
 
 describe("a deck whose file is the trouble", () => {
