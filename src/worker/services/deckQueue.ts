@@ -70,6 +70,13 @@ const DECKS_PER_RUN = 8;
  */
 const RUN_BUDGET_MS = 120_000;
 
+/*
+ * A READ NO MODEL FINISHED IS TRIED AGAIN ON LATER RUNS, FOR THIS LONG AFTER THE DECK ARRIVED (29 Dec 2026).
+ * Every such failure used to be FAILED at once, and nothing ever selects a FAILED deck: one day with no model that
+ * could open a PDF left seven decks unread for good. A deck still unread after this is FAILED with the last reason.
+ */
+const RETRY_FOR_MS = 7 * 86_400_000;
+
 const FILLABLE = ["sector", "one_liner", "website"] as const;
 
 
@@ -158,10 +165,10 @@ async function handOffToAnalyst(env: Env, deck: { id: string; work_card_id: stri
 /** The hand-off, reachable for a test that has no model to read a deck with. */
 export const __handOffToAnalystForTests = handOffToAnalyst;
 
-export async function runDeckReading(env: Env): Promise<{ read: number; failed: number; skipped: number; deferred: number }> {
+export async function runDeckReading(env: Env): Promise<{ read: number; failed: number; skipped: number; deferred: number; retrying: number }> {
   // No bucket means nothing can be read, and saying "no decks waiting" would be a lie about a
   // configuration problem rather than about the queue.
-  if (!env.WP_OS_DOCUMENTS) return { read: 0, failed: 0, skipped: -1, deferred: 0 };
+  if (!env.WP_OS_DOCUMENTS) return { read: 0, failed: 0, skipped: -1, deferred: 0, retrying: 0 };
 
   /*
    * ONLY DECKS THAT HAVE A COMPANY TO FILL. A deck can arrive before its company exists — the EMAIL
@@ -186,16 +193,19 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
    * `resolveCompany` below opens the `.eml`, reads subject AND body, and routes on what it finds.
    */
   const pending = await env.WP_OS_DB.prepare(
-    `SELECT id, company_id, filename, object_key, work_card_id
+    // On a PENDING row `read_at` is the last try that no model finished: a deck never tried goes first, so decks
+    // waiting on a retry can never fill the run and keep a new one out.
+    `SELECT id, company_id, filename, object_key, work_card_id, created_at
        FROM pending_deck WHERE state = 'PENDING'
-        ORDER BY company_id IS NULL, created_at ASC LIMIT ?1`,
+        ORDER BY read_at IS NOT NULL, company_id IS NULL, read_at ASC, created_at ASC LIMIT ?1`,
   )
     .bind(DECKS_PER_RUN)
-    .all<{ id: string; company_id: string | null; filename: string; object_key: string; work_card_id: string | null }>();
+    .all<{ id: string; company_id: string | null; filename: string; object_key: string; work_card_id: string | null; created_at: string }>();
 
 
   let read = 0;
   let failed = 0;
+  let retrying = 0;
   const startedAt = Date.now();
   /*
    * Decks the run chose not to start, because it ran out of wall clock rather than out of work.
@@ -360,6 +370,16 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
       { dataBase64, label: deck.filename, mediaType: "application/pdf" },
     );
     if (!reading.ok) {
+      if (reading.retry && Date.now() - Date.parse(deck.created_at) < RETRY_FOR_MS) {
+        retrying += 1;
+        // Still PENDING, so the next run takes it and the `deck_intake` check keeps saying it is unread.
+        await env.WP_OS_DB.prepare(
+          "UPDATE pending_deck SET detail = ?2, read_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+        )
+          .bind(deck.id, reading.detail.slice(0, 500))
+          .run();
+        continue;
+      }
       await fail(reading.detail);
       continue;
     }
@@ -521,5 +541,5 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
     read += 1;
   }
 
-  return { read, failed, skipped, deferred };
+  return { read, failed, skipped, deferred, retrying };
 }

@@ -173,12 +173,12 @@ export async function companyKnowledge(env: Env, title: string, cardId?: string)
   // routing card it opened and against whatever company the subject named; either link is enough.
   const reading = await env.WP_OS_DB.prepare(
     `SELECT filename, state, applied_json, detail, read_at FROM pending_deck
-      WHERE state IN ('READ', 'FAILED') AND (company_id = ?1 OR work_card_id = ?2)
+      WHERE (state IN ('READ', 'FAILED') OR read_at IS NOT NULL) AND (company_id = ?1 OR work_card_id = ?2)
       ORDER BY read_at DESC LIMIT 1`,
   )
     .bind(company?.id ?? "", cardId ?? "")
     .first<{ filename: string; state: string; applied_json: string | null; detail: string | null; read_at: string | null }>();
-  if (reading?.state === "FAILED") {
+  if (reading && reading.state !== "READ") {
     // "nobody read the deck" is a different fact from "the deck said nothing" — say which.
     out.push(`Their deck (${reading.filename}) arrived but could NOT be read: ${reading.detail ?? "no reason recorded"}. Work from what else you can find and say the deck is unread.`);
   } else if (reading?.applied_json) {
@@ -215,7 +215,8 @@ async function companyForTitle(env: Env, title: string): Promise<CompanyForTitle
 export async function deckStillBeingRead(env: Env, title: string, cardId: string): Promise<{ filename: string } | null> {
   const company = await companyForTitle(env, title);
   return env.WP_OS_DB.prepare(
-    "SELECT filename FROM pending_deck WHERE state = 'PENDING' AND (company_id = ?1 OR work_card_id = ?2) LIMIT 1",
+    // A deck already tried and waiting for a retry holds nothing up: the card is worked, told the deck is unread.
+    "SELECT filename FROM pending_deck WHERE state = 'PENDING' AND read_at IS NULL AND (company_id = ?1 OR work_card_id = ?2) LIMIT 1",
   )
     .bind(company?.id ?? "", cardId)
     .first<{ filename: string }>();
