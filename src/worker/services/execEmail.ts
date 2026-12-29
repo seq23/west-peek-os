@@ -616,6 +616,8 @@ export async function sendPartnersLetter(
     attachments?: readonly EmailAttachment[];
     /** Mandatory hard gate when this partner letter asks to approve an external outbound email. */
     externalEmailApproval?: ExternalEmailApprovalSpec | null;
+    /** Called just before the mail is handed to the mail service: a throw before this means nothing left. */
+    leaving?: () => void;
   },
 ): Promise<PartnerEmailOutcome & { recipients: string[] }> {
   if (input.externalEmailApproval) {
@@ -665,6 +667,7 @@ export async function sendPartnersLetter(
       ?? (input.replyOnThread
         ? { References: `${threadReference(input.replyOnThread)} ${thread.headers.References}`, "In-Reply-To": threadReference(input.replyOnThread) }
         : thread.headers);
+    input.leaving?.();
     result = await transport(env, { to: gate.to, subject: input.subject, text: input.text.trim(), html: plainHtml(input.text), from: sender.from, headers, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
   } catch (err) {
     // As in sendPartnerEmail: a send that broke part way may have arrived, so the caller must not send it again.

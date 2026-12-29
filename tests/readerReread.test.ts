@@ -2,7 +2,7 @@ import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { keepDoorRead, PARTNER_READERS, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
+import { keepDoorRead, PARTNER_READERS, raiseUnacknowledgedMail, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { readInbound } from "../src/worker/services/inboundRead";
 import { ownerAskRefusal, setOwnerAskReader } from "../src/worker/services/ownerAsk";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
@@ -352,6 +352,30 @@ describe("a read that stops or throws half way is read again, and only once", ()
     expect(await asks(), "each ask is kept once").toEqual([1, 2]);
     expect(await logged(), "what it did the first time is not done again").toBe(1);
     expect(gotIts()).toBe(before + 1);
+  });
+
+  it("a stop while the Got it is on the wire is raised once after the lease, and never sent again", async () => {
+    const inm = await partnerEmail("stopsend");
+    const start = Date.now();
+    const raised = async () => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE '%never reported back'").bind(inm).first<{ n: number }>())!.n;
+    let onWire!: () => void;
+    const reached = new Promise<void>((r) => { onWire = r; });
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async () => { onWire(); return new Promise<never>(() => {}); });
+    try {
+      void sendUnderstoodReplies(env, after(start, 0), [answering(() => CAN).reader]);
+      await reached;
+    } finally { vi.stubGlobal("fetch", usual); }
+    await raiseUnacknowledgedMail(env, after(start, 10));
+    expect(await raised(), "a send still within its lease is left alone").toBe(0);
+    await raiseUnacknowledgedMail(env, after(start, 21));
+    await raiseUnacknowledgedMail(env, after(start, 22));
+    expect(await raised()).toBe(1);
+    const before = gotIts();
+    const next = answering(() => CAN);
+    await sendUnderstoodReplies(env, after(start, 25), [next.reader]);
+    expect(next.calls()).toBe(0);
+    expect(gotIts()).toBe(before);
   });
 
   it("a throw once the Got it is on the wire never sends a second one", async () => {
