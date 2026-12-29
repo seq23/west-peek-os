@@ -81,6 +81,22 @@ describe("a deck no model finished reading", () => {
     await runDeckReading(env);
     expect((await row("new"))!.state).toBe("READ");
   });
+
+  it("read late, never replaces what a newer deck said, and still fills what is empty", async () => {
+    await queue("older", new Date(Date.now() - 3_600_000).toISOString());
+    read.mockResolvedValueOnce(NO_MODEL);
+    await runDeckReading(env);
+    await queue("newer");
+    // The newer deck goes first; the older one is read after it, in the same run.
+    read
+      .mockResolvedValueOnce({ ok: true, reading: { ...READING, sector: "Fintech" } })
+      .mockResolvedValueOnce({ ok: true, reading: { ...READING, sector: "Climate", website: "https://example.com" } });
+    expect(await runDeckReading(env)).toMatchObject({ read: 2 });
+    expect(await env.WP_OS_DB.prepare("SELECT sector, website FROM canonical_company WHERE id = 'co_x'").first()).toEqual({
+      sector: "Fintech",
+      website: "https://example.com",
+    });
+  });
 });
 
 describe("a deck whose file is the trouble", () => {

@@ -448,6 +448,14 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
       continue;
     }
 
+    // A deck read on a retry can be older than one already read for this company. The newer deck's facts stand; the
+    // older one only fills what is still empty.
+    const newerRead = await env.WP_OS_DB.prepare(
+      "SELECT 1 FROM pending_deck WHERE company_id = ?1 AND state = 'READ' AND created_at > ?2 LIMIT 1",
+    )
+      .bind(companyId, deck.created_at)
+      .first();
+
     const filled: string[] = [];
     const corrected: Array<{ field: string; from: string; to: string }> = [];
     for (const field of FILLABLE) {
@@ -457,6 +465,7 @@ export async function runDeckReading(env: Env): Promise<{ read: number; failed: 
       // Unchanged is neither a fill nor a correction, and reporting it as either would make the
       // event log say a deck did something when it agreed with what was already there.
       if (before === found) continue;
+      if (before && newerRead) continue;
       await env.WP_OS_DB.prepare(`UPDATE canonical_company SET ${field} = ?2 WHERE id = ?1`)
         .bind(companyId, found)
         .run();
