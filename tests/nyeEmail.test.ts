@@ -281,6 +281,14 @@ describe("restarting after a partner looked at a bounce stop", () => {
     expect(new Set(w.state.posts.flatMap((p) => p.to)).size).toBe(1000);
   });
 
+  it("holds the other hosts even when the look file carries its own `t` key", async () => {
+    const { w, ledger } = await stopped();
+    const typed = { ...LOOK, t: "x" };
+    await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: typed })).resolves.toBe(1000);
+    expect(after(w).filter((e) => !e.endsWith("@good.com"))).toEqual([]);
+    expect(ledger.records().filter((r) => r.t === "look").map((r) => r.onlyHost)).toEqual(["good.com"]);
+  });
+
   it("stops again on the ordinary limit, and the same look does not pass it twice", async () => {
     const { w, ledger } = await stopped();
     w.state.outcome = (email) => (number(email) % 20 === 0 ? "bounced" : "delivered");
