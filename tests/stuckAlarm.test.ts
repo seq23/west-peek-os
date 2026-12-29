@@ -7,6 +7,7 @@ import { PARTNER_SESSION_KIND } from "../src/shared/work/localJobs";
 import { handStuckToChief, ringChiefs, sendHeldStuckAlarms, stuckChiefFor, sweepIdentity, sweepOnce, sweepTick } from "../src/worker/services/workSweep";
 import { PARTNERS } from "../src/shared/registry/partners";
 import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal, stuckAlarmEmail } from "../src/shared/work/stuckAlarm";
+import { stopTail } from "../scripts/duties/web-property-change.mjs";
 
 /**
  * Owner, 14 Dec 2026: "if something is stuck we should get an email (well me the developer should get an emaiL)" …
@@ -17,7 +18,35 @@ import { DEVELOPER_ALARM_TO, STUCK_SUBJECT_PREFIX, WAITS_ON_REVIEW, fixedRefusal
 /** What a LAND that only a reviewer can clear reports (scripts/duties/web-property-change.mjs, `landLinesFirst`). */
 const NEEDS_REVIEWER = "LAND failed: NAMED STOP [LAND_NEEDS_REVIEWER] PR #7 is in a review class and waits on a fresh reviewer's PASS (REVIEW_PASS_MISSING), which the builder never signs";
 
+/** What a LAND reports when `~/bin/land` stops on a conflict: the last lines it printed, joined (`landOne`, `landWithTheYes`). */
+const landStop = (happened: string, before = "") =>
+  `LAND failed: ~/bin/land stopped:   expected:      PR #7 to merge cleanly |   what happened: ${happened} |   where to look: gh pr checks 7; gh pr view 7${before && ` |   tried before:  27 Dec 09:00 CT, it stopped with: ${before}`}`;
+const CONFLICTING = "PR #7 is CONFLICTING/DIRTY \u2014 resolve conflicts BY HAND, never with a union script";
+
 describe("fixed refusals are named", () => {
+  it("names a landing refused because the pull request conflicts with main (28 Dec 2026)", () => {
+    const name = "the pull request conflicts with main";
+    expect(fixedRefusal("land stopped: what happened: PR #7 is CONFLICTING/DIRTY, resolve conflicts BY HAND")).toBe(name);
+    expect(fixedRefusal(landStop(CONFLICTING))).toBe(name);
+    expect(fixedRefusal(landStop("PR #7 conflicts with main, so GitHub runs no CI on it. Merge origin/main into the branch, resolve, push, then land 7 again."))).toBe(name);
+    expect(fixedRefusal(NEEDS_REVIEWER), "a review wait keeps its own name").toBe(WAITS_ON_REVIEW);
+  });
+
+  it("keeps the conflict in what the card is told, whatever git and gh wrote to stderr after it (28 Dec 2026)", () => {
+    const stdout = `\nSTOPPED: ${CONFLICTING}\n  expected:      PR #7 to merge cleanly\n  what happened: ${CONFLICTING}\n  where to look: gh pr checks 7; gh pr view 7\n`;
+    const stderr = "From github.com:seq23/site\n * branch main -> FETCH_HEAD\nwarning: one\nwarning: two\n";
+    expect(fixedRefusal(`LAND failed: ${stopTail(stdout, stderr)}`)).toBe("the pull request conflicts with main");
+    expect(stopTail("building\n", "a\nfatal: could not read from remote\n"), "with no named stop, stderr still says why").toBe("building | a | fatal: could not read from remote");
+  });
+
+  it.each([
+    ["GitHub still working out whether it merges", landStop("PR #7 is UNKNOWN/UNKNOWN \u2014 resolve conflicts BY HAND, never with a union script")],
+    ["a conflict already fixed, quoted from an earlier stop", landStop("GitHub did not answer in time, so nothing was checked", CONFLICTING)],
+    ["a conflict a build reports, which the builder can merge", "BUILD failed: https://github.com/example/site/pull/7 conflicts with main, so GitHub runs no checks on it"],
+  ])("keeps its retries: %s", (_what, detail) => {
+    expect(fixedRefusal(detail)).toBeNull();
+  });
+
   it("names the refusals that never change on a retry, and nothing else", () => {
     expect(fixedRefusal("WRONG_TARGET_REPO: the card names seq23/x")).not.toBeNull();
     expect(fixedRefusal("PLAN: repo foo is not checked out and the registry names no GitHub repo")).not.toBeNull();
@@ -153,6 +182,34 @@ describe("the sweep on a fixed refusal", () => {
     await ringChiefs(env, new Date(NOW.getTime() + 300_000), 10);
     const n = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = 'jr_t1' AND event_type = 'job_run.chief_rung' AND json_extract(payload_json, '$.ok') = 1").first<{ n: number }>();
     expect(n?.n).toBe(1);
+  });
+
+  it("a job that keeps failing joins its one open card; once that card is closed, a new stop opens a new one", async () => {
+    const job = await env.WP_OS_DB.prepare("SELECT id FROM scheduled_job ORDER BY id DESC LIMIT 1").first<{ id: string }>();
+    const fail = (id: string, at: number) => env.WP_OS_DB.prepare(
+      "INSERT INTO job_run (id, job_id, idempotency_key, trigger_kind, status, started_at, error, requested_by) VALUES (?1, ?2, ?1, 'SCHEDULED', 'FAILED', ?3, ?4, 'system')",
+    ).bind(id, job!.id, new Date(at).toISOString(), `it broke in ${id}`).run();
+    const cardOf = (run: string) => env.WP_OS_DB.prepare(
+      "SELECT json_extract(payload_json, '$.chief_card') AS card FROM event_record WHERE object_id = ?1 AND event_type = 'job_run.chief_rung'",
+    ).bind(run).first<string>("card");
+    const t0 = NOW.getTime() + 600_000;
+    await fail("jr_rep1", t0);
+    await ringChiefs(env, new Date(t0 + 60_000), 10);
+    await fail("jr_rep2", t0 + 120_000);
+    await ringChiefs(env, new Date(t0 + 180_000), 10);
+    const first = await cardOf("jr_rep1");
+    expect(first).toBeTruthy();
+    expect(await cardOf("jr_rep2")).toBe(first);
+    const again = await env.WP_OS_DB.prepare(
+      "SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = 'work_card.stopped_again'",
+    ).bind(first).all<{ payload_json: string }>();
+    expect(again.results?.map((e) => e.payload_json).join("\n")).toContain("it broke in jr_rep2");
+    await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'DONE' WHERE id = ?1").bind(first).run();
+    await fail("jr_rep3", t0 + 240_000);
+    await ringChiefs(env, new Date(t0 + 300_000), 10);
+    const third = await cardOf("jr_rep3");
+    expect(third).toBeTruthy();
+    expect(third).not.toBe(first);
   });
 
   it("the same block joins the open turn; a block for a new reason opens a new one", async () => {
@@ -329,6 +386,22 @@ describe("the developer alarm waits for the chiefs", () => {
     expect(out.outcome, out.summary).toBe("BLOCKED");
     return c;
   }
+
+  it("a LAND that conflicts with main blocks at attempt 1, is never run again, and rings the chief (28 Dec 2026)", async () => {
+    const c = await blocked("Landing conflicts with main", landStop(CONFLICTING));
+    let again = 0;
+    await sweepOnce(env, at(HOUR), { general: async (_e: Env, _c: unknown, id: string) => {
+      if (id === c.id) again++;
+      return { finished: false, blocked: false, detail: landStop(CONFLICTING), steps: [] };
+    } });
+    expect(again).toBe(0);
+    const row = await env.WP_OS_DB.prepare("SELECT state, work_attempts FROM work_card WHERE id = ?1").bind(c.id).first<{ state: string; work_attempts: number }>();
+    expect(row).toEqual({ state: "BLOCKED", work_attempts: 1 });
+    await ringChiefs(env, at(HOUR + 60_000));
+    const rung = await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM event_record WHERE object_id = ?1 AND event_type = 'work_card.stuck_chief_handed'").bind(c.id).first<{ n: number }>();
+    expect(rung?.n).toBe(1);
+    expect(alarms(), "the chiefs have their time before the developer is emailed").toEqual([]);
+  });
 
   it("the tick rings Wren, waits her three hours, then emails once and names what was tried", async () => {
     await blocked("Refused card");
