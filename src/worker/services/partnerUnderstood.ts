@@ -310,7 +310,9 @@ const NEXT_READ_AT = `${WAITING_FOR_READER}: next=`.length + 1;
  */
 export const READ_LEASE_MINUTES = 20;
 /** The row while the Got it is on the wire: never read again, since a second read could send a second one. */
-const SENDING = "sending the Got it";
+const SENDING = "sending the Got it since ";
+/** Where the send's start time begins in that note, for SQL (1-based). */
+const SENT_AT = SENDING.length + 1;
 
 interface Waiting {
   /** Answers nobody could use: what the growing wait counts. */
@@ -1212,7 +1214,7 @@ async function afterThrow(env: Env, messageId: string, now: Date, err: unknown):
   const held = await env.WP_OS_DB.prepare("SELECT state, detail FROM partner_understood WHERE inbound_message_id = ?1").bind(messageId).first<{ state: string; detail: string | null }>();
   if (held?.state !== "CLAIMED") return;
   const why = `failed: ${err instanceof Error ? err.message : String(err)}`;
-  if (held.detail === SENDING) await settle(env, messageId, "NOT_SENT", null, 0, why);
+  if (held.detail?.startsWith(SENDING)) await settle(env, messageId, "NOT_SENT", null, 0, why);
   else await holdWaiting(env, messageId, waitingNote(waitingState(held.detail), now, why));
 }
 
@@ -1412,7 +1414,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const who = await employeeName(env, row.owner_id);
   const email = gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
   const replyOnThread = await threadRootFor(env, row.card_id);
-  await holdWaiting(env, row.id, SENDING);
+  await holdWaiting(env, row.id, `${SENDING}${now.toISOString()}`);
   const result = await sendOrPreview(env, {
     kind: "receipt",
     to: partner.email,
@@ -1589,6 +1591,21 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
         dedupeKey: `partner_email_no_model_read:${m.id}`,
         title: "No model has read a partner email yet: nothing has been done with it",
         body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}"${m.work_card_id ? `, on card ${m.work_card_id}` : ""}. No Got it has gone and the work has not started; it is read again every few minutes and acted on only after a model has read it. Readers tried: ${m.detail.replace(WAITING_STATE, "").replace(`${WAITING_FOR_READER}: `, "").replace(/^; /, "").slice(0, 300)}`,
+        objectId: m.id,
+      });
+      raised += 1;
+    }
+    // 5 · STOPPED WHILE THE GOT IT WAS GOING (29 Dec 2026, review of #937). Never read or sent again, so she is told.
+    // A note with no start time was written before the time was kept, and is that old already.
+    const stuck = (await env.WP_OS_DB.prepare(
+      `SELECT m.id, u.work_card_id, m.from_address, m.subject FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
+        WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1 AND m.received_at >= ?2 LIMIT 10`,
+    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string; from_address: string; subject: string }>()).results ?? [];
+    for (const m of stuck) {
+      await raiseUnreadMail(env, {
+        dedupeKey: `partner_email_got_it_stuck:${m.id}`,
+        title: 'A "Got it" to a partner was started and never reported back',
+        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. The "Got it" may or may not have gone. It is not sent again.`,
         objectId: m.id,
       });
       raised += 1;
