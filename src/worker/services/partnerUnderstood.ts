@@ -311,6 +311,8 @@ const NEXT_READ_AT = `${WAITING_FOR_READER}: next=`.length + 1;
  * Longer than one cron invocation can live (15 minutes: developers.cloudflare.com/workers/platform/limits/).
  */
 export const READ_LEASE_MINUTES = 20;
+/** After the lease, how long a send the provider cannot yet answer for is asked about again before she is told. */
+export const LOOK_AGAIN_MINUTES = 60;
 /** The row while the Got it is on the wire: never read again, since a second read could send a second one. */
 const SENDING = "sending the Got it since ";
 const gotItKey = (messageId: string): string => `got_it:${messageId}`;
@@ -1015,7 +1017,8 @@ async function settle(env: Env, messageId: string, state: string, viaRead: strin
   // own read (FALLBACK). Writing "STRUCTURE" failed the CHECK after the Got it had gone, and left the row NOT_SENT.
   const via = viaRead === "STRUCTURE" ? "FALLBACK" : viaRead;
   await env.WP_OS_DB.prepare(
-    "UPDATE partner_understood SET state = ?2, via = ?3, asks = ?4, detail = ?5, sent_at = CASE WHEN ?2 = 'SENT' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE sent_at END WHERE inbound_message_id = ?1",
+    // Sent is final: a late or overlapping run never turns a row recorded SENT into anything else.
+    "UPDATE partner_understood SET state = ?2, via = ?3, asks = ?4, detail = ?5, sent_at = CASE WHEN ?2 = 'SENT' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE sent_at END WHERE inbound_message_id = ?1 AND state <> 'SENT'",
   )
     .bind(messageId, state, via, asks, detail.slice(0, 400))
     .run();
@@ -1620,7 +1623,8 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
     }
     // 5 · STOPPED WHILE THE GOT IT WAS GOING (29 Dec 2026, review of #937). Never read or sent again. THE MAIL PROVIDER IS
     // ASKED FIRST (29 Dec 2026, review of #944): it has it → sent; it has no such email → she is told it most likely did not go; it
-    // cannot say → the row stays open and she is told nobody knows. A note with no start time or no key predates both.
+    // cannot say → asked again each sweep for LOOK_AGAIN_MINUTES, then the row stays open and she is told nobody knows.
+    // A note with no start time or no key predates both and is told at once.
     const stuck = (await env.WP_OS_DB.prepare(
       `SELECT m.id, u.work_card_id, u.partner_email, u.firm_scope, u.detail, m.from_address, m.subject FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
         WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1
@@ -1632,6 +1636,10 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
       const look = m.detail.endsWith(KEYED)
         ? await lookForSent(env, { idempotencyKey: gotItKey(m.id), to: m.partner_email, from: since, until: new Date(Date.parse(since) + READ_LEASE_MINUTES * 60_000).toISOString() })
         : "unknown";
+      // One 429 or provider error is not an answer: a keyed send is asked about again before anyone is told.
+      if (look === "unknown" && m.detail.endsWith(KEYED) && now.getTime() - Date.parse(since) < (READ_LEASE_MINUTES + LOOK_AGAIN_MINUTES) * 60_000) continue;
+      // The look takes a while: the row may have been settled meanwhile, and then there is nothing to tell.
+      if (!(await env.WP_OS_DB.prepare("SELECT 1 AS y FROM partner_understood WHERE inbound_message_id = ?1 AND state = 'CLAIMED'").bind(m.id).first())) continue;
       if (look === "found") {
         await recordNotice(env, { cardId: m.work_card_id, kind: "RECEIVED", cause: `understood:${m.id}`, to: m.partner_email, messageId: `wpt_${(await sha256Hex(gotItKey(m.id))).slice(0, 32)}`, sent: true, detail: "the mail provider has it", firmScope: m.firm_scope });
         await settle(env, m.id, "SENT", null, 0, "the mail provider has it");
