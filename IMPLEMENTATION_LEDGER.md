@@ -9311,6 +9311,8 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   stuck sweep can no longer turn a sent row back.
 - "Not found" now needs the whole page of the provider's list to run newest first, not just the rows before the first
   older one.
+- The partner whose email it was is now told as well as Sequoia (an in-app notice, not an email). A row is closed
+  only once both notices are written; otherwise the next sweep tries again.
 - PROVEN by `tests/readerReread.test.ts` on the local D1 with a stand-in provider. UNPROVEN: a really broken-off
   send or a real rate limit in production.
 - Docs read: https://resend.com/docs/api-reference/emails/list-emails

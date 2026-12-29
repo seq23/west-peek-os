@@ -85,7 +85,7 @@ async function partnerEmail(label: string, words = WORDS, cardId?: string): Prom
 }
 
 const row = (inm: string) => env.WP_OS_DB.prepare("SELECT state, detail, brief_json FROM partner_understood WHERE inbound_message_id = ?1").bind(inm).first<{ state: string; detail: string | null; brief_json: string | null }>();
-const told = async (inm: string, title: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE ?2").bind(inm, title).first<{ n: number }>())!.n;
+const told = async (inm: string, title: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE ?2 AND dedupe_key NOT LIKE '%_theirs:%'").bind(inm, title).first<{ n: number }>())!.n;
 const gotIts = () => sent.filter((m) => m.to === SCOOTER && /got it/i.test(m.subject)).length;
 
 describe("an answer nobody could use is read again, with a growing wait, on plan seats only", () => {
@@ -466,6 +466,32 @@ describe("a Got it that was started and never reported back", () => {
       await raiseUnacknowledgedMail(env, after(Date.now(), 60));
     } finally { providerDown = "no"; }
     expect(await told(inm, "%never reported back")).toBe(1);
+  });
+
+  const toEach = async (inm: string) => (await env.WP_OS_DB.prepare("SELECT firm_user_id AS u, COUNT(*) AS n FROM notification WHERE object_id = ?1 AND dedupe_key LIKE 'partner_email_got_it_stuck%' GROUP BY firm_user_id ORDER BY firm_user_id").bind(inm).all<{ u: string; n: number }>()).results;
+
+  it("the partner whose email it was is told, once, and so is she", async () => {
+    const inm = await stuckRow("histoo");
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+    } finally { providerDown = "no"; }
+    expect(await toEach(inm)).toEqual([{ u: "fu_scooter_taylor", n: 1 }, { u: "fu_sequoia_taylor", n: 1 }]);
+  });
+
+  it("while his notice cannot be written it stays open, and the next sweep tells him", async () => {
+    const inm = await stuckRow("hisdown");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run("CREATE TRIGGER his_down BEFORE INSERT ON notification WHEN NEW.dedupe_key LIKE 'partner_email_got_it_stuck_theirs:%' BEGIN SELECT RAISE(ABORT, 'down'); END");
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+      expect((await row(inm))!.state, "he has not been told, so nothing marked").toBe("CLAIMED");
+      expect(await toEach(inm)).toEqual([{ u: "fu_sequoia_taylor", n: 1 }]);
+    } finally { await run("DROP TRIGGER his_down"); }
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await toEach(inm)).toEqual([{ u: "fu_scooter_taylor", n: 1 }, { u: "fu_sequoia_taylor", n: 1 }]);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
   });
 
   it("is not marked not sent while the notice cannot be written", async () => {

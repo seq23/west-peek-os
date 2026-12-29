@@ -1624,13 +1624,16 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
     // 5 · STOPPED WHILE THE GOT IT WAS GOING (29 Dec 2026, review of #937). Never read or sent again. THE MAIL PROVIDER IS
     // ASKED FIRST (29 Dec 2026, review of #944): it has it → sent; it has no such email → she is told it most likely did not go; it
     // cannot say → asked again each sweep for LOOK_AGAIN_MINUTES, then the row stays open and she is told nobody knows.
-    // A note with no start time or no key predates both and is told at once.
+    // A note with no start time or no key predates both and is told at once. THE PARTNER WHOSE EMAIL IT WAS IS TOLD TOO (29 Dec
+    // 2026, her brief: "if a send is stuck, he hears about it"): her notice as before, and one of their own when they are not her.
+    const others = PARTNERS.filter((p) => p.firmUserId !== PREVIEW_PARTNER.firmUserId).map((p) => p.email);
     const stuck = (await env.WP_OS_DB.prepare(
       `SELECT m.id, u.work_card_id, u.partner_email, u.firm_scope, u.detail, m.from_address, m.subject FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
         WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1
-          AND NOT ${told("partner_email_got_it_stuck:", "m.id")}
+          AND NOT (${told("partner_email_got_it_stuck:", "m.id")}
+            AND (lower(trim(u.partner_email)) NOT IN (SELECT value FROM json_each(?2)) OR ${told("partner_email_got_it_stuck_theirs:", "m.id")}))
         ORDER BY m.received_at LIMIT 10`,
-    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString()).all<{ id: string; work_card_id: string; partner_email: string; firm_scope: string; detail: string; from_address: string; subject: string }>()).results ?? [];
+    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString(), JSON.stringify(others)).all<{ id: string; work_card_id: string; partner_email: string; firm_scope: string; detail: string; from_address: string; subject: string }>()).results ?? [];
     for (const m of stuck) {
       const since = m.detail.slice(SENDING.length, SENDING.length + 24);
       const look = m.detail.endsWith(KEYED)
@@ -1645,15 +1648,27 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
         await settle(env, m.id, "SENT", null, 0, "the mail provider has it");
         continue;
       }
+      const what = look === "not_found" ? "most likely did not go" : "was started and never reported back";
+      const why = `${look === "not_found" ? 'The mail provider has no record of the "Got it", so it most likely did not go.' : 'The "Got it" may or may not have gone.'} It is not sent again.`;
+      const partner = partnerByEmail(m.partner_email);
+      const theirs = partner && partner.firmUserId !== PREVIEW_PARTNER.firmUserId ? partner : null;
+      if (theirs) {
+        await notifyQuietly(env, {
+          firmUserId: theirs.firmUserId, kind: "EMPLOYEE_EXCEPTION", severity: "WARNING",
+          title: `A "Got it" to you ${what}`,
+          body: `Your email, subject "${m.subject.slice(0, 120)}", is on card ${m.work_card_id}. ${why}`,
+          objectType: "inbound_email", objectId: m.id, dedupeKey: `partner_email_got_it_stuck_theirs:${m.id}`, firmScope: "west-peek",
+        });
+      }
       await raiseUnreadMail(env, {
         dedupeKey: `partner_email_got_it_stuck:${m.id}`,
-        title: look === "not_found" ? 'A "Got it" to a partner most likely did not go' : 'A "Got it" to a partner was started and never reported back',
-        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. ${look === "not_found" ? 'The mail provider has no record of the "Got it", so it most likely did not go.' : 'The "Got it" may or may not have gone.'} It is not sent again.`,
+        title: `A "Got it" to a partner ${what}`,
+        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. ${why}`,
         objectId: m.id,
       });
       // Told first, marked second: a stop between the two leaves the row open, never marked with nobody told.
-      // Raising never throws, so the notice is read back: none there means nothing is marked and the next sweep raises it.
-      if (!(await env.WP_OS_DB.prepare(`SELECT 1 AS y WHERE ${told("partner_email_got_it_stuck:", "?1")}`).bind(m.id).first())) continue;
+      // Raising never throws, so each notice is read back: one missing means nothing is marked and the next sweep raises it.
+      if (!(await env.WP_OS_DB.prepare(`SELECT 1 AS y WHERE ${told("partner_email_got_it_stuck:", "?1")}${theirs ? ` AND ${told("partner_email_got_it_stuck_theirs:", "?1")}` : ""}`).bind(m.id).first())) continue;
       if (look === "not_found") await settle(env, m.id, "NOT_SENT", null, 0, "the mail provider has no record of it");
       raised += 1;
     }
