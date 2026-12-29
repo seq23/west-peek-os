@@ -676,7 +676,7 @@ export function chiefCodexArgs(output, socket) {
     "-c", "permissions.chief.network.enabled=false",
     ...(socket ? ["-c", `mcp_servers.chief.command=${JSON.stringify(process.execPath)}`,
       "-c", `mcp_servers.chief.args=${JSON.stringify([WORKSPACE_MCP, socket])}`,
-      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=36"] : []),
+      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=126"] : []),
     "exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
     "--json", "--output-last-message", output, "--", "-",
   ];

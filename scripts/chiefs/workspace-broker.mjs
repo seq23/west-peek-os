@@ -3,6 +3,7 @@ import { createServer } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CHIEF_TOOL_MS, chiefToolMs } from "./workspace-client.mjs";
 
 const refusal = (code) => ({ ok: false, code });
 export const MAX_CALLS = 40;
@@ -18,7 +19,7 @@ export async function listenForChiefWorkspace(call, signal) {
   const server = createServer({ allowHalfOpen: true }, (client) => {
     clients.add(client);
     client.setEncoding("utf8");
-    client.setTimeout(35_000, () => client.destroy());
+    client.setTimeout(CHIEF_TOOL_MS.default + CHIEF_TOOL_MS.slack, () => client.destroy());
     client.on("close", () => clients.delete(client));
     client.on("error", () => client.destroy());
     let request = "";
@@ -31,6 +32,8 @@ export async function listenForChiefWorkspace(call, signal) {
     client.on("end", async () => {
       let parsed = null;
       try { parsed = JSON.parse(request); } catch { parsed = null; }
+      // Now the tool is known, the wait for its answer is that tool's own.
+      client.setTimeout(chiefToolMs(parsed?.tool) + CHIEF_TOOL_MS.slack);
       // The before-the-first-turn check (tools-probe.mjs): it reaches no tool, so it spends no call.
       if (parsed?.tool === "ping" && !stopped && !signal.aborted) {
         client.end(JSON.stringify({ ok: true }));
