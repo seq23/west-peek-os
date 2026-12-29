@@ -10,6 +10,38 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   call offered during a long run waits its turn, up to its own deadline, then moves to the next lane.
 - PROVEN by the claimer's `--self-test` with a stubbed API and a stand-in seat command. UNPROVEN on a live long run.
 
+## A stuck "Got it" is reported through a burst, at any age, and never marked with nobody told (29 Dec 2026)
+
+- A stuck send is marked not sent only once its notice exists; if the notice cannot be written the next sweep raises it.
+- The provider read now looks at the addressee's own mail only (up to 40), so a newsletter going out in the same
+  minutes no longer turns the answer into "nobody knows". One 429 is waited out (two seconds at most).
+- A send is confirmed even when the provider's list ends inside those minutes; without the tag it stays "nobody knows".
+- Stuck sends are reported however old the partner's email is, not only for seven days.
+- "No record at the provider" now reads "most likely did not go".
+- Limits: "most likely" rests on the provider's list being up to date 20 minutes after a send. Notices go to the
+  Notifications page as before. A row reported as "nobody knows" is not read again.
+- Docs read: https://resend.com/docs/api-reference/rate-limit and
+  https://developers.cloudflare.com/workers/platform/limits/.
+- PROVEN by `tests/readerReread.test.ts` on a local D1 with a stand-in Resend. UNPROVEN against a really broken-off send
+  or a real 429.
+
+## A broken-off "Got it" is checked with the mail provider, and every stuck one is reported (29 Dec 2026)
+
+- A "Got it" whose send broke off (a throw, a stop, an unsure provider answer) is no longer marked not sent without
+  asking. Resend is read first (read only, `lookForSent`): it has it → sent; it has no such email → a notice and not
+  sent; it cannot be read → the row stays open and the notice says nobody knows. It is never sent again.
+- Sends now carry a `key` tag so that the read can name one email.
+- The five capped partner-mail warnings skip rows already reported, so the eleventh and later are reported on later ticks.
+- A `t` key in the New Year look file can no longer relabel the ledger's hold line and drop the host hold.
+- Limits: a row reported as "nobody knows" is not read again. On the Cloudflare email route, on a preview and without a
+  Resend key the answer is always "nobody knows". Sends made before this carry no tag and are reported the same way.
+- Docs read: https://resend.com/docs/api-reference/emails/retrieve-email and
+  https://resend.com/docs/api-reference/emails/list-emails.
+- PROVEN by `tests/readerReread.test.ts` and `tests/nyeEmail.test.ts` on a local D1 with a stand-in Resend. UNPROVEN
+  against a really broken-off send (none has happened in production). PROVEN read only on the live account, 29 Dec
+  2026: the list and per-email reads answer in the shape read here, tags come back on tagged mail, and `lookForSent`
+  answered "not found" for a made-up key over a window holding real mail (7 reads, all 200).
+
 ## A stopped landing tells the card the named stop (2026-12-28)
 
 - The card's tail is now `land`'s own "what happened" lines from stdout (`stopTail`), not the last three lines of stdout
@@ -9276,3 +9308,18 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   closed by hand on 28 Dec).
 - PROVEN by `tests/stuckAlarm.test.ts` on the local D1. UNPROVEN: a second failure in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## A stuck "Got it" is asked about twice before a partner is told (29 Dec 2026)
+
+- One unreadable answer from the mail provider no longer becomes a standing "may or may not have gone". A send
+  carrying the tag is asked about again each sweep and reported only if it still cannot be read about 80 minutes
+  after it started (the 20-minute lease plus an hour). While ten such rows wait, newer ones wait at most that long.
+- A send recorded as sent stays sent: a row settled while the provider was being asked is not reported, and the
+  stuck sweep can no longer turn a sent row back.
+- "Not found" now needs the whole page of the provider's list to run newest first, not just the rows before the first
+  older one.
+- The partner whose email it was is now told as well as Sequoia (an in-app notice, not an email). A row is closed
+  only once both notices are written; otherwise the next sweep tries again.
+- PROVEN by `tests/readerReread.test.ts` on the local D1 with a stand-in provider. UNPROVEN: a really broken-off
+  send or a real rate limit in production.
+- Docs read: https://resend.com/docs/api-reference/emails/list-emails

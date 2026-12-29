@@ -2,11 +2,13 @@ import { firstRead } from "./helpers/aiShapes";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import type { Env } from "../src/worker/env";
-import { keepDoorRead, PARTNER_READERS, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
+import { keyTagOf, lookForSent } from "../src/worker/effects/resendClient";
+import { keepDoorRead, PARTNER_READERS, raiseUnacknowledgedMail, sendUnderstoodReplies, understand, type Reader } from "../src/worker/services/partnerUnderstood";
 import { readInbound } from "../src/worker/services/inboundRead";
 import { ownerAskRefusal, setOwnerAskReader } from "../src/worker/services/ownerAsk";
 import { createWorkCardInternal } from "../src/worker/services/workCards";
 import { systemIdentity } from "../src/worker/services/dealIntake";
+import { appendEvent } from "../src/worker/events";
 import { claimRun, recordHeartbeat, reportRun } from "../src/worker/ai/subscriptionSeats";
 
 /**
@@ -19,6 +21,9 @@ let env: Env;
 const store = new Map<string, Uint8Array>();
 const sent: Array<{ to: string; subject: string }> = [];
 const apiCalls: string[] = [];
+/** A pretend Resend: it keeps what was posted, with its tags, and answers the list and the single-email reads. */
+const provider: Array<{ id: string; to: string[]; created_at: string; tags?: Array<{ name: string; value: string }> }> = [];
+let providerDown: "no" | "reads" | "sends" = "no";
 const SCOOTER = "scooter@westpeek.ventures";
 const WORDS = "Approved. Land it now.";
 const CANNOT = firstRead({ could_read: false, none: true });
@@ -29,9 +34,19 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url instanceof Request ? url.url : url);
     if (u.includes("api.resend.com")) {
-      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string };
+      if ((init?.method ?? "GET") === "GET") {
+        if (providerDown === "reads") return new Response("{}", { status: 500 });
+        const id = /\/emails\/([^/?]+)$/.exec(u)?.[1];
+        if (id) return new Response(JSON.stringify(provider.find((m) => m.id === id) ?? {}), { status: 200 });
+        const seed = { id: "re_seed", to: [SCOOTER], created_at: "2020-01-01 00:00:00+00" };
+        return new Response(JSON.stringify({ data: [...provider].reverse().concat(seed), has_more: false }), { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; tags?: Array<{ name: string; value: string }> };
       sent.push({ to: body.to[0]!, subject: body.subject });
-      return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200 });
+      if (providerDown === "sends") return new Response("{}", { status: 500 });
+      const id = `re_${sent.length}`;
+      provider.push({ id, to: body.to, created_at: new Date().toISOString(), tags: body.tags });
+      return new Response(JSON.stringify({ id }), { status: 200 });
     }
     if (u.includes("api.anthropic.com")) {
       apiCalls.push(String(init?.body ?? ""));
@@ -56,8 +71,8 @@ afterAll(async () => {
   await disposeTestDb(t);
 });
 
-async function partnerEmail(label: string, words = WORDS): Promise<string> {
-  const card = await createWorkCardInternal(env, systemIdentity(), { title: `Porter: preview ${label}`, description: "x", owner_type: "AI", owner_id: "aie_porter", priority: "NORMAL", firm_scope: "west-peek", next_action: "x" });
+async function partnerEmail(label: string, words = WORDS, cardId?: string): Promise<string> {
+  const card = cardId ? { id: cardId } : await createWorkCardInternal(env, systemIdentity(), { title: `Porter: preview ${label}`, description: "x", owner_type: "AI", owner_id: "aie_porter", priority: "NORMAL", firm_scope: "west-peek", next_action: "x" });
   await env.WP_OS_DB.prepare("UPDATE work_card SET requested_by_email = ?2 WHERE id = ?1").bind(card.id, SCOOTER).run();
   const key = `inbound-email/2026-12-28/reread-${label}.eml`;
   store.set(key, new TextEncoder().encode([`From: Scooter Taylor <${SCOOTER}>`, "Subject: Re: Porter: preview", "", words].join("\r\n")));
@@ -70,6 +85,7 @@ async function partnerEmail(label: string, words = WORDS): Promise<string> {
 }
 
 const row = (inm: string) => env.WP_OS_DB.prepare("SELECT state, detail, brief_json FROM partner_understood WHERE inbound_message_id = ?1").bind(inm).first<{ state: string; detail: string | null; brief_json: string | null }>();
+const told = async (inm: string, title: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE ?2 AND dedupe_key NOT LIKE '%_theirs:%'").bind(inm, title).first<{ n: number }>())!.n;
 const gotIts = () => sent.filter((m) => m.to === SCOOTER && /got it/i.test(m.subject)).length;
 
 describe("an answer nobody could use is read again, with a growing wait, on plan seats only", () => {
@@ -354,6 +370,31 @@ describe("a read that stops or throws half way is read again, and only once", ()
     expect(gotIts()).toBe(before + 1);
   });
 
+  it("a stop before the Got it reaches the provider is raised once after the lease as not gone, and never sent again", async () => {
+    const inm = await partnerEmail("stopsend");
+    const start = Date.now();
+    const raised = () => told(inm, "%did not go");
+    let onWire!: () => void;
+    const reached = new Promise<void>((r) => { onWire = r; });
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async () => { onWire(); return new Promise<never>(() => {}); });
+    try {
+      void sendUnderstoodReplies(env, after(start, 0), [answering(() => CAN).reader]);
+      await reached;
+    } finally { vi.stubGlobal("fetch", usual); }
+    await raiseUnacknowledgedMail(env, after(start, 10));
+    expect(await raised(), "a send still within its lease is left alone").toBe(0);
+    await raiseUnacknowledgedMail(env, after(start, 21));
+    await raiseUnacknowledgedMail(env, after(start, 22));
+    expect(await raised()).toBe(1);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
+    const before = gotIts();
+    const next = answering(() => CAN);
+    await sendUnderstoodReplies(env, after(start, 25), [next.reader]);
+    expect(next.calls()).toBe(0);
+    expect(gotIts()).toBe(before);
+  });
+
   it("a throw once the Got it is on the wire never sends a second one", async () => {
     const inm = await partnerEmail("sending");
     const start = Date.now();
@@ -365,9 +406,270 @@ describe("a read that stops or throws half way is read again, and only once", ()
     } finally {
       await env.WP_OS_DB.prepare("DROP TRIGGER reread_notice").run();
     }
+    expect((await row(inm))!.state, "a throw after the send has not told us it did not go").toBe("CLAIMED");
     await sendUnderstoodReplies(env, after(start, 2), [one.reader]);
     await sendUnderstoodReplies(env, after(start, 25), [one.reader]);
+    await raiseUnacknowledgedMail(env, after(start, 25));
     expect(gotIts()).toBe(before + 1);
-    expect((await row(inm))!.state).not.toBe("CLAIMED");
+    expect((await row(inm))!.state, "the provider has it").toBe("SENT");
+    expect(await told(inm, "%"), "nothing to tell her").toBe(0);
+    const notice = await env.WP_OS_DB.prepare("SELECT sent FROM work_card_notice WHERE cause = ?1").bind(`understood:${inm}`).first<{ sent: number }>();
+    expect(notice?.sent).toBe(1);
+  });
+
+  it("a send the provider answers with an error is not marked not sent, and never sent again", async () => {
+    const inm = await partnerEmail("unsure");
+    const start = Date.now();
+    const before = gotIts();
+    providerDown = "sends";
+    try {
+      await sendUnderstoodReplies(env, after(start, 0), [answering(() => CAN).reader]);
+    } finally { providerDown = "no"; }
+    expect(gotIts()).toBe(before + 1);
+    expect((await row(inm))!.state).toBe("CLAIMED");
+    await sendUnderstoodReplies(env, after(start, 25), [answering(() => CAN).reader]);
+    expect(gotIts()).toBe(before + 1);
+  });
+});
+
+describe("a Got it that was started and never reported back", () => {
+  const after = (start: number, minutes: number) => new Date(start + minutes * 60_000);
+  async function stuckRow(label: string): Promise<string> {
+    const card = await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM inbound_message WHERE work_card_id IS NOT NULL LIMIT 1").first<{ id: string }>();
+    const inm = await partnerEmail(label, WORDS, card?.id);
+    await env.WP_OS_DB.prepare(
+      `INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, detail, firm_scope, created_at)
+       SELECT id, work_card_id, ?2, 'CLAIMED', ?3, firm_scope, ?4 FROM inbound_message WHERE id = ?1`,
+    ).bind(inm, SCOOTER, `sending the Got it since ${new Date(Date.now() - 30 * 60_000).toISOString()} (keyed)`, new Date().toISOString()).run();
+    return inm;
+  }
+
+  // Unreadable on purpose: the rows stay open, so only the told filter can move the list on.
+  it("every one is reported when there are more than ten", async () => {
+    const all: string[] = [];
+    for (let i = 0; i < 12; i++) all.push(await stuckRow(`many${i}`));
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+    } finally { providerDown = "no"; }
+    const counts = [];
+    for (const inm of all) counts.push(await told(inm, "%never reported back"));
+    expect(counts).toEqual(all.map(() => 1));
+  });
+
+  it("one whose email arrived more than seven days ago is still reported", async () => {
+    const inm = await stuckRow("old");
+    await env.WP_OS_DB.prepare("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1").bind(inm, new Date(Date.now() - 30 * 86_400_000).toISOString()).run();
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+    } finally { providerDown = "no"; }
+    expect(await told(inm, "%never reported back")).toBe(1);
+  });
+
+  const toEach = async (inm: string) => (await env.WP_OS_DB.prepare("SELECT firm_user_id AS u, COUNT(*) AS n FROM notification WHERE object_id = ?1 AND dedupe_key LIKE 'partner_email_got_it_stuck%' GROUP BY firm_user_id ORDER BY firm_user_id").bind(inm).all<{ u: string; n: number }>()).results;
+
+  it("the partner whose email it was is told, once, and so is she", async () => {
+    const inm = await stuckRow("histoo");
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+    } finally { providerDown = "no"; }
+    expect(await toEach(inm)).toEqual([{ u: "fu_scooter_taylor", n: 1 }, { u: "fu_sequoia_taylor", n: 1 }]);
+  });
+
+  it("while his notice cannot be written it stays open, and the next sweep tells him", async () => {
+    const inm = await stuckRow("hisdown");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run("CREATE TRIGGER his_down BEFORE INSERT ON notification WHEN NEW.dedupe_key LIKE 'partner_email_got_it_stuck_theirs:%' BEGIN SELECT RAISE(ABORT, 'down'); END");
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+      expect((await row(inm))!.state, "he has not been told, so nothing marked").toBe("CLAIMED");
+      expect(await toEach(inm)).toEqual([{ u: "fu_sequoia_taylor", n: 1 }]);
+    } finally { await run("DROP TRIGGER his_down"); }
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await toEach(inm)).toEqual([{ u: "fu_scooter_taylor", n: 1 }, { u: "fu_sequoia_taylor", n: 1 }]);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
+  });
+
+  it("is not marked not sent while the notice cannot be written", async () => {
+    const inm = await stuckRow("nonotice");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run("CREATE TRIGGER notice_down BEFORE INSERT ON notification WHEN NEW.dedupe_key LIKE 'partner_email_got_it_stuck:%' BEGIN SELECT RAISE(ABORT, 'down'); END");
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+      expect((await row(inm))!.state, "nobody told, so nothing marked").toBe("CLAIMED");
+    } finally { await run("DROP TRIGGER notice_down"); }
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await told(inm, "%most likely did not go")).toBe(1);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
+  });
+
+  it("a provider that cannot be read leaves it open and says nobody knows", async () => {
+    const inm = await stuckRow("unreadable");
+    const before = gotIts();
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+    } finally { providerDown = "no"; }
+    expect(await told(inm, "%never reported back")).toBe(1);
+    expect((await row(inm))!.state).toBe("CLAIMED");
+    expect(gotIts()).toBe(before);
+  });
+
+  it("one unreadable answer is asked about again before anyone is told", async () => {
+    const inm = await stuckRow("blip");
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { providerDown = "no"; }
+    expect(await told(inm, "%never reported back")).toBe(0);
+    expect((await row(inm))!.state).toBe("CLAIMED");
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await told(inm, "%most likely did not go")).toBe(1);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
+  });
+
+  const settledElsewhere = (inm: string) => env.WP_OS_DB.prepare("UPDATE partner_understood SET state = 'SENT' WHERE inbound_message_id = ?1").bind(inm).run();
+
+  it("one settled while the provider was being asked is not reported", async () => {
+    const inm = await stuckRow("midlook");
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) await settledElsewhere(inm);
+      return real(url, init);
+    });
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { vi.stubGlobal("fetch", real); }
+    expect(await told(inm, "%most likely did not go")).toBe(0);
+    expect((await row(inm))!.state).toBe("SENT");
+  });
+
+  it("one recorded sent while the notice is written is never turned back", async () => {
+    const inm = await stuckRow("lateconfirm");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run(`CREATE TRIGGER confirmed_late AFTER INSERT ON notification WHEN NEW.dedupe_key = 'partner_email_got_it_stuck:${inm}' BEGIN UPDATE partner_understood SET state = 'SENT' WHERE inbound_message_id = '${inm}'; END`);
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { await run("DROP TRIGGER confirmed_late"); }
+    expect(await told(inm, "%most likely did not go")).toBe(1);
+    expect((await row(inm))!.state).toBe("SENT");
+  });
+});
+
+describe("asking the mail provider whether a send went", () => {
+  const KEY = "got_it:asked";
+  const at = new Date("2026-12-29T12:00:00Z");
+  const theirsAndOthers = async (theirs: number, others: number, tagged: boolean, first: number[] = [], olderMail = true) => {
+    const tags = [{ name: "key", value: await keyTagOf(KEY) }];
+    const mail = (id: string, to: string) => ({ id, to: [to], created_at: at.toISOString() });
+    const list = [
+      ...Array.from({ length: others }, (_, i) => mail(`other${i}`, `reader${i}@example.com`)),
+      ...Array.from({ length: theirs }, (_, i) => mail(`theirs${i}`, SCOOTER)),
+      ...(olderMail ? [{ id: "seed", to: [SCOOTER], created_at: "2020-01-01 00:00:00+00" }] : []),
+    ];
+    const fake = (async (url: string) => {
+      const status = first.shift();
+      if (status) return new Response("{}", { status, headers: { "retry-after": "0" } });
+      const id = /\/emails\/([^/?]+)$/.exec(url)?.[1];
+      return new Response(JSON.stringify(id ? { tags: tagged && id === `theirs${theirs - 1}` ? tags : [] } : { data: list, has_more: false }));
+    }) as typeof fetch;
+    return lookForSent(env, { idempotencyKey: KEY, to: SCOOTER, from: at.toISOString(), until: new Date(at.getTime() + 60_000).toISOString() }, fake);
+  };
+
+  it("answers through a burst of mail to other people", async () => {
+    expect(await theirsAndOthers(1, 60, true)).toBe("found");
+    expect(await theirsAndOthers(1, 60, false)).toBe("not_found");
+  });
+
+  it("reads up to forty of the addressee's own, and past that says unknown", async () => {
+    expect(await theirsAndOthers(40, 0, true)).toBe("found");
+    expect(await theirsAndOthers(41, 0, true)).toBe("unknown");
+  });
+
+  it("confirms a send when the list ends inside those minutes, and without the tag says unknown", async () => {
+    expect(await theirsAndOthers(1, 0, true, [], false)).toBe("found");
+    expect(await theirsAndOthers(1, 0, false, [], false)).toBe("unknown");
+  });
+
+  it("a list that runs oldest first proves nothing", async () => {
+    const data = ["2020-01-01 00:00:00+00", "2020-01-02 00:00:00+00"].map((created_at, i) => ({ id: `old${i}`, to: [SCOOTER], created_at }));
+    const fake = (async () => new Response(JSON.stringify({ data, has_more: false }))) as typeof fetch;
+    expect(await lookForSent(env, { idempotencyKey: KEY, to: SCOOTER, from: at.toISOString(), until: new Date(at.getTime() + 60_000).toISOString() }, fake)).toBe("unknown");
+  });
+
+  it("waits once when told to slow down", async () => {
+    expect(await theirsAndOthers(1, 0, true, [429])).toBe("found");
+    expect(await theirsAndOthers(1, 0, true, [429, 429])).toBe("unknown");
+  });
+});
+
+describe("the other capped warnings report past their ten", () => {
+  const run = (sql: string, ...values: unknown[]) => env.WP_OS_DB.prepare(sql).bind(...values).run();
+  const twice = async (now = new Date()) => {
+    await raiseUnacknowledgedMail(env, now);
+    await raiseUnacknowledgedMail(env, now);
+  };
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const twelve = <T>(make: (i: number) => Promise<T>) => Array.from({ length: 12 }, (_, i) => i).reduce<Promise<T[]>>(async (all, i) => [...(await all), await make(i)], Promise.resolve([]));
+  const reported = async (ids: string[], prefix: string) => {
+    const counts = [];
+    for (const id of ids) {
+      counts.push((await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE dedupe_key = ?1").bind(prefix + id).first<{ n: number }>())!.n);
+    }
+    return counts;
+  };
+  const once = Array.from({ length: 12 }, () => 1);
+  const card = async () => (await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM inbound_message WHERE work_card_id IS NOT NULL LIMIT 1").first<{ id: string }>())!.id;
+
+  it("emails the door dropped", async () => {
+    const ids = await twelve(async (i) => {
+      const id = `<died${i}@test>`;
+      await run("INSERT INTO inbound_email_seen (message_id, firm_scope, handled, attempts, seen_at) VALUES (?1, 'west-peek', 0, 1, ?2)", id, ago(30));
+      return id;
+    });
+    await twice();
+    expect(await reported(ids, "inbound_email_door_died:")).toEqual(once);
+  });
+
+  it("partner emails with no Got it", async () => {
+    const cardId = await card();
+    const ids = await twelve((i) => partnerEmail(`nogotit${i}`, WORDS, cardId));
+    for (const id of ids) await run("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1", id, ago(30));
+    await twice();
+    expect(await reported(ids, "partner_email_no_got_it:")).toEqual(once);
+  });
+
+  it("partner emails no model has read", async () => {
+    const cardId = await card();
+    const ids = await twelve((i) => partnerEmail(`noread${i}`, WORDS, cardId));
+    for (const id of ids) {
+      await run("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1", id, ago(30));
+      await run(
+        `INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, detail, firm_scope, created_at)
+         SELECT id, work_card_id, ?2, 'CLAIMED', 'WAITING_FOR_READER', firm_scope, ?3 FROM inbound_message WHERE id = ?1`,
+        id, SCOOTER, ago(30),
+      );
+    }
+    await twice();
+    expect(await reported(ids, "partner_email_no_model_read:")).toEqual(once);
+  });
+
+  it("handed-off emails the Mac has not finished", async () => {
+    const cardId = await card();
+    await run("UPDATE work_card SET state = 'IN_PROGRESS' WHERE id = ?1", cardId);
+    const ids = await twelve(async (i) => {
+      const id = `<slow${i}@test>`;
+      await appendEvent(env, {
+        eventType: "inbound_email.handed_off", actorType: "system", actorId: "inbound_email", objectType: "inbound_email",
+        objectId: id, firmScope: "west-peek", payload: { session_card: cardId },
+      });
+      return id;
+    });
+    await twice(new Date(Date.now() + 10 * 60_000));
+    expect(await reported(ids, "inbound_email_mac_slow:")).toEqual(once);
   });
 });

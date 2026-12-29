@@ -412,6 +412,7 @@ async function send(env: Env, chief: LookAheadChief, row: Row, now: Date): Promi
     await tellOwner(env, `${name}'s Monday update may not have reached ${partner.firstName}`, "The send broke part way. It was not sent again.", row.id, now);
     return "unknown";
   };
+  let left = false;
   try {
     const { sendPartnersLetter } = await import("./execEmail");
     const result = await sendPartnersLetter(env, {
@@ -425,6 +426,7 @@ async function send(env: Env, chief: LookAheadChief, row: Row, now: Date): Promi
       objectId: row.id,
       firmScope: HOME_FIRM_SCOPE,
       actorId: chief.id,
+      leaving: () => { left = true; },
     });
     if (result.sent) {
       await setRow(env, row.id, "SENT", now, { sentAt: now.toISOString() });
@@ -437,7 +439,12 @@ async function send(env: Env, chief: LookAheadChief, row: Row, now: Date): Promi
     return "failed";
   } catch (err) {
     console.error("look-ahead: the send broke", err);
-    return await mayHaveGone(err instanceof Error ? err.message : String(err));
+    const why = err instanceof Error ? err.message : String(err);
+    if (left) return await mayHaveGone(why);
+    // It broke before the mail service was asked, so nothing left: held, and tried again like any other held note.
+    await setRow(env, row.id, "HELD", now, { reason: `it broke before it was sent: ${why}` });
+    if (row.attempts >= MAX_TRIES) await tellOwner(env, `${name}'s Monday update is held`, `Not sent to ${partner.firstName} today: it broke before it was sent.`, row.id, now);
+    return "held";
   }
 }
 
