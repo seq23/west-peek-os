@@ -17,6 +17,8 @@ import { partnersOwnWords } from "../../shared/intake/replyBody";
 import { centralDay } from "../../shared/work/partnerBackBy";
 import { readMail } from "../effects/mail";
 import { alreadyTold, recordNotice, threadRootFor } from "./requestReply";
+import { lookForSent } from "../effects/resendClient";
+import { sha256Hex } from "../../shared/tlc/sponsorSheet";
 import { sendOrPreview } from "./previewApproval";
 import { FILES_NOT_OPENED } from "./voiceNotes";
 import { TAKEN_OVER_PREFIX, isTakenOver } from "../../shared/work/takeover";
@@ -312,6 +314,9 @@ export const READ_LEASE_MINUTES = 20;
 /** The row while the Got it is on the wire: never read again, since a second read could send a second one. */
 const SENDING = "sending the Got it since ";
 /** Where the send's start time begins in that note, for SQL (1-based). */
+const gotItKey = (messageId: string): string => `got_it:${messageId}`;
+/** Ends a sending note whose send carried its key to the mail provider, so the provider can be asked about it. */
+const KEYED = " (keyed)";
 const SENT_AT = SENDING.length + 1;
 
 interface Waiting {
@@ -1208,13 +1213,14 @@ export async function sendUnderstoodReplies(env: Env, now: Date, read: SeatRead 
 
 /**
  * A THROW IS NOT AN ANSWER (28 Dec 2026, review of #937): the email keeps waiting and is read again after a growing wait.
- * Only a throw once the Got it was on the wire is settled, so he is never sent it twice.
+ * A throw once the Got it was on the wire leaves the row as it is: it may have gone, so nothing marks it unsent and
+ * nothing sends it again; the mail provider is asked once the lease is over.
  */
 async function afterThrow(env: Env, messageId: string, now: Date, err: unknown): Promise<void> {
   const held = await env.WP_OS_DB.prepare("SELECT state, detail FROM partner_understood WHERE inbound_message_id = ?1").bind(messageId).first<{ state: string; detail: string | null }>();
   if (held?.state !== "CLAIMED") return;
   const why = `failed: ${err instanceof Error ? err.message : String(err)}`;
-  if (held.detail?.startsWith(SENDING)) await settle(env, messageId, "NOT_SENT", null, 0, why);
+  if (held.detail?.startsWith(SENDING)) console.error("a run failed with a Got it on the wire", why);
   else await holdWaiting(env, messageId, waitingNote(waitingState(held.detail), now, why));
 }
 
@@ -1414,7 +1420,7 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
   const who = await employeeName(env, row.owner_id);
   const email = gotItEmail({ employee: who, subject, asks, next, unopened, noted: understood.noted, filed, holds: understood.brief.holds, gave: isReply ? null : await whoGaveIt(env, row.card_id) });
   const replyOnThread = await threadRootFor(env, row.card_id);
-  await holdWaiting(env, row.id, `${SENDING}${now.toISOString()}`);
+  await holdWaiting(env, row.id, `${SENDING}${now.toISOString()}${KEYED}`);
   const result = await sendOrPreview(env, {
     kind: "receipt",
     to: partner.email,
@@ -1429,8 +1435,12 @@ async function answerOne(env: Env, candidate: Candidate, read: SeatRead | readon
     firmScope: row.firm_scope,
     actorId: "partner_understood",
     replyOnThread,
+    idempotencyKey: gotItKey(row.id),
     events: { sent: "partner_understood.sent", notSent: "partner_understood.not_sent" },
   });
+  // THE PROVIDER MAY HAVE TAKEN IT (29 Dec 2026): a call that broke off proves nothing either way. The row stays as it
+  // is, and the provider is asked once the lease is over (raiseUnacknowledgedMail).
+  if (result.unknown) return false;
   await recordNotice(env, { cardId: row.card_id, kind: "RECEIVED", cause, to: partner.email, messageId: result.threadToken ?? null, sent: result.sent, detail: result.reason, firmScope: row.firm_scope });
   await settle(env, row.id, result.sent ? "SENT" : "NOT_SENT", via, asks.length, result.reason);
   await appendEvent(env, {
@@ -1530,6 +1540,13 @@ async function filesNotOpened(env: Env, cardId: string, receivedAt: string): Pro
 export const UNACKNOWLEDGED_MINUTES = 5;
 
 /**
+ * SQL: has she already been told this? Every "raise it" list below asks, so its ten a sweep are ten NEW ones: without
+ * it the same ten oldest came back every minute and the eleventh was never reported (review of #944, 29 Dec 2026).
+ * `raiseUnreadMail` keeps 300 characters of a key.
+ */
+const told = (prefix: string, id: string): string => `EXISTS (SELECT 1 FROM notification n WHERE n.dedupe_key = substr('${prefix}' || ${id}, 1, 300))`;
+
+/**
  * NEVER SILENT (15 Nov 2026). On the sweep, after the Got it lane. Three shapes, each raised once on Sequoia's desk:
  *   1 · a door that started and never finished (its claim still unfinished past the window): killed. Two of those on one
  *       message and it is handed to a Mac session instead of being read inline a third time.
@@ -1546,8 +1563,10 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
   try {
     const died = (await env.WP_OS_DB.prepare(
       `SELECT s.message_id, s.attempts, m.r2_key, m.from_address, m.subject FROM inbound_email_seen s LEFT JOIN inbound_message m ON m.message_id = s.message_id
-        WHERE s.handled = 0 AND s.seen_at < ?1 AND s.seen_at >= ?2 LIMIT 10`,
-    ).bind(late, day).all<{ message_id: string; attempts: number; r2_key: string | null; from_address: string | null; subject: string | null }>()).results ?? [];
+        WHERE s.handled = 0 AND s.seen_at < ?1 AND s.seen_at >= ?2
+          AND (s.attempts >= ?3 OR NOT ${told("inbound_email_door_died:", "s.message_id")})
+        ORDER BY s.seen_at LIMIT 10`,
+    ).bind(late, day, INLINE_READ_ATTEMPTS).all<{ message_id: string; attempts: number; r2_key: string | null; from_address: string | null; subject: string | null }>()).results ?? [];
     for (const d of died) {
       if (d.attempts >= INLINE_READ_ATTEMPTS) {
         const claimed = await env.WP_OS_DB.prepare("UPDATE inbound_email_seen SET handled = 2 WHERE message_id = ?1 AND handled = 0").bind(d.message_id).run();
@@ -1570,7 +1589,9 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
         WHERE m.work_card_id IS NOT NULL AND json_extract(m.mail_authority_json, '$.partner') IS NOT NULL
           AND m.received_at < ?1 AND m.received_at >= ?2
           AND NOT EXISTS (SELECT 1 FROM partner_understood u WHERE u.inbound_message_id = m.id)
-          AND NOT EXISTS (SELECT 1 FROM work_card c WHERE c.id = m.work_card_id AND c.held_reason LIKE ?3 || '%') LIMIT 10`,
+          AND NOT EXISTS (SELECT 1 FROM work_card c WHERE c.id = m.work_card_id AND c.held_reason LIKE ?3 || '%')
+          AND NOT ${told("partner_email_no_got_it:", "m.id")}
+        ORDER BY m.received_at LIMIT 10`,
     ).bind(late, hour, TAKEN_OVER_PREFIX).all<{ id: string; work_card_id: string; from_address: string; subject: string }>()).results ?? [];
     for (const m of noGotIt) {
       await raiseUnreadMail(env, {
@@ -1584,7 +1605,9 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
     // 4 · NO MODEL HAS READ IT (10 Dec 2026): held, nothing done with it, past FIRST_READ_WAIT_MINUTES. Once per email.
     const unread = (await env.WP_OS_DB.prepare(
       `SELECT m.id, m.work_card_id, m.from_address, m.subject, u.detail FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
-        WHERE u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%' AND m.received_at < ?1 AND m.received_at >= ?2 LIMIT 10`,
+        WHERE u.state = 'CLAIMED' AND u.detail LIKE '${WAITING_FOR_READER}%' AND m.received_at < ?1 AND m.received_at >= ?2
+          AND NOT ${told("partner_email_no_model_read:", "m.id")}
+        ORDER BY m.received_at LIMIT 10`,
     ).bind(new Date(now.getTime() - FIRST_READ_WAIT_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string | null; from_address: string; subject: string; detail: string }>()).results ?? [];
     for (const m of unread) {
       await raiseUnreadMail(env, {
@@ -1595,24 +1618,40 @@ export async function raiseUnacknowledgedMail(env: Env, now: Date = new Date()):
       });
       raised += 1;
     }
-    // 5 · STOPPED WHILE THE GOT IT WAS GOING (29 Dec 2026, review of #937). Never read or sent again, so she is told.
-    // A note with no start time was written before the time was kept, and is that old already.
+    // 5 · STOPPED WHILE THE GOT IT WAS GOING (29 Dec 2026, review of #937). Never read or sent again. THE MAIL PROVIDER IS
+    // ASKED FIRST (29 Dec 2026, review of #944): it has it → sent; it has no such email → she is told it did not go; it
+    // cannot say → the row stays open and she is told nobody knows. A note with no start time or no key predates both.
     const stuck = (await env.WP_OS_DB.prepare(
-      `SELECT m.id, u.work_card_id, m.from_address, m.subject FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
-        WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1 AND m.received_at >= ?2 LIMIT 10`,
-    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string; from_address: string; subject: string }>()).results ?? [];
+      `SELECT m.id, u.work_card_id, u.partner_email, u.firm_scope, u.detail, m.from_address, m.subject FROM inbound_message m JOIN partner_understood u ON u.inbound_message_id = m.id
+        WHERE u.state = 'CLAIMED' AND u.detail LIKE 'sending the Got it%' AND substr(u.detail, ${SENT_AT}, 24) < ?1 AND m.received_at >= ?2
+          AND NOT ${told("partner_email_got_it_stuck:", "m.id")}
+        ORDER BY m.received_at LIMIT 10`,
+    ).bind(new Date(now.getTime() - READ_LEASE_MINUTES * 60_000).toISOString(), new Date(now.getTime() - UNREAD_HELD_DAYS * 86_400_000).toISOString()).all<{ id: string; work_card_id: string; partner_email: string; firm_scope: string; detail: string; from_address: string; subject: string }>()).results ?? [];
     for (const m of stuck) {
+      const since = m.detail.slice(SENDING.length, SENDING.length + 24);
+      const look = m.detail.endsWith(KEYED)
+        ? await lookForSent(env, { idempotencyKey: gotItKey(m.id), to: m.partner_email, from: since, until: new Date(Date.parse(since) + READ_LEASE_MINUTES * 60_000).toISOString() })
+        : "unknown";
+      if (look === "found") {
+        await recordNotice(env, { cardId: m.work_card_id, kind: "RECEIVED", cause: `understood:${m.id}`, to: m.partner_email, messageId: `wpt_${(await sha256Hex(gotItKey(m.id))).slice(0, 32)}`, sent: true, detail: "the mail provider has it", firmScope: m.firm_scope });
+        await settle(env, m.id, "SENT", null, 0, "the mail provider has it");
+        continue;
+      }
       await raiseUnreadMail(env, {
         dedupeKey: `partner_email_got_it_stuck:${m.id}`,
-        title: 'A "Got it" to a partner was started and never reported back',
-        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. The "Got it" may or may not have gone. It is not sent again.`,
+        title: look === "not_found" ? 'A "Got it" to a partner did not go' : 'A "Got it" to a partner was started and never reported back',
+        body: `From ${m.from_address.slice(0, 120)}, subject "${m.subject.slice(0, 120)}", on card ${m.work_card_id}. ${look === "not_found" ? 'The mail provider has no record of the "Got it", so it did not go.' : 'The "Got it" may or may not have gone.'} It is not sent again.`,
         objectId: m.id,
       });
+      // Told first, marked second: a stop between the two leaves the row open, never marked with nobody told.
+      if (look === "not_found") await settle(env, m.id, "NOT_SENT", null, 0, "the mail provider has no record of it");
       raised += 1;
     }
     const macSlow = (await env.WP_OS_DB.prepare(
       `SELECT e.object_id AS message_id, json_extract(e.payload_json, '$.session_card') AS card FROM event_record e JOIN work_card c ON c.id = json_extract(e.payload_json, '$.session_card')
-        WHERE e.event_type = 'inbound_email.handed_off' AND e.created_at < ?1 AND e.created_at >= ?2 AND c.state NOT IN ('DONE', 'CANCELLED') LIMIT 10`,
+        WHERE e.event_type = 'inbound_email.handed_off' AND e.created_at < ?1 AND e.created_at >= ?2 AND c.state NOT IN ('DONE', 'CANCELLED')
+          AND NOT ${told("inbound_email_mac_slow:", "e.object_id")}
+        ORDER BY e.created_at LIMIT 10`,
     ).bind(late, day).all<{ message_id: string; card: string }>()).results ?? [];
     for (const m of macSlow) {
       await raiseUnreadMail(env, {
