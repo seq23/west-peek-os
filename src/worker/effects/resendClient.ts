@@ -1,8 +1,7 @@
 import type { Env } from "../env";
 import { markActionSubject } from "../../shared/email/partnerAction";
-import { applyPreviewBoundary, attachmentsBytes, defuseTriggers, OUTBOUND_ATTACHMENTS_MAX_BYTES } from "./emailTransport";
+import { applyPreviewBoundary, attachmentsBytes, defuseTriggers, isPreviewEnv, OUTBOUND_ATTACHMENTS_MAX_BYTES } from "./emailTransport";
 import type { EmailPayload, EmailSendResult } from "./emailTransport";
-import { isPreviewEnv } from "./emailTransport";
 import { isCloudflareEmailEnabled } from "./cloudflareEmailClient";
 import { sha256Hex } from "../../shared/tlc/sponsorSheet";
 
