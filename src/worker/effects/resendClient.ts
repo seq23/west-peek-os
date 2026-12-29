@@ -222,13 +222,10 @@ export async function lookForSent(
         // Out of order or undated: "older than the window" would prove nothing.
         if (Number.isNaN(at) || at > newer) return "unknown";
         newer = at;
-        if (at >= since) {
-          // Only the addressee's own mail is read: a newsletter going out in those minutes is not.
-          if (at <= until && (row.to ?? []).some((a) => a.toLowerCase().includes(mail.to.toLowerCase()))) theirs.push(row.id);
-          continue;
-        }
-        older = true;
-        break;
+        // The page is read to its end: an oldest-first list shows its order only after the first older row.
+        if (at < since) older = true;
+        // Only the addressee's own mail is read: a newsletter going out in those minutes is not.
+        else if (at <= until && (row.to ?? []).some((a) => a.toLowerCase().includes(mail.to.toLowerCase()))) theirs.push(row.id);
       }
       if (older || !list.has_more) break;
       after = `&after=${encodeURIComponent(list.data[list.data.length - 1]!.id)}`;

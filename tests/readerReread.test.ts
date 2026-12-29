@@ -85,7 +85,7 @@ async function partnerEmail(label: string, words = WORDS, cardId?: string): Prom
 }
 
 const row = (inm: string) => env.WP_OS_DB.prepare("SELECT state, detail, brief_json FROM partner_understood WHERE inbound_message_id = ?1").bind(inm).first<{ state: string; detail: string | null; brief_json: string | null }>();
-const told = async (inm: string, title: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE ?2").bind(inm, title).first<{ n: number }>())!.n;
+const told = async (inm: string, title: string) => (await env.WP_OS_DB.prepare("SELECT COUNT(*) AS n FROM notification WHERE object_id = ?1 AND title LIKE ?2 AND dedupe_key NOT LIKE '%_theirs:%'").bind(inm, title).first<{ n: number }>())!.n;
 const gotIts = () => sent.filter((m) => m.to === SCOOTER && /got it/i.test(m.subject)).length;
 
 describe("an answer nobody could use is read again, with a growing wait, on plan seats only", () => {
@@ -436,7 +436,7 @@ describe("a Got it that was started and never reported back", () => {
   const after = (start: number, minutes: number) => new Date(start + minutes * 60_000);
   async function stuckRow(label: string): Promise<string> {
     const card = await env.WP_OS_DB.prepare("SELECT work_card_id AS id FROM inbound_message WHERE work_card_id IS NOT NULL LIMIT 1").first<{ id: string }>();
-    const inm = await partnerEmail(label, WORDS, card!.id);
+    const inm = await partnerEmail(label, WORDS, card?.id);
     await env.WP_OS_DB.prepare(
       `INSERT INTO partner_understood (inbound_message_id, work_card_id, partner_email, state, detail, firm_scope, created_at)
        SELECT id, work_card_id, ?2, 'CLAIMED', ?3, firm_scope, ?4 FROM inbound_message WHERE id = ?1`,
@@ -450,8 +450,8 @@ describe("a Got it that was started and never reported back", () => {
     for (let i = 0; i < 12; i++) all.push(await stuckRow(`many${i}`));
     providerDown = "reads";
     try {
-      await raiseUnacknowledgedMail(env, new Date());
-      await raiseUnacknowledgedMail(env, new Date());
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
     } finally { providerDown = "no"; }
     const counts = [];
     for (const inm of all) counts.push(await told(inm, "%never reported back"));
@@ -463,9 +463,35 @@ describe("a Got it that was started and never reported back", () => {
     await env.WP_OS_DB.prepare("UPDATE inbound_message SET received_at = ?2 WHERE id = ?1").bind(inm, new Date(Date.now() - 30 * 86_400_000).toISOString()).run();
     providerDown = "reads";
     try {
-      await raiseUnacknowledgedMail(env, new Date());
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
     } finally { providerDown = "no"; }
     expect(await told(inm, "%never reported back")).toBe(1);
+  });
+
+  const toEach = async (inm: string) => (await env.WP_OS_DB.prepare("SELECT firm_user_id AS u, COUNT(*) AS n FROM notification WHERE object_id = ?1 AND dedupe_key LIKE 'partner_email_got_it_stuck%' GROUP BY firm_user_id ORDER BY firm_user_id").bind(inm).all<{ u: string; n: number }>()).results;
+
+  it("the partner whose email it was is told, once, and so is she", async () => {
+    const inm = await stuckRow("histoo");
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
+    } finally { providerDown = "no"; }
+    expect(await toEach(inm)).toEqual([{ u: "fu_scooter_taylor", n: 1 }, { u: "fu_sequoia_taylor", n: 1 }]);
+  });
+
+  it("while his notice cannot be written it stays open, and the next sweep tells him", async () => {
+    const inm = await stuckRow("hisdown");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run("CREATE TRIGGER his_down BEFORE INSERT ON notification WHEN NEW.dedupe_key LIKE 'partner_email_got_it_stuck_theirs:%' BEGIN SELECT RAISE(ABORT, 'down'); END");
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+      expect((await row(inm))!.state, "he has not been told, so nothing marked").toBe("CLAIMED");
+      expect(await toEach(inm)).toEqual([{ u: "fu_sequoia_taylor", n: 1 }]);
+    } finally { await run("DROP TRIGGER his_down"); }
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await toEach(inm)).toEqual([{ u: "fu_scooter_taylor", n: 1 }, { u: "fu_sequoia_taylor", n: 1 }]);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
   });
 
   it("is not marked not sent while the notice cannot be written", async () => {
@@ -486,11 +512,51 @@ describe("a Got it that was started and never reported back", () => {
     const before = gotIts();
     providerDown = "reads";
     try {
-      await raiseUnacknowledgedMail(env, after(Date.now(), 0));
+      await raiseUnacknowledgedMail(env, after(Date.now(), 60));
     } finally { providerDown = "no"; }
     expect(await told(inm, "%never reported back")).toBe(1);
     expect((await row(inm))!.state).toBe("CLAIMED");
     expect(gotIts()).toBe(before);
+  });
+
+  it("one unreadable answer is asked about again before anyone is told", async () => {
+    const inm = await stuckRow("blip");
+    providerDown = "reads";
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { providerDown = "no"; }
+    expect(await told(inm, "%never reported back")).toBe(0);
+    expect((await row(inm))!.state).toBe("CLAIMED");
+    await raiseUnacknowledgedMail(env, new Date());
+    expect(await told(inm, "%most likely did not go")).toBe(1);
+    expect((await row(inm))!.state).toBe("NOT_SENT");
+  });
+
+  const settledElsewhere = (inm: string) => env.WP_OS_DB.prepare("UPDATE partner_understood SET state = 'SENT' WHERE inbound_message_id = ?1").bind(inm).run();
+
+  it("one settled while the provider was being asked is not reported", async () => {
+    const inm = await stuckRow("midlook");
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("api.resend.com")) await settledElsewhere(inm);
+      return real(url, init);
+    });
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { vi.stubGlobal("fetch", real); }
+    expect(await told(inm, "%most likely did not go")).toBe(0);
+    expect((await row(inm))!.state).toBe("SENT");
+  });
+
+  it("one recorded sent while the notice is written is never turned back", async () => {
+    const inm = await stuckRow("lateconfirm");
+    const run = (sql: string) => env.WP_OS_DB.prepare(sql).run();
+    await run(`CREATE TRIGGER confirmed_late AFTER INSERT ON notification WHEN NEW.dedupe_key = 'partner_email_got_it_stuck:${inm}' BEGIN UPDATE partner_understood SET state = 'SENT' WHERE inbound_message_id = '${inm}'; END`);
+    try {
+      await raiseUnacknowledgedMail(env, new Date());
+    } finally { await run("DROP TRIGGER confirmed_late"); }
+    expect(await told(inm, "%most likely did not go")).toBe(1);
+    expect((await row(inm))!.state).toBe("SENT");
   });
 });
 
@@ -527,6 +593,12 @@ describe("asking the mail provider whether a send went", () => {
   it("confirms a send when the list ends inside those minutes, and without the tag says unknown", async () => {
     expect(await theirsAndOthers(1, 0, true, [], false)).toBe("found");
     expect(await theirsAndOthers(1, 0, false, [], false)).toBe("unknown");
+  });
+
+  it("a list that runs oldest first proves nothing", async () => {
+    const data = ["2020-01-01 00:00:00+00", "2020-01-02 00:00:00+00"].map((created_at, i) => ({ id: `old${i}`, to: [SCOOTER], created_at }));
+    const fake = (async () => new Response(JSON.stringify({ data, has_more: false }))) as typeof fetch;
+    expect(await lookForSent(env, { idempotencyKey: KEY, to: SCOOTER, from: at.toISOString(), until: new Date(at.getTime() + 60_000).toISOString() }, fake)).toBe("unknown");
   });
 
   it("waits once when told to slow down", async () => {

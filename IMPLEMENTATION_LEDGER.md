@@ -9301,3 +9301,18 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   closed by hand on 28 Dec).
 - PROVEN by `tests/stuckAlarm.test.ts` on the local D1. UNPROVEN: a second failure in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
+
+## A stuck "Got it" is asked about twice before a partner is told (29 Dec 2026)
+
+- One unreadable answer from the mail provider no longer becomes a standing "may or may not have gone". A send
+  carrying the tag is asked about again each sweep and reported only if it still cannot be read about 80 minutes
+  after it started (the 20-minute lease plus an hour). While ten such rows wait, newer ones wait at most that long.
+- A send recorded as sent stays sent: a row settled while the provider was being asked is not reported, and the
+  stuck sweep can no longer turn a sent row back.
+- "Not found" now needs the whole page of the provider's list to run newest first, not just the rows before the first
+  older one.
+- The partner whose email it was is now told as well as Sequoia (an in-app notice, not an email). A row is closed
+  only once both notices are written; otherwise the next sweep tries again.
+- PROVEN by `tests/readerReread.test.ts` on the local D1 with a stand-in provider. UNPROVEN: a really broken-off
+  send or a real rate limit in production.
+- Docs read: https://resend.com/docs/api-reference/emails/list-emails
