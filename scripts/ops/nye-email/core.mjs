@@ -38,6 +38,8 @@ export class Stop extends Error {
 export const low = (v) => String(v ?? "").trim().toLowerCase();
 export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const domainOf = (email) => email.slice(email.lastIndexOf("@") + 1);
+// A stop list row is an address, or "@domain" for a whole company (0375).
+export const onStop = (stop, email) => stop.has(email) || stop.has(`@${domainOf(email)}`);
 
 /* ---------------------------------------------------------------- who gets it */
 
@@ -102,7 +104,7 @@ export function buildAudience(rows, { optOut, lp, partners }) {
     if (!real.length) { out("test submission"); continue; }
     if (partners.has(email) || OWN_DOMAINS.includes(domainOf(email)) || all.some((r) => PARTNER_NAMES.has(low(r.full_name)))) { out("partner or own domain"); continue; }
     if (ROLE.has(email.split("@")[0])) { out("role address"); continue; }
-    if (optOut.has(email)) { out("opted out, asked to stop, bounced or complained"); continue; }
+    if (onStop(optOut, email)) { out("opted out, asked to stop, bounced or complained"); continue; }
     if (lp.has(email)) { out("LP or LP prospect"); continue; }
     if (all.some((r) => low(r.status) !== "active")) { out("archived"); continue; }
     const imported = real.find((r) => low(r.created_by).startsWith(QC_IMPORT));
@@ -389,7 +391,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
   if (state.pending.length) {
     const stop = await blocked();
     for (const call of state.pending) {
-      if (now() - Date.parse(call.at) < REPLAY_MS && !call.emails.some((e) => stop.has(e))) await deliver(ledger.loadCall(call.key), call.key);
+      if (now() - Date.parse(call.at) < REPLAY_MS && !call.emails.some((e) => onStop(stop, e))) await deliver(ledger.loadCall(call.key), call.key);
       else ledger.append({ t: "abandoned", key: call.key, at: new Date(now()).toISOString() });
     }
     await gate();
@@ -400,7 +402,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     const used = [...state.claimed.values()].filter((w) => w === wave).length;
     const room = WAVES[wave - 1] - used;
     const stop = await blocked();
-    const batch = audience.people.filter((p) => !state.claimed.has(p.email) && !stop.has(p.email)).slice(0, Math.min(BATCH, room));
+    const batch = audience.people.filter((p) => !state.claimed.has(p.email) && !onStop(stop, p.email)).slice(0, Math.min(BATCH, room));
     if (!batch.length) break;
     for (let i = 0; i < batch.length; i += CALL) {
       const chunk = batch.slice(i, i + CALL);

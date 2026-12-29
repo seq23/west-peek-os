@@ -2,7 +2,7 @@
 // Read only: what happened to the mail, who unsubscribed, and how many goals came in. Counts only.
 // cd <repo> && node scripts/vault/vault.mjs run -- node scripts/ops/nye-email/stats.mjs
 import { pathToFileURL } from "node:url";
-import { ledgerState, low, rates, sheetRows } from "./core.mjs";
+import { ledgerState, low, onStop, rates, sheetRows } from "./core.mjs";
 import { d1Client, fileLedger, resendClient, sheetValues, writeJson } from "./io.mjs";
 
 export function summarize({ sent, events, suppressions, stopped, rows }) {
@@ -18,7 +18,7 @@ export function summarize({ sent, events, suppressions, stopped, rows }) {
     clicked: by("clicked"),
     bounced: r.bounced,
     complained: r.complained,
-    unsubscribed: [...emails].filter((e) => stopped.has(e)).length,
+    unsubscribed: [...emails].filter((e) => onStop(stopped, e)).length,
     goalsSinceFirstSend: goals.length,
     goalsFromPeopleWeEmailed: goals.filter((x) => emails.has(low(x.email))).length,
   };

@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { markActionSubject } from "../../shared/email/partnerAction";
 import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
+import { stoppedRecipient } from "../services/outsideStop";
 
 /**
  * Every outbound call to Google, in one file (P51).
@@ -389,10 +390,13 @@ export function gmailRaw(message: GmailMessage): string {
 }
 
 export async function sendViaGmail(
+  env: Env,
   accessToken: string,
   message: GmailMessage,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GmailSendResult> {
+  const stopped = await stoppedRecipient(env, [message.to, message.cc ?? [], message.bcc ?? []].flat());
+  if (stopped) throw new Error(`Not sent: the recipient is on the do-not-contact list (${stopped}).`);
   // Supplying our own RFC id avoids an extra read permission/request after the send.
   const messageId = `<${crypto.randomUUID()}@${message.from.split("@")[1]?.replace(/[^a-zA-Z0-9.-]/g, "") || "localhost"}>`;
   const raw = gmailRaw({ ...message, subject: message.preserveThreadSubject ? message.subject : markActionSubject(message.subject, message.text), messageId });

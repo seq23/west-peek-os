@@ -3,6 +3,7 @@ import { readStructured, structuredOutput } from "../ai/structuredOutput";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { PARTNERS } from "../../shared/registry/partners";
+import { DEVELOPER_ALARM_TO } from "../../shared/work/stuckAlarm";
 import { replyAsksToStop, theirNewText } from "../../shared/tlc/brandReply";
 import { stripUnsubscribeLines } from "../../shared/email/unsubscribe";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -69,13 +70,58 @@ async function wantsUsToStop(env: Env, text: string, messageId: string): Promise
   return byWords;
 }
 
-export async function hasAskedToStop(env: Env, address: string): Promise<boolean> {
+/*
+ * A WHOLE COMPANY CAN BE ON THE SAME LIST (developer ruling, 28 Dec 2026: no contact with Pinecone, "im ordering u
+ * to stop emailing them"). A '@domain' row stops every address at that domain and its subdomains; a 'brand:key' row
+ * stops the brand by name (tlcVolume.ts). The rows come from a migration (0375), never from an inbound email.
+ */
+const OURS = /@(?:[a-z0-9-]+\.)*(?:westpeek\.ventures|joinwestpeek\.com|spry\.vc)$/;
+const ADDRESS = /[^\s<>(),;:"'[\]\\]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g;
+
+/** Every address inside these strings ("Name <a@b.c>" and comma lists included), lower-cased. Pure. */
+export function addressesIn(values: readonly string[]): string[] {
+  return values.flatMap((v) => v.toLowerCase().match(ADDRESS) ?? []);
+}
+
+/** "a@mail.pinecone.io" is stopped by '@mail.pinecone.io' or '@pinecone.io'. Never a bare ".io". Pure. */
+function domainKeys(address: string): string[] {
+  const parts = (address.split("@")[1] ?? "").replace(/\.+$/, "").split(".");
+  return parts.slice(0, -1).map((_, i) => `@${parts.slice(i).join(".")}`);
+}
+
+async function onStopList(env: Env, keys: readonly string[]): Promise<string | null> {
   try {
-    return Boolean(await env.WP_OS_DB.prepare("SELECT 1 FROM outside_email_stop WHERE address = ?1").bind(address.trim().toLowerCase()).first());
+    const row = await env.WP_OS_DB.prepare("SELECT address FROM outside_email_stop WHERE address IN (SELECT value FROM json_each(?1)) LIMIT 1")
+      .bind(JSON.stringify(keys)).first<{ address: string }>();
+    return row?.address ?? null;
   } catch (e) {
     await alarmGateUnreadable(env, "stop_list", e);
     throw e;
   }
+}
+
+/** What a chief's Workspace door answers when a recipient is at a company we do not contact. */
+export const RECIPIENT_ASKED_TO_STOP = "RECIPIENT_ASKED_TO_STOP" as const;
+export const WHY_STOPPED = "a recipient is on the do-not-contact list";
+
+/** A brand stopped by name ('brand:key' rows). The key is brandNameKey() from tlcVolume.ts. */
+export async function brandOnStopList(env: Env, brandKey: string): Promise<boolean> {
+  return Boolean(brandKey && (await onStopList(env, [`brand:${brandKey}`])));
+}
+
+export async function hasAskedToStop(env: Env, address: string): Promise<boolean> {
+  const theirs = address.trim().toLowerCase();
+  return Boolean(await onStopList(env, [theirs, ...addressesIn([theirs]).flatMap((a) => [a, ...domainKeys(a)])]));
+}
+
+/**
+ * THE LAST DOOR, read by every transport: is any of these recipients at a company we do not contact? Returns the list
+ * row that stops it, or null. Partners and our own domains are never checked. One person's own "stop" stays with the
+ * callers of hasAskedToStop, as before. A list that cannot be read throws: nothing goes out on a guess.
+ */
+export async function stoppedRecipient(env: Env, values: readonly string[]): Promise<string | null> {
+  const keys = addressesIn(values).filter((a) => !OURS.test(a) && !DEVELOPER_ALARM_TO.includes(a)).flatMap(domainKeys);
+  return keys.length ? onStopList(env, [...new Set(keys)]) : null;
 }
 
 /** Puts an outside sender who asks us to stop on the list, and tells the owner once. True when they asked. */

@@ -52,6 +52,7 @@ import { chiefReply, chiefRsvp, chiefSwitches, isWatchTurn, replyArgs, rsvpArgs,
 import { executeChiefUpload, executeChiefWorkspaceWrite } from "../effects/executor";
 import { BOTH_WHY, NEEDS_BOTH } from "./bothPartners";
 import { SPONSOR_LANE_ONLY, WHY_SPONSOR_ONLY } from "./sponsorMailGate";
+import { RECIPIENT_ASKED_TO_STOP, WHY_STOPPED } from "./outsideStop";
 
 const SCOOTER_EMAIL = PARTNERS.find((partner) => partner.firstName === "Scooter")!.email.toLowerCase();
 const scalar = z.union([z.string().max(2048), z.number().finite(), z.boolean()]);
@@ -1034,11 +1035,11 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
         return refused("OUTSIDE_THE_FIRM", 403);
       }
       const response = await executeChiefWorkspaceWrite(ctx.env, write, tokens.access);
-      if (response === SPONSOR_LANE_ONLY) {
+      if (response === SPONSOR_LANE_ONLY || response === RECIPIENT_ASKED_TO_STOP) {
         await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",
-          objectId: account.ref, payload: { service, method: change.method, path: change.path, code: SPONSOR_LANE_ONLY } });
+          objectId: account.ref, payload: { service, method: change.method, path: change.path, code: response } });
         await releaseYes(ctx.env, input, bound);
-        return reply({ ok: false, code: SPONSOR_LANE_ONLY, why: WHY_SPONSOR_ONLY }, 403);
+        return reply({ ok: false, code: response, why: response === SPONSOR_LANE_ONLY ? WHY_SPONSOR_ONLY : WHY_STOPPED }, 403);
       }
       if (response === NEEDS_BOTH) {
         await appendEvent(ctx.env, { eventType: "chief.workspace_refused", actorType: "ai_employee", actorId: chief, objectType: "chief_google_account",

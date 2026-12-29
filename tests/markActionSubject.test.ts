@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { markActionSubject } from "../src/shared/email/partnerAction";
 import { sendViaGmail } from "../src/worker/effects/googleClient";
+import type { Env } from "../src/worker/env";
+
+// An empty do-not-contact list.
+const env = { WP_OS_DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) } } as unknown as Env;
 
 describe("ACTION REQUIRED on every email that asks its reader to act", () => {
   it("leads the subject with ACTION REQUIRED when the body has a to-do or not-live heading", () => {
@@ -21,7 +25,7 @@ describe("ACTION REQUIRED on every email that asks its reader to act", () => {
       raw = new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
       return new Response(JSON.stringify({ id: "1", threadId: "t" }), { status: 200 });
     }) as unknown as typeof fetch;
-    await sendViaGmail("tok", { to: "a@example.com", from: "b@example.com", subject: "Contract", text: "YOUR TO-DO\nSign it." }, fetchImpl);
+    await sendViaGmail(env, "tok", { to: "a@example.com", from: "b@example.com", subject: "Contract", text: "YOUR TO-DO\nSign it." }, fetchImpl);
     expect(raw).toMatch(/ACTION REQUIRED: Contract/);
   });
 });

@@ -1,3 +1,4 @@
+import { brandOnStopList, hasAskedToStop } from "./outsideStop";
 import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { neverBounceCheck } from "../effects/neverBounceClient";
@@ -165,6 +166,9 @@ function sameBrand(row: { brand: string; contact_email: string }, brand: string,
 }
 /** Has anyone at this brand (by name or domain) unsubscribed or said no? Then it is never emailed again. */
 export async function brandStopped(env: Env, brand: string, ...emails: string[]): Promise<"UNSUBSCRIBED" | "DECLINED" | null> {
+  // The firm's do-not-contact list first: a brand or a company on it is never queued, drafted or added again.
+  if (await brandOnStopList(env, brandNameKey(brand))) return "UNSUBSCRIBED";
+  for (const email of emails) if (await hasAskedToStop(env, email)) return "UNSUBSCRIBED";
   const rows = (await env.WP_OS_DB.prepare("SELECT id, brand, contact_email, stop_reason FROM tlc_deal WHERE stop_reason IN ('UNSUBSCRIBED','DECLINED')").all<StoppedRow>()).results ?? [];
   const hits = rows.filter((r) => sameBrand(r, brand, emails));
   return hits.some((r) => r.stop_reason === "UNSUBSCRIBED") ? "UNSUBSCRIBED" : hits.length ? "DECLINED" : null;

@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { markActionSubject } from "../../shared/email/partnerAction";
 import { applyPreviewBoundary, defuseTriggers } from "./emailTransport";
 import type { EmailPayload, EmailSendResult } from "./emailTransport";
+import { stoppedRecipient } from "../services/outsideStop";
 
 /**
  * Cloudflare Email Sending transport for the `email.send` external effect.
@@ -103,6 +104,8 @@ export async function sendViaCloudflare(
   // the array form is spread because the payload's is readonly and the platform's type is not.
   const to: string | string[] = typeof payload.to === "string" ? payload.to : [...payload.to];
   const cc = [...(payload.cc ?? [])];
+  const stopped = await stoppedRecipient(env, [...[to].flat(), ...cc]);
+  if (stopped) return { sent: false, provider: "cloudflare", provider_message_id: null, detail: `Not sent: the recipient is on the do-not-contact list (${stopped}).` };
   // Once handed to the binding, a throw cannot prove it did not go.
   const result = await email.send({
     to,

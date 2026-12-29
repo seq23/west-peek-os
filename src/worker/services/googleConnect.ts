@@ -374,5 +374,5 @@ export async function trySendAsPartner(
   if (!(await hasGmailSend(env, firmUserId))) return null;
   const token = await accessTokenFor(env, firmUserId);
   if (!token) return null;
-  return await sendViaGmail(token, message, fetch);
+  return await sendViaGmail(env, token, message, fetch);
 }

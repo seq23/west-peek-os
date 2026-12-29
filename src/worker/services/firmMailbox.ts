@@ -178,7 +178,7 @@ export async function sendAsInfo(
   const from = infoMailbox(env);
   const token = await firmMailToken(env, from, fetchImpl);
   if (!from || !token) throw new Error("NAMED STOP [INFO_MAILBOX_UNAVAILABLE]: nothing sent; the info mailbox is not set up here");
-  return sendViaGmail(token, { ...message, from }, fetchImpl);
+  return sendViaGmail(env, token, { ...message, from }, fetchImpl);
 }
 
 // ── Receive ──────────────────────────────────────────────────────────────────────────────────

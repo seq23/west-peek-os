@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { markActionSubject } from "../../shared/email/partnerAction";
 import { applyPreviewBoundary, attachmentsBytes, defuseTriggers, OUTBOUND_ATTACHMENTS_MAX_BYTES } from "./emailTransport";
 import type { EmailPayload, EmailSendResult } from "./emailTransport";
+import { stoppedRecipient } from "../services/outsideStop";
 
 /**
  * Resend transport for the `email.send` external effect (P33).
@@ -84,6 +85,8 @@ export async function sendViaResend(
   if (recipients.length === 0 || bad !== undefined) {
     throw new Error(`refusing to send: "${bad ?? ""}" is not a valid email address`);
   }
+  const stopped = await stoppedRecipient(env, [...recipients, ...(payload.cc ?? [])]);
+  if (stopped) return { sent: false, provider: "resend", provider_message_id: null, detail: `Not sent: the recipient is on the do-not-contact list (${stopped}).` };
 
   const from = payload.from ?? env.WP_OS_EMAIL_FROM;
   if (!from) throw new Error("no sender address configured (WP_OS_EMAIL_FROM)");

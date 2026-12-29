@@ -38,6 +38,7 @@ import { appendEvent } from "../events";
 import { HOME_FIRM_SCOPE } from "./authorize";
 import { NEEDS_BOTH } from "./bothPartners";
 import { SPONSOR_LANE_ONLY, WHY_SPONSOR_ONLY } from "./sponsorMailGate";
+import { RECIPIENT_ASKED_TO_STOP } from "./outsideStop";
 import { chiefAccountGate, chiefGoogleAccess } from "./chiefAccounts";
 import { requestChiefApproval } from "./chiefApprovals";
 import { sendOrPreview } from "./previewApproval";
@@ -394,7 +395,7 @@ export async function decideRsvp(env: Env, approvalId: string, chief: string, ac
     }, invite.etag, invite.event.summary ?? "(no title)",
       [invite.event.organizer?.email, ...(invite.event.attendees ?? []).map((a) => a.email)].filter((a): a is string => Boolean(a)));
     if (changed === NEEDS_BOTH) return { ok: false, code: NEEDS_BOTH } as const;
-    if (changed === SPONSOR_LANE_ONLY) return { ok: false, code: SPONSOR_LANE_ONLY } as const;
+    if (changed === SPONSOR_LANE_ONLY || changed === RECIPIENT_ASKED_TO_STOP) return { ok: false, code: changed } as const;
     await changed?.body?.cancel();
     if (!changed?.ok) return { ok: false, code: "GOOGLE_COULD_NOT_CHANGE" } as const;
     await env.WP_OS_DB.prepare("UPDATE chief_action_approval SET status = 'USED', used_at = ?2 WHERE id = ?1 AND status = 'APPROVED'")

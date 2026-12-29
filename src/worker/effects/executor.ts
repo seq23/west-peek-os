@@ -29,6 +29,7 @@ import type { Upload } from "./chiefDriveUpload";
 import { NEEDS_BOTH, needsBothPartners } from "../services/bothPartners";
 import { SPONSOR_LANE_ONLY, sponsorMailRefusal, type OutgoingMail } from "../services/sponsorMailGate";
 import PostalMime from "postal-mime";
+import { RECIPIENT_ASKED_TO_STOP, stoppedRecipient } from "../services/outsideStop";
 import { serviceAccountToken } from "./googleWorkspaceClient";
 import { TLC_HANDS_OFF_POLICY } from "../../shared/tlc/handsOff";
 import { unsubscribeHeaders } from "../../shared/email/unsubscribe";
@@ -221,7 +222,7 @@ async function sendBrandGmail(
   // Signing in to the mailbox is the first step of the send: a failure from here on uses the attempt up.
   if (wire) wire.called = true;
   const token = await serviceAccountToken(env, [GMAIL_COMPOSE_SCOPE], TLC_OWNER.email);
-  const sent = await sendViaGmail(token, {
+  const sent = await sendViaGmail(env, token, {
     to: message.to,
     ...(message.cc?.length ? { cc: message.cc } : {}),
     from: TLC_OWNER.email,
@@ -681,7 +682,7 @@ export async function executeChiefReply(env: Env, chief: string, id: string, tok
   if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
   if (await sponsorMailRefusal(env, { recipients: [message.to, ...(message.cc ?? []), ...(message.bcc ?? [])], threadId: message.threadId,
     messageIds: [message.inReplyTo, ...(message.references ?? [])] })) return SPONSOR_LANE_ONLY;
-  const result = await sendViaGmail(token, { ...message, preserveThreadSubject: true });
+  const result = await sendViaGmail(env, token, { ...message, preserveThreadSubject: true });
   return result.id && result.threadId === message.threadId ? result : undefined;
 }
 
@@ -714,6 +715,15 @@ async function writeWords({ url, method, body }: WorkspaceRequest): Promise<stri
   return `${method} ${url.hostname}${url.pathname}${url.search}\n${shown}`;
 }
 
+/** Who a chief's Gmail draft is addressed to (To, Cc, Bcc), read out of the encoded message. */
+async function draftRecipients({ url, body }: WorkspaceRequest): Promise<string[]> {
+  if (!url.pathname.startsWith("/gmail/")) return [];
+  const raw = (JSON.parse(body || "{}") as { message?: { raw?: unknown } }).message?.raw;
+  if (typeof raw !== "string") return [];
+  const mail = await PostalMime.parse(Uint8Array.from(atob(raw.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
+  return [JSON.stringify([mail.to, mail.cc, mail.bcc])];
+}
+
 /**
  * Everyone a calendar write reaches: the guests it names, and for an edit or cancel that writes to them
  * (sendUpdates=all) the ones already on the event. Null when the event cannot be read.
@@ -738,6 +748,7 @@ export async function executeChiefWorkspaceWrite(env: Env, write: WorkspaceReque
   return bothPartnersFirst(env, await writeWords(write), async () => {
     const guests = await calendarGuests(write, access);
     if (guests === null || await sponsorMailRefusal(env, { recipients: guests })) return SPONSOR_LANE_ONLY;
+    if (await stoppedRecipient(env, [...guests, ...(await draftRecipients(write))])) return RECIPIENT_ASKED_TO_STOP;
     return writeChiefWorkspace(write, access);
   });
 }
@@ -754,6 +765,7 @@ export async function executeChiefRsvp(env: Env, chief: string, approvalId: stri
   if (decision.decision !== "ALLOW" || await operatingStopped(env) || isPreviewEnv(env)) return null;
   // The organiser and the other guests see the answer and its comment.
   if (await sponsorMailRefusal(env, { recipients: others })) return SPONSOR_LANE_ONLY;
+  if (await stoppedRecipient(env, others)) return RECIPIENT_ASKED_TO_STOP;
   const words = `Calendar answer: ${attendee.responseStatus} to "${event}"\n${attendee.comment ?? ""}`;
   return bothPartnersFirst(env, words, () => chiefCalendarEventRequest(token, eventId, { method: "PATCH", headers: { "if-match": etag },
     body: JSON.stringify({ attendeesOmitted: true, attendees: [attendee] }) }));

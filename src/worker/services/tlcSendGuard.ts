@@ -23,7 +23,8 @@ import { planSendRefusal } from "./tlcPlanReply";
 import { offersOldSeries } from "../../shared/tlc/pitch";
 import { replyClubBlock } from "./tlcSendChecks";
 import { isExemptContactSource, isRoleInbox } from "./tlcOutreach";
-import { hasAskedToStop } from "./outsideStop";
+import { brandOnStopList, hasAskedToStop } from "./outsideStop";
+import { brandNameKey } from "./tlcVolume";
 
 /** Said to a partner as it is, so it is in their words: the six-brand test has not passed on the running code. */
 export const WHY_SIX_BRANDS = "it is waiting on a check on our side";
@@ -109,6 +110,9 @@ export async function brandMailRefusal(
     const deals = link
       ? (await env.WP_OS_DB.prepare(`${DEAL_SQL} WHERE d.id = ?1`).bind(link.deal_id).all<DealRow>()).results ?? []
       : (await env.WP_OS_DB.prepare(`${DEAL_SQL} WHERE lower(d.contact_email) = lower(?1)`).bind(request.destination.trim()).all<DealRow>()).results ?? [];
+    for (const d of deals) {
+      if (await brandOnStopList(env, brandNameKey(d.brand))) return { code: "tlc_unsubscribed", reason: `${d.brand} is on the do-not-contact list, so nothing goes to them` };
+    }
     // With no row naming its deal, the address decides: it is refused only when every club it was pitched for is closed.
     const closed: string[] = [];
     for (const d of deals) {

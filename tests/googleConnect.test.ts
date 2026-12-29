@@ -21,6 +21,8 @@ import { CONNECTION_FACTS } from "../src/shared/help/connectionFacts";
  * disconnect that forgets locally while leaving a live grant in somebody's Google account.
  */
 
+const emptyStopList = { prepare: () => ({ bind: () => ({ first: async () => null }) }) } as unknown as Env["WP_OS_DB"];
+
 const env = (over: Partial<Env> = {}): Env =>
   ({
     // Deliberately NOT shaped like a real client id. The artifact gate matches credential
@@ -212,6 +214,7 @@ describe("gmail.send", () => {
     }) as unknown as typeof fetch;
 
     const id = await sendViaGmail(
+      env({ WP_OS_DB: emptyStopList }),
       "at",
       { to: "lp@example.test", from: "scooter@westpeek.ventures", fromName: "Scooter Taylor", subject: "Hello", text: "Body." },
       fetchImpl,
@@ -237,6 +240,7 @@ describe("gmail.send", () => {
     }) as unknown as typeof fetch;
 
     await sendViaGmail(
+      env({ WP_OS_DB: emptyStopList }),
       "at",
       { to: "a@b.test", from: "c@westpeek.ventures", subject: "Hi\r\nBcc: sneak@evil.test", text: "Body." },
       fetchImpl,
@@ -249,7 +253,7 @@ describe("gmail.send", () => {
   it("names a refusal distinctly so the caller can fall back rather than drop the message", async () => {
     const fetchImpl = (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch;
     await expect(
-      sendViaGmail("at", { to: "a@b.test", from: "c@westpeek.ventures", subject: "s", text: "t" }, fetchImpl),
+      sendViaGmail(env({ WP_OS_DB: emptyStopList }), "at", { to: "a@b.test", from: "c@westpeek.ventures", subject: "s", text: "t" }, fetchImpl),
     ).rejects.toThrow(/google_unauthorised/);
   });
 });
