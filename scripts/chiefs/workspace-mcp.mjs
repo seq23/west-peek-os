@@ -16,8 +16,12 @@ async function request(tool, args) {
   try {
     const result = await callChiefTool(socket, tool, args);
     return { content: [{ type: "text", text: JSON.stringify(result) }], isError: !result.ok };
-  } catch {
-    return { content: [{ type: "text", text: "Workspace is unavailable." }], isError: true };
+  } catch (error) {
+    // "Unavailable" is only a call that never reached the broker: a Codex turn made of those is run again on the next
+    // seat (partner-session.mjs). A call that was sent and got no answer may have done its work, so it never says that.
+    const text = error?.syscall === "connect" ? "Workspace is unavailable."
+      : JSON.stringify({ ok: false, code: "NO_ANSWER", reason: "No answer came back. The call may still have run: check before doing it again." });
+    return { content: [{ type: "text", text }], isError: true };
   }
 }
 

@@ -10,7 +10,9 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   cancelled every chief tool call, having nobody to ask. `scripts/duties/partner-session.mjs` now writes the
   permissions as one inline table and marks the chief's own broker approved; the broker stays the gate.
 - A Codex turn that ends cleanly with every chief tool call lost or cancelled is no longer a finished turn: the next
-  seat takes it, and the routing line says why.
+  seat takes it, and the routing line says why. Lost means the call never reached the broker (no socket to connect
+  to) or Codex cancelled it. A call that was sent and got no answer may have run, so it is not handed on to run twice;
+  the chief is told to check before doing it again.
 - PROVEN on the Mac: a forced Codex turn through the real runner reached a TEST broker (`list_accounts`); the same
   turn on the old code reached none. Covered by `tests/chiefRunner.test.ts`. UNPROVEN on a live Wren or Walker turn:
   none has failed over since this change.

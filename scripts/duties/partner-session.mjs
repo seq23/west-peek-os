@@ -685,16 +685,18 @@ export function chiefCodexArgs(output, socket) {
   ];
 }
 
-/** The reason a Codex turn had no tools: every chief call ended with an error and no result. A broker refusal carries a
- * result, so it counts as an answer. "" when the tools answered or none was called. */
+/** The reason a Codex turn had no tools: every chief call was lost, cancelled with no result or never reaching the
+ * broker (workspace-mcp.mjs says "unavailable" for that alone, and Codex still logs it as a result). A broker refusal, or
+ * a call sent with no answer back, is not lost. "" when any call got through or none was made. */
 export function codexToolsUnreachable(stdout) {
   let answered = 0, lost = 0;
   for (const line of String(stdout ?? "").split("\n")) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
     if (event?.type !== "item.completed" || event.item?.type !== "mcp_tool_call" || event.item.server !== "chief") continue;
-    if (event.item.result) answered += 1;
-    else if (event.item.error) lost += 1;
+    const { result, error } = event.item;
+    if (result && !result.content?.some((block) => block.text === "Workspace is unavailable.")) answered += 1;
+    else if (result || error) lost += 1;
   }
   return lost && !answered ? "CHIEF_TOOLS_UNREACHABLE: Codex lost or cancelled every chief tool call" : "";
 }

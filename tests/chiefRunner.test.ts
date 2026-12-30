@@ -3,10 +3,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
+import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, codexToolsUnreachable, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
 import { codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
@@ -368,6 +369,31 @@ describe("chief runner", () => {
     expect(filesystem).toEqual(['permissions.chief.filesystem={":minimal"="read"}']);
     expect(args).toContain('mcp_servers.chief.default_tools_approval_mode="approve"');
     expect(chiefCodexArgs("/private/chief-fixture/codex-result.json").join(" ")).not.toContain("mcp_servers");
+  });
+
+  it("a Codex turn whose calls never reached the broker is run again, one sent with no answer is not", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    // A broker that takes the call and hangs up without a word: the work may have been done.
+    const deaf = createServer({ allowHalfOpen: true }, (connection) => { connection.resume(); connection.on("end", () => connection.end()); });
+    await new Promise<void>((done) => deaf.listen(join(dir, "deaf.sock"), done));
+    try {
+      const verdict = async (socket: string) => {
+        const client = new Client({ name: "chief-test", version: "1.0.0" });
+        await client.connect(new StdioClientTransport({ command: process.execPath,
+          args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
+        try {
+          // Codex 0.180.0 logs a tool answer marked isError as a failed item that still carries the result.
+          const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
+          return codexToolsUnreachable(JSON.stringify({ type: "item.completed",
+            item: { type: "mcp_tool_call", server: "chief", result, error: null, status: "failed" } }));
+        } finally { await client.close(); }
+      };
+      expect(await verdict(join(dir, "gone.sock"))).toContain("CHIEF_TOOLS_UNREACHABLE");
+      expect(await verdict(join(dir, "deaf.sock"))).toBe("");
+    } finally {
+      await new Promise((done) => deaf.close(done));
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("hands the turn to the next seat when Codex ends cleanly with every chief tool call cancelled", async () => {
