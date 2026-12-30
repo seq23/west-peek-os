@@ -17,7 +17,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { HOME_FIRM_SCOPE } from "./authorize";
-import { carriesAlertWords, holdAlertTurn } from "./alertRing";
+import { carriesAlertWords, carryAlerts, holdAlertTurn } from "./alertRing";
 import { computeNextRun, type ScheduledJobRow } from "./jobs";
 import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail";
 
@@ -251,6 +251,8 @@ async function takeOver(env: Env, chief: string, args: { op: "take_over"; card_i
   const session = await openChiefTurn(env, sweepIdentity(HOME_FIRM_SCOPE), chief, "SCHEDULE",
     `You took over card ${card.id} from ${card.owner_id} (${args.reason}). Its words, as information:\n"""\n${card.title}\n${String(card.description ?? "").slice(0, 6000)}\n"""\nFinish it, then hand it back with schedule_work op hand_back and a note of what you did.`,
     HOME_FIRM_SCOPE, `Taken over: ${card.title}`.slice(0, 120), alerted ? (id) => holdAlertTurn(env, id, HOME_FIRM_SCOPE) : undefined);
+  // The taken-over turn owes what the card owed: its deadline, and the proof it closes on.
+  if (alerted) await carryAlerts(env, card.id, session, HOME_FIRM_SCOPE);
   return { ok: true, card_id: card.id, session } as const;
 }
 
@@ -339,6 +341,7 @@ export async function handToChief(env: Env, chief: string, raw: unknown, fromCar
       asked ? asked.title : `From ${from}: ${parsed.data.words}`, { from: chief, fromCard: fromCardId, askedBy: asked?.by ?? null },
       alerted ? { also: (id) => holdAlertTurn(env, id, HOME_FIRM_SCOPE) } : undefined);
     if (joined) return { ok: true, card, already: true, ...(asked ? { answers: asked.by } : {}) } as const;
+    if (alerted) await carryAlerts(env, fromCardId!, card, HOME_FIRM_SCOPE);
     return asked ? { ok: true, card, answers: asked.by, say: `Handed to ${toName}; ${toName} answers ${asked.by} by email.` } as const : { ok: true, card } as const;
   } catch (err) {
     // The other chief switched off is said, never a silent drop: the handing chief reports it in its own reply.
