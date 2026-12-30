@@ -63,6 +63,7 @@ import { companyFactsBlock } from "./chiefWrites";
 
 /** A session is parked again at most this many times before it reports what it has (a loop is not work). */
 export const MAX_SESSION_RUNS = 6;
+const SESSION_RUN_LIMIT_REASON = "it ran as many times as a session may";
 /** How many times a card's unfinished asks start a fresh continuation by themselves, two runs each. Then the ladder. */
 export const MAX_CONTINUATIONS = 2;
 /** How long a card whose only open asks are questions waits for his answer before the sweep looks again. */
@@ -679,7 +680,7 @@ export async function runPartnerSessionCard(env: Env, sweepCard: SessionCard, no
     }
   }
   row = await freshAfterSendBack(env, card.id, row);
-  if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, "it ran as many times as a session may", now);
+  if (row.run_count >= MAX_SESSION_RUNS) return finishWithWhatWeHave(env, card, row, SESSION_RUN_LIMIT_REASON, now);
   const parked = await parkSession(env, card, row, row.run_count === 0 ? row.source.toLowerCase() : "picking the work back up", now);
   if (!parked.parked) return held(parked.reason);
   return held("The session is queued for the Mac.");
@@ -711,7 +712,9 @@ async function freshAfterSendBack(env: Env, cardId: string, row: PartnerSessionR
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string, now: Date, again = true): Promise<SessionOutcome> {
   const report = savedSessionReport(row);
   if (!report.asks?.some((ask) => ask.status === "DONE")) {
-    const out = await stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...(report.asks ?? []).map(askLine)].join("\n").slice(0, 4000), row);
+    const asks = report.asks ?? [];
+    const runLimitUnfinished = why === SESSION_RUN_LIMIT_REASON ? asks.map((ask) => ask.words) : undefined;
+    const out = await stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...asks.map(askLine)].join("\n").slice(0, 4000), row, runLimitUnfinished);
     return row.source === "EMAIL" && report.asks?.length ? { ...out, asksToTell: report.asks.map(askLine).join("\n") } : out;
   }
   const asks = stopOpenAsks(report.asks, why);
@@ -953,6 +956,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       if (!gap.startsWith("NO_MAIL_ACCOUNT")) report.email_partner = true;
     }
   }
+  // A WATCH TURN WITH A PARTNER STILL TO ANSWER IS NOT A STOP (wc_f2b534ac): "they have not replied" comes back as
+  // NOT_DONE, which blocked the card below before finish()'s own wait check was reached. It is a wait until tomorrow.
+  const { watchedPreviewCard } = await import("./webPropertyChange");
+  const watched = read.report?.status === "ok" ? await watchedPreviewCard(env, card.id) : null;
+  if (watched?.state === "BLOCKED" && watched.block_reason === "a_question_for_you") {
+    const wait = { who: watched.asked, until: new Date(now.getTime() + 24 * 3600_000).toISOString() };
+    report.asks = report.asks.map((a) => a.status === "NOT_DONE" && !a.settled ? { ...a, status: "WAITING" as const, wait } : a);
+  }
   // Read before any question below is closed unsent: a run that only had a question is not a run that did nothing.
   const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
   // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
@@ -997,8 +1008,9 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // THE LAST RUN A SESSION MAY HAVE (review of #636, note 1): nothing will continue an ask still in progress, so it is
   // NOT_DONE, saying why, before anything below can finish the card. Written with the report: if that write fails the
   // sweep stops here and the card is not done.
-  if (row.run_count >= MAX_SESSION_RUNS && report.asks.some((a) => a.status === "IN_PROGRESS")) {
-    const why = "it ran as many times as a session may";
+  const cutShort = row.run_count >= MAX_SESSION_RUNS && report.asks.some((a) => a.status === "IN_PROGRESS");
+  if (cutShort) {
+    const why = SESSION_RUN_LIMIT_REASON;
     const stopped = report.asks.filter((a) => a.status === "IN_PROGRESS").map((a) => a.words);
     report.asks = stopOpenAsks(report.asks, why);
     report.reply = partWay !== null ? whereAsksStand(`${partWay.replace(/[.\s]+$/, "")}; ${why}`, report.asks)
@@ -1070,7 +1082,9 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
   if (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE")) {
-    const out = await stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", (await readSession(env, card.id)) ?? row);
+    const saved = (await readSession(env, card.id)) ?? row;
+    if (cutShort) return finishWithWhatWeHave(env, card, saved, SESSION_RUN_LIMIT_REASON, now);
+    const out = await stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", saved);
     return row.source === "EMAIL" && report.asks.length ? { ...out, asksToTell: report.asks.map(askLine).join("\n") } : out;
   }
   // A SESSION THAT IS NOT AN EMAIL REPLY MAY STILL EMAIL ITS PARTNER (a morning brief, "every Monday send me X"):
@@ -1182,11 +1196,11 @@ export function sessionEmail(title: string, reply: string, chiefSpendSummary?: s
 }
 
 /** `row` is the session as stored now, given only when it really ran: its reply goes back to the sweep with the block. */
-async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string, row?: PartnerSessionRow): Promise<SessionOutcome> {
+async function stopSession(env: Env, card: SessionCard, reason: BlockReason, detail: string, row?: PartnerSessionRow, runLimitUnfinished?: readonly string[]): Promise<SessionOutcome> {
   const chief = chiefSessionFor(card.owner_id);
   const who = BLOCK_PROVIDERS.find((provider) => provider === chief?.principal.firstName.toUpperCase());
   const description = await blockCard(env, card, {
-    reason, detail, who, trying: card.title, employee: chief?.employee.name ?? "Your chief of staff",
+    reason, detail, who, runLimitUnfinished, trying: card.title, employee: chief?.employee.name ?? "Your chief of staff",
   });
   const text = row ? savedSessionReport(row).reply?.trim() : null;
   return { finished: false, blocked: true, progressed: false, ...(row && text ? { stoppedReply: { text, asker: sessionAsker(card, row) } } : {}), detail: description };

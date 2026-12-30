@@ -537,6 +537,28 @@ it("the last run with NO ask in progress finishes as it always did; with EVERY a
   expect((await sessionRow(all.id)).report.asks!.every((a) => a.status === "NOT_DONE" && a.why === STOPPED)).toBe(true);
 });
 
+it("cut off by the run cap with nothing done, the card says the run limit and what is left; a NOT_DONE report before the cap does not", async () => {
+  const cut = await wrenTurn("Water the fixture ferns; Count the fixture chairs");
+  await lastRun(cut.id);
+  await macReports(cut.runId, { phase: "SESSION", status: "ok", reply: "Still going.",
+    asks: [{ words: "Water the fixture ferns", status: "NOT_DONE", why: "no watering can" }, { words: "Count the fixture chairs", status: "IN_PROGRESS", why: "half counted" }] });
+  const out = await sweep(cut.id);
+  expect(out).toMatchObject({ finished: false, blocked: true });
+  expect(out.detail).toContain("stopped at the run limit");
+  expect(out.detail).toContain("Left undone: Water the fixture ferns; Count the fixture chairs");
+  const card = await env.WP_OS_DB.prepare("SELECT state, block_reason, next_action FROM work_card WHERE id = ?1")
+    .bind(cut.id).first();
+  expect(card).toMatchObject({
+    state: "BLOCKED", block_reason: "stopped_part_way", next_action: expect.stringContaining("stopped at the run limit"),
+  });
+
+  // The control: a NOT_DONE report before the cap is not called a run-limit stop.
+  const early = await wrenTurn("Count the fixture chairs");
+  await macReports(early.runId, { phase: "SESSION", status: "ok", reply: "Nothing yet.",
+    asks: [{ words: "Count the fixture chairs", status: "NOT_DONE", why: "the room is locked" }] });
+  expect((await sweep(early.id)).detail).not.toContain("run limit");
+});
+
 it("outage at the last run: the store cannot write the stopped asks, so the card is NOT done; the next sweep carries the open ask into a new run", async () => {
   const { id, runId } = await wrenTurn("Tidy the inbox labels; File the receipts");
   await saveAsk(runId, { words: "Tidy the inbox labels", status: "DONE", why: "tidied" });

@@ -575,14 +575,21 @@ async function executeJobBody(env: Env, job: ScheduledJobRow, actor: Actor, runI
       summary:
         out.skipped === -1
           ? "no document store is configured, so no deck can be read"
-          : out.read === 0 && out.failed === 0 && out.skipped === 0
+          : out.read === 0 && out.failed === 0 && out.skipped === 0 && out.retrying === 0
             ? emptyDetail
             // A deck waiting on a company nobody has opened yet is SAID. Reporting "no decks
             // waiting" while decks wait is a status line that is true of the query and false about
             // the firm.
-            : `${out.read} read${out.failed ? ` · ${out.failed} could not be read` : ""}${out.skipped ? ` · ${out.skipped} waiting for a company to be opened` : ""}${out.deferred ? ` · ${out.deferred} left for the next run` : ""}`,
+            : `${out.read} read${out.failed ? ` · ${out.failed} could not be read` : ""}${out.retrying ? ` · ${out.retrying} not read yet, tried again on the next run` : ""}${out.skipped ? ` · ${out.skipped} waiting for a company to be opened` : ""}${out.deferred ? ` · ${out.deferred} left for the next run` : ""}`,
       artifacts,
-      work: { owed: out.skipped === -1 ? OWED_UNREAD : out.read + out.failed, done: out.read },
+      work: {
+        owed: out.skipped === -1 ? OWED_UNREAD : out.read + out.failed + out.retrying,
+        done: out.read,
+        // Only when everything left over is waiting for a retry is there a restart to name; this lane is daily.
+        ...(out.retrying > 0 && out.failed === 0
+          ? { waitUntil: new Date(now.getTime() + 25 * 3_600_000).toISOString(), waitFor: "the next daily deck run" }
+          : {}),
+      },
     };
   }
 

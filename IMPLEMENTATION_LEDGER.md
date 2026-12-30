@@ -3,6 +3,52 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A session cut off by the run limit says so (2026-12-29)
+
+- A sixth run that still had asks in progress and none done blocked the card as "looked and found nothing solid enough".
+  It now blocks as stopped part way, says it stopped at the run limit, and lists what was left undone.
+- The card still blocks: no run limit, check or continuation rule changed.
+- PROVEN by `tests/chiefRunsFinish.test.ts` on a local D1. UNPROVEN on a live card.
+
+## The seat claimer keeps checking in while it works (2026-12-28)
+
+- `subscription-seat-claimer.mjs` sent one heartbeat per cycle, so any run over 120 s made every seat on that machine read
+  as stale. It now pings every 30 s while a run is in progress and stops when the run ends. Still one run at a time, so a
+  call offered during a long run waits its turn, up to its own deadline, then moves to the next lane.
+- PROVEN by the claimer's `--self-test` with a stubbed API and a stand-in seat command. UNPROVEN on a live long run.
+
+## A stuck "Got it" is reported through a burst, at any age, and never marked with nobody told (29 Dec 2026)
+
+- A stuck send is marked not sent only once its notice exists; if the notice cannot be written the next sweep raises it.
+- The provider read now looks at the addressee's own mail only (up to 40), so a newsletter going out in the same
+  minutes no longer turns the answer into "nobody knows". One 429 is waited out (two seconds at most).
+- A send is confirmed even when the provider's list ends inside those minutes; without the tag it stays "nobody knows".
+- Stuck sends are reported however old the partner's email is, not only for seven days.
+- "No record at the provider" now reads "most likely did not go".
+- Limits: "most likely" rests on the provider's list being up to date 20 minutes after a send. Notices go to the
+  Notifications page as before. A row reported as "nobody knows" is not read again.
+- Docs read: https://resend.com/docs/api-reference/rate-limit and
+  https://developers.cloudflare.com/workers/platform/limits/.
+- PROVEN by `tests/readerReread.test.ts` on a local D1 with a stand-in Resend. UNPROVEN against a really broken-off send
+  or a real 429.
+
+## A broken-off "Got it" is checked with the mail provider, and every stuck one is reported (29 Dec 2026)
+
+- A "Got it" whose send broke off (a throw, a stop, an unsure provider answer) is no longer marked not sent without
+  asking. Resend is read first (read only, `lookForSent`): it has it → sent; it has no such email → a notice and not
+  sent; it cannot be read → the row stays open and the notice says nobody knows. It is never sent again.
+- Sends now carry a `key` tag so that the read can name one email.
+- The five capped partner-mail warnings skip rows already reported, so the eleventh and later are reported on later ticks.
+- A `t` key in the New Year look file can no longer relabel the ledger's hold line and drop the host hold.
+- Limits: a row reported as "nobody knows" is not read again. On the Cloudflare email route, on a preview and without a
+  Resend key the answer is always "nobody knows". Sends made before this carry no tag and are reported the same way.
+- Docs read: https://resend.com/docs/api-reference/emails/retrieve-email and
+  https://resend.com/docs/api-reference/emails/list-emails.
+- PROVEN by `tests/readerReread.test.ts` and `tests/nyeEmail.test.ts` on a local D1 with a stand-in Resend. UNPROVEN
+  against a really broken-off send (none has happened in production). PROVEN read only on the live account, 29 Dec
+  2026: the list and per-email reads answer in the shape read here, tags come back on tagged mail, and `lookForSent`
+  answered "not found" for a made-up key over a window holding real mail (7 reads, all 200).
+
 ## A stopped landing tells the card the named stop (2026-12-28)
 
 - The card's tail is now `land`'s own "what happened" lines from stdout (`stopTail`), not the last three lines of stdout
@@ -28,6 +74,13 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - The session prompt names the 40-call ceiling and tells the chief to prioritize essential writes and save unfinished
   asks. The broker reports the remaining count from five down to zero. Waiting on a worker still spends no calls.
 - PROVEN on synthetic data in `tests/partnerSession.test.ts` and `tests/chiefTasks.test.ts`. UNPROVEN on a live session.
+
+## A deck no model finished reading is tried again (2026-12-29)
+
+- One failed model read marked a deck FAILED for good; the run of 28 Dec read 0 of 7. It now stays PENDING and is retried daily
+  for 7 days after it arrived; decks never tried go first. Migration 0375 puts back the ones marked FAILED since 14 Dec.
+- A deck read late never replaces the sector, one-liner or website a newer deck gave; it only fills what is empty.
+- PROVEN by `tests/deckReadingRestarts.test.ts` on the local D1 with a stubbed model. UNPROVEN: a daily run in production.
 
 ## A reply on a chief's finished note becomes work, and chiefs close finished cards (2026-12-27)
 
@@ -75,6 +128,12 @@ the replaced-run rule reads recurring card kinds, and a daily session is a `PART
   the link.
 - Not built: landing one repo of a several-repo job first (0236 lands every part or none; the owner's rule).
 - Tested on synthetic data and a local page only. No live card, mailbox, model plan or preview has exercised it: UNPROVEN.
+
+## The send tool is given time for the models that read the note (2026-12-29)
+
+- `tell_partner` had the same 30 s limit as every chief tool, and the Worker's checks outlast it, so a chief was told a send
+  failed. It now has 120 s at every layer (client, broker, claimer, Codex 126 s); every other tool keeps 30 s (`CHIEF_TOOL_MS`).
+- PROVEN by `tests/chiefSendTimeout.test.ts` with scaled-down limits. UNPROVEN: a live send from the Mac through the Worker.
 
 ## Stuck work is tried by the chiefs and Simone before one email (2026-12-27)
 
@@ -9262,6 +9321,14 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by tests on the local D1. UNPROVEN: a run in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
+## A partner's email is worked before batch cards (28 Dec 2026)
+
+- The sweep claimed cards by age alone. A session opened by a partner's email now goes first (URGENT ahead), then other
+  URGENT cards, then the oldest. Every second claim in a tick is the oldest card whatever it is, and that claim is made
+  even when the first card used the tick's time, so older batch cards still get a turn (`claimNextCard`, `sweepTick`).
+- PROVEN by `tests/workSweep.test.ts` on the local D1. UNPROVEN: a run in production.
+- Docs read: https://www.sqlite.org/lang_select.html#orderby
+
 ## One card per stopped job (28 Dec 2026)
 
 - A scheduled job that keeps failing now joins its one open "Job stopped" card (the repeat is a
@@ -9276,3 +9343,24 @@ daily card owns the check when a newer daily session finishes. Verified with syn
   linked preview, the session holds for a day and returns the run allowance. The watched card's completion closes
   those asks on the next check.
 - PROVEN by the preview wait fixture in `tests/stuckAlarm.test.ts` against local D1. Production remains unverified.
+
+## A stuck "Got it" is asked about twice before a partner is told (29 Dec 2026)
+
+- One unreadable answer from the mail provider no longer becomes a standing "may or may not have gone". A send
+  carrying the tag is asked about again each sweep and reported only if it still cannot be read about 80 minutes
+  after it started (the 20-minute lease plus an hour). While ten such rows wait, newer ones wait at most that long.
+- A send recorded as sent stays sent: a row settled while the provider was being asked is not reported, and the
+  stuck sweep can no longer turn a sent row back.
+- "Not found" now needs the whole page of the provider's list to run newest first, not just the rows before the first
+  older one.
+- The partner whose email it was is now told as well as Sequoia (an in-app notice, not an email). A row is closed
+  only once both notices are written; otherwise the next sweep tries again.
+- PROVEN by `tests/readerReread.test.ts` on the local D1 with a stand-in provider. UNPROVEN: a really broken-off
+  send or a real rate limit in production.
+- Docs read: https://resend.com/docs/api-reference/emails/list-emails
+
+## A watch turn waiting on a partner's reply is not blocked (29 Dec 2026)
+
+- A watch turn that reported "no reply yet" as NOT_DONE blocked as "looked and found nothing solid enough". While the
+  watched card still waits on the partner, that ask now waits a day and the run is given back.
+- PROVEN by `tests/stuckAlarm.test.ts` on a local D1. UNPROVEN on a live card.

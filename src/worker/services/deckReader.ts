@@ -76,7 +76,7 @@ export async function readDeck(
   env: Env,
   actor: Parameters<typeof runAi>[1]["actor"],
   input: { dataBase64: string; label: string; mediaType: string },
-): Promise<{ ok: true; reading: DeckReading } | { ok: false; detail: string }> {
+): Promise<{ ok: true; reading: DeckReading } | { ok: false; detail: string; retry?: boolean }> {
   if (input.mediaType !== "application/pdf") {
     return { ok: false, detail: `Only PDF decks can be read at the moment; this one is ${input.mediaType}.` };
   }
@@ -100,13 +100,14 @@ export async function readDeck(
   });
 
   if (run.status !== "COMPLETED" || !run.output_text) {
-    return { ok: false, detail: run.failure_reason ?? `The run did not complete (${run.status}).` };
+    // No model finished with the deck (none free, over a ceiling, the call broke): nothing is known against the file.
+    return { ok: false, retry: true, detail: run.failure_reason ?? `The run did not complete (${run.status}).` };
   }
 
   // Models wrap JSON in prose or a fence however firmly they are asked not to. Reading the first
   // object out of the text is more robust than refusing an answer that is present but decorated.
   const match = /\{[\s\S]*\}/.exec(run.output_text);
-  if (!match) return { ok: false, detail: "The model answered, but not with anything readable as a deck summary." };
+  if (!match) return { ok: false, retry: true, detail: "The model answered, but not with anything readable as a deck summary." };
 
   try {
     const raw = JSON.parse(match[0]) as Partial<DeckReading>;
@@ -124,7 +125,7 @@ export async function readDeck(
       },
     };
   } catch {
-    return { ok: false, detail: "The model's answer was not valid JSON." };
+    return { ok: false, retry: true, detail: "The model's answer was not valid JSON." };
   }
 }
 

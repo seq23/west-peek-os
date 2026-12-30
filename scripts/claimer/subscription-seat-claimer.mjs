@@ -13,8 +13,8 @@
  *
  * The argument FOR two processes is isolation: Claude Code hanging cannot then stall Codex. That is
  * a real risk and it is handled HERE INSTEAD, by never letting a seat's work block the loop — each
- * run is spawned with a hard timeout and killed, and the heartbeat is written before and after
- * rather than only at the end. A hung child cannot stop the ping, so the seat that is healthy
+ * run is spawned with a hard timeout and killed, and the heartbeat keeps going every thirty seconds
+ * while it runs (`whileStillHere`). A hung child cannot stop the ping, so the seat that is healthy
  * stays visible.
  *
  * The arguments FOR one process are three, and together they win:
@@ -408,15 +408,46 @@ async function downloadAttachments(run) {
   return { dir, files };
 }
 
-async function cycle(seats) {
-  const capabilities = currentCapabilities();
-  await call("/api/subscription-seats/heartbeat", {
+function sendHeartbeat(seats, capabilities) {
+  return call("/api/subscription-seats/heartbeat", {
     device_id: DEVICE_ID,
     hostname: hostname(),
     agent_version: AGENT_VERSION,
     seats,
     capabilities,
   });
+}
+
+/**
+ * STILL HERE, WHILE A RUN IS IN PROGRESS (28 Dec 2026). A run may take up to 480 s and the Worker calls a seat stale
+ * after 120 s of silence, so one ping per cycle made every seat on this machine read as asleep during any long run.
+ * It lives in this process and stops when `work` settles, so a dead claimer still goes quiet. A failed ping is logged
+ * and never touches the run; a slow one is not stacked on.
+ */
+async function whileStillHere(seats, everyMs, work) {
+  let sending = false;
+  const pulse = setInterval(async () => {
+    if (sending) return;
+    sending = true;
+    try {
+      await sendHeartbeat(seats, currentCapabilities());
+    } catch (err) {
+      console.error(`heartbeat during a run failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      sending = false;
+    }
+  }, everyMs);
+  try {
+    return await work();
+  } finally {
+    clearInterval(pulse);
+  }
+}
+
+/** `heartbeatMs` is only ever passed by the self-test, so it need not wait thirty seconds a ping. */
+async function cycle(seats, { heartbeatMs = HEARTBEAT_INTERVAL_S * 1000 } = {}) {
+  const capabilities = currentCapabilities();
+  await sendHeartbeat(seats, capabilities);
 
   const claimed = await call("/api/subscription-seats/claim", {
     device_id: DEVICE_ID,
@@ -444,6 +475,7 @@ async function cycle(seats) {
   let prompt = `${run.handling}\n\n---\n\n${run.prompt}`;
   let result;
   let fileDir = null;
+  const stillHere = (work) => whileStillHere(seats, heartbeatMs, work);
   try {
     const carried = Array.isArray(run.attachments) ? run.attachments : [];
     if (carried.length > 0) {
@@ -456,13 +488,13 @@ async function cycle(seats) {
       if (lacking) {
         result = { ok: false, error: `this claimer has not proved it can read this kind of file on the ${SEATS[seat].displayName} seat (missing ${lacking}), so it did not run the work` };
       } else {
-        const got = await downloadAttachments(run);
+        const got = await stillHere(() => downloadAttachments(run));
         fileDir = got.dir;
         prompt = `${prompt}\n\n${attachmentNote(seat, got.files)}`;
-        result = await runOnSeat(seat, prompt, { files: got.files, cwd: got.dir, maxSeconds: run.max_seconds });
+        result = await stillHere(() => runOnSeat(seat, prompt, { files: got.files, cwd: got.dir, maxSeconds: run.max_seconds }));
       }
     } else {
-      result = await runOnSeat(seat, prompt, { search: run.needs_search === true, maxSeconds: run.max_seconds });
+      result = await stillHere(() => runOnSeat(seat, prompt, { search: run.needs_search === true, maxSeconds: run.max_seconds }));
     }
   } catch (err) {
     result = { ok: false, error: `the files for this run could not be fetched: ${err instanceof Error ? err.message : String(err)}` };
@@ -608,6 +640,35 @@ echo answered
         }
         return true;
       } finally {
+        for (const [k, v] of Object.entries(had)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        rmSync(root, { recursive: true, force: true });
+      }
+    }],
+    ["a run that outlasts the heartbeat interval keeps the seats awake: pings during it, none after it, a failed ping never costs the answer, one run at a time (the real cycle path)", async () => {
+      const root = mkdtempSync(path.join(tmpdir(), "wp-seat-selftest-"));
+      const names = ["PATH", "CODEX_HOME", "WP_OS_MAC_ACCESS_CLIENT_ID", "WP_OS_MAC_ACCESS_CLIENT_SECRET"];
+      const had = Object.fromEntries(names.map((k) => [k, process.env[k]]));
+      const realFetch = globalThis.fetch;
+      const calls = [];
+      try {
+        writeFileSync(path.join(root, "auth.json"), "signed-in");
+        writeFileSync(path.join(root, "codex"), "#!/bin/sh\nsleep 2\necho answered\n", { mode: 0o755 });
+        Object.assign(process.env, { PATH: `${root}:${had.PATH}`, CODEX_HOME: root, WP_OS_MAC_ACCESS_CLIENT_ID: "test", WP_OS_MAC_ACCESS_CLIENT_SECRET: "test" });
+        globalThis.fetch = async (url, init) => {
+          const name = new URL(url).pathname.split("/").pop();
+          calls.push({ name, body: JSON.parse(init.body) });
+          if (name === "heartbeat" && calls.filter((c) => c.name === "heartbeat").length === 3) throw new Error("network blip");
+          return new Response(JSON.stringify(name === "claim" ? { run: { id: "ccr_test", seat: "codex", handling: "h", prompt: "p", max_seconds: 20 } } : {}));
+        };
+        const { worked } = await cycle(["claude_code", "codex"], { heartbeatMs: 200 });
+        const atEnd = calls.length;
+        await new Promise((r) => setTimeout(r, 700));
+        const order = calls.map((c) => c.name);
+        const during = calls.slice(2, -1);
+        return worked && calls.length === atEnd && order[0] === "heartbeat" && order[1] === "claim" && order.at(-1) === "report" && calls.at(-1).body.output_text === "answered" &&
+          during.length >= 4 && during.every((c) => c.name === "heartbeat" && c.body.seats.join() === "claude_code,codex" && c.body.capabilities.includes("web_search"));
+      } finally {
+        globalThis.fetch = realFetch;
         for (const [k, v] of Object.entries(had)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
         rmSync(root, { recursive: true, force: true });
       }

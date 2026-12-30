@@ -619,4 +619,27 @@ describe("the developer alarm waits for the chiefs", () => {
     expect(closed.finished, closed.detail).toBe(true);
     expect((await turnCard()).state).toBe("DONE");
   });
+
+  it.each([
+    ["only says the partner has not replied", []],
+    ["also marks a check done", [{ words: "check the preview", status: "DONE", why: "it opens" }]],
+  ])("a watch turn that %s waits a day instead of blocking", async (_what, checks) => {
+    const c = await blocked("Sample preview page");
+    const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(c.id).first<Parameters<typeof handStuckToChief>[1]>())!;
+    await env.WP_OS_DB.prepare("UPDATE work_card SET block_reason = 'a_question_for_you' WHERE id = ?1").bind(c.id).run();
+    await handStuckToChief(env, { ...card, requested_by_email: scooter }, { employee: "Wyatt", why: "preview sent", detail: "", refusal: null, partnerWait: "Scooter" }, at(30_000));
+    const turnId = (await handed(c.id))[0]!.turn!;
+    const turnCard = async () => (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(turnId).first<Parameters<typeof runPartnerSessionCard>[1] & { state: string }>())!;
+    const report = { phase: "SESSION", status: "ok", asks: [...checks, { words: "watch it", status: "NOT_DONE", why: "no reply yet" }] };
+    await env.WP_OS_DB.prepare("INSERT INTO subscription_seat_run (id, seat, purpose, prompt, work_card_id, run_kind, status, output_text) VALUES (?1, 'CLAUDE_CODE', 'build', 'x', ?2, 'LOCAL_JOB', 'REPORTED', ?3)")
+      .bind(`ssr_wait_${turnId}`, turnId, JSON.stringify(report)).run();
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET current_run_id = ?2, run_count = 1 WHERE work_card_id = ?1").bind(turnId, `ssr_wait_${turnId}`).run();
+
+    for (const ms of [HOUR, 2 * HOUR]) {
+      const out = await runPartnerSessionCard(env, await turnCard(), at(ms));
+      expect(out, out.detail).toMatchObject({ finished: false, blocked: false, held: true, waitUntil: at(25 * HOUR).toISOString() });
+    }
+    expect((await turnCard()).state).toBe("IN_PROGRESS");
+    expect(await env.WP_OS_DB.prepare("SELECT run_count FROM partner_session WHERE work_card_id = ?1").bind(turnId).first()).toEqual({ run_count: 0 });
+  });
 });
