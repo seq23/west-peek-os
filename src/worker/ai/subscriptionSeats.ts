@@ -807,8 +807,8 @@ export async function reportRun(
     ? "the seat answered without running a single web search, so its answer was thrown away: a search call is believed only with search events counted in the CLI's own record"
     : row?.task_class === "partner-session" ? "The chief run exited without a report."
     : (input.error ?? "the claimer reported no output and no reason"));
-  // The resolution is diagnostic. Keep the session's existing failure message for downstream notices.
   const queries = (input.searchQueries ?? []).map((q) => String(q).slice(0, 300)).slice(0, 60);
+  // The resolution is diagnostic. Keep the session's existing failure message for downstream notices.
   const resolution = ok ? `${input.deviceId} completed this run` : `${input.deviceId} could not complete this run`;
   const res = await env.WP_OS_DB.prepare(
     `UPDATE subscription_seat_run
