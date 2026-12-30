@@ -120,6 +120,10 @@ async function watchSponsors(env: Env, firmScope: string, now: Date): Promise<st
   }
   const since = open ?? now.getTime();
   if (open === null) await event(env, firmScope, "chief_watch.sponsor_stopped", "sponsor", now, { cause: verdict.cause });
+  // The email below is not an owner: the stop is also Wren's card. One stands per cause while it is open.
+  const { raiseAlert } = await import("./alertRing");
+  await raiseAlert(env, { kind: "sponsor_stopped", key: verdict.cause, title: verdict.line, detail: verdict.line }, now)
+    .catch((error: unknown) => console.error("chief_watch: the sponsor stop did not ring", error));
   const sentAt = await lastEventAt(env, firmScope, "chief_watch.alarm_sent", "sponsor");
   const last = sentAt !== null && sentAt >= since ? sentAt : null;
   const answered = last !== null && (await answeredSince(env, firmScope, last));
