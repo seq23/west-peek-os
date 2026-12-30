@@ -558,9 +558,9 @@ export function chiefClaudeArgs({ model, cwd, job, socket }) {
     ...(socket ? ["--restricted", "--disable-slash-commands", "--mcp-config", JSON.stringify({ mcpServers: {
       chief: { command: process.execPath, args: [WORKSPACE_MCP, socket] },
     } })] : ["--safe-mode", "--disallowedTools", "mcp__*"]),
-    "--tools", job.alert_turn === true ? "Read,Write,Edit" : "Read,Write,Edit,WebSearch",
+    "--tools", "Read,Write,Edit,WebSearch",
     "--max-turns", String(MAX_TURNS), "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-  ];
+  ].map((arg) => (job.alert_turn === true && arg === "Read,Write,Edit,WebSearch" ? "Read,Write,Edit" : arg));
 }
 
 export function chiefChildEnvironment(env) {
