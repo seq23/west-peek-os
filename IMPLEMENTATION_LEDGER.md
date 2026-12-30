@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief run failure categories (2026-12-30)
+
+- Failed chief run receipts record fixed categories for missing output, unreadable JSON, invalid report structure,
+  and privacy rejection. The diagnostic field retains neither rejected report text nor claimer errors.
+- Covered by synthetic local D1 receipts in `tests/chiefControls.test.ts`. Production receipts are UNPROVEN.
+
 ## Codex can hold a chief's turn again (2026-12-30)
 
 - Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the

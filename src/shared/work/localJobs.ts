@@ -764,8 +764,13 @@ export function readSessionWait(value: unknown): SessionAsk["wait"] {
     ...(typeof card_id === "string" && card_id.length <= 100 && card_id ? { card_id } : {}) };
 }
 
-export function readPartnerSessionReport(text: string | null | undefined): { report: PartnerSessionReport | null; problem: string | null } {
-  if (!text || !text.trim()) return { report: null, problem: "the Mac reported nothing" };
+type SessionReportProblemCode = "CHIEF_REPORT_MISSING" | "CHIEF_REPORT_NOT_JSON" | "CHIEF_REPORT_INVALID_STRUCTURE";
+type SessionReportRead =
+  | { report: PartnerSessionReport; problem: null; problemCode: null }
+  | { report: null; problem: string; problemCode: SessionReportProblemCode };
+
+export function readPartnerSessionReport(text: string | null | undefined): SessionReportRead {
+  if (!text || !text.trim()) return { report: null, problem: "the Mac reported nothing", problemCode: "CHIEF_REPORT_MISSING" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -777,11 +782,12 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
       parsed = null;
     }
   }
-  if (!parsed || typeof parsed !== "object") return { report: null, problem: "the report was not JSON" };
+  if (!parsed || typeof parsed !== "object") return { report: null, problem: "the report was not JSON", problemCode: "CHIEF_REPORT_NOT_JSON" };
+  const invalidStructure = (problem: string): SessionReportRead => ({ report: null, problem, problemCode: "CHIEF_REPORT_INVALID_STRUCTURE" });
   const r = parsed as Record<string, unknown>;
-  if (r.phase !== PARTNER_SESSION_PHASE) return { report: null, problem: `the report names no SESSION phase (got "${String(r.phase ?? "")}")` };
+  if (r.phase !== PARTNER_SESSION_PHASE) return invalidStructure(`the report names no SESSION phase (got "${String(r.phase ?? "")}")`);
   const status = r.status === "ok" || r.status === "failed" ? r.status : null;
-  if (!status) return { report: null, problem: `the report has no status (got "${String(r.status ?? "")}")` };
+  if (!status) return invalidStructure(`the report has no status (got "${String(r.status ?? "")}")`);
   const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
   const listed: unknown[] = Array.isArray(r.asks) ? r.asks : [];
   // Past the bound an ask is counted, never silently dropped: the reply tells him how many were not started.
@@ -815,13 +821,13 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
     ...(leftOver ? { asks_left_over: leftOver } : {}),
     ...(r.needs_mac === true ? { needs_mac: true } : {}),
   };
-  if (status === "failed") return report.reason ? { report, problem: null } : { report: null, problem: "a failed report must say why" };
-  if (asks.length === 0) return { report: null, problem: "an ok session report must account for every ask, and it named none" };
+  if (status === "failed") return report.reason ? { report, problem: null, problemCode: null } : invalidStructure("a failed report must say why");
+  if (asks.length === 0) return invalidStructure("an ok session report must account for every ask, and it named none");
   const bad = asks.find((a) => !a.words);
-  if (bad) return { report: null, problem: "an ask in the report has no words" };
+  if (bad) return invalidStructure("an ask in the report has no words");
   const invalidWait = asks.find((a) => a.status === "WAITING" && !a.wait);
-  if (invalidWait) return { report: null, problem: `the wait on "${invalidWait.words.slice(0, 80)}" needs who and a UTC check time` };
+  if (invalidWait) return invalidStructure(`the wait on "${invalidWait.words.slice(0, 80)}" needs who and a UTC check time`);
   const vague = asks.find((a) => a.status === "QUESTION" && a.options.length < 2);
-  if (vague) return { report: null, problem: `the question on "${vague.words.slice(0, 80)}" offers fewer than two options` };
-  return { report, problem: null };
+  if (vague) return invalidStructure(`the question on "${vague.words.slice(0, 80)}" offers fewer than two options`);
+  return { report, problem: null, problemCode: null };
 }
