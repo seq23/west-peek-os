@@ -1569,6 +1569,20 @@ export async function sweepTick(
   const results: SweepResult[] = [await sweepOnce(env, now, runners, sweep)];
   await followChiefRepairs(env, now).catch((error: unknown) => console.error("work_sweep: chief repair follow-up failed", error));
   await ringChiefs(env, now).catch(() => 0);
+  // An alert its owner has not closed in time reaches Wren. A failed pass is recorded, never swallowed.
+  await (await import("./alertRing")).escalateAlerts(env, now).catch(async (error: unknown) => {
+    console.error("work_sweep: alert escalation failed", error);
+    await appendEvent(env, {
+      eventType: "work_sweep.alert_escalation_failed",
+      actorType: "system",
+      actorId: "work_sweep",
+      objectType: "work_sweep",
+      objectId: "alert_escalation",
+      firmScope: "west-peek",
+      payload: { at: now.toISOString(), error: String((error as Error)?.message ?? error).slice(0, 300) },
+    }).catch(() => undefined);
+    return 0;
+  });
   // A failed send of the held developer alarms is recorded, never swallowed: the nine-hour ceiling runs through it.
   await sendHeldStuckAlarms(env, now).catch(async (error: unknown) => {
     console.error("work_sweep: held stuck alarms failed", error);

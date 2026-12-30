@@ -9371,3 +9371,16 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - A watch turn that reported "no reply yet" as NOT_DONE blocked as "looked and found nothing solid enough". While the
   watched card still waits on the partner, that ask now waits a day and the run is given back.
 - PROVEN by `tests/stuckAlarm.test.ts` on a local D1. UNPROVEN on a live card.
+
+## An alert is owned work, not only an email (29 Dec 2026)
+
+- A lead-form alert reached a mailbox and nobody was rung. `src/worker/services/alertRing.ts` now gives every alert
+  kind a named owner (`alertRoutes.ts`): a work card with its boss and deadline, or a chief turn when the owner is a
+  chief. Wren is rung when the card is past its deadline, the owner is switched off, or it fires again; past-deadline
+  cards are listed once a day.
+- Callers reach it through the `FounderDoor` service binding (`alert`). The sponsor watch raises one too. A caller's
+  text is quoted as data and only a literal `true` marks a TEST.
+- PROVEN by `tests/alertRing.test.ts` on a local D1. UNPROVEN in production until a sender calls it: the forms mailer
+  and lead watch (join-west-peek-main) are not wired yet, and no mailbox is read by this change.
+- Docs read: https://developers.cloudflare.com/workers/runtime-apis/rpc/ ,
+  https://developers.cloudflare.com/d1/platform/limits/
