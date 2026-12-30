@@ -3,6 +3,14 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Keep chief runner failure categories (2026-12-30)
+
+- A chief run with no output records the runner's category in its internal run resolution when it is one of the four
+  known ones (configuration, no report, timeout, execution failure), otherwise the missing-report category. Same
+  `(CODE)` suffix as the other chief report categories. The claimer sends only the category for these failures.
+- The Worker preserves the existing session failure message and checks successful reports for sensitive material as before.
+- PROVEN with a synthetic claimer duty and local D1 reports. A production run is UNPROVEN.
+
 ## Chief run failure categories (2026-12-30)
 
 - Failed chief run receipts record fixed categories for missing output, unreadable JSON, invalid report structure,
