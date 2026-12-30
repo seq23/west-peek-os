@@ -30,6 +30,16 @@ export const VAULT_INJECTED_VAR = "WP_OS_VAULT_INJECTED";
 const MANIFEST = join(homedir(), ".west-peek-os", "vault", "manifest.json");
 const MAPPING = fileURLToPath(new URL("../vault/cloudflare-mapping.json", import.meta.url));
 
+/**
+ * A one-line key without the line ending a paste leaves on it. 29 Dec 2026: Boss OS's Claude sign-in was saved with a
+ * trailing "\r" and every job on that plan was refused. A key of several lines (a PEM) is left exactly as it is.
+ */
+export function cleanKey(value) {
+  if (typeof value !== "string") return value;
+  const bare = value.replace(/[\r\n]+$/, "");
+  return /[\r\n]/.test(bare) ? value : bare;
+}
+
 /** The environment `vault.mjs run` gives its child: the secrets, and the list of their NAMES. */
 export function vaultRunEnv(base, injected) {
   return { ...base, ...injected, [VAULT_INJECTED_VAR]: Object.keys(injected).sort().join(",") };
