@@ -927,6 +927,14 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
       if (!gap.startsWith("NO_MAIL_ACCOUNT")) report.email_partner = true;
     }
   }
+  // A WATCH TURN WITH A PARTNER STILL TO ANSWER IS NOT A STOP (wc_f2b534ac): "they have not replied" comes back as
+  // NOT_DONE, which blocked the card below before finish()'s own wait check was reached. It is a wait until tomorrow.
+  const { watchedPartnerWait } = await import("./webPropertyChange");
+  const watched = read.report?.status === "ok" ? await watchedPartnerWait(env, card.id) : null;
+  if (watched) {
+    const wait = { who: watched.asked, until: new Date(now.getTime() + 24 * 3600_000).toISOString() };
+    report.asks = report.asks.map((a) => a.status === "NOT_DONE" && !a.settled ? { ...a, status: "WAITING" as const, wait } : a);
+  }
   // Read before any question below is closed unsent: a run that only had a question is not a run that did nothing.
   const zero = !report.asks.some((a) => a.status !== "NOT_DONE");
   // A TURN WATCHING A PREVIEW THE PARTNER ALREADY HOLDS ASKS THEM NOTHING (25 Dec 2026): the preview email is the one
