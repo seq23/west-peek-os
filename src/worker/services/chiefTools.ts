@@ -35,7 +35,7 @@ import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
 import { asksTheOwner, ownerAskRefusal } from "./ownerAsk";
 import { passStuckCard } from "./workSweep";
-import { carriesAlertWords } from "./alertRing";
+import { carriesAlertWords } from "./alertMarks";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";

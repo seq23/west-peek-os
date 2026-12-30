@@ -21,7 +21,7 @@ import {
 } from "../ai/subscriptionSeats";
 import { readRefs } from "../ai/seatAttachments";
 import { backupLanesOn } from "../ai/backupLanes";
-import { carriesAlertWords } from "./alertRing";
+import { carriesAlertWords } from "./alertMarks";
 
 /**
  * THE THREE ROUTES THE CLAIMER ON HER MAC SPEAKS, AND NOTHING ELSE.

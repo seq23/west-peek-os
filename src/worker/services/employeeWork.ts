@@ -20,7 +20,7 @@ import { guidanceBlock } from "../../shared/skills/library";
 import { writtenGuidance } from "./firmSkills";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { createWorkCardInternal } from "./workCards";
-import { carriesAlertWords, carryAlerts, holdsAlert } from "./alertRing";
+import { carriesAlertWords, carryAlerts, holdsAlert } from "./alertMarks";
 import { blockCard } from "./blocks";
 import { executorsFor, ownerAskRefusal } from "../../shared/work/ownerAsk";
 import { seatId } from "../../shared/intake/emailTriggers";

@@ -17,7 +17,7 @@ import type { Env } from "../env";
 import { appendEvent } from "../events";
 import { LANDING_HANDED_OUT } from "../ai/subscriptionSeats";
 import { HOME_FIRM_SCOPE } from "./authorize";
-import { carriesAlertWords, carryAlerts, holdAlertTurn } from "./alertRing";
+import { carriesAlertWords, carryAlerts, holdAlertTurn } from "./alertMarks";
 import { computeNextRun, type ScheduledJobRow } from "./jobs";
 import { isOwnerAddress, type OwnerMailKind } from "../../shared/email/ownerMail";
 

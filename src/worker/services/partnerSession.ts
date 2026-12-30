@@ -52,7 +52,7 @@ import { alreadyTold, replyToRequester } from "./requestReply";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
-import { carriesAlertWords, holdsAlert } from "./alertRing";
+import { carriesAlertWords, holdsAlert } from "./alertMarks";
 import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
 import { parkSponsorDraft, runSponsorDraftCard, sponsorDealOfCard } from "./tlcWrenAnswer";

@@ -37,7 +37,7 @@ import { confidentialSeatRead, privateCard } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
-import { carriesAlertWords, markAlertWords } from "./alertRing";
+import { carriesAlertWords, markAlertWords } from "./alertMarks";
 import { isFaultOnOurSide, isOurSideReason, isTechnicalBlock } from "../../shared/work/blocks";
 
 /**
