@@ -10,6 +10,7 @@ import {
   ledgerState, message, namesLp, planDns, renderText, runWave, sheetRows, testMessage, testRecipients,
 } from "../scripts/ops/nye-email/core.mjs";
 import { clean } from "../scripts/ops/nye-email/clean.mjs";
+import { recheck } from "../scripts/ops/nye-email/recheck.mjs";
 import { sendTest } from "../scripts/ops/nye-email/send.mjs";
 import { summarize } from "../scripts/ops/nye-email/stats.mjs";
 import { UNSUBSCRIBE_PATH } from "../src/shared/email/unsubscribe";
@@ -347,6 +348,152 @@ describe("restarting after a partner looked at a bounce stop", () => {
     w.state.events.set("id-p0000@good.com", "complained");
     await expect(wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK })).rejects.toThrow("COMPLAINTS");
     expect(after(w)).toEqual([]);
+  });
+
+  describe("the held addresses, checked again with NeverBounce", () => {
+    const LATER = T0 + WAVE_GAP_MS;
+    const bad = list.map((p) => p.email).filter((e) => e.endsWith("@bad.com"));
+    const unsent = bad.filter((e) => number(e) >= 250);
+    const checked = (results: Record<string, string>, over: Record<string, unknown> = {}) =>
+      ({ from: SCOOTER, quote: "yes, send them today", checkedAt: new Date(LATER).toISOString(), results, ...over });
+    const valid = (emails: string[]) => Object.fromEntries(emails.map((e) => [e, "valid"]));
+    /** Wave 1 finished at good.com: every good address has gone, 500 at bad.com are still held. */
+    const held = async () => {
+      const { w, ledger } = await stopped();
+      await wave(1, w, ledger, { audience, partners: [SCOOTER], look: LOOK });
+      const second = (recheck: unknown) => wave(2, w, ledger, { audience, partners: [SCOOTER], recheck, now: () => LATER });
+      const since = () => w.state.posts.flatMap((p) => p.to).slice(1000);
+      return { w, ledger, second, since };
+    };
+
+    it("mails only the unsent addresses that came back valid, and keeps the wave open for the rest", async () => {
+      const { ledger, second, since } = await held();
+      const results = {
+        ...valid(unsent.slice(0, 40)),
+        ...Object.fromEntries(unsent.slice(40, 45).map((e) => [e, "invalid"])),
+        ...Object.fromEntries(unsent.slice(45, 50).map((e) => [e, "unknown"])),
+        ...valid(["stranger@bad.com", "p0003@bad.com"]),
+      };
+      await expect(second(checked(results))).rejects.toThrow("HOST_DONE");
+      expect(since()).toEqual(unsent.slice(0, 40));
+      expect(ledger.records().filter((r) => r.t === "recheck").map((r) => r.emails)).toEqual([unsent.slice(0, 40)]);
+    });
+
+    it("keeps to the checked list after a crash, without being given it again", async () => {
+      const { w, second, since } = await held();
+      w.state.failPost = w.state.posts.length + 2;
+      await expect(second(checked(valid(unsent.slice(0, 250))))).rejects.toThrow("socket hang up");
+      await expect(second(undefined)).rejects.toThrow("HOST_DONE");
+      expect([...new Set(since())].sort()).toEqual(unsent.slice(0, 250));
+    });
+
+    it.each([
+      ["no words", { quote: " " }],
+      ["not a partner", { from: "someone@example.com" }],
+      ["a check older than a day", { checkedAt: new Date(LATER - 25 * 3600_000).toISOString() }],
+      ["a check dated ahead", { checkedAt: new Date(LATER + 60_000).toISOString() }],
+      ["no date", { checkedAt: undefined }],
+      ["nothing came back valid", { results: { [unsent[0]!]: "invalid" } }],
+    ])("sends nothing with %s", async (_name, over) => {
+      const { ledger, second, since } = await held();
+      await expect(second(checked(valid(unsent.slice(0, 40)), over))).rejects.toThrow("RECHECK");
+      expect(since()).toEqual([]);
+      expect(ledger.records().some((r) => r.t === "recheck")).toBe(false);
+    });
+
+    it("stops on the checked addresses' own bounce rate when the wave and the whole send are under it", async () => {
+      const { w, ledger } = await stopped();
+      const some = unsent.filter((e) => number(e) < 400);
+      w.state.outcome = (email) => ([253, 258].includes(number(email)) || (number(email) < 50 && number(email) % 10 === 3) ? "bounced" : "delivered");
+      const over = { audience, partners: [SCOOTER], look: LOOK, recheck: checked(valid(some), { checkedAt: new Date(T0).toISOString() }) };
+      await expect(wave(1, w, ledger, over)).rejects.toThrow("the re-checked addresses: 2 bounce(s) in 60");
+      await expect(wave(1, w, ledger, { audience })).rejects.toThrow("the re-checked addresses");
+      expect(after(w).length).toBe(250);
+    });
+
+    describe("a partner's yes to that group's bounces", () => {
+      const YES = { quote: "yes send the 400", limit: 0.12, at: new Date(LATER).toISOString() };
+      const file = (emails: string[], over: Record<string, unknown> = {}) => checked(valid(emails), { bounceYes: { ...YES, ...over } });
+      /** Which of the re-checked addresses bounce, by their place in the list. */
+      const outcomes = (w: Awaited<ReturnType<typeof held>>["w"], emails: string[], result: (i: number) => string) =>
+        { const was = w.state.outcome; w.state.outcome = (email) => (emails.includes(email) ? result(emails.indexOf(email)) : was(email)) as never; };
+
+      it("sends on past the ordinary stop, in the file's order, a hundred at a time", async () => {
+        const { w, second, since } = await held();
+        const order = unsent.slice(0, 200).reverse();
+        outcomes(w, order, (i) => (i % 20 === 0 ? "bounced" : "delivered"));
+        const before = w.state.posts.length;
+        await expect(second(file(order))).rejects.toThrow("HOST_DONE");
+        expect(since()).toEqual(order);
+        expect(w.state.posts.slice(before).map((p) => p.to.length)).toEqual([100, 100]);
+      });
+
+      it("still stops the group at the limit she accepted, on a later run too", async () => {
+        const { w, second, since } = await held();
+        const some = unsent.slice(0, 200);
+        outcomes(w, some, (i) => (i % 8 === 0 ? "bounced" : "delivered"));
+        await expect(second(file(some))).rejects.toThrow("the re-checked addresses: 13 bounce(s) in 100");
+        await expect(second(undefined)).rejects.toThrow("the re-checked addresses");
+        expect(since().length).toBe(100);
+      });
+
+      it("never raises the stop on the whole send", async () => {
+        const { w, second, since } = await held();
+        const some = unsent.slice(0, 300);
+        outcomes(w, some, (i) => (i % 10 === 0 ? "bounced" : "delivered"));
+        await expect(second(file(some))).rejects.toThrow("all waves so far");
+        expect(since().length).toBe(200);
+      });
+
+      it("never covers a complaint", async () => {
+        const { w, second, since } = await held();
+        const some = unsent.slice(0, 200);
+        outcomes(w, some, (i) => (i === 5 ? "complained" : "delivered"));
+        await expect(second(file(some))).rejects.toThrow("COMPLAINTS");
+        expect(since().length).toBe(100);
+      });
+
+      it.each([
+        ["no words", { quote: " " }],
+        ["a limit past the most", { limit: 0.2 }],
+        ["no limit", { limit: undefined }],
+        ["a yes from before the mail", { at: new Date(T0 - 60_000).toISOString() }],
+        ["a yes dated ahead", { at: new Date(LATER + 60_000).toISOString() }],
+      ])("sends nothing with %s", async (_name, over) => {
+        const { ledger, second, since } = await held();
+        await expect(second(file(unsent.slice(0, 40), over))).rejects.toThrow("BOUNCE_YES");
+        expect(since()).toEqual([]);
+        expect(ledger.records().some((r) => r.t === "recheck")).toBe(false);
+      });
+    });
+  });
+});
+
+describe("the NeverBounce re-check", () => {
+  const audience = { people: people(5) };
+  const records = [{ t: "intent", key: "k", wave: 1, emails: [people(5)[0]!.email], at: new Date(T0).toISOString() }];
+  const yes = { from: SCOOTER, quote: "yes, send them today" };
+  const nb = (results: Record<string, string>) => ({ credits: vi.fn(async () => 9000), create: vi.fn(async (_emails: string[]) => 7), results: vi.fn(async () => results) });
+  const store = () => {
+    const files = new Map<string, unknown>();
+    return { files, read: (name: string, fallback: unknown) => files.get(name) ?? fallback, write: (name: string, value: unknown) => void files.set(name, value) };
+  };
+
+  it("buys a check for the addresses nobody was mailed, in files of its own", async () => {
+    const [, b, c, d, e] = people(5).map((p) => p.email);
+    const bounce = nb({ [b!]: "valid", [c!]: "invalid", [d!]: "unknown" });
+    const files = store();
+    const out = await recheck({ audience, records, yes, nb: bounce, store: files, now: () => T0 });
+    expect(bounce.create.mock.calls[0]![0]).toEqual([b, c, d, e]);
+    expect(out).toEqual({ ...yes, checkedAt: new Date(T0).toISOString(), results: { [b!]: "valid", [c!]: "invalid", [d!]: "unknown", [e!]: "notChecked" } });
+    expect([...files.files.keys()].filter((k) => !k.startsWith("recheck-"))).toEqual([]);
+    expect(files.files.size).toBeGreaterThan(0);
+  });
+
+  it("buys nothing over ten dollars", async () => {
+    const bounce = nb({});
+    await expect(recheck({ audience: { people: people(1252) }, records, yes, nb: bounce, store: store() })).rejects.toThrow("RECHECK_COST");
+    expect(bounce.create).not.toHaveBeenCalled();
   });
 });
 

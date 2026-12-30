@@ -109,6 +109,31 @@ describe("West Peek operating controls", () => {
     expect(row).toEqual({ status: "FAILED", output_text: null, error: "The chief report contained material that could not be shared." });
   });
 
+  it.each([
+    { outputText: "{malformed fixture", error: "Fixture runner detail", code: "CHIEF_REPORT_NOT_JSON",
+      message: "The chief returned an invalid session report." },
+    { outputText: JSON.stringify({ phase: "Unexpected fixture text", status: "ok" }), code: "CHIEF_REPORT_INVALID_STRUCTURE",
+      message: "The chief returned an invalid session report." },
+    { outputText: JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "Fixture", status: "DONE" }],
+      reply: "secret = fixtureDemoValue1234" }), code: "CHIEF_REPORT_PRIVACY_REJECTED",
+      message: "The chief report contained material that could not be shared." },
+    { error: "Fixture runner detail", code: "CHIEF_REPORT_MISSING",
+      message: "The chief run exited without a report." },
+  ])("records only the safe diagnostic category $code on a failed chief receipt", async ({ outputText, error, code, message }) => {
+    const runId = await parkRun(env, {
+      seat: "claude_code", purpose: "Fixture chief reply", prompt: "Fixture", modelAccess: "PUBLIC_MODEL_APPROVED",
+      taskClass: "partner-session",
+    });
+    const deviceId = "fixture";
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = ?2 WHERE id = ?1").bind(runId, deviceId).run();
+    expect(await reportRun(env, { runId, deviceId, outputText, error })).toEqual({ accepted: true, detail: "recorded as a failure" });
+    const receipt = await env.WP_OS_DB.prepare("SELECT status, output_text, error, resolution FROM subscription_seat_run WHERE id = ?1")
+      .bind(runId).first();
+    expect(receipt).toEqual({
+      status: "FAILED", output_text: null, error: message, resolution: `${deviceId} could not complete this run (${code})`,
+    });
+  });
+
   it("only honours direct authenticated owner commands", async () => {
     await email("stop everything", { pass: false });
     await email("stop everything", { authserv: "mx.cloudflare.net.example.test" });

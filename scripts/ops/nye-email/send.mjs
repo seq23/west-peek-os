@@ -3,6 +3,8 @@
 //   send.mjs test            the TEST, to the two partners only
 //   send.mjs approve <file>  record Scooter's reply to the TEST ({gmailMessageId, repliedAt, from, quote})
 //   send.mjs wave <1|2|3>    one network wave; every lock in core.mjs has to pass
+//   send.mjs wave <n> looked     ... after a partner read a bounce stop (bounce-look.json: one host only)
+//   send.mjs wave <n> rechecked  ... for held addresses NeverBounce has just called valid again (recheck.json)
 // cd <repo> && node scripts/vault/vault.mjs run -- node scripts/ops/nye-email/send.mjs <mode>
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -46,7 +48,7 @@ async function main([mode, arg, extra]) {
     writeJson("approval.json", approval);
     return console.log(`approval recorded in ${at("approval.json")}`);
   }
-  if (mode !== "test" && !(mode === "wave" && ["1", "2", "3"].includes(arg) && [undefined, "looked"].includes(extra))) throw new Stop("USAGE", "send.mjs test | approve <file> | wave <1|2|3> [looked]");
+  if (mode !== "test" && !(mode === "wave" && ["1", "2", "3"].includes(arg) && [undefined, "looked", "rechecked"].includes(extra))) throw new Stop("USAGE", "send.mjs test | approve <file> | wave <1|2|3> [looked|rechecked]");
   const release = takeLock();
   try {
     const { address, replyTo, scooter, partners } = config();
@@ -63,7 +65,8 @@ async function main([mode, arg, extra]) {
       scooter,
       approval: readJson("approval.json", null),
       test: readJson("test.json", null),
-      look: extra ? readJson("bounce-look.json") : null,
+      look: extra === "looked" ? readJson("bounce-look.json") : null,
+      recheck: extra === "rechecked" ? readJson("recheck.json") : null,
       partners,
       ledger: fileLedger(),
       api,

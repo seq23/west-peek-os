@@ -10,6 +10,12 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - PROVEN locally with completed synthetic subprocesses in `tests/chiefHelper.test.ts`. A live provider turn is UNPROVEN.
 - The receipt test fixture checks that the subprocess has stdin before passing it to the runner. The focused strict typecheck reproduces TS2345 without that check and passes with it restored.
 
+## Chief run failure categories (2026-12-30)
+
+- Failed chief run receipts record fixed categories for missing output, unreadable JSON, invalid report structure,
+  and privacy rejection. The diagnostic field retains neither rejected report text nor claimer errors.
+- Covered by synthetic local D1 receipts in `tests/chiefControls.test.ts`. Production receipts are UNPROVEN.
+
 ## Codex can hold a chief's turn again (2026-12-30)
 
 - Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the
