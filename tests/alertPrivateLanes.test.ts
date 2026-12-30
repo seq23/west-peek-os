@@ -143,6 +143,18 @@ describe("folded alerts keep their deadlines", () => {
     for (const ref of ["k20", "k21", "k22"]) expect(folded.description).toContain(`TEST submission ${ref} did not arrive`);
     expect(await raised(first.card)).toBeGreaterThanOrEqual(3);
   });
+
+  it("calls a folded line late by its own deadline, not the card's earliest", async () => {
+    await fillUp();
+    const named = (key: string) => lead({ key, title: `TEST submission ${key} did not arrive` }) as never;
+    const first = await raiseAlert(env, named("k20"), after(10));
+    await raiseAlert(env, named("k21"), new Date("2027-01-12T12:20:00.000Z"));
+    await escalateAlerts(env, new Date("2027-01-12T12:31:00.000Z"));
+    // The words of a turn are kept on its partner session, which is what Wren reads.
+    const lists = (await t.db.prepare("SELECT s.request_text FROM partner_session s JOIN work_card c ON c.id = s.work_card_id WHERE c.title LIKE 'Alerts to check,%'").all<{ request_text: string }>()).results;
+    const lines = lists.flatMap((l) => l.request_text.split("\n")).filter((line) => line.startsWith(`- ${first.card} `));
+    expect(lines.length).toBe(1);
+  });
 });
 
 describe("the daily list of alerts to check", () => {

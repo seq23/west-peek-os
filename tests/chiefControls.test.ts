@@ -109,6 +109,22 @@ describe("West Peek operating controls", () => {
     expect(row).toEqual({ status: "FAILED", output_text: null, error: "The chief report contained material that could not be shared." });
   });
 
+  it.each([
+    ["the proof of an ask", { status: "DONE", proof: "secret = fixtureDemoValue1234" }],
+    ["the card a wait names", { status: "WAITING", wait: { who: "Fixture", until: "2026-01-01T00:00:00.000Z", card_id: "secret = fixtureDemoValue1234" } }],
+  ])("keeps a credential in %s out of stored output", async (_where, field) => {
+    const id = await parkRun(env, {
+      seat: "claude_code", purpose: "Fixture chief reply", prompt: "Fixture", modelAccess: "PUBLIC_MODEL_APPROVED",
+      taskClass: "partner-session",
+    });
+    await env.WP_OS_DB.prepare("UPDATE subscription_seat_run SET status = 'CLAIMED', claimed_by = 'fixture' WHERE id = ?1").bind(id).run();
+    await reportRun(env, { runId: id, deviceId: "fixture", outputText: JSON.stringify({
+      phase: "SESSION", status: "ok", asks: [{ words: "Fixture", why: "Fixture", ...field }], reply: "Fixture",
+    }) });
+    const row = await env.WP_OS_DB.prepare("SELECT status, output_text, error FROM subscription_seat_run WHERE id = ?1").bind(id).first();
+    expect(row).toEqual({ status: "FAILED", output_text: null, error: "The chief report contained material that could not be shared." });
+  });
+
   it("only honours direct authenticated owner commands", async () => {
     await email("stop everything", { pass: false });
     await email("stop everything", { authserv: "mx.cloudflare.net.example.test" });

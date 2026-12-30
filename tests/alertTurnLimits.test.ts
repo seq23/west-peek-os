@@ -5,8 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/worker/env";
-import { holdsAlert, raiseAlert } from "../src/worker/services/alertRing";
-import { runPartnerSessionCard } from "../src/worker/services/partnerSession";
+import { carriesAlertWords, holdsAlert, raiseAlert } from "../src/worker/services/alertRing";
+import { MAX_SESSION_RUNS, runPartnerSessionCard } from "../src/worker/services/partnerSession";
 import { applyDecision, assignCard, handBuildToPorter } from "../src/worker/services/employeeWork";
 import { checkChiefToolCall } from "../src/worker/services/chiefTools";
 import { handToChief, scheduleWork } from "../src/worker/services/chiefWork";
@@ -84,6 +84,33 @@ describe("a turn holding an alert", () => {
   });
 });
 
+describe("done without proof, on a chief's turn", () => {
+  const savedAsk = async (id: string) =>
+    JSON.parse((await t.db.prepare("SELECT report_json FROM partner_session WHERE work_card_id = ?1").bind(id).first<{ report_json: string }>())!.report_json).asks[0];
+
+  it("is saved as still open, and says why", async () => {
+    const id = await chiefTurn();
+    const [run] = await runs(id);
+    await macReports(run!.id, { phase: "SESSION", status: "ok", asks: [{ words: "Alert", status: "done", why: "Handled." }], reply: "Handled it." });
+    await runPartnerSessionCard(env, (await card(id)) as never);
+    const ask = await savedAsk(id);
+    expect(ask.status).toBe("IN_PROGRESS");
+    expect(ask.why).toContain("No proof yet");
+    expect((await card(id)).state).not.toBe("DONE");
+  });
+
+  it("does not close the card when the turn runs out of runs on an ask saved as done mid-run", async () => {
+    const id = await chiefTurn();
+    const [run] = await runs(id);
+    // The Mac saved the ask as done while it worked, then the run was dropped: no report ever checked it for proof.
+    await t.db.prepare("UPDATE subscription_seat_run SET status = 'ABANDONED' WHERE id = ?1").bind(run!.id).run();
+    const saved = JSON.stringify({ phase: "SESSION", status: "ok", asks: [{ words: "Alert", status: "DONE", why: "Handled." }], reply: "Handled it." });
+    await t.db.prepare("UPDATE partner_session SET report_json = ?2, run_count = ?3 WHERE work_card_id = ?1").bind(id, saved, MAX_SESSION_RUNS).run();
+    await runPartnerSessionCard(env, (await card(id)) as never);
+    expect((await card(id)).state).not.toBe("DONE");
+  });
+});
+
 describe("the general loop holding an alert card", () => {
   it.each(["email", "visit", "look_at", "open_in_funnel"])("refuses %s", async (action) => {
     const id = await alert();
@@ -107,8 +134,51 @@ describe("the general loop holding an alert card", () => {
 });
 
 describe("the hold travels with the alert", () => {
+  /** The card a chief is given to take over: Percy's, on the public lane before the alert's hold reaches it. */
+  async function percyHolds(id: string) {
+    const handed = await assignCard(env, (await card(id)) as never, { id: "aie_wren", name: "Wren" }, "Percy", "Look at the form.");
+    expect(handed.ok).toBe(true);
+    return (handed as { cardId: string }).cardId;
+  }
+  const open = (id: string) => t.db.prepare("UPDATE work_card SET model_access = 'PUBLIC_MODEL_APPROVED' WHERE id = ?1").bind(id).run();
+  /** Moving the deadline fails, as it would on a lost write: the words must already be held by then. */
+  const failTheCarry = () => {
+    const real = env.WP_OS_DB.prepare.bind(env.WP_OS_DB);
+    return vi.spyOn(env.WP_OS_DB, "prepare").mockImplementation((sql: string) => {
+      if (sql.includes("SET due_at = COALESCE")) throw new Error("write lost");
+      return real(sql);
+    });
+  };
+
+  it("holds the words on a hand-off even when the deadline move fails", async () => {
+    const id = await alert();
+    const cardIds = async () => (await t.db.prepare("SELECT id FROM work_card").all<{ id: string }>()).results.map((r) => r.id);
+    const before = await cardIds();
+    const spy = failTheCarry();
+    await handToChief(env, "aie_wren", { to: "aie_walker", words: "Please look at this alert." }, id).catch(() => null);
+    spy.mockRestore();
+    // The hand-off card carries no parent link, so it is the one card that was not there before.
+    const made = (await cardIds()).filter((c) => !before.includes(c));
+    expect(made).toHaveLength(1);
+    expect(await carriesAlertWords(env, made[0]!)).toBe(true);
+    expect((await card(made[0]!)).model_access).toBe("PRIVATE_MODEL_ONLY");
+  });
+
+  it("holds the words on a take-over even when the deadline move fails", async () => {
+    const id = await alert();
+    const percys = await percyHolds(id);
+    await open(percys);
+    const spy = failTheCarry();
+    await scheduleWork(env, "aie_wren", { op: "take_over", card_id: percys, reason: "Percy has not started it." }, NIGHT).catch(() => null);
+    spy.mockRestore();
+    const turn = (await t.db.prepare("SELECT id, model_access FROM work_card WHERE title LIKE 'Taken over:%'").first<{ id: string; model_access: string }>())!;
+    expect(await carriesAlertWords(env, turn.id)).toBe(true);
+    expect(turn.model_access).toBe("PRIVATE_MODEL_ONLY");
+  });
+
   it("goes with a hand-off to the other chief", async () => {
     const id = await alert();
+    await open(id);
     const got = await handToChief(env, "aie_wren", { to: "aie_walker", words: "Please look at this alert." }, id);
     expect(got.ok).toBe(true);
     const child = (got as { card: string }).card;
@@ -118,9 +188,9 @@ describe("the hold travels with the alert", () => {
 
   it("goes with a card a chief takes over", async () => {
     const id = await alert();
-    const handed = await assignCard(env, (await card(id)) as never, { id: "aie_wren", name: "Wren" }, "Percy", "Look at the form.");
-    expect(handed.ok).toBe(true);
-    const got = await scheduleWork(env, "aie_wren", { op: "take_over", card_id: (handed as { cardId: string }).cardId, reason: "Percy has not started it." }, NIGHT);
+    const percys = await percyHolds(id);
+    await open(percys);
+    const got = await scheduleWork(env, "aie_wren", { op: "take_over", card_id: percys, reason: "Percy has not started it." }, NIGHT);
     expect(got).toMatchObject({ ok: true });
     const turn = (await t.db.prepare("SELECT id, model_access FROM work_card WHERE title LIKE 'Taken over:%'").first<{ id: string; model_access: string }>())!;
     expect(await holdsAlert(env, turn.id)).toBe(true);
@@ -134,8 +204,8 @@ describe("the hold travels with the alert", () => {
 
   it("does not turn a sender's words into an artifact job", async () => {
     const id = await alert();
-    await t.db.prepare("UPDATE work_card SET title = 'Make a one-page deck of the numbers' WHERE id = ?1").bind(id).run();
-    const handed = await assignCard(env, (await card(id)) as never, { id: "aie_wren", name: "Wren" }, "Percy", "Make a one-page deck of the numbers");
+    await t.db.prepare("UPDATE work_card SET title = 'Build me a deck of the numbers' WHERE id = ?1").bind(id).run();
+    const handed = await assignCard(env, (await card(id)) as never, { id: "aie_wren", name: "Wren" }, "Percy", "Build me a deck of the numbers");
     expect(handed.ok).toBe(true);
     const [child] = await childrenOf(id);
     expect(child!.kind).not.toBe("ARTIFACT");
