@@ -33,7 +33,7 @@ function isProductionsKind(kind: string | null | undefined): boolean {
 import { handArgs } from "./chiefWork";
 import { replyToRequester } from "./requestReply";
 import { PRODUCTIONS_PARTNER } from "../../shared/registry/partners";
-import { confidentialSeatRead } from "./partnerUnderstood";
+import { confidentialSeatRead, privateCard } from "./partnerUnderstood";
 import { businessesFor } from "../../shared/brain/brainSections";
 import { PARTNER_SESSION_KIND, WEB_PROPERTY_CHANGE_KIND } from "../../shared/work/localJobs";
 import { chiefSessionFor } from "../../shared/work/chiefOfStaff";
@@ -554,7 +554,7 @@ export function stuckChiefFor(card: Pick<SweepCard, "kind" | "requested_by_email
  * kind or who asked. Structure answers first (his agency's kind, his own request); otherwise a model reads the card or
  * the failed job, paid lanes before free ones. The brain's business words decide only when no model answers.
  */
-export async function stuckChiefByMeaning(env: Env, about: { text: string; firmScope: string }): Promise<"aie_wren" | "aie_walker"> {
+export async function stuckChiefByMeaning(env: Env, about: { text: string; firmScope: string; confidential?: boolean }): Promise<"aie_wren" | "aie_walker"> {
   const read = await confidentialSeatRead(env, {
     prompt: [
       "West Peek has two partners. Scooter's own work is West Peek Productions (his agency), Top Barz, his own week and blog, and anything he asked for himself. Everything else is Sequoia's: the fund, the community, The Learning Club, West Peek OS and its systems, and every other site.",
@@ -564,6 +564,7 @@ export async function stuckChiefByMeaning(env: Env, about: { text: string; firmS
     firmScope: about.firmScope,
     employeeId: null,
     purpose: "stuck_whose_work",
+    confidential: about.confidential === true,
     expectedOutputTokens: 10,
   });
   const word = read.ok ? /^\W*(SCOOTER|OTHER)\b/i.exec(read.text.trim())?.[1]?.toUpperCase() : undefined;
@@ -581,7 +582,7 @@ async function chiefForStuckCard(env: Env, card: SweepCard, a: { why: string; de
   ).bind(card.id, a.reason).first<{ chief: string }>();
   if (before?.chief === "aie_wren" || before?.chief === "aie_walker") return before.chief;
   const row = await env.WP_OS_DB.prepare("SELECT description FROM work_card WHERE id = ?1").bind(card.id).first<{ description: string | null }>();
-  return stuckChiefByMeaning(env, { text: [card.title, row?.description?.slice(0, 1200), a.why, a.detail.slice(0, 500)].filter(Boolean).join("\n"), firmScope: card.firm_scope });
+  return stuckChiefByMeaning(env, { text: [card.title, row?.description?.slice(0, 1200), a.why, a.detail.slice(0, 500)].filter(Boolean).join("\n"), firmScope: card.firm_scope, confidential: await privateCard(env, card.id) });
 }
 
 /**

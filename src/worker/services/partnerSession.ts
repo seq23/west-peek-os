@@ -27,6 +27,7 @@ import { abandonRun, parkRun, readRun, withdrawUntouchedRun, type SeatRunRow } f
 import { redactInputs } from "../ai/scrub";
 import modelOrder from "../../shared/ai/modelOrder.json";
 import { cardReading } from "./askReading";
+import { privateCard } from "./partnerUnderstood";
 import { EMAILED_TASK_LIMITS } from "../../shared/intake/partnerAuthority";
 import { partnerByEmail, PREVIEW_PARTNER } from "../../shared/registry/partners";
 import { notifyPartners, notifyQuietly } from "./notifications";
@@ -481,7 +482,7 @@ export async function parkSession(env: Env, card: Pick<SessionCard, "id" | "titl
     seat: "claude_code", // The local-job claimer owns both seat invocations.
     purpose: `${chief.employee.name} session: ${row.source.toLowerCase()}`,
     prompt: `${phase.purpose} See job_json.`,
-    modelAccess: "PUBLIC_MODEL_APPROVED",
+    modelAccess: (await privateCard(env, card.id)) ? "PRIVATE_MODEL_ONLY" : "PUBLIC_MODEL_APPROVED",
     workCardId: card.id,
     aiEmployeeId: card.owner_id,
     taskClass: "partner-session",
@@ -860,6 +861,11 @@ async function draftAfterSeatOutage(env: Env, card: SessionCard, job: string | n
   const { maskedFreeRead } = await import("./partnerUnderstood");
   if (!payload?.materials_readable || payload.attachments.length || payload.drive_files.some((file) => !file.text)) {
     routing.push("Text draft skipped because the turn's materials are incomplete on the text routes.");
+    return;
+  }
+  // A card holding a person's details never goes to a free lane, masked or not: it waits for a seat.
+  if (await privateCard(env, card.id)) {
+    routing.push("Text draft skipped because this card holds private details.");
     return;
   }
   const evidence = [payload.request, ...payload.corrections, ...payload.answers, ...payload.drive_files.flatMap((file) => [file.title, file.text])];
