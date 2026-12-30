@@ -52,7 +52,7 @@ import { alreadyTold, replyToRequester } from "./requestReply";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
-import { holdsAlert } from "./alertRing";
+import { carriesAlertWords, holdsAlert } from "./alertRing";
 import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
 import { parkSponsorDraft, runSponsorDraftCard, sponsorDealOfCard } from "./tlcWrenAnswer";
@@ -246,8 +246,9 @@ export async function openPartnerSession(env: Env, input: SessionFiling): Promis
 /** The page and the schedule file the same card and hand it to the same sweep as email. */
 /** A card's title in plain words: the job's own words or "From Walker: …", never a generic "daily session" for them. */
 const plainTitle = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 90 ? `${one.slice(0, 89).trimEnd()}…` : one; };
-export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string): Promise<string> {
-  return (await fileChiefTurn(env, identity, employeeId, source, request, firmScope, title)).card;
+export async function openChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
+  also?: (cardId: string) => D1PreparedStatement[]): Promise<string> {
+  return (await fileChiefTurn(env, identity, employeeId, source, request, firmScope, title, undefined, also ? { also } : undefined)).card;
 }
 
 /**
@@ -270,7 +271,7 @@ export const OPEN_HANDOFF_SQL = `SELECT c.id FROM partner_session s JOIN work_ca
  */
 export async function fileChiefTurn(env: Env, identity: FirmUserIdentity, employeeId: string, source: "PAGE" | "SCHEDULE", request: string, firmScope: string, title?: string,
   handoff?: { from: string; fromCard: string | null; askedBy: string | null },
-  mark?: { unless: { sql: string; binds: (string | null)[] }; also: (cardId: string) => D1PreparedStatement[] }): Promise<{ card: string; joined: boolean }> {
+  mark?: { unless?: { sql: string; binds: (string | null)[] }; also: (cardId: string) => D1PreparedStatement[] }): Promise<{ card: string; joined: boolean }> {
   const chief = chiefSessionFor(employeeId);
   if (!chief || (source === "PAGE" && chief.principal.firmUserId !== identity.id)) throw new WorkCardError(403, "forbidden");
   const same = mark?.unless ?? (handoff?.fromCard
@@ -1048,7 +1049,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   // MEMORY THE SESSION ASKED TO KEEP (step 6): every line passes the profile filter (no LP names, deal terms or fund details).
   const asker = sessionAsker(card, row);
   // A report applied again only because its question email failed has already written its notes.
-  if (report.remember.length && !earlier.question_send_failures && partnerByEmail(asker)) await recordProfileNotes(env, asker, report.remember);
+  if (report.remember.length && !earlier.question_send_failures && partnerByEmail(asker) && !(await carriesAlertWords(env, card.id))) await recordProfileNotes(env, asker, report.remember);
 
   const questions = report.asks.filter((a) => a.status === "QUESTION");
   const going = report.asks.filter((a) => a.status === "IN_PROGRESS");

@@ -35,6 +35,7 @@ import { handToChief, scheduleWork, tellPartner } from "./chiefWork";
 import { asksToTurnBrandSendingOn, BRAND_ASK_REFUSED, brandOffLine, turnBrandSendingOff } from "./brandSendAsk";
 import { asksTheOwner, ownerAskRefusal } from "./ownerAsk";
 import { passStuckCard } from "./workSweep";
+import { carriesAlertWords } from "./alertRing";
 import { scanDailyMail } from "./chiefDailyMail";
 import { saveSessionAsk } from "./partnerSession";
 import { HOME_FIRM_SCOPE } from "./authorize";
@@ -564,6 +565,11 @@ export async function checkChiefToolCall(env: Env, chief: string, input: Lease, 
   const kind = toolKindOf(tool);
   if (!kind) return { decision: "DENY", reason: "UNKNOWN_TOOL", status: 400, kind: "unknown" };
   const deny = (reason: string, status: number) => ({ decision: "DENY" as const, reason, status, kind });
+  // An alert is information, never a task (panel S2): a turn carrying a sender's words reads and passes to the other chief, nothing else.
+  if (!(kind === "read" && tool !== "browser_open") && tool !== "hand_to_chief") {
+    const turn = await env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id");
+    if (turn && await carriesAlertWords(env, turn)) return deny("ALERT_TURN_READ_ONLY", 403);
+  }
   // Wren is Walker's boss (her ruling 25 Dec): she clears cards on the other partner's turn and on a hand-off too.
   const bossVerb = chief === "aie_wren" && CARD_VERBS.includes(tool);
   if (!bossVerb && !OTHER_PARTNER_TOOLS.includes(tool) && await forOtherPartner(env, chief, input)) return deny("OTHER_PARTNERS_TURN", 403);
@@ -898,8 +904,11 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
     if (input.tool === "schedule_work" || input.tool === "hand_to_chief") {
       // Passing a stuck card's repair on is the one hand-off with power: it opens the other chief's own stuck turn.
       const stuck = input.tool === "hand_to_chief" ? await stuckCardOfTurn(ctx.env, chief, input) : null;
+      const fromCard = input.tool === "hand_to_chief"
+        ? await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id")
+        : null;
       if (stuck) {
-        const passed = await passStuckCard(ctx.env, chief, stuck, input.args, new Date());
+        const passed = await passStuckCard(ctx.env, chief, stuck, input.args, new Date(), fromCard);
         return reply(passed, passed.ok ? 200 : 400);
       }
       const changing = input.tool === "hand_to_chief" || input.args.op !== "list";
@@ -908,9 +917,6 @@ async function dispatchChiefTool(ctx: RouteContext, input: DispatchInput, chief:
         const bound = await bindYes(ctx.env, chief, input, { tool: input.tool, ...input.args });
         if (bound.refusal) return refused(bound.refusal, 403);
       }
-      const fromCard = input.tool === "hand_to_chief"
-        ? await ctx.env.WP_OS_DB.prepare("SELECT work_card_id FROM subscription_seat_run WHERE id = ?1").bind(input.run_id).first<string>("work_card_id")
-        : null;
       const result = input.tool === "schedule_work" ? await scheduleWork(ctx.env, chief, input.args) : await handToChief(ctx.env, chief, input.args, fromCard);
       return reply(result, result.ok ? 200 : 400);
     }
