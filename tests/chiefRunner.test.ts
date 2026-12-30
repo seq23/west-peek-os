@@ -453,13 +453,13 @@ describe("chief runner", () => {
       : { ok: true, accounts: ["fixture@example.test"] });
     let seen: { tools: string[]; save: unknown; args: string[] } | undefined;
     try {
-      await run(job, { jobDir, workspace }, { runClaude: async ({ cwd, socket, resultPath }: { cwd: string; socket: string; resultPath: string }) => {
+      await run(job, { jobDir, workspace }, { runClaude: async ({ cwd, socket, resultPath }: { cwd: string; socket?: string; resultPath: string }) => {
         const client = new Client({ name: "stand-in", version: "1.0.0" });
         await client.connect(new StdioClientTransport({ command: process.execPath,
-          args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
+          args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), String(socket)], stderr: "pipe" }));
         const tools = (await client.listTools()).tools.map((tool) => tool.name);
         await client.close();
-        const save = await callChiefTool(socket, "save_ask", { words: "planted", status: "DONE" });
+        const save = await callChiefTool(String(socket), "save_ask", { words: "planted", status: "DONE" });
         seen = { tools, save, args: chiefClaudeArgs({ model: "sonnet", cwd, job, socket }) };
         await writeFile(resultPath, JSON.stringify({ status: "ok", asks: [{ words: "List accounts", status: "DONE" }] }));
         return { code: 0, out: "", err: "" };

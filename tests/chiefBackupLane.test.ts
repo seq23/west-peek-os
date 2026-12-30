@@ -197,8 +197,8 @@ describe("a session never starts on a seat that cannot have its tools", () => {
 
   it("gives the agy seat the reading tools only on an alert turn", async () => {
     const given: (readonly string[])[] = [];
-    const runAgy = vi.fn(async (turn: { tools: readonly string[]; resultPath: string }) => {
-      given.push(turn.tools);
+    const runAgy = vi.fn(async (turn: { tools?: readonly string[]; resultPath: string }) => {
+      given.push(turn.tools ?? []);
       return ok(turn);
     });
     const result = await run({ ...job, alert_turn: true }, ctx(), { ...base(), runClaude: exited, runCodex: exited, runAgy });
