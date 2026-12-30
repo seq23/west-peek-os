@@ -53,19 +53,37 @@ export function workerPrompt({ chief, task, files, inlined, resultPath, checkout
   ].join("\n");
 }
 
-/** The seat's answer, or failed naming why. Never a guessed success. */
-export function readWorkerAnswer(text, by = "the worker") {
-  if (text === null || text === undefined) return { status: "failed", reason: `${by} wrote no answer` };
-  let r;
-  // A model often writes its JSON inside a markdown code fence: the same answer. Anything else that does not parse is
-  // handed back in its own words, so the chief sees the real reason (a limit notice, prose) instead of a parse error.
-  const fenceless = String(text).trim().replace(/^```[a-z]*\n([\s\S]*)\n```$/i, "$1");
-  try { r = JSON.parse(fenceless); } catch { return { status: "failed", reason: `the worker's answer is not JSON. ${by} wrote: ${fenceless.slice(0, 700)}` }; }
+const unwrapWorkerAnswer = (text) => String(text).trim().replace(/^```[a-z]*\n([\s\S]*)\n```$/i, "$1");
+
+function decodeWorkerAnswer(json) {
+  const r = JSON.parse(json);
   if (r?.status === "failed") return { status: "failed", reason: String(r.reason ?? "the worker stopped without saying why").slice(0, 900) };
   // A task that asks for JSON often gets its answer as an object, not text: that is the finished work, never "empty".
   const answer = typeof r?.answer === "string" ? r.answer.trim() : r?.answer && typeof r.answer === "object" && Object.keys(r.answer).length ? JSON.stringify(r.answer) : "";
-  if (r?.status !== "ok" || !answer) return { status: "failed", reason: "the worker's answer is empty" };
+  if (r?.status !== "ok" || !answer) return null;
   return { status: "done", answer: answer.slice(0, MAX_ANSWER_CHARS) };
+}
+
+/** The seat's answer, or failed naming why. Never a guessed success. */
+export function readWorkerAnswer(text, by = "the worker") {
+  if (text === null || text === undefined) return { status: "failed", reason: `${by} wrote no answer` };
+  const json = unwrapWorkerAnswer(text);
+  try {
+    return decodeWorkerAnswer(json) ?? { status: "failed", reason: "the worker's answer is empty" };
+  } catch {
+    return { status: "failed", reason: `the worker's answer is not JSON. ${by} wrote: ${json.slice(0, 700)}` };
+  }
+}
+
+function readCodexWorkerAnswer(report, lastMessage) {
+  for (const text of [report, lastMessage]) {
+    if (!text) continue;
+    try {
+      const answer = decodeWorkerAnswer(unwrapWorkerAnswer(text));
+      if (answer) return answer;
+    } catch { /* An unstructured message is neither a result nor a reason to repeat its contents. */ }
+  }
+  return { status: "failed", reason: "Codex did not return a valid worker result." };
 }
 
 function waitOrStop(ms, signal) {
@@ -161,7 +179,10 @@ export function createChiefWorker(job, signal, deps) {
       if (r.servedBy === "none") return { status: "failed", reason: `neither Claude nor Codex could take it: ${String(r.err ?? "").trim().slice(0, 600)}` };
       if (r.servedBy === "claude" && deps.brainSpent?.(r)) return { status: "failed", reason: "Claude is out of usage and Codex could not take it" };
       if (r.code !== 0) return { status: "failed", reason: `${{ codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude"} exited before producing an answer` };
-      const answer = readWorkerAnswer(deps.readResult(resultPath), { codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude");
+      const report = deps.readResult(resultPath);
+      const answer = r.servedBy === "codex"
+        ? readCodexWorkerAnswer(report, r.lastMessage)
+        : readWorkerAnswer(report, r.servedBy === "agy" ? "agy" : "Claude");
       return answer.status === "done" ? { ...answer, served_by: r.servedBy } : answer;
     }, () => ({ status: "failed", reason: "the worker stopped unexpectedly" }))
       .then((end) => {

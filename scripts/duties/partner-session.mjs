@@ -745,11 +745,16 @@ async function judgeOnCodex(prompt, signal, ms = JUDGE_MS) {
 export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, helper = false }, exec = runFile) {
   const guardMissing = helper ? helperGuardMissing() : "";
   if (guardMissing) return { code: -1, out: "", err: guardMissing, stopped: guardMissing };
-  const running = exec("codex", helper ? helperCodexArgs(resultPath) : chiefCodexArgs(resultPath, socket), {
+  // The helper can write its report itself. The CLI's last message must not overwrite that file.
+  const lastMessagePath = helper ? `${resultPath}.last-message` : resultPath;
+  const running = exec("codex", helper ? helperCodexArgs(lastMessagePath) : chiefCodexArgs(resultPath, socket), {
     cwd, signal, killSignal: "SIGKILL", env: chiefChildEnvironment(process.env), maxBuffer: 2 * 1024 * 1024,
   });
   running.child.stdin.on("error", () => { /* The process can exit before reading stdin. */ });
-  running.child.stdin.end(`${prompt}\n\nReturn the result JSON as your final message. It is saved to RESULT_FILE for you.`);
+  const resultInstruction = helper
+    ? "Write the result JSON to RESULT_FILE as instructed. If you cannot write the file, return only the result JSON as your final message."
+    : "Return the result JSON as your final message. It is saved to RESULT_FILE for you.";
+  running.child.stdin.end(`${prompt}\n\n${resultInstruction}`);
   let stdout, stderr;
   try {
     ({ stdout, stderr } = await running);
@@ -766,7 +771,7 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, help
     // A turn that ends cleanly with no working tool did no work: the next seat takes it.
     const unreached = codexToolsUnreachable(stdout);
     if (unreached) return { code: -1, out: "", err: unreached, toolsMissing: unreached };
-    return { code: 0, out: "", err: "" };
+    return { code: 0, out: "", err: "", ...(helper ? { lastMessage: readChiefResult(lastMessagePath) } : {}) };
   }
   return { code: -1, out: String(stdout ?? ""), err: String(stderr ?? "") };
 }

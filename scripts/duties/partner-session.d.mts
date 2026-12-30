@@ -3,9 +3,9 @@ export function chiefClaudeArgs(input: { model: string; cwd: string; job: { empl
 export function judgeClaudeArgs(model?: string): string[];
 export function chiefCodexArgs(output: string, socket?: string): string[];
 export function spawnCodex(
-  opts: { prompt: string; cwd: string; signal?: AbortSignal; resultPath: string; socket?: string | null },
+  opts: { prompt: string; cwd: string; signal?: AbortSignal; resultPath: string; socket?: string | null; helper?: boolean },
   exec?: (...args: any[]) => Promise<{ stdout?: string; stderr?: string }> & { child: { stdin: { on: (...args: any[]) => void; end: (...args: any[]) => void } } },
-): Promise<{ code?: number; out?: string; err?: string; stopped?: string; toolsMissing?: string }>;
+): Promise<{ code?: number; out?: string; err?: string; stopped?: string; toolsMissing?: string; lastMessage?: string | null }>;
 export function codexToolsUnreachable(stdout: string): string;
 export function apiOutOfCredit(text: string): boolean;
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;

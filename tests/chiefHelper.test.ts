@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HELPER_DENY, HELPER_ENV_ALLOW, HELPER_RULES, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing, helperSettings } from "../scripts/chiefs/helper.mjs";
-import { chiefChildEnvironment, chiefSpawnBase } from "../scripts/duties/partner-session.mjs";
+import { chiefChildEnvironment, chiefSpawnBase, spawnCodex } from "../scripts/duties/partner-session.mjs";
 import { claudeApiEnv, claudeSeatEnv } from "../scripts/lib/vault-env.mjs";
 import { createChiefWorker, workerPrompt } from "../scripts/chiefs/worker.mjs";
 
@@ -124,5 +124,69 @@ describe("the helper can reach the repo it is asked to fix", () => {
     const r = await promptOn("none");
     expect(r.named).toBeNull();
     expect(r.prompt).toContain("NO WEST PEEK OS CHECKOUT");
+  });
+});
+
+describe("Codex helper result capture", () => {
+  async function runHelper(report: string | null, lastMessage: string) {
+    const root = mkdtempSync(path.join(tmpdir(), "wpos-helper-result-"));
+    try {
+      mkdirSync(path.join(root, "bin"));
+      writeFileSync(path.join(root, "bin", "command-guard.mjs"), "");
+      vi.stubEnv("HOME", root);
+      const worker = createChiefWorker({ backup_lanes_on: true }, new AbortController().signal, {
+        root,
+        workspace: async () => ({ ok: true }),
+        runClaude: async () => ({ code: 1 }),
+        brainSpent: () => "fixture: plan spent",
+        codexUsable: () => ({ ok: true }),
+        readResult: (file: string) => existsSync(file) ? readFileSync(file, "utf8") : null,
+        runCodex: (opts: Parameters<typeof spawnCodex>[0]) => spawnCodex(opts, (_bin: string, args: string[]) => {
+          if (report !== null) writeFileSync(opts.resultPath, report);
+          writeFileSync(args[args.indexOf("--output-last-message") + 1]!, lastMessage);
+          return Object.assign(Promise.resolve({
+            stdout: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } }),
+            stderr: "",
+          }), { child: { stdin: { on: () => {}, end: () => {} } } });
+        }),
+      });
+      try {
+        const started = await worker.start({ task: "Count rows in the fixture" });
+        return await worker.result({ id: started.id });
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  const result = JSON.stringify({ status: "ok", answer: { rows: 12 } }, null, 2);
+
+  it("keeps the complete written report when the last message is a closing line", async () => {
+    expect(await runHelper(result, "Done with the fixture.")).toMatchObject({
+      status: "done", answer: '{"rows":12}', served_by: "codex",
+    });
+  });
+
+  it("accepts a complete JSON last message when no report file was written", async () => {
+    expect(await runHelper(null, result)).toMatchObject({
+      status: "done", answer: '{"rows":12}', served_by: "codex",
+    });
+  });
+
+  it.each(["", "Fixture-only prose", '{"status":"ok"}', result + "\nFixture-only prose"])(
+    "fails without repeating unvalidated output (%s)", async (lastMessage) => {
+      expect(await runHelper(null, lastMessage)).toMatchObject({
+        status: "failed", reason: "Codex did not return a valid worker result.",
+      });
+    },
+  );
+
+  it("keeps an explicit failure from the written report", async () => {
+    expect(await runHelper('{"status":"failed","reason":"Fixture is unavailable."}', result)).toMatchObject({
+      status: "failed", reason: "Fixture is unavailable.",
+    });
   });
 });

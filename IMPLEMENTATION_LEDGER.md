@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Keep the Codex helper's written result (2026-12-30)
+
+- The helper's JSON report and the CLI's last message now go to separate files. A valid written result takes
+  precedence, and a complete JSON last message can stand in when the helper has no valid report.
+- If neither source has a valid result, the chief sees a fixed failure message. Covered with a stubbed Codex CLI
+  in `tests/chiefHelper.test.ts`. Live Codex helper behavior is UNPROVEN.
+
 ## Codex can hold a chief's turn again (2026-12-30)
 
 - Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the
