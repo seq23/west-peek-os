@@ -754,7 +754,11 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, help
   try {
     ({ stdout, stderr } = await running);
   } catch (error) {
-    return { code: -1, out: String(error.stdout ?? ""), err: String(error.stderr ?? "") };
+    let failure = "could not launch or read the process";
+    if (Number.isInteger(error.code)) failure = `exited with code ${error.code}`;
+    else if (error.signal || error.code === "ABORT_ERR") failure = "was interrupted";
+    else if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") failure = "exceeded the process output limit";
+    return { code: -1, failure, out: String(error.stdout ?? ""), err: String(error.stderr ?? "") };
   }
   for (const line of String(stdout ?? "").split("\n")) {
     let event;
@@ -768,7 +772,7 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, help
     if (unreached) return { code: -1, out: "", err: unreached, toolsMissing: unreached };
     return { code: 0, out: "", err: "" };
   }
-  return { code: -1, out: String(stdout ?? ""), err: String(stderr ?? "") };
+  return { code: -1, failure: "exited without a completed turn", out: String(stdout ?? ""), err: String(stderr ?? "") };
 }
 
 /** The reason the chief tool server cannot start on this Mac, or "" when its packages are installed. */

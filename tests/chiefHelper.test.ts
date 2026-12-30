@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { HELPER_DENY, HELPER_ENV_ALLOW, HELPER_RULES, helperChildEnvironment, helperClaudeArgs, helperCodexArgs, helperGuardMissing, helperSettings } from "../scripts/chiefs/helper.mjs";
-import { chiefChildEnvironment, chiefSpawnBase } from "../scripts/duties/partner-session.mjs";
+import { chiefChildEnvironment, chiefSpawnBase, spawnCodex } from "../scripts/duties/partner-session.mjs";
 import { claudeApiEnv, claudeSeatEnv } from "../scripts/lib/vault-env.mjs";
 import { createChiefWorker, workerPrompt } from "../scripts/chiefs/worker.mjs";
 
@@ -74,6 +75,63 @@ describe("the chiefs' full-powered helper", () => {
     const p = workerPrompt({ chief: "Walker", task: "fix the footer", files: [], inlined: [], resultPath: "/r.json" });
     expect(p).toMatch(/shell/);
     expect(p).not.toMatch(/no tools/);
+  });
+});
+
+describe("chief helper result receipts", () => {
+  const completed = 'console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 10 } }));';
+  const answer = '{"status":"ok","answer":{"checks":[{"n":1,"verdict":"confirmed"}]}}';
+  const runFile = promisify(execFile);
+
+  async function turn(script: string) {
+    const root = mkdtempSync(path.join(tmpdir(), "wpos-helper-result-"));
+    const worker = createChiefWorker({ backup_lanes_on: true }, new AbortController().signal, {
+      root,
+      workspace: async () => ({ ok: true }),
+      runClaude: async () => ({ code: 1, out: "", err: "" }),
+      brainSpent: () => "synthetic usage limit",
+      codexUsable: () => ({ ok: true }),
+      runCodex: ({ prompt, cwd, signal, resultPath }: { prompt: string; cwd: string; signal: AbortSignal; resultPath: string }) =>
+        spawnCodex({ prompt, cwd, signal, resultPath }, () => {
+          const running = runFile(process.execPath, ["-e", script, resultPath], { cwd, signal });
+          const { stdin } = running.child;
+          if (!stdin) throw new Error("Fixture subprocess has no stdin stream");
+          return Object.assign(running.then(), { child: { stdin } });
+        }),
+      readResult: (file: string) => existsSync(file) ? readFileSync(file, "utf8") : null,
+    });
+    try {
+      const started = await worker.start({ task: "Verify a synthetic finding" });
+      return await worker.result({ id: started.id });
+    } finally {
+      await worker.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  function writeResult(value: string) {
+    return `require("node:fs").writeFileSync(process.argv[1], ${JSON.stringify(value)}); ${completed}`;
+  }
+
+  it.each([
+    ["bare JSON", answer + "\nThanks!"],
+    ["fenced JSON", "```json\r\n" + answer + "\r\n```\r\nThanks!"],
+  ])("completes a real fixture subprocess with %s before a signoff", async (_format, receipt) => {
+    expect(await turn(writeResult(receipt))).toMatchObject({
+      status: "done", served_by: "codex", answer: JSON.stringify({ checks: [{ n: 1, verdict: "confirmed" }] }),
+    });
+  });
+
+  it.each([
+    ['console.error("synthetic private diagnostic"); process.exit(23);', "Codex exited with code 23"],
+    ['console.log("synthetic private diagnostic");', "Codex exited without a completed turn"],
+    [completed, "Codex wrote no answer"],
+    [writeResult("synthetic private diagnostic"), "Codex wrote an answer that is not JSON"],
+    [writeResult(answer + '\n{"status":"failed"}'), "Codex wrote an answer that is not JSON"],
+  ])("fails closed with a safe reason for an unusable receipt (%#)", async (script, reason) => {
+    const result = await turn(script);
+    expect(result).toMatchObject({ status: "failed", reason });
+    expect(result).not.toHaveProperty("answer");
   });
 });
 

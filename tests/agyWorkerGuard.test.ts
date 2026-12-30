@@ -220,10 +220,10 @@ fs.writeFileSync("report.json", JSON.stringify({
 });
 
 describe("a worker answer written by an agy seat", () => {
-  it("is taken from a code fence, and anything else is handed back in its own words with the lane", () => {
+  it("is taken from a code fence, and malformed output reports the lane without repeating the output", () => {
     const fenced = '```json\n{"status":"ok","answer":"12 open pull requests"}\n```';
     expect(readWorkerAnswer(fenced, "agy")).toEqual({ status: "done", answer: "12 open pull requests" });
     const prose = readWorkerAnswer("You have reached your weekly limit.", "agy");
-    expect(prose).toEqual({ status: "failed", reason: "the worker's answer is not JSON. agy wrote: You have reached your weekly limit." });
+    expect(prose).toEqual({ status: "failed", reason: "agy wrote an answer that is not JSON" });
   });
 });

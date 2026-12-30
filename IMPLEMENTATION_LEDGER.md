@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief helper result receipts (2026-12-30)
+
+- A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.
+- Codex process failures retain a safe category, and unreadable results report the lane without echoing raw output.
+- PROVEN locally with completed synthetic subprocesses in `tests/chiefHelper.test.ts`. A live provider turn is UNPROVEN.
+- The receipt test fixture checks that the subprocess has stdin before passing it to the runner. The focused strict typecheck reproduces TS2345 without that check and passes with it restored.
+
 ## Keep chief runner failure categories (2026-12-30)
 
 - A chief run with no output records the runner's category in its internal run resolution when it is one of the four
@@ -6074,6 +6081,7 @@ tests red. The server's reserve percentage nudged 40 → 35: the diff test alone
 Counts: vitest **2480/2480** (was 2472; +8), `tsc --noEmit` green, `validate:brand`,
 `design-tokens`, `css-classes`, `heading-scale`, `css-variables`, `sql`, `scans-read-code` and the new
 `validate:portfolio` all PASSED with self-tests.
+
 ## Phase Meet — Google Meet, seamless (18 Sep 2026)
 
 Owner-approved. Tiers 1 and 2 built; 3 and 4 scoped in `docs/GOOGLE_MEET.md`, which also carries the
@@ -6100,6 +6108,7 @@ Provider layers: Calendar read, iCal read, Meet scopes, Workspace Events subscri
 are **PROVEN live** (read-only probe plus two real subscriptions); reading participants / transcript
 entries / recordings of an ended call is **UNPROVEN live** (no conference record exists yet under
 the grant) and proven against the fake; Pub/Sub push is **CONFIRMED impossible** behind Access.
+
 ## 18 Sep 2026 — Phase B: a meeting is one object with three faces
 
 **The design, owner-approved 18 Sep 2026.** A meeting has a BEFORE (the brief), a DURING (capture and
@@ -6422,6 +6431,7 @@ shell's copy on every page, defended in place by a comment, and outside Home's b
 recorded here for the shell's own pass. `HOME_DESIGN.md` §1 #5's "26.8 min average" is the
 production figure; the band shows what the rows measure (`measuredExpectations`, last 30 completed
 write calls + 75 s), so the copy carries no number of its own.
+
 ## "How does this page work" is answered from the page (19 Sep 2026)
 
 **The owner's report.** *"I asked Walter on the Meetings page how this page works now and I can't
