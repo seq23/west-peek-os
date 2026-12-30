@@ -3,10 +3,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
+import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, codexToolsUnreachable, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
 import { codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
@@ -355,6 +356,75 @@ describe("chief runner", () => {
           expect.stringContaining("skipped: agy is out in this test"),
         ],
       });
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it("gives Codex a config it can load and one that does not cancel the chief's own tools", () => {
+    const args = chiefCodexArgs("/private/chief-fixture/codex-result.json", "/private/chief-fixture/broker.sock");
+    // Codex refuses a filesystem key that is not absolute and does not start with `~/` or `:`; quotes written into a
+    // dotted -c path stay part of the key, so the table is given whole.
+    const filesystem = args.filter((arg) => arg.startsWith("permissions.chief.filesystem"));
+    expect(filesystem).toEqual(['permissions.chief.filesystem={":minimal"="read"}']);
+    expect(args).toContain('mcp_servers.chief.default_tools_approval_mode="approve"');
+    expect(chiefCodexArgs("/private/chief-fixture/codex-result.json").join(" ")).not.toContain("mcp_servers");
+  });
+
+  it("a Codex turn whose calls never reached the broker is run again, one sent with no answer is not", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    // A broker that takes the call and hangs up without a word: the work may have been done.
+    const deaf = createServer({ allowHalfOpen: true }, (connection) => { connection.resume(); connection.on("end", () => connection.end()); });
+    await new Promise<void>((done) => deaf.listen(join(dir, "deaf.sock"), done));
+    try {
+      const verdict = async (socket: string) => {
+        const client = new Client({ name: "chief-test", version: "1.0.0" });
+        await client.connect(new StdioClientTransport({ command: process.execPath,
+          args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
+        try {
+          // Codex 0.180.0 logs a tool answer marked isError as a failed item that still carries the result.
+          const result = await client.callTool({ name: "list_google_accounts", arguments: {} });
+          return codexToolsUnreachable(JSON.stringify({ type: "item.completed",
+            item: { type: "mcp_tool_call", server: "chief", result, error: null, status: "failed" } }));
+        } finally { await client.close(); }
+      };
+      expect(await verdict(join(dir, "gone.sock"))).toContain("CHIEF_TOOLS_UNREACHABLE");
+      expect(await verdict(join(dir, "deaf.sock"))).toBe("");
+    } finally {
+      await new Promise((done) => deaf.close(done));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hands the turn to the next seat when Codex ends cleanly with every chief tool call cancelled", async () => {
+    const usage = { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 };
+    const call = (over: Record<string, unknown>) => ({ type: "item.completed",
+      item: { id: "item_0", type: "mcp_tool_call", server: "chief", tool: "list_google_accounts", result: null, error: null, ...over } });
+    const cancelled = call({ error: { message: "MCP tool call cancelled: interactive approval is unavailable in exec mode" }, status: "failed" });
+    const answered = call({ result: { content: [{ type: "text", text: "ok" }] }, status: "completed" });
+    const refused = call({ result: { isError: true, content: [{ type: "text", text: "not allowed" }] }, status: "failed" });
+    const codexThat = (...events: unknown[]) => () => {
+      const p = Promise.resolve({ stdout: [...events, { type: "turn.completed", usage }].map((e) => JSON.stringify(e)).join("\n"), stderr: "" }) as
+        Promise<{ stdout: string; stderr: string }> & { child: { stdin: { on: () => void; end: () => void } } };
+      p.child = { stdin: { on: () => undefined, end: () => undefined } };
+      return p;
+    };
+    const turnOf = (...events: unknown[]) => spawnCodex({ prompt: "Check inbox", cwd: "/tmp", resultPath: "/tmp/codex-result-SESSION.json" }, codexThat(...events));
+
+    expect(await turnOf(cancelled, cancelled)).toMatchObject({ code: -1, toolsMissing: expect.stringContaining("CHIEF_TOOLS_UNREACHABLE") });
+    // One answer, a refusal from our own broker, or no call at all is a turn that had its tools.
+    for (const events of [[cancelled, answered], [refused], []]) expect(await turnOf(...events)).toEqual({ code: 0, out: "", err: "" });
+
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    try {
+      const outcome = await run({ phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" }, backup_lanes_on: true }, { jobDir }, {
+        codexUsable: () => ({ ok: true }),
+        agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
+        runClaude: async ({ api }) => ({ code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached. Resets in 5 hours." }),
+        runCodex: (opts) => spawnCodex(opts, codexThat(cancelled)) as Promise<{ code: number; out: string; err: string }>,
+      });
+      expect(outcome.routing).toContainEqual(expect.stringContaining("Codex skipped: CHIEF_TOOLS_UNREACHABLE"));
+      expect(outcome.status).not.toBe("ok");
     } finally {
       await rm(jobDir, { recursive: true, force: true });
     }
