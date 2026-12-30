@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SEAT_TOKEN_MISSING, SEAT_TOKEN_VAR, SeatTokenMissing, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, seatAccountNote, vaultNames, vaultRunEnv } from "../scripts/lib/vault-env.mjs";
+import { SEAT_TOKEN_MISSING, SEAT_TOKEN_VAR, SeatTokenMissing, VAULT_INJECTED_VAR, claudeChildEnv, claudeSeatEnv, cleanKey, seatAccountNote, vaultNames, vaultRunEnv } from "../scripts/lib/vault-env.mjs";
 
 /**
  * A MODEL NEVER SEES THE VAULT (23 Sep 2026). The Mac claimers run under `vault.mjs run --`; the
@@ -11,6 +11,15 @@ import { SEAT_TOKEN_MISSING, SEAT_TOKEN_VAR, SeatTokenMissing, VAULT_INJECTED_VA
  * vault injected. Run end to end through a REAL child process: what `vault.mjs run` builds, what the
  * spawn sites pass (`claudeChildEnv(process.env)`, shared by Porter's jobs and the seat claimer), and what the child can actually read.
  */
+describe("a key saved with the Enter of its paste", () => {
+  it("is handed out without it, and a key of several lines is untouched", () => {
+    const pem = "-----BEGIN KEY-----\nabc\n-----END KEY-----\n";
+    expect([cleanKey("sk-token\r"), cleanKey("sk-token\r\n"), cleanKey("sk-token")]).toEqual(["sk-token", "sk-token", "sk-token"]);
+    expect(cleanKey(pem)).toBe(pem);
+    expect(cleanKey("{\r  \"a\": 1\r}\r")).toBe("{\r  \"a\": 1\r}\r");
+  });
+});
+
 describe("the model's child environment", () => {
   it("never holds a vault-injected key (including one vaulted after this was written), and keeps PATH, HOME, SSH_AUTH_SOCK and the rest", () => {
     const ordinary = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/Users/someone", SSH_AUTH_SOCK: "/private/tmp/agent.sock", LANG: "en_US.UTF-8", NODE_ENV: "test" };
