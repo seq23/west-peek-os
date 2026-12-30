@@ -387,7 +387,7 @@ rulings) are not kept here: they live in the West Peek Ventures company brain in
   asks. To add an ask by hand: `node scripts/ops/seed-chief-asks.mjs --partner <address> --asked-by <address>` shows what it would
   write; `--apply` writes it.
 - **A chief never stands down on a partner wait** (26 Dec 2026). A chief's turn handed a preview waiting on a partner
-  cannot finish while that card still sits on the partner (`watchedPartnerWait`, `services/partnerSession.ts` `finish`):
+  cannot finish while that card still sits on the partner (`watchedPreviewCard`, `services/partnerSession.ts` `finish`):
   it is held open for a day, and each new ring of the same wait starts a fresh session on it
   (`services/workSweep.ts` `handStuckToChief`). Every STUCK alert to the developer also gives Wren a full turn
   (`stuckAlarmReachesWren`), except about a turn of Wren's own.

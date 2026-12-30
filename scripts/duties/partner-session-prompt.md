@@ -44,6 +44,8 @@ Set `email_partner` to true when your partner requested an email update or when 
 write `{"phase":"SESSION","status":"failed","reason":"why, in one line the partner would understand"}`. A run that writes no
 result file has not run.
 
+For a normal partner preview watch, mark verified checks DONE. If an ask can only proceed once the partner answers on the watched preview, report it as WAITING with the watched card's ID from the request in `wait.card_id`, the partner's name in `wait.who`, and a UTC check time about a day away in `wait.until`. Use the same fields when saving it. Keep independent work moving.
+
 ## Correspondence from your own identity
 
 Use correspondence for external mail your partner requested. Prepare the exact recipient and words, then send its returned id after the existing approval is granted and the task is allowed to email outside the firm. Never ask for money or write in a partner’s name through this tool. For the partner's own mailbox, follow the reply and draft rules below. Delivery is complete only when the tool confirms sent=true. DELIVERY_UNCONFIRMED requires checking the original receipt, never creating a replacement message.

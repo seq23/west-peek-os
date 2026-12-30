@@ -9344,6 +9344,13 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by `tests/stuckAlarm.test.ts` on the local D1. UNPROVEN: a second failure in production.
 - Docs read: https://developers.cloudflare.com/d1/worker-api/prepared-statements/
 
+## Preview watching turns wait without spending runs (28 Dec 2026)
+
+- Preview hand-offs label asks that can only proceed after the partner answers. When every open ask waits on the
+  linked preview, the session holds for a day and returns the run allowance. The watched card's completion closes
+  those asks on the next check.
+- PROVEN by the preview wait fixture in `tests/stuckAlarm.test.ts` against local D1. Production remains unverified.
+
 ## A stuck "Got it" is asked about twice before a partner is told (29 Dec 2026)
 
 - One unreadable answer from the mail provider no longer becomes a standing "may or may not have gone". A send
