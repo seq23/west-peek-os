@@ -421,11 +421,11 @@ describe("nothing is stranded: the claim, the report and the reaper", () => {
     const failure = { status: "FAILED", error: "The chief run exited without a report.", output_text: null };
     for (const category of ["CHIEF_RUNNER_CONFIG", "CHIEF_RUNNER_NO_REPORT", "CHIEF_RUNNER_TIMEOUT", "CHIEF_RUNNER_EXECUTION"]) {
       expect(await submit({ error: category })).toEqual({
-        ...failure, resolution: `${device} could not complete this run [${category}]`,
+        ...failure, resolution: `${device} could not complete this run (${category})`,
       });
     }
     for (const raw of ["fixture private message", "CHIEF_RUNNER_TIMEOUT: fixture private message", "FIXTURE_UNKNOWN_CODE"]) {
-      expect(await submit({ error: raw })).toEqual({ ...failure, resolution: `${device} could not complete this run` });
+      expect(await submit({ error: raw })).toEqual({ ...failure, resolution: `${device} could not complete this run (CHIEF_REPORT_MISSING)` });
     }
     expect(await submit({ output_text: JSON.stringify({
       phase: "SESSION", status: "ok", asks: [{ words: "Check the fixture", status: "DONE" }], reply: "Fixture answer",

@@ -22,11 +22,13 @@ export const BATCH = 250;
 export const CALL = 100;
 export const BOUNCE_STOP = 0.02;
 export const COMPLAINT_STOP = 0.0008;
+export const MOST_ACCEPTED_BOUNCES = 0.12; // A partner's yes can raise the re-checked group's own stop to this, never past it.
 export const SETTLED_FLOOR = 0.8;
 export const PAUSE_MS = 5 * 60_000;
 export const SETTLE_TRIES = 6;
 export const WAVE_GAP_MS = 3 * 3600_000; // The owner, 28 Dec 2026: more than one send a day. Time for bounces and complaints to show first.
 export const REPLAY_MS = 23 * 3600_000; // Resend keeps an idempotency key for 24 hours.
+export const RECHECK_MS = 24 * 3600_000; // A NeverBounce answer older than a day is not a re-check.
 
 export class Stop extends Error {
   constructor(code, message) {
@@ -310,10 +312,10 @@ export function rates(sent, events, suppressions) {
   return { n: sent.length, bounced, complained, settled };
 }
 
-export function judgeRates(r, label) {
+export function judgeRates(r, label, bounceStop = BOUNCE_STOP) {
   if (!r.n) return "ok";
   if (r.complained / r.n >= COMPLAINT_STOP) throw new Stop("COMPLAINTS", `${label}: ${r.complained} complaint(s) in ${r.n}. Pause and look.`);
-  if (r.bounced / r.n >= BOUNCE_STOP) throw new Stop("BOUNCES", `${label}: ${r.bounced} bounce(s) in ${r.n}.`);
+  if (r.bounced / r.n >= bounceStop) throw new Stop("BOUNCES", `${label}: ${r.bounced} bounce(s) in ${r.n}.`);
   return r.settled / r.n >= SETTLED_FLOOR ? "ok" : "unsettled";
 }
 
@@ -331,6 +333,36 @@ export function checkLook(look, sent, events, listed, partners) {
   const mine = rates(sent.filter((s) => hostOf(s.email) === host), events, listed);
   if (mine.n < 100 || mine.bounced) throw new Stop("LOOK", `${host}: ${mine.bounced} bounce(s) in ${mine.n}; it needs 100 sent and none bounced`);
 }
+
+/**
+ * A partner's yes to mail addresses the look holds back, once NeverBounce has checked them again. Only an
+ * unsent audience address that came back "valid" is let through: nothing in the file can add a person.
+ */
+export function checkRecheck(recheck, people, claimed, partners, now) {
+  const age = now - Date.parse(recheck.checkedAt);
+  if (!recheck.quote?.trim() || !partners.map(low).includes(low(recheck.from))) throw new Stop("RECHECK", "it needs a partner's own words and the partner who said them");
+  if (!(age >= 0 && age <= RECHECK_MS)) throw new Stop("RECHECK", "the NeverBounce check has to be from the last 24 hours");
+  // In the file's own order, so the addresses least likely to bounce can go first.
+  const audience = new Set(people.map((p) => p.email));
+  const emails = Object.keys(recheck.results ?? {}).filter((e) => audience.has(e) && !claimed.has(e) && recheck.results[e] === "valid");
+  if (!emails.length) throw new Stop("RECHECK", "no unsent address came back valid");
+  return emails;
+}
+
+/**
+ * A partner's yes to a higher bounce stop for the re-checked addresses alone, given after seeing how the first of them
+ * went. The whole send keeps its ordinary bounce stop, and no yes covers a complaint.
+ */
+export function checkBounceYes(yes, sent, now) {
+  const at = Date.parse(yes.at);
+  if (!yes.quote?.trim()) throw new Stop("BOUNCE_YES", "it needs the partner's own words");
+  if (!(yes.limit > BOUNCE_STOP && yes.limit <= MOST_ACCEPTED_BOUNCES)) throw new Stop("BOUNCE_YES", `the limit has to be over ${BOUNCE_STOP} and at most ${MOST_ACCEPTED_BOUNCES}`);
+  if (!(at <= now && at >= Math.max(...sent.map((s) => Date.parse(s.at))))) throw new Stop("BOUNCE_YES", "the yes has to come after the mail it is about");
+  return { quote: yes.quote, limit: yes.limit, at: yes.at };
+}
+
+/** Everyone a re-check ever let through, on this run or an earlier one. */
+export const recheckedIn = (records) => new Set(records.filter((r) => r.t === "recheck").flatMap((r) => r.emails));
 
 /* ---------------------------------------------------------------- the sender */
 
@@ -356,7 +388,7 @@ export function ledgerState(records) {
  * Send one wave. `api` is the outside world: resend(), suppressions(), events(), optOuts(),
  * tokens(emails), send(messages, key). Every one of them throws rather than guess.
  */
-export async function runWave({ wave, audience, address, replyTo, scooter, approval, test, look = null, partners = [], ledger, api, sleep, now = () => Date.now(), log = () => {} }) {
+export async function runWave({ wave, audience, address, replyTo, scooter, approval, test, look = null, recheck = null, partners = [], ledger, api, sleep, now = () => Date.now(), log = () => {} }) {
   if (![1, 2, 3].includes(wave)) throw new Stop("WAVE", "the wave is 1, 2 or 3");
   if (audience?.kind !== "network" || !audience.people?.length) throw new Stop("AUDIENCE", "the list is not the cleaned network list");
   if (audience.people.some((p) => p.group !== "qc")) throw new Stop("AUDIENCE", "the list holds someone who is not a QuarantineCon sign-up");
@@ -381,8 +413,13 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
       const events = await api.events(sent.map((s) => s.id));
       const listed = await api.suppressions();
       const all = judgeRates(rates(sent, events, listed), "all waves so far");
-      const mine = judgeRates(rates(sent.filter((s) => s.wave === wave), events, listed), `wave ${wave}`);
-      if (all === "ok" && mine === "ok") return;
+      // Judged on their own as well: thousands of earlier sends would hide a bad rate among a few hundred.
+      const held = recheckedIn(ledger.records());
+      const limit = ledger.records().findLast((r) => r.t === "recheck")?.bounceYes?.limit;
+      const again = judgeRates(rates(sent.filter((s) => held.has(s.email)), events, listed), "the re-checked addresses", limit);
+      // Once a partner has accepted that group's bounces, the wave is judged on everyone else in it.
+      const mine = judgeRates(rates(sent.filter((s) => s.wave === wave && !(limit && held.has(s.email))), events, listed), `wave ${wave}`);
+      if (all === "ok" && mine === "ok" && again === "ok") return;
       if (attempt >= SETTLE_TRIES) throw new Stop("UNKNOWN_DELIVERY", "Resend has not said what happened to over a fifth of the mail");
       await sleep(PAUSE_MS);
     }
@@ -399,6 +436,13 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     if (freePlan) throw new Stop("RESEND_PLAN", "Resend answered a send as a free plan");
   };
 
+  // Written down before the rates are read, so a later run keeps the same addresses and the same limit on them.
+  if (recheck) {
+    const emails = checkRecheck(recheck, audience.people, state.claimed, partners, now());
+    const bounceYes = recheck.bounceYes ? checkBounceYes(recheck.bounceYes, state.sent, now()) : undefined;
+    ledger.append({ t: "recheck", emails, from: recheck.from, quote: recheck.quote, checkedAt: recheck.checkedAt, bounceYes, at: new Date(now()).toISOString() });
+  }
+
   // A partner looked at a bounce stop: only that exact stop is passed, once. The host is written to the ledger, so every
   // later run, asked for with the look or not, mails that host alone, under the ordinary checks and limits.
   if (look) {
@@ -407,7 +451,11 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     ledger.append({ ...look, t: "look", onlyHost: low(look.onlyHost) });
   } else await gate();
   const onlyHost = ledger.records().findLast((r) => r.t === "look")?.onlyHost;
-  const allowed = (email) => !onlyHost || hostOf(email) === onlyHost;
+  const rechecked = recheckedIn(ledger.records());
+  const latest = ledger.records().findLast((r) => r.t === "recheck");
+  const turn = new Map((latest?.bounceYes ? latest.emails : []).map((email, i) => [email, i]));
+  const size = latest?.bounceYes ? CALL : BATCH; // small groups once bounces are expected, with a look at the rates after each
+  const allowed = (email) => !onlyHost || hostOf(email) === onlyHost || rechecked.has(email);
 
   // A call that was written down but never confirmed (a crash). Same key and same body, so Resend
   // sends it once; too old, or someone in it has since opted out, and it is never sent again.
@@ -425,7 +473,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     const used = [...state.claimed.values()].filter((w) => w === wave).length;
     const room = WAVES[wave - 1] - used;
     const stop = await blocked();
-    const batch = audience.people.filter((p) => allowed(p.email) && !state.claimed.has(p.email) && !stop.has(p.email)).slice(0, Math.min(BATCH, room));
+    const batch = audience.people.filter((p) => allowed(p.email) && !state.claimed.has(p.email) && !stop.has(p.email)).sort((a, b) => (turn.get(a.email) ?? -1) - (turn.get(b.email) ?? -1)).slice(0, Math.min(size, room));
     if (!batch.length) break;
     for (let i = 0; i < batch.length; i += CALL) {
       const chunk = batch.slice(i, i + CALL);
@@ -440,7 +488,7 @@ export async function runWave({ wave, audience, address, replyTo, scooter, appro
     await sleep(PAUSE_MS);
     await gate();
   }
-  if (onlyHost && audience.people.some((p) => !state.claimed.has(p.email)) && [...state.claimed.values()].filter((w) => w === wave).length < WAVES[wave - 1]) throw new Stop("HOST_DONE", `every ${onlyHost} address left has gone; the other hosts are held, so wave ${wave} stays open`);
+  if (onlyHost && audience.people.some((p) => !state.claimed.has(p.email)) && [...state.claimed.values()].filter((w) => w === wave).length < WAVES[wave - 1]) throw new Stop("HOST_DONE", `every ${onlyHost} or re-checked address left has gone; the rest are held, so wave ${wave} stays open`);
   ledger.append({ t: "wave-done", wave, at: new Date(now()).toISOString() });
   return ledgerState(ledger.records()).sent.filter((s) => s.wave === wave).length;
 }
