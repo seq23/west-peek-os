@@ -156,7 +156,7 @@ export interface WebPropertyAsk {
   registered?: string[];
   /** 0253 (addendum 3): the deadline in the partner's own words, read at the door. */
   due?: { due_at: string; due_words: string; priority: "URGENT" | "HIGH" } | null;
-  /** 21 Nov 2026: the written address and the words named different properties; the address won. Kept as the log. */
+  /** The address used and what the email also named (another property, or an address no row holds). Told to the partner and checked by the plan. */
   property_conflict?: string;
 }
 
@@ -223,11 +223,16 @@ export function pagesHostsOf(propertyHost: string | null | undefined, registry: 
   return [...new Set(registry.filter((p) => hosts.includes(p.host) || (p.aliases ?? []).some((a) => hosts.includes(a))).map((p) => p.pagesHost).filter((x): x is string => Boolean(x)))];
 }
 
+/** A card opened before its site moved still names the old address, which the row now holds as an alias. */
+export function holdsHost(p: WebProperty, host: string): boolean {
+  return p.host === host || (p.aliases ?? []).includes(host);
+}
+
 export function sitesOf(propertyHost: string | null | undefined, registry: readonly WebProperty[] = WEB_PROPERTIES): string[] {
   if (!propertyHost) return [];
   return propertyHost
     .split(",")
-    .map((h) => registry.find((p) => p.host === h.trim())?.site)
+    .map((h) => registry.find((p) => holdsHost(p, h.trim()))?.site)
     .filter((s): s is string => Boolean(s));
 }
 
@@ -338,7 +343,7 @@ export function partsFor(named: readonly WebProperty[], request: string, registr
 /** The parts of a job from its stored hosts (a re-read, or "the site" inferred from a multi-repo card). */
 export function partsFromHosts(propertyHost: string | null | undefined, request: string, registry: readonly WebProperty[] = WEB_PROPERTIES): WebPropertyPart[] {
   const hosts = (propertyHost ?? "").split(",").map((h) => h.trim());
-  return partsFor(registry.filter((p) => hosts.includes(p.host)), request, registry);
+  return partsFor(registry.filter((p) => hosts.some((h) => holdsHost(p, h))), request, registry);
 }
 
 /**
@@ -421,6 +426,18 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
   const byWords = chosen ? [] : wordsNamedIn(written, registry);
   const fromAddress = !chosen && (subjectHosts.length > 0 || hostsNamedIn(written, registry).length > 0);
   const outvoted = fromAddress ? byWords.filter((p) => !named.includes(p)) : [];
+  /*
+   * AN ADDRESS WE DO NOT HAVE IS SAID, NEVER DROPPED (30 Dec 2026). "Move the sample app page to app.new.test" names the
+   * site by its words (or the read chose it) and writes an address no row holds: the registered host was then stated as
+   * fact. Kept only when no address of the chosen site is written; an address he wrote himself is not in doubt.
+   */
+  const writtenHosts = hostsNamedIn(written, registry);
+  const unknownHosts = named.length && !named.some((p) => writtenHosts.includes(p)) ? namedSiteHostsIn(subject, body, registry).filter((h) => !LINKED_NOT_CHANGED.test(h)) : [];
+  const conflict = outvoted.length
+    ? `The address written (${named.map((p) => p.host).join(", ")}) was used; the words also named ${outvoted.map((p) => p.host).join(", ")}.`
+    : unknownHosts.length
+      ? `The registered address (${named.map((p) => p.host).join(", ")}) was used; the words also named ${unknownHosts.join(", ")}.`
+      : null;
   const parts = partsFor(named, ask, registry);
   const property: WebProperty | null = parts.length
     ? { host: parts.map((p) => p.property_host).join(", "), repo: parts.map((p) => p.repo).join(" + "), site: parts.map((p) => p.site).join(", "), words: [] }
@@ -445,7 +462,7 @@ export function parseWebPropertyAsk(subject: string, body: string, registry: rea
     addressee,
     property_unresolved: unresolved,
     preview_first: previewFirstIn(written),
-    ...(outvoted.length ? { property_conflict: `The address written (${named.map((p) => p.host).join(", ")}) was used; the words also named ${outvoted.map((p) => p.host).join(", ")}.` } : {}),
+    ...(conflict ? { property_conflict: conflict } : {}),
   };
 }
 
@@ -569,6 +586,8 @@ export function unregisteredHostsIn(text: string, registry: readonly WebProperty
  * GitHub/Google/Cloudflare hosts every request carries are not sites. Pure.
  */
 const NOT_A_SITE_TLD = /\.(?:png|jpe?g|gif|svg|webp|heic|pdf|docx?|xlsx?|pptx?|csv|txt|md|json|zip|mp[34]|mov|wav|html?|css|js|ts|eml)$/i;
+/** Services a signature or an asset link points at: never the address of a site being changed. */
+const LINKED_NOT_CHANGED = /(?:^|\.)(?:linkedin\.com|instagram\.com|facebook\.com|tiktok\.com|twitter\.com|x\.com|youtube\.com|youtu\.be|canva\.com|figma\.com|dropbox\.com|wetransfer\.com|calendly\.com|zoom\.us)$/;
 export function namedSiteHostsIn(subject: string, body: string, registry: readonly WebProperty[] = WEB_PROPERTIES): string[] {
   const known = new Set(registry.flatMap((p) => [p.host, ...(p.aliases ?? [])]).map((h) => h.toLowerCase().replace(/^www\./, "")));
   const text = writtenPart(`${subject}\n${body}`.replace(/\r/g, ""));

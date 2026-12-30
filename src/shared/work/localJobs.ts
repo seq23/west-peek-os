@@ -217,6 +217,8 @@ export interface LocalJobPayload {
   card: { id: string; title: string; requested_by: string | null; created_at?: string | null };
   target_repo: string;
   property_host: string | null;
+  /** PLAN only: the email also named an address or property other than `property_host`; the plan settles which. */
+  property_conflict?: string | null;
   /** 0253: owner/name on GitHub, so the Mac can clone a checkout it does not have. */
   github_repo?: string | null;
   /** 13 Nov 2026: the door registered this repo for something new; the Mac creates it (public, seq23) and its free Pages project when missing. */

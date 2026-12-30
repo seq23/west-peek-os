@@ -241,13 +241,13 @@ async function followUpBuild(ctx: RouteContext, cardId: string, words: string, t
   const { assignCard } = await import("./employeeWork");
   const { openWebPropertyChange, readParts, readWebPropertyChange, PORTER_ID, UNRESOLVED_REPO } = await import("./webPropertyChange");
   const { loadRegistry } = await import("./webPropertyRegistry");
-  const { parseWebPropertyAsk } = await import("../../shared/intake/webPropertyChange");
+  const { holdsHost, parseWebPropertyAsk } = await import("../../shared/intake/webPropertyChange");
   const card = (await env.WP_OS_DB.prepare("SELECT * FROM work_card WHERE id = ?1").bind(cardId).first<Parameters<typeof assignCard>[1]>())!;
   const row = await readWebPropertyChange(env, cardId);
   const parts = await readParts(env, cardId);
   const repos = parts.length ? parts.map((p) => p.repo) : row && row.target_repo !== UNRESOLVED_REPO ? [row.target_repo] : [];
   const registry = await loadRegistry(env);
-  const sites = registry.filter((p) => repos.includes(p.repo) && (parts.length ? true : !row?.property_host || row.property_host.split(", ").includes(p.host)));
+  const sites = registry.filter((p) => repos.includes(p.repo) && (parts.length ? true : !row?.property_host || row.property_host.split(", ").some((h) => holdsHost(p, h))));
   const missing = repos.filter((r) => !sites.some((p) => p.repo === r));
   if (!sites.length || missing.length) return json({ error: "no_site", detail: `the finished job's site is not on the registry (${missing.join(", ") || "none recorded"}), so no follow-up can be opened` }, { status: 409 });
   const said = parseWebPropertyAsk("", words, sites);
