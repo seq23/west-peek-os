@@ -52,6 +52,7 @@ import { alreadyTold, replyToRequester } from "./requestReply";
 import type { FirmUserIdentity } from "../auth";
 import { json, type RouteContext } from "../router";
 import { fileWorkCard, WorkCardError } from "./workCards";
+import { holdsAlert } from "./alertRing";
 import { systemIdentity } from "./dealIntake";
 import { blockCard } from "./blocks";
 import { parkSponsorDraft, runSponsorDraftCard, sponsorDealOfCard } from "./tlcWrenAnswer";
@@ -710,9 +711,12 @@ async function freshAfterSendBack(env: Env, cardId: string, row: PartnerSessionR
   return (await readSession(env, cardId))!;
 }
 
+/** An alert card with any ask not shown done never closes: it blocks, where the boss and the deadline still see it. */
+const unproven = (alert: boolean, asks: readonly SessionAsk[]): boolean => alert && asks.some((a) => !a.settled && (a.status !== "DONE" || !a.proof));
+
 async function finishWithWhatWeHave(env: Env, card: SessionCard, row: PartnerSessionRow, why: string, now: Date, again = true): Promise<SessionOutcome> {
   const report = savedSessionReport(row);
-  if (!report.asks?.some((ask) => ask.status === "DONE")) {
+  if (!report.asks?.some((ask) => ask.status === "DONE") || unproven(await holdsAlert(env, card.id), report.asks)) {
     const asks = report.asks ?? [];
     const runLimitUnfinished = why === SESSION_RUN_LIMIT_REASON ? asks.map((ask) => ask.words) : undefined;
     const out = await stopSession(env, card, "stopped_part_way", [`Stopped: ${why}.`, ...asks.map(askLine)].join("\n").slice(0, 4000), row, runLimitUnfinished);
@@ -950,6 +954,11 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
   report.asks = report.asks.map((ask) => ask.status === "NOT_DONE" && ask.why === "CHIEF_TOOL_LIMIT"
     ? { ...ask, status: "IN_PROGRESS" }
     : ask);
+  // AN ALERT CARD CLOSES ONLY WITH PROOF (30 Dec 2026): a DONE ask that names none is still open work.
+  const alert = await holdsAlert(env, card.id);
+  if (alert) report.asks = report.asks.map((ask) => ask.status === "DONE" && !ask.proof && !ask.settled
+    ? { ...ask, status: "IN_PROGRESS" as const, why: `No proof yet: name the reply sent, the page or record read, or the confirmation. ${ask.why}`.slice(0, 900) }
+    : ask);
   // THE DAILY NOTE NEVER CALLS AN UNREAD INBOX CLEAR (chiefs step 5): an inbox the daily wake did not read is named
   // first, and the partner is emailed even when the session had nothing else to say.
   if (row.source === "SCHEDULE" && / daily session$/.test(card.title) && card.owner_id) {
@@ -1087,7 +1096,7 @@ async function applySessionRun(env: Env, card: SessionCard, row: PartnerSessionR
     await env.WP_OS_DB.prepare("UPDATE work_card SET state = 'IN_PROGRESS', next_action = ?2 WHERE id = ?1").bind(card.id, `Waiting for his answer on: ${questions.map((q) => `"${q.words.slice(0, 60)}"`).join(", ")}`.slice(0, 900)).run();
     return { finished: false, blocked: false, progressed: true, held: true, waitUntil: new Date(now.getTime() + QUESTION_WAIT_HOURS * 3600_000).toISOString(), detail: report.asks.map(askLine).join("\n") };
   }
-  if (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE")) {
+  if (unproven(alert, report.asks) || (!unsent && !ruled && !report.asks.some((ask) => ask.status === "DONE"))) {
     const saved = (await readSession(env, card.id)) ?? row;
     if (cutShort) return finishWithWhatWeHave(env, card, saved, SESSION_RUN_LIMIT_REASON, now);
     const out = await stopSession(env, card, "nothing_good_enough_to_send", row.source === "EMAIL" ? report.asks.map(askLine).join("\n") : "Read the session report for what is still open.", saved);

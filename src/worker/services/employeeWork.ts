@@ -20,6 +20,7 @@ import { guidanceBlock } from "../../shared/skills/library";
 import { writtenGuidance } from "./firmSkills";
 import { AI_EMPLOYEE_ROSTER } from "../../shared/registry/aiEmployees";
 import { createWorkCardInternal } from "./workCards";
+import { carryAlerts, holdsAlert } from "./alertRing";
 import { blockCard } from "./blocks";
 import { executorsFor, ownerAskRefusal } from "../../shared/work/ownerAsk";
 import { seatId } from "../../shared/intake/emailTriggers";
@@ -319,6 +320,7 @@ export async function assignCard(
     firmScope: card.firm_scope,
     payload: { from_card: card.id, to: target.id, requested_by_email: card.requested_by_email ?? null },
   });
+  await carryAlerts(env, card.id, created.id, card.firm_scope);
   return { ok: true, cardId: created.id, toName: target.name };
 }
 
@@ -1071,8 +1073,11 @@ export async function applyDecision(
   // done
   // 0237: a finish states what it had to go without ([] when nothing), so the finished email names
   // only what is really still missing — a file that arrived by reply is no longer asked for.
+  if (!d.proof && (await holdsAlert(env, card.id))) {
+    return { step, action: "unclear", detail: 'this card holds an alert, so "done" needs "proof": the reply sent, the live page or record read, or the confirmation. It stays open.' };
+  }
   await recordMissing(env, card.id, d.missing ?? []);
-  await appendFinding(env, card, d.finding!);
+  await appendFinding(env, card, d.proof ? `${d.finding!} Proof: ${d.proof}` : d.finding!);
   /*
    * ── FINISHING IS NOT DELIVERING ────────────────────────────────────────────────────────────
    *

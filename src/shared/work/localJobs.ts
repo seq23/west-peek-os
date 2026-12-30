@@ -711,6 +711,8 @@ export interface SessionAsk {
   status: SessionAskStatus;
   /** What was done, what is still running, why it was not done, or what is unclear about the words. */
   why: string;
+  /** What shows a DONE ask is true: a reply sent, a page or record read, a confirmation. Required on an alert card. */
+  proof?: string;
   /** A QUESTION's likely readings, two or three, each one the partner could answer with. */
   options: string[];
   /** A third-party dependency and the UTC time to check it again. */
@@ -793,6 +795,7 @@ export function readPartnerSessionReport(text: string | null | undefined): { rep
       words: str(a.words, 600),
       status: (SESSION_ASK_STATUSES as readonly string[]).includes(st) ? (st as SessionAskStatus) : "NOT_DONE",
       why: str(a.why, 900),
+      ...(str(a.proof, 600) ? { proof: str(a.proof, 600) } : {}),
       options: (Array.isArray(a.options) ? a.options : []).map((o) => str(o, 300)).filter(Boolean).slice(0, 3),
       ...(wait ? { wait } : {}),
       ...(typeof a.failed_briefing === "string" && /^brf_[0-9a-f-]{36}$/.test(a.failed_briefing) ? { failed_briefing: a.failed_briefing } : {}),

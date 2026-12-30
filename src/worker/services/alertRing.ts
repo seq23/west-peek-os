@@ -101,6 +101,7 @@ export async function raiseAlert(env: Env, input: AlertInput, now: Date = new Da
     `Owner: ${SEAT_NAME[owner]}. Boss: ${SEAT_NAME[ALERT_BOSS]}.`,
     `Opened: ${said(now)}. Deadline: ${said(due)}.`,
     "Close it only with proof the thing is fixed: what was done and where it shows.",
+    'Give each DONE ask a "proof" field beside "why": the reply sent, the live page or record you read, or the confirmation. A DONE ask with no proof is not counted, and the card stays open.',
     "Email your partner only if nobody but them can act, and say so on this card.",
   ].join("\n");
 
@@ -168,6 +169,27 @@ const raisedOn = (env: Env, cardId: string, payload: Seen & { ref?: string; fold
   eventType: ALERT_RAISED, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: cardId,
   firmScope: SCOPE, payload: { ...payload },
 }, { afterChange: true }).statement;
+
+/** Whether a card carries an alert: such a card closes and hands on only with proof (30 Dec 2026). */
+export async function holdsAlert(env: Env, cardId: string): Promise<boolean> {
+  return !!(await env.WP_OS_DB.prepare(`SELECT 1 AS n FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = '${ALERT_RAISED}' LIMIT 1`)
+    .bind(cardId).first());
+}
+
+/** A handed-on card keeps what the old one owed: its deadline, its private hold and every alert on it. */
+export async function carryAlerts(env: Env, from: string, to: string, firmScope: string): Promise<void> {
+  await env.WP_OS_DB.prepare(
+    `UPDATE work_card SET due_at = COALESCE((SELECT due_at FROM work_card WHERE id = ?1), due_at),
+       model_access = CASE WHEN (SELECT model_access FROM work_card WHERE id = ?1) = 'PRIVATE_MODEL_ONLY' THEN 'PRIVATE_MODEL_ONLY' ELSE model_access END
+     WHERE id = ?2`,
+  ).bind(from, to).run();
+  const { results } = await env.WP_OS_DB.prepare(
+    `SELECT payload_json FROM event_record WHERE object_type = 'work_card' AND object_id = ?1 AND event_type = '${ALERT_RAISED}' ORDER BY rowid`,
+  ).bind(from).all<{ payload_json: string }>();
+  for (const row of results ?? []) {
+    await appendEvent(env, { eventType: ALERT_RAISED, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: to, firmScope, payload: JSON.parse(row.payload_json) });
+  }
+}
 
 const openTitled = (title: string) => ({ sql: "SELECT id FROM work_card WHERE title = ?1 AND state NOT IN ('DONE', 'CANCELLED') LIMIT 1", binds: [title] });
 
