@@ -360,6 +360,50 @@ describe("chief runner", () => {
     }
   });
 
+  it("gives Codex a config it can load and one that does not cancel the chief's own tools", () => {
+    const args = chiefCodexArgs("/private/chief-fixture/codex-result.json", "/private/chief-fixture/broker.sock");
+    // Codex refuses a filesystem key that is not absolute and does not start with `~/` or `:`; quotes written into a
+    // dotted -c path stay part of the key, so the table is given whole.
+    const filesystem = args.filter((arg) => arg.startsWith("permissions.chief.filesystem"));
+    expect(filesystem).toEqual(['permissions.chief.filesystem={":minimal"="read"}']);
+    expect(args).toContain('mcp_servers.chief.default_tools_approval_mode="approve"');
+    expect(chiefCodexArgs("/private/chief-fixture/codex-result.json").join(" ")).not.toContain("mcp_servers");
+  });
+
+  it("hands the turn to the next seat when Codex ends cleanly with every chief tool call cancelled", async () => {
+    const usage = { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 };
+    const call = (over: Record<string, unknown>) => ({ type: "item.completed",
+      item: { id: "item_0", type: "mcp_tool_call", server: "chief", tool: "list_google_accounts", result: null, error: null, ...over } });
+    const cancelled = call({ error: { message: "MCP tool call cancelled: interactive approval is unavailable in exec mode" }, status: "failed" });
+    const answered = call({ result: { content: [{ type: "text", text: "ok" }] }, status: "completed" });
+    const refused = call({ result: { isError: true, content: [{ type: "text", text: "not allowed" }] }, status: "failed" });
+    const codexThat = (...events: unknown[]) => () => {
+      const p = Promise.resolve({ stdout: [...events, { type: "turn.completed", usage }].map((e) => JSON.stringify(e)).join("\n"), stderr: "" }) as
+        Promise<{ stdout: string; stderr: string }> & { child: { stdin: { on: () => void; end: () => void } } };
+      p.child = { stdin: { on: () => undefined, end: () => undefined } };
+      return p;
+    };
+    const turnOf = (...events: unknown[]) => spawnCodex({ prompt: "Check inbox", cwd: "/tmp", resultPath: "/tmp/codex-result-SESSION.json" }, codexThat(...events));
+
+    expect(await turnOf(cancelled, cancelled)).toMatchObject({ code: -1, toolsMissing: expect.stringContaining("CHIEF_TOOLS_UNREACHABLE") });
+    // One answer, a refusal from our own broker, or no call at all is a turn that had its tools.
+    for (const events of [[cancelled, answered], [refused], []]) expect(await turnOf(...events)).toEqual({ code: 0, out: "", err: "" });
+
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-fixture-"));
+    try {
+      const outcome = await run({ phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" }, backup_lanes_on: true }, { jobDir }, {
+        codexUsable: () => ({ ok: true }),
+        agyUsable: () => ({ ok: false, why: "agy is out in this test" }),
+        runClaude: async ({ api }) => ({ code: 1, out: "", err: api ? "Your credit balance is too low to access the Anthropic API" : "Usage limit reached. Resets in 5 hours." }),
+        runCodex: (opts) => spawnCodex(opts, codexThat(cancelled)) as Promise<{ code: number; out: string; err: string }>,
+      });
+      expect(outcome.routing).toContainEqual(expect.stringContaining("Codex skipped: CHIEF_TOOLS_UNREACHABLE"));
+      expect(outcome.status).not.toBe("ok");
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+  });
+
   it("masks names only (her ruling 10 Dec 2026): the name becomes a stand-in and comes back; figures and everyday text are left as written", () => {
     const everyday = "Sort the $25 event tickets and group the last 8 responses.";
     expect(maskPrivateInputs([everyday], []).inputs).toEqual([everyday]);

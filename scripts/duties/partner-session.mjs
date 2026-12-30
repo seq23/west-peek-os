@@ -672,14 +672,31 @@ export function chiefCodexArgs(output, socket) {
   return [
     "--ask-for-approval", "never", "--disable", "shell_tool", "--disable", "apps",
     "-c", 'web_search="disabled"', "-c", 'default_permissions="chief"',
-    "-c", 'permissions.chief.filesystem.":minimal"="read"',
+    "-c", 'permissions.chief.filesystem={":minimal"="read"}',
     "-c", "permissions.chief.network.enabled=false",
     ...(socket ? ["-c", `mcp_servers.chief.command=${JSON.stringify(process.execPath)}`,
       "-c", `mcp_servers.chief.args=${JSON.stringify([WORKSPACE_MCP, socket])}`,
-      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=126"] : []),
+      "-c", "mcp_servers.chief.required=true", "-c", "mcp_servers.chief.tool_timeout_sec=126",
+      // `codex exec` cannot ask anyone: without this every call to our own broker is cancelled. The broker is the gate,
+      // and the Claude seat allows the same tools (chiefClaudeArgs).
+      "-c", 'mcp_servers.chief.default_tools_approval_mode="approve"'] : []),
     "exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
     "--json", "--output-last-message", output, "--", "-",
   ];
+}
+
+/** The reason a Codex turn had no tools: every chief call ended with an error and no result. A broker refusal carries a
+ * result, so it counts as an answer. "" when the tools answered or none was called. */
+export function codexToolsUnreachable(stdout) {
+  let answered = 0, lost = 0;
+  for (const line of String(stdout ?? "").split("\n")) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event?.type !== "item.completed" || event.item?.type !== "mcp_tool_call" || event.item.server !== "chief") continue;
+    if (event.item.result) answered += 1;
+    else if (event.item.error) lost += 1;
+  }
+  return lost && !answered ? "CHIEF_TOOLS_UNREACHABLE: Codex lost or cancelled every chief tool call" : "";
 }
 
 const runFile = promisify(execFile);
@@ -744,6 +761,9 @@ export async function spawnCodex({ prompt, cwd, signal, resultPath, socket, help
     const count = tokens(event.usage, helper ? 1 : REREAD_WEIGHT);
     if (!Number.isFinite(count)) return { stopped: "Codex did not report its usage." };
     if (count >= (helper ? HELPER_MAX_TOKENS : MAX_TOKENS)) return { stopped: "The session reached its token limit." };
+    // A turn that ends cleanly with no working tool did no work: the next seat takes it.
+    const unreached = codexToolsUnreachable(stdout);
+    if (unreached) return { code: -1, out: "", err: unreached, toolsMissing: unreached };
     return { code: 0, out: "", err: "" };
   }
   return { code: -1, out: String(stdout ?? ""), err: String(stderr ?? "") };
