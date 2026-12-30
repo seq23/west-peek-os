@@ -410,6 +410,54 @@ describe("restarting after a partner looked at a bounce stop", () => {
       await expect(wave(1, w, ledger, { audience })).rejects.toThrow("the re-checked addresses");
       expect(after(w).length).toBe(250);
     });
+
+    describe("a partner's yes to that group's bounces", () => {
+      const YES = { quote: "yes send the 400", limit: 0.12, at: new Date(LATER).toISOString() };
+      const file = (emails: string[], over: Record<string, unknown> = {}) => checked(valid(emails), { bounceYes: { ...YES, ...over } });
+      /** Which of the re-checked addresses bounce, by their place in the list. */
+      const outcomes = (w: Awaited<ReturnType<typeof held>>["w"], emails: string[], result: (i: number) => string) =>
+        { const was = w.state.outcome; w.state.outcome = (email) => (emails.includes(email) ? result(emails.indexOf(email)) : was(email)) as never; };
+
+      it("sends on past the ordinary stop, in the file's order, a hundred at a time", async () => {
+        const { w, second, since } = await held();
+        const order = unsent.slice(0, 200).reverse();
+        outcomes(w, order, (i) => (i % 20 === 0 ? "bounced" : "delivered"));
+        const before = w.state.posts.length;
+        await expect(second(file(order))).rejects.toThrow("HOST_DONE");
+        expect(since()).toEqual(order);
+        expect(w.state.posts.slice(before).map((p) => p.to.length)).toEqual([100, 100]);
+      });
+
+      it("still stops the group at the limit she accepted, on a later run too", async () => {
+        const { w, second, since } = await held();
+        const some = unsent.slice(0, 200);
+        outcomes(w, some, (i) => (i % 8 === 0 ? "bounced" : "delivered"));
+        await expect(second(file(some))).rejects.toThrow("the re-checked addresses: 13 bounce(s) in 100");
+        await expect(second(undefined)).rejects.toThrow("the re-checked addresses");
+        expect(since().length).toBe(100);
+      });
+
+      it("never covers a complaint", async () => {
+        const { w, second, since } = await held();
+        const some = unsent.slice(0, 200);
+        outcomes(w, some, (i) => (i === 5 ? "complained" : "delivered"));
+        await expect(second(file(some))).rejects.toThrow("COMPLAINTS");
+        expect(since().length).toBe(100);
+      });
+
+      it.each([
+        ["no words", { quote: " " }],
+        ["a limit past the most", { limit: 0.2 }],
+        ["no limit", { limit: undefined }],
+        ["a yes from before the mail", { at: new Date(T0 - 60_000).toISOString() }],
+        ["a yes dated ahead", { at: new Date(LATER + 60_000).toISOString() }],
+      ])("sends nothing with %s", async (_name, over) => {
+        const { ledger, second, since } = await held();
+        await expect(second(file(unsent.slice(0, 40), over))).rejects.toThrow("BOUNCE_YES");
+        expect(since()).toEqual([]);
+        expect(ledger.records().some((r) => r.t === "recheck")).toBe(false);
+      });
+    });
   });
 });
 
