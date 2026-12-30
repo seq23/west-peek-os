@@ -398,6 +398,42 @@ describe("nothing is stranded: the claim, the report and the reaper", () => {
     expect(row?.error).toContain("codex exited 1");
   });
 
+  it("keeps only known chief runner failure categories and records the next successful run", async () => {
+    const device = "mac-fixture-jobs";
+    const submit = async (result: { error: string } | { output_text: string }) => {
+      const id = await parkRun(env(), {
+        seat: "claude_code", purpose: "Fixture chief turn", prompt: "Fixture input",
+        modelAccess: "PRIVATE_MODEL_ONLY", taskClass: "partner-session", runKind: "LOCAL_JOB",
+      });
+      expect((await claimRun(env(), device, ["claude_code"], new Date(), ["LOCAL_JOB"]))?.id).toBe(id);
+      const response = await handleSubscriptionSeatReport({
+        env: env(),
+        identity: { email: SUBSCRIPTION_CLAIMER_EMAIL, roles: [] },
+        request: new Request("https://example.test/api/subscription-seats/report", {
+          method: "POST",
+          body: JSON.stringify({ run_id: id, device_id: device, ...result }),
+        }),
+      } as unknown as RouteContext);
+      expect(response.status).toBe(200);
+      return t.db.prepare("SELECT status, error, output_text, resolution FROM subscription_seat_run WHERE id = ?1").bind(id).first();
+    };
+
+    const failure = { status: "FAILED", error: "The chief run exited without a report.", output_text: null };
+    for (const category of ["CHIEF_RUNNER_CONFIG", "CHIEF_RUNNER_NO_REPORT", "CHIEF_RUNNER_TIMEOUT", "CHIEF_RUNNER_EXECUTION"]) {
+      expect(await submit({ error: category })).toEqual({
+        ...failure, resolution: `${device} could not complete this run (${category})`,
+      });
+    }
+    for (const raw of ["fixture private message", "CHIEF_RUNNER_TIMEOUT: fixture private message", "FIXTURE_UNKNOWN_CODE"]) {
+      expect(await submit({ error: raw })).toEqual({ ...failure, resolution: `${device} could not complete this run (CHIEF_REPORT_MISSING)` });
+    }
+    expect(await submit({ output_text: JSON.stringify({
+      phase: "SESSION", status: "ok", asks: [{ words: "Check the fixture", status: "DONE" }], reply: "Fixture answer",
+    }) })).toMatchObject({
+      status: "REPORTED", error: null, output_text: expect.stringContaining("Fixture answer"), resolution: `${device} completed this run`,
+    });
+  });
+
   it("returns a silent claim to the pool once, then closes it — never loops for ever", async () => {
     const id = await parkRun(env(), { seat: "claude_code", purpose: "p", prompt: "x", modelAccess: "PRIVATE_MODEL_ONLY" });
     await claimRun(env(), "mac-a", ["claude_code"]);

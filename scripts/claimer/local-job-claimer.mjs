@@ -47,6 +47,7 @@ import { JOB_CLASSES, loadRoles } from "../lib/model-roles.mjs";
 import { openSignInWindow } from "../chiefs/browser.mjs";
 import { chiefToolMs } from "../chiefs/workspace-client.mjs";
 import { PACKAGES_STUCK, packagesReady } from "./packages.mjs";
+import chiefRunnerFailures from "../../src/shared/ai/chiefRunnerFailures.json" with { type: "json" };
 
 /**
  * THE DUTY MODULE IS RELOADED WHEN THE REPO MOVES. This claimer is a launchd daemon that lives for
@@ -390,7 +391,7 @@ function keepAwake() {
 async function runJob(run) {
   const job = run.job;
   const duty = dutyFor(job);
-  if (!duty.ok) return { ok: false, error: duty.why };
+  if (!duty.ok) return { ok: false, error: duty.why, category: chiefRunnerFailures.configuration };
 
   const jobDir = jobDirFor(run.id);
   mkdirSync(jobDir, { recursive: true });
@@ -412,11 +413,12 @@ async function runJob(run) {
     }
   }, PROGRESS_INTERVAL_S * 1000);
 
-  const timer = setTimeout(() => controller.abort(new Error(`the ${job.phase} phase did not finish within ${Math.round(ceilingMs / 1000)}s and was stopped`)), ceilingMs);
+  const timeout = new Error(`the ${job.phase} phase did not finish within ${Math.round(ceilingMs / 1000)}s and was stopped`);
+  const timer = setTimeout(() => controller.abort(timeout), ceilingMs);
 
   try {
     const mod = await import(dutyModuleUrl(duty.script));
-    if (typeof mod.run !== "function") return { ok: false, error: `${duty.script} exports no run()` };
+    if (typeof mod.run !== "function") return { ok: false, error: `${duty.script} exports no run()`, category: chiefRunnerFailures.configuration };
     const workspace = duty.kind === "PARTNER_SESSION" && !job.draft_only && BASE_URL === "https://os.joinwestpeek.com" && process.env.WP_OS_CHIEF_WORKSPACE_ENABLED === "true"
       ? async (tool, args, signal) => (await call("/api/subscription-seats/chief-tool", {
         run_id: run.id, device_id: DEVICE_ID, attempt_count: run.attempt_count, tool, args,
@@ -435,12 +437,14 @@ async function runJob(run) {
       workspace,
     });
     if (!report || typeof report !== "object" || !report.phase || !report.status) {
-      return { ok: false, error: `${duty.script} returned no report for ${job.phase} — a phase that says nothing has not run (Rule 0)` };
+      const category = controller.signal.reason === timeout ? chiefRunnerFailures.timeout : chiefRunnerFailures.noReport;
+      return { ok: false, error: `${duty.script} returned no report for ${job.phase} — a phase that says nothing has not run (Rule 0)`, category };
     }
     return { ok: true, output: JSON.stringify(outOfTime(report, controller.signal)) };
   } catch (err) {
     const why = controller.signal.aborted ? (controller.signal.reason?.message ?? "stopped") : err instanceof Error ? err.message : String(err);
-    return { ok: false, error: `${job.phase} on ${job.target_repo ?? "the repo"}: ${why}`.slice(0, 1900) };
+    const category = controller.signal.reason === timeout ? chiefRunnerFailures.timeout : chiefRunnerFailures.execution;
+    return { ok: false, error: `${job.phase} on ${job.target_repo ?? "the repo"}: ${why}`.slice(0, 1900), category };
   } finally {
     clearTimeout(timer);
     clearInterval(pulse);
@@ -559,7 +563,7 @@ async function cycle() {
   const reported = await call("/api/subscription-seats/report", {
     device_id: DEVICE_ID,
     run_id: run.id,
-    ...(result.ok ? { output_text: result.output } : { error: result.error }),
+    ...(result.ok ? { output_text: result.output } : { error: run.job?.card_kind === "PARTNER_SESSION" ? result.category : result.error }),
   });
   console.log(LANE === "github"
     ? `reported ${run.id}: ${result.ok ? "ok" : `FAILED ${stopCodeOf(result.error)}`} (${reported.status})`
