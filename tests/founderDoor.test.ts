@@ -3,11 +3,11 @@
  * once, with what they told us and their deck. One describe per way it could go wrong.
  * Every founder and company here is invented.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 import * as worker from "../src/worker/index";
 import type { Env } from "../src/worker/env";
-import { fileFounderSubmission, websiteKey, type FounderHandoff } from "../src/worker/services/founderDoor";
+import { fileFounderSubmission, MAX_DECK_BYTES, websiteKey, type FounderHandoff } from "../src/worker/services/founderDoor";
 import { transitionOpportunity } from "../src/worker/services/investment";
 
 let t: TestDb;
@@ -59,11 +59,12 @@ async function filed(id: string) {
     .first<{ status: string; company_id: string; opportunity_id: string; work_card_id: string; deck_object_key: string | null; filing_key: string | null }>())!;
 }
 
-beforeAll(async () => {
+// Isolate the work-card rate limit as well as the data each case files.
+beforeEach(async () => {
   t = await createTestDb();
   env = makeTestEnv(t.db, { WP_OS_DOCUMENTS: t.docs });
 });
-afterAll(async () => {
+afterEach(async () => {
   await disposeTestDb(t);
 });
 
@@ -308,6 +309,40 @@ describe("the deck is never quietly lost", () => {
     expect(row.deck_object_key).toBeNull();
     const card = await t.db.prepare("SELECT description FROM work_card WHERE id = ?1").bind(row.work_card_id).first<{ description: string }>();
     expect(card!.description).toContain("not a PDF of 10 MB or less");
+  });
+
+  it("files the founder and notes an oversized PDF without storing the deck", async () => {
+    const content = btoa(PDF.padEnd(MAX_DECK_BYTES + 1, " "));
+    const h = handoff({ company: "Ridge Mast" }, { deck: { filename: "deck.pdf", content } });
+    expect(await fileFounderSubmission(env, h)).toEqual({ ok: true, outcome: "filed" });
+    const row = await filed(h.submission_id);
+    expect(row.status).toBe("FILED");
+    expect(row.deck_object_key).toBeNull();
+    expect(await t.docs.get(`founder-decks/${h.submission_id}.pdf`)).toBeNull();
+    const card = await t.db.prepare("SELECT description FROM work_card WHERE id = ?1").bind(row.work_card_id).first<{ description: string }>();
+    expect(card!.description).toContain("not a PDF of 10 MB or less");
+  });
+
+  it.each(["stored PDF", "website link"])("keeps the deal row's original %s after a later submission", async (kind) => {
+    const company = "Cinder Works " + kind;
+    const url = "https://cinderworks.example/original-deck";
+    const first = kind === "stored PDF"
+      ? handoff({ company }, { deck: { content: btoa(PDF) } })
+      : handoff({ company, deck: url });
+    const later = handoff({ company }, { deck: { content: btoa(PDF) } });
+    expect(await fileFounderSubmission(env, first)).toEqual({ ok: true, outcome: "filed" });
+    expect(await fileFounderSubmission(env, later)).toEqual({ ok: true, outcome: "added" });
+
+    await t.db.prepare("UPDATE founder_submission SET received_at = ?2 WHERE submission_id = ?1")
+      .bind(first.submission_id, "2026-12-20T00:00:00.000Z").run();
+    await t.db.prepare("UPDATE founder_submission SET received_at = ?2 WHERE submission_id = ?1")
+      .bind(later.submission_id, "2026-12-21T00:00:00.000Z").run();
+    const original = await filed(first.submission_id);
+    expect(await filed(later.submission_id)).toMatchObject({ opportunity_id: original.opportunity_id });
+    const board = await call<{ deals: Array<Record<string, unknown>> }>("/api/dealflow/board", MP);
+    expect(board.body.deals.find((d) => d.id === original.opportunity_id)).toMatchObject({
+      founder_deck_href: kind === "stored PDF" ? `/api/founder-submissions/${first.submission_id}/deck` : url,
+    });
   });
 
   it("answers 503, not an empty deck, when the stored file cannot be read", async () => {

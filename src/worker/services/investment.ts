@@ -2489,12 +2489,8 @@ export async function handleDealflowBoard(ctx: RouteContext): Promise<Response> 
             o.price_per_share, o.quantity, o.source_channel, o.exit_reason,
             o.recommendation, o.recommendation_note, o.recommended_by, o.recommended_at,
             c.canonical_name AS company_name, c.id AS company_id,
-            (SELECT f.submission_id FROM founder_submission f
-              WHERE f.opportunity_id = o.id AND f.deck_object_key IS NOT NULL
-              ORDER BY f.received_at DESC LIMIT 1) AS deck_submission_id,
-            (SELECT f.deck_url FROM founder_submission f
-              WHERE f.opportunity_id = o.id AND f.deck_url IS NOT NULL
-              ORDER BY f.received_at DESC LIMIT 1) AS founder_deck_url,
+            CASE WHEN deck.deck_object_key IS NOT NULL THEN deck.submission_id END AS deck_submission_id,
+            deck.deck_url AS founder_deck_url,
             (SELECT MAX(e.created_at)
                FROM event_record e
               WHERE e.object_id = o.id
@@ -2502,6 +2498,12 @@ export async function handleDealflowBoard(ctx: RouteContext): Promise<Response> 
             ) AS last_moved_at
        FROM investment_opportunity o
        JOIN canonical_company c ON c.id = o.company_id
+       LEFT JOIN founder_submission deck ON deck.submission_id = (
+         SELECT f.submission_id FROM founder_submission f
+          WHERE f.opportunity_id = o.id AND f.status = 'FILED'
+            AND (f.deck_object_key IS NOT NULL OR f.deck_url IS NOT NULL)
+          ORDER BY f.filed_at, f.rowid LIMIT 1
+       )
       WHERE ${visibility} AND o.archived_at IS NULL
       ORDER BY o.created_at DESC
       LIMIT 500`,
@@ -2531,7 +2533,7 @@ export async function handleDealflowBoard(ctx: RouteContext): Promise<Response> 
        */
       arrived_by_email: String(r.source_channel ?? "").startsWith("email:"),
       arrived_by_website: String(r.source_channel ?? "").startsWith("website:"),
-      // The founder's deck, one press from the row: the file they attached, else the link they typed.
+      // Keep the first filed deck on the row: its attached file, else its submitted link.
       founder_deck_href: r.deck_submission_id
         ? `/api/founder-submissions/${String(r.deck_submission_id)}/deck`
         : ((r.founder_deck_url as string | null) ?? null),

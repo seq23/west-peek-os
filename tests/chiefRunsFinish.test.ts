@@ -804,6 +804,27 @@ it("the chief cannot close a session card as done while an ask is open", async (
   expect((await sweepCard(id)).state).toBe("BLOCKED");
 });
 
+it.each([
+  { kind: "missing row", report: undefined },
+  { kind: "null report", report: null },
+  { kind: "missing asks", report: "{}" },
+  { kind: "null asks", report: '{"asks":null}' },
+  { kind: "malformed asks", report: '{"asks":{}}' },
+])("the chief cannot close a session card with $kind", async ({ report }) => {
+  const { id } = await toTheCap();
+  if (report === undefined) {
+    await env.WP_OS_DB.prepare("DELETE FROM partner_session WHERE work_card_id = ?1").bind(id).run();
+  } else {
+    await env.WP_OS_DB.prepare("UPDATE partner_session SET report_json = ?2 WHERE work_card_id = ?1").bind(id, report).run();
+  }
+  const card = await env.WP_OS_DB.prepare("SELECT firm_scope FROM work_card WHERE id = ?1").bind(id).first<{ firm_scope: string }>();
+  const wren = { id: "aie_wren", name: "Wren", firmScope: card!.firm_scope, onlyFor: null, stuckCards: [] };
+  const closed = await chiefCloseCard(env, wren, { card_id: id, reason: "looks finished", proof: "checked it" });
+  expect(closed).toMatchObject({ status: 409 });
+  expect(JSON.stringify(closed.body)).toMatch(/ASKS_NOT_READ/);
+  expect((await sweepCard(id)).state).toBe("BLOCKED");
+});
+
 it("the done email says done only when every ask is done; otherwise how many are left", () => {
   const section = { label: "Each thing you asked", bullets: ["x"] };
   const some = doneEmailWithAsks("the weekend list", "found", { section, counts: { DONE: 7, IN_PROGRESS: 0, NOT_DONE: 1 } }, "wc_x");
