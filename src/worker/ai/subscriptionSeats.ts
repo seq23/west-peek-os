@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
 import { kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type LocalJobLane } from "../../shared/work/localJobs";
+import chiefRunnerFailures from "../../shared/ai/chiefRunnerFailures.json";
 import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
 import { capabilitiesAllow, clearEndedAttachments, clearRunAttachments, readRefs, type AttachmentKind, type SeatAttachmentRef } from "./seatAttachments";
@@ -797,6 +798,10 @@ export async function reportRun(
     ? "the seat answered without running a single web search, so its answer was thrown away: a search call is believed only with search events counted in the CLI's own record"
     : row?.task_class === "partner-session" ? "The chief run exited without a report."
     : (input.error ?? "the claimer reported no output and no reason"));
+  // The resolution is diagnostic. Keep the session's existing failure message for downstream notices.
+  const category = row?.task_class === "partner-session" && !hasOutput && !unproven
+    ? Object.values(chiefRunnerFailures).find((value) => value === input.error)
+    : undefined;
   const queries = (input.searchQueries ?? []).map((q) => String(q).slice(0, 300)).slice(0, 60);
   const res = await env.WP_OS_DB.prepare(
     `UPDATE subscription_seat_run
@@ -810,7 +815,7 @@ export async function reportRun(
       ok ? output : null,
       ok ? null : failure,
       now.toISOString(),
-      ok ? `${input.deviceId} completed this run` : `${input.deviceId} could not complete this run`,
+      ok ? `${input.deviceId} completed this run` : `${input.deviceId} could not complete this run${category ? ` [${category}]` : ""}`,
       input.deviceId,
       // Only a SEARCH row carries a count; an ordinary row keeps NULL so "was this a search" stays a fact.
       row?.needs_search === 1 ? events : null,

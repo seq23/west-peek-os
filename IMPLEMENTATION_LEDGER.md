@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Keep chief runner failure categories (2026-12-30)
+
+- A chief run that stops before reporting a result records an allowlisted category in its internal run resolution:
+  configuration, missing report, timeout, or execution failure. The claimer sends only the category for these failures.
+- The Worker preserves the existing session failure message and checks successful reports for sensitive material as before.
+- PROVEN with a synthetic claimer duty and local D1 reports. A production run is UNPROVEN.
+
 ## Codex can hold a chief's turn again (2026-12-30)
 
 - Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the
