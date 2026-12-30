@@ -238,6 +238,8 @@ export interface BlockFacts {
   laneKind?: LaneFailureKind;
   /** The vendor's own sentence, used VERBATIM where it is readable and dropped where it is not. */
   vendorWords?: string;
+  /** Requests left unfinished when a session used its run allowance. */
+  runLimitUnfinished?: readonly string[];
 }
 
 /**
@@ -307,12 +309,16 @@ const CATALOGUE: Record<BlockReason, (f: BlockFacts) => Omit<Block, "reason" | "
     actions: [RETRY],
   }),
 
-  stopped_part_way: (f) => ({
-    stopped: `${f.employee} used every attempt on this and it stopped without reporting.`,
-    needed: OUR_SIDE_NEEDED,
-    who: "ENGINEER",
-    actions: [RETRY],
-  }),
+  stopped_part_way: (f) => {
+    const stopped = f.runLimitUnfinished
+      ? `${f.employee} stopped at the run limit before this was finished.`
+      : `${f.employee} used every attempt on this and it stopped without reporting.`;
+    const left = f.runLimitUnfinished?.join("; ").slice(0, 300);
+    const needed = left
+      ? blockWaitDetail({ trying: f.trying, stopped: `${stopped} Left undone: ${left}`, needed: OUR_SIDE_NEEDED, who: "ENGINEER", actions: [RETRY] })
+      : OUR_SIDE_NEEDED;
+    return { stopped, needed, who: "ENGINEER", actions: [RETRY] };
+  },
 
   found_not_working: (f) => ({
     stopped: `${f.employee} was checked and is not working as they should.`,
