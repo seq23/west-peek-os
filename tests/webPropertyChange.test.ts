@@ -421,6 +421,18 @@ describe("the property comes from the address he wrote, never from the word 'liv
     expect(parseWebPropertyAsk("Change westpeekproductions.com: footer", "Fix the footer.")!.property_conflict, "no disagreement, nothing logged").toBeUndefined();
   });
 
+  it.each([false, true])("keeps a different unregistered address for verification (model chose the site: %s)", (modelChose) => {
+    const site = { host: "app.example-old.test", repo: "sample-app", site: ".", words: ["sample app"], aliases: ["alias.example-old.test"] };
+    const registry = [site];
+    const chosen = modelChose ? registry : null;
+    const ask = parseWebPropertyAsk("Page move", "Move the sample app page to app.example-new.test/archive.", registry, null, chosen)!;
+    expect(ask.target_repo).toBe("sample-app");
+    expect(ask.property_host).toBe(site.host);
+    expect(readWebPropertyAskFromJson(JSON.stringify(ask))?.property_conflict).toContain("app.example-new.test");
+    const same = parseWebPropertyAsk("Page update", "Update the sample app at alias.example-old.test/archive. Notes: https://docs.google.com/document/d/example.", registry, null, chosen);
+    expect(same?.property_conflict).toBeUndefined();
+  });
+
   it("through the door: Walker hands it to Porter titled for westpeekproductions.com, and the title and request agree", async () => {
     const chiefId = await openAssignmentCard(env, { subject: PRODUCTIONS_SUBJECT, partnerAddress: SCOOTER, chiefOfStaff: "Walker", raw: PRODUCTIONS_BODY, limits: EMAILED_TASK_LIMITS, emlKey: null, readWords: modelRead });
     const porterId = /Handed to Porter as work card (wc_[a-z0-9-]+)/.exec(String((await card(chiefId)).description))![1]!;
