@@ -3,6 +3,12 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief helper result receipts (2026-12-30)
+
+- A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.
+- Codex process failures retain a safe category, and unreadable results report the lane without echoing raw output.
+- PROVEN locally with completed synthetic subprocesses in `tests/chiefHelper.test.ts`. A live provider turn is UNPROVEN.
+
 ## Codex can hold a chief's turn again (2026-12-30)
 
 - Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the

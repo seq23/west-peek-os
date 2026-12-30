@@ -55,12 +55,17 @@ export function workerPrompt({ chief, task, files, inlined, resultPath, checkout
 
 /** The seat's answer, or failed naming why. Never a guessed success. */
 export function readWorkerAnswer(text, by = "the worker") {
-  if (text === null || text === undefined) return { status: "failed", reason: `${by} wrote no answer` };
+  const body = String(text ?? "").trim();
+  if (!body) return { status: "failed", reason: `${by} wrote no answer` };
+  const malformed = { status: "failed", reason: `${by} wrote an answer that is not JSON` };
+  // Read a single leading JSON result, optionally fenced. A trailing prose signoff is fine,
+  // but a second structured result makes the receipt ambiguous.
+  const fence = /^```[a-z]*\r?\n([\s\S]*?)\r?\n```(?=\s|$)/i.exec(body);
+  const end = fence ? fence[0].length : body.lastIndexOf("}") + 1;
+  const tail = body.slice(end);
+  if (!end || (tail && (!/^\s/.test(tail) || /[{}\[\]`]/.test(tail)))) return malformed;
   let r;
-  // A model often writes its JSON inside a markdown code fence: the same answer. Anything else that does not parse is
-  // handed back in its own words, so the chief sees the real reason (a limit notice, prose) instead of a parse error.
-  const fenceless = String(text).trim().replace(/^```[a-z]*\n([\s\S]*)\n```$/i, "$1");
-  try { r = JSON.parse(fenceless); } catch { return { status: "failed", reason: `the worker's answer is not JSON. ${by} wrote: ${fenceless.slice(0, 700)}` }; }
+  try { r = JSON.parse(fence ? fence[1] : body.slice(0, end)); } catch { return malformed; }
   if (r?.status === "failed") return { status: "failed", reason: String(r.reason ?? "the worker stopped without saying why").slice(0, 900) };
   // A task that asks for JSON often gets its answer as an object, not text: that is the finished work, never "empty".
   const answer = typeof r?.answer === "string" ? r.answer.trim() : r?.answer && typeof r.answer === "object" && Object.keys(r.answer).length ? JSON.stringify(r.answer) : "";
@@ -158,10 +163,13 @@ export function createChiefWorker(job, signal, deps) {
       workerUsable: () => (codexCanRead ? (deps.codexUsable?.() ?? { ok: false, why: "Codex was not checked" }) : { ok: false, why: "the task's files are not text Codex can be handed" }),
     }).then((r) => {
       if (r.stopped || live.aborted) return { status: "failed", reason: r.stopped ?? "the session ended before the worker finished" };
-      if (r.servedBy === "none") return { status: "failed", reason: `neither Claude nor Codex could take it: ${String(r.err ?? "").trim().slice(0, 600)}` };
+      if (r.servedBy === "none") return { status: "failed", reason: r.bothSpent
+        ? "neither Claude nor Codex could take it: a plan usage limit was reached"
+        : "neither Claude nor Codex could take it: no worker lane was available" };
       if (r.servedBy === "claude" && deps.brainSpent?.(r)) return { status: "failed", reason: "Claude is out of usage and Codex could not take it" };
-      if (r.code !== 0) return { status: "failed", reason: `${{ codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude"} exited before producing an answer` };
-      const answer = readWorkerAnswer(deps.readResult(resultPath), { codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude");
+      const by = { codex: "Codex", agy: "agy" }[r.servedBy] ?? "Claude";
+      if (r.code !== 0) return { status: "failed", reason: `${by} ${r.failure ?? "exited before producing an answer"}` };
+      const answer = readWorkerAnswer(deps.readResult(resultPath), by);
       return answer.status === "done" ? { ...answer, served_by: r.servedBy } : answer;
     }, () => ({ status: "failed", reason: "the worker stopped unexpectedly" }))
       .then((end) => {
