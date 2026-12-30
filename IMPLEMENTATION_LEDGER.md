@@ -3,6 +3,27 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Chief run failure categories (2026-12-30)
+
+- Failed chief run receipts record fixed categories for missing output, unreadable JSON, invalid report structure,
+  and privacy rejection. The diagnostic field retains neither rejected report text nor claimer errors.
+- Covered by synthetic local D1 receipts in `tests/chiefControls.test.ts`. Production receipts are UNPROVEN.
+
+## Codex can hold a chief's turn again (2026-12-30)
+
+- Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the
+  runner's config, because a dotted `-c` key kept the quotes around `:minimal`. With that fixed, `codex exec` still
+  cancelled every chief tool call, having nobody to ask. `scripts/duties/partner-session.mjs` now writes the
+  permissions as one inline table and marks the chief's own broker approved; the broker stays the gate.
+- A Codex turn that ends cleanly with every chief tool call lost or cancelled is no longer a finished turn: the next
+  seat takes it, and the routing line says why. Lost means the call never reached the broker (no socket to connect
+  to) or Codex cancelled it. A call that was sent and got no answer may have run, so it is not handed on to run twice;
+  the chief is told to check before doing it again.
+- PROVEN on the Mac: a forced Codex turn through the real runner reached a TEST broker (`list_accounts`); the same
+  turn on the old code reached none. Covered by `tests/chiefRunner.test.ts`. UNPROVEN on a live Wren or Walker turn:
+  none has failed over since this change.
+- Docs read: https://learn.chatgpt.com/docs/config-file/config-reference
+
 ## Keep unfinished session cards and original founder decks visible (2026-12-30)
 
 - A chief's manual close keeps a session card open if its saved report or asks list cannot be read.

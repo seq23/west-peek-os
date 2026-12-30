@@ -5,7 +5,8 @@ export function chiefCodexArgs(output: string, socket?: string): string[];
 export function spawnCodex(
   opts: { prompt: string; cwd: string; signal?: AbortSignal; resultPath: string; socket?: string | null },
   exec?: (...args: any[]) => Promise<{ stdout?: string; stderr?: string }> & { child: { stdin: { on: (...args: any[]) => void; end: (...args: any[]) => void } } },
-): Promise<{ code?: number; out?: string; err?: string; stopped?: string }>;
+): Promise<{ code?: number; out?: string; err?: string; stopped?: string; toolsMissing?: string }>;
+export function codexToolsUnreachable(stdout: string): string;
 export function apiOutOfCredit(text: string): boolean;
 export function chiefChildEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined>;
 export function readChiefRunBudget(options?: { maxTurns?: number; maxTokens?: number; rereadWeight?: number }): (event: Record<string, unknown>) => string | null;
