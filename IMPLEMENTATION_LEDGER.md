@@ -8,6 +8,7 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
 - A chief helper accepts one validated JSON result followed by a prose signoff. An absent, malformed, or ambiguous result still fails.
 - Codex process failures retain a safe category, and unreadable results report the lane without echoing raw output.
 - PROVEN locally with completed synthetic subprocesses in `tests/chiefHelper.test.ts`. A live provider turn is UNPROVEN.
+- The receipt test fixture checks that the subprocess has stdin before passing it to the runner. The focused strict typecheck reproduces TS2345 without that check and passes with it restored.
 
 ## Codex can hold a chief's turn again (2026-12-30)
 

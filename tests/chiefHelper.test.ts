@@ -92,7 +92,12 @@ describe("chief helper result receipts", () => {
       brainSpent: () => "synthetic usage limit",
       codexUsable: () => ({ ok: true }),
       runCodex: ({ prompt, cwd, signal, resultPath }: { prompt: string; cwd: string; signal: AbortSignal; resultPath: string }) =>
-        spawnCodex({ prompt, cwd, signal, resultPath }, () => runFile(process.execPath, ["-e", script, resultPath], { cwd, signal })),
+        spawnCodex({ prompt, cwd, signal, resultPath }, () => {
+          const running = runFile(process.execPath, ["-e", script, resultPath], { cwd, signal });
+          const { stdin } = running.child;
+          if (!stdin) throw new Error("Fixture subprocess has no stdin stream");
+          return Object.assign(running.then(), { child: { stdin } });
+        }),
       readResult: (file: string) => existsSync(file) ? readFileSync(file, "utf8") : null,
     });
     try {
