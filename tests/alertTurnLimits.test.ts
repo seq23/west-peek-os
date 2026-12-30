@@ -11,7 +11,9 @@ import { applyDecision, assignCard, handBuildToPorter } from "../src/worker/serv
 import { checkChiefToolCall } from "../src/worker/services/chiefTools";
 import { handToChief, scheduleWork } from "../src/worker/services/chiefWork";
 import { sweepIdentity } from "../src/worker/services/workSweep";
-import { reportRun } from "../src/worker/ai/subscriptionSeats";
+import { parkRun, reportRun } from "../src/worker/ai/subscriptionSeats";
+import { handleRequest } from "../src/worker/index";
+import { PARTNERS } from "../src/shared/registry/partners";
 import { createTestDb, disposeTestDb, makeTestEnv, type TestDb } from "./helpers/db";
 
 vi.mock("../src/worker/ai/runAi", async (importOriginal) => ({
@@ -209,5 +211,40 @@ describe("the hold travels with the alert", () => {
     expect(handed.ok).toBe(true);
     const [child] = await childrenOf(id);
     expect(child!.kind).not.toBe("ARTIFACT");
+  });
+});
+
+describe("what the Mac is told when it claims the job", () => {
+  const owner = PARTNERS.find((p) => p.firstName === "Sequoia")!;
+  const claim = async (on: Env = env) => {
+    const res = await handleRequest(new Request("https://fixture.example/api/subscription-seats/claim", {
+      method: "POST", headers: { "x-wpos-dev-user": owner.email, "content-type": "application/json" },
+      body: JSON.stringify({ device_id: MAC, seats: ["claude_code"], kinds: ["LOCAL_JOB"] }),
+    }), on);
+    return ((await res.json()) as { run: { job: { alert_turn?: unknown } } }).run.job;
+  };
+
+  it("marks an alert card's turn, so the Mac offers it reading tools only", async () => {
+    await chiefTurn();
+    expect((await claim()).alert_turn).toBe(true);
+  });
+
+  it("leaves an ordinary card's job unmarked", async () => {
+    await parkRun(env, { seat: "claude_code", purpose: "Fixture job", prompt: "Fixture", modelAccess: "PUBLIC_MODEL_APPROVED", runKind: "LOCAL_JOB", workCardId: "wc_plain", jobJson: JSON.stringify({ phase: "SESSION" }) });
+    expect((await claim()).alert_turn).toBeUndefined();
+  });
+
+  it("marks it when the alert read fails: fewer tools on a guess, never more", async () => {
+    await parkRun(env, { seat: "claude_code", purpose: "Fixture job", prompt: "Fixture", modelAccess: "PUBLIC_MODEL_APPROVED", runKind: "LOCAL_JOB", workCardId: "wc_plain", jobJson: JSON.stringify({ phase: "SESSION" }) });
+    const db = env.WP_OS_DB;
+    const blind = { ...env, WP_OS_DB: new Proxy(db, { get(target, prop) {
+      if (prop === "prepare") return (sql: string) => {
+        if (sql.startsWith("SELECT 1 AS n FROM event_record WHERE object_type = 'work_card'")) throw new Error("D1 is down");
+        return target.prepare(sql);
+      };
+      const value = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    } }) } as Env;
+    expect((await claim(blind)).alert_turn).toBe(true);
   });
 });

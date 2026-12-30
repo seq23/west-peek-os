@@ -1,5 +1,5 @@
 export function attachmentUrl(origin: string, cardId: string, routePath: string): URL;
-export function chiefClaudeArgs(input: { model: string; cwd: string; job: { employee: { name: string } }; socket?: string }): string[];
+export function chiefClaudeArgs(input: { model: string; cwd: string; job: { employee: { name: string }; alert_turn?: boolean }; socket?: string }): string[];
 export function judgeClaudeArgs(model?: string): string[];
 export function chiefCodexArgs(output: string, socket?: string): string[];
 export function spawnCodex(
@@ -41,6 +41,8 @@ export function run(
 
 type SeatAttempt = (opts: { cwd: string; prompt: string; resultPath: string; socket?: string; api?: boolean; onStart?: () => void }) => Promise<{ code: number; out: string; err: string; providerError?: string; toolsMissing?: string }>;
 export const CHIEF_MCP_TOOLS: readonly string[];
+export const CHIEF_ALERT_TOOLS: readonly string[];
+export function chiefTools(job: { alert_turn?: boolean } | null): readonly string[];
 export function carriesSecret(text: string, env?: Record<string, string | undefined>): boolean;
 export function chiefToolCall(
   workspace: (tool: string, args: unknown, signal?: AbortSignal) => Promise<any>,

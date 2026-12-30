@@ -319,6 +319,13 @@ export const CHIEF_MCP_TOOLS = Object.freeze(["save_ask", "list_google_accounts"
   "hand_to_chief", "daily_mail", "daily_brief", "briefing", "tell_partner", "correspondence", "open_pull_request", "approve_pull_request", "browser_open", "browser_read", "browser_act", "change_agent_limits",
   "hand_to_worker", "worker_result", "land_pr", "land_status", "upload_file", "retry_card", "reopen_card", "answer_block", "abandon_run", "read_eml", "file_repair", "close_card", "ask_simone"]);
 
+// AN ALERT TURN HOLDS THESE AND NOTHING ELSE (30 Dec 2026). A turn about an alert reads mail a stranger can write, so it
+// is offered what reads plus filing a card to a chief. The Worker refuses the writes it is asked for; this list is the
+// wall for what runs on the Mac and never reaches it (browser_act, hand_to_worker, the Mac's own land step).
+export const CHIEF_ALERT_TOOLS = Object.freeze(["list_google_accounts", "read_workspace", "read_team", "calendar_freebusy", "daily_mail",
+  "daily_brief", "correspondence", "browser_read", "worker_result", "read_eml", "land_status", "hand_to_chief"]);
+export const chiefTools = (job) => (job?.alert_turn === true ? CHIEF_ALERT_TOOLS : CHIEF_MCP_TOOLS);
+
 const GITHUB_PROJECT = "seq23/west-peek-os";
 /** Every secret-shaped value the process holds, so a draft can never carry one into a public repo (hard stop 3). */
 export function carriesSecret(text, env = process.env) {
@@ -532,14 +539,16 @@ export function chiefToolCall(workspace, job, env, signal, prepare = prepareChie
 export function chiefClaudeArgs({ model, cwd, job, socket }) {
   const root = `/${cwd}`;
   const result = `${root}/${RESULT_FILE}`;
+  // An alert turn loses web search too: a query is text going out, written after reading a stranger's mail.
+  const web = job.alert_turn === true ? [] : ["WebSearch"];
   const settings = {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      allow: [`Read(${root}/**)`, `Write(${result})`, `Edit(${result})`, "WebSearch", ...(socket ? CHIEF_MCP_TOOLS.map((name) => `mcp__chief__${name}`) : [])],
+      allow: [`Read(${root}/**)`, `Write(${result})`, `Edit(${result})`, ...web, ...(socket ? chiefTools(job).map((name) => `mcp__chief__${name}`) : [])],
       // NO OPEN FETCH WHILE READING MAIL, DRIVE OR LP DATA (hard stop 10): WebSearch sends a query to the search
       // provider, never to a host a mail names; WebFetch, Bash and agents stay denied.
-      deny: ["Bash", "WebFetch", "Agent", ...(socket ? [] : ["mcp__*"])],
+      deny: ["Bash", "WebFetch", "Agent", ...(job.alert_turn === true ? ["WebSearch"] : []), ...(socket ? [] : ["mcp__*"])],
     },
   };
   return [
@@ -549,7 +558,7 @@ export function chiefClaudeArgs({ model, cwd, job, socket }) {
     ...(socket ? ["--restricted", "--disable-slash-commands", "--mcp-config", JSON.stringify({ mcpServers: {
       chief: { command: process.execPath, args: [WORKSPACE_MCP, socket] },
     } })] : ["--safe-mode", "--disallowedTools", "mcp__*"]),
-    "--tools", "Read,Write,Edit,WebSearch",
+    "--tools", ["Read", "Write", "Edit", ...web].join(","),
     "--max-turns", String(MAX_TURNS), "--no-session-persistence", "--output-format", "stream-json", "--verbose",
   ];
 }
@@ -820,7 +829,7 @@ export async function run(job, ctx, dependencies = {}) {
       if (missing) return { phase: PHASE, status: "failed", reason: `CHIEF_TOOL_SERVER_UNAVAILABLE: ${missing}` };
       tools = chiefToolCall(ctx.workspace, job, ctx.env, signal, dependencies.prepareDraft, dependencies.approve, seatNow, dependencies.browser,
         { root: workDir, attachments: () => staged, watchDir: watchFor(job, () => watchDir), ...dependencies.worker });
-      broker = await listenForChiefWorkspace(tools, signal);
+      broker = await listenForChiefWorkspace(tools, signal, { only: job.alert_turn === true ? CHIEF_ALERT_TOOLS : null });
     }
     const directory = path.join(workDir, "attachments");
     mkdirSync(directory, { mode: 0o700 });
@@ -829,7 +838,7 @@ export async function run(job, ctx, dependencies = {}) {
     const instructions = readFileSync(PROMPT_FILE, "utf8");
     const table = loadRoles().table;
     // The agy seat holds the same tools behind the same walls as the other two, or it says why and is skipped (agy-lane.mjs).
-    const runAgy = dependencies.runAgy ?? ((o) => runAgyChief(o, { tools: CHIEF_MCP_TOOLS, env: chiefChildEnvironment(process.env) }));
+    const runAgy = dependencies.runAgy ?? ((o) => runAgyChief(o, { tools: o.tools, env: chiefChildEnvironment(process.env) }));
     const seats = {
       claude_code: { label: "Claude Code", invoke: dependencies.runClaude ?? spawnClaude, spent: claudeSpentUsage, result: RESULT_FILE },
       codex: { label: "Codex", invoke: dependencies.runCodex ?? spawnCodex, spent: codexSpentUsage, result: "codex-result-SESSION.json" },
@@ -837,7 +846,7 @@ export async function run(job, ctx, dependencies = {}) {
         spent: () => null, result: RESULT_FILE },
     };
     const seatFor = (key) => seats[key] ?? (key.startsWith("agy:")
-      ? { label: `${key.slice(4)} via agy`, invoke: (o) => runAgy({ ...o, model: key.slice(4) }), spent: () => null, result: "agy-result-SESSION.json" } : null);
+      ? { label: `${key.slice(4)} via agy`, invoke: (o) => runAgy({ ...o, model: key.slice(4), tools: chiefTools(job) }), spent: () => null, result: "agy-result-SESSION.json" } : null);
     const routing = [];
     const limits = [];
     // THE PLAN'S ORDER (chief_session.lanes, her ruling 14 Dec 2026). The owner's 18 Dec 2026 order: West Peek's seat,
@@ -868,7 +877,7 @@ export async function run(job, ctx, dependencies = {}) {
       // The tool server is asked before the first model turn; a seat that cannot have it is skipped by name, which spends
       // none of the card's runs. agy asks from inside its own walls (runAgyChief).
       if (broker && !key.startsWith("agy:")) {
-        const down = await (dependencies.probeTools ?? probeChiefTools)({ socket: broker.socket, tools: CHIEF_MCP_TOOLS });
+        const down = await (dependencies.probeTools ?? probeChiefTools)({ socket: broker.socket, tools: chiefTools(job) });
         if (down) {
           routing.push(`${seat.label} skipped: CHIEF_TOOL_SERVER_UNAVAILABLE: ${down}.`);
           continue;

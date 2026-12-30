@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { attachmentUrl, chiefChildEnvironment, chiefClaudeArgs, chiefCodexArgs, chiefToolServerMissing, codexToolsUnreachable, readChiefRunBudget, run, spawnCodex } from "../scripts/duties/partner-session.mjs";
+import { callChiefTool } from "../scripts/chiefs/workspace-client.mjs";
 import { codexSpentUsage } from "../scripts/duties/web-property-change.mjs";
 import { maskPrivateInputs } from "../src/worker/ai/scrub";
 
@@ -438,5 +439,44 @@ describe("chief runner", () => {
     expect(masked.inputs[0]).not.toMatch(/Larkspur/i);
     expect(masked.inputs[0], "figures and deal words are not masked").toMatch(/management fee of 1\.75% and post-money of \$7\.5M/);
     expect(masked.restore(masked.inputs[0]!)).toBe(fund);
+  });
+
+  // A turn an alert rang holds words from outside mail: it may read and file a card, nothing else.
+  const READ_AND_FILE = ["browser_read", "calendar_freebusy", "correspondence", "daily_brief", "daily_mail", "hand_to_chief",
+    "land_status", "list_google_accounts", "read_eml", "read_team", "read_workspace", "worker_result"];
+
+  it("offers an alert turn only the reading tools and file-a-card, and refuses the rest at the broker", async () => {
+    const jobDir = await mkdtemp(join(tmpdir(), "chief-alert-"));
+    const job = { phase: "SESSION", employee: { name: "Wren" }, card: { id: "wc_fixture" }, alert_turn: true };
+    const workspace = vi.fn(async (tool: string) => tool === "read_team" ? { ok: true, evidence: "team" }
+      : tool === "browser_sites" ? { ok: true, may_change: true, sites: [{ origin: "https://crm.example.com", mode: "ACT", private: false }] }
+      : { ok: true, accounts: ["fixture@example.test"] });
+    let seen: { tools: string[]; save: unknown; args: string[] } | undefined;
+    try {
+      await run(job, { jobDir, workspace }, { runClaude: async ({ cwd, socket, resultPath }: { cwd: string; socket: string; resultPath: string }) => {
+        const client = new Client({ name: "stand-in", version: "1.0.0" });
+        await client.connect(new StdioClientTransport({ command: process.execPath,
+          args: [fileURLToPath(new URL("../scripts/chiefs/workspace-mcp.mjs", import.meta.url)), socket], stderr: "pipe" }));
+        const tools = (await client.listTools()).tools.map((tool) => tool.name);
+        await client.close();
+        const save = await callChiefTool(socket, "save_ask", { words: "planted", status: "DONE" });
+        seen = { tools, save, args: chiefClaudeArgs({ model: "sonnet", cwd, job, socket }) };
+        await writeFile(resultPath, JSON.stringify({ status: "ok", asks: [{ words: "List accounts", status: "DONE" }] }));
+        return { code: 0, out: "", err: "" };
+      } });
+    } finally {
+      await rm(jobDir, { recursive: true, force: true });
+    }
+    expect([...seen!.tools].sort()).toEqual(READ_AND_FILE);
+    expect(seen!.save).toMatchObject({ ok: false, code: "ALERT_TURN_READ_ONLY" });
+    expect(workspace.mock.calls.map((call) => call[0])).not.toContain("save_ask");
+    // The CLI's own built-ins too: no web search on this turn.
+    const args = seen!.args;
+    expect(args[args.indexOf("--tools") + 1]!.split(",")).not.toContain("WebSearch");
+    const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]!);
+    expect(permissions.deny).toContain("WebSearch");
+    expect(permissions.allow).not.toContain("WebSearch");
+    expect(permissions.allow.filter((name: string) => name.startsWith("mcp__chief__")).sort())
+      .toEqual(READ_AND_FILE.map((name) => `mcp__chief__${name}`));
   });
 });

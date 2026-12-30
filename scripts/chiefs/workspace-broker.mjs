@@ -10,7 +10,11 @@ export const MAX_CALLS = 40;
 const LOW_CALLS_REMAINING = 5;
 export const MAX_REQUEST_BYTES = 262_144;
 
-export async function listenForChiefWorkspace(call, signal) {
+/**
+ * `only`, when given, is the whole tool list of this turn: a call to anything else is refused here, whichever lane asks,
+ * and the MCP server reads it ("offered") to register nothing else.
+ */
+export async function listenForChiefWorkspace(call, signal, { only = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "wp-chief-"));
   const socket = join(dir, "tools.sock");
   const clients = new Set();
@@ -37,6 +41,14 @@ export async function listenForChiefWorkspace(call, signal) {
       // The before-the-first-turn check (tools-probe.mjs): it reaches no tool, so it spends no call.
       if (parsed?.tool === "ping" && !stopped && !signal.aborted) {
         client.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (parsed?.tool === "offered" && !stopped && !signal.aborted) {
+        client.end(JSON.stringify({ ok: true, only }));
+        return;
+      }
+      if (only && !only.includes(parsed?.tool)) {
+        client.end(JSON.stringify(refusal("ALERT_TURN_READ_ONLY")));
         return;
       }
       // Waiting on a worker's answer reaches nothing outside the Mac, so it does not spend the session's tool calls;
