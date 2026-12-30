@@ -9351,3 +9351,9 @@ daily card owns the check when a newer daily session finishes. Verified with syn
 - PROVEN by `tests/readerReread.test.ts` on the local D1 with a stand-in provider. UNPROVEN: a really broken-off
   send or a real rate limit in production.
 - Docs read: https://resend.com/docs/api-reference/emails/list-emails
+
+## A watch turn waiting on a partner's reply is not blocked (29 Dec 2026)
+
+- A watch turn that reported "no reply yet" as NOT_DONE blocked as "looked and found nothing solid enough". While the
+  watched card still waits on the partner, that ask now waits a day and the run is given back.
+- PROVEN by `tests/stuckAlarm.test.ts` on a local D1. UNPROVEN on a live card.
