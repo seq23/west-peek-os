@@ -264,8 +264,10 @@ async function openAsksOnCard(env: Env, cardId: string): Promise<string[] | null
   const { unfinishedAsks } = await import("./partnerSession");
   try {
     const row = await env.WP_OS_DB.prepare("SELECT report_json FROM partner_session WHERE work_card_id = ?1").bind(cardId).first<{ report_json: string | null }>();
-    const report = JSON.parse(row?.report_json ?? "{}") as { asks?: Parameters<typeof unfinishedAsks>[0] };
-    return unfinishedAsks(report.asks ?? []).map((a) => a.words);
+    if (!row?.report_json) return null;
+    const report = JSON.parse(row.report_json) as { asks?: Parameters<typeof unfinishedAsks>[0] } | null;
+    if (!Array.isArray(report?.asks)) return null;
+    return unfinishedAsks(report.asks).map((a) => a.words);
   } catch {
     return null;
   }

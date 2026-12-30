@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## Keep unfinished session cards and original founder decks visible (2026-12-30)
+
+- A chief's manual close keeps a session card open if its saved report or asks list cannot be read.
+- Deal flow keeps the first filed deck link for a deal when a later website submission is attached to it.
+- The Founder Door suite covers a PDF over the existing 10 MB cap: the submission files, the card records why the deck was omitted, and document storage stays empty for that submission.
+- Covered by local D1 tests in `tests/chiefRunsFinish.test.ts` and `tests/founderDoor.test.ts`. Production behavior is UNPROVEN.
+
 ## A session cut off by the run limit says so (2026-12-29)
 
 - A sixth run that still had asks in progress and none done blocked the card as "looked and found nothing solid enough".
