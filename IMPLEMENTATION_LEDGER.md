@@ -3,6 +3,13 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
+## A session cut off by the run limit says so (2026-12-29)
+
+- A sixth run that still had asks in progress and none done blocked the card as "looked and found nothing solid enough".
+  It now blocks as stopped part way, says it stopped at the run limit, and lists what was left undone.
+- The card still blocks: no run limit, check or continuation rule changed.
+- PROVEN by `tests/chiefRunsFinish.test.ts` on a local D1. UNPROVEN on a live card.
+
 ## The seat claimer keeps checking in while it works (2026-12-28)
 
 - `subscription-seat-claimer.mjs` sent one heartbeat per cycle, so any run over 120 s made every seat on that machine read
