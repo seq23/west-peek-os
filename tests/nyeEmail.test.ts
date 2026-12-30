@@ -437,6 +437,14 @@ describe("restarting after a partner looked at a bounce stop", () => {
         expect(since().length).toBe(100);
       });
 
+      it("never raises the stop on the whole send", async () => {
+        const { w, second, since } = await held();
+        const some = unsent.slice(0, 300);
+        outcomes(w, some, (i) => (i % 10 === 0 ? "bounced" : "delivered"));
+        await expect(second(file(some))).rejects.toThrow("all waves so far");
+        expect(since().length).toBe(200);
+      });
+
       it("never covers a complaint", async () => {
         const { w, second, since } = await held();
         const some = unsent.slice(0, 200);
