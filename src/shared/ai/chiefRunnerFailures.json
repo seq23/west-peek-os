@@ -1,0 +1,6 @@
+{
+  "configuration": "CHIEF_RUNNER_CONFIG",
+  "noReport": "CHIEF_RUNNER_NO_REPORT",
+  "timeout": "CHIEF_RUNNER_TIMEOUT",
+  "execution": "CHIEF_RUNNER_EXECUTION"
+}

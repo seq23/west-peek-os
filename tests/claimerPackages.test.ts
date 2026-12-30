@@ -173,11 +173,16 @@ describe("the real claimer, one cycle", () => {
   let server: Server;
   let base: string;
   let hits: { url: string; body: { agent_version?: string } }[] = [];
+  let claim: object | undefined;
   beforeAll(async () => {
     server = createServer((req, res) => {
       let body = "";
       req.on("data", (d) => { body += d; });
-      req.on("end", () => { hits.push({ url: req.url ?? "", body: JSON.parse(body || "{}") }); res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); });
+      req.on("end", () => {
+        hits.push({ url: req.url ?? "", body: JSON.parse(body || "{}") });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(req.url?.endsWith("/claim") ? { run: claim } : {}));
+      });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const at = server.address();
@@ -186,8 +191,9 @@ describe("the real claimer, one cycle", () => {
   afterAll(() => server.close());
 
   /** The claimer's own files in a checkout of their own, with stand-ins for the tools of a Mac. */
-  async function cycle(npmBody: string) {
+  async function cycle(npmBody: string, run?: object) {
     hits = [];
+    claim = run;
     for (const dir of ["scripts/claimer", "scripts/lib", "scripts/chiefs", "src/shared/ai"]) cpSync(path.join(REPO, dir), path.join(co, dir), { recursive: true });
     const home = path.join(co, "home");
     const bin = path.join(home, "bin");
@@ -196,7 +202,7 @@ describe("the real claimer, one cycle", () => {
     for (const name of ["claude", "codex", "gh", "caffeinate", "land", "mac-window", "ioreg", "pmset"]) tool(name, "exit 0");
     tool("npm", npmBody);
     const child = spawn(process.execPath, [path.join(co, "scripts/claimer/local-job-claimer.mjs"), "--once"], {
-      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, WP_OS_BASE_URL: base, WP_OS_MAC_ACCESS_CLIENT_ID: "x", WP_OS_MAC_ACCESS_CLIENT_SECRET: "y" }, stdio: ["ignore", "pipe", "pipe"] });
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, WP_OS_BASE_URL: base, WP_OS_JOBS_DEVICE_ID: "fixture-claimer", WP_OS_MAC_ACCESS_CLIENT_ID: "x", WP_OS_MAC_ACCESS_CLIENT_SECRET: "y" }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
@@ -219,5 +225,18 @@ describe("the real claimer, one cycle", () => {
     expect(urls).toContain("/api/subscription-seats/heartbeat");
     expect(urls).not.toContain("/api/subscription-seats/claim");
     expect(said).toBe("jobs-1 code-stuck:packages_failed");
+  }, 30_000);
+
+  it("the chief claimer reports an execution category without the thrown message", async () => {
+    const dir = path.join(co, "scripts/duties");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "partner-session.mjs"), 'export function run() { throw new Error("fixture private detail"); }');
+    const { out } = await cycle("mkdir -p node_modules && echo {} > node_modules/.package-lock.json", {
+      id: "fixture-run", run_kind: "LOCAL_JOB", purpose: "Fixture",
+      job: { card_kind: "PARTNER_SESSION", phase: "SESSION", model: "opus", max_seconds: 30 },
+    });
+    expect(hits.find((h) => h.url.endsWith("/report"))?.body, out).toEqual({
+      device_id: "fixture-claimer", run_id: "fixture-run", error: "CHIEF_RUNNER_EXECUTION",
+    });
   }, 30_000);
 });

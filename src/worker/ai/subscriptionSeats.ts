@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { OPERATIONS_ENABLED } from "../services/chiefControls";
 import { kickGithubRunner, macIsAway, ringForSession } from "../services/runnerKick";
 import { LOCAL_JOB_QUEUE_SECONDS, laneCondition, readPartnerSessionReport, type LocalJobLane } from "../../shared/work/localJobs";
+import chiefRunnerFailures from "../../shared/ai/chiefRunnerFailures.json";
 import { workSweepDueNow } from "../services/sweepNow";
 import { scrubInputs } from "./scrub";
 import { capabilitiesAllow, clearEndedAttachments, clearRunAttachments, readRefs, type AttachmentKind, type SeatAttachmentRef } from "./seatAttachments";
@@ -781,14 +782,23 @@ export async function reportRun(
     .bind(input.runId).first<{ needs_search: number; task_class: string | null; run_kind: string }>();
   let output = input.outputText;
   let chiefFailure: string | null = null;
+  // Diagnostics can distinguish rejections without writing the parser's raw details or the claimer's error.
+  let chiefProblemCode: string | null = null;
   if (row?.task_class === "partner-session" && hasOutput) {
-    const { report } = readPartnerSessionReport(output);
-    if (!report) chiefFailure = "The chief returned an invalid session report.";
-    else if (scrubInputs([
+    const { report, problemCode } = readPartnerSessionReport(output);
+    if (!report) {
+      chiefFailure = "The chief returned an invalid session report.";
+      chiefProblemCode = problemCode;
+    } else if (scrubInputs([
       report.reply ?? "", report.reason ?? "", ...report.remember,
       ...report.asks.flatMap((ask) => [ask.words, ask.why ?? "", ask.wait?.who ?? "", ...ask.options]),
-    ]).blocked) chiefFailure = "The chief report contained material that could not be shared.";
-    else output = JSON.stringify(report);
+    ]).blocked) {
+      chiefFailure = "The chief report contained material that could not be shared.";
+      chiefProblemCode = "CHIEF_REPORT_PRIVACY_REJECTED";
+    } else output = JSON.stringify(report);
+  } else if (row?.task_class === "partner-session") {
+    // No output: keep the runner's category only when it is a known fixed code, never its free text.
+    chiefProblemCode = Object.values(chiefRunnerFailures).find((value) => value === input.error) ?? "CHIEF_REPORT_MISSING";
   }
   const events = Math.max(0, Math.floor(input.searchEvents ?? 0));
   const unproven = Boolean(row && row.needs_search === 1 && events < SEARCH_MIN_EVENTS);
@@ -798,6 +808,8 @@ export async function reportRun(
     : row?.task_class === "partner-session" ? "The chief run exited without a report."
     : (input.error ?? "the claimer reported no output and no reason"));
   const queries = (input.searchQueries ?? []).map((q) => String(q).slice(0, 300)).slice(0, 60);
+  // The resolution is diagnostic. Keep the session's existing failure message for downstream notices.
+  const resolution = ok ? `${input.deviceId} completed this run` : `${input.deviceId} could not complete this run`;
   const res = await env.WP_OS_DB.prepare(
     `UPDATE subscription_seat_run
         SET status = ?2, output_text = ?3, error = ?4, reported_at = ?5, updated_at = ?5,
@@ -810,7 +822,7 @@ export async function reportRun(
       ok ? output : null,
       ok ? null : failure,
       now.toISOString(),
-      ok ? `${input.deviceId} completed this run` : `${input.deviceId} could not complete this run`,
+      chiefProblemCode ? `${resolution} (${chiefProblemCode})` : resolution,
       input.deviceId,
       // Only a SEARCH row carries a count; an ordinary row keeps NULL so "was this a search" stays a fact.
       row?.needs_search === 1 ? events : null,
