@@ -80,7 +80,8 @@ export async function raiseAlert(env: Env, input: AlertInput, now: Date = new Da
   const test = input?.test === true;
   const kind = line(input?.kind, 40) || "unknown";
   const title = line(input?.title, 100) || "An alert that did not say what it is";
-  const key = `${test ? "test:" : ""}${line(input?.key, 160) || title}`;
+  // A sender's own key can name a person, and the ledger is read more widely than the card: only its print is kept.
+  const key = `${test ? "test:" : ""}${await print(`${kind}|${line(input?.key, 160) || title}`)}`;
   const route: AlertRoute = routeFor(kind);
 
   // Closed in the last day and firing again: the close proved nothing, so it is the boss's.
@@ -106,10 +107,8 @@ export async function raiseAlert(env: Env, input: AlertInput, now: Date = new Da
   // A chief works only a turn that has its partner behind it: a plain card of theirs stops as a question, unworked.
   const asTurn = !!chiefSessionFor(owner) && (await seatOn(env, owner));
   const unless = { sql: `SELECT c.id AS id ${SAME_PROBLEM} AND c.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`, binds: [kind, key] };
-  const raised = (cardId: string) => eventStatement(env, {
-    eventType: ALERT_RAISED, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: cardId,
-    firmScope: SCOPE, payload: { kind, key, test, at: now.toISOString() },
-  }, { afterChange: true }).statement;
+  const seen: Seen = { kind, key, test, at: now.toISOString(), due: due.toISOString() };
+  const raised = (cardId: string) => raisedOn(env, cardId, seen);
   const priority = route.urgency === "urgent" ? "HIGH" : "NORMAL";
 
   try {
@@ -143,20 +142,67 @@ export async function raiseAlert(env: Env, input: AlertInput, now: Date = new Da
     return { card: filed.card.id, joined: filed.joined, owner: filed.joined ? (filed.card.owner_id as AlertOwner) : owner };
   } catch (err) {
     if (!(err instanceof WorkCardError) || err.status !== 429) throw err;
-    return foldIntoBoss(env, head);
+    return foldIntoBoss(env, seen, head, block(input?.detail, 500));
   }
 }
 
-/** Too many cards are opening at once: one turn to Wren carries them all, a line each, so none is lost. */
-async function foldIntoBoss(env: Env, head: string): Promise<AlertResult> {
-  const title = "Alerts are arriving faster than cards can open";
-  const rung = await fileChiefTurnOnce(env, ALERT_BOSS, title,
-    "Too many alerts are opening at once. Each one is a line on this card: find the common cause, fix or hand on every line.", SCOPE,
-    { sql: "SELECT id FROM work_card WHERE title = ?1 AND state NOT IN ('DONE', 'CANCELLED') LIMIT 1", binds: [title] });
-  if (!rung.ok) throw new Error(`alert not rung: ${rung.code}`);
-  await env.WP_OS_DB.prepare("UPDATE work_card SET description = substr(COALESCE(description, '') || char(10) || '• ' || ?2, 1, 16000) WHERE id = ?1")
-    .bind(rung.card, head).run();
-  return { card: rung.card, joined: rung.joined, owner: ALERT_BOSS };
+const ALERT_TOLD = "alert.told";
+const FOLD_TITLE = "Alerts are arriving faster than cards can open";
+/** A turn's words are cut at 4,000 characters: a list is split well short of that. */
+const PAGE = 3800;
+
+interface Seen {
+  kind: string;
+  key: string;
+  test: boolean;
+  at: string;
+  due: string;
+}
+
+async function print(text: string): Promise<string> {
+  const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(sum), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
+}
+
+const raisedOn = (env: Env, cardId: string, payload: Seen & { ref?: string; folded?: boolean }) => eventStatement(env, {
+  eventType: ALERT_RAISED, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: cardId,
+  firmScope: SCOPE, payload: { ...payload },
+}, { afterChange: true }).statement;
+
+const openTitled = (title: string) => ({ sql: "SELECT id FROM work_card WHERE title = ?1 AND state NOT IN ('DONE', 'CANCELLED') LIMIT 1", binds: [title] });
+
+/** One turn to the boss, on a private model lane. Null when the seat is off or too many cards are opening. */
+async function ringBoss(env: Env, title: string, words: string, same = openTitled(title)): Promise<string | null> {
+  try {
+    const rung = await fileChiefTurnOnce(env, ALERT_BOSS, title, words, SCOPE, same, true);
+    return rung.ok ? rung.card : null;
+  } catch (err) {
+    if (!(err instanceof WorkCardError) || err.status !== 429) throw err;
+    return null;
+  }
+}
+
+/** Too many cards are opening at once: one card of the boss's carries them, each with its own line and deadline. */
+async function foldIntoBoss(env: Env, seen: Seen, head: string, detail: string): Promise<AlertResult> {
+  const open = await env.WP_OS_DB.prepare(`SELECT c.id AS id, c.owner_id AS owner_id ${SAME_PROBLEM} AND c.state NOT IN ('DONE', 'CANCELLED') LIMIT 1`)
+    .bind(seen.kind, seen.key).first<{ id: string; owner_id: AlertOwner }>();
+  if (open) return { card: open.id, joined: true, owner: open.owner_id };
+  const card = (await ringBoss(env, FOLD_TITLE,
+    "Too many alerts are opening at once. Each is a line on this card with its own deadline: find the common cause, then fix or hand on every line."))
+    ?? (await env.WP_OS_DB.prepare(`${ALERT_CARDS} AND c.state NOT IN ('DONE', 'CANCELLED') AND c.owner_id = ?1 ORDER BY c.created_at DESC LIMIT 1`)
+      .bind(ALERT_BOSS).first<{ id: string }>())?.id;
+  // Nowhere to put it: the sender is told it was not rung.
+  if (!card) throw new Error("alert not rung: no card to carry it");
+  const ref = seen.key.slice(-8);
+  const entry = [`• [${ref}] ${head} (deadline ${said(new Date(seen.due))})`, detail].filter(Boolean).join("\n");
+  await env.WP_OS_DB.batch([
+    env.WP_OS_DB.prepare(
+      `UPDATE work_card SET model_access = 'PRIVATE_MODEL_ONLY', due_at = CASE WHEN due_at IS NULL OR due_at > ?3 THEN ?3 ELSE due_at END,
+         description = substr(COALESCE(description, '') || char(10) || ?2, 1, 200000) WHERE id = ?1`,
+    ).bind(card, entry, seen.due),
+    raisedOn(env, card, { ...seen, ref, folded: true }),
+  ]);
+  return { card, joined: true, owner: ALERT_BOSS };
 }
 
 interface LateRow {
@@ -166,37 +212,97 @@ interface LateRow {
   state: string;
   due_at: string;
   created_at: string;
+  description: string | null;
+  ref: string | null;
+  event: string;
 }
 
-const ALERT_CARDS = `SELECT c.id, c.title, c.owner_id, c.state, c.due_at, c.created_at FROM event_record e JOIN work_card c ON c.id = e.object_id
+/** A folded alert's deadline is its own; any other alert's is its card's, which its owner may have moved. */
+const DUE = "CASE WHEN json_extract(e.payload_json, '$.folded') THEN json_extract(e.payload_json, '$.due') ELSE c.due_at END";
+
+const ALERT_CARDS = `SELECT c.id, c.title, c.owner_id, c.state, ${DUE} AS due_at, c.created_at, c.description,
+    json_extract(e.payload_json, '$.ref') AS ref, e.id AS event
+  FROM event_record e JOIN work_card c ON c.id = e.object_id
   WHERE e.object_type = 'work_card' AND e.event_type = '${ALERT_RAISED}'`;
 
+/** What the alert is called: a folded one by its own line on the card, never by the card's title. */
+function named(c: LateRow): string {
+  if (!c.ref) return c.title;
+  const mark = `• [${c.ref}] `;
+  const own = (c.description ?? "").split("\n").filter((l) => l.startsWith(mark)).pop();
+  return own ? own.slice(mark.length).replace(/ \(deadline [^)]*\)$/, "") : c.title;
+}
+
 const listed = (c: LateRow): string =>
-  `- ${c.id} "${c.title}" (${SEAT_NAME[c.owner_id as AlertOwner] ?? c.owner_id}, opened ${said(new Date(c.created_at))}, deadline ${said(new Date(c.due_at))})`;
+  `- ${c.id} "${named(c)}" (${SEAT_NAME[c.owner_id as AlertOwner] ?? c.owner_id}, opened ${said(new Date(c.created_at))}, deadline ${said(new Date(c.due_at))})`;
+
+/** Splits lists into turns short enough to arrive whole, each part repeating its heading. */
+function pages(sections: Array<{ header: string; rows: LateRow[] }>): Array<{ words: string; rows: LateRow[] }> {
+  const out: Array<{ words: string; rows: LateRow[] }> = [];
+  for (const { header, rows } of sections) {
+    let started = false;
+    for (const row of rows) {
+      const text = listed(row);
+      let page = out[out.length - 1];
+      if (!page || page.words.length + header.length + text.length + 2 > PAGE) {
+        page = { words: "", rows: [] };
+        out.push(page);
+        started = false;
+      }
+      page.words += `${started ? "" : `${page.words ? "\n" : ""}${header}`}\n${text}`;
+      page.rows.push(row);
+      started = true;
+    }
+  }
+  return out;
+}
+
+/** Folded alerts reached no turn of their own: the boss is rung with them as soon as there is room. */
+async function tellFolded(env: Env, now: Date): Promise<number> {
+  const waiting = await env.WP_OS_DB.prepare(
+    `${ALERT_CARDS} AND json_extract(e.payload_json, '$.folded') AND c.state NOT IN ('DONE', 'CANCELLED')
+       AND NOT EXISTS (SELECT 1 FROM event_record r WHERE r.object_type = 'work_card' AND r.object_id = c.id AND r.event_type = '${ALERT_TOLD}'
+         AND json_extract(r.payload_json, '$.of') = e.id)
+      ORDER BY due_at`,
+  ).all<LateRow>();
+  const page = pages([{ header: "These alerts came in a rush. Each sender's words are on its card. Fix or hand on every one:", rows: waiting.results ?? [] }])[0];
+  if (!page) return 0;
+  const card = await ringBoss(env, `Alerts that came in a rush (${page.rows[0]!.event})`, page.words);
+  if (!card) return 0;
+  for (const row of page.rows) {
+    await appendEvent(env, {
+      eventType: ALERT_TOLD, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: row.id,
+      firmScope: SCOPE, payload: { of: row.event, turn: card, at: now.toISOString() },
+    });
+  }
+  return 1;
+}
 
 /** Each sweep tick. Returns how many turns it filed for Wren. */
 export async function escalateAlerts(env: Env, now: Date): Promise<number> {
-  let filed = 0;
+  let filed = await tellFolded(env, now);
   const open = await env.WP_OS_DB.prepare(
     `${ALERT_CARDS} AND c.state NOT IN ('DONE', 'CANCELLED') AND c.owner_id != ?1
        AND NOT EXISTS (SELECT 1 FROM event_record r WHERE r.object_type = 'work_card' AND r.object_id = c.id AND r.event_type = '${ALERT_BOSS_RUNG}')
-      ORDER BY c.due_at`,
+      ORDER BY due_at`,
   ).bind(ALERT_BOSS).all<LateRow>();
-  for (const card of open.results ?? []) {
+  // A fold card carries many alerts: it is rung once, with all of them.
+  const byCard = new Map<string, LateRow[]>();
+  for (const row of open.results ?? []) byCard.set(row.id, [...(byCard.get(row.id) ?? []), row]);
+  for (const [id, rows] of byCard) {
     if (filed >= 5) break;
+    const card = rows[0]!;
     const late = card.due_at <= now.toISOString();
     if (!late && (await seatOn(env, card.owner_id))) continue;
     const why = late ? "did not close it by its deadline" : "is switched off";
-    const title = `Alert not handled: ${card.id}`;
-    const rung = await fileChiefTurnOnce(env, ALERT_BOSS, title,
-      `${SEAT_NAME[card.owner_id as AlertOwner] ?? card.owner_id} ${why}. It is yours now: do it or hand it on, and close the card only with proof.\n${listed(card)}`, SCOPE,
-      { sql: "SELECT id FROM work_card WHERE title = ?1 AND state NOT IN ('DONE', 'CANCELLED') LIMIT 1", binds: [title] });
-    // Wren off: nothing is marked, so the next tick tries again.
-    if (!rung.ok) continue;
+    const rung = await ringBoss(env, `Alert not handled: ${id}`,
+      `${SEAT_NAME[card.owner_id as AlertOwner] ?? card.owner_id} ${why}. It is yours now: do it or hand it on, and close the card only with proof.\n${rows.map(listed).join("\n")}`);
+    // Not rung: nothing is marked, so the next tick tries again.
+    if (!rung) continue;
     filed += 1;
     await appendEvent(env, {
-      eventType: ALERT_BOSS_RUNG, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: card.id,
-      firmScope: SCOPE, payload: { turn: rung.card, why, at: now.toISOString() },
+      eventType: ALERT_BOSS_RUNG, actorType: "system", actorId: "alert_ring", objectType: "work_card", objectId: id,
+      firmScope: SCOPE, payload: { turn: rung, why, at: now.toISOString() },
     });
   }
   return filed + (await dailyList(env, now));
@@ -210,25 +316,28 @@ async function dailyList(env: Env, now: Date): Promise<number> {
     "SELECT 1 AS x FROM event_record WHERE object_type = 'alert_list' AND object_id = ?1 AND event_type = ?2 LIMIT 1",
   ).bind(day, ALERT_DAILY_LIST).first();
   if (done) return 0;
-  const late = await env.WP_OS_DB.prepare(`${ALERT_CARDS} AND c.state NOT IN ('DONE', 'CANCELLED') AND c.due_at <= ?1 ORDER BY c.due_at LIMIT 60`)
-    .bind(now.toISOString()).all<LateRow>();
+  const late = (await env.WP_OS_DB.prepare(`${ALERT_CARDS} AND c.state NOT IN ('DONE', 'CANCELLED') AND datetime(${DUE}) <= datetime(?1) ORDER BY due_at`)
+    .bind(now.toISOString()).all<LateRow>()).results ?? [];
   // An owner saying done is not proof: the boss checks what was closed since the last pass.
-  const closed = await env.WP_OS_DB.prepare(`${ALERT_CARDS} AND c.state = 'DONE' AND c.owner_id != ?1 AND datetime(c.updated_at) > datetime(?2) ORDER BY c.updated_at LIMIT 60`)
-    .bind(ALERT_BOSS, new Date(now.getTime() - 24 * HOUR).toISOString()).all<LateRow>();
-  const parts: string[] = [];
-  if (late.results?.length) parts.push(`PAST THEIR DEADLINE (${late.results.length}). Do each or hand it on:`, ...late.results.map(listed));
-  if (closed.results?.length) parts.push(`CLOSED BY THEIR OWNER (${closed.results.length}). Check the thing really happened; reopen any that did not:`, ...closed.results.map(listed));
-  let card: string | null = null;
-  if (parts.length) {
-    const title = `Alerts to check, ${day}`;
-    const rung = await fileChiefTurnOnce(env, ALERT_BOSS, title, parts.join("\n"), SCOPE,
-      { sql: "SELECT id FROM work_card WHERE title = ?1 AND state NOT IN ('DONE', 'CANCELLED') LIMIT 1", binds: [title] });
-    if (!rung.ok) return 0;
-    card = rung.card;
+  const closed = (await env.WP_OS_DB.prepare(`${ALERT_CARDS} AND c.state = 'DONE' AND c.owner_id != ?1 AND datetime(c.updated_at) > datetime(?2) ORDER BY c.updated_at`)
+    .bind(ALERT_BOSS, new Date(now.getTime() - 24 * HOUR).toISOString()).all<LateRow>()).results ?? [];
+  const list = pages([
+    { header: `PAST THEIR DEADLINE (${late.length}). Do each or hand it on:`, rows: late },
+    { header: `CLOSED BY THEIR OWNER (${closed.length}). Check the thing really happened; reopen any that did not:`, rows: closed },
+  ]);
+  const turns: string[] = [];
+  for (const [i, page] of list.entries()) {
+    const title = list.length === 1 ? `Alerts to check, ${day}` : `Alerts to check, ${day} (part ${i + 1}, ${(await print(page.words)).slice(0, 6)})`;
+    // A part already filed and finished is not filed again when a later part has to wait.
+    const turn = await ringBoss(env, title, page.words,
+      list.length === 1 ? openTitled(title) : { sql: "SELECT id FROM work_card WHERE title = ?1 LIMIT 1", binds: [title] });
+    // The day is marked only when every part is filed.
+    if (!turn) return turns.length;
+    turns.push(turn);
   }
   await appendEvent(env, {
     eventType: ALERT_DAILY_LIST, actorType: "system", actorId: "alert_ring", objectType: "alert_list", objectId: day,
-    firmScope: SCOPE, payload: { turn: card, late: late.results?.length ?? 0, closed: closed.results?.length ?? 0 },
+    firmScope: SCOPE, payload: { turns, late: late.length, closed: closed.length },
   });
-  return card ? 1 : 0;
+  return turns.length;
 }

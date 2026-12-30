@@ -958,12 +958,12 @@ const openJobStop = (jobId: string, firmScope: string): { sql: string; binds: st
   binds: [jobId, firmScope],
 });
 
-export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
+export async function fileChiefTurnOnce(env: Env, chief: string, title: string, words: string, firmScope: string, same?: { sql: string; binds: string[] }, privately = false): Promise<{ ok: true; card: string; joined: boolean } | { ok: false; code: string }> {
   const { fileChiefTurn } = await import("./partnerSession");
   const { WorkCardError } = await import("./workCards");
   try {
     const filed = await fileChiefTurn(env, sweepIdentity(firmScope), chief, "SCHEDULE", words.slice(0, 4000), firmScope, title.slice(0, 120), undefined,
-      same ? { unless: same, also: () => [] } : undefined);
+      same ? { unless: same, also: (cardId) => (privately ? [env.WP_OS_DB.prepare("UPDATE work_card SET model_access = 'PRIVATE_MODEL_ONLY' WHERE id = ?1").bind(cardId)] : []) } : undefined);
     return { ok: true, card: filed.card, joined: filed.joined };
   } catch (err) {
     if (err instanceof WorkCardError && (err.status === 409 || err.status === 403)) return { ok: false, code: "CHIEF_OFF" };
