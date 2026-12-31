@@ -3,15 +3,6 @@
 Tracks phase status against the approved plan (P0–P12 authorized; P13+ deferred/unauthorized).
 Status vocabulary follows approved plan §20.3. Nothing here may claim proof that did not run.
 
-## A site's new address is noticed and kept (2026-12-30)
-
-- An emailed site change that names a registered site and writes an address no registry row holds keeps that address on
-  the request (`property_conflict`). "Got it" names both, and the PLAN job carries a `PROPERTY_CHECK` line to settle it.
-- When a repo declares a new host, an unseeded registry row takes it and keeps the old one as an alias, unless another
-  row holds it. Jobs opened under the old address still find their site. Seeded rows stay immutable.
-- PROVEN on a local D1 by `tests/webPropertyChange.test.ts` and `tests/openRepoDoor.test.ts`, and by the duty's
-  `--self-test`. UNPROVEN on a live email or a live moved site.
-
 ## Codex can hold a chief's turn again (2026-12-30)
 
 - Every chief turn handed to Codex (her ChatGPT plan, the chiefs' second lane) failed: Codex 0.180.0 refused the
@@ -26,6 +17,15 @@ Status vocabulary follows approved plan §20.3. Nothing here may claim proof tha
   turn on the old code reached none. Covered by `tests/chiefRunner.test.ts`. UNPROVEN on a live Wren or Walker turn:
   none has failed over since this change.
 - Docs read: https://learn.chatgpt.com/docs/config-file/config-reference
+
+## A site's new address is noticed and kept (2026-12-30)
+
+- An emailed site change that names a registered site and writes an address no registry row holds keeps that address on
+  the request (`property_conflict`). "Got it" names both, and the PLAN job carries a `PROPERTY_CHECK` line to settle it.
+- When a repo declares a new host, an unseeded registry row takes it and keeps the old one as an alias, unless another
+  row holds it. Jobs opened under the old address still find their site. Seeded rows stay immutable.
+- PROVEN on a local D1 by `tests/webPropertyChange.test.ts` and `tests/openRepoDoor.test.ts`, and by the duty's
+  `--self-test`. UNPROVEN on a live email or a live moved site.
 
 ## Keep unfinished session cards and original founder decks visible (2026-12-30)
 
